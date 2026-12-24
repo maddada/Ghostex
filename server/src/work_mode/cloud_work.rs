@@ -421,9 +421,11 @@ pub(crate) fn start_cloud_work(
     });
     // The session is live from here on: a record that fails to save is reported, not undone.
     if let Err(error) = store_cloud_session(&state.paths, record) {
-        warnings.push(format!(
-            "The session started, but Ghostex could not remember it on this computer: {error}"
-        ));
+        eprintln!("Could not save the started cloud chat: {error}");
+        warnings.push(
+            "The chat started, but Ghostex couldn't save it on this computer. Keep its link so you can open it again."
+                .to_string(),
+        );
     }
     let mut team_recorded = false;
     if plan.team {

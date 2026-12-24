@@ -179,7 +179,11 @@ fn update_store(paths: &GxserverPaths, change: impl FnOnce(&mut Store)) -> Resul
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut store: Store = read_json_to_change(&store_path(paths))?;
     change(&mut store);
-    write_store(paths, &store)
+    write_store(paths, &store).map_err(|error| {
+        eprintln!("Could not save the box sign-ins: {error}");
+        "Couldn't save the sign-ins for your boxes. Check that your disk isn't full, then try again."
+            .to_string()
+    })
 }
 
 /// The saved Claude and Codex accounts the user has not turned off: (id, agent, name).
@@ -272,7 +276,7 @@ pub(super) fn set(
         update_store(&state.paths, |store| {
             store.logins.remove(account_id);
         })
-        .map_err(|error| internal(format!("Couldn't save the agent logins: {error}")))?;
+        .map_err(internal)?;
         return list(&state);
     }
     match provider {
@@ -293,7 +297,7 @@ pub(super) fn set(
                     },
                 );
             })
-            .map_err(|error| internal(format!("Couldn't save the agent logins: {error}")))?;
+            .map_err(internal)?;
         }
         Provider::Claude => {
             let already_waiting = matches!(

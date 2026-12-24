@@ -14,7 +14,7 @@ use crate::domain::DomainStateError;
 use crate::gbots::folder::{bot_folder, write_atomic, MEMORY_FILE};
 use crate::gbots::record::Bot;
 use crate::paths::GxserverPaths;
-use crate::platform::kept_file::read_text_if_there;
+use crate::platform::kept_file::{read_text_if_there, read_text_to_change};
 
 static LOCKS: LazyLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -47,9 +47,9 @@ pub(crate) fn read_to_change(
     folder: &Path,
     relative: &str,
 ) -> Result<Option<String>, DomainStateError> {
-    read_text_if_there(&folder.join(relative)).map_err(|error| DomainStateError {
+    read_text_to_change(&folder.join(relative)).map_err(|message| DomainStateError {
         code: "internalError",
-        message: format!("{relative} could not be read, so nothing was changed: {error}"),
+        message,
     })
 }
 

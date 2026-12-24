@@ -10,7 +10,7 @@ use serde_json::{Map, Value};
 use toml_edit::{ArrayOfTables, DocumentMut, Item, Table};
 
 use crate::agent_skills_session::claude_user_settings_files;
-use crate::platform::kept_file::read_text_if_there;
+use crate::platform::kept_file::read_text_to_change;
 
 const CLAUDE_KEY: &str = "skillOverrides";
 
@@ -146,8 +146,7 @@ pub(crate) fn set_claude_override(
     }
     let mut left_alone = None;
     for file in files {
-        let text = read_text_if_there(&file)
-            .map_err(|error| format!("Couldn't read {}: {error}", file.display()))?;
+        let text = read_text_to_change(&file)?;
         let mut settings = match text.as_deref().map(serde_json::from_str::<Value>) {
             Some(Ok(Value::Object(settings))) => settings,
             Some(_) => {
@@ -189,7 +188,7 @@ pub(crate) fn set_claude_override(
     }
     match left_alone {
         Some(file) if value.is_some() => Err(format!(
-            "{} isn't valid JSON, so Ghostex left it alone and the skill is still on there.",
+            "{} is damaged, so the skill is still on for Claude. Repair or remove the file, then try again.",
             file.display()
         )),
         _ => Ok(()),
@@ -199,9 +198,7 @@ pub(crate) fn set_claude_override(
 /// Turns `name` off in Codex (`enabled = false`) or drops the name rules that turned it off.
 pub(crate) fn set_codex_off(home: &Path, name: &str, off: bool) -> Result<(), String> {
     let path = codex_config_path(home);
-    let text = read_text_if_there(&path)
-        .map_err(|error| format!("Couldn't read {}: {error}", path.display()))?
-        .unwrap_or_default();
+    let text = read_text_to_change(&path)?.unwrap_or_default();
     let mut config = text
         .parse::<DocumentMut>()
         .map_err(|_| "Codex's config.toml can't be read, so Ghostex left it alone.".to_string())?;

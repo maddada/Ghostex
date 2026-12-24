@@ -17,7 +17,7 @@ use super::skills::shared_skills_root;
 use super::switches;
 use crate::domain::DomainStateError;
 use crate::paths::GxserverPaths;
-use crate::platform::kept_file::read_text_if_there;
+use crate::platform::kept_file::read_text_to_change;
 
 fn failed(message: impl Into<String>) -> DomainStateError {
     DomainStateError::bad_request(message.into())
@@ -189,9 +189,7 @@ pub(crate) fn set_agents_hub_skill_mode(
                     continue;
                 };
                 let yaml = dir.join("agents").join("openai.yaml");
-                let existing = read_text_if_there(&yaml).map_err(|error| {
-                    failed(format!("Couldn't read {}: {error}", yaml.display()))
-                })?;
+                let existing = read_text_to_change(&yaml).map_err(failed)?;
                 let Some(text) =
                     frontmatter::openai_yaml_with_manual_only(existing.as_deref(), manual)
                 else {
