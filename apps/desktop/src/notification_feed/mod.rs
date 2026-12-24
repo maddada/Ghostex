@@ -262,7 +262,7 @@ pub(crate) struct GpuiNotificationFeedItem {
     /// The icon the sidebar draws for the row's computer, after the row's title; `None` with only
     /// this computer. The app fills it as it hands the feed to the panel
     /// (`notification_feed_for_panel`), since the marks live in its store.
-    pub(crate) computer_icon: Option<&'static str>,
+    pub(crate) computer_icon: Option<crate::app::window::native_modal_kit::ComputerGlyph>,
     pub(crate) id: String,
     pub(crate) project_id: String,
     pub(crate) session_id: String,

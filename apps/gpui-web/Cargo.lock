@@ -1675,6 +1675,7 @@ dependencies = [
  "ghostex-gx-core",
  "ghostex-gx-protocol",
  "ghostex-i18n",
+ "ghostex-islands-core",
  "ghostex-paths",
  "ghostex-settings-catalog",
  "gpui",
@@ -1738,6 +1739,8 @@ dependencies = [
  "ghostex-settings-catalog",
  "serde",
  "serde_json",
+ "unicode-segmentation",
+ "unicode-width",
 ]
 
 [[package]]
@@ -1762,6 +1765,10 @@ version = "0.1.0"
 dependencies = [
  "serde_json",
 ]
+
+[[package]]
+name = "ghostex-islands-core"
+version = "0.1.0"
 
 [[package]]
 name = "ghostex-paths"

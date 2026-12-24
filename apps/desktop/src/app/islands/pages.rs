@@ -175,6 +175,24 @@ impl GhostexGpuiApp {
             .update(cx, |pane, cx| pane.show(Shows::Nothing, cx));
     }
 
+    /// Makes the page `surface` shows once more. False when it is no island's.
+    pub(crate) fn open_island_page_again(
+        &mut self,
+        surface: &Entity<CefSurface>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let mut pages = self.islands.pages.iter();
+        let Some(id) =
+            pages.find_map(|(id, page)| (page.surface.as_ref() == Some(surface)).then_some(*id))
+        else {
+            return false;
+        };
+        self.sleep_island_page(id, cx);
+        self.ensure_island_page(id, true, cx);
+        self.show_island_page(id, true, cx);
+        true
+    }
+
     /// Runs the pages on screen. Zoomed out it shows those that run already, and starts only the one
     /// that gets the focus: loading all of them at once is too much for what can be seen of them
     /// there, and most of them are out of view again when the window is back in a lane.
@@ -321,26 +339,34 @@ impl GhostexGpuiApp {
         let profile = self.island_page_profile(page, &tab, cx)?;
         self.rest_page_of_todays_window(page, cx);
         cef::note_flow_page();
-        let browser = CefBrowser::new(
-            self.parent_ns_view,
-            &tab.cef_url(),
-            &profile,
-            pane_prepaint_background_color(),
-            true,
-            None,
-            Some(self.island_page_popups(page, cx)),
-            None,
-            Some(self.island_page_events(page, cx)),
-            Some(self.island_page_media_access(page, tab.profile_id, cx)),
-            None,
-            None,
-            None,
-            None,
-            None,
-            tab.device_view.user_agent(),
-            self.background_page_frame,
-            true,
-        );
+        let popups = self.island_page_popups(page, cx);
+        let events = self.island_page_events(page, cx);
+        let media_access = self.island_page_media_access(page, tab.profile_id, cx);
+        let (parent, frame) = (self.parent_ns_view, self.background_page_frame);
+        let browser = self
+            .cpu_frame_tabs
+            .create(Some(tab.notification_target), || {
+                CefBrowser::new(
+                    parent,
+                    &tab.cef_url(),
+                    &profile,
+                    pane_prepaint_background_color(),
+                    true,
+                    None,
+                    Some(popups),
+                    None,
+                    Some(events),
+                    Some(media_access),
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    tab.device_view.user_agent(),
+                    frame,
+                    true,
+                )
+            });
         let browser = match browser {
             Ok(browser) => Rc::new(browser),
             Err(error) => {
@@ -356,6 +382,7 @@ impl GhostexGpuiApp {
         let background = cef::browser_pane_background();
         let surface = cx.new(|cx| CefSurface::from_browser(name, background, true, browser, cx));
         CefSurface::learn_devtools_target_id(&surface, cx);
+        self.repair_page_if_blank(&surface, tab.notification_target, cx);
         self.relay_browser_page_notifications(&surface, profile, tab.notification_target, cx);
         Some(surface)
     }

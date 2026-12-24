@@ -384,6 +384,10 @@ impl CefBrowser {
 
     pub fn ask_page_keep_awake(&self) {}
 
+    pub fn page_kept_awake_within(&self, _time: std::time::Duration) -> Option<bool> {
+        None
+    }
+
     pub fn ask_about_swipe(&self) -> Option<PageSwipe> {
         None
     }

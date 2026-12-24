@@ -201,7 +201,7 @@ pub(super) fn network(
                     None
                 }
             })
-            .unwrap_or("titlebar/device-desktop.svg");
+            .unwrap_or(crate::app::window::native_modal_kit::ComputerGlyph::PLAIN);
         let drag = machine.filter(|id| can_drag && eligible(id));
         let mut tile = v_flex()
             .id(("mesh-node", index))
@@ -229,10 +229,11 @@ pub(super) fn network(
             .gap(px(4.))
             .px(px(5.))
             .cursor_pointer()
-            .child(super::super::computer_mark::with_here_dot(
-                titlebar_svg_icon(icon, 19., ink),
+            .child(super::super::computer_mark::computer_icon(
+                icon,
                 19.,
                 1.,
+                ink,
                 index == 0 && crate::app::gx_chat::session_directory::mark_this_computer(),
                 quiet,
             ))

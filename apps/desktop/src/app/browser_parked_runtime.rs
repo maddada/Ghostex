@@ -499,11 +499,8 @@ impl GhostexGpuiApp {
     /// saved split, left of a right-docked command pane, the window's full height.
     pub(crate) fn background_browser_page_bounds(&self, window: &gpui::Window) -> Bounds<Pixels> {
         let window_size = window.bounds().size;
-        let workspace_width = crate::app::model::command_pane_workspace_width(
-            window,
-            self.sidebar_width,
-            self.sidebar_layout_collapsed(),
-        );
+        let workspace_width =
+            crate::app::model::command_pane_workspace_width(window, self.sidebar_extent_at_rest());
         let (x, width) = background_browser_page_columns(
             window_size.width.as_f32(),
             workspace_width,

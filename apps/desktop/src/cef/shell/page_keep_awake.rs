@@ -184,6 +184,15 @@ impl CefBrowser {
         })
     }
 
+    /// What the page itself said in the last `time`. Unlike `page_keep_awake`, a page that does not
+    /// answer is `None`: for a caller that would lose what the user typed there.
+    pub fn page_kept_awake_within(&self, time: Duration) -> Option<bool> {
+        PAGE_KEEP_AWAKE_PROBES.with(|probes| {
+            let (keep, at) = probes.borrow().get(&self.identifier())?.answer?;
+            (at.elapsed() < time).then_some(keep)
+        })
+    }
+
     /// Asks the page again unless a question is already on its way.
     pub fn ask_page_keep_awake(&self) {
         let browser = self.browser.borrow().clone();

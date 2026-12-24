@@ -64,10 +64,10 @@ impl Render for BrowserRouteIconDemo {
             .flex()
             .flex_col()
             .gap(px(14.0))
-            .child(row("MacBook Pro", "titlebar/brand-apple.svg"))
-            .child(row("DESKTOP-WIN", "titlebar/brand-windows.svg"))
-            .child(row("m7-arch", "titlebar/brand-arch.svg"))
-            .child(row("box-c31", "titlebar/cloud.svg"))
+            .child(row("MacBook Pro", "titlebar/computers/brand-apple.svg"))
+            .child(row("DESKTOP-WIN", "titlebar/computers/brand-windows.svg"))
+            .child(row("m7-arch", "titlebar/computers/brand-arch.svg"))
+            .child(row("box-c31", "titlebar/computers/cloud.svg"))
     }
 }
 
