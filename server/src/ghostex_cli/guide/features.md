@@ -1774,9 +1774,9 @@ where they are while you open, change and close views.
   there (in Flow, a lane with a coordinator opens the coordinator); with no chat to open, the full
   list slides out instead. A click never starts an agent. Rest the pointer on the column to
   slide the full list out. The column shows the Space you are in; with Home picked it keeps the
-  lanes or projects of the Space you had before. **Hide it fully** leaves only the rail. Until you pick one, Flow
-  keeps the column and Classic hides the sidebar. In a window too narrow for the sidebar,
-  Classic hides the column too, and Flow keeps it. The web app always hides the sidebar fully.
+  lanes or projects of the Space you had before. **Hide it fully**, the default, leaves
+  only the rail. In a window too narrow for the sidebar, Classic hides the column too, and Flow
+  keeps it. The web app always hides the sidebar fully.
 - Reveal active session: the hollow-circle header button expands its section and scrolls
   the active session into view with 50px of space from the top or bottom edge
   (below any pinned headers, where scrolling allows), then blinks its outline

@@ -9,8 +9,6 @@
 
 #[cfg(not(ghostex_web))]
 mod closed;
-#[cfg(not(ghostex_web))]
-pub(crate) use closed::sidebar_leaves_column;
 mod fold;
 #[cfg(not(ghostex_web))]
 mod host;

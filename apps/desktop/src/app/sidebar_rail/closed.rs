@@ -2,7 +2,7 @@
 //! or nothing, and what the work area then does about the macOS lights.
 //!
 //! CDXC:Sidebar 2026-12-24 DECISION:
-//! User, on what a closed sidebar leaves: "The lanes stay", and of Classic, whose work area then starts further right: "i think this should be a setting honestly and user can pick whether to keep things shown or just fully hide the sidebar (which would revert to how we're showing the sidebar in classic now basically." With the column the work area starts past the lights and has nothing to step around; without it the work area starts at the rail and steps around them (`work_area_card_notch`), in both layouts.
+//! User, on what a closed sidebar leaves: "The lanes stay", and of Classic, whose work area then starts further right: "i think this should be a setting honestly and user can pick whether to keep things shown or just fully hide the sidebar (which would revert to how we're showing the sidebar in classic now basically." With the column the work area starts past the lights and has nothing to step around; without it the work area starts at the rail and steps around them (`work_area_card_notch`), in both layouts. "pls make the one that hides it fully the default option. i'll play with both and decide which to keep. think we dont need both": hidden until the user picks the column, in both layouts.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -13,7 +13,7 @@ use super::RAIL_WIDTH;
 use crate::GhostexGpuiApp;
 use crate::app::helpers::{WORK_AREA_FRAME_BORDER, WORK_AREA_FRAME_MARGIN, mac_lights_tab_right};
 
-/// The setting: "column" or "hidden"; without either, the column in Flow only.
+/// The setting: "column" or "hidden", which is the default.
 const SETTING: &str = "sidebarWhenClosed";
 
 /// As wide as takes the work area past the macOS lights, and the same where there are none.
@@ -22,12 +22,8 @@ const COLUMN_WIDTH: f32 = 37.0;
 /// The frame's gutter beside the sidebar or the column: the divider's 1pt counts toward it.
 const GUTTER: f32 = WORK_AREA_FRAME_MARGIN - crate::app::consts::SIDEBAR_DIVIDER_WIDTH;
 
-/// What the window drawn last does, for Settings to show while the user has picked neither.
+/// What the window drawn last does, to notice a change of it.
 static LEAVES_COLUMN: AtomicBool = AtomicBool::new(false);
-
-pub(crate) fn sidebar_leaves_column() -> bool {
-    LEAVES_COLUMN.load(Ordering::Relaxed)
-}
 
 impl GhostexGpuiApp {
     /// Whether closing the sidebar leaves the narrow column.
@@ -38,11 +34,7 @@ impl GhostexGpuiApp {
             return false;
         }
         let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
-        match settings.object().get(SETTING).and_then(Value::as_str) {
-            Some("column") => true,
-            Some("hidden") => false,
-            _ => self.islands_on(),
-        }
+        settings.object().get(SETTING).and_then(Value::as_str) == Some("column")
     }
 
     /// Called with every draw of the window: the setting and the layout can both change it.

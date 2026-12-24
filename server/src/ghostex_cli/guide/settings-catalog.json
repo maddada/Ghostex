@@ -1005,13 +1005,13 @@
     {
       "key": "sidebarWhenClosed",
       "title": "When the sidebar is closed",
-      "subtitle": "Keep a narrow column of your lanes or projects beside the icons, or hide the sidebar fully. Until you pick one, Ghostex Flow keeps the column and Ghostex Classic hides the sidebar. Also in the menu that opens when you right-click Toggle sidebar.",
+      "subtitle": "Hide the sidebar fully (the default), or keep a narrow column of your lanes or projects beside the icons. Also in the menu that opens when you right-click Toggle sidebar.",
       "tab": "sidebarLook",
       "tabTitle": "Sidebar",
       "section": "sidebarLook",
       "sectionTitle": "Sidebar look",
       "type": "enum",
-      "default": "",
+      "default": "hidden",
       "options": [
         {
           "label": "Keep a narrow column",

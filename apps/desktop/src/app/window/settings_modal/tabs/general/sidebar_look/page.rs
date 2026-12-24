@@ -606,26 +606,17 @@ fn layout_rows(
     #[cfg(not(ghostex_web))]
     if g.visible(s, "sidebarWhenClosed") {
         let picked = g.values.string("sidebarWhenClosed");
-        // Until the user picks one it is what the window they use does.
-        let shown = match (
-            picked.as_str(),
-            crate::app::sidebar_rail::sidebar_leaves_column(),
-        ) {
-            ("", true) => "column",
-            ("", false) => "hidden",
-            (picked, _) => picked,
-        };
         rows.push((
             "sidebarWhenClosed",
             segmented_field(
                 &g.p,
                 "sidebarWhenClosed",
                 RowSpec::new("When the sidebar is closed")
-                    .description("Keep a narrow column of your lanes or projects beside the icons, or hide the sidebar fully.")
+                    .description("Hide the sidebar fully (the default), or keep a narrow column of your lanes or projects beside the icons.")
                     .modified(g.values.is_modified("sidebarWhenClosed")),
                 Some(reset_key::<GeneralTab>("sidebarWhenClosed")),
                 &g.options("SIDEBAR_WHEN_CLOSED_OPTIONS"),
-                Some(shown),
+                Some(picked.as_str()),
                 None,
                 |page: &mut GeneralTab, next, _window, cx| {
                     save(page, "sidebarWhenClosed", json!(next), cx)
