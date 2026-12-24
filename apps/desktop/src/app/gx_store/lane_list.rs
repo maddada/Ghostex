@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use ghostex_gx_core::flow_lanes::{flow_lane_of_group, flow_lane_projects};
+use ghostex_gx_core::flow_lanes::{FlowLane, flow_lane_of_group, flow_lane_projects};
 use ghostex_gx_core::{
     GroupCore, GroupView, LaneGroups, RowNesting, SessionView, SidebarInputs, SidebarMenus,
     menu_to_json,
@@ -56,6 +56,7 @@ struct DrawnLane {
     core: Arc<GroupCore>,
     /// The buttons of its project's header, which its own start with.
     project: Option<Arc<Vec<Value>>>,
+    can_start: bool,
     group: NativeSidebarGroup,
 }
 
@@ -118,6 +119,7 @@ impl GhostexGpuiApp {
         let list = &mut self.gx_store.sidebar_list;
         list.update_lanes(Some(lanes), now_ms());
         self.gx_store_draw_lanes(cx);
+        self.gx_store_update_narrow_column(&Default::default(), cx);
     }
 
     /// Brings what the sidebar draws of the lanes up to date, and returns how many of them changed.
@@ -147,8 +149,9 @@ impl GhostexGpuiApp {
                 .filter_map(|chat| host.row(&store.unified_sidebar, chat))
                 .collect();
             let lane = flow_lane_of_group(&core.group_id);
+            let lane = lane.and_then(|lane| list?.lane(lane));
+            let can_start = lane.is_none_or(FlowLane::can_start_chat);
             let project = lane
-                .and_then(|lane| list?.lane(lane))
                 .and_then(|lane| {
                     let projects = flow_lane_projects(store.core.presentation(), lane);
                     projects.into_iter().next()
@@ -158,20 +161,26 @@ impl GhostexGpuiApp {
                     Some(store.unified_sidebar.group(&group)?.header_actions.clone())
                 });
             let known = known_lanes.remove(&core.group_id);
-            let known = known.filter(|known| known.is(group, &sessions, project.as_ref()));
+            let known = known.filter(|known| {
+                known.can_start == can_start && known.is(group, &sessions, project.as_ref())
+            });
             let drawn = known.unwrap_or_else(|| {
                 changed += 1;
                 let menus = menus.get_or_insert_with(|| {
                     SidebarMenus::new(&store.core, view, inputs, &menu_host, now_ms())
                 });
                 let project_actions = project.as_deref().map(Vec::as_slice);
-                let actions =
-                    lane_header_actions(&core.group_id, project_actions.unwrap_or_default());
+                let actions = lane_header_actions(
+                    &core.group_id,
+                    project_actions.unwrap_or_default(),
+                    can_start,
+                );
                 // The menu is made as it opens: it says what the lane can do at that moment.
                 let menu = Arc::new(Value::Null);
                 DrawnLane {
                     core: core.clone(),
                     project,
+                    can_start,
                     group: group_element(group, menus, sessions, (menu, Arc::new(actions))),
                 }
             });

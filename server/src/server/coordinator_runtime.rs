@@ -29,6 +29,8 @@ use super::coordinator_report_retry::{
 };
 
 const TICK: Duration = Duration::from_secs(2);
+/// How long a changed card waits for others changing with it before the pass it wakes.
+const CARD_WAKE_GATHER: Duration = Duration::from_millis(200);
 /// A thread must stay out of work this long before its turn counts as finished: hooks and title
 /// observation can dip between tool calls.
 const FINISH_STABILITY_MS: i64 = 4_000;
@@ -815,7 +817,7 @@ fn auto_resolve_finished_item_threads(
             {
                 continue;
             }
-            if coordinators::set_thread_finished_by_itself(db, &tkey.0, &tkey.1).unwrap_or(false) {
+            if set_thread_resolved(db, &tkey.0, &tkey.1, true).unwrap_or(false) {
                 coordinators::clear_read_grants(db, &tkey.0, &tkey.1);
                 if !changed_sessions.contains(&tkey) {
                     changed_sessions.push(tkey);
@@ -885,6 +887,8 @@ pub(crate) fn start_coordinator_runtime(state: Arc<AppState>) {
             tokio::select! {
                 _ = shutdown.recv() => break,
                 _ = clock.tick() => {}
+                // Several cards of one moment take one pass.
+                () = coordinators::thread_card_change() => tokio::time::sleep(CARD_WAKE_GATHER).await,
             }
             let ticking = state.clone();
             let ticking_memory = memory.clone();
@@ -2472,10 +2476,11 @@ async fn flush_post_compaction_batch(
                         );
                         if auto_resolve_thread {
                             if let Ok(db) = open_gxserver_database(&settle_state.paths) {
-                                let _ = coordinators::set_thread_finished_by_itself(
+                                let _ = set_thread_resolved(
                                     &db,
                                     &thread.project_id,
                                     &thread.session_id,
+                                    true,
                                 );
                                 any_auto_resolved = true;
                             }
@@ -3374,13 +3379,12 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                     || coordinators::is_smoke_or_test_text(&report.thread.task)
                 {
                     let leftover_state = state.clone();
-                    let exclude = vec![coordinator.clone(), report.thread.key()];
-                    let since = report.thread.created_at.clone();
+                    let opener = report.thread.key();
                     tokio::task::spawn_blocking(move || {
                         let db = open_gxserver_database(&leftover_state.paths).ok()?;
                         let repo =
                             DomainRepository::new(&db, leftover_state.metadata.server_id.as_str());
-                        coordinators::leftover_sessions_note(&repo, &exclude, Some(&since))
+                        coordinators::leftover_sessions_note(&repo, &opener)
                     })
                     .await
                     .ok()
@@ -4148,10 +4152,11 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                                     })
                                     .unwrap_or(0);
                             if !is_reusable_thread(&title, &thread.task, finished_count, runtime) {
-                                let _ = coordinators::set_thread_finished_by_itself(
+                                let _ = set_thread_resolved(
                                     &db,
                                     &thread.project_id,
                                     &thread.session_id,
+                                    true,
                                 );
                                 coordinators::clear_read_grants(
                                     &db,

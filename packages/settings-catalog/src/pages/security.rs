@@ -7,7 +7,22 @@ use crate::rows::{row, section, Section};
 ///
 /// CDXC:Permissions 2026-12-08 DECISION: the user (Q795) merged Security into one Permissions page; these sections sit at the bottom of it (pages/permissions.rs) and the old `security` page id opens Permissions.
 pub(crate) fn sections() -> Vec<Section> {
-    vec![approvals(), still_asks(), helper_names(), log()]
+    vec![
+        agent_changes(),
+        approvals(),
+        still_asks(),
+        helper_names(),
+        log(),
+    ]
+}
+
+/// "Changes by agents" (`/api/agentControls`, server/src/agent_controls/).
+fn agent_changes() -> Section {
+    section(
+        "agentChanges",
+        "Changes by agents",
+        vec![row("agentChanges", "Changes by agents", "What agents changed in Ghostex on this computer, newest first: settings, features, extensions, models, projects, Spaces and Control panel switches. Each says which chat did it and when, with Undo. `ghostex changes` reads the same list.")],
+    )
 }
 
 /*
@@ -29,7 +44,7 @@ fn still_asks() -> Section {
     section(
         "stillAsks",
         "What still asks",
-        vec![row("stillAsks", "What still asks", "What asks for an Approve on this computer: a phone or computer asking to pair, a Collab guest's message in a share set to Ask me, and, when an agent asks, turning on Easy Connect, letting a device connect through it, sharing a chat or turning on Send mode. Everything else works without asking, and your own clicks never ask.")],
+        vec![row("stillAsks", "What still asks", "What asks for an Approve on this computer: a phone or computer asking to pair, a Collab guest's message in a share set to Ask me, and, when an agent asks, turning on Easy Connect, letting a device connect through it, sharing a chat, turning on Send mode, changing which model new threads use, turning a feature or extension on, or waking a sleeping computer. Everything else works without asking, and your own clicks never ask.")],
     )
 }
 

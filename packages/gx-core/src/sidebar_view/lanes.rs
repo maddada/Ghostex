@@ -57,6 +57,8 @@ pub struct LanePlan {
     pub pages: Vec<LanePage>,
     /// The user hid it, and it is listed because Show Hidden is on.
     pub hidden: bool,
+    /// What its header stands for is on a computer that is not connected.
+    pub out_of_reach: bool,
     /// Ghostex AI, with a row for each computer.
     pub home: bool,
     /// A chat on a line of its own among Ghostex Classic's projects (`placed_chats.rs`).
@@ -244,7 +246,7 @@ fn plan(group: &LaneGroup) -> GroupPlan {
         rows: group.rows.iter().map(row).collect(),
         project: None,
         remote_machine: None,
-        is_stale: false,
+        is_stale: group.plan.out_of_reach,
         machine_names: Vec::new(),
         action_target: None,
         folded_worktrees: Vec::new(),
@@ -360,7 +362,7 @@ impl LanePlan {
 }
 
 /// The dots of a folded lane, one at most: what waits for the user first, then what runs.
-fn status_of<'a>(rows: impl Iterator<Item = &'a SessionView>) -> FoldedStatus {
+pub(super) fn status_of<'a>(rows: impl Iterator<Item = &'a SessionView>) -> FoldedStatus {
     let mut all = FoldedStatus::default();
     for row in rows.map(|session| &session.row) {
         let mut own = FoldedStatus::default();

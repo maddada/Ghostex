@@ -178,6 +178,15 @@ pub(crate) async fn handle_resolve_coordinator_thread_http(
         Ok(result) => result,
         Err(error) => return fail(error),
     };
+    if resolved && !close_session {
+        // Kept open on purpose, so it does not close by itself later either.
+        let _ = with_repository(state, |db, _| {
+            crate::coordinators::keep_finished_worker_open(
+                db,
+                &(String::new(), project_id.clone(), session_id.clone()),
+            )
+        });
+    }
     if resolved {
         crate::session_chat_send_failure::clear_send_failure(state, &project_id, &session_id);
     }

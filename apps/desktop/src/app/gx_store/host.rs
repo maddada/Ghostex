@@ -225,6 +225,9 @@ pub(crate) struct GxStoreHost {
     pub(super) indicators: super::indicators::IndicatorsHost,
     /// Ghostex Flow's lanes, alive only while this window shows them (flow_lanes.rs).
     pub(super) flow_lanes: super::flow_lanes::FlowLanesHost,
+    /// What the closed sidebar's narrow column shows (narrow_column.rs).
+    #[cfg(not(ghostex_web))]
+    pub(crate) narrow_column: super::narrow_column::NarrowColumnHost,
     /// Where the user put chats in Ghostex Classic's list (`chat_places.rs`).
     pub(super) chat_places: super::chat_places::ChatPlacesHost,
     /// Whose browser sign-ins the pages of a Space open with (flow_sign_ins.rs).

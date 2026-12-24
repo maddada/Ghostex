@@ -41,6 +41,7 @@ mod machine_disable;
 mod modals;
 mod open;
 mod plan;
+mod press;
 mod read_only;
 mod recently_closed;
 mod reload;
@@ -72,11 +73,11 @@ pub use close_confirm::{
 };
 pub use delayed_send::{delayed_send_seed, owns_delayed_send_command, plan_delayed_send_action};
 pub use flags::{
-    apply_flags_answer, owns_flags_message, plan_flags_request, FlagsFollowUp, FlagsRequest,
-    SessionFlags, FLAGS_MESSAGE_TYPES,
+    owns_flags_message, plan_flags_request, FlagsRequest, SessionFlags, FLAGS_MESSAGE_TYPES,
 };
 pub use fork::{
-    apply_fork_answer, owns_fork_message, plan_fork_request, ForkFollowUp, ForkRequest,
+    apply_fork_answer, forked_session, owns_fork_message, plan_fork_request, ForkFollowUp,
+    ForkRequest,
 };
 pub use generate_title::{
     plan_generate_session_title, title_command_runs_agy, TITLE_COMMAND_AGY_REFUSAL,
@@ -104,6 +105,7 @@ pub use open::{
     new_coordinator_modal_payload, owns_open_command, plan_open_action, OPEN_COMMAND_TYPES,
 };
 pub use plan::{ActionEffect, SidebarActionPlan, ToastButton, ToastLevel};
+pub use press::{session_press, SessionPress};
 pub use read_only::{
     plan_read_only_action, plan_remote_project_open, RemoteProjectOpen, READ_ONLY_MESSAGE_TYPES,
     REMOTE_SSH_OPEN_TARGET_IDS,

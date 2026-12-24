@@ -125,6 +125,8 @@ pub struct MenusState {
     /// The account the user picked for a busy chat, while its "A task is running" card asks how to
     /// switch (`menus/busy_switch.rs`).
     pub busy_switch: Option<crate::menus::busy_switch::BusySwitchPick>,
+    /// A pick of another account that gxserver does not report on yet (`menus/switch_press.rs`).
+    pub switch_press: Option<crate::menus::switch_press::SwitchPress>,
 
     /// The descriptor id of the option dispatch in flight, or `None`.
     pub option_dispatch_id: Option<String>,
@@ -181,6 +183,7 @@ impl Default for MenusState {
             accounts_hidden_since_read: false,
             account_switch: AccountSwitchState::default(),
             busy_switch: None,
+            switch_press: None,
             option_dispatch_id: None,
             option_switching: false,
             dispatch_run: None,

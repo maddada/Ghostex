@@ -328,6 +328,31 @@ impl GhostexGpuiApp {
                     gpui_open_external_url(url, cx);
                 }
             }
+            "openPage" => {
+                let text = |key: &str| {
+                    request
+                        .payload
+                        .get(key)
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                };
+                let page = text("page").unwrap_or_default();
+                let coordinator = text("projectId").zip(text("sessionId"));
+                let machine = MachineId::Remote(remote_machine_id.to_string());
+                if let Some(window) = window {
+                    let _ = self.open_agent_page(&page, machine, coordinator, window, cx);
+                } else if let Some(main_window) = self.main_window_handle {
+                    let app = cx.entity().downgrade();
+                    cx.defer(move |cx| {
+                        let _ = main_window.update(cx, |_, window, cx| {
+                            let _ = app.update(cx, |app, cx| {
+                                let _ =
+                                    app.open_agent_page(&page, machine, coordinator, window, cx);
+                            });
+                        });
+                    });
+                }
+            }
             "openSettings" => {
                 let mut message = json!({ "modal": "settings", "type": "open" });
                 if let Some(tab) = request.payload.get("tab").and_then(Value::as_str) {

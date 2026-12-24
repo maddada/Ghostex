@@ -15,6 +15,9 @@ pub(crate) const PEER_ALLOWED_ENDPOINTS: &[&str] = &[
     super::probe::ENDPOINT,
     // CDXC:FreeComputers 2026-12-23 DECISION: User (the page "Knowing which computers are free for agents"): your own connected computers with Agent access on may read whether this computer is in use, since when, and how much room it has; nothing says why, and nothing can be changed. A pair from before this refuses it and shows as "update to see this".
     crate::free_computers::READ_ENDPOINT,
+    // Which expiring limit resets this computer asked the user about, by a hash, and the answer, so
+    // an account saved on several computers gets one question (accounts/reset_asks/peers.rs).
+    crate::accounts::reset_asks::READ_ENDPOINT,
     "/api/listProjects",
     "/api/listRecentProjects",
     "/api/listSessions",
@@ -101,6 +104,9 @@ pub(crate) const PEER_ALLOWED_ENDPOINTS: &[&str] = &[
     // That computer's gxserver reads and closes its own subworkers here (agents/subworker_links/
     // remote.rs). Never relayed.
     "/api/subworkerSessions",
+    // Reads and closes a finished worker here of a coordinator there (server/
+    // finished_worker_runtime.rs). Never relayed.
+    "/api/finishedWorkers",
     // Repoints `remoteCoordinatorThreadOf` on a session here when its coordinator computer moves
     // the remote thread link to another coordinator on that same computer. Never relayed.
     "/api/repointRemoteCoordinatorThread",

@@ -282,6 +282,10 @@ pub(crate) struct SidebarRailState {
     /// Counts the pointer's moves between halves, so a dwell that ended elsewhere does nothing.
     #[cfg(not(ghostex_web))]
     pub(crate) reveal_generation: u64,
+    /// The sidebar was just closed from the rail, or the column pressed: nothing floats out until
+    /// the pointer has left.
+    #[cfg(not(ghostex_web))]
+    pub(crate) reveal_held: bool,
     /// The rail armed the reveal, so leaving it disarms what it armed.
     #[cfg(not(ghostex_web))]
     pub(crate) reveal_armed: bool,
