@@ -9,6 +9,23 @@ use gpui::{
 use gpui_component::tooltip::ManagedTooltipExt as _;
 use serde_json::{Value, json};
 
+/// A card's words in the reader's language, and how to draw them: the chat core's own spans
+/// (`display`) are for the words as they were sent.
+fn sent_words<'a>(
+    notice: &'a serde_json::Value,
+    key: &str,
+    display: &str,
+) -> (String, &'a serde_json::Value) {
+    let sent = text(notice, key);
+    let words = ghostex_i18n::tr_sent(&sent);
+    let display = if words == sent {
+        &notice[display]
+    } else {
+        &serde_json::Value::Null
+    };
+    (words, display)
+}
+
 impl NativeChatView {
     /// CDXC:SessionChat 2026-10-11 DECISION: User picked the proposed notices design: a notice is a tone card (tone_card.rs) washed in the tone the chat core gives it, with its actions in the footer (the account switch first and filled, Terminal view beside it, Dismiss quiet at the right end); this supersedes the 2026-09-16 rule that notices are the shared status card. The `/resume` picker, pass-through and side-question cards keep their own shells. User (2026-09-16): no "Selected in terminal" badge on any picker row, in any state.
     pub(crate) fn render_notice(
@@ -211,12 +228,12 @@ impl NativeChatView {
             ));
         }
         if !collapsed && !panel && !approval && notice["detail"].is_string() {
-            let detail_text = text(notice, "detail");
+            let (detail_text, detail_display) = sent_words(notice, "detail", "detailDisplay");
             body.push(
                 div()
                     .line_height(px(19.6 * p.scale))
                     .child(super::approval_text::render_inline(
-                        &notice["detailDisplay"],
+                        detail_display,
                         &detail_text,
                         p,
                     ))
@@ -839,7 +856,7 @@ impl NativeChatView {
         let title_display = if approval {
             Some(&notice["approval"]["titleDisplay"])
         } else if panel_title.is_none() {
-            Some(&notice["titleDisplay"])
+            Some(sent_words(notice, "title", "titleDisplay").1)
         } else {
             None
         };
@@ -850,7 +867,7 @@ impl NativeChatView {
                 title: if approval {
                     text(&notice["approval"], "title")
                 } else {
-                    panel_title.unwrap_or_else(|| text(notice, "title"))
+                    panel_title.unwrap_or_else(|| sent_words(notice, "title", "titleDisplay").0)
                 },
                 detail: text(&notice["approval"], "source"),
                 trailing,

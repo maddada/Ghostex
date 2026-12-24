@@ -108,8 +108,10 @@ pub fn document_with(
     };
 
     let card = gates::card_projection(state, prompt.as_ref());
+    into.safety_stop = crate::questions::model_switch::project(state);
     into.question_card = QuestionCard {
-        visible: gates::question_card_visible(state, prompt.as_ref(), notice.as_ref()),
+        visible: into.safety_stop.is_none()
+            && gates::question_card_visible(state, prompt.as_ref(), notice.as_ref()),
         question_index: card.index as u32,
         controls: question_answer_controls(
             &card.drafts,
@@ -267,6 +269,12 @@ fn decorate_notice(raw: &Value, notice: &TerminalNotice, agent: Option<&str>) ->
     // One wording for a message that did not go out, on every card (composer/delivery_card.rs).
     if notice.send_failure.is_some() {
         object.insert("title".to_string(), json!("Not sent"));
+        if let Some(reason) = raw.get("detail").and_then(Value::as_str) {
+            object.insert(
+                "detail".to_string(),
+                json!(crate::composer::delivery_words::note_words(reason)),
+            );
+        }
     }
     object.insert(
         "collapsedChoiceCount".to_string(),

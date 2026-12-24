@@ -1108,13 +1108,32 @@ impl UnifiedSidebarHost {
     }
 }
 
-/// This computer always, then every remote machine the host feeds into the store, under the names
-/// their tabs carry.
+/// This computer always, then every connected machine the host feeds into the store, under the
+/// names their tabs carry.
 pub(super) fn unified_machines(
     core: &Core,
     list_inputs: &SidebarInputs,
 ) -> Vec<(MachineId, String)> {
-    let store = core.presentation();
+    // A computer that is not connected gives no cards.
+    machines_that(list_inputs, |machine| {
+        unified_shows_machine(core.presentation(), machine)
+    })
+}
+
+/// The machines whose chats Ghostex Flow lists.
+///
+/// CDXC:Islands 2026-12-24 DECISION: User (Q98) picked "Keep them, faded, as in Classic" for the chats of a computer that is not connected. So Flow lists the last chats it knew there, faded, and nothing they said last counts as running or waiting. The Unified list leaves them out (CDXC:Sidebar 2026-11-05 in gx-core unified_sidebar/machines.rs), which Flow did too until then.
+#[cfg_attr(ghostex_web, allow(dead_code))]
+pub(super) fn flow_machines(core: &Core, list_inputs: &SidebarInputs) -> Vec<(MachineId, String)> {
+    machines_that(list_inputs, |machine| {
+        core.presentation().loaded(machine).is_some()
+    })
+}
+
+fn machines_that(
+    list_inputs: &SidebarInputs,
+    shows: impl Fn(&MachineId) -> bool,
+) -> Vec<(MachineId, String)> {
     let mut machines: Vec<(MachineId, String)> = vec![(MachineId::Local, "Local".to_string())];
     for tab in &list_inputs.host.machines {
         if tab.machine_id == LOCAL_MACHINE_ID {
@@ -1122,8 +1141,7 @@ pub(super) fn unified_machines(
             continue;
         }
         let machine = MachineId::Remote(tab.machine_id.clone());
-        // A computer that is not connected gives no cards (`unified_shows_machine`).
-        if tab.fed && !tab.this_computer && unified_shows_machine(store, &machine) {
+        if tab.fed && !tab.this_computer && shows(&machine) {
             machines.push((machine, tab.label.clone()));
         }
     }

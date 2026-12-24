@@ -1,5 +1,5 @@
-//! What a lane has in its header that a project has not (project_header.rs draws both): the crown
-//! of the coordinator it stands for, how that one is doing, and what a click and its menu do.
+//! What a lane has in its header that a project has not (project_header.rs draws both): its
+//! tile, how the coordinator it stands for is doing, and what a click and its menu do.
 
 use std::rc::Rc;
 
@@ -31,9 +31,13 @@ const BUTTON_ICON: f32 = 14.0;
 
 /// The buttons of a lane's header, in the places a project's has them (gx-core
 /// `sidebar_menu/header.rs`): More, New chat here and, from its main `project`, the menu of
-/// everything else that can be started. The chats without a lane have just the new chat, and
+/// everything else that can be started; just More while its computer is out of reach. The chats without a lane have just the new chat, and
 /// Ghostex AI has none.
-pub(crate) fn lane_header_actions(group_id: &str, project: &[Value]) -> Vec<Value> {
+pub(crate) fn lane_header_actions(
+    group_id: &str,
+    project: &[Value],
+    can_start: bool,
+) -> Vec<Value> {
     if group_id == FLOW_GHOSTEX_AI_GROUP {
         return Vec::new();
     }
@@ -49,12 +53,15 @@ pub(crate) fn lane_header_actions(group_id: &str, project: &[Value]) -> Vec<Valu
     if lane.is_none() {
         return vec![new_chat("newLooseChat")];
     }
+    let more = json!({ "label": "More", "icon": "dots", "opensLaneMenu": true });
+    if !can_start {
+        return vec![more];
+    }
     let mut new_chat = new_chat("newChat");
     let launcher = project.iter().find(|item| item["split"] == "end");
     if launcher.is_some() {
         new_chat["split"] = json!("start");
     }
-    let more = json!({ "label": "More", "icon": "dots", "opensLaneMenu": true });
     let own = [more, new_chat].into_iter();
     own.chain(launcher.cloned()).collect()
 }
@@ -79,6 +86,8 @@ impl GhostexGpuiApp {
         let app = cx.weak_entity();
         let (of_tooltip, of_menu, of_click) = (lane.clone(), lane.clone(), lane.clone());
         let fold = self.gx_store_flow_fold_of(&group.group_id);
+        // Its chat can't be opened then, as its row in Classic.
+        let is_stale = group.is_stale;
         Some(LaneHeader {
             mark: self.lane_header_mark(group, lane.as_deref(), hovered, appearance, cx),
             is_naming: lane.as_ref().is_some_and(|lane| {
@@ -90,18 +99,16 @@ impl GhostexGpuiApp {
             highlighted: focused || view.holds_focus,
             visible,
             // Without a lane there is nothing but the chats it lists.
-            quiet: view.plan.recent.is_some()
-                && group.sessions.is_empty()
-                && view.plan.pages.is_empty(),
+            quiet: view.plan.no_lane && group.sessions.is_empty() && view.plan.pages.is_empty(),
             tooltip: Rc::new(move |cx: &App| {
                 let app = app.upgrade()?;
                 app.read(cx).flow_lane_tooltip(of_tooltip.as_deref()?)
             }),
             menu: Rc::new(move |app, cx| app.flow_lane_menu(of_menu.as_deref()?, cx)),
             open: Rc::new(move |app, window, cx| match (&of_click, &fold) {
-                (Some(lane), _) => app.open_flow_lane(lane, window, cx),
-                (None, Some(fold)) => app.toggle_flow_fold(fold.clone(), cx),
-                (None, None) => {}
+                (Some(lane), _) if !is_stale => app.open_flow_lane(lane, window, cx),
+                (_, Some(fold)) => app.toggle_flow_fold(fold.clone(), cx),
+                (_, None) => {}
             }),
             lead,
             view,

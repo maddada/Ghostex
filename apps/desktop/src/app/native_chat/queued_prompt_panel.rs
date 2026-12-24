@@ -4,7 +4,7 @@
 //! `ghostex_gx_chat_core::composer::queue::queue_row_pictures`.
 
 use super::chat_text_look::{PROSE_LINE_HEIGHT, PROSE_SIZE};
-use super::dock_ask_modal::{PANEL_PAD_X, TEXT_LEAD};
+use super::dock_ask_modal::PANEL_PAD_X;
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -76,29 +76,20 @@ impl NativeChatView {
         } else {
             text(&row, "waitLabel")
         };
-        let band = self.panel_band(status, None, p, cx);
+        let band = self.panel_band(
+            Some(Self::panel_mark("titlebar/clock.svg", p.muted, "", p)),
+            status,
+            None,
+            p,
+            cx,
+        );
 
         let title_line = PROSE_LINE_HEIGHT + 3.0;
         let head = div()
             .flex()
             .flex_shrink_0()
-            .items_start()
-            .gap(px(10.0 * s))
             .px(px(PANEL_PAD_X * s))
             .pb(px(10.0 * s))
-            .child(
-                div()
-                    .h(px(title_line * s))
-                    .flex()
-                    .items_center()
-                    .flex_shrink_0()
-                    .child(
-                        svg()
-                            .path("titlebar/clock.svg")
-                            .size(px(14.0 * s))
-                            .text_color(p.muted),
-                    ),
-            )
             .child(
                 div()
                     .id("queued-prompt-title")
@@ -218,8 +209,7 @@ impl NativeChatView {
                         .child(
                             div()
                                 .relative()
-                                .pl(px((PANEL_PAD_X + TEXT_LEAD) * s))
-                                .pr(px(PANEL_PAD_X * s))
+                                .px(px(PANEL_PAD_X * s))
                                 .pb(px(18.0 * s))
                                 .child(column)
                                 .child(measure(1, measured)),

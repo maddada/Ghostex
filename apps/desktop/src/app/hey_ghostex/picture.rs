@@ -82,6 +82,27 @@ pub(super) fn preview(
     ))
 }
 
+/// `picture`, a whole circled part, as small as the card shows it: its middle, in the card's shape.
+pub(super) fn small(picture: &RgbaImage, shape: (f32, f32), scale: f32) -> RgbaImage {
+    let (width, height) = (picture.width() as f32, picture.height() as f32);
+    let share = (width / shape.0).min(height / shape.1);
+    let (wide, high) = (shape.0 * share, shape.1 * share);
+    let part = image::imageops::crop_imm(
+        picture,
+        ((width - wide) / 2.0) as u32,
+        ((height - high) / 2.0) as u32,
+        (wide as u32).max(1),
+        (high as u32).max(1),
+    )
+    .to_image();
+    image::imageops::resize(
+        &part,
+        (shape.0 * scale).round() as u32,
+        (shape.1 * scale).round() as u32,
+        image::imageops::FilterType::Triangle,
+    )
+}
+
 fn cut_part(
     shot: &RgbaImage,
     screen: gpui::Size<Pixels>,

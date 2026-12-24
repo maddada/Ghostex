@@ -463,9 +463,11 @@ impl GhostexGpuiApp {
                 });
             }
             if terminal {
+                self.web_wake_shown_terminal(&session, cx);
                 self.ensure_terminal(&session, cx);
             }
         }
+        self.web_remember_open_session();
         cx.notify();
     }
 }
@@ -500,7 +502,7 @@ impl GhostexGpuiApp {
 impl Render for GhostexGpuiApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // No chat has drawn in this frame yet (window/toast/placement.rs).
-        crate::app::window::toast::begin_toast_frame();
+        crate::app::window::toast::begin_toast_frame(cx.entity_id());
         if crate::app::collab_guest::guest().is_some() {
             return self.render_collab_guest_shell(window, cx);
         }
@@ -811,7 +813,7 @@ impl Render for GhostexGpuiApp {
             )
             .children(self.render_web_git_menu(cx))
             .children(self.render_web_privacy_dialog(cx))
-            .children(self.render_web_toasts(cx))
+            .children(self.render_web_toasts())
             .into_any_element()
     }
 }

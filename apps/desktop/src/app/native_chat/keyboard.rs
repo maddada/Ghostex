@@ -988,8 +988,8 @@ impl NativeChatView {
             return true;
         }
         if action_id == "inboxMarkRead" {
-            // Only a row whose own clear answer is Seen: a to-do's Not needed or an ask's Dismiss
-            // never goes on a key meant for reading.
+            // Only a row whose own clear answer is Seen: an ask's or a to-do's Dismiss never
+            // goes on a key meant for reading.
             if row["dismiss"].is_object() && row["dismissLabel"].as_str() == Some("Seen") {
                 self.invoke(row["dismiss"].clone(), cx);
             }
@@ -1026,7 +1026,7 @@ pub(super) fn is_question_step_keystroke(keystroke: &gpui::Keystroke) -> bool {
 
 /// Whether `keystroke` matches the user's configured chord for `action_id` in Settings > Hotkeys
 /// (including single keys like `up`, `down`, `enter`, `e`, `s`).
-pub(super) fn matches_configured_inbox_hotkey(
+pub(crate) fn matches_configured_inbox_hotkey(
     action_id: &str,
     keystroke: &gpui::Keystroke,
 ) -> bool {

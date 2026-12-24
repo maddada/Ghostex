@@ -164,7 +164,13 @@ async fn a_card_goes_after_its_answer_even_when_the_agent_never_reports_it() {
     assert_eq!(shown_command(&chat).as_deref(), Some("git push"));
 
     autopilot_allows(&chat, &card).await;
-    tokio::time::sleep(Duration::from_millis(1500)).await;
+    // Two looks follow an answer, at 0.4 s and 3 s after that; either may take the card away.
+    for _ in 0..60 {
+        if shown_command(&chat).is_none() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     assert_eq!(shown_command(&chat), None);
     assert_eq!(chat.runtime("/agentActivity/activity"), "working");
     drop(host);

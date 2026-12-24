@@ -1,6 +1,6 @@
 //! Server links, the dialing side (GitHub #674; the decision is CDXC:ServerLinks 2026-12-05 in
 //! server_links.rs): this gxserver keeps an Easy Connect tunnel to each computer it linked with,
-//! asks it for its agents' grant every minute (signed with this computer's pairing device key),
+//! asks it for its agents' grant every half minute (signed with this computer's pairing device key),
 //! registers it as a connected computer, and, after `ghostex computers add` here, asks it to pair
 //! back. It also answers `/api/serverLinks` for this computer's own CLI and apps.
 
@@ -29,8 +29,9 @@ use super::server_links::{
     SERVER_LINK_ENDPOINT,
 };
 
-/// How often a linked computer is asked for a fresh grant (it lasts 180 s there).
-const RENEW_EVERY: Duration = Duration::from_secs(60);
+/// How often a linked computer is asked for a fresh grant (it lasts 180 s there). It is also how
+/// soon one that went off is noticed (`note_away`).
+const RENEW_EVERY: Duration = Duration::from_secs(30);
 /// How often a pairing that waits for the owner is asked about.
 const PAIRING_POLL_EVERY: Duration = Duration::from_secs(3);
 /// A failed ask to pair back is tried again after this long.
@@ -448,7 +449,7 @@ impl Drop for InFlightLinkGuard {
 }
 
 /// Starts keeping this computer's server links up: every few seconds while a pairing waits, and
-/// a fresh grant from each linked computer every minute.
+/// a fresh grant from each linked computer every half minute.
 pub(crate) fn start(state: Arc<AppState>) {
     let _ = OWN_SERVER_ID.set(state.metadata.server_id.clone());
     links::note_serving_since(crate::security::now_ms());
@@ -822,6 +823,28 @@ fn drop_tunnel(server_id: &str) {
     }
 }
 
+/*
+CDXC:ServerLinks 2026-12-24 WHY:
+The user picked "A computer that just went off still looks connected": a linked computer stayed listed, and agents kept being sent to it, until its registration ran out after three minutes, although its tunnel was already closed. Once a new tunnel doesn't reach it either, the registration made over the old one goes. One that the desktop app made over its own connection stays: only the address of this link's tunnel is taken out. The next grant brings it back.
+*/
+fn note_away(server_id: &str, registered_at: Option<&str>) {
+    if registered_at.is_some_and(|url| crate::connected_computers::forget_address(server_id, url)) {
+        eprintln!("[gxserver] server link: {server_id} went off");
+    }
+}
+
+/// The name of a computer this one is linked with and may use, whether it answers now or not.
+pub(crate) fn linked_name(paths: &GxserverPaths, server_id: &str) -> Option<String> {
+    let file = links::read(paths);
+    file.outgoing
+        .into_iter()
+        .find(|link| {
+            link.state == LinkState::Linked && link.server_id.as_deref() == Some(server_id)
+        })
+        .filter(|_| !file.access_off.contains(server_id))
+        .map(|link| link.name)
+}
+
 /// A signed ask to the linked computer through its tunnel: the answer, or the refusal's code and
 /// words.
 fn ask(
@@ -957,6 +980,7 @@ fn keep_linked(state: &AppState, link: &OutgoingLink) {
         maybe_connect_back(state, link, &server_id);
         return;
     }
+    let registered_at = diagnostic_address(&server_id);
     let (local_port, answer) = {
         let mut asked = ask_for_grant(paths, &own, link, &server_id);
         // A tunnel that worked before and doesn't answer is most often only a stale one (the other
@@ -970,6 +994,7 @@ fn keep_linked(state: &AppState, link: &OutgoingLink) {
         match asked {
             Ok((port, _, answer)) => (port, answer),
             Err(error) => {
+                note_away(&server_id, registered_at.as_deref());
                 note_failure(&server_id);
                 eprintln!(
                     "[gxserver] server link to {}: no tunnel ({error:#})",
@@ -1050,6 +1075,7 @@ fn keep_linked(state: &AppState, link: &OutgoingLink) {
             if code == "unreachable" {
                 // A new tunnel next time, and a new token with it.
                 drop_tunnel(&server_id);
+                note_away(&server_id, registered_at.as_deref());
             }
             note_failure(&server_id);
             if code == "internal" {

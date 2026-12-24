@@ -137,7 +137,7 @@ fn pending_chat_action(action: &PendingAction, page_id: &str) -> Option<Value> {
             "atMs": action.created_at_ms,
         })),
         PendingActionKind::ShareLink
-        | PendingActionKind::PageWithdraw
+        | PendingActionKind::PageDismiss
         | PendingActionKind::PageSnooze => None,
     }
 }
@@ -155,7 +155,7 @@ pub(crate) fn enqueue_page_menu_call(
     let machine = machine_id
         .as_deref()
         .unwrap_or(ghostex_gx_core::LOCAL_MACHINE_ID);
-    // Snoozed after a Withdraw that failed, or the other way round: the last choice stands.
+    // Snoozed after a Dismiss that failed, or the other way round: the last choice stands.
     let id = format!("pageMenu\u{1f}{machine}\u{1f}{page_id}");
     let action = PendingAction {
         id,
@@ -177,7 +177,7 @@ pub(crate) fn is_page_hand_off(message: &Value) -> bool {
     matches!(message["type"].as_str(), Some("submit" | "change"))
 }
 
-/// Queues a Live page's Send / Skip all / Seen / Archive, or its request for a change, into the
+/// Queues a Live page's Send / Seen / Archive, or its request for a change, into the
 /// pending actions queue and notifies every open chat view on that computer in the same turn.
 /// `message` is the page's hand-off (`is_page_hand_off`) and `body` what it would post.
 pub(crate) fn enqueue_live_page_hand_off(
@@ -325,14 +325,12 @@ fn notify_chats_for_page_action(action: &PendingAction, phase: PageActionPhase<'
     {
         return;
     }
-    if action.kind == PendingActionKind::PageChange {
-        let ask = match phase {
-            PageActionPhase::Pending => PageAsk::OnItsWay,
-            PageActionPhase::Settled => PageAsk::Taken,
-            PageActionPhase::Failed(_) => PageAsk::NotSent,
-        };
-        tell_inbox_page_asked(page_id, ask, cx);
-    }
+    let ask = match phase {
+        PageActionPhase::Pending => PageAsk::OnItsWay,
+        PageActionPhase::Settled => PageAsk::Taken,
+        PageActionPhase::Failed(_) => PageAsk::NotSent,
+    };
+    tell_inbox_page_asked(page_id, ask, cx);
     let seen_only = action.kind == PendingActionKind::PageArchive;
     let chats: Vec<Entity<NativeChatView>> = cx
         .try_global::<PendingActions>()
@@ -815,7 +813,7 @@ fn landed(action: &PendingAction, reply: &Value, cx: &mut App) {
         PendingActionKind::PageSend
         | PendingActionKind::PageArchive
         | PendingActionKind::PageChange
-        | PendingActionKind::PageWithdraw
+        | PendingActionKind::PageDismiss
         | PendingActionKind::PageSnooze => {}
     }
 }

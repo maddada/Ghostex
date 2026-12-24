@@ -48,6 +48,8 @@ pub struct QuestionsState {
     pub answering: bool,
     /// The answer call in flight, and what it dismisses when it succeeds.
     pub answer_request: Option<AnswerRequest>,
+    /// The safety check card answered on this device last, whose new chat this device opens.
+    pub answered_safety_stop: Option<String>,
     /// The interrupt a cancelled question card asked for.
     pub cancel_request: Option<u64>,
     /// The sign-in card's code on its way to gxserver (`questions::sign_in::send_code`), and the

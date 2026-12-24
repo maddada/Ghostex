@@ -679,6 +679,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/readRemoteThreadWait"
         // The subworkers here of a connected computer's sessions (agents/subworker_links/remote.rs).
         | "/api/subworkerSessions"
+        // Finished workers here of a connected computer's coordinators (server/finished_worker_runtime.rs).
+        | "/api/finishedWorkers"
         // Repoints `remoteCoordinatorThreadOf` on the thread's computer when a coordinator here
         // moves an existing remote thread to another coordinator here (coordinators/remote_relay.rs).
         | "/api/repointRemoteCoordinatorThread"
@@ -1195,9 +1197,11 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // A recorded or typed turn for a call the client opened (`voice_agent/clip.rs`): any client that may call.
         "/api/voiceAgentClip" | "/api/voiceAgentText" => remote_allowed(path),
         "/api/setVoiceAgentKey" => full_local(path),
-        // Hey Ghostex's check of the name and its pick of the coordinator, for the app on this
-        // computer, whose microphone listens (voice_agent/hey_ghostex.rs).
-        "/api/heyGhostexCheck" | "/api/heyGhostexPick" => full_local(path),
+        // Hey Ghostex's check of the name, its pick of the chat and what it keeps of a request, for
+        // the app on this computer, whose microphone listens (voice_agent/hey_ghostex.rs).
+        "/api/heyGhostexCheck" | "/api/heyGhostexPick" | "/api/noteDictationRequest" => {
+            full_local(path)
+        }
         // Media Gen (server/src/media/): image, image-edit, and video generation across OpenRouter,
         // Google AI Studio, fal.ai, and official Antigravity/Codex subscription workers. Keys and
         // gallery live on the main computer (`/api/mediaRemote` for peer gxserver-to-gxserver calls).

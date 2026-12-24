@@ -2,7 +2,7 @@
 use super::super::work_cards::{dock_group_label, dock_row_mark, status_look};
 use super::*;
 
-const LIST_WIDTH: f32 = 240.0;
+pub(super) const LIST_WIDTH: f32 = 252.0;
 
 impl NativeChatView {
     /// The core keeps the queue in Inbox order even after a jump. Use the very same rows as
@@ -43,13 +43,7 @@ impl NativeChatView {
                     .gap(px(6.0 * s))
                     .px(px(8.0 * s))
                     .py(px(5.0 * s))
-                    .when(!children.is_empty(), |header| {
-                        header
-                            .mt(px(4.0 * s))
-                            .pt(px(9.0 * s))
-                            .border_t_1()
-                            .border_color(p.composer_border)
-                    })
+                    .when(!children.is_empty(), |header| header.mt(px(10.0 * s)))
                     .text_color(p.muted)
                     .child(dock_group_label(&text(section, "label"), p))
                     .child(crate::app::element::count_badge(
@@ -114,10 +108,9 @@ impl NativeChatView {
             let command = done["command"].clone();
             div()
                 .flex_shrink_0()
-                .px(px(8.0 * s))
-                .py(px(6.0 * s))
-                .border_t_1()
-                .border_color(p.composer_border)
+                .pl(px(12.0 * s))
+                .pr(px(8.0 * s))
+                .py(px(8.0 * s))
                 .child(
                     div()
                         .id("inbox-catch-up-list-done")
@@ -155,8 +148,6 @@ impl NativeChatView {
             .h_full()
             .flex()
             .flex_col()
-            .border_r_1()
-            .border_color(p.composer_border)
             .child(
                 div()
                     .id("inbox-catch-up-list")
@@ -164,8 +155,10 @@ impl NativeChatView {
                     .min_h_0()
                     .flex()
                     .flex_col()
-                    .gap(px(3.0 * s))
-                    .p(px(8.0 * s))
+                    .gap(px(1.0 * s))
+                    .pl(px(12.0 * s))
+                    .pr(px(8.0 * s))
+                    .pb(px(12.0 * s))
                     .overflow_y_scroll()
                     .children(children),
             )
@@ -196,11 +189,11 @@ impl NativeChatView {
         let title = crate::app::screenshot_mode::masked_string(text(item, "title"));
         let thread = crate::app::screenshot_mode::masked_string(text(item, "thread"));
         let tip = match state.as_str() {
-            "read" => "Read".to_string(),
+            "read" => "Seen".to_string(),
             "answered" => "Answered".to_string(),
             "later" => "Kept for later".to_string(),
             "snoozed" => "Snoozed".to_string(),
-            "dismissed" => "Not needed".to_string(),
+            "dismissed" => "Dismissed".to_string(),
             _ if !thread.is_empty() => format!("{title} · {thread}"),
             _ => title.clone(),
         };

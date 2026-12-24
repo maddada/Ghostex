@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use ghostex_gx_core::flow_lanes::{
     FlowApplied, FlowChat, FlowDocument, FlowEdit, FlowEditContext, FlowEditor, FlowFiled,
-    FlowHolds, FlowList, FlowNames, FlowSpaceRef, flow_list,
+    FlowHolds, FlowLane, FlowList, FlowNames, FlowSpaceRef, flow_list,
 };
 use ghostex_gx_core::{ChangeSummary, SessionKey};
 use gpui::App;
@@ -25,7 +25,7 @@ use super::flow_sidebar::FlowSidebarHost;
 use super::host::now_ms;
 use super::lane_list::LaneListHost;
 use super::rpc::gx_rpc;
-use super::unified_sidebar::unified_machines;
+use super::unified_sidebar::flow_machines;
 use crate::GhostexGpuiApp;
 
 /// What Flow files within this long is told in one notice.
@@ -73,6 +73,22 @@ impl GhostexGpuiApp {
         self.gx_store.flow_lanes.list.clone()
     }
 
+    /// The lane of every chat that is in one, and whether it leads it, by sidebar session id. Empty
+    /// while this window shows Ghostex Classic, which has no lanes.
+    pub(crate) fn gx_store_flow_lane_names(&self) -> HashMap<String, (String, bool)> {
+        let Some(list) = &self.gx_store.flow_lanes.list else {
+            return HashMap::new();
+        };
+        let named = |(lane, chat): (Option<&FlowLane>, &FlowChat)| {
+            let lane = lane?;
+            let key = chat.row.as_deref()?.key.as_ref()?;
+            let leads = lane.coordinator.as_ref();
+            let leads = leads.is_some_and(|lead| lead.id == chat.id);
+            Some((key.to_sidebar_session_id(), (lane.name.clone(), leads)))
+        };
+        list.chats().into_iter().filter_map(named).collect()
+    }
+
     /// Where a session is in the list; `None` when no list has it.
     pub(crate) fn gx_store_flow_place(&self, session: &SessionKey) -> Option<&FlowPlace> {
         self.gx_store.flow_lanes.places.get(session)
@@ -83,7 +99,7 @@ impl GhostexGpuiApp {
     pub(crate) fn gx_store_flow_lane_now(&self, lane: &str) -> Option<String> {
         let host = &self.gx_store.flow_lanes;
         let list = host.list.as_ref()?;
-        let now = host.document.as_ref()?.resolve_in(lane, &list.groups);
+        let now = host.document.as_ref()?.resolve(lane);
         Some(list.lane(now)?.id.clone())
     }
 
@@ -346,7 +362,7 @@ impl GhostexGpuiApp {
         let menu_host = self.gx_store_menu_host();
         let store = &mut self.gx_store;
         let (core, list_inputs) = (&store.core, &store.sidebar_list.last_inputs);
-        let machines = unified_machines(core, list_inputs);
+        let machines = flow_machines(core, list_inputs);
         let moved = store.unified_sidebar.update_lanes(
             core,
             list_inputs,
@@ -434,7 +450,7 @@ impl GhostexGpuiApp {
         let (core, list_inputs) = (&store.core, &store.sidebar_list.last_inputs);
         // The computers in Classic's order, this one first: whose place in it a project takes.
         let views: HashMap<_, _> = store.unified_sidebar.lane_views().collect();
-        let machines = unified_machines(core, list_inputs);
+        let machines = flow_machines(core, list_inputs);
         let views = machines
             .iter()
             .filter_map(|(machine, _)| Some((machine, *views.get(machine)?)));

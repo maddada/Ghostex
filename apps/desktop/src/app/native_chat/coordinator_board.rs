@@ -345,31 +345,29 @@ fn board_menu_entries(row: &Value) -> Vec<Value> {
         return entries;
     }
     let mut extra = Vec::new();
-    if dock["showInChat"].is_object() {
-        extra.push(
-            json!({"label": "Show in chat", "icon": "message-share", "command": dock["showInChat"]}),
-        );
-    }
+    // In the order the Inbox's own menu has them (gx-chat-core `extras/inbox_menu.rs`).
     if dock["markAnswered"].is_object() {
         extra.push(json!({"label": "Mark answered", "icon": "circle-check", "command": dock["markAnswered"]}));
-    }
-    if dock["dismiss"].is_object() {
-        let label = dock["dismissLabel"].as_str().unwrap_or("Dismiss");
-        let icon = if matches!(
-            label,
-            "Archive" | "Archive all" | "Done" | "Mark all done" | "Mark as read"
-        ) {
-            "check"
-        } else {
-            "x"
-        };
-        extra.push(json!({"label": label, "icon": icon, "command": dock["dismiss"]}));
     }
     if dock["snooze"]
         .as_array()
         .is_some_and(|choices| !choices.is_empty())
     {
         extra.push(json!({"label": "Snooze", "icon": "moon", "submenu": "snooze"}));
+    }
+    if dock["dismiss"].is_object() {
+        let label = dock["dismissLabel"].as_str().unwrap_or("Dismiss");
+        let icon = if super::work_actions::is_clear_label(label) {
+            "check"
+        } else {
+            "x"
+        };
+        extra.push(json!({"label": label, "icon": icon, "command": dock["dismiss"]}));
+    }
+    if dock["showInChat"].is_object() {
+        extra.push(
+            json!({"label": "Show in chat", "icon": "message-share", "command": dock["showInChat"]}),
+        );
     }
     // After Open, Copy reference and Reference in chat, before Tags, Mark done and Drop.
     let at = entries
@@ -646,9 +644,6 @@ pub(crate) struct CoordinatorBoardView {
     /// notification or an Inbox row for this session was clicked (dock_ask_modal.rs
     /// `request_open_ask_details`).
     pub(super) pending_open_ask_details: Option<(web_time::Instant, Option<String>)>,
-    /// This chat's Catch up starts as one stop of several once its Inbox has come in, with what
-    /// comes after it (native_inbox/tour.rs).
-    pub(crate) pending_catch_up_stop: Option<(web_time::Instant, Value)>,
     /// Whether the panel's last left press began on one of its controls that close it
     /// (dock_ask_modal.rs `closes_panel`): a drag that only ends on one selected text, and
     /// leaves the panel open.
@@ -662,6 +657,8 @@ pub(crate) struct CoordinatorBoardView {
     pub(super) catch_up_snooze: Option<String>,
     /// The Live page Catch up's centered card shows (catch_up_page.rs, one copy per host).
     pub(super) catch_up_page: super::catch_up_page::CatchUpPage,
+    /// Its background, and how its cards come, grow and leave (inbox_catch_up/look.rs).
+    pub(super) catch_up_look: super::inbox_catch_up::CatchUpLook,
     /// Catch up's Keep open pin is on: a click on the dimmed window around its card leaves it
     /// open (inbox_catch_up.rs `catch_up_controls`). Kept across runs while the chat lives.
     pub(super) catch_up_keep_open: bool,

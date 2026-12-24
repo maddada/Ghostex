@@ -842,7 +842,7 @@ function problems(){
   var boxes=[],walker=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT),t;
   while((t=walker.nextNode())&&boxes.length<6000){
     if(!t.data.trim())continue;var p=t.parentElement;
-    if(!p||p.closest("script,style,textarea,svg,noscript,template,select,.gx-tally,.gx-rowbar,.gx-send,.gx-bar-panels")||!visible(p))continue;
+    if(!p||p.closest("script,style,textarea,svg,noscript,template,select,.gx-tally,.gx-rowbar,.gx-send,.gx-float,.gx-bar-panels")||!visible(p))continue;
     var c=clipOf(p),fixed=fixedOf(p);
     textRects(t).forEach(function(r){
       var b={l:Math.max(r.left,c.l),t:Math.max(r.top,c.t),r:Math.min(r.right,c.r),b:Math.min(r.bottom,c.b)};
@@ -865,8 +865,8 @@ function problems(){
       if(out.overlap.length>=SHOWN)break;
     }
   }
-  /* The send bar has a row of its own at the top of the page, or flat on a phone's bottom edge (CDXC:SessionChat 2026-12-23 DECISION in kit/send_bar.js), so it covers no text or control where it rests: with the page at its start for the row at the top, at its end for the one at the bottom (between the two, the page scrolls behind it). The answered pill and the list bar of older kits rest at the end. */
-  Array.prototype.forEach.call(document.querySelectorAll(".gx-tally,.gx-rowbar,body>.gx-send"),function(pill){
+  /* The send bar has a row of its own at the top of the page, or flat on a phone's bottom edge (CDXC:SessionChat 2026-12-23 DECISION in kit/send_bar.js), so it covers no text or control where it rests: with the page at its start for the row at the top, at its end for the one at the bottom (between the two, the page scrolls behind it). Submit at a computer's bottom right may float over the page until its end (CDXC:SessionChat 2026-12-24 DECISION there). The answered pill and the list bar of older kits rest at the end. */
+  Array.prototype.forEach.call(document.querySelectorAll(".gx-tally,.gx-rowbar,body>.gx-send,.gx-float"),function(pill){
   if(pill&&visible(pill)){
     var atEnd=!pill.classList.contains("gx-send")||document.documentElement.getAttribute("data-gx-bar")==="bottom";
     var se=document.scrollingElement||document.documentElement,was=se.scrollTop;se.scrollTop=atEnd?se.scrollHeight:0;
@@ -2031,6 +2031,8 @@ mod tests {
             "<!doctype html><html><head><meta name=\"ghostex-page\" content=\"v2\"><title>Pick</title></head><body>{body}</body></html>"
         );
         let prepared = prepare_page(&html, dir.path()).expect("a prepared page");
+        // As every real check: browsers that all start at once can take longer than one may.
+        let _turn = limits::Turn::take().expect("a turn");
         let gate = Gate::open(&prepared.html).expect("a gate");
         let mut browser = Browser::start(
             &chrome,
@@ -2353,7 +2355,7 @@ mod tests {
     const SENT: &str = r#"(function(){var sent=null;ghostex.submit=function(out){sent=out;return Promise.resolve({});};
       ghostex.__press();document.querySelector(".gx-send-button").click();return JSON.stringify({sent:sent,keys:sent?Object.keys(sent):[],notes:document.querySelectorAll(".gx-notes").length});})()"#;
 
-    /// Every question page ends with the kit's "Anything else?" box, with only the main button after it when the page scrolls (the send bar has its own row outside the questions); its
+    /// Every question page ends with the kit's "Anything else?" box, with nothing after it (the send bar and Submit are outside the questions); its
     /// text arrives last under "Additional notes", and an empty box sends nothing extra
     /// (CDXC:SessionChat 2026-11-04 DECISION on KIT_SCRIPT).
     #[test]
@@ -2363,7 +2365,7 @@ mod tests {
             question("Q1", "Which layout?", &["Tabs", "One long page"])
         );
         let expression = format!(
-            r#"(function(){{var card=document.querySelector(".gx-notes"),next=card&&card.nextElementSibling;while(next&&(next.hidden||next.className==="gx-end"))next=next.nextElementSibling;
+            r#"(function(){{var card=document.querySelector(".gx-notes"),next=card&&card.nextElementSibling;while(next&&next.hidden)next=next.nextElementSibling;
               var empty=JSON.parse({SENT});
               return {{after:next&&next.className,bar:!!document.querySelector("body>.gx-send"),title:card&&card.querySelector(".gx-q-title").textContent,empty:empty}};}})()"#
         );

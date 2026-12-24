@@ -711,6 +711,14 @@ fn post_gxserver_hook_event(
             params.insert("notificationType".to_string(), json!(kind));
         }
     }
+    if matches!(agent_key, "claude" | "openclaude")
+        && crate::model_switch_question::notification_tells_of_menu(payload)
+    {
+        params.insert(
+            crate::model_switch_question::TERMINAL_MENU_PARAM.to_string(),
+            json!(true),
+        );
+    }
     // The server re-derives a Cursor stop's activity from how the loop ended
     // (CDXC:Notifications 2026-10-17 in event_mapping.rs); `status` is taken by the posted status.
     if agent_key == "cursor" && event_name.trim().eq_ignore_ascii_case("stop") {

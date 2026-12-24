@@ -1,4 +1,4 @@
-//! A Live page's Send (Send answers, Send to agent, Skip all), Archive and "Ask for changes", taken
+//! A Live page's Send (Send answers, Send to agent), Archive and "Ask for changes", taken
 //! by the window: the page hands its answers or its change request to the app through the page
 //! bridge (`page_submit.js`), the app puts them in its pending actions (app/pending_actions.rs),
 //! which post them to the page's `/answers` or `/request-changes` and show a row in the sidebar

@@ -461,7 +461,7 @@ pub(super) fn read_record_shared_checked(gxserver_state_dir: &Path, id: &str) ->
         if let Some(entry) = cache.entries.get_mut(&path) {
             if entry.len == len && entry.modified == modified {
                 entry.used = clock;
-                return RecordRead::Found(Arc::clone(&entry.record));
+                return RecordRead::Found(with_moved_owner(Arc::clone(&entry.record)));
             }
         }
     }
@@ -499,7 +499,36 @@ pub(super) fn read_record_shared_checked(gxserver_state_dir: &Path, id: &str) ->
             },
         );
     }
-    RecordRead::Found(record)
+    RecordRead::Found(with_moved_owner(record))
+}
+
+/// The record with the chats it names pointed at where they moved.
+///
+/// CDXC:LivePages 2026-12-25 WHY:
+/// A page's file names its chat by its ref, which a move to another project changes. Read as stored, the moved chat no longer owned its own page: an open question turned "Withdrawn" and left the Inbox, and answers sent from it never reached the agent. The record is followed here, where every reader gets it, so pages of chats that moved before this fix count too, and the next write stores the new ref.
+fn with_moved_owner(record: Arc<serde_json::Value>) -> Arc<serde_json::Value> {
+    const OWNERS: [&str; 3] = [
+        "/sessionRef",
+        "/replyToSessionRef",
+        "/changeRequest/targetRef",
+    ];
+    let moved: Vec<(&str, String)> = OWNERS
+        .into_iter()
+        .filter_map(|at| {
+            let owner = record.pointer(at)?.as_str()?;
+            Some((at, crate::no_project::moved_refs::followed_ref(owner)?))
+        })
+        .collect();
+    if moved.is_empty() {
+        return record;
+    }
+    let mut followed = (*record).clone();
+    for (at, owner) in moved {
+        if let Some(value) = followed.pointer_mut(at) {
+            *value = json!(owner);
+        }
+    }
+    Arc::new(followed)
 }
 
 /// Cached read of `<id>.json`, validated against the file's length and modification time so
@@ -976,6 +1005,11 @@ static PAGE_RECORDS_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic
 /// Monotonic generation bumped whenever any visual page record or answer record is written.
 pub(crate) fn page_records_generation() -> u64 {
     PAGE_RECORDS_GENERATION.load(std::sync::atomic::Ordering::Acquire)
+}
+
+/// A chat moved, so what was worked out from the records' owners is worked out again.
+pub(crate) fn note_page_owners_moved() {
+    PAGE_RECORDS_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Release);
 }
 
 fn write_record(

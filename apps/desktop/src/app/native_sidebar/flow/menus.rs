@@ -17,6 +17,7 @@ use crate::GhostexGpuiApp;
 
 /// What a picked row says it is for (native_sidebar/actions.rs).
 pub(super) const TYPE: &str = "flowMenu";
+const NEW_LANE: &str = "newLane";
 
 fn line() -> Value {
     json!({ "separator": true })
@@ -28,6 +29,11 @@ pub(super) fn row(label: &str, icon: &str, command: Value) -> Value {
 
 pub(super) fn page(label: &str, icon: &str, rows: Vec<Value>) -> Value {
     json!({ "label": label, "icon": icon, "presentation": "page", "children": rows })
+}
+
+/// New lane, while the top row has no room for its button (navigation.rs).
+pub(in crate::app::native_sidebar) fn new_lane_menu_row() -> Value {
+    row("New lane", "plus", json!({ "type": TYPE, "do": NEW_LANE }))
 }
 
 impl GhostexGpuiApp {
@@ -45,10 +51,9 @@ impl GhostexGpuiApp {
                 json!({ "type": TYPE, "do": does, "lane": lane_id }),
             )
         };
-        let mut items = vec![
-            own("New chat here", "message-plus", "newChat"),
-            own("Rename", "pencil", "rename"),
-        ];
+        let mut new_chat = own("New chat here", "message-plus", "newChat");
+        new_chat["disabled"] = json!(!lane.can_start_chat());
+        let mut items = vec![new_chat, own("Rename", "pencil", "rename")];
         // A lane that is one chat goes where that chat can go.
         let chat = lane.coordinator.as_ref().filter(|_| lane.own);
         if let Some(chat) = chat {
@@ -318,6 +323,7 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         match command["do"].as_str() {
+            Some(NEW_LANE) => return self.open_flow_new_lane(Vec::new(), window, cx),
             Some("foldAll") => return self.gx_store_fold_all_flow_lanes(cx),
             Some("computer") => {
                 let computer = command["computer"].as_str().unwrap_or_default();

@@ -19,16 +19,7 @@ fn section_of<'a>(group: &'a NativeSidebarGroup, session_id: &str) -> Option<&'a
         .sections
         .iter()
         .find(|section| section.session_ids.iter().any(|id| id == session_id))
-        .map(|section| as_projects_section(&section.id))
-}
-
-/// Ghostex Flow has the chats without a lane under Recent and More chats (gx-core
-/// `sidebar_view/lanes.rs`), which a project has under Sessions.
-fn as_projects_section(section: &str) -> &str {
-    match section {
-        "recent" | "more" => "sessions",
-        section => section,
-    }
+        .map(|section| section.id.as_str())
 }
 
 /// Whether Parked exists at all (Settings > Sidebar > session parking, on by default).
@@ -67,9 +58,7 @@ impl GhostexGpuiApp {
         }
         let from = section_of(group, session_id)?;
         let to = match target_kind {
-            "section" if group_id == Some(group.group_id.as_str()) => {
-                as_projects_section(target_id)
-            }
+            "section" if group_id == Some(group.group_id.as_str()) => target_id,
             "session" => section_of(group, target_id)?,
             _ => return None,
         };
@@ -106,9 +95,9 @@ impl GhostexGpuiApp {
             .is_some_and(|command| {
                 command["type"] == "moveSessionToSection"
                     && command["landing"]["groupId"] == group_id
-                    && command["landing"]["section"].as_str().is_some_and(|lands| {
-                        lands == section || lands == as_projects_section(section)
-                    })
+                    && command["landing"]["section"]
+                        .as_str()
+                        .is_some_and(|lands| lands == section)
             })
     }
 

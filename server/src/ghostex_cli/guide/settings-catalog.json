@@ -11900,6 +11900,18 @@
       "agentWritable": true
     },
     {
+      "key": "closeFinishedWorkers",
+      "title": "Close finished workers",
+      "subtitle": "A worker's chat closes by itself two hours after it finishes. Anything it still needs from you goes to your Inbox first. Pinned chats and chats with unmerged work stay open, and a closed chat opens again with its history.",
+      "tab": "coordinators",
+      "tabTitle": "Coordinators",
+      "section": "playbook",
+      "sectionTitle": "Playbook",
+      "type": "boolean",
+      "default": true,
+      "agentWritable": true
+    },
+    {
       "key": "orchestratorPlaybook",
       "title": "Customize coordinator",
       "subtitle": "Switch between Ghostex Coordinator v2 and a Custom Coordinator, edit playbook sections, extra and worker rules, reply-length and reminder guards, per project or for all projects, or edit as markdown files.",
@@ -13917,6 +13929,17 @@
       "agentWritable": false
     },
     {
+      "key": "cloudBoxesAgent37",
+      "title": "Agent 37",
+      "subtitle": "Paste an API key from your Agent 37 dashboard. Agent 37 bills for running time and disk space.",
+      "tab": "cloudBoxes",
+      "tabTitle": "Cloud Boxes",
+      "section": "cloudProviders",
+      "sectionTitle": "Providers",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
       "key": "cloudBoxesBoat",
       "title": "Boat",
       "subtitle": "Connect your Boat.dev account: Ghostex asks for your email, opens Boat's page and shows a 6-digit code to type there. Or paste an API key.",
@@ -13930,7 +13953,7 @@
     {
       "key": "cloudBoxesSpend",
       "title": "This month",
-      "subtitle": "What your Cloud Boxes cost this month, per provider and in total. Instabox counts everything on that account; Boat counts the boxes Ghostex made.",
+      "subtitle": "What your Cloud Boxes cost this month, per provider and in total. Instabox and Agent 37 count the whole account. Boat counts only Ghostex boxes.",
       "tab": "cloudBoxes",
       "tabTitle": "Cloud Boxes",
       "section": "cloudSpending",
@@ -13956,7 +13979,7 @@
     {
       "key": "cloudBoxesIdleStopMinutes",
       "title": "Stop idle boxes after",
-      "subtitle": "A box with no agent working and no terminal open pauses (Instabox) or stops (Boat) after this long. Sending a message wakes it.",
+      "subtitle": "A box with no agent working and no terminal open pauses (Instabox or Agent 37) or stops (Boat) after this long. Sending a message wakes it.",
       "tab": "cloudBoxes",
       "tabTitle": "Cloud Boxes",
       "section": "cloudLifetime",
@@ -14888,7 +14911,7 @@
     {
       "key": "cloudBoxes",
       "title": "Cloud Boxes",
-      "subtitle": "Run agent sessions on a Cloud Box: a Linux machine on your Instabox or Boat account, started from a new chat, with more providers through agentbox.",
+      "subtitle": "Run agent sessions on a Cloud Box: a Linux machine on your Instabox, Boat or Agent 37 account, started from a new chat, with more providers through agentbox.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -19000,8 +19023,8 @@
     },
     {
       "id": "catchUpRead",
-      "title": "Catch up: Read",
-      "description": "While Catch up is open, mark the current item read and go on.",
+      "title": "Catch up: Seen",
+      "description": "While Catch up is open, mark the current item seen and go on.",
       "defaultKey": "right",
       "noTerminalBinding": true
     },

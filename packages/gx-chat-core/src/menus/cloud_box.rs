@@ -375,7 +375,7 @@ pub fn menu(state: &ChatState, facts: &Value, picked: &Value) -> Vec<Value> {
         rows.push(heading("Cloud Box"));
         rows.push(json!({
             "label": "Connect a provider…",
-            "description": "Boxes run on your own Instabox or Boat account. Connect one in Settings.",
+            "description": "Boxes run on your own Instabox, Boat or Agent 37 account. Connect one in Settings.",
             "iconPath": "titlebar/cloud.svg",
             "command": settings_command(SETTINGS_PAGE),
         }));
@@ -555,7 +555,8 @@ pub fn start_picks(picked: &Value) -> Value {
 pub fn refusal(facts: &Value, picked: &Value) -> Option<String> {
     if picked.get("connected").and_then(Value::as_bool) != Some(true) {
         return Some(
-            "Connect Instabox or Boat in Settings › Cloud Boxes to start a cloud box.".to_string(),
+            "Connect Instabox, Boat or Agent 37 in Settings › Cloud Boxes to start a cloud box."
+                .to_string(),
         );
     }
     if cap_reached(facts) && picked.get("reuse").is_none_or(Value::is_null) {

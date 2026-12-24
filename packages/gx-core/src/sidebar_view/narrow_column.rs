@@ -20,6 +20,8 @@ pub struct ColumnEntry {
     pub title: String,
     /// Two letters of the title.
     pub letters: String,
+    /// A lane's own colour (`flow_lanes/lane_tile.rs`), as in the list.
+    pub color: Option<u32>,
     /// One dot at most: the most urgent of all its chats.
     pub status: FoldedStatus,
     /// The user is in one of its chats.
@@ -58,16 +60,18 @@ pub fn column_entries(view: &SidebarView) -> Vec<ColumnEntry> {
             owner.holds_focus |= holds_focus;
             continue;
         }
+        let tile = core.lane.as_ref().and_then(|lane| lane.plan.tile.as_ref());
         entries.push(ColumnEntry {
             group_id: id.clone(),
             title: core.title.clone(),
-            letters: String::new(),
+            letters: tile.map_or_else(String::new, |tile| tile.letters.clone()),
+            color: tile.map(|tile| tile.color),
             status: core.all,
             holds_focus,
         });
     }
     let mut taken = BTreeSet::new();
-    for entry in &mut entries {
+    for entry in entries.iter_mut().filter(|entry| entry.color.is_none()) {
         entry.letters = two_letters(&entry.title, &taken);
         taken.insert(entry.letters.clone());
     }
@@ -104,7 +108,7 @@ pub fn column_last_chat_at_home(view: &SidebarView, recent: &[String]) -> Option
 }
 
 /// The first two letters, or the first with a later one while another entry has those.
-fn two_letters(title: &str, taken: &BTreeSet<String>) -> String {
+pub(crate) fn two_letters(title: &str, taken: &BTreeSet<String>) -> String {
     let words: Vec<&str> = title
         .split(|c: char| !c.is_alphanumeric())
         .filter(|word| !word.is_empty())

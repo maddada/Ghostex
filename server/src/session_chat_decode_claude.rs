@@ -410,6 +410,8 @@ pub(crate) fn claude_transcript_lineage_record(
             queue: Some(claude_queue_operation(record)?),
             delivered_queue_keys: Vec::new(),
             leaf_marker: None,
+            answer: false,
+            start_hook: false,
         });
     }
     if record_type == Some(CLAUDE_LEAF_MARKER_RECORD_TYPE) {
@@ -427,6 +429,8 @@ pub(crate) fn claude_transcript_lineage_record(
             queue: None,
             delivered_queue_keys: Vec::new(),
             leaf_marker: Some(leaf_marker),
+            answer: false,
+            start_hook: false,
         });
     }
     Some(TranscriptLineage {
@@ -436,6 +440,12 @@ pub(crate) fn claude_transcript_lineage_record(
         queue: None,
         delivered_queue_keys: claude_delivered_queue_keys(record),
         leaf_marker: None,
+        answer: record_type == Some("assistant"),
+        start_hook: record
+            .get("attachment")
+            .and_then(|attachment| attachment.get("hookEvent"))
+            .and_then(Value::as_str)
+            == Some("SessionStart"),
     })
 }
 
@@ -490,6 +500,14 @@ struct ClaudeLineageFields {
     subtype: Option<Value>,
     #[serde(rename = "logicalParentUuid", default, deserialize_with = "present")]
     logical_parent_uuid: Option<Value>,
+    #[serde(default)]
+    attachment: Option<ClaudeHookFields>,
+}
+
+#[derive(serde::Deserialize)]
+struct ClaudeHookFields {
+    #[serde(rename = "hookEvent", default)]
+    hook_event: Option<Value>,
 }
 
 /// A field that is there, `null` included (a plain `Option` would read `null` as missing).
@@ -530,6 +548,12 @@ pub(crate) fn claude_lineage_fields(line: &str) -> Option<Map<String, Value>> {
         if let Some(value) = value {
             record.insert(key.to_string(), value);
         }
+    }
+    if let Some(event) = fields.attachment.and_then(|hook| hook.hook_event) {
+        record.insert(
+            "attachment".to_string(),
+            serde_json::json!({ "hookEvent": event }),
+        );
     }
     Some(record)
 }
@@ -1211,10 +1235,16 @@ fn decode_claude_record_as_written(
     } else {
         SessionChatRole::Assistant
     };
-    // Claude's own record of a failed call (a `<synthetic>` row): the chat draws the transient ones as an error card (accounts/api_errors.rs).
+    // Claude's own record of a failed call (a `<synthetic>` row): the chat draws the transient ones and a reply a safety check stopped, which Claude records as an invalid request, as an error card (packages/gx-chat-core/src/transcript/api_errors.rs).
     let api_error = (final_role == SessionChatRole::Assistant
         && record.get("isApiErrorMessage") == Some(&Value::Bool(true)))
-    .then(|| extract_string(record.get("error")).unwrap_or_else(|| "unknown".to_string()));
+    .then(|| {
+        if claude_api_refusal_record(&record).is_some() {
+            return ghostex_gx_chat_core::transcript::api_errors::REFUSAL_API_ERROR_CODE
+                .to_string();
+        }
+        extract_string(record.get("error")).unwrap_or_else(|| "unknown".to_string())
+    });
     Some(SessionChatMessage {
         id: message_id.unwrap_or_else(|| fallback_id.to_string()),
         role: final_role,

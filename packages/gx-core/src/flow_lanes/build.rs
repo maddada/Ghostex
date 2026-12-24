@@ -6,16 +6,16 @@
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
+use serde_json::Value;
+
 use super::document::{FlowDocument, FlowSpaceRef};
 use super::keys::{
-    founder_of, label_of_project_key, project_lane_id, CHAT, COORDINATOR, FLOW_UNGROUPED, HIDDEN,
-    MADE, NAME, PLACE,
+    founder_of, label_of_project_key, CHAT, COORDINATOR, FLOW_UNGROUPED, HIDDEN, MADE, NAME, PLACE,
 };
 use super::list::{
     FlowChat, FlowCopy, FlowInput, FlowLane, FlowLaneCounts, FlowLaneProject, FlowList, FlowSpace,
 };
 use super::own_lanes::{place_own_lanes, Beside};
-use super::project_groups::{is_group_lane_id, FlowGroups};
 use super::space_of::space_of_lane;
 
 /// How far up a chat's coordinators are followed.
@@ -38,7 +38,6 @@ struct LaneBuild {
 
 /// Works out the list.
 pub fn build_flow_list(document: &FlowDocument, input: &FlowInput) -> FlowList {
-    let groups = FlowGroups::of(&input.projects);
     let mut lanes: Vec<LaneBuild> = Vec::new();
     let mut lane_at: HashMap<String, usize> = HashMap::new();
     let mut lane_of_key: HashMap<&str, (usize, usize)> = HashMap::new();
@@ -52,6 +51,7 @@ pub fn build_flow_list(document: &FlowDocument, input: &FlowInput) -> FlowList {
         let copy = FlowCopy {
             server_id: project.server_id.clone(),
             project_id: project.project_id.clone(),
+            out_of_reach: project.out_of_reach,
         };
         if let Some((lane, at)) = lane_of_key.get(key) {
             let known = &mut lanes[*lane];
@@ -62,7 +62,7 @@ pub fn build_flow_list(document: &FlowDocument, input: &FlowInput) -> FlowList {
             project_lanes.push(Some(*lane));
             continue;
         }
-        let id = document.lane_of_project_in(key, &groups);
+        let id = document.lane_of_project(key);
         let lane = *lane_at.entry(id).or_insert_with_key(|id| {
             lanes.push(LaneBuild::new(id, order));
             lanes.len() - 1
@@ -105,7 +105,7 @@ pub fn build_flow_list(document: &FlowDocument, input: &FlowInput) -> FlowList {
     for (id, _) in document.of_kind(MADE) {
         let chat = document.chat_of_lane(id);
         let is_there = chat.is_none_or(|chat| own.contains_key(id) && is_listed(chat));
-        if is_there && document.resolve_in(id, &groups) == id && !lane_at.contains_key(id) {
+        if is_there && document.resolve(id) == id && !lane_at.contains_key(id) {
             lane_at.insert(id.to_string(), lanes.len());
             lanes.push(LaneBuild {
                 own: chat.map(str::to_string),
@@ -114,14 +114,13 @@ pub fn build_flow_list(document: &FlowDocument, input: &FlowInput) -> FlowList {
         }
     }
 
-    let picked: Vec<Vec<&str>> = lanes
+    let picked: Vec<Option<&str>> = lanes
         .iter()
-        .map(|lane| picked_for(document, lane, &groups))
+        .map(|lane| picked_for(document, lane))
         .collect();
     let loose = place_chats(
         document,
         input,
-        &groups,
         &project_lanes,
         &lane_at,
         &picked,
@@ -167,26 +166,29 @@ pub fn build_flow_list(document: &FlowDocument, input: &FlowInput) -> FlowList {
                 .or(home_space.as_ref().and_then(Option::as_ref));
             let space = space_of_lane(document, &build.id, own, &input.spaces);
             let beside = document.beside(&build.id);
-            let lane = build.finish(document, &groups, &picked, false);
+            let lane = build.finish(document, picked, false);
             match space {
                 Some(space) => own_inside[space].push((lane, beside, home)),
                 None => own_outside.push((lane, beside, home)),
             }
             continue;
         }
-        if build.went_to_groups(document, &groups) {
-            continue;
-        }
         let space = space_of_lane(document, &build.id, build.space.as_ref(), &input.spaces);
-        let place = place_of(document, &build, &groups);
+        let place = document.get(PLACE, &build.id).and_then(Value::as_f64);
         let order = LaneOrder {
             place,
             order: build.order,
         };
-        let lane = build.finish(document, &groups, &picked, place.is_some());
+        let lane = build.finish(document, picked, place.is_some());
         match space {
             Some(space) => inside[space].push((order, lane)),
             None => outside.push((order, lane)),
+        }
+    }
+    let mut group_of: HashMap<&str, &str> = HashMap::new();
+    for project in &input.projects {
+        if let (Some(key), Some(group)) = (&project.key, &project.group) {
+            group_of.entry(key).or_insert(group);
         }
     }
     let ordered = |mut lanes: Vec<(LaneOrder, FlowLane)>, own: Vec<OwnLane>| -> Vec<FlowLane> {
@@ -195,8 +197,26 @@ pub fn build_flow_list(document: &FlowDocument, input: &FlowInput) -> FlowList {
                 .cmp(&right.0)
                 .then_with(|| left.1.id.cmp(&right.1.id))
         });
-        let lanes = lanes.into_iter().map(|(_, lane)| lane).collect();
-        let resolve = |lane: &str| document.resolve_in(lane, &groups).to_string();
+        let lanes: Vec<FlowLane> = lanes.into_iter().map(|(_, lane)| lane).collect();
+        let ids: Vec<(String, Vec<String>)> = lanes
+            .iter()
+            .map(|lane| {
+                let projects = lane.projects.iter().map(|project| project.key.clone());
+                (lane.id.clone(), projects.collect())
+            })
+            .collect();
+        let resolve = |lane: &str| {
+            // Under a Group is under the last lane with a project of it.
+            let mut last = ids.iter().rev();
+            let of_group = last.find(|(_, projects)| {
+                projects.iter().any(|key| {
+                    group_of
+                        .get(key.as_str())
+                        .is_some_and(|group| *group == lane)
+                })
+            });
+            of_group.map_or_else(|| document.resolve(lane).to_string(), |(id, _)| id.clone())
+        };
         place_own_lanes(lanes, own, |lane: &FlowLane| &lane.id, resolve)
     };
     for ((space, lanes), own) in spaces.iter_mut().zip(inside).zip(own_inside) {
@@ -215,7 +235,6 @@ pub fn build_flow_list(document: &FlowDocument, input: &FlowInput) -> FlowList {
         ghostex_ai: loose.ghostex_ai,
         flow: None,
         flow_earlier: Vec::new(),
-        groups,
         deadline_ms: input.deadline_ms,
     }
 }
@@ -223,44 +242,11 @@ pub fn build_flow_list(document: &FlowDocument, input: &FlowInput) -> FlowList {
 /// A chat's own lane, where it was put, and the lane it came from.
 type OwnLane = (FlowLane, Option<Beside>, Option<String>);
 
-/// The lanes that are now part of the Group `lane` is, the first project's first.
-fn lanes_in_group<'a>(
-    lane: &'a LaneBuild,
-    groups: &'a FlowGroups,
-) -> impl Iterator<Item = String> + 'a {
-    let grouped: Vec<&str> = groups.projects_of(&lane.id).collect();
-    let projects = lane.projects.iter().map(|project| project.key.as_str());
-    projects
-        .filter(move |key| grouped.contains(key))
-        .map(project_lane_id)
-}
-
-/// The chats the user picked as the coordinator of a lane, the first one in it leads: the lane's,
-/// then those of the lanes a Group took in.
-fn picked_for<'a>(
-    document: &'a FlowDocument,
-    lane: &LaneBuild,
-    groups: &FlowGroups,
-) -> Vec<&'a str> {
-    if let Some(chat) = document
-        .chat_of_lane(&lane.id)
-        .filter(|_| lane.own.is_some())
-    {
-        return vec![chat];
-    }
-    let own = document.text(COORDINATOR, &lane.id);
-    let before = lanes_in_group(lane, groups);
-    let before = before.filter_map(|lane| document.text(COORDINATOR, &lane));
-    own.into_iter().chain(before).collect()
-}
-
-/// The place someone gave a lane. A Group nobody moved is where the first of its lanes was put.
-fn place_of(document: &FlowDocument, lane: &LaneBuild, groups: &FlowGroups) -> Option<f64> {
-    let place = |lane: &str| document.get(PLACE, lane)?.as_f64();
-    place(&lane.id).or_else(|| {
-        let before = lanes_in_group(lane, groups).filter_map(|lane| place(&lane));
-        before.min_by(f64::total_cmp)
-    })
+/// The chat the user picked as the coordinator of a lane.
+fn picked_for<'a>(document: &'a FlowDocument, lane: &LaneBuild) -> Option<&'a str> {
+    let own = lane.own.is_some().then(|| document.chat_of_lane(&lane.id));
+    own.flatten()
+        .or_else(|| document.text(COORDINATOR, &lane.id))
 }
 
 impl LaneBuild {
@@ -276,30 +262,11 @@ impl LaneBuild {
         }
     }
 
-    /// Whether nothing is left in a lane made by hand because its projects are in a Group now, which
-    /// is their lane. It is there again once they leave the Group.
-    fn went_to_groups(&self, document: &FlowDocument, groups: &FlowGroups) -> bool {
-        let is_empty =
-            self.projects.is_empty() && self.coordinator.is_none() && self.chats.is_empty();
-        is_empty
-            && founder_of(&self.id).is_none()
-            && groups
-                .projects()
-                .any(|project| document.lane_of_project(project) == self.id)
-    }
-
-    fn finish(
-        self,
-        document: &FlowDocument,
-        groups: &FlowGroups,
-        picked: &[&str],
-        placed: bool,
-    ) -> FlowLane {
+    fn finish(self, document: &FlowDocument, picked: Option<&str>, placed: bool) -> FlowLane {
         let named = document.text(NAME, &self.id);
         let founder = founder_of(&self.id);
         // The lane keeps its project's name while that project is away (its computer offline).
         let name = named
-            .or_else(|| groups.name_of(&self.id).filter(|name| !name.is_empty()))
             .map(str::to_string)
             .or_else(|| {
                 let lead = self.coordinator.as_ref().filter(|_| self.own.is_some())?;
@@ -321,14 +288,13 @@ impl LaneBuild {
         FlowLane {
             name,
             named: named.is_some(),
-            made: founder.is_none() && !is_group_lane_id(&self.id),
-            group: groups.has(&self.id),
+            made: founder.is_none(),
             own: self.own.is_some(),
             projects: self.projects,
             coordinator_picked: self
                 .coordinator
                 .as_ref()
-                .is_some_and(|chat| picked.contains(&chat.id.as_str())),
+                .is_some_and(|chat| picked == Some(chat.id.as_str())),
             coordinator: self.coordinator,
             chats: self.chats,
             counts,
@@ -372,10 +338,9 @@ struct Loose {
 fn place_chats(
     document: &FlowDocument,
     input: &FlowInput,
-    groups: &FlowGroups,
     project_lanes: &[Spot],
     lane_at: &HashMap<String, usize>,
-    picked: &[Vec<&str>],
+    picked: &[Option<&str>],
     lanes: &mut [LaneBuild],
 ) -> Loose {
     let chats = &input.chats;
@@ -415,7 +380,7 @@ fn place_chats(
             }
             // A lane that is gone (deleted, or its projects hidden in Classic) no longer holds it.
             lane_at
-                .get(document.resolve_in(placed, groups))
+                .get(document.resolve(placed))
                 .map(|lane| Some(*lane))
         })
         .collect();
@@ -437,18 +402,10 @@ fn place_chats(
         .collect();
 
     let is_ghostex_ai = |index: usize| chats[index].ghostex_ai && spots[index].is_none();
-    // The first of the picked ones that is in the lane.
-    let leads = |picked: &[&str], index: usize, spots: &[Spot]| {
-        let in_lane = |chat: &&&str| {
-            let at = index_of.get(**chat);
-            at.is_some_and(|at| spots[*at] == spots[index])
-        };
-        picked.iter().find(in_lane) == Some(&chats[index].id.as_str())
-    };
     let mut threads: Vec<Vec<usize>> = vec![Vec::new(); chats.len()];
     let mut top: Vec<usize> = Vec::new();
     for index in 0..chats.len() {
-        let is_picked = spots[index].is_some_and(|lane| leads(&picked[lane], index, &spots));
+        let is_picked = spots[index].is_some_and(|lane| picked[lane] == Some(&chats[index].id));
         let nests = |parent: &usize| spots[*parent] == spots[index] && !is_picked;
         match parents[index].filter(nests) {
             Some(parent) => threads[parent].push(index),
@@ -525,7 +482,7 @@ fn place_chats(
     loose.more.sort_by_key(FlowChat::order);
     for (index, lane) in lanes.iter_mut().enumerate() {
         lane.coordinator =
-            coordinator_at(input, &index_of, lane, &picked[index]).map(|at| lane.chats.remove(at));
+            coordinator_at(input, &index_of, lane, picked[index]).map(|at| lane.chats.remove(at));
         if let Some(chat) = &lane.own {
             let home = index_of.get(chat.as_str()).and_then(|at| homes[*at]);
             loose.own_homes.insert(index, home);
@@ -541,10 +498,10 @@ fn coordinator_at(
     input: &FlowInput,
     index_of: &HashMap<&str, usize>,
     lane: &LaneBuild,
-    picked: &[&str],
+    picked: Option<&str>,
 ) -> Option<usize> {
-    let at = |picked: &&str| lane.chats.iter().position(|chat| chat.id == **picked);
-    if let Some(at) = picked.iter().find_map(at) {
+    let at = |picked: &str| lane.chats.iter().position(|chat| chat.id == picked);
+    if let Some(at) = picked.and_then(at) {
         return Some(at);
     }
     let founder = founder_of(&lane.id);

@@ -59,9 +59,39 @@ fn read_stored(db: &Connection) -> HashMap<Pair, Pair> {
 /// Reads the recorded moves into memory; at gxserver start.
 pub(crate) fn load(db: &Connection) {
     let stored = read_stored(db);
-    if let Ok(mut moves) = moves().write() {
-        *moves = stored;
+    let changed = match moves().write() {
+        Ok(mut moves) if *moves != stored => {
+            *moves = stored;
+            true
+        }
+        _ => false,
+    };
+    if changed {
+        crate::visual_pages::note_page_owners_moved();
     }
+}
+
+static OWN_SERVER_ID: OnceLock<String> = OnceLock::new();
+
+/// [`load`] before anything serves, with the id this gxserver's own refs start with.
+pub(crate) fn load_at_start(db: &Connection, server_id: &str) {
+    let _ = OWN_SERVER_ID.set(server_id.to_string());
+    load(db);
+}
+
+/// Where the session a global ref of this gxserver names (`S90:P9ny1:G0ns9`) went, when it moved.
+pub(crate) fn followed_ref(session_ref: &str) -> Option<String> {
+    let moves = moves().read().ok()?;
+    if moves.is_empty() {
+        return None;
+    }
+    let mut parts = session_ref.trim().splitn(3, ':');
+    let (server, project, session) = (parts.next()?, parts.next()?, parts.next()?);
+    if OWN_SERVER_ID.get().map(String::as_str) != Some(server) {
+        return None;
+    }
+    let (to_project, to_session) = moves.get(&(project.to_string(), session.to_string()))?;
+    Some(format!("{server}:{to_project}:{to_session}"))
 }
 
 /// Records sessions moved from project `from` to `to` (`(old session id, new session id)`), and

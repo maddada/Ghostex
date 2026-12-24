@@ -91,6 +91,22 @@ pub(crate) fn newest_reply_markdown(session: &Value) -> Option<String> {
     (message.role == SessionChatRole::Assistant).then_some(text)
 }
 
+/// The last reply of a session whose work is over, as it wrote it. Compactions after it are no turn;
+/// `None` when it can't be read or a prompt after it was never answered.
+pub(crate) fn last_report_markdown(session: &Value) -> Option<String> {
+    let messages = tail_messages_within(session, EARLIER_TURNS_SCAN_LIMIT)?;
+    let last = messages
+        .iter()
+        .rev()
+        .filter(|message| {
+            !message.queued
+                && message.role != SessionChatRole::System
+                && !is_compaction_row(message)
+        })
+        .find(|message| !reply_text(message, " ").is_empty())?;
+    (last.role == SessionChatRole::Assistant).then(|| reply_text(last, "\n\n"))
+}
+
 /// What a coordinator thread's "finished its turn" report can say, from one read of its
 /// transcript tail.
 pub(crate) enum FinishedTurnReply {
