@@ -103,13 +103,19 @@ impl GhostexGpuiApp {
     }
 
     /// The sidebar's outer edge this frame, from the window content's left: where the work area
-    /// card starts, past the docked sidebar (sliding or at rest) or beside the rail while it is
-    /// hidden, or the right end of the floating sidebar while that is out.
+    /// starts (render/root.rs), past the docked sidebar (sliding or at rest) or beside the rail
+    /// while it is hidden, or the right end of the floating sidebar while that is out.
     fn sidebar_outer_edge(&self) -> f32 {
         let docked = self.panel_motion.sidebar.frame().extent;
-        let card = self.sidebar_rail_width()
-            + docked
-            + self.work_area_frame_left_gutter(docked > 0.0 || !self.sidebar_layout_collapsed());
+        let gutter =
+            self.work_area_frame_left_gutter(docked > 0.0 || !self.sidebar_layout_collapsed());
+        // Ghostex Flow's strip starts past the macOS lights, where the card steps around them.
+        let lights = match self.islands_on() && (gutter == 0.0 || !self.sidebar_layout_collapsed())
+        {
+            true => self.work_area_card_notch().map_or(0.0, |notch| notch.width),
+            false => 0.0,
+        };
+        let card = self.sidebar_rail_width() + docked + gutter + lights;
         match &self.floating_reveal.panel {
             Some(panel) if panel.content.sidebar => {
                 card.max(self.floating_reveal_left_inset() + panel.width)
