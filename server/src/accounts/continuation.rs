@@ -12,6 +12,22 @@ pub(crate) enum SwitchSource {
     Automatic,
     /// `ghostex agents switch-account --force`: chosen by hand, interrupts a running turn and continues it with "." like an automatic switch (accounts/cli.rs).
     Forced,
+    /// The limit card's "Use Personal once" in a Space (space_pool.rs): chosen by hand for now. A chat the limit stopped goes on at once; one that wasn't running has nothing to go on with.
+    Once {
+        goes_on: bool,
+    },
+    /// Ghostex's own pick for the message being sent, which is the continuation (disabled.rs).
+    WithMessage,
+}
+
+impl SwitchSource {
+    /// Whether the switch sends nothing by itself.
+    pub(super) fn stays_quiet(self) -> bool {
+        matches!(
+            self,
+            Self::Manual | Self::WithMessage | Self::Once { goes_on: false }
+        )
+    }
 }
 
 /// Refused before anything reached the agent: Ghostex's own message has to wait, or is not wanted
@@ -134,9 +150,7 @@ pub(crate) fn start(
         .get_session(&project, &id)?
         .ok_or_else(|| DomainStateError::not_found("Session not found."))?;
     // Nothing to continue in a session with no conversation yet (agents/no_conversation.rs).
-    if source == SwitchSource::Manual
-        || crate::agents::session_has_no_conversation(repo.db, &session)
-    {
+    if source.stays_quiet() || crate::agents::session_has_no_conversation(repo.db, &session) {
         let mut runtime = session["runtimeSettings"]
             .as_object()
             .cloned()

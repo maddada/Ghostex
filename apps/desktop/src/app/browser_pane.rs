@@ -604,9 +604,11 @@ impl GhostexGpuiApp {
     pub(crate) fn browser_runtime_lifecycle_input(&self) -> BrowserRuntimeLifecycleInput {
         BrowserRuntimeLifecycleInput {
             active_mode: self.active_mode,
-            browser_awake: self
-                .project_editor_shell
-                .is_mode_awake(TitlebarMode::Browser),
+            // No page of today's window is on screen in Islands.
+            browser_awake: !self.islands_on()
+                && self
+                    .project_editor_shell
+                    .is_mode_awake(TitlebarMode::Browser),
             browser_tab_drag_active: self.browser_tab_drag_active,
             command_tab_drag_active: self.command_tab_drag_active,
             workspace_tab_drag_active: self.workspace_tab_drag_active,
@@ -620,6 +622,9 @@ impl GhostexGpuiApp {
         profile_id: BrowserProfileId,
         cx: &mut gpui::Context<Self>,
     ) -> Option<Entity<CefSurface>> {
+        if self.island_runs_page(self.browser_tabs_project_id.as_deref(), tab_id) {
+            return None;
+        }
         self.ensure_browser_surface_for_tab_in_profile(tab_id, url, profile_id, None, cx)
     }
 
@@ -656,14 +661,7 @@ impl GhostexGpuiApp {
             serde_json::json!({"tabId":tab_id.0,"runtimeKey":self.browser_tabs_runtime_key,"remote":remote_machine_id.is_some(),"blankUrl":url.is_empty() || url == "about:blank","activeMode":format!("{:?}",self.active_mode)}),
         );
         let profile = if let Some(machine_id) = remote_machine_id.as_deref() {
-            use sha2::{Digest, Sha256};
-            let tunnel = self.ensure_remote_browser_tunnel(machine_id, false, cx)?;
-            let identity = hex::encode(Sha256::digest(machine_id.as_bytes()));
-            let profile = cef::remote_browser_profile(&identity[..16], profile_id.0);
-            if !self.prepare_remote_browser_context(machine_id, &profile, tunnel.port, cx) {
-                return None;
-            }
-            profile
+            self.remote_page_profile(machine_id, profile_id, cx)?
         } else {
             // A Claude cloud session's claude.ai page opens in its account's own profile
             // (CDXC:ClaudeCloud in app/claude_cloud_page.rs).
@@ -727,7 +725,8 @@ impl GhostexGpuiApp {
             None,
             None,
             mobile_user_agent,
-            None,
+            self.background_page_frame
+                .filter(|_| cef::windowless_pages()),
             cx,
         ) {
             Ok(surface) => surface,
@@ -921,7 +920,7 @@ impl GhostexGpuiApp {
                             this.fetch_remote_tab_favicon(runtime_key, tab_id, url, cx);
                         }
                         if remask {
-                            this.reapply_browser_page_mask(tab_id, cx);
+                            this.reapply_browser_page_mask(runtime_key, tab_id, cx);
                         }
                     });
                 })
@@ -974,10 +973,25 @@ impl GhostexGpuiApp {
         request: cef::BrowserMediaAccessRequest,
         cx: &mut gpui::Context<Self>,
     ) {
+        if let Some(prompt) = self.browser_media_permission_question(profile_id, request) {
+            self.browser_media_permission_prompts
+                .entry(tab_id)
+                .or_default()
+                .push_back(prompt);
+            cx.notify();
+        }
+    }
+
+    /// Answers what the site was already allowed or refused. The rest is a question for the user.
+    pub(crate) fn browser_media_permission_question(
+        &self,
+        profile_id: BrowserProfileId,
+        request: cef::BrowserMediaAccessRequest,
+    ) -> Option<GpuiBrowserMediaPermissionPrompt> {
         let kinds = request.kinds();
         let Some(origin) = gpui_browser_media_permission_origin(request.requesting_origin()) else {
             request.deny();
-            return;
+            return None;
         };
         let decision = self
             .browser_media_permission_decisions
@@ -985,20 +999,15 @@ impl GhostexGpuiApp {
         let undecided = decision.undecided(kinds);
         if undecided.is_empty() {
             request.allow(decision.granted(kinds));
-            return;
+            return None;
         }
-
-        self.browser_media_permission_prompts
-            .entry(tab_id)
-            .or_default()
-            .push_back(GpuiBrowserMediaPermissionPrompt {
-                profile_id,
-                origin,
-                requested: kinds,
-                pending: undecided,
-                request,
-            });
-        cx.notify();
+        Some(GpuiBrowserMediaPermissionPrompt {
+            profile_id,
+            origin,
+            requested: kinds,
+            pending: undecided,
+            request,
+        })
     }
 
     pub(crate) fn resolve_browser_media_permission_prompt(
@@ -1017,6 +1026,20 @@ impl GhostexGpuiApp {
             self.browser_media_permission_prompts.remove(&tab_id);
         }
 
+        self.answer_browser_media_permission_question(prompt, allow);
+        // A page that asked twice before being answered (or that asked while
+        // another prompt was up) is now covered by the stored answer, so those
+        // queued prompts resolve silently instead of asking again.
+        self.drain_decided_browser_media_permission_prompts(tab_id);
+        cx.notify();
+    }
+
+    /// Records the user's answer and gives it to the page.
+    pub(crate) fn answer_browser_media_permission_question(
+        &mut self,
+        prompt: GpuiBrowserMediaPermissionPrompt,
+        allow: bool,
+    ) {
         /*
         Only the devices this prompt asked about are recorded, so answering a
         camera prompt never rewrites an earlier microphone answer. The grant
@@ -1034,18 +1057,23 @@ impl GhostexGpuiApp {
             .browser_media_permission_decisions
             .decision(prompt.profile_id, &prompt.origin);
         prompt.request.allow(decision.granted(prompt.requested));
-        // A page that asked twice before being answered (or that asked while
-        // another prompt was up) is now covered by the stored answer, so those
-        // queued prompts resolve silently instead of asking again.
-        self.drain_decided_browser_media_permission_prompts(tab_id);
-        cx.notify();
     }
 
     pub(crate) fn drain_decided_browser_media_permission_prompts(&mut self, tab_id: BrowserTabId) {
-        let Some(queue) = self.browser_media_permission_prompts.get_mut(&tab_id) else {
+        let Some(mut queue) = self.browser_media_permission_prompts.remove(&tab_id) else {
             return;
         };
-        let mut answered = Vec::new();
+        self.answer_decided_media_permission_questions(&mut queue);
+        if !queue.is_empty() {
+            self.browser_media_permission_prompts.insert(tab_id, queue);
+        }
+    }
+
+    /// Answers those at the front whose site has an answer by now.
+    pub(crate) fn answer_decided_media_permission_questions(
+        &self,
+        queue: &mut VecDeque<GpuiBrowserMediaPermissionPrompt>,
+    ) {
         while let Some(prompt) = queue.front() {
             let decision = self
                 .browser_media_permission_decisions
@@ -1056,12 +1084,6 @@ impl GhostexGpuiApp {
             let Some(prompt) = queue.pop_front() else {
                 break;
             };
-            answered.push((prompt, decision));
-        }
-        if queue.is_empty() {
-            self.browser_media_permission_prompts.remove(&tab_id);
-        }
-        for (prompt, decision) in answered {
             prompt.request.allow(decision.granted(prompt.requested));
         }
     }

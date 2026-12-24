@@ -70,6 +70,16 @@ pub(super) async fn route_sessions_http(
                 let session = apply_created_session_identity(repository, &created_session, params)?;
                 let project_id = value_text(&session, "projectId")?;
                 let session_id = value_text(&session, "sessionId")?;
+                if let Some(closed) = params.get("restoredFromSessionId").and_then(Value::as_str) {
+                    // The chat is back either way; without its place it is in its project's lane.
+                    let _ = crate::flow_lanes::follow_restored_chat(
+                        &state,
+                        db,
+                        &project_id,
+                        closed,
+                        &session_id,
+                    );
+                }
                 restore_parked_project_for_new_session(&state, db, repository, &project_id)?;
                 schedule_presentation_session_delta(
                     &state,
@@ -351,6 +361,26 @@ pub(super) async fn route_sessions_http(
         // Move to project: a chat leaves No project for one of the user's projects.
         "/api/moveSessionToProject" => {
             crate::no_project::handle_move_session_to_project(
+                state.clone(),
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
+        }
+        // The same chat goes to another computer (joined_chat/computer.rs).
+        path if crate::joined_chat::computer::is_endpoint(path) => {
+            crate::joined_chat::computer::handle(
+                state.clone(),
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
+        }
+        // Another agent takes over a chat that already has a conversation, in the same chat.
+        "/api/switchChatAgent" => {
+            crate::joined_chat::switch::handle_switch_chat_agent(
                 state.clone(),
                 endpoint.path,
                 request_id,

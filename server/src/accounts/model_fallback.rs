@@ -247,7 +247,7 @@ pub(crate) fn continue_with(
             }),
         );
         progress.insert("phase".into(), json!("resuming"));
-        progress.insert("carriesOn".into(), json!(source != SwitchSource::Manual));
+        progress.insert("carriesOn".into(), json!(!source.stays_quiet()));
         progress.insert("accountReady".into(), json!(true));
         progress.insert("fromAccountId".into(), json!(alternative.account_id));
         progress.insert("toAccountId".into(), json!(alternative.account_id));

@@ -15,7 +15,9 @@ pub(crate) use api::{
     sign_in_connector_server,
 };
 pub(crate) use catalog::{catalog_json, find as find_known_service, own_server_service};
-pub(crate) use connections::{list as connections_of, set_changed_listener};
+pub(crate) use connections::{
+    find as find_connection, list as connections_of, set_changed_listener, Connection,
+};
 pub(crate) use oauth_route::serve_server_oauth_redirect;
 pub(crate) use signin::OAUTH_REDIRECT_PATH;
 pub(crate) use tools::call as call_tool;

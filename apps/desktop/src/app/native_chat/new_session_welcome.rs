@@ -147,6 +147,8 @@ impl NativeChatView {
                 .get("icon")
                 .and_then(Value::as_str)
                 .filter(|icon| !icon.is_empty());
+            let show_title = welcome.get("showTitle").and_then(Value::as_bool) != Some(false)
+                && !self.is_flows_own_chat(cx);
             return region
                 .child(
                     div()
@@ -160,34 +162,28 @@ impl NativeChatView {
                         .justify_center()
                         .child(new_session_agent_mark(icon, p)),
                 )
-                .when(
-                    welcome.get("showTitle").and_then(Value::as_bool) != Some(false),
-                    |this| {
-                        this.child(
-                            div()
-                                .w_full()
-                                .min_w_0()
-                                .text_center()
-                                .whitespace_nowrap()
-                                .truncate()
-                                .text_size(px(title_size))
-                                .line_height(px(title_size * 1.25))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(p.foreground)
-                                .child(title),
-                        )
-                    },
-                )
+                .when(show_title, |this| {
+                    this.child(
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .text_center()
+                            .whitespace_nowrap()
+                            .truncate()
+                            .text_size(px(title_size))
+                            .line_height(px(title_size * 1.25))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(p.foreground)
+                            .child(title),
+                    )
+                })
                 // The starter tasks and the tips card (new_chat_tips.rs): under a regular new
                 // chat's headline only; a coordinator's welcome hides the headline and has its own
                 // intro.
-                .when(
-                    welcome.get("showTitle").and_then(Value::as_bool) != Some(false),
-                    |this| {
-                        this.children(self.render_starter_tasks(p, cx))
-                            .children(self.render_new_chat_tips(p, cx))
-                    },
-                )
+                .when(show_title, |this| {
+                    this.children(self.render_starter_tasks(p, cx))
+                        .children(self.render_new_chat_tips(p, cx))
+                })
                 .into_any_element();
         }
 
@@ -234,6 +230,20 @@ impl NativeChatView {
             .into_any_element()
     }
 
+    /// The chat with Flow itself. It opens with Flow's greeting, so until that arrives it shows the
+    /// agent's mark alone and never asks what to build.
+    fn is_flows_own_chat(&self, _cx: &gpui::App) -> bool {
+        #[cfg(not(ghostex_web))]
+        if self.config.in_flow
+            && let Some(app) = self.config.app.as_ref().and_then(|app| app.upgrade())
+        {
+            return app
+                .read(_cx)
+                .gx_store_is_flow_chat(&self.links_session_key());
+        }
+        false
+    }
+
     /// The starter task chips (`STARTER_TASKS`), or `None` in a short pane or once the composer
     /// has text.
     fn render_starter_tasks(
@@ -257,27 +267,32 @@ impl NativeChatView {
                 .justify_center()
                 .gap(px(6.0 * s))
                 .max_w(px(520.0 * s))
-                .children(STARTER_TASKS.into_iter().map(|(id, label, prompt)| {
-                    div()
-                        .id(id)
-                        .role(gpui::Role::Button)
-                        .aria_label(label)
-                        .px(px(11.0 * s))
-                        .py(px(6.0 * s))
-                        .rounded(px(999.0 * s))
-                        .bg(wash)
-                        .border_1()
-                        .border_color(border)
-                        .chat_cursor_pointer()
-                        .hover(move |style| style.bg(hover_wash))
-                        .text_size(px(12.0 * s))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(p.foreground.opacity(0.88))
-                        .child(label)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.replace_draft(prompt, false, false, cx);
-                        }))
-                }))
+                .children(
+                    STARTER_TASKS
+                        .into_iter()
+                        .filter(|(id, ..)| *id != "starter-explore" || !self.config.in_flow)
+                        .map(|(id, label, prompt)| {
+                            div()
+                                .id(id)
+                                .role(gpui::Role::Button)
+                                .aria_label(label)
+                                .px(px(11.0 * s))
+                                .py(px(6.0 * s))
+                                .rounded(px(999.0 * s))
+                                .bg(wash)
+                                .border_1()
+                                .border_color(border)
+                                .chat_cursor_pointer()
+                                .hover(move |style| style.bg(hover_wash))
+                                .text_size(px(12.0 * s))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(p.foreground.opacity(0.88))
+                                .child(label)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.replace_draft(prompt, false, false, cx);
+                                }))
+                        }),
+                )
                 .into_any_element(),
         )
     }

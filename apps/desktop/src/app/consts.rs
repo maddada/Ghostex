@@ -655,7 +655,7 @@ pub(crate) const APP_MODAL_HOST_AGENT_HOOKS_REQUIRED_WINDOW_HEIGHT: f32 = 560.0;
 
 /*
  * CDXC:TranscriptExport 2026-09-15:
- * The desktop Handoff / Export dialog is native GPUI now
+ * The desktop Export dialog is native GPUI now
  * (app/window/export_transcript_modal.rs) and sizes its own window from its
  * first layout, so the modal kind's generic size table only keeps the width
  * it shares with Rename Session and the dialog's first-frame height.

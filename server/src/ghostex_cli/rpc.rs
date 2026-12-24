@@ -267,6 +267,37 @@ fn find_global_ref_candidate(params: &Value) -> Option<String> {
     None
 }
 
+/// Whether the session another computer's ref names is a chat that moved to this computer since
+/// (joined_chat/computer.rs), so an old link reads the chat where it goes on.
+fn moved_here(local: &Target, global_ref: &str, flags: &Flags) -> bool {
+    static ASKED: std::sync::Mutex<Vec<(String, bool)>> = std::sync::Mutex::new(Vec::new());
+    let known = |asked: &Vec<(String, bool)>| {
+        asked
+            .iter()
+            .find(|(asked, _)| asked == global_ref)
+            .map(|(_, here)| *here)
+    };
+    if let Some(here) = ASKED.lock().ok().and_then(|asked| known(&asked)) {
+        return here;
+    }
+    let here = request_gxserver_rpc(
+        local,
+        "/api/findSessions",
+        &json!({ "selector": global_ref }),
+        flags,
+    )
+    .is_ok_and(|found| {
+        found
+            .get("sessions")
+            .and_then(Value::as_array)
+            .is_some_and(|sessions| !sessions.is_empty())
+    });
+    if let Ok(mut asked) = ASKED.lock() {
+        asked.push((global_ref.to_string(), here));
+    }
+    here
+}
+
 pub fn call_gxserver_rpc(pathname: &str, params: &Value, flags: &Flags) -> CliResult<Value> {
     let target = resolve_gxserver_server_target(flags, params)?;
     request_gxserver_rpc(&target, pathname, params, flags)
@@ -540,6 +571,7 @@ fn send_gxserver_envelope(
     flags: &Flags,
 ) -> CliResult<Value> {
     refuse_relayed_answer(body)?;
+    super::flow_limits::refuse_for_flow_chat(target, pathname)?;
     let marked = with_agent_caller(pathname, body);
     let body = marked.as_ref().unwrap_or(body);
     let _tunnel = ensure_gxserver_tunnel_for_rpc(target, flags)?;
@@ -984,6 +1016,9 @@ pub fn resolve_gxserver_server_target(flags: &Flags, params: &Value) -> CliResul
             if health.get("serverId").and_then(Value::as_str) == Some(server_id.as_str()) {
                 return Ok(local);
             }
+        }
+        if moved_here(&local, &global_ref, flags) {
+            return Ok(local);
         }
         if let Some(target) = super::computers::ref_target(&local, &server_id)? {
             return Ok(target);

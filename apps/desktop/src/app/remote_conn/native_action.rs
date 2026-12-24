@@ -52,6 +52,11 @@ impl GhostexGpuiApp {
             );
             return;
         };
+        if message.action == GpuiSidebarNativeProjectPathAction::OpenRemoteSessionTerminal
+            && self.islands_take_remote_session(&reference, message.preferred_interface, cx)
+        {
+            return;
+        }
         let Some(target) = self.gpui_remote_gxserver_request_target(&reference.remote_machine_id)
         else {
             self.dispatch_gpui_app_modal_toast(
@@ -241,14 +246,20 @@ impl GhostexGpuiApp {
                         Ok((reference, plan)) => {
                             let key = GpuiRemoteAttachSessionKey::from(&reference);
                             this.set_sidebar_gxserver_remote_attach_focus_state(&key, cx);
-                            this.open_gpui_remote_attach_terminal(
-                                reference,
-                                plan,
-                                None,
-                                AgentsWorkspaceNewTerminalPlacement::Tab,
-                                GpuiRemoteAttachOpenIntent::CreatedByThisAction,
+                            if !this.islands_take_remote_session(
+                                &reference,
+                                message.preferred_interface,
                                 cx,
-                            );
+                            ) {
+                                this.open_gpui_remote_attach_terminal(
+                                    reference,
+                                    plan,
+                                    None,
+                                    AgentsWorkspaceNewTerminalPlacement::Tab,
+                                    GpuiRemoteAttachOpenIntent::CreatedByThisAction,
+                                    cx,
+                                );
+                            }
                             this.refresh_gpui_remote_gxserver_presentation_in_background(
                                 &remote_machine_id,
                             );

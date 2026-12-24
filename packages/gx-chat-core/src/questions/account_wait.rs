@@ -9,6 +9,7 @@ use serde_json::{json, Map, Value};
 use crate::extras::save_markdown_paths::civil_from_days;
 use crate::jstime::parse_iso_millis;
 use crate::menus::accounts_data::mask_account_text;
+use crate::questions::space_wait;
 use crate::ClockFormat;
 
 const MONTHS: [&str; 12] = [
@@ -73,7 +74,7 @@ pub fn decorate(
             .map(|at| local_clock_short(at, now_ms, utc_offset_minutes, clock));
         object.insert(
             "actionMenu".to_string(),
-            wait_action_menu(&words, acknowledged, reset.as_deref()),
+            wait_action_menu(&wait, &words, acknowledged, reset.as_deref()),
         );
     }
     object.insert("title".to_string(), json!(words.title));
@@ -154,7 +155,7 @@ pub fn decorate(
     // The fixes for the accounts the sentence names (Sign in, Turn on, Use it for this session),
     // after the card's main button and Wait and ahead of the notice's own actions; two at most,
     // so the card's buttons stay short.
-    if !words.fixes.is_empty() {
+    if !words.fixes.is_empty() || !words.others.is_empty() {
         let mut actions = object
             .get("actions")
             .and_then(Value::as_array)
@@ -162,7 +163,8 @@ pub fn decorate(
             .unwrap_or_default();
         let lead = usize::from(has_primary_action)
             + usize::from(has_provider && mode.is_none() && !acknowledged);
-        for (index, fix) in words.fixes.iter().take(2).enumerate() {
+        let fixes = words.others.iter().chain(&words.fixes);
+        for (index, fix) in fixes.take(2).enumerate() {
             actions.insert(
                 (lead + index).min(actions.len()),
                 json!({
@@ -257,8 +259,33 @@ fn fix_item(fix: &AccountFix) -> Value {
 }
 
 /// The no-room limit card's dropdown: a model with room first, the sign-ins and turn-ons, the
-/// account panel, an account the user may pick by hand, then waiting, stopping and Not now.
-fn wait_action_menu(words: &WaitWords, acknowledged: bool, reset: Option<&str>) -> Value {
+/// account panel, an account the user may pick by hand, then waiting, stopping and Not now. In a
+/// chat of a Space with its own accounts the two answers to its question lead: another account
+/// once, or waiting.
+fn wait_action_menu(
+    wait: &Map<String, Value>,
+    words: &WaitWords,
+    acknowledged: bool,
+    reset: Option<&str>,
+) -> Value {
+    let space = space_wait::space_name(wait);
+    let held = wait.get("held").and_then(Value::as_bool) == Some(true);
+    let wait_item = (!acknowledged).then(|| {
+        let label = match reset {
+            _ if held => "Wait until one can be used".to_string(),
+            Some(at) => format!("Wait until {at}"),
+            None => match space {
+                Some(space) => format!("Wait for a {space} account"),
+                None => "Wait for an account with room".to_string(),
+            },
+        };
+        menu_item(
+            "acknowledgeLimitWait",
+            &label,
+            "acknowledgeLimitWait",
+            Some(json!({ "kind": "acknowledgeLimitWait" })),
+        )
+    });
     let mut items = Vec::new();
     if let Some(action) = words.action.as_ref() {
         let kind = action
@@ -275,6 +302,10 @@ fn wait_action_menu(words: &WaitWords, acknowledged: bool, reset: Option<&str>) 
     }
     let (fixes_first, fixes_last): (Vec<&AccountFix>, Vec<&AccountFix>) =
         words.fixes.iter().partition(|fix| fix.kind != "accountUse");
+    items.extend(words.others.iter().map(fix_item));
+    if space.is_some() {
+        items.extend(wait_item.clone());
+    }
     items.extend(fixes_first.into_iter().map(fix_item));
     items.push(menu_item(
         "pickAccount",
@@ -283,17 +314,8 @@ fn wait_action_menu(words: &WaitWords, acknowledged: bool, reset: Option<&str>) 
         None,
     ));
     items.extend(fixes_last.into_iter().map(fix_item));
-    if !acknowledged {
-        let label = match reset {
-            Some(at) => format!("Wait until {at}"),
-            None => "Wait for an account with room".to_string(),
-        };
-        items.push(menu_item(
-            "acknowledgeLimitWait",
-            &label,
-            "acknowledgeLimitWait",
-            Some(json!({ "kind": "acknowledgeLimitWait" })),
-        ));
+    if space.is_none() {
+        items.extend(wait_item);
     }
     items.push(menu_item(
         "stopRecovery",
@@ -536,6 +558,8 @@ pub struct WaitWords {
     /// One button per account the sentence names that a click can make usable: Sign in, Turn on,
     /// Use it for this session.
     pub fixes: Vec<AccountFix>,
+    /// The accounts outside the chat's Space it can go on with (space_wait.rs).
+    pub others: Vec<AccountFix>,
 }
 
 /// "Turn on x•••0@•••••.•••": an account that could take the session once fixed.
@@ -546,13 +570,19 @@ pub struct AccountFix {
     /// `accountUse` (answered by gxserver, server/src/session_chat_send/answer_http.rs).
     pub kind: String,
     pub account_id: String,
+    /// For `accountUse`: only until Ghostex next picks an account for the chat.
+    pub once: bool,
 }
 
 impl AccountFix {
     /// The card's answer: gxserver answers `accountTurnOn` and `accountUse`; the app turns
     /// `accountSignIn` into Settings > Accounts.
     pub fn answer(&self) -> Value {
-        json!({ "kind": self.kind, "accountId": self.account_id })
+        let mut answer = json!({ "kind": self.kind, "accountId": self.account_id });
+        if self.once {
+            answer["once"] = json!(true);
+        }
+        answer
     }
 
     /// The chat command the Accounts & limits panel's waiting box sends for this fix.
@@ -568,10 +598,13 @@ impl AccountFix {
                 "type": "accounts",
                 "request": { "operation": "setEnabled", "id": self.account_id, "enabled": true },
             }),
-            _ => json!({
-                "type": "accounts",
-                "request": { "operation": "select", "accountId": self.account_id },
-            }),
+            _ => {
+                let mut request = json!({ "operation": "select", "accountId": self.account_id });
+                if self.once {
+                    request["once"] = json!(true);
+                }
+                json!({ "type": "accounts", "request": request })
+            }
         }
     }
 }
@@ -624,6 +657,7 @@ pub fn wait_words(
                     answer: json!({ "kind": "resumeRecovery" }),
                 }),
                 fixes: Vec::new(),
+                others: Vec::new(),
             };
         }
         Some("reset") => {
@@ -641,6 +675,7 @@ pub fn wait_words(
                 },
                 action: None,
                 fixes: Vec::new(),
+                others: Vec::new(),
             };
         }
         _ => {}
@@ -659,6 +694,20 @@ pub fn wait_words(
             other => other,
         };
         let action = alternative_action(wait, model.unwrap_or_default(), &name);
+        if let Some(space) = space_wait::space_name(wait) {
+            let short = reset.map(|at| local_clock_short(at, now_ms, utc_offset_minutes, clock));
+            let at = reset.map(|at| local_time(at, now_ms, utc_offset_minutes, clock));
+            let reset = short.as_deref().zip(at.as_deref());
+            let reset = reset.map(|(short, at)| space_wait::Reset { short, at });
+            // That it is full is what the title says.
+            let mut not_full = wait.clone();
+            if let Some(Value::Array(blocked)) = not_full.get_mut("blocked") {
+                blocked.retain(|entry| entry["why"] != "full");
+            }
+            let (why, fixes) = blocked_reasons(&not_full, &name);
+            let words = space_wait::words(wait, space, provider_label, reset, why, fixes, &name);
+            return WaitWords { action, ..words };
+        }
         if acknowledged {
             let title = match reset {
                 Some(at) => format!(
@@ -684,6 +733,7 @@ pub fn wait_words(
                 detail,
                 action,
                 fixes: Vec::new(),
+                others: Vec::new(),
             };
         }
         let when = match (reset, text("account"), model) {
@@ -728,6 +778,7 @@ pub fn wait_words(
             detail: format!("{why} {when}"),
             action,
             fixes,
+            others: Vec::new(),
         };
     }
     let when = match (reset, text("account"), model) {
@@ -754,6 +805,7 @@ pub fn wait_words(
             ),
             action: None,
             fixes: Vec::new(),
+            others: Vec::new(),
         };
     };
     let (reasons, fixes) = blocked_reasons(wait, &name);
@@ -768,6 +820,7 @@ pub fn wait_words(
         detail: format!("{why} {when}"),
         action,
         fixes,
+        others: Vec::new(),
     }
 }
 
@@ -808,6 +861,7 @@ fn blocked_reasons(
                     label,
                     kind: kind.to_string(),
                     account_id: id.to_string(),
+                    once: false,
                 });
             }
         };

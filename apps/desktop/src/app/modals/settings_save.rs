@@ -367,6 +367,7 @@ impl GhostexGpuiApp {
                     .values_mut()
                     .flat_map(|runtime| runtime.gpui_engine_terminals.values_mut()),
             )
+            .chain(self.islands.terminal_records_mut())
         {
             record.confirm_close_behavior = confirm_close_behavior;
             let view = record.view.clone();

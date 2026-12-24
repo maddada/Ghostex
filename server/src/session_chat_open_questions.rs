@@ -1515,6 +1515,15 @@ pub(crate) fn set_opened(
         session_id,
         page_id,
     );
+    crate::session_needs_you::note_review_opened(
+        state,
+        &db,
+        &repository,
+        project_id,
+        session_id,
+        page_id,
+        true,
+    );
     crate::coordinators::forget_unlinked_coordinator_pages(
         &db,
         &(project_id.to_string(), session_id.to_string()),
@@ -1544,6 +1553,16 @@ pub(crate) fn unset_opened(
     remove_timestamp_entry(&db, project_id, session_id, OPENED_AT_KEY, page_id);
     crate::session_chat_resources::invalidate_session(project_id, session_id);
     write_id_list(state, &db, project_id, session_id, OPENED_KEY, &ids)?;
+    let repository = crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
+    crate::session_needs_you::note_review_opened(
+        state,
+        &db,
+        &repository,
+        project_id,
+        session_id,
+        page_id,
+        false,
+    );
     refresh(state, project_id, session_id, None);
     Ok(())
 }
@@ -1740,7 +1759,8 @@ pub(crate) fn note_published_page(
     let _ = published_page_tags(&state.paths.root_dir, db, key);
 }
 
-/// Question tags on unretired pages published by `key` via `ghostex show`:
+/// Question tags on unretired pages published by `key` via `ghostex show`, and on the sections
+/// opened through their links:
 /// `TAG -> (answered, page_id, page_title)`. Refreshes the in-memory `published_tags_cache`.
 pub(crate) fn published_page_tags(
     root_dir: &Path,
@@ -1775,6 +1795,21 @@ pub(crate) fn published_page_tags(
                     != PublishedTagStatus::Open;
             simple.insert(upper.clone(), settled);
             out.insert(upper, (settled, summary.id.clone(), summary.title.clone()));
+        }
+    }
+    // The sections opened through links on those pages ask under tags of this chat too.
+    for id in read_linked_page_ids(db, &key.0, &key.1) {
+        let Some(summary) = crate::visual_pages::linked_page_summary(root_dir, &id, &key.0, &key.1)
+        else {
+            continue;
+        };
+        for tag in summary.tags {
+            let settled = summary.answered
+                || published_tag_status(&tag, summary.created_ms, &tag_times, &cli_withdrawn)
+                    != PublishedTagStatus::Open;
+            simple.entry(tag.clone()).or_insert(settled);
+            out.entry(tag)
+                .or_insert_with(|| (settled, id.clone(), summary.title.clone()));
         }
     }
     if let Ok(mut cache) = published_tags_cache().lock() {
@@ -1908,6 +1943,13 @@ fn unpasted_published_pages(
             }
         }
     }
+    let twins = published_again(
+        &state.paths.root_dir,
+        db,
+        project_id,
+        session_id,
+        &summaries,
+    );
     let is_v2_coordinator = crate::coordinators::is_coordinator_v2(
         db,
         &(project_id.to_string(), session_id.to_string()),
@@ -1921,7 +1963,8 @@ fn unpasted_published_pages(
             .source_path
             .as_deref()
             .and_then(|src| newest_by_source.get(src))
-            .is_some_and(|&best| best != rank);
+            .is_some_and(|&best| best != rank)
+            || twins.contains(&id);
         let anchor_ms = summary.imported_ms.or(summary.created_ms);
         let mut remaining_tags: Vec<String> = Vec::new();
         let mut any_answered_in_words = false;
@@ -1989,6 +2032,7 @@ fn unpasted_published_pages(
                 awaits_seen: summary.awaits_seen,
                 untagged_questions: summary.untagged_questions,
                 requested: summary.requested,
+                has_pictures: summary.has_pictures,
                 ..ResourceEntry::default()
             });
             continue;
@@ -2015,6 +2059,7 @@ fn unpasted_published_pages(
                 awaits_seen: summary.awaits_seen,
                 untagged_questions: summary.untagged_questions,
                 requested: summary.requested,
+                has_pictures: summary.has_pictures,
                 ..ResourceEntry::default()
             });
             continue;
@@ -2078,6 +2123,7 @@ fn unpasted_published_pages(
             awaits_seen: summary.awaits_seen,
             untagged_questions: summary.untagged_questions,
             requested: summary.requested,
+            has_pictures: summary.has_pictures,
             ..ResourceEntry::default()
         });
     }
@@ -2090,6 +2136,57 @@ fn unpasted_published_pages(
         }
     }
     (open, entries)
+}
+
+/// Of `summaries` (a chat's published pages), the unanswered ones published again later with the
+/// very same content: the newer copy is the page, answered or not.
+///
+/// CDXC:SessionChat 2026-12-24 WHY: a page published from standard input records no file, so the
+/// `sourcePath` rule cannot tell its second copy from a new page: a coordinator's "Weekly Churn"
+/// page was published twice in 14 seconds, the user answered the second, and the first went on
+/// waiting for three days. Only byte for byte copies count, never the title alone, and never one that
+/// holds answers not sent yet.
+fn published_again(
+    root_dir: &Path,
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+    summaries: &[(usize, String, crate::visual_pages::PublishedPageSummary)],
+) -> HashSet<String> {
+    let open: Vec<_> = summaries
+        .iter()
+        .filter(|(_, _, page)| !page.answered && page.source_path.is_none())
+        .collect();
+    if open.is_empty() {
+        return HashSet::new();
+    }
+    // The index too: an answered copy leaves the published list (`note_published_page`'s trim).
+    let indexed = crate::session_chat_resources::read_entries(db, project_id, session_id);
+    let copies: Vec<(&str, &str, i64)> = summaries
+        .iter()
+        .filter_map(|(_, id, page)| Some((id.as_str(), page.title.as_str(), page.created_ms?)))
+        .chain(
+            indexed
+                .iter()
+                .filter(|entry| {
+                    entry.kind == "page"
+                        && matches!(entry.status.as_str(), "waiting" | "answered" | "seen")
+                })
+                .filter_map(|entry| Some((entry.id.as_str(), entry.title.as_str(), entry.at_ms?))),
+        )
+        .collect();
+    open.into_iter()
+        .filter(|(_, id, page)| {
+            page.created_ms.is_some_and(|created| {
+                copies.iter().any(|&(newer, title, at)| {
+                    at > created
+                        && title == page.title
+                        && crate::visual_pages::same_page_content(root_dir, id, newer)
+                })
+            }) && !crate::visual_pages::has_unsent_edits(root_dir, id)
+        })
+        .map(|(_, id, _)| id.clone())
+        .collect()
 }
 
 /// One unretired, unanswered `ghostex show` page whose ```visual block is not pasted in chat.
@@ -2199,13 +2296,19 @@ pub(crate) fn list_unpasted_pages(
 
 /// The pages opened through links on this session's cover pages (`note_linked_page`), as the
 /// open list's askers (those still waiting) and as resource index entries (all of them, so an
-/// answered one reads answered). A page's address is its cover's, with its own id.
+/// answered one reads answered). A page's address is its cover's, with its own id, or this
+/// gxserver's own when no reply holds the cover.
+///
+/// CDXC:Coordinators 2026-12-24 WHY:
+/// User, of a page's row in Pings on the phone: "When I click on it, I see this notice. It says this question is not in the chat anymore." Its cover was published straight into the coordinator's Inbox by a thread, so no reply held the cover, the section was listed with no address, and every client's tap gave up.
 fn linked_pages(
     state: &AppState,
     db: &rusqlite::Connection,
     project_id: &str,
     session_id: &str,
     read: &[ResourceEntry],
+    tag_times: &TranscriptTagTimes,
+    cli_withdrawn: &HashMap<String, i64>,
 ) -> (Vec<OpenAsker>, Vec<ResourceEntry>) {
     let ids = read_id_list(db, project_id, session_id, LINKED_KEY);
     if ids.is_empty() {
@@ -2227,16 +2330,54 @@ fn linked_pages(
             .iter()
             .find(|entry| entry.id == summary.cover)
             .and_then(|entry| entry.url.as_deref())
-            .and_then(|url| url.find("/visual/").map(|at| &url[..at]))
-            .map(|base| format!("{base}/visual/{id}"));
-        if !summary.answered {
+            .and_then(|url| url.find("/visual/").map(|at| url[..at].to_string()))
+            .unwrap_or_else(|| format!("http://127.0.0.1:{}", state.metadata.port));
+        let url = Some(format!("{url}/visual/{id}"));
+        // Its questions settle as a published page's do: answered in the reader's own words, or
+        // withdrawn by the agent.
+        let states: Vec<PublishedTagStatus> = summary
+            .tags
+            .iter()
+            .map(|tag| published_tag_status(tag, summary.created_ms, tag_times, cli_withdrawn))
+            .collect();
+        let status = if summary.answered {
+            "answered"
+        } else if states.is_empty() || states.contains(&PublishedTagStatus::Open) {
+            "waiting"
+        } else if states
+            .iter()
+            .all(|state| *state == PublishedTagStatus::AnsweredInWords)
+        {
+            "answered"
+        } else {
+            "withdrawn"
+        };
+        let tags: Vec<String> = if status == "waiting" {
+            summary
+                .tags
+                .iter()
+                .zip(&states)
+                .filter(|(_, state)| **state == PublishedTagStatus::Open)
+                .map(|(tag, _)| tag.clone())
+                .collect()
+        } else {
+            summary.tags.clone()
+        };
+        if status == "waiting" {
             open.push(OpenAsker {
                 id: id.clone(),
                 kind: AskerKind::Page,
                 form: None,
-                waiting: 1,
+                waiting: crate::visual_pages::page_question_counts(&state.paths.root_dir, &id)
+                    .map_or(1, |(answered, total)| total.saturating_sub(answered))
+                    .min(if tags.is_empty() {
+                        usize::MAX
+                    } else {
+                        tags.len()
+                    })
+                    .max(1),
                 latest_turn: false,
-                tags: Vec::new(),
+                tags: tags.clone(),
                 at: summary.created_ms,
                 seen_only: summary.awaits_seen,
                 unpasted_published: false,
@@ -2246,17 +2387,13 @@ fn linked_pages(
             id,
             kind: "page".to_string(),
             title: summary.title,
+            untagged_questions: !summary.awaits_seen && tags.is_empty(),
+            tags,
             at_ms: summary.created_ms,
-            status: if summary.answered {
-                "answered"
-            } else {
-                "waiting"
-            }
-            .to_string(),
+            status: status.to_string(),
             url,
             linked_from: Some(summary.cover),
             awaits_seen: summary.awaits_seen,
-            untagged_questions: !summary.awaits_seen,
             ..ResourceEntry::default()
         });
     }
@@ -2781,7 +2918,15 @@ fn read_open(
             .collect()
     };
     // The sections opened through links on this session's cover pages, which no reply holds.
-    let (linked_open, linked_entries) = linked_pages(state, db, project_id, session_id, &read);
+    let (linked_open, linked_entries) = linked_pages(
+        state,
+        db,
+        project_id,
+        session_id,
+        &read,
+        &tag_times,
+        &cli_withdrawn,
+    );
     let (unpasted_open, unpasted_entries) = unpasted_published_pages(
         state,
         db,
@@ -4248,7 +4393,12 @@ fn notification_body(newly: &[OpenAsker]) -> String {
     let first_title = newly
         .iter()
         .find_map(|asker| asker.form.as_ref()?.questions.first())
-        .map(|question| question.title.trim().to_string())
+        .map(|question| {
+            ghostex_gx_chat_core::transcript::reference_words::reference_words(
+                question.title.trim(),
+            )
+            .into_owned()
+        })
         .filter(|title| !title.is_empty());
     match first_title {
         Some(title) => format!("{waiting}: {title}"),

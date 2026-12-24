@@ -36,11 +36,20 @@ pub fn keeps_its_given_title(db: &Connection, session: &Value) -> bool {
     if crate::autopilot::keeps_ghostex_title(session) {
         return true;
     }
+    // Ghostex Flow finds its chat by what it is, but the user finds it by its name.
+    if crate::flow_agent::is_flow_chat(session) {
+        return true;
+    }
     let title_source = session
         .pointer("/runtimeSettings/titleSource")
         .and_then(Value::as_str);
     if title_source == Some("placeholder") {
         return is_skill_only_start(session);
+    }
+    // A chat that changed its agent keeps the name it had: the new agent's own name for it is about
+    // its first message there, not the chat (joined_chat/).
+    if crate::joined_chat::record::JoinedChat::of_session(session).is_some() {
+        return true;
     }
     let text = |key: &str| session.get(key).and_then(Value::as_str).unwrap_or_default();
     let (project_id, session_id) = (text("projectId"), text("sessionId"));

@@ -14,7 +14,7 @@ pub const NEVER_STOP_SETTING: &str = "nativeNeverStopApprovals";
 pub const NEVER_STOP_CONFIRMED_SETTING: &str = "nativeNeverStopApprovalsConfirmedAt";
 
 /// What a write through gxserver's API that would turn the switch on is told.
-pub const TURN_ON_REFUSAL: &str = "\"Never stop for approvals\" turns on only with Skip permissions in Settings > Permissions in Ghostex on that computer, or on your paired phone, after Touch ID, Windows Hello, Face ID or your password there. It can be turned off from anywhere.";
+pub const TURN_ON_REFUSAL: &str = "\"Never stop for approvals\" turns on only with Skip permissions in Settings > Agent Permissions in Ghostex on that computer, or on your paired phone, after Touch ID, Windows Hello, Face ID or your password there. It can be turned off from anywhere.";
 
 /// Whether Native chats in Full permissions never stop for approvals: the switch is on and was
 /// confirmed.

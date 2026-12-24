@@ -394,39 +394,15 @@ fn lay_out(
         };
     }
     tally.approval = approvals_below(row);
-    // As the Project list's (sidebar_view/threads.rs): a lead's linked sessions with its own, and
-    // the red dot while a worker under it waits on the user alone; never a worker's own dot
-    // (CDXC:Coordinators 2026-12-07 in sidebar_view/view.rs `SessionRow::is_worker`), and the
-    // yellow dot while a worker under it works (`SessionRow::crew_working_dot`).
-    let mut team_status = FoldedStatus::default();
-    let mut linked = false;
-    let mut workers_need_you = false;
-    let mut workers_working = false;
-    let mut stack: Vec<&UnifiedRow> = row.threads.iter().collect();
-    while let Some(next) = stack.pop() {
-        let thread = &next.session.row;
-        if thread.thread_state.as_deref() != Some("done") {
-            if thread.is_worker() {
-                workers_need_you |= thread.needs_user_only;
-                workers_working |= thread.worker_is_working();
-            } else {
-                team_status.add(thread);
-                linked = true;
-            }
-        }
-        stack.extend(next.threads.iter());
+    let mut below: Vec<&UnifiedRow> = Vec::new();
+    for child in &row.threads {
+        walk_tree(child, &mut below);
     }
-    if linked {
-        team_status.add(&row.session.row);
-    } else if let Some(dot) = row
-        .session
-        .row
-        .crew_working_dot(workers_working, workers_need_you)
-    {
-        team_status = dot;
-    }
-    // No red dot while the crew badge is red: it says a worker waits for approval already.
-    team_status.approval |= workers_need_you && tally.approval == 0;
+    let team_status = crew_team_status(
+        &row.session.row,
+        below.iter().map(|thread| &*thread.session.row),
+        tally.approval > 0,
+    );
     let folded_status = if open {
         FoldedStatus::default()
     } else {
@@ -462,6 +438,41 @@ fn lay_out(
         let matched = child.subtree_matched;
         lay_out(child, folds, query, narrowing, matched);
     }
+}
+
+/// What a row with threads draws in place of its own dot (`RowNesting::team_status`), from every
+/// row under it at any depth. `crew_is_red` says its crew badge is.
+///
+/// As the Project list's (sidebar_view/threads.rs): a lead's linked sessions with its own, and the
+/// red dot while a worker under it waits on the user alone; never a worker's own dot
+/// (CDXC:Coordinators 2026-12-07 in sidebar_view/view.rs `SessionRow::is_worker`), and the yellow
+/// dot while a worker under it works (`SessionRow::crew_working_dot`).
+pub(crate) fn crew_team_status<'a>(
+    row: &SessionRow,
+    below: impl Iterator<Item = &'a SessionRow>,
+    crew_is_red: bool,
+) -> FoldedStatus {
+    let mut status = FoldedStatus::default();
+    let mut linked = false;
+    let mut workers_need_you = false;
+    let mut workers_working = false;
+    for thread in below.filter(|thread| thread.thread_state.as_deref() != Some("done")) {
+        if thread.is_worker() {
+            workers_need_you |= thread.needs_user_only;
+            workers_working |= thread.worker_is_working();
+        } else {
+            status.add(thread);
+            linked = true;
+        }
+    }
+    if linked {
+        status.add(row);
+    } else if let Some(dot) = row.crew_working_dot(workers_working, workers_need_you) {
+        status = dot;
+    }
+    // No red dot while the crew badge is red: it says a worker waits for approval already.
+    status.approval |= workers_need_you && !crew_is_red;
+    status
 }
 
 /// Sessions under `row`, at any depth, waiting for approval: they turn every crew count above them

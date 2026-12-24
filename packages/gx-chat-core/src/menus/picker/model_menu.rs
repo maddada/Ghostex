@@ -298,9 +298,9 @@ pub struct ModelMenuTab {
     pub icon: Option<String>,
     pub name: String,
     pub active: bool,
-    /// Another agent's tab in a started session: its models hand the conversation off to that
-    /// agent's CLI. Set by [`crate::menus::picker::projection::model_menu_projection`].
-    #[serde(default)]
+    /// Another agent's tab in a chat whose computer can't switch it in place: its models open the
+    /// Handoff sheet. Set by [`crate::menus::picker::projection::model_menu_projection`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub handoff: bool,
 }
 

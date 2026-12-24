@@ -95,6 +95,7 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::PageOpened
         | ActionKind::QuestionsReply
         | ActionKind::QuestionListFilter
+        | ActionKind::QuestionListSearch
         | ActionKind::OpenResource
         | ActionKind::CloseResource
         | ActionKind::GoToResource
@@ -159,6 +160,8 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::PauseQueue
         | ActionKind::RemoveQueue
         | ActionKind::TakeBackQueued
+        | ActionKind::Unsend
+        | ActionKind::SendWaitingNow
         | ActionKind::FirstMessageStart
         | ActionKind::FirstMessageEdit
         | ActionKind::FirstMessageToggle
@@ -240,6 +243,7 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::UnsnoozeWorkAsk
         | ActionKind::BeingBuilt
         | ActionKind::InboxStatuses
+        | ActionKind::InboxReview
         | ActionKind::InboxPings
         | ActionKind::InboxCatchUp
         | ActionKind::WithdrawPage
@@ -476,6 +480,7 @@ fn clears_error(kind: &ActionKind) -> bool {
         | ActionKind::UnsnoozeWorkAsk
         | ActionKind::BeingBuilt
         | ActionKind::InboxStatuses
+        | ActionKind::InboxReview
         | ActionKind::InboxPings
         | ActionKind::InboxCatchUp
         | ActionKind::WithdrawPage
@@ -569,6 +574,7 @@ fn publishes_at_once(kind: &ActionKind) -> bool {
             | ActionKind::UnsnoozeWorkAsk
             | ActionKind::BeingBuilt
             | ActionKind::InboxStatuses
+            | ActionKind::InboxReview
             | ActionKind::InboxPings
             | ActionKind::InboxCatchUp
             | ActionKind::RunNeedsYouCommand

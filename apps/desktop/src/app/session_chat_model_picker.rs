@@ -42,13 +42,13 @@ impl GhostexGpuiApp {
         let Some(session_id) = self.focused_agents_or_companion_shell_session_id() else {
             return false;
         };
-        if !self.agents_chat_mode_sessions.contains(&session_id) {
+        if !self.agents_chat_mode_sessions.contains(&session_id) && !self.islands_on() {
             let Some((bounds, handle)) = terminal_model_pill(cx.entity_id(), session_id) else {
                 return false;
             };
             return self.open_terminal_model_menu(session_id, bounds, handle, cx);
         }
-        let Some(chat) = self.native_chat_views.get(&session_id).cloned() else {
+        let Some(chat) = self.focused_native_chat() else {
             return false;
         };
         let handle = chat
@@ -80,6 +80,7 @@ impl GhostexGpuiApp {
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(true)
             && !self.agents_chat_mode_sessions.contains(&session_id)
+            && !self.islands_on()
             && matches!(
                 self.agents_session_chat_transcript_agent(session_id),
                 Some("claude" | "codex" | "cursor" | "grok" | "antigravity")
