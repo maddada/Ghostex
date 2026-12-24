@@ -395,7 +395,7 @@ pub(super) fn apply_change(
     params: &Map<String, Value>,
 ) -> Result<(), DomainStateError> {
     let agents = agents_here(repository)?;
-    let (mut setup, stored) = shared_setup_as_saved(db, &agents)?;
+    let (mut setup, _) = shared_setup_as_saved(db, &agents)?;
     if let Some(work) = params.get("work") {
         let kind = work["kind"].as_str().unwrap_or_default();
         let kind = if kind == "focused" { "hard" } else { kind };
@@ -658,10 +658,10 @@ fn migrate_in_transaction(db: &Connection, agents: &[Agent]) -> Result<(), Domai
     if setup_default(db)?.is_none() {
         if let Some((_, notes, _)) = with_notes.iter().max_by(|a, b| a.2.cmp(&b.2)) {
             let mut setup = setup_from_notes(notes, agents, &base_setup(agents));
-            save(db, &mut setup, None, None)?;
+            save(db, &mut setup)?;
         }
     }
-    let (mut shared, stored) = shared_setup_as_saved(db, agents)?;
+    let (mut shared, _) = shared_setup_as_saved(db, agents)?;
     // A low-usage rule the page has no choice for becomes an override, word for word.
     let mut moved_rule = None;
     if matches!(shared.low.as_str(), "own" | "share") && !shared.rule.trim().is_empty() {
@@ -686,7 +686,7 @@ fn migrate_in_transaction(db: &Connection, agents: &[Agent]) -> Result<(), Domai
             "ask"
         }
         .to_string();
-        save(db, &mut shared, stored.as_ref(), None)?;
+        save(db, &mut shared)?;
     }
     let mut hello = read_json(db, HELLO_KEY)?.unwrap_or_else(|| json!({}));
     for coordinator in coordinators {

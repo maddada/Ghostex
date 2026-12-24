@@ -101,8 +101,8 @@ fn source(
     settings: Option<&Value>,
 ) -> Result<Value, DomainStateError> {
     let agents = agents_here(repository)?;
-    let (setup, stored) = shared_setup_as_saved(db, &agents)?;
-    let mut setup = setup.to_json();
+    let (setup, _) = shared_setup_as_saved(db, &agents)?;
+    let setup = setup.to_json();
     let playbook: Map<String, Value> = PLAYBOOK_KEYS
         .iter()
         .map(|(key, _)| (key.to_string(), setting(settings, key)))
@@ -133,7 +133,7 @@ fn plan(
         ));
     }
     let agents = agents_here(repository)?;
-    let (setup, stored) = shared_setup_as_saved(db, &agents)?;
+    let (setup, _) = shared_setup_as_saved(db, &agents)?;
     let here = setup.to_json();
     let mut plan = Plan {
         changes: Vec::new(),

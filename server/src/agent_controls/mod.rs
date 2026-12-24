@@ -49,7 +49,7 @@ fn text<'a>(params: &'a Map<String, Value>, key: &str) -> &'a str {
         .unwrap_or_default()
 }
 
-fn open_db(state: &AppState) -> Result<rusqlite::Connection> {
+fn open_db(state: &AppState) -> Result<crate::storage::GxserverDatabase> {
     open_gxserver_database(&state.paths).map_err(|error| bad(error.to_string()))
 }
 
