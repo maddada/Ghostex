@@ -1,5 +1,5 @@
 //! Why a session waits when it asks nothing the chat can show: its agent rang, needs a sign-in or
-//! an answer to a dialog, exited, or is at its usage limit.
+//! an answer to a dialog, exited, is at its usage limit, or stands still with a red dot.
 //!
 //! CDXC:VoiceMode 2026-12-23 WHY: Such a session was called waiting for an approval or on a question that nobody could find, so it is said in words of its own. A bell stays special: Codex, Copilot, Grok and Hermes ring for an approval and send no card for it, so what the program itself names (OSC 7501) or, for Grok and Copilot, one look at the screen decides, and what stays unclear is said to be perhaps an approval. Only the word changes, never `SessionInfo::state`, which decides announcements and Stop: an approval recognized after the bell would otherwise be announced a second time.
 
@@ -11,6 +11,7 @@ use serde_json::Value;
 
 use super::sessions::{SessionInfo, Shown, VoiceState};
 use crate::coordinators::{thread_prompt, thread_wait_info, ThreadState, ThreadWaitKind};
+use crate::presentation::attention_alerts::blocked_state;
 use crate::server::AppState;
 use crate::session_chat_options::SessionChatOptionDetector;
 
@@ -27,8 +28,18 @@ pub(super) enum Attention {
     NeedsALook,
     AgentExited,
     AtUsageLimit,
-    /// It moved to another account but did not go on, or the move failed (accounts/carry_on.rs).
+    /// It stands still with a red dot: a move to another account that did not go on, an error, a
+    /// restart, or the memory guard, which also put it to sleep (presentation/attention_alerts.rs).
     Blocked,
+}
+
+/// The words the call lists a session in: its `attention`, also saying that it sleeps, or `state`.
+pub(super) fn listed_as(attention: Option<Attention>, state: VoiceState) -> String {
+    match attention {
+        Some(it) if state == VoiceState::Sleeping => format!("{}, asleep", it.as_str()),
+        Some(it) => it.as_str().to_string(),
+        None => state.as_str().to_string(),
+    }
 }
 
 impl Attention {
@@ -66,10 +77,16 @@ impl Attention {
 
 /// Why `session` waits, or finished its turn, without a question or an approval in its chat.
 pub(super) fn attention(session: &Value, thread: ThreadState) -> Option<Attention> {
+    if thread == ThreadState::Sleeping {
+        return crate::memory_guard::blocked_by_memory_guard(session).map(|_| Attention::Blocked);
+    }
     if !matches!(thread, ThreadState::Waiting | ThreadState::Finished) {
         return None;
     }
-    match thread_wait_info(session, thread)?.kind {
+    let Some(wait) = thread_wait_info(session, thread) else {
+        return blocked_state(session).map(|_| Attention::Blocked);
+    };
+    match wait.kind {
         ThreadWaitKind::AgentExited => Some(Attention::AgentExited),
         // Its own card is there to answer.
         _ if thread_prompt(session).is_some() => None,

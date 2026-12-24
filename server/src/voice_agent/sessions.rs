@@ -14,6 +14,7 @@ use crate::coordinators::{
     classify_thread_session, thread_needs_user_approval, thread_prompt, ThreadProgress, ThreadState,
 };
 use crate::domain::DomainRepository;
+use crate::presentation::attention_alerts::blocked_state;
 use crate::server::AppState;
 use crate::storage::open_gxserver_database;
 
@@ -247,7 +248,7 @@ impl SessionInfo {
             "title": self.title,
             "project": self.project,
             "agent": self.agent,
-            "state": self.attention().map_or(self.shown_state().as_str(), Attention::as_str),
+            "state": attention::listed_as(self.attention(), self.shown_state()),
         });
         if let Some(computer) = &self.computer {
             value["computer"] = json!(computer.name);
@@ -470,12 +471,12 @@ pub(super) fn session_info(
         question_card: crate::session_approval::session_awaits_answer(session),
     };
     let waiting = match shown.attention {
-        Some(Attention::Blocked) => {
-            crate::accounts::carry_on::blocked_state(session).map(|(_, text)| Waiting {
+        Some(Attention::Blocked | Attention::NeedsALook) => blocked_state(session)
+            .map(|(_, text)| Waiting {
                 text,
                 approval: None,
             })
-        }
+            .or(waiting),
         _ => waiting,
     };
     let project = projects

@@ -56,7 +56,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use super::super::attention::Attention;
+use super::super::attention::{listed_as, Attention};
 use super::super::sessions::{ForYou, SessionInfo, SessionsRead, VoiceState};
 use super::{Conversation, Ended};
 
@@ -180,10 +180,7 @@ impl Row {
 
     /// Its state in words, with how many of each kind wait on the user.
     fn spoken_state(&self) -> String {
-        let words = self
-            .attention
-            .map_or(self.state.as_str(), Attention::as_str);
-        let mut state = words.to_string();
+        let mut state = listed_as(self.attention, self.state);
         if self.question_card {
             state.push_str(", with a question card open");
         }
