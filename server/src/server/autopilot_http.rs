@@ -93,10 +93,10 @@ fn text(params: &Map<String, Value>, key: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-fn saved(result: std::io::Result<AutopilotConfig>) -> Result<AutopilotConfig, DomainStateError> {
-    result.map_err(|error| DomainStateError {
+fn saved(result: Result<AutopilotConfig, String>) -> Result<AutopilotConfig, DomainStateError> {
+    result.map_err(|message| DomainStateError {
         code: "internalError",
-        message: format!("Ghostex could not save Autopilot's settings: {error}"),
+        message,
     })
 }
 

@@ -2,7 +2,7 @@
 //! `/api/readClaudeCompaction` (claude_idle_compaction.rs `read_endpoint_value`).
 //!
 //! CDXC:Settings 2026-12-24 DECISION:
-//! User, of Use a 1-hour prompt cache: "please hide this setting in case the user doesn't user those api keys (not added to the app)"; of Read live status from Claude Code: "If I don't have terminal-based enabled for Claude in any of my sessions, then we just don't show this ... Most people don't use terminal-based, so we need to hide stuff that is terminal-based more unless the user needs them". So the first shows only where Claude is not on a subscription ([`pays_by_token`]), the second only while Claude's Session mode is Terminal-based or there is a Terminal-based Claude chat. A row the user already changed always shows.
+//! User, of Use a 1-hour prompt cache: "please hide this setting in case the user doesn't user those api keys (not added to the app)"; of Read live status from Claude Code: "If I don't have terminal-based enabled for Claude in any of my sessions, then we just don't show this ... Most people don't use terminal-based, so we need to hide stuff that is terminal-based more unless the user needs them". So the first shows only where Claude is not on a subscription ([`pays_by_token`]), the second only while Claude's Session mode is Terminal-based or there is a Terminal-based Claude chat. A row the user already changed always shows. Use agent hooks follows the second for the three agents it covers (Q2493 "hide"): "It shows only if you use one of those three Terminal-based, or already turned it on."
 //! SEE-ALSO: apps/desktop/src/app/window/settings_modal/store.rs (`hidden_claude_rows`), apps/mobile/app/src/screens/settings/ClaudeCompactionRows.tsx.
 
 use serde_json::Value;
@@ -65,9 +65,13 @@ pub(crate) fn pays_by_token(paths: &GxserverPaths) -> bool {
             .is_some_and(|summary| summary.without_subscription))
 }
 
-/// Whether the user has a Terminal-based Claude chat, running or asleep. A database that can't be read answers yes, so
+/// Whether the user has a Terminal-based chat of one of `families`, running or asleep. A database that can't be read answers yes, so
 /// the row is not hidden by mistake.
-pub(crate) fn terminal_chat_open(paths: &GxserverPaths, server_id: &str) -> bool {
+pub(crate) fn terminal_chat_open(
+    paths: &GxserverPaths,
+    server_id: &str,
+    families: &[&str],
+) -> bool {
     let Ok(db) = crate::storage::open_gxserver_database(paths) else {
         return true;
     };
@@ -82,6 +86,6 @@ pub(crate) fn terminal_chat_open(paths: &GxserverPaths, server_id: &str) -> bool
                 .agent_id
                 .as_deref()
                 .and_then(crate::acp::canonical_native_family)
-                == Some("claude")
+                .is_some_and(|family| families.contains(&family))
     })
 }

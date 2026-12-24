@@ -1407,4 +1407,12 @@ mod tests {
         assert!(prompt.contains("- `bd comment gx-12 \"<summary>\"`"));
         assert!(prompt.contains("- When done: `bd close gx-12`"));
     }
+
+    #[test]
+    fn a_chat_shows_the_card_without_ghostexs_steps() {
+        crate::session_chat_queue_runtime::ghostex_mark_check::shows(
+            &build_board_bead_work_prompt("gx-12", "GX-12", "Fix login", Some("It does nothing.")),
+            "Work on bead gx-12 (GX-12): Fix login\n\nIt does nothing.",
+        );
+    }
 }

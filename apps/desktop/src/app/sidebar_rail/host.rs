@@ -292,7 +292,7 @@ impl GhostexGpuiApp {
             items.push(json!({"label": "No computer has Remote screen on", "disabled": true}));
         }
         items.push(json!({"separator": true}));
-        // CDXC:RemoteScreen 2026-12-15 DECISION: User: "instead of the "Remote screen settings" label, make it say "Configure" with a gear icon"; it opens Settings › Devices on its Remote screen tab.
+        // CDXC:RemoteScreen 2026-12-15 DECISION: User: "instead of the "Remote screen settings" label, make it say "Configure" with a gear icon"; it opens Settings › Devices on its Remote screen page.
         items.push(json!({"label": "Configure", "icon": "settings", "command": {"type": "remoteScreenSettings"}}));
         serde_json::Value::Array(items)
     }

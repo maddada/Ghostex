@@ -284,6 +284,13 @@ fn typed_resume_command(
     if is_acp {
         let project_id = session["projectId"].as_str().unwrap_or_default();
         let session_id = session["sessionId"].as_str().unwrap_or_default();
+        // Only Codex's host waits with its agent, and the switch needs one to check.
+        let command =
+            if crate::acp::acp_family_from_launch_command(&command).as_deref() == Some("codex") {
+                format!("{} {}", command.trim(), crate::acp::OPEN_NOW_FLAG)
+            } else {
+                command
+            };
         return prepare_non_cli_in_place_launch_command(
             &state.paths,
             &state.auth_token,

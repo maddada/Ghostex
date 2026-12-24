@@ -17,6 +17,7 @@
 use super::super::super::fields::{
     SettingsDialogSpec, dialog_footer, settings_dialog, tooltip_text,
 };
+use super::super::super::store::store_host_message;
 use super::*;
 use gpui::{ClickEvent, FocusHandle};
 
@@ -337,7 +338,7 @@ impl VoiceAgentTab {
                 if let Some(machine) = &page.dictate.machine {
                     open["machineId"] = json!(machine);
                 }
-                post_store_message(&page.store, open, cx);
+                store_host_message(&page.store, open, cx);
             },
             cx,
         )

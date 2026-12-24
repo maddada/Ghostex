@@ -593,7 +593,9 @@ impl BoostsTab {
                 div()
                     .text_size(px(12.0))
                     .text_color(hsla(p.destructive))
-                    .child(crate::app::screenshot_mode::masked_string(error))
+                    .child(crate::app::screenshot_mode::masked_string(
+                        ghostex_i18n::tr_sent(&error),
+                    ))
                     .into_any_element(),
             );
         }
@@ -727,7 +729,11 @@ impl Render for BoostsTab {
                 cx,
             )));
         } else if let Some(error) = self.error.clone() {
-            blocks.push(PageBlock::plain(static_note(&p, error, true)));
+            blocks.push(PageBlock::plain(static_note(
+                &p,
+                ghostex_i18n::tr_sent(&error),
+                true,
+            )));
         }
         if self.view.is_none() {
             if self.error.is_none() {

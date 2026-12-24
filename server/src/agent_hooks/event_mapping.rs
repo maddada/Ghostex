@@ -400,7 +400,6 @@ pub(crate) fn activity_for_hook_event(
             | "messagepart"
             | "onsessionreset"
             | "onsessionstart"
-            | "ontoolpermission"
             | "postapprovalresponse"
             // Devin's post-compaction event fires mid-turn, so the turn is
             // still running (unlike Claude's manual PostCompact).
@@ -419,9 +418,18 @@ pub(crate) fn activity_for_hook_event(
     ) {
         return Some("working".to_string());
     }
+    /*
+    CDXC:Notifications 2026-12-21 WHY:
+    Rovo Dev fires `on_tool_permission` when it needs the user's permission to run a tool and is blocked until they answer (Atlassian's event hooks post, 2026-01-26), the wait Claude's and Codex's PermissionRequest and Hermes' pre_approval_request report. Read as working, a Rovo Dev session waiting on an approval showed a spinner and never rang. Rovo Dev fires no event when the user answers, so the session keeps what acknowledging the attention left until on_complete or on_error ends the turn.
+    */
     if matches!(
         compact.as_str(),
-        "askuserquestion" | "notification" | "notify" | "permissionrequest" | "preapprovalrequest"
+        "askuserquestion"
+            | "notification"
+            | "notify"
+            | "ontoolpermission"
+            | "permissionrequest"
+            | "preapprovalrequest"
     ) {
         return Some("attention".to_string());
     }

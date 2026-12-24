@@ -697,6 +697,17 @@ fn coordinator_rows(row: &SessionRow, stale: bool, has_inactive_threads: bool) -
             .with_disabled(!has_inactive_threads),
         );
         rows.push(layout_submenu("coordinator", children));
+    } else if row.is_subworker {
+        // CDXC:SubworkerSessions 2026-12-24: a subworker the user wants to keep becomes an ordinary
+        // session, which nothing closes; gxserver's lead unlink takes it out. One on another
+        // computer is linked there, out of this row's reach.
+        if !row.is_borrowed_thread() {
+            rows.push(MenuItem::row(
+                "Keep as a Normal Session",
+                "unlink",
+                MenuCommand::coordinator_session(id, "unlinkLead"),
+            ));
+        }
     } else if row.lead_linked {
         // CDXC:LeadLinks 2026-11-20 SEE-ALSO: server/src/agents/lead_links/mod.rs (the user: "Unlink
         // is fine to add but I don't want linking sessions to be a context menu item at all"). A
@@ -724,7 +735,7 @@ fn coordinator_rows(row: &SessionRow, stale: bool, has_inactive_threads: bool) -
 
 /// A thread's Mark Thread Done, or Reopen Thread once it is done.
 fn thread_rows(row: &SessionRow, stale: bool) -> Vec<MenuItem> {
-    if stale || row.is_draft || row.is_coordinator || row.lead_linked {
+    if stale || row.is_draft || row.is_coordinator || row.lead_linked || row.is_subworker {
         return Vec::new();
     }
     if row.coordinator_parent.is_none() {

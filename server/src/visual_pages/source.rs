@@ -170,6 +170,21 @@ pub(crate) fn handle_read_http(
         "withdrawUndoUntilMs": action_info.as_ref().and_then(|info| info.withdraw_undo_until_ms),
         "updating": action_info.as_ref().and_then(|info| info.updating.as_ref()),
         "target": action_info.as_ref().and_then(|info| info.target.as_ref()).map(|t| t.to_json()),
+        // A change request that never reached the agent, for the app's box to bring back.
+        "changeUnsent": record.as_deref().and_then(super::change_send::unsent_words),
+        // The chat a change request goes to, for the app's own "Ask for changes" box
+        // (apps/desktop/src/app/page_change_box.rs). Only this signed-in call says it: the page's
+        // own `target` has no ids (added 2026-12-24; an older gxserver leaves it out).
+        "changeTarget": action_info
+            .as_ref()
+            .and_then(|info| info.target.as_ref())
+            .filter(|target| target.can_ask_for_changes)
+            .map(|target| json!({
+                "serverId": target.server_id,
+                "projectId": target.project_id,
+                "sessionId": target.session_id,
+                "sameComputer": target.server_id == state.metadata.server_id.as_str(),
+            })),
     });
     let wants_questions = read_domain_rpc_params(body)
         .ok()
@@ -259,7 +274,10 @@ pub(crate) fn handle_refresh_http(
             fs::read_to_string(source)
                 .map_err(|error| format!("Could not read {}: {error}", source.display()))
         })
-        .and_then(|html| prepare_page(&html, source.parent().unwrap_or(Path::new("/"))));
+        .and_then(|html| match super::doubled_page_refusal(&html) {
+            Some(refusal) => Err(refusal),
+            None => prepare_page(&html, source.parent().unwrap_or(Path::new("/"))),
+        });
     let prepared = match prepared {
         Ok(prepared) => prepared,
         Err(message) => return refused(endpoint_path, request_id, "badRequest", &message),

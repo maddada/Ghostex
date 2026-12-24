@@ -1168,10 +1168,12 @@ fn remote_thread_rows(
     context: &RowContext<'_>,
 ) -> Vec<RowRef> {
     let mut threads = Vec::new();
-    for coordinator in rows
+    let mut openers: Vec<RowRef> = rows
         .iter()
-        .filter(|row| row.row.is_coordinator && !row.row.coordinator_remote_threads.is_empty())
-    {
+        .filter(|row| row.row.folds_threads() && !row.row.coordinator_remote_threads.is_empty())
+        .cloned()
+        .collect();
+    while let Some(coordinator) = openers.pop() {
         let Some(parent) = coordinator.row.key.clone() else {
             continue;
         };
@@ -1185,11 +1187,82 @@ fn remote_thread_rows(
                 inputs,
                 context,
             ) {
+                // A worker there with subworkers of its own brings them along
+                // (CDXC:SubworkerSessions 2026-12-24).
+                if row.row.is_lead {
+                    if let Some(key) = &row.row.key {
+                        threads.extend(subworker_rows(state, store, key, inputs, context));
+                    }
+                    if !row.row.coordinator_remote_threads.is_empty() {
+                        openers.push(row.clone());
+                    }
+                }
                 threads.push(row);
             }
         }
+        // Two sessions that name each other never go round more than once.
+        if threads.len() > MAX_BORROWED_ROWS {
+            break;
+        }
     }
     threads
+}
+
+/// The most rows of other computers' threads one project borrows.
+const MAX_BORROWED_ROWS: usize = 500;
+
+/// The subworkers of the borrowed worker `opener`, on its own computer.
+fn subworker_rows(
+    state: &mut CacheState,
+    store: &PresentationStore,
+    opener: &SessionKey,
+    inputs: &SidebarInputs,
+    context: &RowContext<'_>,
+) -> Vec<RowRef> {
+    let Some(loaded) = store.loaded(&opener.machine) else {
+        return Vec::new();
+    };
+    let keys: Vec<SessionKey> = loaded
+        .server_sessions()
+        .filter(|session| {
+            session.is_subworker
+                && session.lead_project_id.as_deref() == Some(opener.project_id.as_str())
+                && session.lead_session_id.as_deref() == Some(opener.session_id.as_str())
+        })
+        .map(|session| SessionKey {
+            machine: opener.machine.clone(),
+            project_id: session.project_id.clone(),
+            session_id: session.session_id.clone(),
+        })
+        .collect();
+    keys.iter()
+        .filter_map(|key| {
+            if let Some(row) = state.box_rows.get(key) {
+                return Some(row.clone());
+            }
+            let session = store
+                .machine(&key.machine)?
+                .effective_session(&key.project_id, &key.session_id)?;
+            let row = session_row(
+                key.clone(),
+                &session,
+                super::inputs::CloseAfterDoneInput::from_session(&session).as_ref(),
+                inputs
+                    .host
+                    .local_delayed_sends
+                    .get(&key.to_sidebar_session_id()),
+                context,
+            );
+            state.next_row_id += 1;
+            state.work.rows_built += 1;
+            let row = RowRef {
+                id: state.next_row_id,
+                row: Arc::new(row),
+            };
+            state.box_rows.insert(key.clone(), row.clone());
+            Some(row)
+        })
+        .collect()
 }
 
 /// A GBot's chats on other computers (`gbotsBot.remoteChats`), drawn in its group after its own
@@ -1298,6 +1371,9 @@ pub(super) fn borrowed_session_row(
         context,
     );
     row.coordinator_parent = parent.cloned();
+    row.is_subworker |= thread.is_subworker;
+    row.started_by_coordinator |= thread.started_by_coordinator;
+    row.lead_linked = row.is_subworker && !row.started_by_coordinator;
     row.thread_state = thread.thread_state.clone();
     row.computer_name = Some(computer_name);
     row.machine_short_name = short_name;
@@ -1523,7 +1599,7 @@ pub(super) fn group_key(
             .iter()
             .enumerate()
             .filter(|(_, row)| {
-                row.row.is_coordinator
+                row.row.folds_threads()
                     && inputs
                         .ui
                         .collapse
