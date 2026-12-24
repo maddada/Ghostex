@@ -2729,18 +2729,24 @@ xAI's speech-to-text
 free local dictation app from anomalyco/hex (macOS on Apple silicon, Windows and
 Linux): it transcribes with its own models while it runs on that computer, with
 no key and no internet, and the recording never leaves it. Ghostex no longer has
-a speech model of its own; Hex replaced it. To set Hex up, pick Hex as the
-engine and follow its row: Install Hex asks you to confirm, then your
-computer's own prompt (Touch ID, Windows Hello or your password), and Ghostex
-downloads Hex 3 from anoma.ly, checks that it is the official version and installs
-it for you. A Mac needs no Homebrew for it. A link beside it opens Hex's website
-(anoma.ly/hex) to download it yourself. If the install fails, the row says why and
-Install Hex tries again. An older Hex without Hex 3's local API counts
-as not installed. Then open Hex (Open Hex starts it and checks again by itself),
-allow the microphone and download a model in Hex's
-settings (Parakeet v3 for English and 24 European languages, Whisper for the
-rest); Ghostex finds it by itself and the row becomes a picker of the models
-Hex has ready. You don't need to keep Hex open: when you dictate and Hex isn't
+a speech model of its own; Hex replaced it. To set Hex up, press the microphone in
+a chat and then Install Hex (or Install Hex in Settings > Dictation, or in the
+phone's Settings > Voice for the computer picked there). A small dialog says what
+Hex is, and Install does the rest: it downloads Hex 3 from anoma.ly, checks that it
+is the official version, installs it, downloads a speech model (Parakeet), asks for
+the microphone and lets you try it. There is no website to visit and nothing to do
+in Hex, and a Mac needs no Homebrew. You can hide the dialog and keep working: a
+ring around the microphone shows how far it is, and a press on it brings the dialog
+back. Offline, it waits and carries on by itself; Cancel keeps what was downloaded,
+so Continue starts where it stopped. If something goes wrong the dialog says what,
+with Try again; on Linux it names a missing system part and adds it after your
+computer asks for your password, or shows the command to run. An older Hex without
+Hex 3's local API counts as not installed, and a Hex you installed yourself is left
+as it is. A link in the dialog opens Hex's website (anoma.ly/hex). Once it is ready,
+the Hex row in Settings > Dictation is a picker of the models Hex has; download
+others in Hex's settings (Whisper for languages outside Europe). Remove Hex, at the
+end of those rows, deletes a Hex that Ghostex installed and its speech models and
+says how much space that frees. You don't need to keep Hex open: when you dictate and Hex isn't
 running, Ghostex opens it in the background, with no window, and waits for it, so the
 recording is transcribed anyway (from the phone too). If Hex isn't installed or
 has no model yet, the recording is kept and transcribed by itself once Hex is
@@ -2759,7 +2765,7 @@ command). Ghostex starts Superwhisper's service when needed.
 A computer that used Ghostex's old built-in model moves to Hex (never to a paid
 engine), and Ghostex deletes the speech models that model downloaded by itself.
 Moving to Hex never installs or opens Hex: it stays off the computer until you
-install it here or from Settings > Updates.
+press Install.
 A new install
 picks the xAI or OpenAI key when one is saved, Superwhisper when there is no key
 and it is installed (Linux), and Hex otherwise, then keeps that choice until you
@@ -2811,7 +2817,8 @@ says what went wrong in plain words and that your recording is safe in Settings 
 Dictation > Past recordings (no key, a refused key, Hex not installed, no
 internet, too many requests, credit or plan usage, audio the provider couldn't
 read), with Add key or Check key, which opens that key's field in Settings >
-Dictation, Install Hex when Hex isn't installed, Open settings, which opens
+Dictation, Install Hex when Hex isn't installed (Finish setup when only its speech
+model is missing), Open settings, which opens
 Settings > Dictation at the engine, and Try again; hover its sentence for the provider's own words when it gave any. A
 microphone Ghostex can't use and a recording with no words show the same kind of
 card; hover a card for its ✕ on the corner. Every recording and its text stay in
@@ -11516,9 +11523,8 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   when something you set up needs them: Node.js and npm, uv, Homebrew (Mac),
   System tools (curl, certificates, unzip and git on Linux), Beads, the
   GitHub and GitLab CLIs, and Hex (the dictation app Dictate's Hex engine uses:
-  on a Mac Ghostex downloads Hex.app from Hex's release service, checks its
-  checksum and Hex's code signature and puts it in Applications, replacing an
-  older Hex there; on Linux and Windows it runs Hex's own installer). Each Install button installs with one click and its
+  Ghostex downloads it from Hex's release service, checks its checksum and its maker's
+  signature, then installs it, replacing an older Hex). Each Install button installs with one click and its
   tooltip says exactly how. When you already have a tool (for example Node.js
   from nvm or Homebrew), Ghostex uses yours and shows it as installed by you;
   otherwise it downloads the official release, checks its checksum and keeps
@@ -12347,7 +12353,7 @@ icon back to their defaults, except the remote machines you added, the usage ana
 switch and What Ghostex reads (Settings > Accounts). It asks first, in a "Reset all settings?" dialog
 that needs a second click (from 11.6.0; before, one click reset everything with no
 way back). While a Settings confirmation such as this one, Turn on Skip permissions? or
-Install Hex? is open, the keys you type stay in it instead of going into the
+Remove Hex? is open, the keys you type stay in it instead of going into the
 Settings search behind it.
 
 Settings shows only the rows that apply: a setting that only matters while its
