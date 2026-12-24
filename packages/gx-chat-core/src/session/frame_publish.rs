@@ -162,7 +162,7 @@ pub fn side_state_moves_with_folded(
             .is_some_and(|reload| &session.connectors_reload != reload)
         || side
             .non_cli_mode
-            .is_some_and(|mode| session.non_cli_mode != mode)
+            .is_some_and(|mode| session.non_cli_mode != Some(mode))
         || side
             .quote_pills
             .is_some_and(|pills| session.quote_pills != pills)

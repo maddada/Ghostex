@@ -56,6 +56,11 @@ impl PageTarget {
     pub(crate) fn note_hover(&self) {
         self.view.frame_rate().note_hover(&self.browser);
     }
+
+    /// The page paints only when GPUI draws it, so input has to have it drawn.
+    pub(crate) fn draws_on_input(&self) -> bool {
+        self.view.frame_rate().external_begin_frame()
+    }
 }
 
 impl OffscreenPageInput for PageTarget {
@@ -525,7 +530,7 @@ pub(crate) fn paint_page_frame(
             && bounds.size.height > px(0.0)
             && let Some(target) = state.target.as_ref()
         {
-            target.view.frames().note_shown();
+            target.view.note_shown();
         }
         (
             state.target.clone(),
@@ -548,17 +553,18 @@ pub(crate) fn paint_page_frame(
         .view
         .frame_rate()
         .note_gpui_paint(target.browser_id());
-    let keep_pumping = if cef::external_begin_frame() {
-        target.view.frame_rate().tick_external_begin_frame(
+    let rate = target.view.frame_rate();
+    let keep_pumping = if rate.external_begin_frame() {
+        rate.tick_external_begin_frame(
             &target.browser,
             page_refresh_interval(window, cx),
             target.view.frames().latest_is_gpu(),
             awaiting_frame,
         )
     } else {
-        target.view.frame_rate().follow(
+        rate.follow(
             &target.browser,
-            cef::display_frame_rate(
+            rate.display_frame_rate(
                 page_refresh_interval(window, cx),
                 target.view.frames().latest_is_gpu(),
             ),
@@ -713,7 +719,7 @@ fn register_pointer(
                 // comes up.
                 target.page_drag_move(&target.view, x, y, modifiers);
                 target.note_interaction();
-                if cef::external_begin_frame() {
+                if target.draws_on_input() {
                     cx.notify(view);
                 }
                 return;
@@ -729,13 +735,13 @@ fn register_pointer(
                 } else {
                     target.note_hover();
                 }
-                if cef::external_begin_frame() {
+                if target.draws_on_input() {
                     cx.notify(view);
                 }
             } else if state.hovered {
                 target.mouse_move(x, y, modifiers, true);
                 target.note_hover();
-                if cef::external_begin_frame() {
+                if target.draws_on_input() {
                     cx.notify(view);
                 }
             }
@@ -768,7 +774,7 @@ fn register_pointer(
                 let modifiers = cef::offscreen_modifiers(&event.modifiers, None);
                 target.mouse_click(x, y, button, false, event.click_count as i32, modifiers);
                 target.note_interaction();
-                if cef::external_begin_frame() {
+                if target.draws_on_input() {
                     cx.notify(view);
                 }
                 state.pressed = Some(button);
@@ -800,14 +806,14 @@ fn register_pointer(
             if target.view.with_drag(|drag| drag.is_some()) {
                 target.page_drag_end(&target.view, x, y, modifiers);
                 target.note_interaction();
-                if cef::external_begin_frame() {
+                if target.draws_on_input() {
                     cx.notify(view);
                 }
                 return;
             }
             target.mouse_click(x, y, button, true, state.click_count, modifiers);
             target.note_interaction();
-            if cef::external_begin_frame() {
+            if target.draws_on_input() {
                 cx.notify(view);
             }
         });
@@ -882,7 +888,7 @@ fn register_pointer(
                 momentum_phase,
             });
             target.note_interaction();
-            if cef::external_begin_frame() {
+            if target.draws_on_input() {
                 cx.notify(view);
             }
             cx.stop_propagation();
@@ -932,7 +938,7 @@ where
             momentum_phase: OffscreenWheelPhase::None,
         });
         target.note_interaction();
-        if cef::external_begin_frame() {
+        if target.draws_on_input() {
             target.view.frames().wake();
         }
         cx.stop_propagation();

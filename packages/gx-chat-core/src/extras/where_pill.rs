@@ -13,7 +13,7 @@
 //! above the box says where it will run.
 //!
 //! CDXC:SessionChat 2026-11-17 DECISION:
-//! User, from the where pill mockups: Q3781 H, the two-part pill ("I love the popup you show on hover in A", so hovering it shows A's card); Q3782 the pill always shows the project, the machine and the branch; Q3783 the card and the details show the project, machine, Cloud Box, branch, worktree, pull request, counts, folder, agent and terminal; Q3784 a click opens the details with actions (Copy branch and Open folder, no Move to another computer); Q3785 it sits at the left end of the pill strip. The phone is not part of this yet.
+//! User, from the where pill mockups: Q3781 H, the two-part pill ("I love the popup you show on hover in A", so hovering it shows A's card); Q3782 the pill always shows the project, the machine and the branch; Q3783 the card and the details show the project, machine, Cloud Box, branch, worktree, pull request, counts, folder, agent and terminal; Q3784 a click opens the details with actions (Copy branch and Open folder, no Move to another computer, superseded 2026-12-23: extras/chat_move.rs); Q3785 it sits at the left end of the pill strip. The phone is not part of this yet.
 //! CDXC:SessionChat 2026-11-18 DECISION:
 //! User, of the details' Copy branch and Open folder buttons: "remove the buttons at the bottom,
 //! instead make clicking on different values there copy them also make folder have 2 buttons next to
@@ -182,6 +182,7 @@ pub fn settle_rpc(
 /// computer cannot be revealed in the local file manager.
 /// The branch half's clicks are the picker's (`extras/branch_picker.rs`): `{do: "branches"}` reads
 /// the list the chip opens, `{do: "switchBranch", folderBranch, remote?, create?}` is a row.
+/// `{do: "move", ...}` is a row of the details' project or computer list (`extras/chat_move.rs`).
 pub fn handle(
     state: &mut ChatState,
     action: &UserAction,
@@ -194,6 +195,7 @@ pub fn handle(
         Some("switchBranch") => {
             return crate::extras::branch_picker::pick(state, action, next_request_id());
         }
+        Some("move" | "moveStopped") => return crate::extras::chat_move::handle(state, action),
         _ => {}
     }
     let Some(data) = state.extras.where_pill.data.as_ref() else {
@@ -336,7 +338,12 @@ pub fn document(state: &ChatState) -> Value {
     // CDXC:RemoteMachines 2026-12-21 DECISION: Linked chats keep the computer and screen
     // controls. The relay doesn't grant readSessionWhere, so use the session list and leave
     // unknown Git details out rather than claiming that the folder isn't a repository.
-    if !started(state) {
+    // Neither is known on a chat's first moments: whether this is a draft, which has no pill, and
+    // which computer it runs on, which the pill names (CDXC:SessionChat 2026-12-24 in
+    // extras/saved_copy.rs). A chat with rows is no draft, whatever the read is still to say.
+    let known = state.session.computer.computer.is_some()
+        && (state.session.agent_fields_known || !state.messages.list.is_empty());
+    if !known || !started(state) {
         return Value::Null;
     }
     let linked = linked_computer(state);
@@ -564,6 +571,8 @@ pub fn document(state: &ChatState) -> Value {
         "machine": machine,
         "branch": if detached { json!("No branch") } else { json!(branch) },
         "detached": detached,
+        // The details' project and computer are lists that move the chat.
+        "movable": crate::extras::chat_move::offered(state),
         "branchMenu": if branch.is_some() || detached { branch_menu } else { Value::Null },
         "worktree": worktree.is_some(),
         "ariaLabel": aria,

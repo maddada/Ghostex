@@ -10,6 +10,10 @@ pub(crate) struct NativeSidebarState {
     /// The Unified sidebar, installed only while Settings › Sidebar selects it
     /// (gx_store/unified_sidebar.rs); the classic snapshot below is still built and kept.
     pub(crate) unified: Option<Arc<super::unified::model::UnifiedSidebarSnapshot>>,
+    /// Ghostex Flow's list, drawn in place of either of them while the window shows Flow
+    /// (gx_store/flow_sidebar.rs, native_sidebar/flow/).
+    #[cfg(not(ghostex_web))]
+    pub(crate) flow: super::flow::FlowListState,
     /// A dragged project header is over this group, and below its middle when `true`.
     pub(crate) unified_drop_target: Option<(String, bool)>,
     /// Redraws the Unified sidebar once a second while a card shows a running timer.
@@ -171,22 +175,32 @@ impl GhostexGpuiApp {
             .unified
             .as_ref()
             .map(|unified| unified.space.is_some());
-        let offset_key = |scope: &str| match unified_scoped {
-            Some(true) => format!("unified|{scope}"),
-            _ => scope.to_string(),
+        let own_list = "unified";
+        // Ghostex Flow's list is one for every computer too, and one per Space.
+        #[cfg(not(ghostex_web))]
+        let (unified_scoped, own_list) = match &self.native_sidebar.flow.view {
+            Some(view) => (Some(view.spaces.is_some()), "flow"),
+            None => (unified_scoped, own_list),
         };
-        if unified_scoped != Some(false)
-            && let Some(previous) = &self.native_sidebar.snapshot
-            && previous.scroll_scope != snapshot.scroll_scope
-        {
-            self.native_sidebar.scroll_offsets.insert(
-                offset_key(&previous.scroll_scope),
-                self.native_sidebar.scroll.offset(),
-            );
+        let offset_key = |snapshot: &NativeSidebarSnapshot| {
+            // In Flow the rail's lists take the lanes' place, each with an offset of its own.
+            let instead = own_list == "flow" && snapshot.lists_a_rail_list();
+            match unified_scoped.filter(|_| !instead) {
+                Some(true) => format!("{own_list}|{}", snapshot.scroll_scope),
+                Some(false) => own_list.to_string(),
+                None => snapshot.scroll_scope.clone(),
+            }
+        };
+        let offset_now = offset_key(&snapshot);
+        let offset_before = self.native_sidebar.snapshot.as_deref().map(offset_key);
+        if let Some(before) = offset_before.filter(|before| *before != offset_now) {
+            self.native_sidebar
+                .scroll_offsets
+                .insert(before, self.native_sidebar.scroll.offset());
             self.native_sidebar.pending_scroll_offset = Some(
                 self.native_sidebar
                     .scroll_offsets
-                    .get(&offset_key(&snapshot.scroll_scope))
+                    .get(&offset_now)
                     .copied()
                     .unwrap_or_default(),
             );

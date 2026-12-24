@@ -50,6 +50,7 @@ const JOB_AUTO_NAME_SESSIONS: &str = "backgroundModelAutoNameSessions";
 const JOB_NAME_BOARD_ITEMS: &str = "backgroundModelNameBoardItems";
 const JOB_GBOT_MEMORY: &str = "backgroundModelGbotMemory";
 const JOB_COMMIT_MESSAGES: &str = "backgroundModelCommitMessages";
+const JOB_FLOW_LANES: &str = "backgroundModelFlowLanes";
 
 const QUICK_TASKS_OFF: &str = "off";
 const BACKGROUND_MODEL_AUTO: &str = "auto";
@@ -803,7 +804,11 @@ impl BackgroundModelTab {
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         let section = search.section(SECTION_JOBS);
-        let values = self.store.read(cx).values();
+        let (values, flow_hidden) = {
+            let store = self.store.read(cx);
+            let hidden = &store.general_search().hidden_keys;
+            (store.values(), hidden.contains(&JOB_FLOW_LANES))
+        };
         let mut rows: Vec<AnyElement> = Vec::new();
 
         if should_show_setting(&section, JOB_AUTO_NAME_SESSIONS, self.row_tier) {
@@ -862,6 +867,21 @@ impl BackgroundModelTab {
                     )
                     .keyed(&values, JOB_COMMIT_MESSAGES),
                 values.bool(JOB_COMMIT_MESSAGES),
+                cx,
+            ));
+        }
+
+        if !flow_hidden && should_show_setting(&section, JOB_FLOW_LANES, self.row_tier) {
+            rows.push(toggle_field(
+                self,
+                p,
+                JOB_FLOW_LANES,
+                RowSpec::new("Let Flow keep lanes organized")
+                    .description(
+                        "Flow puts a new chat that has no lane in the lane it clearly belongs to, and now and then suggests lanes that belong together. It reads the names of your lanes and projects, chat titles and the start of a new chat's first message. Every move is in the lanes' history with Undo.",
+                    )
+                    .keyed(&values, JOB_FLOW_LANES),
+                values.bool(JOB_FLOW_LANES),
                 cx,
             ));
         }

@@ -313,7 +313,7 @@ pub(crate) fn patch_only(tool: ToolId, latest: &str, current: &str) -> bool {
 }
 
 /// The (major, minor) of a dotted version; a missing part counts as 0.
-fn minor_line(version: &str) -> (u64, u64) {
+pub(crate) fn minor_line(version: &str) -> (u64, u64) {
     let mut parts = version
         .split(['.', '-', '+'])
         .map_while(|part| part.parse::<u64>().ok());

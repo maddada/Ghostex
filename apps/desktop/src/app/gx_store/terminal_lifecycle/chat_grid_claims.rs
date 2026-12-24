@@ -97,6 +97,17 @@ impl GhostexGpuiApp {
                 .or_default()
                 .insert((project_id, session_id));
         }
+        // So are the chats in Islands (app/islands/).
+        for session in self.island_chat_keys_on_screen() {
+            let machine = match session.machine {
+                ghostex_gx_core::MachineId::Local => None,
+                ghostex_gx_core::MachineId::Remote(machine_id) => Some(machine_id),
+            };
+            shown
+                .entry(machine)
+                .or_default()
+                .insert((session.project_id, session.session_id));
+        }
         if !self.agents_workspace_visible() {
             return shown;
         }

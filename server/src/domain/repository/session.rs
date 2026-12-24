@@ -423,6 +423,7 @@ impl<'a> DomainRepository<'a> {
             )
             .map_err(sql_error)?;
         note_sessions_written();
+        crate::joined_chat::registry::note_session(&session);
         // CDXC:SessionIdentity 2026-11-05: every identity change reaches SQLite here or at the
         // INSERT below; see server/src/session_identity_log.rs.
         crate::session_identity_log::log_identity_change(

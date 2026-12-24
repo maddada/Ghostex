@@ -472,6 +472,7 @@ fn rows_only_of_with_local_lookups(
     sessions
         .iter()
         .filter(|session| session.get("lifecycleState").and_then(Value::as_str) != Some("stopped"))
+        .filter(|session| !crate::flow_agent::is_flow_chat(session))
         .filter_map(|session| {
             let project_id = session.get("projectId").and_then(Value::as_str)?;
             let project = *projects_by_id.get(project_id)?;

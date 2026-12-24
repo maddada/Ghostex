@@ -998,6 +998,9 @@ impl SidebarViewModel {
                 now_ms,
             ),
         );
+        if let Some(previous) = &previous {
+            super::groups::keep_same_groups(&previous.view.groups, &mut state.view.groups);
+        }
         state.work.group_count = state.view.groups.len();
         state.work.row_count = state
             .view

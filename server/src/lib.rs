@@ -79,6 +79,8 @@ pub mod extensions;
 pub(crate) mod feedback;
 pub(crate) mod file_links;
 pub(crate) mod file_memo;
+pub(crate) mod flow_agent;
+pub(crate) mod flow_lanes;
 pub(crate) mod free_computers;
 pub(crate) mod freebuff_activity;
 pub(crate) mod gbots;
@@ -103,6 +105,7 @@ pub mod http_client;
 pub mod identity;
 pub mod ids;
 pub(crate) mod inbox_list;
+pub(crate) mod joined_chat;
 /// The language files gxserver downloads for the app (CDXC:Languages 2026-12-03).
 pub(crate) mod languages;
 pub(crate) mod live_activity;

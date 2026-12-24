@@ -92,12 +92,10 @@ impl GhostexGpuiApp {
         };
         let sidebar_visibility_memory =
             GpuiSidebarVisibilityMemory::from_shared_settings(&shared_settings_snapshot);
-        let restored_panes =
-            shell_layout_state
-                .view_pane_layouts
-                .get(GpuiViewPaneLayoutKind::for_mode(
-                    shell_layout_state.active_mode,
-                ));
+        let islands = crate::app::islands::Islands::restored(shell_layout_state.islands.as_ref());
+        let restored_panes = shell_layout_state
+            .view_pane_layouts
+            .get(islands.view_pane_layout_kind(shell_layout_state.active_mode));
         shell_layout_state
             .project_editor_shell
             .sleep_all_modes_for_launch(shell_layout_state.active_mode);
@@ -221,6 +219,7 @@ impl GhostexGpuiApp {
                 browser_agent_pages: HashMap::new(),
                 browser_tab_lends: Vec::new(),
                 waiting_parked_browser_pages: HashSet::new(),
+                background_page_frame: None,
                 browser_tabs_project_epoch: 0,
                 browser_tabs_runtime_key: 0,
                 pending_export_transcript_reveal_path: None,
@@ -298,6 +297,7 @@ impl GhostexGpuiApp {
                 view_panel_maximized: shell_layout_state.view_panel_maximized,
                 view_panel_picker_open: shell_layout_state.view_panel_picker_open,
                 claude_takeover: shell_layout_state.claude_takeover,
+                islands,
                 agents_hub_takeover: None,
                 usage_takeover: None,
                 inbox_takeover: None,
@@ -395,6 +395,7 @@ impl GhostexGpuiApp {
                 sidebar_agents_delayed_sends_snapshot: String::new(),
                 sidebar_primary_agent_launcher_id:
                     crate::app::gx_store::read_primary_agent_launcher_id(),
+                hex_setup: Default::default(),
                 native_app_modal: None,
                 settings_window: None,
                 hidden_visual_pages: Vec::new(),
@@ -569,6 +570,7 @@ impl GhostexGpuiApp {
                 agent_hook_status_request_in_flight: false,
                 agent_hook_status_request_queued: None,
                 native_sidebar: Default::default(),
+                swipe_keys: Default::default(),
                 native_docs: Default::default(),
                 canvas: Default::default(),
                 native_kanban: Default::default(),
@@ -617,6 +619,8 @@ impl GhostexGpuiApp {
                 });
             })
             .detach();
+            // A window that opens on a page that sleeps focuses nothing, and its hotkeys work too.
+            this.hold_unfocused_keyboard_on_root(window, cx);
             // A chat box that stops being drawn while it holds the keyboard hands it back
             // (session_chat_focus.rs, `move_keyboard_off_hidden_chat_field`).
             cx.on_focus_lost(window, |this, window, cx| {
@@ -679,6 +683,7 @@ impl GhostexGpuiApp {
             this.start_prompt_editor_daemon_polling(cx);
             this.start_gpui_remote_gxserver_watchdog(cx);
             this.start_updates_watch(cx);
+            this.islands_say_kept_out(cx);
             this.start_project_file_trust_asks(cx);
             this.sync_gx_store_transport(cx);
             this.refresh_titlebar_actions_in_background(cx);
@@ -692,6 +697,11 @@ impl GhostexGpuiApp {
             this.sync_gpui_keep_awake_automation_from_settings(&settings_snapshot, cx);
             if lead {
                 this.reconcile_gpui_gxserver_agent_settings_in_background(cx);
+                #[cfg(all(
+                    target_os = "macos",
+                    any(debug_assertions, feature = "freeze-detector")
+                ))]
+                crate::app::islands::control::listen(window, cx);
             }
         });
 

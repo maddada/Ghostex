@@ -58,8 +58,13 @@ impl RailFold {
 impl GhostexGpuiApp {
     /// The hidden sidebar must not float out now: a menu of the rail's is open (its reasons are on
     /// `hold_sidebar_rail_reveal_for_menu` in host.rs), or the rail's other icons are, for the few
-    /// seconds they stay. Icons pinned open stay for good, so they hold nothing.
+    /// seconds they stay. Icons pinned open stay for good, so they hold nothing. The panel of what
+    /// a Space holds (native_sidebar/flow/space_panel.rs) is where the sidebar would come.
     pub(crate) fn sidebar_rail_holds_reveal(&self) -> bool {
+        #[cfg(not(ghostex_web))]
+        if self.native_sidebar.flow.space_panel.is_some() {
+            return true;
+        }
         (self.sidebar_rail.fold.open && !self.sidebar_rail.fold.pinned)
             || self.sidebar_rail_has_menu()
     }

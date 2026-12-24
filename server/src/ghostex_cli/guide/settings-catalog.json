@@ -271,6 +271,33 @@
       "agentWritable": true
     },
     {
+      "key": "chatUnsend",
+      "title": "Unsend",
+      "subtitle": "Every message you send waits a few seconds before the agent gets it, so you can unsend it. Press Esc or Ctrl+Z (Cmd+Z on a Mac), or the arrow beside the message, to get it back in the chat box. Answers to an agent's question go right away. Your phone follows this switch.",
+      "tab": "chat",
+      "tabTitle": "Chat",
+      "section": "chat",
+      "sectionTitle": "Chat",
+      "type": "boolean",
+      "default": true,
+      "agentWritable": true
+    },
+    {
+      "key": "chatUnsendSeconds",
+      "title": "Unsend for",
+      "subtitle": "How many seconds a message waits before the agent gets it, from 1 to 60.",
+      "tab": "chat",
+      "tabTitle": "Chat",
+      "section": "chat",
+      "sectionTitle": "Chat",
+      "type": "number",
+      "default": 3,
+      "min": 1,
+      "max": 60,
+      "step": 1,
+      "agentWritable": true
+    },
+    {
       "key": "chatQueueWhileWorking",
       "title": "Queue while working",
       "subtitle": "While the agent works, Send and your usual send shortcut save your message for its next turn. Choose Send now from the Send menu to send it right away.",
@@ -10483,7 +10510,7 @@
     {
       "key": "panelAnimationSpeed",
       "title": "Animations",
-      "subtitle": "Set how fast the sidebar, the side panel, the Agents Panel and the bottom or right panel slide open and closed: Off, Slow, Normal or Fast. Reduce Motion in your computer settings always turns it off.",
+      "subtitle": "Set how fast the sidebar, the side panel, the Agents Panel and the bottom or right panel slide open and closed: Off, Slow, Normal or Fast. Off also stops the sliding in Ghostex Flow. Reduce Motion in your computer settings always turns it off.",
       "tab": "windowLayout",
       "tabTitle": "Window & Layout",
       "group": "appearance",
@@ -11297,6 +11324,8 @@
       "default": {
         "scrollChatToBottom": "ctrl+shift+down",
         "focusChatComposer": "",
+        "unsendMessage": "cmd+z",
+        "sendWaitingNow": "cmd+enter",
         "replyAddToPrompt": "alt+enter",
         "replySend": "enter",
         "copyLastChatCodeBlock": "cmd+shift+;",
@@ -12559,8 +12588,8 @@
     },
     {
       "key": "compactWorkersBeforeReturn",
-      "title": "Compact workers before a coordinator returns to them",
-      "subtitle": "When a coordinator messages one of its workers after the worker sat idle longer than its prompt cache lasts (5 minutes or 1 hour for Claude, 30 minutes for Codex), Ghostex compacts a worker at or above Compact chats above first, then hands it the message, to save tokens. Messages you type are never held.",
+      "title": "Compact workers before giving them more work",
+      "subtitle": "When a worker thread has been idle for a while, Ghostex compacts it before its coordinator sends it something new. This saves usage. Your own messages never wait.\n\nOnly workers as big as Compact chats above, under Defaults, are compacted.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
@@ -12638,7 +12667,7 @@
     {
       "key": "claudeMemory",
       "title": "Claude memory",
-      "subtitle": "Claude Code saves notes about you and your projects and reads them back at the start of every new chat. In Claude Code's row, for the computer picked at the top: Ghostex sets autoMemoryEnabled in every Claude account's settings there, so it applies to Claude run outside Ghostex too. While memory is on for any account, or a project's own .claude/settings.json turns it back on, Claude Code's row says Memory is on with a yellow triangle, and the notice says why old notes can steer agents off course; Turn off switches memory off there, and Dismiss folds the notice into a yellow i beside the switch on that computer.",
+      "subtitle": "Claude keeps notes about you and your projects and reads them at the start of every new chat. Old or wrong notes can steer it off course.\n\nIn Claude Code's row. The switch counts for every Claude account on the computer picked at the top, also outside Ghostex. While memory is on, the row shows a yellow triangle.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
@@ -12649,7 +12678,7 @@
     {
       "key": "codexMemory",
       "title": "Codex memories",
-      "subtitle": "Codex saves notes about you and your projects and reads them back in new chats. In Codex's row, for the computer picked at the top: Ghostex sets [features] memories in every Codex config there, so it applies to Codex run outside Ghostex too. While memories are on for any account, or a project's own .codex/config.toml turns them back on, Codex's row says Memory is on with a yellow triangle, and the notice says why old notes can steer agents off course; Turn off switches memories off there, and Dismiss folds the notice into a yellow i beside the switch on that computer.",
+      "subtitle": "Codex keeps notes about you and your projects and reads them in new chats. Old or wrong notes can steer it off course.\n\nIn Codex's row. The switch counts for every Codex account on the computer picked at the top, also outside Ghostex. While memory is on, the row shows a yellow triangle.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
@@ -12839,7 +12868,7 @@
     {
       "key": "agentSessionMode",
       "title": "Session mode",
-      "subtitle": "Choose Native (best for most people: Ghostex talks to the agent directly, so it's more stable; the default on new Chat-first installs; switching a chat to Terminal-based asks first and interrupts any active turn) or Terminal-based (best if you prefer the terminal: the agent's own CLI, with all its options and instant switching between Chat and Terminal). Applies to sessions started or resumed after you change it.",
+      "subtitle": "Native is best for most people. Ghostex talks to the agent directly, so it's more stable. It's the default.\n\nTerminal-based is best if you prefer the terminal. It runs the agent's own CLI with all its options, and you can switch between Chat and Terminal at any time. Applies to new or resumed sessions.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
@@ -12946,7 +12975,7 @@
     {
       "key": "compactBeforeSendingAbove",
       "title": "Offer to compact before sending",
-      "subtitle": "After a long break the agent reads the whole chat again, so sending to a big chat offers to compact it first. Automatic goes by the size each agent compacts at by itself. For Claude that is 367K in a 1M chat: Claude Code's own number, its 400K automatic size minus the 33K it keeps free. For the other agents it is 80% of theirs. Or pick a size, or Never.",
+      "subtitle": "After a long break the agent reads the whole chat again, so sending to a big chat offers to compact it first. Automatic goes by the size each agent compacts at by itself. For Claude that is 367K in a 1M chat. For the other agents it is 80% of theirs. Or pick a size, or Never.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "config",
@@ -13390,6 +13419,18 @@
       "key": "backgroundModelCommitMessages",
       "title": "Git commit messages",
       "subtitle": "Write commit messages with the Background model when you commit without typing one. Off uses the agent for Ghostex's own prompts instead.",
+      "tab": "backgroundModel",
+      "tabTitle": "Background model",
+      "section": "backgroundModelJobs",
+      "sectionTitle": "What it runs",
+      "type": "boolean",
+      "default": true,
+      "agentWritable": true
+    },
+    {
+      "key": "backgroundModelFlowLanes",
+      "title": "Let Flow keep lanes organized",
+      "subtitle": "Flow puts a new chat that has no lane in the lane it clearly belongs to, and now and then suggests lanes that belong together. It reads the names of your lanes and projects, chat titles and the start of a new chat's first message. Every move is in the lanes' history with Undo.",
       "tab": "backgroundModel",
       "tabTitle": "Background model",
       "section": "backgroundModelJobs",
@@ -15077,7 +15118,7 @@
     {
       "key": "backgroundCompaction",
       "title": "Quick Compact",
-      "subtitle": "Turn Quick Compact on or off: Claude and Codex chats write their summary in the background before the chat fills up, so compacting takes seconds instead of a minute or more. Each summary counts toward your plan's usage, even one that is never needed. On by default.",
+      "subtitle": "Turn Quick Compact on or off. Compacting takes seconds instead of a minute, because Claude and Codex prepare for it while you work. This uses some of your plan's usage. On by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -15111,6 +15152,17 @@
       "key": "terminalShaders",
       "title": "Terminal shaders",
       "subtitle": "Apply the shaders from Ghostex's terminal config in order. macOS with Metal only; tested on Apple Silicon. Turn off to restore ordinary rendering in the same sessions. Beta, off by default.",
+      "tab": "extensions",
+      "tabTitle": "Extensions",
+      "section": "official",
+      "sectionTitle": "Built-in",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "islands",
+      "title": "Ghostex Flow",
+      "subtitle": "A new way to work: chats, terminals and web pages sit side by side in lanes, and you swipe through them. Every project starts as a lane of its own, and you drag lanes together to work on several as one. Adds two buttons at the top of the sidebar's rail, Classic for the window you know and Flow for the new one. An early version: Files, the Board and the other views still open in Classic. Beta, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -15432,7 +15484,7 @@
     {
       "key": "backgroundCompactionEnabled",
       "title": "Quick Compact",
-      "subtitle": "Turn Quick Compact on or off: Claude and Codex chats write their summary in the background before the chat fills up, so compacting takes seconds instead of a minute or more. Each summary counts toward your plan's usage, even one that is never needed. On by default.",
+      "subtitle": "Turn Quick Compact on or off. Compacting takes seconds instead of a minute, because Claude and Codex prepare for it while you work. This uses some of your plan's usage. On by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -15457,6 +15509,19 @@
       "key": "terminalShadersEnabled",
       "title": "Terminal shaders",
       "subtitle": "Apply the shaders from Ghostex's terminal config in order. macOS with Metal only; tested on Apple Silicon. Turn off to restore ordinary rendering in the same sessions. Beta, off by default.",
+      "tab": "extensions",
+      "tabTitle": "Extensions",
+      "section": "official",
+      "sectionTitle": "Beta",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true,
+      "availability": "Only on macOS."
+    },
+    {
+      "key": "islandsEnabled",
+      "title": "Ghostex Flow",
+      "subtitle": "A new way to work: chats, terminals and web pages sit side by side in lanes, and you swipe through them. Every project starts as a lane of its own, and you drag lanes together to work on several as one. Adds two buttons at the top of the sidebar's rail, Classic for the window you know and Flow for the new one. An early version: Files, the Board and the other views still open in Classic. Beta, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -18361,6 +18426,244 @@
       "default": false,
       "powerUserFlag": true,
       "agentWritable": true
+    },
+    {
+      "key": "flowSwipeKeys",
+      "title": "Move around Flow",
+      "subtitle": "Hold these keys and swipe with two fingers to move between lanes and along them, whatever is under the pointer. A mouse wheel goes from lane to lane.",
+      "tab": "hotkeys",
+      "tabTitle": "Hotkeys",
+      "section": "swipeScroll",
+      "sectionTitle": "Swipe and scroll",
+      "type": "enum",
+      "default": "alt",
+      "options": [
+        {
+          "label": "Off",
+          "value": "off"
+        },
+        {
+          "label": "⌘ Command",
+          "value": "cmd"
+        },
+        {
+          "label": "⌃ Control",
+          "value": "ctrl"
+        },
+        {
+          "label": "⌥ Option",
+          "value": "alt"
+        },
+        {
+          "label": "⇧ Shift",
+          "value": "shift"
+        },
+        {
+          "label": "⌘⌃",
+          "value": "cmd+ctrl"
+        },
+        {
+          "label": "⌘⌥",
+          "value": "cmd+alt"
+        },
+        {
+          "label": "⌘⇧",
+          "value": "cmd+shift"
+        },
+        {
+          "label": "⌃⌥",
+          "value": "ctrl+alt"
+        },
+        {
+          "label": "⌃⇧",
+          "value": "ctrl+shift"
+        },
+        {
+          "label": "⌥⇧",
+          "value": "alt+shift"
+        },
+        {
+          "label": "⌘⌃⌥",
+          "value": "cmd+ctrl+alt"
+        },
+        {
+          "label": "⌘⌃⇧",
+          "value": "cmd+ctrl+shift"
+        },
+        {
+          "label": "⌘⌥⇧",
+          "value": "cmd+alt+shift"
+        },
+        {
+          "label": "⌃⌥⇧",
+          "value": "ctrl+alt+shift"
+        },
+        {
+          "label": "⌘⌃⌥⇧",
+          "value": "cmd+ctrl+alt+shift"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
+      "key": "flowSidewaysWheelKeys",
+      "title": "Move sideways with a mouse wheel",
+      "subtitle": "Hold these keys and turn the mouse wheel to move along the lane in Flow.",
+      "tab": "hotkeys",
+      "tabTitle": "Hotkeys",
+      "section": "swipeScroll",
+      "sectionTitle": "Swipe and scroll",
+      "type": "enum",
+      "default": "alt+shift",
+      "options": [
+        {
+          "label": "Off",
+          "value": "off"
+        },
+        {
+          "label": "⌘ Command",
+          "value": "cmd"
+        },
+        {
+          "label": "⌃ Control",
+          "value": "ctrl"
+        },
+        {
+          "label": "⌥ Option",
+          "value": "alt"
+        },
+        {
+          "label": "⇧ Shift",
+          "value": "shift"
+        },
+        {
+          "label": "⌘⌃",
+          "value": "cmd+ctrl"
+        },
+        {
+          "label": "⌘⌥",
+          "value": "cmd+alt"
+        },
+        {
+          "label": "⌘⇧",
+          "value": "cmd+shift"
+        },
+        {
+          "label": "⌃⌥",
+          "value": "ctrl+alt"
+        },
+        {
+          "label": "⌃⇧",
+          "value": "ctrl+shift"
+        },
+        {
+          "label": "⌥⇧",
+          "value": "alt+shift"
+        },
+        {
+          "label": "⌘⌃⌥",
+          "value": "cmd+ctrl+alt"
+        },
+        {
+          "label": "⌘⌃⇧",
+          "value": "cmd+ctrl+shift"
+        },
+        {
+          "label": "⌘⌥⇧",
+          "value": "cmd+alt+shift"
+        },
+        {
+          "label": "⌃⌥⇧",
+          "value": "ctrl+alt+shift"
+        },
+        {
+          "label": "⌘⌃⌥⇧",
+          "value": "cmd+ctrl+alt+shift"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
+      "key": "spaceSwipeKeys",
+      "title": "Go between Spaces",
+      "subtitle": "Hold these keys and swipe sideways with two fingers, or turn the mouse wheel, to go to the next or previous Space from anywhere in the window. In Classic this does nothing over a web page.",
+      "tab": "hotkeys",
+      "tabTitle": "Hotkeys",
+      "section": "swipeScroll",
+      "sectionTitle": "Swipe and scroll",
+      "type": "enum",
+      "default": "cmd+ctrl+shift",
+      "options": [
+        {
+          "label": "Off",
+          "value": "off"
+        },
+        {
+          "label": "⌘ Command",
+          "value": "cmd"
+        },
+        {
+          "label": "⌃ Control",
+          "value": "ctrl"
+        },
+        {
+          "label": "⌥ Option",
+          "value": "alt"
+        },
+        {
+          "label": "⇧ Shift",
+          "value": "shift"
+        },
+        {
+          "label": "⌘⌃",
+          "value": "cmd+ctrl"
+        },
+        {
+          "label": "⌘⌥",
+          "value": "cmd+alt"
+        },
+        {
+          "label": "⌘⇧",
+          "value": "cmd+shift"
+        },
+        {
+          "label": "⌃⌥",
+          "value": "ctrl+alt"
+        },
+        {
+          "label": "⌃⇧",
+          "value": "ctrl+shift"
+        },
+        {
+          "label": "⌥⇧",
+          "value": "alt+shift"
+        },
+        {
+          "label": "⌘⌃⌥",
+          "value": "cmd+ctrl+alt"
+        },
+        {
+          "label": "⌘⌃⇧",
+          "value": "cmd+ctrl+shift"
+        },
+        {
+          "label": "⌘⌥⇧",
+          "value": "cmd+alt+shift"
+        },
+        {
+          "label": "⌃⌥⇧",
+          "value": "ctrl+alt+shift"
+        },
+        {
+          "label": "⌘⌃⌥⇧",
+          "value": "cmd+ctrl+alt+shift"
+        }
+      ],
+      "agentWritable": true,
+      "platformDefaults": {
+        "windows": "ctrl+alt+shift",
+        "linux": "ctrl+alt+shift"
+      }
     }
   ],
   "hotkeys": [
@@ -18380,6 +18683,20 @@
       "retiredDefaultKeys": [
         "shift+escape"
       ],
+      "noTerminalBinding": true
+    },
+    {
+      "id": "unsendMessage",
+      "title": "Unsend",
+      "description": "Get the message you just sent back in the chat box, while it still waits and the box is empty. Esc does it too.",
+      "defaultKey": "cmd+z",
+      "noTerminalBinding": true
+    },
+    {
+      "id": "sendWaitingNow",
+      "title": "Send now, skip the wait",
+      "description": "Send the messages that still wait for Unsend right away, while you are in the chat box and it is empty.",
+      "defaultKey": "cmd+enter",
       "noTerminalBinding": true
     },
     {
@@ -19123,8 +19440,8 @@
     },
     {
       "id": "exportTranscript",
-      "title": "Handoff / Export",
-      "description": "Export the focused agent session's transcript and hand it off to another agent.",
+      "title": "Export",
+      "description": "Save the focused agent session's conversation as a Markdown file.",
       "defaultKey": "",
       "retiredDefaultKeys": [
         "cmd+alt+e",

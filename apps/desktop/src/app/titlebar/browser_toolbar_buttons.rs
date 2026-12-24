@@ -46,6 +46,29 @@ use crate::*;
 const BROWSER_SIGN_INS_MARK_SIZE: f32 = 10.0;
 const BROWSER_SIGN_INS_MARK_INSET: f32 = 1.0;
 
+pub(crate) fn show_address_field_menu(
+    input: &gpui::Entity<gpui_component::input::InputState>,
+    position: gpui::Point<gpui::Pixels>,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) {
+    let has_selection = !input.read(cx).selected_range().is_empty();
+    // Paste is offered without peeking at the clipboard, as GPUI Kit's own edit
+    // menu does: a Windows read can block the UI thread (CDXC:Clipboard in
+    // helpers/clipboard_read.rs), and the Paste action reads in the background.
+    GpuiContextMenu::new()
+        .menu_with_disabled("Cut", !has_selection, Box::new(gpui_component::input::Cut))
+        .menu_with_disabled(
+            "Copy",
+            !has_selection,
+            Box::new(gpui_component::input::Copy),
+        )
+        .menu("Paste", Box::new(gpui_component::input::Paste))
+        .separator()
+        .menu("Select All", Box::new(gpui_component::input::SelectAll))
+        .show(position, window, cx);
+}
+
 impl GhostexGpuiApp {
     pub(crate) fn render_browser_toolbar_overflow_button(
         &self,
@@ -107,26 +130,8 @@ impl GhostexGpuiApp {
                     if !this.focus_browser_address_input_for_pane(pane_id, window, cx) {
                         return;
                     }
-                    let input = this.browser_address_inputs[&pane_id].read(cx);
-                    let has_selection = !input.selected_range().is_empty();
-                    // Paste is offered without peeking at the clipboard, as GPUI Kit's own edit
-                    // menu does: a Windows read can block the UI thread (CDXC:Clipboard in
-                    // helpers/clipboard_read.rs), and the Paste action reads in the background.
-                    GpuiContextMenu::new()
-                        .menu_with_disabled(
-                            "Cut",
-                            !has_selection,
-                            Box::new(gpui_component::input::Cut),
-                        )
-                        .menu_with_disabled(
-                            "Copy",
-                            !has_selection,
-                            Box::new(gpui_component::input::Copy),
-                        )
-                        .menu("Paste", Box::new(gpui_component::input::Paste))
-                        .separator()
-                        .menu("Select All", Box::new(gpui_component::input::SelectAll))
-                        .show(event.position, window, cx);
+                    let input = &this.browser_address_inputs[&pane_id];
+                    show_address_field_menu(input, event.position, window, cx);
                 }),
             )
             .child(titlebar_svg_icon(

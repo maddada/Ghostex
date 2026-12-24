@@ -347,6 +347,7 @@ pub(crate) fn start_cloud_work(
             &db,
             &project,
             text(params, "accountId").as_deref(),
+            &Map::new(),
         )?
     };
     let runner = match account.get("accountId").and_then(Value::as_str) {

@@ -100,7 +100,18 @@ impl GhostexGpuiApp {
                 .or_default()
                 .insert((project_id.to_string(), session_id.to_string()));
         };
-        for pane_id in self.agents_workspace.rendered_leaf_order() {
+        // Islands shows its own chats and terminals instead of the panes (app/islands/).
+        for session in self.island_keys_on_screen() {
+            let machine = match session.machine {
+                MachineId::Local => None,
+                MachineId::Remote(machine_id) => Some(machine_id),
+            };
+            add(machine, &session.project_id, &session.session_id);
+        }
+        let panes = (!self.islands_on())
+            .then(|| self.agents_workspace.rendered_leaf_order())
+            .unwrap_or_default();
+        for pane_id in panes {
             let Some(shell_session_id) = self.agents_workspace.active_session_in_pane(pane_id)
             else {
                 continue;

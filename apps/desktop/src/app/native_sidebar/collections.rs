@@ -61,6 +61,7 @@ impl GhostexGpuiApp {
             title: collection.title.clone(),
             scale: appearance.scale,
             refused: Default::default(),
+            hint: Default::default(),
             panes_only: false,
         };
         let rail_width = 2.0;

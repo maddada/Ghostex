@@ -27,8 +27,7 @@ How to use this file:
   an area is a repo-wide mechanical pass; do it only in a quiet worktree and
   record the mapping under `docs/`.
 
-History: 1,331 tags were folded into these areas on 2026-09-03. The full
-old-to-new mapping is `docs/2026-09-03/cdxc-area-mapping.tsv`; the "Formerly"
+History: 1,331 tags were folded into these areas on 2026-09-03. The "Formerly"
 column lists a few of the old names so agents working from older notes can
 find the new home.
 
@@ -97,6 +96,7 @@ find the new home.
 | Hotkeys              | Keyboard shortcut definitions and routing: global, per-project, per-surface, and passthrough to embedded views.                                                                                                        | Hotkeys, HotkeyRouting, ProjectHotkeys, ActionsHotkeys, GPUIWorkareaHotkeys                                                              |
 | Icons                | Icon selection and rendering: the app/project icon picker, agent and brand icons, icon allowlists, and platform app icons.                                                                                             | AppIconPicker, ProjectIcons, SidebarV2ProjectIcons, SidebarSessionAgentIcons, SidebarBrandIcons                                          |
 | Inbox                | The Inbox of every project: the sidebar's Inbox row (the Sessions list's on the phone), its page grouped by project, gxserver's list and answers (`/api/readInbox`, `/api/updateInbox`), muted and left-out projects. A chat's own Inbox above its chat box is Coordinators. | (new 2026-12-23) |
+| Islands              | Ghostex Flow (beta), called Islands in code: chats and terminals side by side in lanes in the work area's place, its overview, motion, pointer and keys, its saved layout, which projects and chats are in which lane on every computer (gx-core `flow_lanes`), and the rail's switch between it and Ghostex Classic. |
 | KeepAwake            | Keeping the computer or device awake while agents work, and stopping it when they finish.                                                                                                                              | TitlebarKeepAwake, GPUITitlebarKeepAwake, MobileKeepAwake, GPUIKeepAwakeStop                                                             |
 | Languages            | The app's own words in other languages: the Language setting (Settings > Experience on the computer, Settings on the phone), the `ghostex-i18n` crate and its locale files, the phone's `src/i18n`, and which surfaces translate. Agent output and user content stay as written. | (new 2026-12-03) |
 | LivePages            | Live pages (HTML pages an agent publishes for the reader): their questions and cards, the page kit, what a press sends to the agent, and what the page shows of it afterwards. |

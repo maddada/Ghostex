@@ -605,6 +605,7 @@ fn resume_input_for(
     let runtime_command = runtime_command.map(|command| {
         let command = crate::connectors::with_project_cli_env_for_resume(
             project,
+            session,
             agent_id.as_deref(),
             command,
         );
@@ -809,7 +810,9 @@ fn resume_input_for(
                 crate::acp::spec::AcpLaunchProfile {
                     account_wrapper,
                     hub_id: crate::accounts::hub::launch::session_hub_id(&runtime_settings),
-                    connector_envs: crate::connectors::project_cli_env_for_acp_resume(project),
+                    connector_envs: crate::connectors::project_cli_env_for_acp_resume(
+                        project, session,
+                    ),
                     append_system_prompt_file,
                     developer_instructions,
                     full_gbot_connectors: full_gbot,

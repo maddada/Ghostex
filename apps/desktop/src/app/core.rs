@@ -159,6 +159,10 @@ pub struct GhostexGpuiApp {
     /// `start_waiting_parked_browser_pages` once it can, whichever tab is in front by then. Kept
     /// apart from `pending_parked_browser_opens`, which only names the tab to show. Runtime only.
     pub(crate) waiting_parked_browser_pages: HashSet<(String, BrowserTabId)>,
+    /// The frame a page opened in the background gets (`size_background_browser_page`), with the
+    /// window's scale, as of the last render. A windowless page is made at it: Chromium takes no
+    /// new size for one that is hidden, which stayed 1x1 for the agent driving it.
+    pub(crate) background_page_frame: Option<(Bounds<Pixels>, f32)>,
     pub(crate) browser_tabs_project_epoch: u64,
     /*
     CDXC:Browser 2026-08-26:
@@ -386,6 +390,8 @@ pub struct GhostexGpuiApp {
     /// Claude is on in this window, with the layout to put back when it goes off
     /// (`app/claude_web/takeover.rs`).
     pub(crate) claude_takeover: Option<crate::app::claude_web::ClaudeTakeover>,
+    /// The strip of chats this window shows instead of its work area (app/islands/).
+    pub(crate) islands: crate::app::islands::Islands,
     /// The Agents Hub the rail's takeover draws in the sessions column, made the first time it shows
     /// (agents_hub_modal_lifecycle.rs `agents_hub_takeover_view`).
     pub(crate) agents_hub_takeover: Option<Entity<crate::app::window::GpuiAgentsHubModalWindow>>,
@@ -702,6 +708,8 @@ pub struct GhostexGpuiApp {
     pub(crate) sidebar_agents_delayed_sends_snapshot: String,
     /// The sidebar page's last-used launcher agent id, published over the native host bridge for the native New Thread picker.
     pub(crate) sidebar_primary_agent_launcher_id: Option<String>,
+    /// The setup of dictation with Hex and its dialog; see app/hex_setup.rs.
+    pub(crate) hex_setup: crate::app::hex_setup::HexSetup,
     /// The open native GPUI app modal, if any; see app/native_app_modal_lifecycle.rs.
     pub(crate) native_app_modal: Option<NativeAppModal>,
     /// The Settings window, in a slot of its own: opening another modal never closes it
@@ -1076,6 +1084,8 @@ pub struct GhostexGpuiApp {
     /// A status walk asked for while one was running (`Some(None)` = every agent), run when it ends.
     pub(crate) agent_hook_status_request_queued: Option<Option<Vec<String>>>,
     pub(crate) native_sidebar: crate::app::native_sidebar::state::NativeSidebarState,
+    /// The swipe or spin of the wheel under way (app/swipe_keys.rs).
+    pub(crate) swipe_keys: crate::app::swipe_keys::SwipeKeys,
     /// The native Kanban board's state; see app/native_kanban/.
     /// The native Docs view's state; see app/native_docs/.
     pub(crate) native_docs: crate::app::native_docs::state::NativeDocsState,

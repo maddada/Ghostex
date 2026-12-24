@@ -185,6 +185,15 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "title command",
             "background command",
         ],
+        "chatUnsend" | "chatUnsendSeconds" => &[
+            "undo",
+            "undo send",
+            "take back",
+            "recall",
+            "cancel",
+            "delay",
+            "seconds",
+        ],
         "chatQueueWhileWorking" => &[
             "busy",
             "enter",
@@ -317,6 +326,35 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "end session",
         ],
         "remoteScreenApprovedDevices" => &["remote screen", "trusted devices"],
+        // CDXC:Hotkeys 2026-12-24: what people call the keys and the gesture (swipe_keys.rs).
+        crate::swipe_keys::FLOW_KEY => &[
+            "alt swipe",
+            "option swipe",
+            "alt scroll",
+            "option scroll",
+            "modifier keys",
+            "trackpad gesture",
+            "two finger swipe",
+            "change lanes",
+            "canvas",
+        ],
+        crate::swipe_keys::FLOW_SIDEWAYS_KEY => &[
+            "alt shift scroll",
+            "option shift scroll",
+            "horizontal scroll",
+            "modifier keys",
+            "scroll wheel",
+        ],
+        crate::swipe_keys::SPACES_KEY => &[
+            "switch spaces",
+            "change space",
+            "next space",
+            "previous space",
+            "profiles",
+            "modifier keys",
+            "trackpad gesture",
+            "scroll wheel",
+        ],
         _ => &[],
     }
 }

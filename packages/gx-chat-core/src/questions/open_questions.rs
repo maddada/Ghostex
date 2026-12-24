@@ -1140,7 +1140,12 @@ pub fn project_with(
         }
     };
     let count = (summary_data.form_page_count + asks.len()) as u32;
-    let pill_count = summary_data.pill_count;
+    // A question of the saved copy may be answered by now (`extras/saved_copy.rs`).
+    let pill_count = if crate::extras::saved_copy::unconfirmed(state) {
+        0
+    } else {
+        summary_data.pill_count
+    };
     let total = summary_data.total;
     let later = summary_data.later_count;
     let summary = [
@@ -1353,7 +1358,7 @@ pub fn show(state: &mut ChatState, context: &ChatContext, id: &str) -> Vec<Effec
     }
     vec![Effect::Toast {
         level: "info".to_string(),
-        message: "That question isn't in this chat any more.".to_string(),
+        message: "That isn't in this chat any more.".to_string(),
     }]
 }
 
