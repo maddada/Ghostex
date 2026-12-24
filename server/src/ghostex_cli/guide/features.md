@@ -6750,11 +6750,20 @@ version of the Projects features in Cursor and Claude Code.
   follows the current Ghostex main. Choose a named computer to stay on it.
   If a pick is unavailable, wait or choose another. A saved profile copies rules
   and playbook preferences while the goal, instructions, memory and opening
-  message stay private to this coordinator. Ask the coordinator to propose
-  edits, then review them in **Control panel**. Changes apply to future work.
+  message stay private to this coordinator. Changes apply to future work.
+  Ask the coordinator to turn the simple switches on or off and it does so at
+  once: Fresh-chat rollover, Work items, Inbox and Live pages and Automatic
+  recovery. It can turn Follow-up reminders, Check reply length and Keep work
+  in Ghostex threads on, but only you turn them off, because they check the
+  coordinator. **Tools & checks** → **Recent changes** shows what changed, who
+  changed it and when, with **Undo**; a switch you turn back stays that way.
+  For thread rules, the playbook and prompts it suggests an edit, which you
+  review in **Control panel**. Commands: `ghostex coordinator panel show`,
+  `ghostex coordinator panel set fresh-chat-rollover on`,
+  `ghostex coordinator panel undo` and `ghostex coordinator panel changes`.
   Read `ghostex coordinator panel show` before each launch. Preview with
   `ghostex coordinator panel resolve --revision <revision> --rule <number|default> --work focused`
-  and pass the same options to `ghostex coordinator start-thread`. Submit edits
+  and pass the same options to `ghostex coordinator start-thread`. Suggest edits
   with `ghostex coordinator panel propose --revision <revision> --body-file -`.
 - **Coordinator v2 and versions**: every coordinator runs a version of
   Ghostex's coordinator instructions, such as Coordinator 1.0 or Coordinator
