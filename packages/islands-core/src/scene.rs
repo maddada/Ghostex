@@ -241,6 +241,8 @@ pub struct Scene {
     pub(crate) resize_before: Vec<(TileId, Width, f32)>,
     /// The gap being held has moved, so letting go is not a click.
     pub(crate) resized: bool,
+    /// The last click on a gap took the focus away.
+    pub(crate) gap_blurred: bool,
     pub(crate) swipe: Swipe,
     /// What the user took to another lane (`take_moved`).
     pub(crate) moved: Vec<ContentId>,
@@ -277,6 +279,7 @@ impl Scene {
             resize: None,
             resize_before: Vec::new(),
             resized: false,
+            gap_blurred: false,
             swipe: Swipe::default(),
             moved: Vec::new(),
             started: false,

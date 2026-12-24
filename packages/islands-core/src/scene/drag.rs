@@ -428,6 +428,7 @@ impl Scene {
 
     pub fn resize_begin(&mut self, edge: Edge, pos: Point) {
         self.resized = false;
+        self.gap_blurred = false;
         let Some(lane) = self.lanes.current() else {
             return;
         };
@@ -566,6 +567,7 @@ impl Scene {
             return;
         };
         if !self.resized {
+            self.gap_blurred = self.focused().is_some();
             self.blur();
             return;
         }
@@ -656,8 +658,14 @@ impl Scene {
     }
 
     /// Double click on a gap: back to the widths Ghostex picks.
+    ///
+    /// CDXC:Islands 2026-12-24 DECISION:
+    /// The user agreed ("Do it") that double-clicking a gap keeps the focus where it was. Its first click is one on the ground, which takes the focus, so the second gives it back.
     pub fn resize_reset(&mut self, edge: Edge) {
         self.resize = None;
+        if std::mem::take(&mut self.gap_blurred) {
+            self.unblur();
+        }
         let Some(lane) = self.lanes.current_mut() else {
             return;
         };
