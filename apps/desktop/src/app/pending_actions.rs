@@ -136,8 +136,39 @@ fn pending_chat_action(action: &PendingAction, page_id: &str) -> Option<Value> {
             "note": page_change_note(&action.body),
             "atMs": action.created_at_ms,
         })),
-        PendingActionKind::ShareLink => None,
+        PendingActionKind::ShareLink
+        | PendingActionKind::PageWithdraw
+        | PendingActionKind::PageSnooze => None,
     }
+}
+
+/// Queues a choice from a Live page's ⋯ menu: a call to the page's gxserver, `route` with `body`.
+pub(crate) fn enqueue_page_menu_call(
+    kind: PendingActionKind,
+    page_id: &str,
+    subject: String,
+    machine_id: Option<String>,
+    route: &str,
+    body: &Value,
+    cx: &mut App,
+) {
+    let machine = machine_id
+        .as_deref()
+        .unwrap_or(ghostex_gx_core::LOCAL_MACHINE_ID);
+    // Snoozed after a Withdraw that failed, or the other way round: the last choice stands.
+    let id = format!("pageMenu\u{1f}{machine}\u{1f}{page_id}");
+    let action = PendingAction {
+        id,
+        kind,
+        subject,
+        machine_id,
+        url: route.to_string(),
+        body: body.to_string(),
+        created_at_ms: now_ms(),
+        attempts: 0,
+        failure: None,
+    };
+    enqueue(action, cx);
 }
 
 /// Whether a message from a page's bridge hands over what the reader sent: the page's answers
@@ -783,7 +814,9 @@ fn landed(action: &PendingAction, reply: &Value, cx: &mut App) {
         }
         PendingActionKind::PageSend
         | PendingActionKind::PageArchive
-        | PendingActionKind::PageChange => {}
+        | PendingActionKind::PageChange
+        | PendingActionKind::PageWithdraw
+        | PendingActionKind::PageSnooze => {}
     }
 }
 

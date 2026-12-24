@@ -8,7 +8,7 @@ use super::store::{MachinePresentation, PresentationStore};
 use crate::change::{ChangeSummary, IgnoredReason};
 use crate::keys::{ProjectKey, SessionKey};
 use crate::overlay::{
-    is_pending_session_id, PatchVerdict, PendingSession, SessionPatch, StoredPatch,
+    is_pending_session_id, PatchVerdict, PendingSession, ProjectRename, SessionPatch, StoredPatch,
 };
 
 impl PresentationStore {
@@ -102,9 +102,11 @@ impl PresentationStore {
         {
             return summary;
         }
-        let already_arrived = target
-            .loaded()
-            .is_some_and(|loaded| loaded.server_session(&to.project_id, &to.session_id).is_some());
+        let already_arrived = target.loaded().is_some_and(|loaded| {
+            loaded
+                .server_session(&to.project_id, &to.session_id)
+                .is_some()
+        });
         if already_arrived {
             return summary;
         }
@@ -136,9 +138,11 @@ impl PresentationStore {
             .is_some();
         let mut summary = ChangeSummary::default();
         if removed
-            && entry
-                .loaded()
-                .is_none_or(|loaded| loaded.server_session(&key.project_id, &key.session_id).is_none())
+            && entry.loaded().is_none_or(|loaded| {
+                loaded
+                    .server_session(&key.project_id, &key.session_id)
+                    .is_none()
+            })
         {
             summary.note_session_removed(key.clone());
             summary.note_session_order_changed(key.project_key());
@@ -199,6 +203,57 @@ impl PresentationStore {
         if entry.overlays.hidden_projects.remove(&key.project_id) && exists {
             summary.note_project_changed(key.clone());
             summary.note_project_order_changed(key.machine.clone());
+        }
+        summary
+    }
+
+    /// Shows a project's new name before its computer has answered. `Overlays::project_renames` keeps
+    /// it on the rows that still arrive with the old one.
+    pub fn rename_project(&mut self, key: &ProjectKey, title: &str) -> ChangeSummary {
+        let Some(entry) = self.machines.get_mut(&key.machine) else {
+            return ChangeSummary::ignored(IgnoredReason::UnknownTarget);
+        };
+        let Some(project) = entry.loaded_project_mut(&key.project_id) else {
+            return ChangeSummary::ignored(IgnoredReason::UnknownTarget);
+        };
+        let shown = std::mem::replace(&mut project.title, title.to_string());
+        let mut summary = ChangeSummary::default();
+        if shown != title {
+            // Renamed again before the first answer: the computer still sends the first name.
+            let earlier = entry.overlays.project_renames.remove(&key.project_id);
+            let base_title = earlier.map_or(shown, |rename| rename.base_title);
+            entry.overlays.project_renames.insert(
+                key.project_id.clone(),
+                ProjectRename {
+                    title: title.to_string(),
+                    base_title,
+                },
+            );
+            summary.note_project_changed(key.clone());
+        }
+        summary
+    }
+
+    /// The rename to `title` failed: the project has its computer's name again, unless it was
+    /// renamed once more since.
+    pub fn take_back_project_rename(&mut self, key: &ProjectKey, title: &str) -> ChangeSummary {
+        let mut summary = ChangeSummary::default();
+        let Some(entry) = self.machines.get_mut(&key.machine) else {
+            return summary;
+        };
+        let Some(rename) = entry
+            .overlays
+            .project_renames
+            .get(&key.project_id)
+            .filter(|rename| rename.title == title)
+            .cloned()
+        else {
+            return summary;
+        };
+        entry.overlays.project_renames.remove(&key.project_id);
+        if let Some(project) = entry.loaded_project_mut(&key.project_id) {
+            project.title = rename.base_title;
+            summary.note_project_changed(key.clone());
         }
         summary
     }
@@ -317,6 +372,14 @@ impl PresentationStore {
         let before = entry
             .effective_session(&key.project_id, &key.session_id)
             .map(Cow::into_owned);
+        let earlier = entry
+            .overlays
+            .session_patches
+            .get(&key.project_id, &key.session_id);
+        let patch = match earlier {
+            Some(earlier) => patch.over(&earlier.patch),
+            None => patch,
+        };
         let stored = StoredPatch::new(patch, server);
         if stored.verdict(server) == PatchVerdict::Pending {
             entry
@@ -345,6 +408,28 @@ impl PresentationStore {
             .session_patches
             .remove(&key.project_id, &key.session_id);
         Self::session_change_since(entry, key, before)
+    }
+
+    /// Takes back what `refused` showed: its request failed. What other presses showed on the same
+    /// session stays.
+    pub fn take_back_session_patch(
+        &mut self,
+        key: &SessionKey,
+        refused: &SessionPatch,
+    ) -> ChangeSummary {
+        let shown = self.machines.get(&key.machine).and_then(|entry| {
+            let patches = &entry.overlays.session_patches;
+            patches.get(&key.project_id, &key.session_id)
+        });
+        let Some(shown) = shown else {
+            return ChangeSummary::default();
+        };
+        let left = shown.patch.clone().without(refused);
+        let mut summary = self.clear_session_patch(key);
+        if !left.is_empty() {
+            summary.merge(self.patch_session(key, left));
+        }
+        summary
     }
 
     fn session_change_since(
@@ -394,9 +479,9 @@ impl PresentationStore {
                     .overlays
                     .pending_sessions
                     .remove(&project_id, &session_id);
-                let server_has_it = entry
-                    .loaded()
-                    .is_some_and(|loaded| loaded.server_session(&project_id, &session_id).is_some());
+                let server_has_it = entry.loaded().is_some_and(|loaded| {
+                    loaded.server_session(&project_id, &session_id).is_some()
+                });
                 if !server_has_it {
                     summary.note_session_removed(SessionKey {
                         machine: machine.clone(),

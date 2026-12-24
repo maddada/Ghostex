@@ -8883,5 +8883,12 @@
  "Autopilot approves what an agent asks for as soon as the card shows. It declines the hard limits you haven't turned on in Settings > Agent Permissions.": "Autopilot menyetujui permintaan agen begitu kartunya muncul. Batas keras yang belum Anda nyalakan di Pengaturan > Izin Agen akan ditolak.",
  "On by default. While Autopilot is on, it answers an agent's approval card as soon as it shows: it approves what the agent asks for and declines the hard limits you haven't turned on in Settings > Agent Permissions. Off leaves every approval card for you.": "Menyala secara default. Selama Autopilot menyala, kartu persetujuan agen dijawab begitu muncul: Autopilot menyetujui permintaan agen dan menolak batas keras yang belum Anda nyalakan di Pengaturan > Izin Agen. Jika dimatikan, semua kartu persetujuan menunggu Anda.",
  "unsend": "batal kirim",
- "send now": "kirim sekarang"
+ "send now": "kirim sekarang",
+ "This page crashed": "Halaman ini berhenti mendadak",
+ "It stopped working. Reload opens it again, but text you typed there may be lost.": "Halaman ini tidak berfungsi lagi. Muat ulang akan membukanya kembali, tetapi teks yang Anda ketik di sana mungkin hilang.",
+ "It ran out of memory. Reload opens it again, but text you typed there may be lost.": "Halaman ini kehabisan memori. Muat ulang akan membukanya kembali, tetapi teks yang Anda ketik di sana mungkin hilang.",
+ "Mute Tab": "Bisukan tab",
+ "Unmute Tab": "Bunyikan tab",
+ "Mute tab": "Bisukan tab",
+ "Unmute tab": "Bunyikan tab"
 }

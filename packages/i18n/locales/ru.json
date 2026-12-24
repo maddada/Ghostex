@@ -8887,5 +8887,12 @@
  "Autopilot approves what an agent asks for as soon as the card shows. It declines the hard limits you haven't turned on in Settings > Agent Permissions.": "Автопилот подтверждает то, о чём просит агент, как только появляется карточка. Он отклоняет жёсткие ограничения, которые вы не включили в Настройки > Разрешения агентов.",
  "On by default. While Autopilot is on, it answers an agent's approval card as soon as it shows: it approves what the agent asks for and declines the hard limits you haven't turned on in Settings > Agent Permissions. Off leaves every approval card for you.": "По умолчанию включено. Пока Автопилот включён, он отвечает на карточку подтверждения агента, как только она появляется: подтверждает то, о чём просит агент, и отклоняет жёсткие ограничения, которые вы не включили в Настройки > Разрешения агентов. Если выключить, все карточки подтверждения будут ждать вас.",
  "unsend": "отменить отправку",
- "send now": "отправить сейчас"
+ "send now": "отправить сейчас",
+ "This page crashed": "Страница аварийно закрылась",
+ "It stopped working. Reload opens it again, but text you typed there may be lost.": "Она перестала работать. «Перезагрузить» откроет её снова, но введённый там текст может пропасть.",
+ "It ran out of memory. Reload opens it again, but text you typed there may be lost.": "Ей не хватило памяти. «Перезагрузить» откроет её снова, но введённый там текст может пропасть.",
+ "Mute Tab": "Выключить звук вкладки",
+ "Unmute Tab": "Включить звук вкладки",
+ "Mute tab": "Выключить звук вкладки",
+ "Unmute tab": "Включить звук вкладки"
 }

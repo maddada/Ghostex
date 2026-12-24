@@ -225,35 +225,18 @@ pub(crate) fn account_mark(
     if indicator == "-" {
         return account_logo(p, provider, 21.0 * scale);
     }
-    let size = 19.2 * scale;
-    div()
-        .relative()
-        .flex_shrink_0()
-        .size(px(size))
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .opacity(0.3)
-                .child(account_logo(p, provider, size)),
-        )
-        .child(
-            div()
-                .font_family(MODAL_MONO_FONT)
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_size(px(11.0 * scale))
-                .line_height(px(9.9 * scale))
-                .text_color(hsla(if provider == "codex" {
-                    gpui::rgb(0x7db8fb)
-                } else {
-                    p.muted
-                }))
-                .child(indicator.to_string()),
-        )
-        .into_any_element()
+    lettered_mark(
+        account_logo(p, provider, LETTERED_MARK_SIZE * scale),
+        indicator.to_string(),
+        hsla(if provider == "codex" {
+            gpui::rgb(0x7db8fb)
+        } else {
+            p.muted
+        }),
+        MODAL_MONO_FONT,
+        scale,
+    )
+    .into_any_element()
 }
 
 /// The badge an account's sessions show: its indicator, or its slot number when it has none.

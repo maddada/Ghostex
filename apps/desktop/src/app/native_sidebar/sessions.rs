@@ -180,15 +180,15 @@ impl GhostexGpuiApp {
             .map(|(_, machine_id)| machine_id.clone())
             .or(chief_machine);
         let icon = if let Some(ref machine_id) = icon_machine {
-            let asset = self
+            let icon = self
                 .sidebar_machine_icon_asset(machine_id)
-                .unwrap_or("titlebar/device-desktop.svg");
+                .unwrap_or(crate::app::window::native_modal_kit::ComputerGlyph::PLAIN);
             let color = if super::computer_mark::computer_offline(session) {
                 gpui::rgb(0xff9494).into()
             } else {
                 appearance.muted
             };
-            titlebar_svg_icon(asset, 13.0 * scale, color).into_any_element()
+            icon.element(13.0 * scale, scale, color)
         } else {
             super::icons::session_icon(session, hud, appearance, buttons_shown, hovered)
         };
