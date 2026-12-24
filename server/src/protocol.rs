@@ -561,6 +561,9 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         allowed beside the other sidebar-state endpoints.
         */
         | "/api/readNotificationFeed"
+        // CDXC:Inbox 2026-12-23 WHY: remote-allowed like readNotificationFeed: the Inbox of every project is read, answered and muted on the machine that runs the sessions, from the phone and from another computer's app (server/src/inbox_list).
+        | "/api/readInbox"
+        | "/api/updateInbox"
         | "/api/updateNotificationFeed"
         | "/api/createNotification"
         | "/api/readSidebarProjectCollections"

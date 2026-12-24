@@ -153,7 +153,19 @@ impl NativeChatView {
         } else if Self::catch_up_page_url(&value).is_empty() {
             self.hide_catch_up_page(cx);
         }
-        if phase != "end" {
+        // What the card does by itself after a while: the end closes, and a pause goes on when the
+        // next chat needs no naming (gx-chat-core inbox_catch_up/tour.rs).
+        let by_itself = match phase.as_str() {
+            "end" => Some((
+                value["end"]["closeAfterMs"].as_u64().unwrap_or(2_000),
+                value["end"]["back"]["command"].clone(),
+            )),
+            "pause" => value["pause"]["goAfterMs"]
+                .as_u64()
+                .map(|wait| (wait, value["pause"]["go"]["command"].clone())),
+            _ => None,
+        };
+        if by_itself.is_none() {
             self.board.catch_up_closing = false;
         }
         if phase != "ask" {
@@ -180,18 +192,19 @@ impl NativeChatView {
                 .detach();
             }
         }
-        if phase == "end" && !self.board.catch_up_closing {
+        if let Some((wait, command)) = by_itself
+            && !self.board.catch_up_closing
+        {
             self.board.catch_up_closing = true;
-            let wait = value["end"]["closeAfterMs"].as_u64().unwrap_or(2_000);
             let timer = cx
                 .background_executor()
                 .timer(std::time::Duration::from_millis(wait));
             cx.spawn(async move |this, cx| {
                 timer.await;
                 let _ = this.update(cx, |this, cx| {
-                    if this.board.catch_up_closing && text(this.inbox_catch_up(), "phase") == "end"
+                    if this.board.catch_up_closing && text(this.inbox_catch_up(), "phase") == phase
                     {
-                        this.invoke(json!({"type": "inboxCatchUp", "op": "close"}), cx);
+                        this.invoke(command, cx);
                     }
                 });
             })
