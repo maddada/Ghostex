@@ -1537,6 +1537,15 @@ pub(crate) fn set_opened(
         session_id,
         page_id,
     );
+    crate::session_needs_you::note_review_opened(
+        state,
+        &db,
+        &repository,
+        project_id,
+        session_id,
+        page_id,
+        true,
+    );
     crate::coordinators::forget_unlinked_coordinator_pages(
         &db,
         &(project_id.to_string(), session_id.to_string()),
@@ -1566,6 +1575,16 @@ pub(crate) fn unset_opened(
     remove_timestamp_entry(&db, project_id, session_id, OPENED_AT_KEY, page_id);
     crate::session_chat_resources::invalidate_session(project_id, session_id);
     write_id_list(state, &db, project_id, session_id, OPENED_KEY, &ids)?;
+    let repository = crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
+    crate::session_needs_you::note_review_opened(
+        state,
+        &db,
+        &repository,
+        project_id,
+        session_id,
+        page_id,
+        false,
+    );
     refresh(state, project_id, session_id, None);
     Ok(())
 }
@@ -2035,6 +2054,7 @@ fn unpasted_published_pages(
                 awaits_seen: summary.awaits_seen,
                 untagged_questions: summary.untagged_questions,
                 requested: summary.requested,
+                has_pictures: summary.has_pictures,
                 ..ResourceEntry::default()
             });
             continue;
@@ -2061,6 +2081,7 @@ fn unpasted_published_pages(
                 awaits_seen: summary.awaits_seen,
                 untagged_questions: summary.untagged_questions,
                 requested: summary.requested,
+                has_pictures: summary.has_pictures,
                 ..ResourceEntry::default()
             });
             continue;
@@ -2124,6 +2145,7 @@ fn unpasted_published_pages(
             awaits_seen: summary.awaits_seen,
             untagged_questions: summary.untagged_questions,
             requested: summary.requested,
+            has_pictures: summary.has_pictures,
             ..ResourceEntry::default()
         });
     }

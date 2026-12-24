@@ -789,8 +789,8 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
     };
     // The Live pages the user asked for that are not shown yet (`being_built`).
     let being_built = super::being_built::dock_value(state, context);
-    // What Catch up goes through after the pings: everything under Finished, pages and to-do
-    // style statuses alike (`inbox_catch_up::caught_up_statuses`).
+    // What Catch up goes through after the pings: everything under Review, then Finished, pages and
+    // to-do style statuses alike (`inbox_catch_up::caught_up_statuses`).
     let catch_up_statuses = super::inbox_catch_up::caught_up_statuses(&statuses);
     if rows.is_empty()
         && statuses.is_empty()
@@ -840,15 +840,18 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             }
         }
     }
-    // Clear Inbox clears the statuses too: the pages and the to-do style ones.
+    // Clear Inbox clears the statuses too: the pages and the to-do style ones, but nothing that is
+    // for review, which only its own button clears (CDXC:Coordinators 2026-12-24, inbox_review.rs).
     clear_page_ids.extend(
         statuses
             .iter()
+            .filter(|row| !super::inbox_review::is_review(row))
             .map(|row| text(row, "pageId").to_string())
             .filter(|id| !id.is_empty()),
     );
     let clear_status_ids: Vec<String> = statuses
         .iter()
+        .filter(|row| !super::inbox_review::is_review(row))
         .map(|row| text(row, "statusId").to_string())
         .filter(|id| !id.is_empty())
         .collect();
@@ -923,6 +926,8 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         "catchUp": super::inbox_catch_up::value(state, context, &rows, &catch_up_statuses),
         // How many statuses are unread: the header's gray number beside the pings.
         "statusCount": statuses.len(),
+        // How many are for review, which the bar says while the Inbox is closed (`inbox_review`).
+        "reviewBar": super::inbox_review::bar(&statuses),
         // The open Inbox's line where the pings were once nothing is left to answer or read
         // (`inbox_fold::caught_up`); `null` while something is. A renderer from before it draws
         // nothing for it.

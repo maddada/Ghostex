@@ -6290,14 +6290,24 @@ version of the Projects features in Cursor and Claude Code.
   chat**, which point at the work item it reports. Point at a status on the
   computer and its time turns into a check: click it to mark it **Seen**; the
   phone shows that check at the end of every status. Statuses have no
-  right-click menu or swipe. Statuses are split into two sections:
-  **Suggestions** (the coordinator's ideas, which want an answer) and
-  **Finished** (one row per finished piece of work, which opens its report page
-  when it has one, plus other short statuses). Progress on work still running
-  shows on its row in **In progress**, never as a status. Each shows its three newest, then **N more**, and its
-  header's double-check button, **Mark all as read** (on the computer, Finished shows it while you point at its header;
-  a long press shows the name on the phone),
-  marks that section's statuses seen. Click a
+  right-click menu or swipe. Statuses are split into three sections:
+  **Suggestions** (the coordinator's ideas, which want an answer),
+  **Review** (what you should look at) and **Finished** (news you only need to
+  read). Ghostex puts something under Review when it is a new Live page, has
+  pictures, or belongs to a pull request that is not merged yet, and an agent
+  can put anything else there with a line saying what to check. Each Review row
+  has a blue icon, a tag that says why it is there (**Page**, **Pictures**,
+  **Not merged** or **To check**) and one button: **Open**, which turns into
+  **Approve** once you opened it. An opened one stays, dimmed, until you press
+  **Approve**. Approving means go ahead: the agent is told, and merges what was
+  waiting for you. Right-click a row (long press on the phone) for **Approve**
+  or **Nothing to check**, which moves it down to Finished. When its pull
+  request is merged and nothing else is left to look at, it moves down by itself. Progress on work still running
+  shows on its row in **In progress**, never as a status. Review shows everything in it; the others show their three newest, then
+  **N more**. The two checks on a section's header clear that section only: **Approve
+  all** on Review and **Mark seen** on Finished (on the computer they show while
+  you point at the header; a long press shows the name on the phone). Both leave
+  **Undo** for 8 seconds, and agents hear of an approval only after that. Click a
   section's header (tap it on the phone) to fold it away; it stays folded while
   the app runs. When a finished piece of work already has a report page, only
   the page shows: no separate Done card. Landed code or builds (`--landed
@@ -6308,16 +6318,16 @@ version of the Projects features in Cursor and Claude Code.
   Done card under **Finished** by default; routine `--landed none` triage,
   handoffs, and answered-page wrap-ups with no external link stay quiet in
   **Recent** right after you answered that item's Live page or ask (and
-  `--no-status` skips posting a status card). Opening a status page counts as
-  reading it, so it moves to Recent, as one marked Seen or read with Read, Catch
-  up or Mark all as read does. Agents send a to-do style status with `ghostex
+  `--no-status` skips posting a status card). One you approved, marked Seen or read in Catch
+  up moves to Recent. Agents send a to-do style status with `ghostex
   needs-you status "<outcome>" --detail "<markdown>"`. A coordinator's
   suggestion (bulb icon, `ghostex coordinator suggest`) opens with **Not now**,
   **Reply** and **Do it** instead of Seen: **Do it** tells the coordinator to go
   ahead, **Reply** opens the usual reply box to send it your own words (or
   put them in the chat box), and **Not now** only clears it. The card leaves at once and the message
   is retried on its own; you get a ping only if it can't be delivered. Statuses never count in the pink number, make a sound or
-  send a notification, and the Inbox's header doesn't count them. Open, the
+  send a notification. While the Inbox is folded, its bar says how many wait in
+  Review (an eye and **3 to review**; click it to open them); what is finished is not counted. Open, the
   header shows only **Inbox**, since each section counts itself. While the
   pointer is over the open Inbox's list (a finger on it on the phone), its pings
   and statuses keep their places so a click never lands on the wrong one; ones
@@ -6332,7 +6342,7 @@ version of the Projects features in Cursor and Claude Code.
   open or folded) or Ctrl+Option+U (Ctrl+Alt+Shift+U on Windows and Linux), goes
   through everything one at a time in one card of a
   fixed size centered over the window (the whole screen on the phone). It follows
-  the Inbox order, starting with **Pings** and then **Finished**, and its top says
+  the Inbox order, starting with **Pings**, then **Review** and then **Finished**, and its top says
   how many of each are left. Every item names the thread it came from and, under
   **You asked for this**, the message of yours that led to it. On a wide screen
   the list beside the card highlights the current item. Click another item to jump
@@ -6341,14 +6351,14 @@ version of the Projects features in Cursor and Claude Code.
   (on the phone, tap **Open page**); Cmd+F (Ctrl+F on Windows and Linux) finds text in
   it, and the bar's Reply and Read stand in for the page's own. A bar at the
   card's bottom holds every action:
-  → or **Read** (swipe right on the phone) reads a status, ← or **Later** (swipe
+  → or **Read** (**Approve** on something to review; swipe right on the phone) reads a status, ← or **Later** (swipe
   left) keeps it in the Inbox, **Snooze** (S) works on every item, finished ones
   and approvals included, **Undo** (Z) takes back the last one, O opens
   the status's link (an issue, a pull request or a page), R replies, D shows or
   hides its details, and Enter (or **Pop out** in the card's **⋯** menu, top
   right) opens the page in its own window. Hovering a button shows its key.
-  The double check beside **Finished** (**Mark all as read** on the phone) reads
-  every finished item at once, with Undo.
+  The double check beside **Review** approves everything there at once, and the one
+  beside **Finished** (**Mark seen** on the phone) reads every finished item, both with Undo.
   Opening Catch up, Later, Read, Open Link, Reply, Details, Undo and the number keys
   can be changed in Settings > Hotkeys (the Catch up rows), and Snooze with the
   Inbox's Snooze row; Enter and Escape stay fixed.
@@ -6415,8 +6425,8 @@ version of the Projects features in Cursor and Claude Code.
   the row); a group of pages from one turn has **All seen**. The Inbox header's
   ⋯ has **Mark everything as read**, which marks every page that only waits to
   be seen as seen, every such to-do as not needed and every ping read at once:
-  questions stay, nothing is deleted, and seen pages stay in the chat box's
-  Resources pill. After Mark everything as read or a section's Mark all as read,
+  questions and what is under Review stay, nothing is deleted, and seen pages stay in the chat box's
+  Resources pill. After Mark everything as read or a section's two checks,
   a small toast just above the Inbox says what was marked ("Marked 3
   pings read") with **Undo** for 8 seconds (it waits while the pointer is on
   it), which brings back exactly those rows, unread again on every device, and
