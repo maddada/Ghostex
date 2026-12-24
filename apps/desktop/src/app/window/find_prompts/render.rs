@@ -25,8 +25,8 @@ use super::window::{
     FIND_PLACEHOLDER, FIND_PLACEHOLDER_SHORT, FindMenu, FindNoticeKind, GpuiFindPromptsModalWindow,
 };
 use crate::app::window::native_modal_kit::{
-    MarkdownBox, MarkdownColors, NoticeAction, NoticeCard, NoticeColors, bind_press, hsla,
-    modal_edge_scrollbar, neutral_button_fills, rgba_of,
+    NoticeAction, NoticeCard, NoticeColors, bind_press, hsla, modal_edge_scrollbar,
+    neutral_button_fills, rgba_of,
 };
 use crate::app::window::quick_access::chrome::quick_access_tooltip;
 use gpui::prelude::FluentBuilder as _;
@@ -1249,6 +1249,8 @@ impl GpuiFindPromptsModalWindow {
             .selected_text
             .clone()
             .unwrap_or_else(|| row.text.clone());
+        let text: SharedString =
+            crate::app::screenshot_mode::masked_string(text.to_string()).into();
         Some(
             v_flex()
                 .id("find-expanded")
@@ -1331,21 +1333,10 @@ impl GpuiFindPromptsModalWindow {
                                 .track_scroll(&self.expanded_scroll)
                                 .px(px(16.0))
                                 .py(px(12.0))
-                                .child(
-                                    MarkdownBox::new(
-                                        "find-expanded-text",
-                                        text,
-                                        MarkdownColors {
-                                            light: p.light,
-                                            foreground: hsla(p.foreground),
-                                            muted: hsla(p.muted),
-                                            panel: hsla(p.popover),
-                                            hairline: hsla(p.hairline),
-                                        },
-                                    )
-                                    .typed()
-                                    .text_size(15.0),
-                                ),
+                                .text_size(px(15.0))
+                                .line_height(px(28.0))
+                                .text_color(hsla(p.foreground))
+                                .child(text),
                         )
                         .child(modal_edge_scrollbar(&self.expanded_scroll)),
                 )
