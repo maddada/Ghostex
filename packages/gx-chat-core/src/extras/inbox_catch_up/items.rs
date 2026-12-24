@@ -18,7 +18,7 @@
 
 use serde_json::{json, Value};
 
-use crate::questions::model::InteractivePrompt;
+use crate::questions::model::{InteractivePrompt, TerminalNotice};
 use crate::state::{ChatContext, ChatState};
 
 use super::{answers, ask_rows, caught_up_statuses, note_status_id, status_id, text, why};
@@ -113,14 +113,27 @@ fn ping(state: &ChatState, context: &ChatContext, row: &Value) -> Value {
 /// A question card the agent is waiting on, which takes the chat box's place and so is no row of
 /// the dock: it is answered in its chat.
 fn question_card(state: &ChatState) -> Option<Value> {
-    let prompt = InteractivePrompt::parse(state.session.prompt.as_ref())?;
+    let Some(prompt) = InteractivePrompt::parse(state.session.prompt.as_ref()) else {
+        // Claude's own menu after a safety check, in a terminal chat.
+        return TerminalNotice::parse(state.session.terminal_notice.as_ref())
+            .filter(|notice| notice.kind == "sessionPausedPrompt")
+            .map(|notice| card(&notice.kind, &notice.title));
+    };
     let first = prompt.questions().first()?;
     let title = match first.question.trim() {
+        // A safety check's card says what happened in its title.
+        _ if crate::questions::model_switch::is_model_switch(prompt.tool_use_id()) => {
+            first.header.as_deref().unwrap_or("Question")
+        }
         "" => first.header.as_deref().unwrap_or("Question"),
         question => question,
     };
-    Some(json!({
-        "id": format!("question-card:{}", prompt.tool_use_id().unwrap_or(title)),
+    Some(card(prompt.tool_use_id().unwrap_or(title), title))
+}
+
+fn card(id: &str, title: &str) -> Value {
+    json!({
+        "id": format!("question-card:{id}"),
         "kind": "card",
         "finished": false,
         "title": title,
@@ -134,7 +147,7 @@ fn question_card(state: &ChatState) -> Option<Value> {
         "page": Value::Null,
         "answers": Value::Null,
         "multiple": false,
-    }))
+    })
 }
 
 fn finished(state: &ChatState, row: &Value) -> Value {

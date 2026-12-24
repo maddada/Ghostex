@@ -410,6 +410,7 @@ pub(crate) fn claude_transcript_lineage_record(
             queue: Some(claude_queue_operation(record)?),
             delivered_queue_keys: Vec::new(),
             leaf_marker: None,
+            answer: false,
             start_hook: false,
         });
     }
@@ -428,6 +429,7 @@ pub(crate) fn claude_transcript_lineage_record(
             queue: None,
             delivered_queue_keys: Vec::new(),
             leaf_marker: Some(leaf_marker),
+            answer: false,
             start_hook: false,
         });
     }
@@ -438,6 +440,7 @@ pub(crate) fn claude_transcript_lineage_record(
         queue: None,
         delivered_queue_keys: claude_delivered_queue_keys(record),
         leaf_marker: None,
+        answer: record_type == Some("assistant"),
         start_hook: record
             .get("attachment")
             .and_then(|attachment| attachment.get("hookEvent"))

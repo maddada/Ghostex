@@ -39,6 +39,7 @@ use super::spec::{
     build_acp_server_argv, build_ghostex_claude_settings_json, transcript_path_for_session,
     validated_ghostex_prompt_file, AcpAgentSpec,
 };
+use crate::model_switch_question;
 
 /// How long the chat's Native host trusts gxserver's last answer on what it was handed to read.
 const HANDED_READS_CACHE: Duration = Duration::from_secs(5);
@@ -210,6 +211,28 @@ impl ClaudeTransport {
         self.write_json(&msg)
     }
 
+    /// Answers a question Claude itself asks (`request_user_dialog`).
+    fn control_respond_dialog(&self, request_id: &str, answer: Value) -> Result<(), String> {
+        self.write_json(&json!({
+            "type": "control_response",
+            "response": {
+                "subtype": "success",
+                "request_id": request_id,
+                "response": answer,
+            }
+        }))
+    }
+
+    /// Lets go of a request nobody answered.
+    fn control_drop_request(&self, request: &PendingClaudeRequest, message: &str) {
+        let tool_use_id = request.tool_use_id.as_deref();
+        let _ = if model_switch_question::is_model_switch_id(tool_use_id) {
+            self.control_respond_dialog(&request.request_id, model_switch_question::cancelled())
+        } else {
+            self.control_respond_deny(&request.request_id, message, false, tool_use_id)
+        };
+    }
+
     fn spool_event(&self, event: &Value) {
         if let Ok(mut spool) = self.spool.lock() {
             spool.append(event);
@@ -266,13 +289,18 @@ impl PendingClaudeRequest {
                                         .collect::<Vec<_>>()
                                 })
                                 .unwrap_or_default();
-                            json!({
+                            let mut asked = json!({
                                 "question": q.get("question").and_then(Value::as_str).unwrap_or("Choose an option."),
                                 "header": q.get("header").and_then(Value::as_str).unwrap_or("Question"),
                                 "multiSelect": q.get("multiSelect").and_then(Value::as_bool).unwrap_or(false),
-                                "allowCustom": true,
+                                "allowCustom": q.get("allowCustom").and_then(Value::as_bool).unwrap_or(true),
                                 "options": options,
-                            })
+                            });
+                            // The safety check card's main button (model_switch_question.rs).
+                            if let Some(index) = q.get("recommended") {
+                                asked["recommended"] = index.clone();
+                            }
+                            asked
                         })
                         .collect::<Vec<_>>()
                 })
@@ -330,6 +358,9 @@ struct ClaudeState {
     completed_turns: u64,
     last_turn_interrupted: bool,
     turn_interrupt_requested: bool,
+    /// The user took back what a safety check stopped, so the error Claude ends that turn with is
+    /// no news (model_switch_question.rs).
+    safety_stop_taken_back: bool,
     last_turn_stop_error: Option<String>,
     /// The turn in flight was started by a message that begins with `/`.
     turn_is_command: bool,
@@ -355,6 +386,8 @@ struct ClaudeState {
     current_effort: Option<String>,
     available_models: Value,
     pending_requests: VecDeque<PendingClaudeRequest>,
+    /// How often a safety check stopped this chat (model_switch_question.rs).
+    safety_stops: u32,
     live_stream_text: String,
     live_stream_started_at: Option<String>,
     live_thought_text: String,
@@ -417,6 +450,7 @@ impl ClaudeState {
             completed_turns: 0,
             last_turn_interrupted: false,
             turn_interrupt_requested: false,
+            safety_stop_taken_back: false,
             last_turn_stop_error: None,
             turn_is_command: false,
             turn_ran_no_model: false,
@@ -439,6 +473,7 @@ impl ClaudeState {
             current_effort: initial_effort,
             available_models: Value::Array(Vec::new()),
             pending_requests: VecDeque::new(),
+            safety_stops: 0,
             live_stream_text: String::new(),
             live_stream_started_at: None,
             live_thought_text: String::new(),
@@ -579,6 +614,66 @@ impl ClaudeState {
     }
 }
 
+impl ClaudeState {
+    /// Whether what Claude asked first waits for an answer; not the safety check card while its
+    /// summary is being written (model_switch_question/handover.rs).
+    fn waits_for_answer(&self) -> bool {
+        self.pending_requests
+            .front()
+            .is_some_and(|request| model_switch_question::writing(&request.raw_input).is_none())
+    }
+}
+
+/// Shows the open safety check card `card` at `stage`.
+fn stage_question(
+    state: &Mutex<ClaudeState>,
+    card: &str,
+    stage: model_switch_question::Stage,
+) -> bool {
+    let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+    let Some(request) = s
+        .pending_requests
+        .iter_mut()
+        .find(|request| request.tool_use_id.as_deref() == Some(card))
+    else {
+        return false;
+    };
+    let Some(input) = model_switch_question::at_stage(&request.raw_input, stage) else {
+        return false;
+    };
+    request.raw_input = input;
+    true
+}
+
+/// Ends the writing stage of `card` by itself when gxserver, which writes the summary, was
+/// restarted meanwhile and never says how it ended.
+fn give_up_writing_later(
+    state: &Arc<Mutex<ClaudeState>>,
+    activity: &ClaudeActivityReporter,
+    card: &str,
+) {
+    let writing = |state: &Mutex<ClaudeState>, card: &str| {
+        let s = state.lock().unwrap_or_else(|p| p.into_inner());
+        s.pending_requests
+            .iter()
+            .find(|request| request.tool_use_id.as_deref() == Some(card))
+            .and_then(|request| model_switch_question::writing(&request.raw_input))
+            .map(str::to_string)
+    };
+    let Some(this_one) = writing(state, card) else {
+        return;
+    };
+    let (state, activity, card) = (state.clone(), activity.clone(), card.to_string());
+    thread::spawn(move || {
+        thread::sleep(model_switch_question::handover::GIVE_UP_AFTER);
+        if writing(&state, &card).as_ref() == Some(&this_one)
+            && stage_question(&state, &card, model_switch_question::Stage::SummaryFailed)
+        {
+            activity.sync();
+        }
+    });
+}
+
 #[derive(Clone)]
 struct ClaudeActivityReporter {
     tx: Option<mpsc::Sender<()>>,
@@ -604,9 +699,9 @@ impl ClaudeActivityReporter {
                             .pending_requests
                             .front()
                             .map(|p| p.to_activity_permission());
-                        let act = if front.is_some() {
+                        let act = if s.waits_for_answer() {
                             "attention"
-                        } else if s.working {
+                        } else if s.working || front.is_some() {
                             "working"
                         } else {
                             "idle"
@@ -1114,15 +1209,14 @@ fn refresh_claude_ask_rules(transport: &ClaudeTransport, state: &Mutex<ClaudeSta
 fn cancel_all_pending_claude(transport: &ClaudeTransport, state: &Mutex<ClaudeState>) {
     let drained: Vec<PendingClaudeRequest> = {
         let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+        s.safety_stop_taken_back = s.working
+            && s.pending_requests.iter().any(|request| {
+                model_switch_question::is_model_switch_id(request.tool_use_id.as_deref())
+            });
         s.pending_requests.drain(..).collect()
     };
     for req in drained {
-        let _ = transport.control_respond_deny(
-            &req.request_id,
-            "Cancelled by user.",
-            false,
-            req.tool_use_id.as_deref(),
-        );
+        transport.control_drop_request(&req, "Cancelled by user.");
     }
 }
 
@@ -1231,9 +1325,14 @@ fn claude_launch(
     }
     // Synthesize Ghostex's own `--settings` JSON strictly from server-generated fields (never
     // from untrusted command strings, never containing hooks, command helpers, or allow rules).
-    if let Some(settings_json) =
-        build_ghostex_claude_settings_json(&parsed.profile, Some(cwd), effort, false, true)
-    {
+    if let Some(settings_json) = build_ghostex_claude_settings_json(
+        &parsed.profile,
+        &acp_envs,
+        Some(cwd),
+        effort,
+        false,
+        true,
+    ) {
         argv.push("--settings".to_string());
         argv.push(settings_json);
     }
@@ -1698,6 +1797,41 @@ fn spawn_and_init_claude(
                                 if was_empty {
                                     act_out.sync();
                                 }
+                            } else if let Some(input) = (subtype == "request_user_dialog"
+                                && req.get("dialog_kind").and_then(Value::as_str)
+                                    == Some(model_switch_question::DIALOG_KIND))
+                            .then(|| req.get("payload"))
+                            .flatten()
+                            .and_then(|payload| {
+                                let (again, chat) = {
+                                    let mut s = st_out.lock().unwrap_or_else(|p| p.into_inner());
+                                    s.safety_stops += 1;
+                                    (s.safety_stops > 1, s.native_session_id.clone())
+                                };
+                                let part = chat.and_then(|id| {
+                                    model_switch_question::take_back::part_to_take_back(&id)
+                                });
+                                model_switch_question::card_input(payload, again, part.as_ref())
+                            }) {
+                                println!(
+                                    "\r\n[Claude Native] A safety check stopped Claude. Waiting for the user to carry on with another model or stop."
+                                );
+                                let _ = std::io::stdout().flush();
+                                let pending = PendingClaudeRequest {
+                                    tool_use_id: Some(model_switch_question::tool_use_id(&req_id)),
+                                    request_id: req_id,
+                                    tool_name: "AskUserQuestion".to_string(),
+                                    summary: String::new(),
+                                    raw_input: input,
+                                    reason: None,
+                                    is_question: true,
+                                };
+                                st_out
+                                    .lock()
+                                    .unwrap_or_else(|p| p.into_inner())
+                                    .pending_requests
+                                    .push_back(pending);
+                                act_out.sync();
                             } else if subtype == "elicitation" {
                                 // An MCP server asked for input Native chat cannot show yet.
                                 // Cancel it (the server goes on without the answer) instead of
@@ -1720,6 +1854,20 @@ fn spawn_and_init_claude(
                                         "error": format!("Unsupported control request: {subtype}"),
                                     }
                                 }));
+                            }
+                        }
+                        // Claude took back something it asked.
+                        "control_cancel_request" => {
+                            let withdrawn = msg.get("request_id").and_then(Value::as_str);
+                            let changed = {
+                                let mut s = st_out.lock().unwrap_or_else(|p| p.into_inner());
+                                let before = s.pending_requests.len();
+                                s.pending_requests
+                                    .retain(|p| Some(p.request_id.as_str()) != withdrawn);
+                                s.pending_requests.len() != before
+                            };
+                            if changed {
+                                act_out.sync();
                             }
                         }
                         "rate_limit_event" => super::live_rate_limits::claude_event(&msg),
@@ -2110,14 +2258,16 @@ fn spawn_and_init_claude(
                                     .map(str::trim)
                                     .filter(|c| !c.is_empty())
                                     .map(str::to_string);
-                                let result_interrupted = claude_result_is_interrupted(
-                                    terminal_reason,
-                                    result_subtype,
-                                    api_error_status,
-                                    result_error_code.as_deref(),
-                                    result_is_error,
-                                    turn_interrupt_requested,
-                                );
+                                let result_interrupted =
+                                    std::mem::take(&mut s.safety_stop_taken_back)
+                                        || claude_result_is_interrupted(
+                                            terminal_reason,
+                                            result_subtype,
+                                            api_error_status,
+                                            result_error_code.as_deref(),
+                                            result_is_error,
+                                            turn_interrupt_requested,
+                                        );
                                 let saw_auth_error = s.turn_saw_auth_error.take();
                                 let saw_api_error = s.turn_saw_api_error.take();
                                 // Claude Code labels a 403 `authentication_failed` too, but signing
@@ -2268,12 +2418,7 @@ fn spawn_and_init_claude(
                                 return;
                             }
                             for req in orphaned {
-                                let _ = t_out.control_respond_deny(
-                                    &req.request_id,
-                                    "Turn ended.",
-                                    false,
-                                    req.tool_use_id.as_deref(),
-                                );
+                                t_out.control_drop_request(&req, "Turn ended.");
                             }
                             if retrying_auth {
                                 println!(
@@ -2306,9 +2451,13 @@ fn spawn_and_init_claude(
 
     // 1. Initialize Claude control protocol.
     let mut resolved_default_to_apply: Option<String> = None;
-    let init_permission_mode: Option<String> = match transport
-        .control_request(json!({ "subtype": "initialize" }), CLAUDE_INIT_TIMEOUT)
-    {
+    let init_permission_mode: Option<String> = match transport.control_request(
+        json!({
+            "subtype": "initialize",
+            "supportedDialogKinds": [model_switch_question::DIALOG_KIND],
+        }),
+        CLAUDE_INIT_TIMEOUT,
+    ) {
         Ok(init_resp) => {
             use ghostex_gx_chat_core::menus::catalog::{
                 family_and_version, is_placeholder_model_label, is_placeholder_model_value,
@@ -2632,6 +2781,7 @@ fn stop_claude_turn_or_kill(
         let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
         s.working = false;
         s.turn_interrupt_requested = false;
+        s.safety_stop_taken_back = false;
         s.compacting = false;
         s.compacting_started_at = None;
         s.active_turn_user_msg = None;
@@ -2886,6 +3036,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
         "abort",
         "approve",
         "answer_question",
+        "stage_question",
         "model",
         "mode",
         "state",
@@ -3298,7 +3449,13 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                         } else {
                             s.pending_requests
                                 .iter()
-                                .position(|p| p.is_question)
+                                .position(|p| {
+                                    // Which model goes on is answered by name only.
+                                    p.is_question
+                                        && !model_switch_question::is_model_switch_id(
+                                            p.tool_use_id.as_deref(),
+                                        )
+                                })
                                 .and_then(|idx| s.pending_requests.remove(idx))
                         }
                     };
@@ -3306,28 +3463,55 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                         ep.ack(id, false, Value::Null, Some("NO_PENDING_QUESTION"));
                         continue;
                     };
-                    let res = if let Some(updated_input) =
-                        build_ask_user_answers(&req.raw_input, &selections)
-                    {
-                        proc.transport.control_respond_allow(
-                            &req.request_id,
-                            updated_input,
-                            req.tool_use_id.as_deref(),
-                        )
-                    } else {
-                        proc.transport.control_respond_deny(
-                            &req.request_id,
-                            "User dismissed the question.",
-                            false,
-                            req.tool_use_id.as_deref(),
-                        )
-                    };
+                    let res =
+                        if model_switch_question::is_model_switch_id(req.tool_use_id.as_deref()) {
+                            let picked = model_switch_question::picked(&req.raw_input, &selections);
+                            if picked == model_switch_question::cancelled() {
+                                let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+                                s.safety_stop_taken_back = s.working;
+                            }
+                            proc.transport
+                                .control_respond_dialog(&req.request_id, picked)
+                        } else if let Some(updated_input) =
+                            build_ask_user_answers(&req.raw_input, &selections)
+                        {
+                            proc.transport.control_respond_allow(
+                                &req.request_id,
+                                updated_input,
+                                req.tool_use_id.as_deref(),
+                            )
+                        } else {
+                            proc.transport.control_respond_deny(
+                                &req.request_id,
+                                "User dismissed the question.",
+                                false,
+                                req.tool_use_id.as_deref(),
+                            )
+                        };
                     match res {
                         Ok(()) => {
                             activity.sync();
                             ep.ack(id, true, json!({ "answered": true }), None);
                         }
                         Err(err) => ep.ack(id, false, Value::Null, Some(&err)),
+                    }
+                }
+                // The safety check card's next stage (model_switch_question/handover.rs).
+                "stage_question" => {
+                    let wanted = params.get("toolUseId").and_then(Value::as_str);
+                    let stage = params
+                        .get("stage")
+                        .and_then(Value::as_str)
+                        .and_then(model_switch_question::Stage::from_name);
+                    match (wanted, stage) {
+                        (Some(card), Some(stage)) if stage_question(&state, card, stage) => {
+                            if stage == model_switch_question::Stage::Writing {
+                                give_up_writing_later(&state, &activity, card);
+                            }
+                            activity.sync();
+                            ep.ack(id, true, json!({ "staged": true }), None);
+                        }
+                        _ => ep.ack(id, false, Value::Null, Some("NO_PENDING_QUESTION")),
                     }
                 }
                 "model" => {

@@ -145,7 +145,7 @@ impl NativeChatView {
                     format!("status:{id}:{index}"),
                     id,
                     &subject,
-                    text(status, "label"),
+                    ghostex_i18n::tr_sent(&text(status, "label")),
                     text(status, "detail"),
                     &text(status, "tone"),
                     delivery_preview.as_deref(),

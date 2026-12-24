@@ -289,7 +289,7 @@ pub fn document_with_board(
 
 /// A notice or a question card is on screen, which is what the welcome gives its headline up for.
 fn bottom_card_visible(document: &Document) -> bool {
-    document.notice_visible || document.question_card.visible
+    document.notice_visible || document.question_card.visible || document.safety_stop.is_some()
 }
 
 /// `undefined` versus `null`: an absent value is a key the producer left out.

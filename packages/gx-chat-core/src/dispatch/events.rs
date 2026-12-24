@@ -67,7 +67,7 @@ pub fn dispatch(state: &mut ChatState, event: &Event, context: &ChatContext) -> 
 
 /// One settle per family, in assembly order.
 type Settle = fn(&mut ChatState, &Event, &ChatContext) -> Vec<Effect>;
-const SETTLE: [Settle; 9] = [
+const SETTLE: [Settle; 10] = [
     crate::session::settle,
     crate::transcript::settle,
     crate::questions::settle,
@@ -80,6 +80,7 @@ const SETTLE: [Settle; 9] = [
     // The controller's own `restoreReturned` effect is declared right after
     // `computeNativeChatOptions` in `startController`, so it runs after the option store's write.
     crate::composer::settle::restore_returned_effect,
+    crate::questions::model_switch::open_new_chat,
     crate::extras::settle,
 ];
 

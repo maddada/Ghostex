@@ -517,6 +517,10 @@ pub struct ChatSideState {
     pub app_commands: Option<Vec<Value>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub returned_prompt: Option<Value>,
+    /// The new chat a safety check card just opened (`{ card, projectId, sessionId }`,
+    /// server/src/model_switch_question/handover.rs), for a short while.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opened_chat: Option<Value>,
     /// A coordinator's threads (`{ threads: [...], doneCount }`), carried only for a coordinator
     /// session; the Threads panel above its composer. Absent means unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]

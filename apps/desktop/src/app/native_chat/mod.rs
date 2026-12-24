@@ -171,6 +171,7 @@ mod markdown_links;
 pub(crate) mod minimized_pages;
 mod picture_markup;
 mod pills_strip;
+mod safety_stop;
 mod saved_copy_line;
 mod saved_draft_pill;
 pub(crate) mod session_card;

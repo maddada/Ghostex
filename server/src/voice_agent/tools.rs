@@ -722,7 +722,10 @@ impl ShownPrompt {
             ShownPrompt::Question { tool_use_id, .. }
                 if !tool_use_id
                     .as_deref()
-                    .is_some_and(|id| id.starts_with("connectorcard:")) =>
+                    .is_some_and(|id| id.starts_with("connectorcard:"))
+                    && !crate::model_switch_question::is_model_switch_id(
+                        tool_use_id.as_deref(),
+                    ) =>
             {
                 "question"
             }
