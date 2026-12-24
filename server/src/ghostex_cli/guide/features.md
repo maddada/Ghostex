@@ -9167,9 +9167,10 @@ agents, a connection from either side is enough.
   Ghostex is open, it stops and says so; a file from the chat box first starts
   over once by itself. When you attach a file in a chat, stay in that chat or in
   another open tab until it is done: once you go back to the sessions list, close
-  the tab or open four other sessions, the chat no longer gets the file, although
-  the iPhone goes on sending it. More messages in the same chat wait until the
-  file of the one before is there; other chats go on as usual.
+  the tab, move the chat elsewhere or open four other sessions, the chat no
+  longer gets the file, although the iPhone goes on sending it. More messages in
+  the same chat wait until the file of the one before is there; other chats go on
+  as usual.
 
   On the iPhone Duo, half folding it like a laptop keeps terminal output above
   the fold, whether or not the keyboard is up. The keyboard, or the Keys or Agent
