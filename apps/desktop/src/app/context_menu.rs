@@ -1170,7 +1170,8 @@ impl GpuiContextMenu {
         let source_focus = self.source_focus.clone();
         let app = self.app.clone();
         let trigger_bounds = self.trigger_bounds;
-        Self::row_element(label.clone(), letter, icon, false, true, true, false).on_click(
+        let marks = self.marks_width();
+        Self::row_element(label.clone(), letter, icon, false, true, marks, false).on_click(
             move |_, _, cx| {
                 let (Some(source_window), Some(app), Some(trigger_bounds)) = (
                     source_window,
@@ -1229,7 +1230,7 @@ impl GpuiContextMenu {
                 } => {
                     menu = if *disabled {
                         menu.item(
-                            Self::row_element(label.clone(), None, *icon, true, false, true, false)
+                            Self::row_element(label.clone(), None, *icon, true, false, 0.0, false)
                                 .disabled(true),
                         )
                     } else {
