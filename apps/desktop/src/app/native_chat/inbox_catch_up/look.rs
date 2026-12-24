@@ -64,7 +64,8 @@ const PAGE_FOOT: f32 = 7.0;
 const ARRIVE: Duration = Duration::from_millis(280);
 const LEAVE: Duration = Duration::from_millis(220);
 const GROW: Duration = Duration::from_millis(520);
-/// A Live page is seen as a card for at least this long, and waits at most this long for the page.
+/// A Live page is seen as a card for at least this long, and on the web waits at most
+/// this long for the page.
 const CARD_SEEN_FOR: Duration = Duration::from_millis(480);
 const PAGE_WAIT: Duration = Duration::from_millis(2600);
 /// How long the page's picture stays under the page once its card stands still, while the browser
@@ -724,7 +725,10 @@ pub(crate) trait CardDeck: Sized + 'static {
             let seen = look
                 .came_at
                 .map_or(Duration::MAX, |came_at| came_at.elapsed());
-            if seen >= PAGE_WAIT || (look.page_ready && seen >= CARD_SEEN_FOR) {
+            // The desktop always hears back from its page (`picture_new_page`), and one that is not
+            // laid out yet would stand in the grown card as a white sheet.
+            let waited = cfg!(ghostex_web) && seen >= PAGE_WAIT;
+            if waited || (look.page_ready && seen >= CARD_SEEN_FOR) {
                 look.growth = Growth::Growing(Instant::now());
             }
         }
