@@ -1,9 +1,9 @@
 //! The wheel over a box that scrolls inside something that scrolls itself: the chat's nested boxes
 //! (native_chat/nested_scroll.rs) and the dialogs' Markdown box (`markdown_box.rs`).
 use gpui::{
-    DispatchPhase, HitboxBehavior, IntoElement, ScrollEvent, ScrollHandle, Styled as _, canvas,
-    point, px,
+    DispatchPhase, HitboxBehavior, IntoElement, ScrollEvent, Styled as _, canvas, point, px,
 };
+use gpui_component::scroll::ScrollbarHandle;
 
 /// An invisible sibling laid over the box `handle` tracks, inside a `relative()` parent: the wheel
 /// over it moves the box and stops there, and reaches the area around it once the box is at its
@@ -12,7 +12,7 @@ use gpui::{
 /// It listens on the capture pass because GPUI's own scroll listeners never stop the event: on the
 /// bubble pass the page around the box would take the same delta and slide it from under the
 /// pointer.
-pub(crate) fn nested_wheel(handle: ScrollHandle) -> impl IntoElement {
+pub(crate) fn nested_wheel<H: ScrollbarHandle>(handle: H) -> impl IntoElement {
     canvas(
         |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
         move |_, hitbox, window, _| {
@@ -22,7 +22,10 @@ pub(crate) fn nested_wheel(handle: ScrollHandle) -> impl IntoElement {
                 }
                 let delta = event.delta.pixel_delta(window.line_height()).y;
                 let offset = handle.offset();
-                let next = (offset.y + delta).clamp(-handle.max_offset().y, px(0.0));
+                let overflow = (handle.content_size().height
+                    - handle.viewport_bounds().size.height)
+                    .max(px(0.0));
+                let next = (offset.y + delta).clamp(-overflow, px(0.0));
                 if next == offset.y {
                     return;
                 }

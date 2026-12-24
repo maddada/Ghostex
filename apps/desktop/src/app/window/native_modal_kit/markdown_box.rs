@@ -11,11 +11,11 @@ use super::{
 use crate::app::screenshot_mode;
 use ghostex_gx_chat_core::transcript::{line_breaks::user_line_breaks, raw_html::escape_raw_html};
 use gpui::{
-    App, FontWeight, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce,
-    ScrollHandle, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled as _,
-    Window, div, prelude::FluentBuilder as _, px, relative, rems,
+    App, AppContext as _, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, RenderOnce, ScrollHandle, SharedString, StatefulInteractiveElement as _,
+    StyleRefinement, Styled as _, Window, div, prelude::FluentBuilder as _, px, relative, rems,
 };
-use gpui_component::text::{InlineCodeStyle, TextView, TextViewStyle};
+use gpui_component::text::{InlineCodeStyle, TextView, TextViewState, TextViewStyle};
 use std::sync::LazyLock;
 
 /// The colours the text and its box draw with, from any dialog's palette.
@@ -62,6 +62,8 @@ struct MarkdownBoxState {
     key: (SharedString, bool, bool, bool),
     shown: SharedString,
     real: Option<SharedString>,
+    /// The text's view when it is long enough to be drawn block by block ([`overflows`]).
+    long: Option<Entity<TextViewState>>,
 }
 
 impl MarkdownBox {
@@ -131,9 +133,12 @@ impl RenderOnce for MarkdownBox {
                 key: Default::default(),
                 shown: Default::default(),
                 real: None,
+                long: None,
             },
         );
-        let (scroll, shown, real) = state.update(cx, |state, _| {
+        let max_height = self.max_height;
+        let text_size = self.text_size;
+        let (scroll, shown, real, long) = state.update(cx, |state, cx| {
             if state.key != key {
                 let source = if self.typed {
                     user_line_breaks(&self.markdown)
@@ -150,11 +155,21 @@ impl RenderOnce for MarkdownBox {
                 state.shown = shown.into();
                 state.real = real.map(Into::into);
                 state.key = key;
+                state.long = None;
+            }
+            // Decided again when a resized window changes the box's height.
+            let long = max_height.is_some_and(|height| overflows(&state.shown, height, text_size));
+            if !long {
+                state.long = None;
+            } else if state.long.is_none() {
+                let shown = state.shown.clone();
+                state.long = Some(cx.new(|cx| TextViewState::markdown(&shown, cx)));
             }
             (
                 state.scroll.clone(),
                 state.shown.clone(),
                 state.real.clone(),
+                state.long.clone(),
             )
         });
         // Broadcast mode draws the text masked; a link still opens and copies its real address.
@@ -164,9 +179,12 @@ impl RenderOnce for MarkdownBox {
         };
         let menu_href = href.clone();
         let menu = crate::app::link_menu::text_view_link_menu();
-        let text = TextView::markdown(self.id.clone(), shown)
+        let text = match &long {
+            Some(long) => TextView::new(long).scrollable(true).h_full(),
             // Parsed before the first paint, so the box opens at its real height.
-            .parse_synchronously(true)
+            None => TextView::markdown(self.id.clone(), shown).parse_synchronously(true),
+        };
+        let text = text
             .selectable(true)
             .on_link_click(move |link, event, _, cx| {
                 let link = href(link);
@@ -191,6 +209,7 @@ impl RenderOnce for MarkdownBox {
             .w_full()
             .min_w_0()
             .when(self.framed, |body| body.px(px(16.0)).py(px(12.0)))
+            .when(long.is_some(), |body| body.h_full())
             .child(text);
         div()
             .relative()
@@ -204,9 +223,22 @@ impl RenderOnce for MarkdownBox {
                     .border_color(c.hairline)
                     .bg(c.panel)
             })
-            .map(|frame| match self.max_height {
-                None => frame.child(padded),
-                Some(max_height) => frame
+            .map(|frame| match (max_height, long) {
+                (None, _) => frame.child(padded),
+                (Some(max_height), Some(long)) => {
+                    let list = long.read(cx).list_state().clone();
+                    frame
+                        .h(px(max_height))
+                        .child(
+                            div()
+                                .size_full()
+                                .when(!self.framed, |body| body.pr(px(APP_SCROLLBAR_STRIP)))
+                                .child(padded),
+                        )
+                        .child(nested_wheel(list.clone()))
+                        .child(app_vertical_scrollbar(&list))
+                }
+                (Some(max_height), None) => frame
                     .child(
                         div()
                             .id(SharedString::from(format!("{}/scroll", self.id)))
@@ -222,6 +254,14 @@ impl RenderOnce for MarkdownBox {
                     .child(app_vertical_scrollbar(&scroll)),
             })
     }
+}
+
+/// Whether the text is certain to be taller than its box, even in a wide window: at least
+/// `text.len() / 150` lines of it, with room to spare for the signs and addresses that are not
+/// drawn. Such a text is drawn block by block, only what shows: the coordinator's guide, laid out
+/// whole on every scrolled frame, scrolled four times slower than the plain text it replaced.
+fn overflows(shown: &str, max_height: f32, text_size: f32) -> bool {
+    (shown.chars().count() as f32 / 150.0) * text_size * LINE_HEIGHT > max_height * 1.3
 }
 
 /// `![alt](address)` as `[alt](address)`; a picture without words takes its address.
