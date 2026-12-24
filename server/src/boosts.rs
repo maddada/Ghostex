@@ -412,9 +412,16 @@ pub(crate) fn handle(
         .unwrap_or(crate::workspaces::DEFAULT_WORKSPACE_ID);
     // Source updates can arrive from another chat while Settings is editing a prompt.
     let _lock = SAVED_LOCK.lock().unwrap_or_else(|error| error.into_inner());
-    let mut saved = read_to_change(paths).map_err(|error| DomainStateError {
-        code: "internalError",
-        message: format!("Ghostex could not read the saved Boosts: {error}"),
+    let mut saved = read_to_change(paths).map_err(|error| {
+        let path = file(paths);
+        eprintln!("Could not read {}: {error}", path.display());
+        DomainStateError {
+            code: "internalError",
+            message: format!(
+                "Couldn't read your saved Boosts. Check that you can open {}, then try again.",
+                path.display()
+            ),
+        }
     })?;
     let mut added = None;
     match op {

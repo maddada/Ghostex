@@ -61,9 +61,14 @@ pub(super) fn with_engine<T>(
     // would go out as its default.
     let settings = crate::shared_settings_file::read_shared_settings_checked(&state.paths)
         .and_then(|settings| crate::held_settings::with_held(&state.paths, settings))
-        .map_err(|error| DomainStateError {
-            code: "unavailable",
-            message: format!("Settings sync waits: {error}"),
+        .map_err(|error| {
+            // Sync asks every few seconds: one line per start is enough.
+            static LOGGED: std::sync::Once = std::sync::Once::new();
+            LOGGED.call_once(|| eprintln!("Settings sync waits: {error}"));
+            DomainStateError {
+                code: "unavailable",
+                message: "Couldn't read this computer's settings file, so sync has to wait. Check that you can open the file, then try again.".to_string(),
+            }
         })?;
     let existed = SyncStore::exists(&db)?;
     let mut loaded = SyncStore::load(&db)?;
