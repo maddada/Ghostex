@@ -5473,6 +5473,8 @@ waits until the hub lists the new model. Chats already running or resumed keep t
 model typed with `/model` or `--model` runs as typed, and the saved choice itself is not
 rewritten. Turn it off with **Follow new model versions** under Defaults
 (`agentModelsFollowNewest`).
+New Codex chats start on the model set in Codex's own `config.toml`, else on the newest GPT Sol.
+A Default model, or a model you picked in chat since you last changed that file, comes first.
 An agent set to Native needs no session resume hook, so its row and expanded panel
 show nothing about hooks, starting it never asks for one, and `ghostex agent-hooks
 status` lists its hook as not needed; switching it back to Terminal-based brings them back.
