@@ -387,6 +387,30 @@ impl GhostexGpuiApp {
                 crate::shared_settings::install(settings);
                 cx.refresh_windows();
             }
+            // "Turn off Unsend" in the three dots beside a waiting message (native_chat/unsend.rs).
+            Some(crate::app::native_chat::unsend::TURN_OFF_HOST_ACTION) => {
+                let mut settings = crate::shared_settings::shared_sidebar_settings_snapshot()
+                    .object()
+                    .clone();
+                settings.insert("chatUnsend".into(), false.into());
+                crate::shared_settings::install(settings);
+                cx.refresh_windows();
+                cx.spawn(async move |_, _| {
+                    let _ = crate::app::gx_store::gx_rpc(
+                        None,
+                        "/api/dispatchRendererCommand",
+                        json!({
+                            "action": "updateSettingsPatch",
+                            "payload": {
+                                "patch": { "chatUnsend": false },
+                                "source": "chat:unsend",
+                            },
+                        }),
+                    )
+                    .await;
+                })
+                .detach();
+            }
             Some("disableOfferCompactBeforeSending") => {
                 let mut settings = crate::shared_settings::shared_sidebar_settings_snapshot()
                     .object()

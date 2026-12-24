@@ -11,7 +11,7 @@ use std::io::{BufRead, BufReader, Read};
 use serde_json::{json, Value};
 
 use crate::ghostex_cli::{
-    args::{parse_args, Flags},
+    args::{asks_for_help, parse_args, Flags},
     output::print_json,
     rpc::{resolve_local_gxserver_target, CliError, CliResult},
 };
@@ -19,7 +19,7 @@ use crate::ghostex_cli::{
 pub fn panel_command(args: &[String]) -> CliResult<()> {
     let parsed = parse_args(args);
     let verb = parsed.rest.first().map(String::as_str);
-    if matches!(verb, None | Some("help" | "-h" | "--help")) {
+    if asks_for_help(args) || matches!(verb, None | Some("help")) {
         println!("{}", panel_usage());
         return Ok(());
     }

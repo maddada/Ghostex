@@ -462,6 +462,35 @@ pub(crate) fn slider_number_field<V: SettingsPage>(
     setting_row(p, binding.key, spec, on_reset, control, cx)
 }
 
+/// A number typed in the Settings number box with its unit after it, and no slider (Unsend's
+/// seconds). A number out of range becomes the nearest that fits when the box is left.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn number_box_field<V: SettingsPage>(
+    page: &mut V,
+    p: &SettingsPalette,
+    spec: RowSpec,
+    on_reset: Option<PageAction<V>>,
+    binding: SliderBinding,
+    value: f64,
+    unit: &'static str,
+    window: &mut Window,
+    cx: &mut Context<V>,
+) -> AnyElement {
+    let (_, input, _) = FieldStates::slider_state(page, &binding, value, window, cx);
+    let control = h_flex()
+        .items_center()
+        .gap(px(8.0))
+        .child(settings_number_input(p, &input, 64.0, window, cx))
+        .child(
+            div()
+                .text_size(px(13.0))
+                .text_color(hsla(p.muted))
+                .child(ghostex_i18n::tr(unit)),
+        )
+        .into_any_element();
+    setting_row(p, binding.key, spec, on_reset, control, cx)
+}
+
 /// `SliderNumberField` whose value is saved by `saver` rather than written to `binding.key` (the
 /// Theme page's Strength slider sets four tints at once). `binding.key` still names the field.
 #[allow(clippy::too_many_arguments)]

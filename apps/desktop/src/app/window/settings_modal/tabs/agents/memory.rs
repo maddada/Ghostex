@@ -165,14 +165,14 @@ impl AgentsTab {
                 "claudeMemory",
                 "Claude memory",
                 format!(
-                    "Claude Code saves notes about you and your projects and reads them back at the start of every new chat. Ghostex sets autoMemoryEnabled in every Claude account's settings on {machine}, so it applies to Claude run outside Ghostex too."
+                    "Claude keeps notes about you and your projects and reads them at the start of every new chat. Old or wrong notes can steer it off course.\n\nThe switch counts for every Claude account on {machine}, also outside Ghostex."
                 ),
             ),
             _ => (
                 "codexMemory",
                 "Codex memories",
                 format!(
-                    "Codex saves notes about you and your projects and reads them back in new chats. Ghostex sets [features] memories in every Codex config on {machine}, so it applies to Codex run outside Ghostex too."
+                    "Codex keeps notes about you and your projects and reads them in new chats. Old or wrong notes can steer it off course.\n\nThe switch counts for every Codex account on {machine}, also outside Ghostex."
                 ),
             ),
         };
