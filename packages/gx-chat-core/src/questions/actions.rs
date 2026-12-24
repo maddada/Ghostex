@@ -788,6 +788,7 @@ pub(crate) fn advance(state: &mut ChatState, prompt: &InteractivePrompt) -> Vec<
             Value::Object(selection)
         })
         .collect();
+    crate::questions::model_switch::note_answer(state);
     state.questions.answering = true;
     // `answering = true; publish(chat)` before the answer goes out.
     state.core.request_publish();
