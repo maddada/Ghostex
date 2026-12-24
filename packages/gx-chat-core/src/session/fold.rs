@@ -802,6 +802,8 @@ fn empty_result() -> ReadSessionChatResult {
         session_agent_id: None,
         available_agents: None,
         switchable_agents: None,
+        chat_agents: None,
+        chat_stays: None,
         uses_own_login: None,
         catch_up: None,
         session_details: None,
@@ -888,6 +890,9 @@ fn snapshot_as_result(
         folded.result.session_agent_id = frame.session_agent_id.value().cloned();
         folded.result.available_agents = frame.available_agents.value().cloned();
         folded.result.switchable_agents = frame.switchable_agents.value().cloned();
+    }
+    if !frame.chat_agents.is_absent() {
+        folded.result.chat_agents = frame.chat_agents.value().cloned();
     }
     folded.result.lifecycle = frame.lifecycle.clone();
     folded.result.state = frame.state.clone();

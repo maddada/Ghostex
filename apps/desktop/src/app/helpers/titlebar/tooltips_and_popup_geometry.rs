@@ -21,7 +21,7 @@ pub(crate) fn titlebar_tooltip_label(label: &str, action_id: &str) -> gpui::Shar
 }
 
 /// The app's tooltip for a button: the plain mini menu bubble at its natural size, centred beside
-/// the trigger with the bubble's own gap, and any "(⌃⌥V)" after the label drawn as key caps
+/// the trigger with the bubble's own gap, and any "(⌃⌥V)" after the label drawn as key icons
 /// (`gpui_component::tooltip::split_trailing_shortcut`).
 ///
 /// CDXC:Tooltips 2026-10-29 DECISION:

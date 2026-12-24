@@ -142,6 +142,9 @@ pub(crate) async fn read(state: Arc<AppState>, path: String) -> RoutedResponse {
     if let Some(cr) = record.get("changeRequest") {
         body["changeRequest"] = cr.clone();
     }
+    if let Some(words) = super::change_send::unsent_words(&record) {
+        body["changeUnsent"] = words;
+    }
     if let Some(w) = record.get("withdrawn").and_then(Value::as_object) {
         if w.get("by").and_then(Value::as_str) == Some("user") {
             body["withdrawn"] = json!({

@@ -44,7 +44,11 @@ impl NativeChatView {
                     right.push(key_button(
                         "inbox-catch-up-read",
                         &text(&card, "readLabel"),
-                        "Mark it read and go on",
+                        if card["review"].is_object() {
+                            "Approve it and go on"
+                        } else {
+                            "Mark it read and go on"
+                        },
                         &bound_key("catchUpRead"),
                         false,
                         card["read"].clone(),

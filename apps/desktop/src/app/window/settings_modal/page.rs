@@ -73,7 +73,11 @@ const PINNED_GAP: f32 = 16.0;
 ///
 /// CDXC:Settings 2026-11-08 DECISION:
 /// User (Q1712 "Page title and line"): every Settings page shows its title with a one-line intro under it, no card; the lines are the catalog's (packages/settings-catalog/src/intros.rs).
-fn page_header(tab: SettingsTabId, p: &SettingsPalette, intro: Option<String>) -> gpui::Div {
+pub(crate) fn page_header(
+    tab: SettingsTabId,
+    p: &SettingsPalette,
+    intro: Option<String>,
+) -> gpui::Div {
     v_flex()
         .w_full()
         .px(px(2.0))
@@ -192,12 +196,15 @@ pub(crate) fn settings_page_pinned(
     }
     let (blocks, header) = if pinned.is_some() {
         (blocks, Some(page_header(tab, p, intro)))
-    } else if tab == SettingsTabId::Remote && store.read(cx).request().preview_state.is_none() {
-        // Outside a preview, the section renders only inside the Devices page's tabs, whose top
-        // bar already says Devices and the open tab. A second title there repeated it.
+    } else if tab.is_devices_page() && store.read(cx).request().preview_state.is_none() {
+        // Outside a preview the page is drawn under the app's Devices bar, and the list beside it
+        // names the page. A second title there repeated it.
         (blocks, None)
-    } else if tab == SettingsTabId::Accounts && !blocks.is_empty() {
-        // Accounts owns its title row. Focused tasks replace it with Back.
+    } else if matches!(tab, SettingsTabId::Accounts | SettingsTabId::MacPermissions)
+        && !blocks.is_empty()
+    {
+        // Accounts owns its title row: focused tasks replace it with Back. So does macOS
+        // Permissions: which Mac it shows is picked beside the title.
         let mut blocks = blocks;
         blocks[0].margin_top = HEADER_TOP;
         (blocks, None)

@@ -1,0 +1,93 @@
+//! Sentences gxserver sends finished, in English, which the app translates where it draws them.
+//!
+//! CDXC:Languages 2026-12-24 WHY:
+//! gxserver writes one English message for every client, the CLI and the logs, often with a path or
+//! a name already in it, so the message itself is no key to look up. [`SENT`] names the ones the app
+//! translates, `{name}` standing for what the server filled in; [`tr_sent`] finds the sentence a
+//! message was made from. A message that is not on the list shows as it came. The server's text and
+//! its line here change together.
+
+use crate::{language, tr, tr_args, Language};
+
+const SENT: &[&str] = &[
+    "Agents can only read through this workspace's connectors for now, and the damaged file is kept as {file}. Set the rules again in Settings > Connectors.",
+    "Agents can only read through this workspace's connectors until it can. Check that you can open {path}.",
+    "Autopilot is off, on its strictest settings, and the damaged file is kept as {file}. Set it up again in Settings > Autopilot.",
+    "Autopilot stays off until it can. Check that you can open {path}.",
+    "Autopilot's settings file was damaged",
+    "Connector rules file was damaged",
+    "Couldn't apply the permission level everywhere",
+    "Couldn't bring this chat's work along, so it wasn't restored. Try again, or restart Ghostex if it keeps happening.",
+    "Couldn't check for unpushed work. Open it and push its branch, or delete it.",
+    "Couldn't check {name} for uncommitted changes, so nothing was deleted. Make sure Git works in its folder, then try again.",
+    "Couldn't copy {path} from {computer}. Press Try Again to carry on.",
+    "Couldn't download the branch of PR #{number}. Check your internet connection and that Git is signed in to GitHub, then try again.",
+    "Couldn't move Ghostex AI to a new chat, so it stays in the old one. Try again, or restart Ghostex if it keeps happening.",
+    "Couldn't read Autopilot's settings",
+    "Couldn't read the connector rules",
+    "Couldn't read the instructions file. Check that you can open {path}, then try again.",
+    "Couldn't read the list of projects on this box. Push its work, then start the chat in a new box.",
+    "Couldn't read this computer's settings file, so sync has to wait. Check that you can open the file, then try again.",
+    "Couldn't read your saved Boosts. Check that you can open {path}, then try again.",
+    "Couldn't read {path}. Check that you can open the file, then try again.",
+    "Couldn't save Autopilot's settings. Check that you can open {path}, then try again.",
+    "Couldn't save Autopilot's settings. Check that your disk isn't full, then try again.",
+    "Couldn't save the connector rules. Check that you can open {path}, then try again.",
+    "Couldn't save the connector rules. Check that your disk isn't full, then try again.",
+    "Couldn't save the sign-ins for your boxes. Check that your disk isn't full, then try again.",
+    "Ghostex couldn't tell which permission level is newer, so it kept the lower one. To raise it, open Settings > Agent Permissions.",
+    "Ghostex uses the last saved rules until it can. Check that you can open {path}.",
+    "Ghostex uses your last saved settings until it can. Check that you can open {path}.",
+    "Kept your lower permission level",
+    "Nothing was lost. Press Try Again, or restart Ghostex if it keeps happening.",
+    "The chat started, but Ghostex couldn't save it on this computer. Keep its link so you can open it again.",
+    "The file is over 32 KB, so saving here would cut it. Use Open file to change it.",
+    "The last saved rules are back, and the damaged file is kept as {file}. Check them in Settings > Connectors.",
+    "The lower level is saved but isn't in effect everywhere yet. Ghostex keeps trying, or restart Ghostex to apply it.",
+    "This file is a link to a place outside the project, or to a file that is gone. Change the real file instead, or replace the link.",
+    "Your last saved settings are back, and the damaged file is kept as {file}. Check them in Settings > Autopilot.",
+    "{path} is damaged, and Ghostex couldn't set it aside. Move the file somewhere else, then try again.",
+    "{path} is damaged, so the skill is still on for Claude. Repair or remove the file, then try again.",
+];
+
+/// `message` in the current language when it is one of [`SENT`], else as it came.
+pub fn tr_sent(message: &str) -> String {
+    if language() == Language::English {
+        return message.to_owned();
+    }
+    if SENT.contains(&message) {
+        return tr(message).to_owned();
+    }
+    SENT.iter()
+        .find_map(|sentence| Some(tr_args(sentence, &filled_in(sentence, message)?)))
+        .unwrap_or_else(|| message.to_owned())
+}
+
+/// What stands in `message` at each `{name}` of `sentence`, or `None` when it is another sentence.
+fn filled_in<'a>(sentence: &'a str, message: &'a str) -> Option<Vec<(&'a str, &'a str)>> {
+    let (start, mut places) = sentence.split_once('{')?;
+    let mut rest = message.strip_prefix(start)?;
+    let mut filled = Vec::new();
+    loop {
+        let (name, after) = places.split_once('}')?;
+        let (words, next) = match after.split_once('{') {
+            Some((words, next)) => (words, Some(next)),
+            None => (after, None),
+        };
+        let value = match next {
+            Some(_) => rest.split_once(words)?.0,
+            None => rest.strip_suffix(words)?,
+        };
+        if value.is_empty() {
+            return None;
+        }
+        filled.push((name, value));
+        match next {
+            Some(next) => {
+                rest = &rest[value.len() + words.len()..];
+                places = next;
+            }
+            None => return Some(filled),
+        }
+    }
+}

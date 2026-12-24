@@ -120,27 +120,6 @@ pub(crate) fn waiting_line(
         .into_any_element()
 }
 
-/// A row's right side while its sign-in runs: the spinner and a short muted word (the private
-/// profile's Profile account row, mockup d9).
-pub(crate) fn waiting_readout(
-    p: &SettingsPalette,
-    id: impl Into<SharedString>,
-    text: impl Into<SharedString>,
-) -> AnyElement {
-    h_flex()
-        .flex_none()
-        .gap(px(8.0))
-        .items_center()
-        .child(spinner(id, p.muted))
-        .child(
-            div()
-                .text_size(px(13.0))
-                .text_color(hsla(p.muted))
-                .child(text.into()),
-        )
-        .into_any_element()
-}
-
 /// Drops the code fields of the box `prefix` (a `CodeBox`'s `id`), so a code typed but not sent
 /// doesn't stay in memory once its sign-in is cancelled or ended.
 pub(crate) fn forget_code_fields<V: SettingsPage>(page: &mut V, prefix: &str) {

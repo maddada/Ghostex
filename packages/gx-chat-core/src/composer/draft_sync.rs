@@ -55,6 +55,11 @@ pub struct DraftSyncState {
 /// (`server/src/voice_agent/tools.rs`, `VOICE_DRAFT_CLIENT_ID`).
 pub const VOICE_DRAFT_CLIENT_ID: &str = "gxserver-voice-agent";
 
+/// The `originClientId` of the unsent text of a chat that moved to another project or computer
+/// (`server/src/session_chat_draft_versions.rs`, `MOVED_DRAFT_CLIENT_ID`): it was in this chat's
+/// box before, so an empty box takes it.
+pub const MOVED_DRAFT_CLIENT_ID: &str = "gxserver-chat-move";
+
 /// The `originClientId` of the unsent text gxserver brings along when a closed chat is opened
 /// again (`server/src/session_chat_draft_versions.rs`, `RESTORED_DRAFT_CLIENT_ID`).
 pub const RESTORED_DRAFT_CLIENT_ID: &str = "gxserver-restore";
@@ -68,7 +73,10 @@ pub fn edited(state: &mut ChatState, text: &str, version: Option<&Value>, contex
     if let Ok(parsed) = serde_json::from_value::<DraftVersion>(version.clone()) {
         state.composer.version = Some(parsed);
     }
-    if !state.composer.boot_read || !state.composer.transport.set_draft {
+    if !state.composer.boot_read
+        || !state.composer.transport.set_draft
+        || crate::composer::page_box::is_page_box(state)
+    {
         return;
     }
     // Text that looks like a key is never saved as a draft (`keeps_out_of_drafts`).
@@ -172,7 +180,8 @@ fn already_synced(state: &ChatState, version: &Value) -> bool {
 fn offer_synced_draft(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
     // Before the boot read the client id and the local draft identity are unknown, so every draft
     // would look foreign. The revision is left unseen, so the rule runs once the read lands.
-    if !state.composer.boot_read {
+    // The chat's own saved draft is not a page box's.
+    if !state.composer.boot_read || crate::composer::page_box::is_page_box(state) {
         return Vec::new();
     }
     let revision = state.session.synced_draft_revision;
@@ -282,7 +291,7 @@ fn clear_sent_elsewhere(
     ])
 }
 
-/// A draft the voice agent wrote, or the text a restored chat was closed with, goes into the field, under its identity, when that loses nothing
+/// A draft the voice agent wrote, one that moved here with its chat, or the text a restored chat was closed with, goes into the field, under its identity, when that loses nothing
 /// typed here: the field is empty, the draft starts with what it holds (the agent added to it), or
 /// it holds exactly the draft gxserver had before (the user told the agent to replace it, and
 /// gxserver keeps the old text in Recovered). Anything else falls through to the offer bar.
@@ -296,8 +305,13 @@ fn adopt_gxserver_draft(
     incoming: &SyncedDraft,
     previous_content: Option<String>,
 ) -> Option<Vec<Effect>> {
-    let by_gxserver = [VOICE_DRAFT_CLIENT_ID, RESTORED_DRAFT_CLIENT_ID]
-        .contains(&incoming.origin_client_id.as_str());
+    let moved = incoming.origin_client_id == MOVED_DRAFT_CLIENT_ID;
+    let by_gxserver = [
+        VOICE_DRAFT_CLIENT_ID,
+        MOVED_DRAFT_CLIENT_ID,
+        RESTORED_DRAFT_CLIENT_ID,
+    ]
+    .contains(&incoming.origin_client_id.as_str());
     if !by_gxserver || incoming.parked == Some(true) {
         return None;
     }
@@ -317,8 +331,9 @@ fn adopt_gxserver_draft(
         return None;
     }
     let loses_nothing = current.trim().is_empty()
-        || incoming.content.starts_with(&current)
-        || previous_content.as_deref() == Some(current.as_str());
+        || !moved
+            && (incoming.content.starts_with(&current)
+                || previous_content.as_deref() == Some(current.as_str()));
     if !loses_nothing {
         return None;
     }

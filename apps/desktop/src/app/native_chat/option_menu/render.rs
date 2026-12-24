@@ -1,6 +1,10 @@
 use super::super::{appearance::ChatAppearance, mode_section};
 use super::window::ChatOptionMenuPanel;
+use crate::app::helpers::menu_letters::{
+    menu_key_cell, menu_row_key, menu_tile_letter, picked_menu_letter, types_a_character,
+};
 use crate::app::window::native_modal_kit::SideListPlace;
+use ghostex_gx_core::menu_letters::MenuRowLetters;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
@@ -14,6 +18,22 @@ pub(super) const BADGE_SIZE: f32 = 14.0;
 pub(super) const INFO_ICON: f32 = 14.0;
 
 impl ChatOptionMenuPanel {
+    /// Scrolls a row its letter picked into view, so "Are you sure?" is seen asking. It moves the
+    /// list now, not at the next paint as `scroll_to_item` does: a submenu that opens in the same
+    /// key press sits beside where its row is.
+    fn show_row(&self, index: usize) {
+        let Some(row) = self.scroll.bounds_for_item(index) else {
+            return;
+        };
+        let (view, mut offset) = (self.scroll.bounds(), self.scroll.offset());
+        if row.top() + offset.y < view.top() {
+            offset.y = view.top() - row.top();
+        } else if row.bottom() + offset.y > view.bottom() {
+            offset.y = view.bottom() - row.bottom();
+        }
+        self.scroll.set_offset(offset);
+    }
+
     fn activate(
         &mut self,
         index: usize,
@@ -312,6 +332,7 @@ impl ChatOptionMenuPanel {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let scale = self.menu.read(cx).appearance.scale;
+        let letters = self.letters();
         let mut strip = div()
             .flex_shrink_0()
             .flex()
@@ -360,6 +381,12 @@ impl ChatOptionMenuPanel {
                             .line_height(px(14.0 * scale))
                             .child(label),
                     )
+                    .relative()
+                    .children(
+                        letters
+                            .letter(index, Some(tile_index))
+                            .map(|letter| menu_tile_letter(letter, foreground.into(), scale)),
+                    )
                     .on_click(cx.listener(move |this, _, _window, cx| {
                         cx.stop_propagation();
                         this.activate_quick(index, tile_index, cx);
@@ -379,6 +406,12 @@ impl ChatOptionMenuPanel {
         // User: "make clicking here not close the dropdown please. and make it need to click on this to show the menu", then "apply this to all sub menus like this". No chat menu submenu opens on hover any more (the dock row's Snooze, Branches, the Skills list and the rest): a row with `children` opens only on a press or the right arrow, and hovering it does nothing.
         // The submenu a press opened stays up while other rows are hovered, so hovering never closes it either.
         cx.notify();
+    }
+
+    /// The letters its common actions are picked with (gx-core menu_letters.rs), read from the
+    /// rows as they are now.
+    fn letters(&self) -> MenuRowLetters {
+        MenuRowLetters::new(&self.rows, str::to_owned)
     }
 
     fn key(&mut self, event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -565,6 +598,25 @@ impl ChatOptionMenuPanel {
                 };
                 self.activate(index, true, window, cx);
             }
+            // An action's letter does what a click on it does.
+            _ if types_a_character(&event.keystroke) => {
+                if let Some((index, tile)) = picked_menu_letter(event)
+                    .and_then(|letter| self.letters().picks(letter))
+                    .filter(|(index, _)| !self.row_is_armed(*index))
+                {
+                    self.selected = Some(index);
+                    self.show_row(index);
+                    // In place of a scroll Home or an arrow asked for that has not run yet.
+                    self.scroll.scroll_to_item(index);
+                    match tile {
+                        Some(tile) => {
+                            self.selected_tile = tile;
+                            self.activate_quick(index, tile, cx);
+                        }
+                        None => self.activate(index, true, window, cx),
+                    }
+                }
+            }
             _ => return,
         }
         window.prevent_default();
@@ -599,6 +651,9 @@ impl Render for ChatOptionMenuPanel {
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.scroll);
+        let letters = self.letters();
+        // A menu with an arrow or a tick keeps their column in every row, so its keys line up.
+        let right_marks = self.rows.iter().any(super::geometry::has_right_mark);
         for (index, row) in self.rows.iter().enumerate() {
             if row["snoozePicker"].is_object() {
                 body = body.children(self.snooze_picker.clone());
@@ -651,6 +706,9 @@ impl Render for ChatOptionMenuPanel {
                 body = body.child(self.render_pick_send(index, &appearance, border, cx));
                 continue;
             }
+            let letter = letters
+                .letter(index, None)
+                .filter(|_| !self.row_is_armed(index));
             let label = if self.row_is_armed(index) {
                 ghostex_gx_core::confirm_in_place::CONFIRM_IN_PLACE_LABEL
             } else {
@@ -946,17 +1004,17 @@ impl Render for ChatOptionMenuPanel {
                         }),
                 );
             }
-            if let Some(detail) = row["detail"].as_str() {
+            if let Some(value) = super::geometry::row_value(row) {
                 item = item.child(
                     div()
                         .text_size(px(12.0 * scale))
                         .text_color(foreground.opacity(0.58))
-                        .child(detail.to_owned()),
+                        .child(value.to_owned()),
                 );
             }
-            // An unchecked row with a hotkey drops its empty check slot, so the hotkey sits on the
-            // right edge like the hotkeys of rows that cannot be checked.
-            let empty_check_beside_hotkey = row["checked"] == false && row["detail"].is_string();
+            if let Some(key) = menu_row_key(letter, super::geometry::row_hotkey(row)) {
+                item = item.child(menu_key_cell(key, foreground.into(), scale));
+            }
             if row["toggle"] == true {
                 // A row that turns something on or off draws the app's switch (the Mode menu's
                 // "Restart in Bypass when idle", chat core `menus/mode_restart.rs`).
@@ -982,7 +1040,7 @@ impl Render for ChatOptionMenuPanel {
                     )
                     .flex_shrink_0(),
                 );
-            } else if children || (row.get("checked").is_some() && !empty_check_beside_hotkey) {
+            } else if right_marks {
                 item = item.child(div().flex_shrink_0().size(px(m.icon * scale)).when(
                     children || row["checked"] == true,
                     |item| {

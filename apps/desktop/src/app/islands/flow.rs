@@ -82,6 +82,13 @@ impl GhostexGpuiApp {
         stage.is_some_and(|stage| stage.read(cx).under_way)
     }
 
+    /// Whether an island may still be drawn away from its place. Never while Classic shows, whose
+    /// panes do not slide.
+    pub(crate) fn islands_on_their_way(&self, cx: &App) -> bool {
+        let stage = self.islands.stage.as_ref().filter(|_| self.islands_on());
+        stage.is_some_and(|stage| !stage.read(cx).at_rest())
+    }
+
     /// The lanes of the sidebar changed, or the picked Space did: the strip follows.
     pub(crate) fn islands_follow_lanes(&mut self, cx: &mut Context<Self>) {
         let Some((stage, list)) = self.islands.stage.clone().zip(self.gx_store_flow_list()) else {
@@ -121,7 +128,7 @@ impl GhostexGpuiApp {
 
     /// The sidebar's lanes with what of each is open here, and every ungrouped chat that is.
     ///
-    /// CDXC:Islands 2026-12-23 DECISION: User: "my lanes inside the shortpoint profile". The strip has the lanes of the picked Space, in the sidebar's order, so up and down, the overview and the lane keys stay in it; ungrouped chats are in every Space, as in the sidebar.
+    /// CDXC:Islands 2026-12-24 DECISION: User: "my lanes inside the shortpoint profile" (2026-12-23). The strip has the lanes of the picked Space, in the sidebar's order, so up and down, the overview and the lane keys stay in it. Chats and pages without a lane are in the strip at Home only, as the page they approved with Home said ("In other Spaces you no longer swipe into loose chats"); until then they were in every Space.
     fn islands_rows(
         &mut self,
         stage: &Entity<IslandsStage>,
@@ -134,6 +141,9 @@ impl GhostexGpuiApp {
             let Some(session) = self.islands.contents.key(id) else {
                 continue;
             };
+            if self.is_popped_out(id) {
+                continue;
+            }
             match self.gx_store_flow_lane_of(session) {
                 Some(Some(lane)) => lanes.entry(lane).or_default().push(id),
                 Some(None) => {
@@ -153,7 +163,7 @@ impl GhostexGpuiApp {
             let mut rows = Vec::new();
             for lane in list.lanes() {
                 let id = book.id_of(&lane.id, strip);
-                if lane.made {
+                if lane.made && !lane.own {
                     known.made.insert(id);
                 }
                 let here = scope.has(list, &lane.id);
@@ -167,8 +177,8 @@ impl GhostexGpuiApp {
                     ..Row::new(id, false)
                 });
             }
-            let on_rail = list.flow_chats().chain(&list.on_rail);
-            for chat in on_rail.chain(&list.recent).chain(&list.more) {
+            let home = list.flow_chats().chain(&list.ghostex_ai);
+            for chat in home.chain(&list.recent).chain(&list.more) {
                 let Some(id) = loose.remove(&chat.id) else {
                     continue;
                 };
@@ -184,6 +194,9 @@ impl GhostexGpuiApp {
         });
         let mut rows = rows;
         self.put_pages_in_rows(&mut rows, &stage.read(cx).scene.lanes);
+        for row in rows.iter_mut().filter(|row| row.ungrouped) {
+            row.away = !scope.has_home();
+        }
         (rows, known)
     }
 
@@ -458,8 +471,8 @@ impl GhostexGpuiApp {
     }
 
     /// Another Space was picked: the strip has its lanes now, and goes to the one used last that has
-    /// something open. Without one it stays on an ungrouped chat, which every Space has, or goes to
-    /// one, and with nothing open it is an empty message box.
+    /// something open. At Home that is a chat without a lane. With nothing open it is an empty message
+    /// box.
     pub(crate) fn islands_show_space(&mut self, cx: &mut Context<Self>) {
         let Some((stage, list)) = self.islands.stage.clone().zip(self.gx_store_flow_list()) else {
             return;
@@ -510,7 +523,13 @@ impl GhostexGpuiApp {
             self.islands.lanes.boxed = false;
         } else if !self.islands.lanes.boxed && self.gx_store_flow_chat_can_start() {
             self.islands.lanes.boxed = true;
-            self.gx_store_start_flow_chat_beside_open(cx);
+            // A new chat of a Space without lanes is at Home, so going to look at one would lead
+            // straight there.
+            let scope = self.gx_store_flow_scope();
+            let list = self.gx_store_flow_list();
+            if scope.has_home() || list.is_some_and(|list| !scope.is_empty(&list)) {
+                self.gx_store_start_flow_chat_beside_open(cx);
+            }
         }
     }
 

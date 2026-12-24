@@ -381,6 +381,8 @@ pub(crate) mod tests {
             agent: Some("claude".into()),
             session_agent_id: Some("claude".into()),
             available_agents: some(tag, "availableAgents"),
+            chat_agents: some(tag, "chatAgents"),
+            chat_stays: Some(true),
             switchable_agents: some(tag, "switchableAgents"),
             uses_own_login: Some(false),
             catch_up: Some(true),

@@ -996,7 +996,8 @@ fn setting_status_label(message: &ChatMessage, text: &str) -> Option<String> {
 pub fn is_setting_status(message: &ChatMessage) -> bool {
     message.role == ChatRole::System
         && message.source == ChatSource::Transcript
-        && setting_status_label(message, js_trim(&joined_text(&message.blocks))).is_some()
+        && (crate::transcript::model_change::model_change_label(message).is_some()
+            || setting_status_label(message, js_trim(&joined_text(&message.blocks))).is_some())
 }
 
 /// A row after a turn's reply that belongs between turns rather than in the turn's work: a
@@ -1009,20 +1010,29 @@ pub fn is_turn_seam(message: &ChatMessage) -> bool {
         || crate::transcript::autopilot_runs::is_autopilot_run_row(message)
         || crate::transcript::secret_lines::is_secret_line(message)
         || crate::transcript::published_pages::is_published_page_row(message)
-        || is_imported_continuation_row(message)
+        || is_part_divider_row(message)
         || crate::transcript::worktree_ready::is_worktree_ready_row(message)
 }
 
-/// The id gxserver gives the line between an imported chat's history and what was said in
-/// Ghostex (server/src/session_chat_fork_stitch.rs `imported_lineage`).
-const IMPORTED_CONTINUATION_ID_PREFIX: &str = "fork-boundary:imported-";
+/// The ids gxserver gives the lines between two parts of one chat: an imported chat's history and
+/// what was said in Ghostex (server/src/session_chat_fork_stitch.rs `imported_lineage`), and the
+/// agents, projects and computers a chat went through (server/src/joined_chat/dividers.rs).
+const PART_DIVIDER_ID_PREFIXES: [&str; 3] = [
+    "fork-boundary:imported-",
+    "fork-boundary:switched:",
+    "fork-boundary:moved:",
+];
 
 /// CDXC:ChatImport 2026-12-05: the quiet line marking where an imported chat continues
 /// in Ghostex sits right after the imported chat's last reply, so as a plain system row it folded
 /// into that turn's "Worked for" and no one saw it. It stands between the turns instead, on the
-/// computer and the phone (whose chat core ships in its update).
-fn is_imported_continuation_row(message: &ChatMessage) -> bool {
-    message.role == ChatRole::System && message.id.starts_with(IMPORTED_CONTINUATION_ID_PREFIX)
+/// computer and the phone (whose chat core ships in its update). The line of a chat that changed
+/// its agent, project or computer (2026-12-23) stands between the turns for the same reason.
+fn is_part_divider_row(message: &ChatMessage) -> bool {
+    message.role == ChatRole::System
+        && PART_DIVIDER_ID_PREFIXES
+            .iter()
+            .any(|prefix| message.id.starts_with(prefix))
 }
 
 /// Whether a row of `role` can be a marker, a status or a hidden row at all
@@ -1042,6 +1052,12 @@ pub fn classify_suppressed_turn(message: &ChatMessage) -> Option<SuppressedTurn>
         return Some(SuppressedTurn::Status {
             label: text,
             tone: Some(tone),
+        });
+    }
+    if let Some(label) = crate::transcript::model_change::model_change_label(message) {
+        return Some(SuppressedTurn::Status {
+            label,
+            tone: Some("neutral"),
         });
     }
     if message.role == ChatRole::System && message.source == ChatSource::Client {
@@ -1342,6 +1358,9 @@ pub fn suppressed_turn_presentation(message: &ChatMessage) -> Value {
             "text": label,
             "tone": tone,
         });
+    }
+    if let Some(row) = crate::transcript::model_change::presentation(message) {
+        return row;
     }
     if kind == "collapsed" && label == INTERRUPTED_LABEL {
         return interrupted_marker();

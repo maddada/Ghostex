@@ -223,6 +223,7 @@ pub(super) fn hold(
         took: Took::Held,
         ids: vec![item.to_string()],
         label: format!("{} \u{b7} {title}", said(action, how)),
+        approval: String::new(),
     });
     run.held = Some(Held {
         item: item.to_string(),

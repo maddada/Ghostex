@@ -2,7 +2,7 @@
 //! home.rs), as a coordinator titled "Chief of Staff".
 //!
 //! CDXC:Chief 2026-11-08 DECISION:
-//! User: "one per computer" (Q1741); "ask which agent on first open" (Q1740); "one ongoing chat, plus New Chat that keeps its memory" (Q1742); right-click Change Agent. New Chat and Change Agent start a new session and move the coordinator's goal, instructions, memory, threads and board items to it, then point the record at it, so the head role moves with it (head.rs) and nothing it was following is lost.
+//! User: "one per computer" (Q1741); "ask which agent on first open" (Q1740); "one ongoing chat, plus New Chat that keeps its memory" (Q1742); right-click Change Agent. New Chat starts a new session and moves the coordinator's goal, instructions, memory, threads and board items to it, then points the record at it, so the head role moves with it (head.rs) and nothing it was following is lost. Change Agent did the same until 2026-12-24; it now keeps the chat (CDXC:SessionChat 2026-12-24 in joined_chat/role.rs), and starts a new one only for an agent with no chat view.
 //! CDXC:Chief 2026-11-08 DECISION:
 //! User (Q1910, "both"): New Chat asks first, with a Don't ask again box (the clients), and earlier Chief chats stay under the row, folded like a project's sessions, one click away and resumable. So the old session is put to sleep instead of closed, kept in the record's `earlier` list (presented as `chiefEarlier`), and retitled with the day it started when it still has Chief's own title. Supersedes closing the old session, which left it only in Previous Sessions. Chief's sessions are created in the home project (Q1914, home.rs) instead of the Ghostex config folder's.
 //! SEE-ALSO: server/src/feedback/agent.rs (the same server-side create), server/src/server/route_http/sessions.rs (`/api/createAgentSession`, whose coordinator steps this repeats).
@@ -80,6 +80,49 @@ pub(super) fn session_open(repository: &DomainRepository<'_>, record: &ChiefReco
         .ok()
         .flatten()
         .is_some_and(|session| crate::presentation::session_attributes::is_active(&session))
+}
+
+/// Ghostex AI's open chat, for Change Agent to `agent_id`.
+pub(super) struct OpenChat {
+    pub record: ChiefRecord,
+    /// The new agent's messages can show in it.
+    pub shows: bool,
+    pub family: String,
+    /// What the agent starts on when none is named; `None` for one that had this chat before,
+    /// which keeps its own.
+    pub model: Option<super::model::ChiefModel>,
+}
+
+/// `None` without an open chat.
+pub(super) fn open_chat_for_agent(
+    state: &AppState,
+    agent_id: &str,
+) -> Result<Option<OpenChat>, DomainStateError> {
+    let db = database(state)?;
+    let repository = DomainRepository::new(&db, &state.metadata.server_id);
+    let Some(record) = read_record(&db).filter(|record| session_open(&repository, record)) else {
+        return Ok(None);
+    };
+    let family = chief_agent_rows(&repository.list_projects()?)
+        .iter()
+        .find(|row| row.get("agentId").and_then(Value::as_str) == Some(agent_id))
+        .and_then(coordinator_launcher_family)
+        .map(str::to_string);
+    // An agent Ghostex AI can't run on is refused by the change itself.
+    let family = family.unwrap_or_default();
+    let had_it = repository
+        .get_session(&record.project_id, &record.session_id)?
+        .and_then(|session| crate::joined_chat::record::JoinedChat::of_session(&session))
+        .is_some_and(|joined| joined.part(agent_id).is_some());
+    Ok(Some(OpenChat {
+        shows: family.is_empty()
+            || crate::agents::chat_supported_base_agent_id(Some(&family)).is_some(),
+        model: (!had_it && !family.is_empty())
+            .then(|| super::model::for_new_chat(&family, record.model.as_ref()))
+            .flatten(),
+        family,
+        record,
+    }))
 }
 
 /// The first open: the record when Chief already has a live session, otherwise a new session on
@@ -539,7 +582,13 @@ fn create_chief_session(
             .or(hand_pick),
     };
     if let Some(old) = previous {
-        move_coordinator(db, old, &record.key())?;
+        move_coordinator(db, old, &record.key()).map_err(|error| {
+            eprintln!("Could not move Ghostex AI to its new chat: {}", error.message);
+            DomainStateError {
+                code: error.code,
+                message: "Couldn't move Ghostex AI to a new chat, so it stays in the old one. Try again, or restart Ghostex if it keeps happening.".to_string(),
+            }
+        })?;
         if verified {
             if crate::session_chat_send::merge_held_for_handoff(
                 db,
@@ -630,9 +679,10 @@ pub(crate) fn start_provider(
     started
 }
 
-/// Moves a coordinator's goal, instructions, memory, threads (here and on other computers) and
-/// board items, and the record of the guide it last read, from session `old` to session `new`,
-/// and drops the old coordinator row. All of it is one transaction: a coordinator reading its
+/// Moves a coordinator's goal, instructions, memory, standing rules, threads (here and on other
+/// computers), the sessions it leads, its work items with their notes and archive, and the record
+/// of the guide it last read, from session `old` to session `new`, and drops the old coordinator
+/// row. All of it is one transaction: a coordinator reading its
 /// guide meanwhile never sees the old row gone with its guide records not yet moved (it would
 /// drop them as a removed coordinator's), and a failure moves nothing.
 pub(super) fn move_coordinator(
@@ -666,6 +716,7 @@ pub(super) fn move_coordinator(
         "coordinator_remote_threads",
         "coordinator_board_items",
         "coordinator_work_items",
+        "coordinator_work_archive",
         "coordinator_coming_pages",
         "coordinator_user_requests",
     ] {
@@ -678,6 +729,12 @@ pub(super) fn move_coordinator(
         )
         .map_err(sql)?;
     }
+    db.execute(
+        "UPDATE lead_links SET leadProjectId = ?1, leadSessionId = ?2, updatedAt = ?5 \
+         WHERE leadProjectId = ?3 AND leadSessionId = ?4",
+        rusqlite::params![new.0, new.1, old.0, old.1, now_iso()],
+    )
+    .map_err(sql)?;
     // The timer and composer must remain in the same chat.
     db.execute(
         "UPDATE agent_reminders SET projectId = ?1, sessionId = ?2, updatedAt = ?5 \
@@ -691,6 +748,8 @@ pub(super) fn move_coordinator(
     )
     .map_err(sql)?;
     crate::coordinators::carry_guide_records(db, old, new)?;
+    crate::coordinators::carry_item_outcomes(db, old, new)?;
+    crate::coordinators::carry_standing_rules(db, old, new)?;
     if let Some(tx) = transaction {
         tx.commit().map_err(sql)?;
     }
@@ -828,5 +887,15 @@ mod tests {
         assert_eq!(old_record.expect("old row kept").goal, "The goal");
         let new_record = read_coordinator(&db, &new.0, &new.1).expect("read new");
         assert_eq!(new_record.expect("new row").goal, "");
+    }
+
+    #[test]
+    fn no_chat_shows_the_first_request() {
+        use crate::session_chat_queue_runtime::ghostex_mark_check::shows;
+        for family in ["claude", "codex"] {
+            let first =
+                crate::coordinators::orchestrator_first_message(family, CHIEF_FIRST_REQUEST);
+            shows(&first, "");
+        }
     }
 }

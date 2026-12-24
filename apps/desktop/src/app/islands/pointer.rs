@@ -4,13 +4,16 @@
 
 use std::time::{Duration, Instant};
 
-use ghostex_islands_core::{Action, DragSource, Edge, Hit, Phase, Point, Route, Scroll, TileId};
+use ghostex_islands_core::{
+    Action, DragSource, Edge, Hit, Phase, Point, Route, Scroll, Sideways, TileId,
+};
 use gpui::{
     App, Context, DispatchPhase, Entity, Hitbox, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, PinchEvent, ScrollDelta, ScrollEvent, Subscription, TouchPhase, Window,
 };
 
 use super::stage::{IslandsStage, on_stage};
+use crate::GhostexGpuiApp;
 
 /// What the pressed pointer is dragging.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,6 +90,33 @@ fn take(window: &mut Window, cx: &mut App) {
     cx.stop_propagation();
 }
 
+impl GhostexGpuiApp {
+    /// The strip while it is on screen: not in Classic, and not behind the Inbox.
+    pub(crate) fn islands_strip(&self) -> Option<Entity<IslandsStage>> {
+        self.islands
+            .stage
+            .clone()
+            .filter(|_| self.islands_on() && self.islands_inbox().is_none())
+    }
+
+    /// Whether a swipe with the keys for it held (app/swipe_keys.rs) moves the strip from here:
+    /// anywhere in the window, except over a menu or a panel that covers the strip.
+    pub(crate) fn islands_can_be_swiped(
+        &self,
+        position: gpui::Point<gpui::Pixels>,
+        window: &Window,
+        cx: &App,
+    ) -> bool {
+        self.islands_strip().is_some_and(|stage| {
+            let lid = stage.read(cx).lid.as_ref();
+            match lid.filter(|lid| lid.bounds.contains(&position)) {
+                Some(lid) => lid.should_handle_scroll(window),
+                None => self.native_sidebar.menu.is_none(),
+            }
+        })
+    }
+}
+
 impl IslandsStage {
     /// Returns whether the strip used it.
     fn scroll(
@@ -118,7 +148,7 @@ impl IslandsStage {
             dy,
             phase,
             shift: keys.shift,
-            lanes_key: keys.platform && keys.alt,
+            always: false,
             sideways,
         });
         self.swipe_went(route);
@@ -127,6 +157,46 @@ impl IslandsStage {
             self.wake(window, cx);
         }
         taken
+    }
+
+    /// Two fingers while Flow's keys are held (app/swipe_keys.rs): the strip's from the first point
+    /// to the last, whatever is under them and wherever in the window they are.
+    pub(crate) fn keyed_swipe(
+        &mut self,
+        event: &ScrollEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let phase = gesture_phase(event.touch_phase);
+        if phase == Phase::Momentum {
+            return;
+        }
+        self.catch_up();
+        self.asked = None;
+        let delta = event.delta.pixel_delta(gpui::px(NOTCH));
+        self.scene.scroll(Scroll {
+            pos: on_stage(event.position, self.origin),
+            dx: delta.x.as_f32(),
+            dy: delta.y.as_f32(),
+            phase,
+            shift: event.modifiers.shift,
+            always: true,
+            sideways: Sideways::Strip,
+        });
+        self.wake(window, cx);
+    }
+
+    /// A notch of a mouse wheel while the keys are held: one island along the lane, or one lane on.
+    pub(crate) fn keyed_step(
+        &mut self,
+        sideways: bool,
+        on: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.catch_up();
+        self.scene.step(sideways, on);
+        self.wake(window, cx);
     }
 
     /// Returns whether the lanes used it. One that began here goes on when the pointer leaves.

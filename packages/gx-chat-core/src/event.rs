@@ -232,6 +232,14 @@ pub struct StartConfig {
     /// the cut (`transcript::output_cut`). Absent from the desktop and older phones.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cut_tool_outputs: bool,
+    /// The host still has the Handoff sheet for a computer that can't switch a chat's agent in
+    /// place (`menus/chat_switch.rs` `hands_off`): the phone. Absent from the desktop.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub handoff_sheet: bool,
+    /// This chat box asks for changes to the Live page with this id (`composer/page_box.rs`).
+    /// Absent for a chat's own box.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_box: Option<String>,
 }
 
 /// Everything `composer('read')` answers with, in the order that host writes it.

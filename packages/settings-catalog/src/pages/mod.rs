@@ -20,6 +20,7 @@ mod extensions;
 mod freefall;
 mod grok_bot;
 mod integrations;
+mod mac_permissions;
 mod media_gen;
 mod open_targets;
 mod os_integration;
@@ -34,6 +35,8 @@ mod sync;
 mod updates;
 mod voice_agent;
 mod workspaces;
+
+pub use remote::{devices_page_title, DEVICES_PAGES};
 
 use crate::rows::Page;
 use crate::Platform;
@@ -74,5 +77,6 @@ pub fn pages(platform: Platform) -> Vec<Page> {
         voice_agent::page(),
         freefall::page(),
         storage::page(),
+        mac_permissions::page(),
     ]
 }

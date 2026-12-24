@@ -68,7 +68,42 @@ pub(crate) fn relay_forwards(forwarded: &str) -> bool {
         && forwarded != crate::coordinators::THREAD_NOTE_ENDPOINT
         && forwarded != crate::coordinators::READ_REMOTE_THREAD_WAIT_ENDPOINT
         && forwarded != crate::coordinators::REPOINT_REMOTE_THREAD_ENDPOINT
+        && forwarded != crate::agents::subworker_links::SUBWORKER_SESSIONS_ENDPOINT
         && super::scope::is_peer_allowed(forwarded)
+}
+
+/// Records the subworker another computer just made for an agent here, and republishes its opener.
+fn note_subworker(
+    opener: Option<&(crate::coordinators::SessionKey, crate::paths::GxserverPaths)>,
+    call: &RelayCall,
+    status: u16,
+    body: &[u8],
+) {
+    let (Some((opener, paths)), Some(created)) = (
+        opener,
+        relay_watch::created_session(&call.forwarded, &call.server_id, status, body),
+    ) else {
+        return;
+    };
+    let Ok(db) = crate::storage::open_gxserver_database(paths) else {
+        return;
+    };
+    let _ = crate::agents::subworker_links::add_subworker_link(
+        &db,
+        &call.server_id,
+        &created.key(),
+        opener,
+        "",
+    );
+    let repository =
+        crate::domain::DomainRepository::new(&db, call.state.metadata.server_id.as_str());
+    let _ = crate::server::schedule_presentation_session_delta(
+        &call.state,
+        &db,
+        &repository,
+        &opener.0,
+        &opener.1,
+    );
 }
 
 /// The relay base a CLI sends every request of that computer to.
@@ -445,6 +480,28 @@ pub(crate) async fn relay(
     } else {
         bytes
     };
+    // A session an agent here opens there is its subworker (agents/subworker_links/remote.rs).
+    let mut subworker_opener = None;
+    let bytes = {
+        let marked = crate::storage::open_gxserver_database(paths)
+            .ok()
+            .and_then(|db| {
+                crate::agents::subworker_links::mark_relayed_create(
+                    &db,
+                    server_id_here,
+                    forwarded,
+                    caller,
+                    &bytes,
+                )
+            });
+        match marked {
+            Some((marked, opener)) => {
+                subworker_opener = Some((opener, paths.clone()));
+                marked.into()
+            }
+            None => bytes,
+        }
+    };
     // A message to a done thread of a coordinator here reopens it once the other computer took it
     // (coordinators/remote_threads.rs `reopen_messaged_remote_thread`), and a message from a local
     // lead to one of its remote linked workers arms `owedSince` (`agents/lead_links/remote.rs`).
@@ -502,12 +559,13 @@ pub(crate) async fn relay(
         // The grant goes only to a listener of this account: the tunnel's port, once freed, could
         // be someone else's (ghostex_paths::loopback_owner).
         if use_pair {
-            // One link per call: a call that may have arrived is never sent again another way.
-            let result = if super::mesh::usable_link(&call.server_id) {
-                super::mesh::send(&call.server_id, &call.forwarded, &bytes)
-            } else {
-                super::pairs::send(&call.server_id, &call.forwarded, &bytes)
-            };
+            if call.tracked {
+                relay_watch::mark_forwarding(&call.request_id, true);
+            }
+            let result = send_over_link(&call.server_id, &call.forwarded, &bytes);
+            if let Ok((status, _, body)) = &result {
+                note_subworker(subworker_opener.as_ref(), &call, *status, body);
+            }
             match &result {
                 Ok((status, _, body)) => {
                     let error = relay_watch::remote_error_message(*status, body);
@@ -546,7 +604,7 @@ pub(crate) async fn relay(
             return Err(message);
         }
         if call.tracked {
-            relay_watch::mark_forwarding(&call.request_id);
+            relay_watch::mark_forwarding(&call.request_id, false);
         }
         let result = forward(
             &call.method,
@@ -558,6 +616,9 @@ pub(crate) async fn relay(
             user_header,
             bytes.to_vec(),
         );
+        if let Ok((status, _, body)) = &result {
+            note_subworker(subworker_opener.as_ref(), &call, *status, body);
+        }
         let failure = call.finish_forward(&blocking_name, &result);
         if let (Ok((status, _, _)), Some(((sid, pid, sess_id), paths, caller))) =
             (&result, lead_send_note)
@@ -785,6 +846,20 @@ pub(crate) fn relayed_user_header(
     (crate::machine_extensions::takes_relayed_user(forwarded)
         && crate::machine_extensions::may_switch(caller))
     .then_some(crate::machine_extensions::RELAYED_FROM_USER_HEADER)
+}
+
+/// Sends one call over the approved link to `server_id`. One link per call: a call that may have
+/// arrived is never sent again another way.
+pub(super) fn send_over_link(
+    server_id: &str,
+    path: &str,
+    body: &[u8],
+) -> anyhow::Result<super::pairs::Reply> {
+    if super::mesh::usable_link(server_id) {
+        super::mesh::send(server_id, path, body)
+    } else {
+        super::pairs::send(server_id, path, body)
+    }
 }
 
 // A busy agent can take three five-minute waits to accept a message.

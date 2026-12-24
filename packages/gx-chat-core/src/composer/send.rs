@@ -46,6 +46,8 @@ use crate::wire::ChatRpcMethod;
 /// One step of a submission, in the order the TypeScript runs it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SendPhase {
+    /// A page box's text goes to the app instead of the agent (`crate::composer::page_box`).
+    HandOver,
     /// The pictures still on their way into the chat box when Enter was pressed land first, and
     /// their references join the text (`crate::composer::attaching`).
     AwaitAttachments,
@@ -430,6 +432,10 @@ fn start_next(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
         }
         undo_drawn(state, next.pending_id.as_deref(), next.marker.as_ref());
         crate::composer::attaching::release(state, next.attaching.as_ref());
+        effects.extend(crate::composer::unsend::drop_copy(
+            state,
+            next.unsend.clone(),
+        ));
         if next.handoff {
             effects.push(Effect::HostAction {
                 action: "draftHandoffToTerminalFailed".to_string(),
@@ -597,6 +603,14 @@ fn run_head(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
     match phase {
         // Answered above.
         SendPhase::AwaitAttachments => Vec::new(),
+        SendPhase::HandOver => {
+            let mut effects = vec![crate::composer::page_box::hand_over(state, submission)];
+            if let Some(submission) = state.composer.submitting.as_mut() {
+                submission.phases.remove(0);
+            }
+            effects.extend(run_head(state, context));
+            effects
+        }
         SendPhase::WriteDraft => {
             // A send that waited behind another can start after the user has typed the next
             // message under a new identity; the stored draft is that message now, not this one.
@@ -1384,6 +1398,10 @@ fn fail(state: &mut ChatState, message: &str, code: Option<String>) -> Vec<Effec
     crate::composer::attaching::release(state, submission.attaching.as_ref());
     state.core.fail(message.to_string(), code);
     let mut effects = Vec::new();
+    effects.extend(crate::composer::unsend::drop_copy(
+        state,
+        submission.unsend.clone(),
+    ));
     // The sends waiting behind this one go back to the composer with it, in the order they were
     // typed, as one restore: the host answers each restore with the field it holds, so two in a
     // row would both merge into the same stale text.
@@ -1396,6 +1414,10 @@ fn fail(state: &mut ChatState, message: &str, code: Option<String>) -> Vec<Effec
             waiting.marker.as_ref(),
         );
         crate::composer::attaching::release(state, waiting.attaching.as_ref());
+        effects.extend(crate::composer::unsend::drop_copy(
+            state,
+            waiting.unsend.clone(),
+        ));
         if waiting.handoff {
             // A handoff never left the field, so its text is still there.
             handoffs += 1;
@@ -1468,6 +1490,7 @@ pub(crate) fn fail_attaching(
     let returned: Vec<Submission> = state.composer.waiting.split_off(at);
     state.core.fail(message.to_string(), None);
     let mut text = String::new();
+    let mut effects = Vec::new();
     let mut mode = SubmissionMode::Send;
     for (index, submission) in returned.iter().enumerate() {
         undo_drawn(
@@ -1476,6 +1499,10 @@ pub(crate) fn fail_attaching(
             submission.marker.as_ref(),
         );
         crate::composer::attaching::release(state, submission.attaching.as_ref());
+        effects.extend(crate::composer::unsend::drop_copy(
+            state,
+            submission.unsend.clone(),
+        ));
         if index == 0 {
             mode = submission.mode;
         }
@@ -1487,7 +1514,8 @@ pub(crate) fn fail_attaching(
             };
         }
     }
-    vec![submission_failed(mode, &text)]
+    effects.push(submission_failed(mode, &text));
+    effects
 }
 
 fn undo_drawn(state: &mut ChatState, pending_id: Option<&str>, marker: Option<&(String, i64)>) {

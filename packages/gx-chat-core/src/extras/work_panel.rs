@@ -23,6 +23,7 @@ use ghostex_gx_protocol::snooze;
 use serde_json::{json, Map, Value};
 
 use crate::extras::work_cards::{owner_words, waits_line_in};
+use crate::transcript::reference_words::{pieces_value, reference_pieces, words_of};
 
 /// One constant for the group name of items waiting on the user.
 pub const ASKS_GROUP_NAME: &str = "Pings";
@@ -418,6 +419,20 @@ fn item_row(
             row[key] = value.clone();
         }
     }
+    // The user's words as they read; gxserver's stored rows keep each link's address for agents.
+    for request in row
+        .pointer_mut("/requests/rows")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+    {
+        let words = reference_pieces(text(request, "text"));
+        request["text"] = json!(words_of(&words));
+        let pieces = pieces_value(&words);
+        if !pieces.is_null() {
+            request["pieces"] = pieces;
+        }
+    }
     if !landed_line.is_empty() {
         row["landedLabel"] = json!(landed_line);
     }
@@ -794,4 +809,27 @@ fn work_board_inner(work: &Value, state: Option<&crate::state::ChatState>, now_m
         board["tagOptions"] = options.clone();
     }
     board
+}
+
+#[cfg(test)]
+mod request_words_tests {
+    use serde_json::{json, Value};
+
+    #[test]
+    fn a_cards_requests_read_as_words_and_a_card_without_any_gains_none() {
+        let item = json!({
+            "key": "a", "ref": "W1", "kind": "item", "title": "One", "status": "moving",
+            "requests": { "done": 0, "total": 1, "rows": [
+                { "id": "R1", "text": "[Image #1](/i/1.png) fix [Pricing](page:0123456789abcdef0123456789abcdef)" }
+            ] },
+        });
+        let plain =
+            json!({ "key": "b", "ref": "W2", "kind": "item", "title": "Two", "status": "moving" });
+        let row = |item: &Value| super::item_row(&[item], item, "moving", "moving", 0, 0);
+        assert_eq!(
+            row(&item)["requests"]["rows"][0]["text"],
+            "Image #1 fix Pricing"
+        );
+        assert!(row(&plain).get("requests").is_none());
+    }
 }

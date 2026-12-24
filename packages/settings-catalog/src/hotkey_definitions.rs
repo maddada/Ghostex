@@ -1115,17 +1115,16 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
         action: J::Obj(&[("id", J::Str("stashedPrompts")), ("kind", J::Str("terminalToolbarAction")), ("terminalToolbarAction", J::Str("stashedPrompts"))]),
     },
     // CDXC:TranscriptExport 2026-08-20:
-    // Handoff / Export writes the focused agent session's conversation to a
-    // markdown file on the machine that owns the transcript, then offers to
-    // seed a new conversation from it.
+    // Export writes the focused agent session's conversation to a markdown
+    // file on the machine that owns the transcript.
     //
     // CDXC:Hotkeys 2026-10-27 DECISION:
     // User, asked about Export Transcript sharing Ctrl+Alt+E with Expand View Panel on Windows and Linux: "remove "export transcript" default hotkey". It has no default key on any platform, in either section of Settings > Hotkeys, and stays a row the user can record. Its old defaults are retired so a saved copy of them (`hotkeys` stores the whole table) resolves to unassigned: Cmd+Option+E (`cmd+alt+e`, Ctrl+Alt+E on Windows and Linux, also spelled `ctrl+alt+e` there) and the short-lived Terminal focused `cmd+alt+x`.
     // SEE-ALSO: apps/desktop/src/app/hotkeys.rs (`gpui_migrated_hotkey_for_action`), apps/desktop/src/terminal_element.rs (`terminal_overlay_hotkey_label`).
     HotkeyDefinition {
         id: "exportTranscript",
-        title: "Handoff / Export",
-        description: "Export the focused agent session's transcript and hand it off to another agent.",
+        title: "Export",
+        description: "Save the focused agent session's conversation as a Markdown file.",
         default_key: "",
         windows_linux_default_key: None,
         alternate_default_keys: &[],
@@ -2042,7 +2041,7 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
     HotkeyDefinition {
         id: "zoomInFocusedView",
         title: "Zoom In",
-        description: "Make everything UI Scale sizes bigger (the sidebar, chats, Files and terminal text), or with Scale areas separately on, just the focused one. A browser page, Live page or picture zooms by itself.",
+        description: "Make everything Scale sizes bigger (the sidebar, chats, Files and terminal text), or with Scale areas separately on, just the focused one. A browser page, Live page or picture zooms by itself.",
         default_key: "cmd+=",
         windows_linux_default_key: None,
         alternate_default_keys: &[],
@@ -2052,7 +2051,7 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
     HotkeyDefinition {
         id: "zoomOutFocusedView",
         title: "Zoom Out",
-        description: "Make everything UI Scale sizes smaller (the sidebar, chats, Files and terminal text), or with Scale areas separately on, just the focused one. A browser page, Live page or picture zooms by itself.",
+        description: "Make everything Scale sizes smaller (the sidebar, chats, Files and terminal text), or with Scale areas separately on, just the focused one. A browser page, Live page or picture zooms by itself.",
         default_key: "cmd+-",
         windows_linux_default_key: None,
         alternate_default_keys: &[],
@@ -2062,7 +2061,7 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
     HotkeyDefinition {
         id: "resetFocusedViewZoom",
         title: "Reset Zoom",
-        description: "Set UI Scale back to 100%, or with Scale areas separately on, return the focused area to its normal size. A browser page, Live page or picture resets by itself.",
+        description: "Set Scale back to 100%, or with Scale areas separately on, return the focused area to its normal size. A browser page, Live page or picture resets by itself.",
         default_key: "cmd+0",
         windows_linux_default_key: None,
         alternate_default_keys: &[],

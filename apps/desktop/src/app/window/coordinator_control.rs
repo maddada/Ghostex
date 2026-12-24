@@ -8,6 +8,7 @@ use super::settings_modal::{
     rail, shell,
 };
 use crate::app::{gx_store::gx_rpc, model::GpuiRemoteGxserverRequestTarget};
+use ghostex_gx_chat_core::transcript::line_breaks::user_line_breaks;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _,
@@ -202,19 +203,7 @@ fn changes(path: &str, a: &Value, b: &Value, out: &mut Vec<(String, String, Stri
             return;
         }
         let key = trimmed.trim_start_matches("config  ");
-        let label = if key == "freshChatRollover" {
-            "Fresh-chat rollover".to_string()
-        } else {
-            key.to_string()
-        };
-        let format_value = |value: &Value| {
-            if key == "freshChatRollover" && value.is_null() {
-                "Off (default)".to_string()
-            } else {
-                summary(value)
-            }
-        };
-        out.push((label, format_value(a), format_value(b)))
+        out.push((key.to_string(), summary(a), summary(b)))
     }
 }
 
@@ -782,9 +771,12 @@ impl ControlPanel {
                 .child(self.btn("list", "Back to rules", false, |t, _| t.go(""), cx))
                 .into_any_element();
         }
-        if !self.edit.is_empty() {
+        // A path the draft no longer has draws the list of rules.
+        let edited = (!self.edit.is_empty())
+            .then(|| self.draft.pointer(&self.edit).cloned())
+            .flatten();
+        if let Some(r) = edited {
             let fallback = self.edit.ends_with("fallback");
-            let r = self.draft.pointer(&self.edit).unwrap().clone();
             let i = self
                 .edit
                 .rsplit('/')
@@ -1301,7 +1293,11 @@ impl ControlPanel {
             4 => {
                 body = body
                     .child(self.note("Required start instruction"))
-                    .child(text(&d["firstLine"]));
+                    .child(MarkdownBox::new(
+                        "control-first-line",
+                        text(&d["firstLine"]),
+                        &p,
+                    ));
                 if self.fresh() {
                     body = body
                         .child("First request · sent before the text in chat")
@@ -1316,7 +1312,16 @@ impl ControlPanel {
                         .child(
                             self.note("Already sent. Edit standing instructions for future work."),
                         )
-                        .child(text(&self.draft["firstRequest"]))
+                        .child(
+                            MarkdownBox::new(
+                                "control-first-request",
+                                text(&self.draft["firstRequest"]),
+                                &p,
+                            )
+                            .typed()
+                            .framed()
+                            .scrolls_within(360.),
+                        )
                 }
             }
             5 => {
@@ -1363,47 +1368,6 @@ impl ControlPanel {
                     ));
                 }
                 body = body.children(fields::settings_section(&p, "", None, None, checks));
-                let default_rollover = d["freshChatRollover"].as_bool().unwrap_or(false);
-                let rollover_on = effective(&c, &d, "freshChatRollover")
-                    .as_bool()
-                    .unwrap_or(false);
-                let next_rollover = !rollover_on;
-                let rollover_switch = fields::SwitchControl::new(
-                    gpui::ElementId::Name("fresh-chat-rollover".into()),
-                    "Fresh-chat rollover".into(),
-                    rollover_on,
-                    None,
-                    fields::settings_switch(&p, rollover_on, false),
-                    Some(bind_press(cx, move |this: &mut Self, _, cx| {
-                        this.draft["config"]["freshChatRollover"] =
-                            if next_rollover == default_rollover {
-                                Value::Null
-                            } else {
-                                json!(next_rollover)
-                            };
-                        this.reset();
-                        cx.notify();
-                    })),
-                );
-                let rollover_row = fields::editor_switch_row(
-                    &p,
-                    "fresh-chat-rollover",
-                    RowSpec::new("Fresh-chat rollover")
-                        .experimental()
-                        .always_show_info()
-                        .description(
-                            "When this coordinator's chat gets long, it starts a fresh one instead of compacting. The fresh chat gets your last 15 or so messages, the open work items and its rules. Your earlier chat stays above a thin line, so you can still scroll up to it.\n\nWhy: compacting makes the agent read the whole chat again and write a summary of it. A fresh chat skips that, so it's faster, uses less of your plan and starts out small. If it can't start one, it compacts as usual. Off by default.",
-                        )
-                        .stacked(self.stacked),
-                    rollover_switch,
-                );
-                body = body.children(fields::settings_section(
-                    &p,
-                    "Experimental",
-                    None,
-                    None,
-                    vec![rollover_row],
-                ));
                 let mut recent = Vec::new();
                 for change in rows(&self.data["changes"].clone()) {
                     let number = change["number"].clone();
@@ -1452,13 +1416,26 @@ impl ControlPanel {
                     w,
                     cx,
                 ));
-                if self.aux["preview"] == "Worker" {
-                    body = body.child(text(&self.aux["worker"]))
+                let (id, shown) = if self.aux["preview"] == "Worker" {
+                    ("control-preview-worker", text(&self.aux["worker"]))
                 } else {
-                    body = body
-                        .child(text(&self.draft["goal"]))
-                        .child(text(&self.draft["instructions"]))
-                        .child(text(&self.aux["guide"]))
+                    let parts = [
+                        user_line_breaks(&text(&self.draft["goal"])),
+                        user_line_breaks(&text(&self.draft["instructions"])),
+                        text(&self.aux["guide"]),
+                    ];
+                    let parts: Vec<_> = parts.iter().map(|part| part.trim()).collect();
+                    ("control-preview-coordinator", parts.join("\n\n"))
+                };
+                if !shown.trim().is_empty() {
+                    // What the dialog keeps around the box: its header, this page's title and
+                    // picker, and the footer.
+                    let room = f32::from(w.viewport_size().height) - 236.;
+                    body = body.child(
+                        MarkdownBox::new(id, shown.trim().to_string(), &p)
+                            .framed()
+                            .scrolls_within(room.max(180.)),
+                    )
                 }
             }
         }
@@ -1563,6 +1540,7 @@ impl ControlPanel {
                 icon,
                 selected,
                 None,
+                false,
                 bind_press(cx, move |panel, _, cx| {
                     panel.navigate(panel.last_page[i], cx)
                 }),
@@ -1692,6 +1670,8 @@ impl Render for ControlPanel {
                         |t, _| {
                             t.draft = t.data["pending"]["draft"].clone();
                             t.proposal = true;
+                            // The rule that was open may not exist in the proposal.
+                            t.edit.clear();
                             t.go("review")
                         },
                         cx,

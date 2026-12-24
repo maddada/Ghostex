@@ -371,13 +371,16 @@ fn list_command(args: &[String]) -> CliResult<()> {
         .filter(|entry| !hidden_here(entry, &file))
         .filter(|entry| !writable_only || entry.agent_writable)
         // `interface` names the rail's Interface group: its four pages (Themes keeps the `theme` id).
+        // `devices` names the Devices group, whose rows all have the tab `remote`; its other pages are
+        // the sections of that tab.
         .filter(|entry| {
-            tab_filter.as_deref().is_none_or(|tab| {
-                if tab == "interface" {
-                    entry.group.as_deref() == Some("appearance")
-                } else {
-                    entry.tab == tab
+            tab_filter.as_deref().is_none_or(|tab| match tab {
+                "interface" => entry.group.as_deref() == Some("appearance"),
+                "devices" => entry.tab == "remote",
+                tab if ghostex_settings_catalog::devices_page_title(tab).is_some() => {
+                    entry.tab == "remote" && entry.section == tab
                 }
+                tab => entry.tab == tab,
             })
         })
         .collect();
@@ -545,6 +548,9 @@ pub(crate) fn not_writable_error(entry: &CatalogEntry) -> CliError {
         {
             "it decides what the voice agent reads out and what reaches the voice provider, so only the user changes it"
                 .to_string()
+        }
+        _ if entry.key == ghostex_settings_catalog::help::HEY_GHOSTEX_SETTING => {
+            "it keeps the microphone open, so only the user changes it".to_string()
         }
         _ => "it may hold a secret".to_string(),
     };
@@ -719,6 +725,7 @@ pub(super) fn apply_setting(
     }
     let file = read_settings_file()?;
     let (previous, previous_source) = current_value(entry, &file);
+    refuse_taken_swipe_keys(entry, &value, &file)?;
     let payload = json!({
         "patch": { entry.key.clone(): value.clone() },
         "source": SETTINGS_UPDATE_SOURCE,
@@ -768,6 +775,33 @@ pub(super) fn apply_setting(
         );
     }
     Ok(())
+}
+
+/// Two rows of Settings > Hotkeys > Swipe and scroll never have the same keys, as in Settings.
+fn refuse_taken_swipe_keys(
+    entry: &CatalogEntry,
+    value: &Value,
+    file: &Map<String, Value>,
+) -> CliResult<()> {
+    use ghostex_settings_catalog::{built_in_extensions, swipe_keys, Platform};
+    let hidden = built_in_extensions::hidden_setting_keys_with(|key| file.get(key)?.as_bool());
+    let taken_by = value.as_str().and_then(|value| {
+        swipe_keys::taken_by(
+            Platform::current(),
+            &entry.key,
+            value,
+            |other| !hidden.contains(&other),
+            |key| Some(file.get(key)?.as_str()?.to_string()),
+        )
+    });
+    taken_by.map_or(Ok(()), |other| {
+        Err(CliError::Other(format!(
+            "{} already goes with \"{}\" ({other}). Pick other keys for \"{}\", or change that one first.",
+            format_value(value),
+            swipe_keys::title(other),
+            entry.title
+        )))
+    })
 }
 
 const WINDOWLESS_WEB_VIEWS_KEY: &str = "windowlessWebViews";

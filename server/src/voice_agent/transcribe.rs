@@ -83,6 +83,20 @@ pub(super) fn compress_soon(paths: &crate::paths::GxserverPaths, id: &str) {
 /// `/api/saveDictationRecording`); a client asking for the text then gets that one's answer, text or
 /// failure, instead of a second transcription.
 pub(super) async fn transcribe(state: &AppState, id: &str) -> Result<Recording, String> {
+    transcribe_as(state, id, None).await
+}
+
+/// [`transcribe`] with Hex, whatever Dictate's engine is: Hey Ghostex promises that what it hears
+/// stays on this computer.
+pub(super) async fn transcribe_here(state: &AppState, id: &str) -> Result<Recording, String> {
+    transcribe_as(state, id, Some(Engine::Hex)).await
+}
+
+async fn transcribe_as(
+    state: &AppState,
+    id: &str,
+    engine: Option<Engine>,
+) -> Result<Recording, String> {
     let turn = running(id);
     let _turn = match turn.try_lock() {
         Ok(turn) => turn,
@@ -96,12 +110,16 @@ pub(super) async fn transcribe(state: &AppState, id: &str) -> Result<Recording, 
             turn
         }
     };
-    let answer = transcribe_in_turn(state, id).await;
+    let answer = transcribe_in_turn(state, id, engine).await;
     compress_soon(&state.paths, id);
     answer
 }
 
-async fn transcribe_in_turn(state: &AppState, id: &str) -> Result<Recording, String> {
+async fn transcribe_in_turn(
+    state: &AppState,
+    id: &str,
+    engine: Option<Engine>,
+) -> Result<Recording, String> {
     let paths = state.paths.clone();
     let recording = recordings::read(&paths, id)
         .ok_or_else(|| "That recording no longer exists.".to_string())?;
@@ -134,12 +152,13 @@ async fn transcribe_in_turn(state: &AppState, id: &str) -> Result<Recording, Str
         .map_err(|error| error.to_string())??
     };
     hex_waiting::forget(id);
-    let settings = {
+    let mut settings = {
         let paths = paths.clone();
         tokio::task::spawn_blocking(move || dictate::current_settings(&paths))
             .await
             .map_err(|error| error.to_string())?
     };
+    settings.engine = engine.unwrap_or(settings.engine);
     let words = dictate::hint_words();
     let engine_used =
         json!({"engine": settings.engine.id(), "label": dictate::engine_label(&settings)});

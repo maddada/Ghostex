@@ -7,8 +7,8 @@ use std::time::Duration;
 use ghostex_islands_core::ContentId;
 use gpui::{App, Context};
 
-use super::page_cover::cover_of;
 use crate::GhostexGpuiApp;
+use crate::app::broadcast_cover::browser_tab_cover;
 use crate::app::web_page_sleep::web_page_is_due;
 
 impl GhostexGpuiApp {
@@ -57,7 +57,7 @@ impl GhostexGpuiApp {
             let tab = tab.and_then(|page| self.island_page_tab(page));
             // A covered one may be on screen.
             !tab.is_some_and(|tab| {
-                cover_of(tab).is_some() || self.keeps_claude_cloud_page_awake(&tab.url)
+                browser_tab_cover(tab).is_some() || self.keeps_claude_cloud_page_awake(&tab.url)
             }) && web_page_is_due(surface, limit, cx)
         });
         due.collect()

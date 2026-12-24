@@ -102,6 +102,7 @@ impl NativeChatView {
     pub(super) fn composer_expand_shown(&self) -> bool {
         self.maximized_window.is_none()
             && !self.collab_guest()
+            && !self.is_page_box()
             && self.composer_rows.lines >= EXPAND_SHOWS_FROM_LINES
             && !self.composer_control_folded("maximize")
     }

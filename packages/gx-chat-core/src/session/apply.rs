@@ -557,6 +557,13 @@ pub fn apply_draft_agent_carriage(state: &mut ChatState, result: &ReadSessionCha
         },
     );
     state.session.available_agents = result.available_agents.clone();
+    state.session.chat_agents = result.chat_agents.clone();
+    // A snapshot synthesized from a read names the agents alone.
+    match result.chat_stays {
+        Some(stays) => state.session.chat_stays = stays,
+        None if result.chat_agents.is_none() => state.session.chat_stays = false,
+        None => {}
+    }
     state.session.agent_fields_known = true;
     state.session.switchable_agents = result
         .switchable_agents

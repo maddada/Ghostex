@@ -28,6 +28,8 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+mod swipe;
+
 const HOTKEYS_MODULE: &str = super::super::catalog::module::HOTKEYS;
 /// The fold key and title of Dictate's warning card when macOS takes its hotkey.
 const INPUT_SOURCE_CARD: &str = "hotkeys-dictate-input-source";
@@ -241,6 +243,7 @@ pub(crate) struct HotkeysTab {
     sections_meta: HashMap<String, HotkeySectionMeta>,
     cached_normal_defaults: Vec<(String, String)>,
     section_row_heights: HashMap<String, Rc<RefCell<VirtualSectionHeights>>>,
+    refused_swipe_keys: Option<swipe::Refused>,
     /// The preview binary's `hotkeys-recording` state arms a recorder on the first frame.
     preview_recording: bool,
 }
@@ -305,6 +308,7 @@ impl HotkeysTab {
             sections_meta,
             cached_normal_defaults,
             section_row_heights: HashMap::new(),
+            refused_swipe_keys: None,
             preview_recording,
         }
     }
@@ -762,6 +766,14 @@ impl Render for HotkeysTab {
                 continue;
             }
             any_visible = true;
+            if section_id == ghostex_settings_catalog::swipe_keys::SECTION_ID {
+                let rows = self.swipe_rows(&p, result, &hidden_flags, window, cx);
+                blocks.extend(
+                    settings_section(&p, title.clone(), None, None, rows)
+                        .map(|section| PageBlock::section(section_id.clone(), section)),
+                );
+                continue;
+            }
             let Some(meta) = self.sections_meta.get(section_id) else {
                 continue;
             };
@@ -900,6 +912,7 @@ impl Render for HotkeysTab {
                     page.save_hotkeys(defaults_for_reset.clone(), cx);
                     // Every Terminal focused row goes back to following its (now default) key.
                     page.save_terminal_hotkeys(Map::new(), cx);
+                    page.reset_swipe_keys(cx);
                 },
                 cx,
             ),

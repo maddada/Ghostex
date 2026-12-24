@@ -277,6 +277,16 @@ pub(super) async fn route_sessions_http(
                     &session,
                     Some((*state).clone()),
                 );
+                if !is_coordinator && crate::agents::subworker_links::create_makes_subworker(params) {
+                    crate::server::worktree_ops::note_subworker(
+                        &state,
+                        db,
+                        repository,
+                        &caller,
+                        &project_id,
+                        &session_id,
+                    );
+                }
                 restore_parked_project_for_new_session(&state, db, repository, &project_id)?;
                 schedule_presentation_session_delta(
                     &state,
@@ -365,6 +375,27 @@ pub(super) async fn route_sessions_http(
                 endpoint.path,
                 request_id,
                 &body_json,
+            )
+            .await
+        }
+        // The same chat goes to another computer (joined_chat/computer.rs).
+        path if crate::joined_chat::computer::is_endpoint(path) => {
+            crate::joined_chat::computer::handle(
+                state.clone(),
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
+        }
+        // Another agent takes over a chat that already has a conversation, in the same chat.
+        "/api/switchChatAgent" => {
+            crate::joined_chat::switch::handle_switch_chat_agent(
+                state.clone(),
+                endpoint.path,
+                request_id,
+                &body_json,
+                &caller,
             )
             .await
         }
@@ -1027,6 +1058,20 @@ pub(super) async fn route_sessions_http(
                         }
                     }
                     Ok(output.result)
+                },
+            ).await
+        }
+        crate::agents::subworker_links::SUBWORKER_SESSIONS_ENDPOINT => {
+            let caller = caller.clone();
+            handle_domain_http(
+                &state,
+                endpoint.path,
+                request_id,
+                &body_json,
+                |repository, _, params, _| {
+                    crate::agents::subworker_links::handle_subworker_sessions(
+                        &caller, repository, params,
+                    )
                 },
             ).await
         }

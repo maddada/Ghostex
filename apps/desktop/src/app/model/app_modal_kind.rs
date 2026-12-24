@@ -32,7 +32,6 @@ pub(crate) enum GpuiAppModalKind {
     ExportTranscriptResult,
     /// The message a session dropped on another project opens. Opened directly by the sidebar's
     /// drop, never by a bridge message.
-    SessionHandoff,
     ConfigureAgents,
     ConfigureActions,
     OpenTargets,
@@ -62,6 +61,7 @@ pub(crate) enum GpuiAppModalKind {
     NativeModeIntro,
     /// Setting up dictation with Hex (app/hex_setup.rs).
     HexSetup,
+    HeyGhostexSetup,
     /// "How Ghostex works", once onboarding closes (app/onboarding_wrap_up.rs).
     GhostexWay,
     /// The one-time Coordinators v2 announcement modal (app/coordinators_v2_intro.rs).
@@ -132,7 +132,6 @@ impl GpuiAppModalKind {
             "renameSession" => Some(Self::RenameSession),
             "sessionNote" => Some(Self::SessionNote),
             "exportTranscriptResult" => Some(Self::ExportTranscriptResult),
-            "sessionHandoff" => Some(Self::SessionHandoff),
             "configureAgents" => Some(Self::ConfigureAgents),
             "configureActions" => Some(Self::ConfigureActions),
             "openTargets" => Some(Self::OpenTargets),
@@ -155,6 +154,7 @@ impl GpuiAppModalKind {
             "newBot" => Some(Self::NewBot),
             "nativeModeIntro" => Some(Self::NativeModeIntro),
             "hexSetup" => Some(Self::HexSetup),
+            "heyGhostexSetup" => Some(Self::HeyGhostexSetup),
             "ghostexWay" => Some(Self::GhostexWay),
             "coordinatorsV2Intro" => Some(Self::CoordinatorsV2Intro),
             "gbotSettings" => Some(Self::GbotSettings),
@@ -199,7 +199,6 @@ impl GpuiAppModalKind {
             Self::RenameSession => "renameSession",
             Self::SessionNote => "sessionNote",
             Self::ExportTranscriptResult => "exportTranscriptResult",
-            Self::SessionHandoff => "sessionHandoff",
             Self::ConfigureAgents => "configureAgents",
             Self::ConfigureActions => "configureActions",
             Self::OpenTargets => "openTargets",
@@ -220,6 +219,7 @@ impl GpuiAppModalKind {
             Self::NewBot => "newBot",
             Self::NativeModeIntro => "nativeModeIntro",
             Self::HexSetup => "hexSetup",
+            Self::HeyGhostexSetup => "heyGhostexSetup",
             Self::GhostexWay => "ghostexWay",
             Self::CoordinatorsV2Intro => "coordinatorsV2Intro",
             Self::GbotSettings => "gbotSettings",
@@ -262,8 +262,7 @@ impl GpuiAppModalKind {
             Self::DelayedSend => "Ghostex Session Automations",
             Self::RenameSession => "Ghostex Rename Session",
             Self::SessionNote => "Ghostex Session Note",
-            Self::ExportTranscriptResult => "Ghostex Handoff / Export",
-            Self::SessionHandoff => "Ghostex Handoff",
+            Self::ExportTranscriptResult => "Ghostex Export",
             Self::ConfigureAgents => "Ghostex Configure Agents",
             Self::ConfigureActions => "Ghostex Actions",
             Self::OpenTargets => "Ghostex Open Targets",
@@ -282,6 +281,7 @@ impl GpuiAppModalKind {
             Self::NewBot => "Ghostex New Bot",
             Self::NativeModeIntro => "Ghostex Native Mode",
             Self::HexSetup => "Ghostex Dictation",
+            Self::HeyGhostexSetup => "Hey Ghostex",
             Self::GhostexWay => "How Ghostex works",
             Self::CoordinatorsV2Intro => "Meet Coordinators v2",
             Self::GbotSettings => "Ghostex GBot Settings",
@@ -388,10 +388,6 @@ impl GpuiAppModalKind {
                 px(APP_MODAL_HOST_EXPORT_TRANSCRIPT_RESULT_WINDOW_WIDTH),
                 px(APP_MODAL_HOST_EXPORT_TRANSCRIPT_RESULT_WINDOW_HEIGHT),
             ),
-            Self::SessionHandoff => size(
-                px(crate::app::window::SESSION_HANDOFF_MODAL_WIDTH),
-                px(crate::app::window::SESSION_HANDOFF_MODAL_INITIAL_HEIGHT),
-            ),
             Self::MissingProjectFolder => size(
                 px(APP_MODAL_HOST_MISSING_PROJECT_FOLDER_WINDOW_WIDTH),
                 px(APP_MODAL_HOST_MISSING_PROJECT_FOLDER_WINDOW_HEIGHT),
@@ -489,6 +485,10 @@ impl GpuiAppModalKind {
             Self::HexSetup => size(
                 px(crate::app::window::HEX_SETUP_MODAL_WIDTH),
                 px(crate::app::window::HEX_SETUP_MODAL_INITIAL_HEIGHT),
+            ),
+            Self::HeyGhostexSetup => size(
+                px(crate::app::window::HEY_GHOSTEX_SETUP_MODAL_WIDTH),
+                px(crate::app::window::HEY_GHOSTEX_SETUP_MODAL_INITIAL_HEIGHT),
             ),
             Self::NativeModeIntro => size(
                 px(crate::app::window::NATIVE_MODE_INTRO_MODAL_WIDTH),
@@ -674,6 +674,7 @@ impl GpuiAppModalKind {
             | Self::NewBot
             | Self::NativeModeIntro
             | Self::HexSetup
+            | Self::HeyGhostexSetup
             | Self::GhostexWay
             | Self::CoordinatorsV2Intro
             | Self::TerminalPasteConfirm
@@ -737,7 +738,6 @@ impl GpuiAppModalKind {
             | Self::RenameWorktree
             | Self::SidebarSpaceEditor
             | Self::ExportTranscriptResult
-            | Self::SessionHandoff
             | Self::MissingProjectFolder => serde_json::json!({
                 "modal": self.modal_id(),
                 "type": "open",

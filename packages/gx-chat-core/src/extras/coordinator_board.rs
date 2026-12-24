@@ -1043,6 +1043,15 @@ pub fn settle_change(
     let mut effects = Vec::new();
     let prefix = match pending {
         crate::state::PendingBoardChange::Generic => "Board not changed",
+        crate::state::PendingBoardChange::Approve => "The agent was not told",
+        crate::state::PendingBoardChange::UndoApprove => "Approval not undone",
+        // Only the row's dimming, which holds here anyway.
+        crate::state::PendingBoardChange::ReviewOpened => return Some(Vec::new()),
+        crate::state::PendingBoardChange::NothingToCheck { id_lower } => {
+            state.extras.panels.inbox_review.cleared.remove(&id_lower);
+            state.core.request_publish();
+            "Not moved to Finished"
+        }
         crate::state::PendingBoardChange::MarkNoteSeen {
             key,
             id_lower,

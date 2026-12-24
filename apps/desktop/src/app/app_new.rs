@@ -424,6 +424,7 @@ impl GhostexGpuiApp {
                 command_close_after_done_generation: 0,
                 command_close_after_done_countdown_ticker_active: false,
                 gxserver_agent_settings_reconciliation_in_flight: false,
+                gxserver_unsent_level_retrying: false,
                 workspace_drop_feedback: None,
                 command_drop_feedback: None,
                 workspace_tab_drag_active: false,
@@ -570,6 +571,7 @@ impl GhostexGpuiApp {
                 agent_hook_status_request_in_flight: false,
                 agent_hook_status_request_queued: None,
                 native_sidebar: Default::default(),
+                swipe_keys: Default::default(),
                 native_docs: Default::default(),
                 canvas: Default::default(),
                 native_kanban: Default::default(),
@@ -579,6 +581,7 @@ impl GhostexGpuiApp {
                 native_beads: None,
                 floating_reveal: Default::default(),
                 ghostex_capture: Default::default(),
+                hey_ghostex: Default::default(),
                 panel_motion: Default::default(),
                 gx_store: Default::default(),
                 quick_access: Default::default(),
@@ -651,6 +654,7 @@ impl GhostexGpuiApp {
             );
             if lead {
                 this.initialize_ghostex_capture(cx);
+                this.initialize_hey_ghostex(cx);
             }
             let startup_activity_changed = this.restore_gpui_command_startup_activity_intents(
                 command_startup_activity_restore_intents,
@@ -689,6 +693,7 @@ impl GhostexGpuiApp {
             this.refresh_extensions_in_background(cx);
             this.start_titlebar_account_polling(cx);
             this.start_computer_load_polling(cx);
+            this.start_mac_permissions_watch(lead, cx);
             // Actions still on their way to gxserver, and their sidebar rows (app/pending_actions.rs).
             crate::app::pending_actions::attach(cx.weak_entity(), cx);
             this.refresh_gpui_command_close_after_done_timers(cx);

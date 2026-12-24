@@ -31,7 +31,7 @@ const AGENTS: Tab = ("agents", "Agents");
 const BACKGROUND_MODEL: Tab = ("backgroundModel", "Background model");
 const PROJECTS: Tab = ("projects", "Projects");
 const OPEN_TARGETS: Tab = ("openTargets", "Open In");
-const HOTKEYS: Tab = ("hotkeys", "Hotkeys");
+pub(super) const HOTKEYS: Tab = ("hotkeys", "Hotkeys");
 const INTEGRATIONS: Tab = ("integrations", "Integrations");
 pub(crate) const ABOUT: Tab = ("about", "About");
 const REMOTE: Tab = ("remote", "Devices");
@@ -68,7 +68,7 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         section: "config",
         section_title: "Config",
         title: "Agent approvals: Full permissions",
-        subtitle: "The older switch behind Skip permissions, kept for older Ghostex apps and phones: true while this computer's permission level (Settings > Permissions) is Skip permissions. Set the level instead. Only your own devices can raise it; agents can only lower it.",
+        subtitle: "The older switch behind Skip permissions, kept for older Ghostex apps and phones: true while this computer's permission level (Settings > Agent Permissions) is Skip permissions. Set the level instead. Only your own devices can raise it; agents can only lower it.",
         options: &[],
         user_only: false,
     },
@@ -856,7 +856,7 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         section: "sizeZoom",
         section_title: "Size & Zoom",
         title: "Display scale",
-        subtitle: "Linux only. How big the whole app is drawn: the header, menus, dialogs and web pages too. Automatic follows your desktop's display scale, also when it changes while Ghostex runs; pick a fixed one if Ghostex gets it wrong (a fixed one takes effect when Ghostex restarts). UI Scale applies on top. Default: Automatic.",
+        subtitle: "Linux only. How big the whole app is drawn: the header, menus, dialogs and web pages too. Automatic follows your desktop's display scale, also when it changes while Ghostex runs; pick a fixed one if Ghostex gets it wrong (a fixed one takes effect when Ghostex restarts). Scale applies on top. Default: Automatic.",
         options: crate::interface_scale::LINUX_DISPLAY_SCALE_OPTIONS,
         user_only: false,
     },
@@ -900,7 +900,7 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         section: "theming",
         section_title: "Themes",
         title: "Sidebar foreground color (derived)",
-        subtitle: "Derived from Background Contrast and Background Tint; change those instead.",
+        subtitle: "Worked out from your theme; change its colours in Settings > Themes instead.",
         options: &[],
         user_only: true,
     },
@@ -911,7 +911,7 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         section: "theming",
         section_title: "Themes",
         title: "Sidebar background color (derived)",
-        subtitle: "Derived from Background Contrast and Background Tint; change those instead.",
+        subtitle: "Worked out from your theme; change its colours in Settings > Themes instead.",
         options: &[],
         user_only: true,
     },

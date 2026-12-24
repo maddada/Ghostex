@@ -806,6 +806,8 @@ pub struct GhostexGpuiApp {
     Startup and Settings-open hydration may both ask local gxserver for canonical agent policy. Keep only a runtime in-flight guard here so a missing daemon row is not seeded twice concurrently; the persisted values still live only in gxserver plus the central shared Settings render cache.
     */
     pub(crate) gxserver_agent_settings_reconciliation_in_flight: bool,
+    /// A lower permission level is being sent again (modals/settings_save.rs).
+    pub(crate) gxserver_unsent_level_retrying: bool,
     pub(crate) workspace_drop_feedback: Option<WorkspaceDropFeedback>,
     pub(crate) command_drop_feedback: Option<CommandPaneDropFeedback>,
     pub(crate) workspace_tab_drag_active: bool,
@@ -1084,6 +1086,8 @@ pub struct GhostexGpuiApp {
     /// A status walk asked for while one was running (`Some(None)` = every agent), run when it ends.
     pub(crate) agent_hook_status_request_queued: Option<Option<Vec<String>>>,
     pub(crate) native_sidebar: crate::app::native_sidebar::state::NativeSidebarState,
+    /// The swipe or spin of the wheel under way (app/swipe_keys.rs).
+    pub(crate) swipe_keys: crate::app::swipe_keys::SwipeKeys,
     /// The native Kanban board's state; see app/native_kanban/.
     /// The native Docs view's state; see app/native_docs/.
     pub(crate) native_docs: crate::app::native_docs::state::NativeDocsState,
@@ -1101,6 +1105,7 @@ pub struct GhostexGpuiApp {
     pub(crate) native_beads: Option<gpui::Entity<crate::app::native_beads::BeadsView>>,
     pub(crate) floating_reveal: crate::app::floating_reveal::model::FloatingRevealState,
     pub(crate) ghostex_capture: crate::app::ghostex_capture::GhostexCaptureState,
+    pub(crate) hey_ghostex: crate::app::hey_ghostex::HeyGhostex,
     pub(crate) panel_motion: crate::app::panel_motion::PanelMotions,
     pub(crate) gx_store: crate::app::gx_store::GxStoreHost,
     pub(crate) quick_access: crate::app::quick_access::host::QuickAccessHost,

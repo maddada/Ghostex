@@ -601,6 +601,17 @@ pub(crate) fn project_presentation_session_with_local_lookups(
     );
     output.insert("projectId".to_string(), value_field(session, "projectId"));
     output.insert("sessionId".to_string(), value_field(session, "sessionId"));
+    // The refs this chat had before it moved to this project or computer, so an old link finds it
+    // without the computer it left (gx-core session_deep_link.rs).
+    if let Some(refs) = session
+        .pointer(&format!(
+            "/runtimeSettings/{}",
+            crate::no_project::moved_refs::MOVED_FROM_REFS_KEY
+        ))
+        .filter(|refs| refs.as_array().is_some_and(|refs| !refs.is_empty()))
+    {
+        output.insert("movedFromRefs".to_string(), refs.clone());
+    }
     if let Some(provider) = search_session_persistence_provider(session) {
         output.insert(
             "sessionPersistenceProvider".to_string(),
@@ -679,6 +690,7 @@ pub(crate) fn project_presentation_session_with_local_lookups(
                 && !is_flow_chat,
         ),
     );
+    crate::agents::subworker_links::insert_remote_subworker_fields(&mut output, session);
     insert_optional_string(
         &mut output,
         "workingStartedAt",

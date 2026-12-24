@@ -215,6 +215,19 @@ impl GhostexGpuiApp {
             }
             return;
         }
+        // Shared code that opens a chat it just made or moved (gx_store/chat_move.rs).
+        if command["type"] == "focusSession" {
+            // Its row may not have reached this list yet, so the id names the chat on its own.
+            let row_id = command["sessionId"].as_str().unwrap_or_default();
+            let session = self
+                .gx_store
+                .session_key_for_row(row_id)
+                .or_else(|| ghostex_gx_core::SessionKey::parse_sidebar_session_id(row_id));
+            if let Some(session) = session {
+                self.web_open_session(session, cx);
+            }
+            return;
+        }
         log::info!("sidebar command not handled on web: {}", command["type"]);
     }
 
@@ -372,7 +385,8 @@ impl GhostexGpuiApp {
             })
             .unwrap_or_default();
         let items = if action.is_none() {
-            self.with_native_sidebar_chief_rows(session_id, items, cx)
+            let items = self.with_native_sidebar_chief_rows(session_id, items, cx);
+            self.gx_store_with_place_rows(session_id, items)
         } else {
             items
         };

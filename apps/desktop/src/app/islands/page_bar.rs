@@ -11,10 +11,11 @@ use gpui_component::input::{Escape, Input, InputEvent, InputState};
 use gpui_component::{Sizable as _, Size as ComponentSize};
 
 use super::bar::{button, still_button, text_width};
-use super::page_cover::{cover_of, shown_address};
+use super::page_cover::shown_address;
 use super::pages::PageKey;
 use super::stage::{Favicon, IslandsStage, KeyboardLeft};
 use crate::GhostexGpuiApp;
+use crate::app::broadcast_cover::browser_tab_cover;
 use crate::app::consts::{
     BROWSER_ICON_CHEVRON_RIGHT, BROWSER_ICON_RELOAD, BROWSER_KEY_CONTEXT,
     TITLEBAR_ICON_CHEVRON_LEFT,
@@ -91,7 +92,7 @@ enum FieldMenu {
 
 impl PageFace {
     pub(super) fn of(tab: &BrowserTab) -> Self {
-        let covered = cover_of(tab).is_some();
+        let covered = browser_tab_cover(tab).is_some();
         let address = match covered {
             true => shown_address(tab),
             false => tab.address_value(),
@@ -165,7 +166,7 @@ impl IslandsStage {
                 "reload",
                 BROWSER_ICON_RELOAD,
                 "Reload",
-                "⌘R",
+                "cmd+r",
                 PageWish::Reload,
                 true,
             )
@@ -176,12 +177,19 @@ impl IslandsStage {
             .flex()
             .items_center()
             .gap(px(GAP))
-            .child(press("back", back, "Back", "⌘[", PageWish::Back, face.back))
+            .child(press(
+                "back",
+                back,
+                "Back",
+                "cmd+[",
+                PageWish::Back,
+                face.back,
+            ))
             .child(press(
                 "forward",
                 forward,
                 "Forward",
-                "⌘]",
+                "cmd+]",
                 PageWish::Forward,
                 face.forward,
             ))

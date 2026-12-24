@@ -98,6 +98,9 @@ pub(crate) const PEER_ALLOWED_ENDPOINTS: &[&str] = &[
     // That coordinator's gxserver reads the thread's card and wait here; this computer answers only
     // for a session a coordinator on the calling computer started (coordinators/remote_relay.rs).
     "/api/readRemoteThreadWait",
+    // That computer's gxserver reads and closes its own subworkers here (agents/subworker_links/
+    // remote.rs). Never relayed.
+    "/api/subworkerSessions",
     // Repoints `remoteCoordinatorThreadOf` on a session here when its coordinator computer moves
     // the remote thread link to another coordinator on that same computer. Never relayed.
     "/api/repointRemoteCoordinatorThread",
@@ -189,6 +192,12 @@ pub(crate) fn board_action(body: &serde_json::Value) -> bool {
                 | "move"
                 | "tag"
                 | "beingBuiltDrop"
+                // The Inbox's Review section (session_needs_you/review.rs).
+                | "approve"
+                | "undoApprove"
+                | "opened"
+                | "nothingToCheck"
+                | "check"
         )
     )
 }

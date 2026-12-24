@@ -160,6 +160,11 @@ impl GhostexGpuiApp {
             self.move_native_sidebar_session_to_project(&command["message"], cx);
             return;
         }
+        // Its own line, or back with its project (gx_store/chat_places.rs).
+        if command["type"] == "placeSession" {
+            self.gx_store_place_session(&command, cx);
+            return;
+        }
         // Bring back a fork to its parent chat (bring_back_fork.rs, Q5394).
         if command["type"] == "command" && command["message"]["type"] == "bringBackFork" {
             self.bring_back_native_sidebar_fork(&command["message"], cx);
@@ -227,7 +232,7 @@ impl GhostexGpuiApp {
             }
             return;
         }
-        // The rail's Remote screen menu: Settings › Devices on its Remote screen tab.
+        // The rail's Remote screen menu: Settings › Devices on its Remote screen page.
         #[cfg(not(ghostex_web))]
         if command["type"] == "connectForScreen" {
             self.connect_for_full_access(cx);
@@ -266,7 +271,7 @@ impl GhostexGpuiApp {
         if self.gx_store_run_sidebar_accounts(&command, cx) {
             return;
         }
-        // Git, worktree and Handoff / Export menu items (gx_store/git/actions.rs).
+        // Git, worktree and Export menu items (gx_store/git/actions.rs).
         if self.gx_store_run_sidebar_git(&command, cx) {
             return;
         }

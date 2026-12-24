@@ -387,14 +387,36 @@ impl GhostexGpuiApp {
         }
         let host = self.gx_store_menu_host();
         let now_ms = super::host::now_ms();
-        let unified = self.gx_store.unified_sidebar.row_menu_in_list(
-            &self.gx_store.core,
-            &host,
-            session_id,
-            action,
-            self.flow_rows_below(session_id),
-            now_ms,
-        );
+        // In Ghostex Flow the rows under this one, and the others selected with it, are the ones of
+        // its lane, from whichever computers.
+        let list = &self.gx_store.sidebar_list;
+        let lanes = list.model().lanes_view().map(|lanes| {
+            SidebarMenus::new(&self.gx_store.core, lanes, &list.last_inputs, &host, now_ms)
+        });
+        let selected = &list.last_inputs.ui.selected_session_ids;
+        let is_selected = action.is_none() && selected.iter().any(|id| id == session_id);
+        let bulk = lanes
+            .as_ref()
+            .filter(|_| is_selected)
+            .and_then(SidebarMenus::bulk_menu);
+        let bulk = bulk.map(|rows| {
+            rows.iter()
+                .map(ghostex_gx_core::MenuItem::to_json)
+                .collect()
+        });
+        let is_bulk = bulk.is_some();
+        let unified = bulk.or_else(|| {
+            self.gx_store.unified_sidebar.row_menu_in_list(
+                &self.gx_store.core,
+                &host,
+                session_id,
+                action,
+                lanes
+                    .as_ref()
+                    .and_then(|lanes| lanes.rows_drawn_below(session_id)),
+                now_ms,
+            )
+        });
         let items = unified.or_else(|| {
             let list = &self.gx_store.sidebar_list;
             let menus = SidebarMenus::new(
@@ -418,8 +440,8 @@ impl GhostexGpuiApp {
         // A row the list no longer draws answers with nothing, which closes the panel, exactly as
         // the TypeScript's empty reply did.
         let items = items.unwrap_or_default();
-        // Classic's own row, which the phone's menu and Flow's never have (app/session_popup/).
-        let items = if action.is_none() && !self.islands_on() {
+        // The desktop's own row, which the phone's menu never has (app/session_popup/).
+        let items = if action.is_none() {
             popup_row_into_quick_row(crate::app::session_popup::with_open_in_new_window_row(
                 items, session_id,
             ))
@@ -428,7 +450,13 @@ impl GhostexGpuiApp {
         };
         if action.is_none() {
             let items = self.with_native_sidebar_chief_rows(session_id, items, cx);
-            self.with_flow_chat_rows(session_id, items)
+            match is_bulk {
+                true => items,
+                false => {
+                    let items = self.gx_store_with_place_rows(session_id, items);
+                    self.with_flow_chat_rows(session_id, items)
+                }
+            }
         } else {
             items
         }

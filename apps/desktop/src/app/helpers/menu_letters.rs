@@ -1,0 +1,100 @@
+//! The key a menu row shows at its right (its hotkey, or its action's letter), and the keys that pick by letter
+//! (gx-core `menu_letters`, which has the user's words and says which action gets which letter).
+//!
+//! CDXC:ContextMenus 2026-12-24 WHY: a letter only ever asks "Are you sure?"; Enter or a click
+//! answers. GPUI on X11 reports a key held down as fresh presses (`is_held` is always false there),
+//! so a letter that also answered would close or delete by being held for half a second.
+
+use ghostex_gx_core::menu_letters::{MenuLetter, pressed_letter};
+use gpui::{
+    App, Div, FontWeight, Hsla, IntoElement, KeyDownEvent, Keystroke, ParentElement as _,
+    SharedString, Styled as _, Window, div, px,
+};
+
+/// What a menu row shows in its key column: its own hotkey, else its letter as a capital.
+pub(crate) fn menu_row_key(
+    letter: Option<MenuLetter>,
+    hotkey: Option<&str>,
+) -> Option<SharedString> {
+    hotkey
+        .filter(|hotkey| !hotkey.is_empty())
+        .map(|hotkey| hotkey.to_owned().into())
+        .or_else(|| letter.map(|letter| letter.letter.to_ascii_uppercase().to_string().into()))
+}
+
+/// The size of the text in the key column, before the menu's scale.
+pub(crate) const MENU_KEY_TEXT: f32 = 12.0;
+
+/// The key column's cell, which goes right after the row's label (a `flex_1`) and before the
+/// column of its arrow or tick, so every key of a menu ends at the same place.
+pub(crate) fn menu_key_cell(key: SharedString, foreground: Hsla, scale: f32) -> Div {
+    div()
+        .flex_none()
+        .pl(px(8.0 * scale))
+        .whitespace_nowrap()
+        .text_size(px(MENU_KEY_TEXT * scale))
+        .font_weight(FontWeight::NORMAL)
+        .text_color(foreground.opacity(0.55))
+        .child(key)
+}
+
+/// A tile's letter, in the corner over its icon and label (the tile is `relative`).
+pub(crate) fn menu_tile_letter(letter: MenuLetter, foreground: Hsla, scale: f32) -> Div {
+    div()
+        .absolute()
+        .top(px(3.0 * scale))
+        .right(px(5.0 * scale))
+        .text_size(px(11.0 * scale))
+        .line_height(px(12.0 * scale))
+        .text_color(foreground.opacity(0.55))
+        .children(menu_row_key(Some(letter), None))
+}
+
+/// Whether `keystroke` types something and nothing more: a letter, digit, sign or space without
+/// Cmd, Ctrl or Alt. An open menu keeps such a key from the chat box or terminal behind it.
+pub(crate) fn types_a_character(keystroke: &Keystroke) -> bool {
+    let modifiers = keystroke.modifiers;
+    !modifiers.control
+        && !modifiers.platform
+        && !modifiers.alt
+        && !modifiers.function
+        && (keystroke.key == "space" || keystroke.key.chars().count() == 1)
+}
+
+/// The letter a key press picks a menu row with. A key still held down picks nothing more.
+pub(crate) fn picked_menu_letter(event: &KeyDownEvent) -> Option<char> {
+    (!event.is_held && types_a_character(&event.keystroke))
+        .then(|| pressed_letter(&event.keystroke.key))
+        .flatten()
+}
+
+/// Reads the letters of a menu that never takes the keyboard: part of the menu in the window that
+/// has the keyboard, where it draws nothing. A key that types something there is the menu's, not
+/// the chat box's or the terminal's behind it, and a letter goes to `pick`. It reads for as long as
+/// it is drawn, so a menu that goes away with its view (another session opened with a hotkey) never
+/// keeps the keys.
+pub(crate) fn menu_letter_reader(
+    id: &'static str,
+    pick: impl Fn(char, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    gpui::canvas(
+        move |_, window, cx| {
+            window.use_keyed_state(id, cx, |window, cx| {
+                let here = window.window_handle();
+                cx.intercept_keystrokes(move |event, window, cx| {
+                    if Window::window_handle(window) != here || !types_a_character(&event.keystroke)
+                    {
+                        return;
+                    }
+                    cx.stop_propagation();
+                    if let Some(letter) = pressed_letter(&event.keystroke.key) {
+                        pick(letter, window, cx);
+                    }
+                })
+            });
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .size_0()
+}

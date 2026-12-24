@@ -9,6 +9,7 @@ mod folder_watch_macos;
 #[cfg(any(windows, target_os = "macos"))]
 mod folder_watch_shared;
 pub(crate) mod git_program;
+pub(crate) mod kept_file;
 #[cfg(windows)]
 pub(crate) mod launch_context;
 #[cfg(target_os = "linux")]

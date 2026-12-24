@@ -12,7 +12,10 @@
 //!                                     island MoveToLane 2, MoveToNewLane, Ungroup
 //! {"key":"cmd-alt-right"}             a key press
 //! {"type":"hello"}                    text into whatever has the keyboard
-//! {"move":{"x":1,"y":2}}  {"click":{"x":1,"y":2,"count":1,"right":false}}
+//! {"move":{"x":1,"y":2}}  {"click":{"x":1,"y":2,"count":1,"right":false,"alt":false}}   "cmd" and
+//!                                     "shift" too, which select rows
+//! {"in_popup":{"click":{"x":1,"y":2}}}   a press or gesture in the popup opened last
+//! {"ask_docs":"how do I ..."}        opens the Docs window and asks there
 //! {"drag":{"x":1,"y":2,"to_x":3,"to_y":4,"ms":400,"hold":false}}   hold: do not let go
 //! {"release":{"x":3,"y":4}}
 //! {"swipe":{"x":900,"y":500,"dx":-400,"dy":0,"ms":180}}   two fingers, without coasting
@@ -66,6 +69,12 @@ struct Click {
     count: Option<usize>,
     #[serde(default)]
     right: bool,
+    #[serde(default)]
+    alt: bool,
+    #[serde(default)]
+    cmd: bool,
+    #[serde(default)]
+    shift: bool,
 }
 
 #[derive(Deserialize)]
@@ -116,6 +125,8 @@ enum Command {
     Release(At),
     Swipe(Swipe),
     Pinch(Pinch),
+    InPopup(Box<Command>),
+    AskDocs(String),
     Wait(u64),
     State,
 }
@@ -149,7 +160,7 @@ pub(crate) fn listen(window: &Window, cx: &mut Context<GhostexGpuiApp>) {
     let window = window.window_handle();
     cx.spawn(async move |app, cx| {
         while let Some(request) = requests.next().await {
-            let answer = run(request.command, &app, window, cx).await;
+            let answer = run(&request.command, &app, window, cx).await;
             let answer = answer.unwrap_or_else(|error| json!({ "error": error.to_string() }));
             let _ = request.reply.send(answer);
         }
@@ -261,23 +272,38 @@ fn moved(at: At, pressed: bool) -> PlatformInput {
     })
 }
 
-fn down(at: At, button: MouseButton, click_count: usize) -> PlatformInput {
+fn down(at: At, button: MouseButton, click_count: usize, alt: bool) -> PlatformInput {
     PlatformInput::MouseDown(MouseDownEvent {
         button,
         position: point(px(at.x), px(at.y)),
-        modifiers: Modifiers::default(),
+        modifiers: Modifiers {
+            alt,
+            ..Default::default()
+        },
         click_count,
         first_mouse: false,
     })
 }
 
-fn up(at: At, button: MouseButton, click_count: usize) -> PlatformInput {
+fn up(at: At, button: MouseButton, click_count: usize, alt: bool) -> PlatformInput {
     PlatformInput::MouseUp(MouseUpEvent {
         button,
         position: point(px(at.x), px(at.y)),
-        modifiers: Modifiers::default(),
+        modifiers: Modifiers {
+            alt,
+            ..Default::default()
+        },
         click_count,
     })
+}
+
+fn holding(mut event: PlatformInput, held: Modifiers) -> PlatformInput {
+    match &mut event {
+        PlatformInput::MouseDown(event) => event.modifiers = held,
+        PlatformInput::MouseUp(event) => event.modifiers = held,
+        _ => {}
+    }
+    event
 }
 
 fn scrolled(at: At, dx: f32, dy: f32, touch_phase: TouchPhase) -> PlatformInput {
@@ -303,7 +329,21 @@ fn events(command: &Command) -> Vec<(f32, PlatformInput)> {
     let steps = |ms: f32| (ms / STEP).round().max(4.0) as usize;
     match *command {
         Command::Move(at) => vec![(0.0, moved(at, false))],
-        Command::Click(Click { x, y, count, right }) => {
+        Command::Click(Click {
+            x,
+            y,
+            count,
+            right,
+            alt,
+            cmd,
+            shift,
+        }) => {
+            let held = Modifiers {
+                alt,
+                platform: cmd,
+                shift,
+                ..Modifiers::default()
+            };
             let at = At { x, y };
             let button = if right {
                 MouseButton::Right
@@ -312,8 +352,8 @@ fn events(command: &Command) -> Vec<(f32, PlatformInput)> {
             };
             let mut events = vec![(0.0, moved(at, false))];
             for n in 1..=count.unwrap_or(1) {
-                events.push((30.0, down(at, button, n)));
-                events.push((30.0, up(at, button, n)));
+                events.push((30.0, holding(down(at, button, n, alt), held)));
+                events.push((30.0, holding(up(at, button, n, alt), held)));
             }
             events
         }
@@ -329,7 +369,7 @@ fn events(command: &Command) -> Vec<(f32, PlatformInput)> {
             let n = steps(drag.ms.max(120.0));
             let mut events = vec![
                 (0.0, moved(from, false)),
-                (30.0, down(from, MouseButton::Left, 1)),
+                (30.0, down(from, MouseButton::Left, 1, false)),
             ];
             for i in 1..=n {
                 let t = i as f32 / n as f32;
@@ -340,11 +380,11 @@ fn events(command: &Command) -> Vec<(f32, PlatformInput)> {
                 events.push((STEP, moved(at, true)));
             }
             if !drag.hold {
-                events.push((250.0, up(to, MouseButton::Left, 1)));
+                events.push((250.0, up(to, MouseButton::Left, 1, false)));
             }
             events
         }
-        Command::Release(at) => vec![(0.0, up(at, MouseButton::Left, 1))],
+        Command::Release(at) => vec![(0.0, up(at, MouseButton::Left, 1, false))],
         Command::Swipe(Swipe { x, y, dx, dy, ms }) => {
             let at = At { x, y };
             let n = steps(ms.max(60.0));
@@ -375,13 +415,13 @@ fn events(command: &Command) -> Vec<(f32, PlatformInput)> {
 }
 
 async fn run(
-    command: Command,
+    command: &Command,
     app: &WeakEntity<GhostexGpuiApp>,
     window: AnyWindowHandle,
     cx: &mut AsyncApp,
 ) -> anyhow::Result<Value> {
     let did = json!({ "ok": true });
-    match &command {
+    match command {
         Command::Islands(on) => {
             app.update(cx, |app, cx| app.set_islands_on(*on, cx))?;
             Ok(did)
@@ -433,6 +473,21 @@ async fn run(
             }
             Ok(did)
         }
+        Command::InPopup(command) => {
+            let popup = app.update(cx, |app, _| {
+                app.session_popups.iter().last().map(|popup| popup.window)
+            })?;
+            let popup = popup.ok_or_else(|| anyhow::anyhow!("no popup is open"))?;
+            Box::pin(run(command, app, popup, cx)).await
+        }
+        Command::AskDocs(question) => {
+            app.update(cx, |app, cx| app.open_docs_window(None, None, cx))?;
+            pause(800.0, cx).await;
+            app.update(cx, |app, cx| {
+                app.ask_ghostex_ai_from_docs(question.clone(), cx)
+            })?;
+            Ok(did)
+        }
         Command::Wait(ms) => {
             pause(*ms as f32, cx).await;
             Ok(did)
@@ -470,6 +525,23 @@ impl GhostexGpuiApp {
             "offered": self.islands_offered(),
             "frames": FRAMES.load(Ordering::Relaxed),
         });
+        let popups = self.session_popups.iter().map(|popup| {
+            let tabs = popup.keys_in_order().into_iter().map(|key| {
+                let shell = self.session_popup_shell_session(&key);
+                json!({
+                    "session": key.to_sidebar_session_id(),
+                    "on_show": popup.visible_keys().contains(&key),
+                    "drawn": shell.is_some_and(|shell| match self.is_island_shell_session(shell) {
+                        true => self.render_popped_out(shell, cx).is_some(),
+                        false => true,
+                    }),
+                    "of_flow": shell.is_some_and(|shell| self.is_island_shell_session(shell)),
+                    "in_step": self.popped_out_in_step(&key),
+                })
+            });
+            json!({ "pinned": popup.pinned, "tabs": tabs.collect::<Vec<_>>() })
+        });
+        state["popups"] = popups.collect();
         let Some(stage) = self.islands.stage.as_ref().map(|stage| stage.read(cx)) else {
             return state;
         };

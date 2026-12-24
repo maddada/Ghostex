@@ -30,7 +30,9 @@
 //! The phone draws the same pill and list in apps/mobile/app/src/chat/native/cards/SentHistorySheet.tsx. Change them together.
 
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
+use crate::app::helpers::menu_letters::{menu_key_cell, menu_letter_reader, menu_row_key};
 use crate::app::native_chat::cursor::ChatCursor as _;
+use ghostex_gx_core::menu_letters::{MenuLabel, MenuLetter, menu_letters};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AppContext as _, Bounds, Context, InteractiveElement as _, IntoElement,
@@ -74,6 +76,18 @@ const CARD_MENU_MIN_WIDTH: f32 = 200.0;
 enum CardMenuRow {
     Action(&'static str, &'static str, Value),
     Separator,
+}
+
+/// The letter each row is picked with (gx-core menu_letters.rs).
+fn sent_card_menu_letters(rows: &[CardMenuRow]) -> Vec<Option<MenuLetter>> {
+    let labels: Vec<_> = rows
+        .iter()
+        .map(|row| match row {
+            CardMenuRow::Action(label, ..) => Some(MenuLabel::english(label)),
+            CardMenuRow::Separator => None,
+        })
+        .collect();
+    menu_letters(&labels)
 }
 
 /// The gray chat bubble beside a card's own words.
@@ -912,6 +926,7 @@ impl NativeChatView {
         if !self.in_subagent
             && self.snapshot["rewindAvailable"] == true
             && self.snapshot["rewindEnabled"] == true
+            && item["beforeChange"] != true
         {
             branch.push(CardMenuRow::Action(
                 "Rewind to here",
@@ -981,10 +996,12 @@ impl NativeChatView {
         let s = p.scale;
         let glass = super::option_menu::ChatMenuGlass::in_window(p);
         let id = text(item, "id");
+        let letters = sent_card_menu_letters(&self.sent_card_menu_rows(item));
         let rows: Vec<AnyElement> = self
             .sent_card_menu_rows(item)
             .into_iter()
-            .map(|row| match row {
+            .zip(letters)
+            .map(|(row, letter)| match row {
                 CardMenuRow::Separator => div()
                     .flex_shrink_0()
                     .h(px(CARD_MENU_SEPARATOR * s))
@@ -1020,10 +1037,15 @@ impl NativeChatView {
                             .size(px(14.0 * s))
                             .text_color(glass.ink),
                     )
-                    .child(label)
+                    .child(div().flex_1().child(label))
+                    .children(
+                        menu_row_key(letter, None)
+                            .map(|key| menu_key_cell(key, glass.ink.into(), s)),
+                    )
                     .into_any_element(),
             })
             .collect();
+        let view = cx.weak_entity();
         div()
             .id(SharedString::from(format!("sent-card-menu:{id}")))
             .role(gpui::Role::Menu)
@@ -1050,8 +1072,31 @@ impl NativeChatView {
                     }
                 }),
             )
+            // History's search field has the keyboard.
+            .child(menu_letter_reader(
+                "sent-card-menu-letters",
+                move |letter, _, cx| {
+                    let _ = view.update(cx, |chat, cx| chat.pick_sent_card_letter(letter, cx));
+                },
+            ))
             .children(rows)
             .into_any_element()
+    }
+
+    /// An action's letter pressed while a card's ⋯ menu is open: what a click on its row does.
+    fn pick_sent_card_letter(&mut self, letter: char, cx: &mut Context<Self>) {
+        let Some(item) = self.sent_card_menu_item() else {
+            return;
+        };
+        let rows = self.sent_card_menu_rows(&item);
+        let picked = sent_card_menu_letters(&rows)
+            .iter()
+            .position(|row| row.is_some_and(|row| row.letter == letter));
+        if let Some(CardMenuRow::Action(_, _, command)) = picked.map(|index| &rows[index]) {
+            self.sent_history_card_menu = None;
+            self.run_sent_card_command(command, cx);
+            cx.notify();
+        }
     }
 
     /// A card button's command, run as the message menu runs its rows (actions.rs). Copy keeps the

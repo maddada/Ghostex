@@ -48,7 +48,7 @@ they ask for one.
    ```
 
    `set` sends the change through the running desktop app, so it is applied
-   exactly like a save in the Settings modal and the command prints the old and
+   exactly like a save in the Settings window and the command prints the old and
    new value once the app has written it. Report that line to the user.
 
 4. To restyle Ghostex ("make it darker", "a blue theme", "more see-through",
@@ -99,7 +99,8 @@ they ask for one.
      opacity); `default` puts the theme's own back. To tone
      lines down, lower `border` and `divider` a point or two; to make grey
      text easier to read, raise `mutedText`. The user also finds them in
-     Settings > Themes > Fine-tune colours. They change the computer and the
+     Settings > Themes > Power User Flags > Fine-tune colours (shown on Experience >
+     Advanced, or once one is changed). They change the computer and the
      web app, not the phone.
    - Only the settings and colours `read` lists can change: say so instead of
      editing files for anything else.
@@ -156,7 +157,7 @@ they ask for one.
    guide promises is
    missing from the playbook, say so: a coordinator only learns it from there.
    Threads on another computer need that computer connected in Settings >
-   Devices > Saved computers with Agent access on (`ghostex computers` lists
+   Devices > Computers this machine connects to with Agent access on (`ghostex computers` lists
    them) and Ghostex 10.44 or later on both computers.
 
    To check a connection, open Settings > Devices, or run
@@ -165,17 +166,16 @@ they ask for one.
    access switch are not live tests.
 
    For a question about using several computers together (one sidebar with
-   the same projects and sessions, continuing a conversation on another
+   the same projects and sessions, continuing a chat on another
    computer, agents on different computers talking to each other), answer
    from "Several computers as one workspace" at the top of the Remote
    machines section of `ghostex guide features`. In short: all of it works
    today. A coordinator's threads can run on another computer and report
    back (`ghostex coordinator start-thread --computer <name>`); any agent can
    message sessions on another computer (`ghostex agents send <ref>`, refs
-   from `ghostex sessions --computer <name>`); a conversation can be handed
-   over to another computer with Handoff / Export > Handoff to an agent >
-   Destination > Change… (a new session there with the conversation
-   attached, not the running one); and projects and sessions share one
+   from `ghostex sessions --computer <name>`); a chat can move
+   to another computer from the pill above its chat box that names the
+   project (click it, then the computer: the same chat goes on there); and projects and sessions share one
    sidebar unless Computers (`sidebarSeparateByMachine`) is set to A tab each.
 
 8. When the user wants an app connected ("connect my Slack", "can you read my
@@ -205,7 +205,7 @@ they ask for one.
 - Never edit `native-sidebar-settings.json`, the Ghostty config, or any other
   Ghostex file directly. If `ghostex settings set` says the desktop app is not
   running, tell the user to open Ghostex and offer to retry.
-- Use the app's own names: Code, Browser, Beads (once Kanban), Automate, Files
+- Use the app's own names: VS Code, Browser, Beads (once Kanban), Automate, Files
   and Changes are views in the side panel; Quick Access is Cmd+Shift+P; Session Chat is the chat
   view of an agent session. Say "computer", not "Mac", unless the feature is
   macOS-only.
