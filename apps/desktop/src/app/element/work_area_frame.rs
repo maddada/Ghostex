@@ -620,54 +620,51 @@ pub(crate) fn work_area_ground_card(cards: GroundCards, radius: Pixels) -> impl 
     .size_full()
 }
 
+/// The ground as rectangles that do not overlap: `bounds` right of `left`, and all of it above
+/// `top`, but for the `cards`.
 #[cfg(not(ghostex_web))]
-#[derive(PartialEq)]
-struct GlassGroundPathKey {
+fn glass_ground_rects(
     bounds: Bounds<Pixels>,
     left: Pixels,
     top: Pixels,
-    cards: Vec<(Bounds<Pixels>, Pixels)>,
-}
-
-#[cfg(not(ghostex_web))]
-thread_local! {
-    static GLASS_GROUND_PATHS: RefCell<HashMap<u64, (GlassGroundPathKey, gpui::Path<Pixels>)>> =
-        RefCell::new(HashMap::new());
-}
-
-#[cfg(not(ghostex_web))]
-fn glass_ground_path(key: &GlassGroundPathKey) -> Option<gpui::Path<Pixels>> {
-    let GlassGroundPathKey {
-        bounds,
-        left,
-        top,
-        cards,
-    } = key;
-    // Even-odd takes a card out only where the ground is, so the ground goes on for as far as a
-    // card hangs out of the window, and the mask it is painted in cuts it off.
-    let far = cards.iter().fold(bounds.bottom_right(), |far, (card, _)| {
-        far.max(&card.bottom_right())
-    });
-    let mut ground =
-        PathBuilder::fill().with_style(gpui::PathStyle::Fill(gpui::FillOptions::even_odd()));
-    ground.move_to(bounds.origin);
-    ground.line_to(point(far.x, bounds.top()));
-    ground.line_to(far);
-    ground.line_to(point(*left, far.y));
-    ground.line_to(point(*left, *top));
-    ground.line_to(point(bounds.left(), *top));
-    ground.close();
-    for (card, radius) in cards {
-        add_rounded_rect(&mut ground, *card, *radius);
+    cards: &[(Bounds<Pixels>, Pixels)],
+) -> Vec<Bounds<Pixels>> {
+    let mut edges = vec![bounds.top(), top, bounds.bottom()];
+    edges.extend(
+        cards
+            .iter()
+            .flat_map(|(card, _)| [card.top(), card.bottom()]),
+    );
+    edges.retain(|y| *y >= bounds.top() && *y <= bounds.bottom());
+    edges.sort_by(|a, b| a.as_f32().total_cmp(&b.as_f32()));
+    edges.dedup();
+    let mut rects = Vec::new();
+    for band in edges.windows(2) {
+        let (from, to) = (band[0], band[1]);
+        let mut inside: Vec<_> = cards
+            .iter()
+            .filter(|(card, _)| card.top() <= from && card.bottom() >= to)
+            .map(|(card, _)| (card.left(), card.right()))
+            .collect();
+        inside.sort_by(|a, b| a.0.as_f32().total_cmp(&b.0.as_f32()));
+        inside.push((bounds.right(), bounds.right()));
+        let mut x = if from < top { bounds.left() } else { left };
+        for (card_left, card_right) in inside {
+            let end = card_left.min(bounds.right());
+            if end > x {
+                rects.push(Bounds::from_corners(point(x, from), point(end, to)));
+            }
+            x = x.max(card_right);
+        }
     }
-    ground.build().ok()
+    rects
 }
 
 /// The sidebar's tint under a work area with no card of its own: the strip above the sidebar, then
 /// everything right of it but the `cards` (Flow's islands), which tint themselves. `beside_rail` is
 /// the rail's width while nothing is between the two.
 ///
-/// CDXC:Islands 2026-12-24 WHY: this tinted the ground under the islands too, and an island's own tint on top of it hid the artwork or the desktop behind its chat almost completely (user: "the bg of the chat transcript isn't transparent it looks like. this has to match how it was in classic layout"). The cards are left out for the reason the gutter is a ring (CDXC:Workarea 2026-11-05 above). They are read in paint, after every card is laid out, and kept for the frames in which the cached strip is not.
+/// CDXC:Islands 2026-12-24 WHY: this tinted the ground under the islands too, and an island's own tint on top of it hid the artwork or the desktop behind its chat almost completely (user: "the bg of the chat transcript isn't transparent it looks like. this has to match how it was in classic layout"). The cards are left out for the reason the gutter is a ring (CDXC:Workarea 2026-11-05 above). They are read in paint, after every card is laid out, and kept for the frames in which the cached strip is not. Rectangles and not one path with holes like the gutter: where two islands overlap, as while one is dragged, such a path is filled again.
 #[cfg(not(ghostex_web))]
 pub(crate) fn work_area_frame_glass_ground(
     beside_rail: Option<f32>,
@@ -689,29 +686,26 @@ pub(crate) fn work_area_frame_glass_ground(
                     bounds.top() + px(WORK_AREA_FRAME_MARGIN),
                 ),
             };
-            let key = GlassGroundPathKey {
-                bounds,
-                left,
-                top,
-                cards: cards.borrow().clone(),
-            };
-            let path = GLASS_GROUND_PATHS.with(|cache| {
-                let mut cache = cache.borrow_mut();
-                if let Some((drawn, path)) = cache.get(&win_key)
-                    && *drawn == key
-                {
-                    return Some(path.clone());
-                }
-                let path = glass_ground_path(&key)?;
-                cache.insert(win_key, (key, path.clone()));
-                Some(path)
-            });
-            let Some(ground) = path else {
-                return;
-            };
-            window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
-                window.paint_path(ground, sidebar_glass_tint());
-            });
+            let cards = cards.borrow();
+            let tint = sidebar_glass_tint();
+            for rect in glass_ground_rects(bounds, left, top, &cards) {
+                window.paint_quad(gpui::fill(rect, tint));
+            }
+            // What a card's rounded corners leave free: the inner edge of a border around the
+            // card has the card's shape, and the mask leaves only the corners of the border.
+            for (card, radius) in cards.iter() {
+                let corners = gpui::ContentMask { bounds: *card };
+                window.with_content_mask(Some(corners), |window| {
+                    window.paint_quad(gpui::quad(
+                        card.dilate(*radius),
+                        *radius * 2.0,
+                        gpui::transparent_black(),
+                        *radius,
+                        tint,
+                        gpui::BorderStyle::Solid,
+                    ));
+                });
+            }
         },
     )
     .absolute()
@@ -803,8 +797,6 @@ pub(crate) fn forget_work_area_frame_window(window_id: gpui::WindowId) {
     GLASS_GUTTER_PATHS.with(|cache| cache.borrow_mut().remove(&key));
     NOTCHED_FILL_PATHS.with(|cache| cache.borrow_mut().remove(&key));
     NOTCH_OVERLAY_PATHS.with(|cache| cache.borrow_mut().remove(&key));
-    #[cfg(not(ghostex_web))]
-    GLASS_GROUND_PATHS.with(|cache| cache.borrow_mut().remove(&key));
     NOTCH_BAND_SPACER_PATHS.with(|cache| cache.borrow_mut().remove(&key));
 }
 
@@ -816,53 +808,43 @@ mod glass_ground_tests {
         Bounds::new(point(px(x), px(y)), gpui::size(px(w), px(h)))
     }
 
-    /// How many times the ground's tint is painted at a point.
-    fn tints(path: &gpui::Path<Pixels>, x: f32, y: f32) -> usize {
-        let at = |i: usize| {
-            let p = path.vertices[i].xy_position;
-            (p.x.as_f32() - x, p.y.as_f32() - y)
-        };
-        let triangles = (0..path.vertices.len()).step_by(3).filter(|i| {
-            let (a, b, c) = (at(*i), at(i + 1), at(i + 2));
-            let side = |p: (f32, f32), q: (f32, f32)| p.0 * q.1 - p.1 * q.0;
-            let sides = [side(a, b), side(b, c), side(c, a)];
-            sides.iter().all(|s| *s > 0.0) || sides.iter().all(|s| *s < 0.0)
-        });
-        triangles.count()
-    }
-
     #[test]
     fn the_ground_is_not_tinted_under_the_cards() {
         let radius = px(12.0);
-        let path = glass_ground_path(&GlassGroundPathKey {
-            bounds: rect(0.0, 0.0, 1000.0, 600.0),
-            left: px(200.0),
-            top: px(6.0),
-            cards: vec![
-                (rect(210.0, 0.0, 300.0, 594.0), radius),
-                // This one goes on past the window's right edge.
-                (rect(516.0, 0.0, 700.0, 594.0), radius),
-            ],
-        })
-        .unwrap();
+        let cards = [
+            (rect(210.0, 0.0, 300.0, 594.0), radius),
+            // Two in a column, the lower one under a dragged card, and one past the window's edge.
+            (rect(516.0, 0.0, 200.0, 290.0), radius),
+            (rect(516.0, 296.0, 200.0, 298.0), radius),
+            (rect(600.0, 400.0, 200.0, 100.0), radius),
+            (rect(806.0, 0.0, 700.0, 594.0), radius),
+        ];
+        let rects = glass_ground_rects(rect(0.0, 0.0, 1000.0, 600.0), px(200.0), px(6.0), &cards);
+        let tints = |x: f32, y: f32| {
+            let at = point(px(x), px(y));
+            rects.iter().filter(|rect| rect.contains(&at)).count()
+        };
         for (x, y) in [
             (351.0, 301.0),
             (401.0, 591.0),
             (601.0, 101.0),
+            (650.0, 450.0),
+            (750.0, 450.0),
             (997.0, 303.0),
         ] {
-            assert_eq!(tints(&path, x, y), 0, "under a card at {x},{y}");
+            assert_eq!(tints(x, y), 0, "under a card at {x},{y}");
         }
-        // Beside, between and under them, in the corners they round off, and over the sidebar.
         for (x, y) in [
+            (101.0, 3.0),
             (204.0, 301.0),
             (513.0, 303.0),
-            (603.0, 597.5),
-            (210.7, 593.6),
-            (101.0, 3.0),
+            (603.0, 293.0),
+            (750.0, 300.0),
+            (603.0, 597.0),
+            (999.0, 597.0),
         ] {
-            assert_eq!(tints(&path, x, y), 1, "on the ground at {x},{y}");
+            assert_eq!(tints(x, y), 1, "on the ground at {x},{y}");
         }
-        assert_eq!(tints(&path, 101.0, 301.0), 0, "the sidebar tints itself");
+        assert_eq!(tints(101.0, 301.0), 0, "the sidebar tints itself");
     }
 }
