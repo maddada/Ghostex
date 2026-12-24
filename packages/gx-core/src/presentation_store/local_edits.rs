@@ -8,7 +8,7 @@ use super::store::{MachinePresentation, PresentationStore};
 use crate::change::{ChangeSummary, IgnoredReason};
 use crate::keys::{ProjectKey, SessionKey};
 use crate::overlay::{
-    is_pending_session_id, PatchVerdict, PendingSession, SessionPatch, StoredPatch,
+    is_pending_session_id, PatchVerdict, PendingSession, ProjectRename, SessionPatch, StoredPatch,
 };
 
 impl PresentationStore {
@@ -203,6 +203,57 @@ impl PresentationStore {
         if entry.overlays.hidden_projects.remove(&key.project_id) && exists {
             summary.note_project_changed(key.clone());
             summary.note_project_order_changed(key.machine.clone());
+        }
+        summary
+    }
+
+    /// Shows a project's new name before its computer has answered. `Overlays::project_renames` keeps
+    /// it on the rows that still arrive with the old one.
+    pub fn rename_project(&mut self, key: &ProjectKey, title: &str) -> ChangeSummary {
+        let Some(entry) = self.machines.get_mut(&key.machine) else {
+            return ChangeSummary::ignored(IgnoredReason::UnknownTarget);
+        };
+        let Some(project) = entry.loaded_project_mut(&key.project_id) else {
+            return ChangeSummary::ignored(IgnoredReason::UnknownTarget);
+        };
+        let shown = std::mem::replace(&mut project.title, title.to_string());
+        let mut summary = ChangeSummary::default();
+        if shown != title {
+            // Renamed again before the first answer: the computer still sends the first name.
+            let earlier = entry.overlays.project_renames.remove(&key.project_id);
+            let base_title = earlier.map_or(shown, |rename| rename.base_title);
+            entry.overlays.project_renames.insert(
+                key.project_id.clone(),
+                ProjectRename {
+                    title: title.to_string(),
+                    base_title,
+                },
+            );
+            summary.note_project_changed(key.clone());
+        }
+        summary
+    }
+
+    /// The rename to `title` failed: the project has its computer's name again, unless it was
+    /// renamed once more since.
+    pub fn take_back_project_rename(&mut self, key: &ProjectKey, title: &str) -> ChangeSummary {
+        let mut summary = ChangeSummary::default();
+        let Some(entry) = self.machines.get_mut(&key.machine) else {
+            return summary;
+        };
+        let Some(rename) = entry
+            .overlays
+            .project_renames
+            .get(&key.project_id)
+            .filter(|rename| rename.title == title)
+            .cloned()
+        else {
+            return summary;
+        };
+        entry.overlays.project_renames.remove(&key.project_id);
+        if let Some(project) = entry.loaded_project_mut(&key.project_id) {
+            project.title = rename.base_title;
+            summary.note_project_changed(key.clone());
         }
         summary
     }

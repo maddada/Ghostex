@@ -6,7 +6,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use ghostex_gx_protocol::{LifecycleState, PresentationSession, SessionActivity, SessionKind};
+use ghostex_gx_protocol::{
+    LifecycleState, PresentationProject, PresentationSession, SessionActivity, SessionKind,
+};
 use serde::{Deserialize, Serialize};
 
 /// How long a renamed session shows its new name before the daemon has to have published it.
@@ -501,12 +503,34 @@ pub(crate) struct Overlays {
     pub(crate) hidden_sessions: ProjectSessionMap<()>,
     /// Projects removed locally (close to recent) before the daemon's removal arrives.
     pub(crate) hidden_projects: BTreeSet<String>,
+    /// Names the user just gave projects, until their computer publishes them.
+    pub(crate) project_renames: BTreeMap<String, ProjectRename>,
     pub(crate) session_patches: ProjectSessionMap<StoredPatch>,
     /// Sessions created locally before the daemon's response and delta arrive.
     pub(crate) pending_sessions: ProjectSessionMap<PendingSession>,
 }
 
+/// A project's new name, and the one its computer still sends.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ProjectRename {
+    pub(crate) title: String,
+    pub(crate) base_title: String,
+}
+
 impl Overlays {
+    /// Puts a name on its way onto the row a computer just sent. A row that already says it, or says
+    /// something newer than the rename, ends it.
+    pub(crate) fn rename_arriving_project(&mut self, project: &mut PresentationProject) {
+        let Some(rename) = self.project_renames.get(&project.project_id) else {
+            return;
+        };
+        if project.title == rename.base_title {
+            project.title = rename.title.clone();
+        } else {
+            self.project_renames.remove(&project.project_id);
+        }
+    }
+
     pub(crate) fn is_session_hidden(&self, project_id: &str, session_id: &str) -> bool {
         self.hidden_projects.contains(project_id)
             || self.hidden_sessions.contains(project_id, session_id)
@@ -514,6 +538,7 @@ impl Overlays {
 
     pub(crate) fn clear_project(&mut self, project_id: &str) {
         self.hidden_projects.remove(project_id);
+        self.project_renames.remove(project_id);
         self.hidden_sessions.remove_project(project_id);
         self.session_patches.remove_project(project_id);
         self.pending_sessions.remove_project(project_id);
