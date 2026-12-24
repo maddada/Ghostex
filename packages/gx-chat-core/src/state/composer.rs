@@ -97,11 +97,10 @@ pub struct ComposerState {
     pub received_handoffs: Vec<String>,
     /// The acknowledgement call for a transfer, by request id.
     pub handoff_acknowledgement: Option<(u64, String)>,
-    /// A queue mutation in flight, and the row a remove took out.
-    ///
-    /// Every mutation answers with the whole authoritative queue, so the answer replaces the
-    /// strip rather than patching it (`queueMutation` in `controller.ts`).
-    pub queue_mutation: Option<(u64, Option<String>)>,
+    /// The queue calls gxserver has not answered yet, oldest first.
+    pub queue_mutations: Vec<crate::composer::queue_press::QueueMutation>,
+    /// The latest of them that went through.
+    pub queue_answered: u64,
     /// Edit on a queued row, between its removal and the text landing in the composer.
     pub queue_edit: Option<crate::composer::queue_edit::QueueEdit>,
     /// Unsend on a message the agent queued, until its text lands in the composer.
