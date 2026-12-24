@@ -104,11 +104,16 @@ pub(crate) fn started_by_peer_coordinator(
     server_id: &str,
     coordinator: &SessionKey,
 ) -> bool {
-    !server_id.is_empty()
-        && super::remote_coordinator_of_session(session).is_some_and(|started_by| {
-            started_by
-                == crate::ids::create_global_session_ref(server_id, &coordinator.0, &coordinator.1)
-        })
+    crate::agents::subworker_links::is_subworker_of_computer(session, server_id)
+        || !server_id.is_empty()
+            && super::remote_coordinator_of_session(session).is_some_and(|started_by| {
+                started_by
+                    == crate::ids::create_global_session_ref(
+                        server_id,
+                        &coordinator.0,
+                        &coordinator.1,
+                    )
+            })
 }
 
 /// The card this computer would relay for `session` now, when it waits on one.
@@ -179,8 +184,15 @@ pub fn read_remote_thread_wait(
     if !started_by_peer_coordinator(&session, &sender, &coordinator) {
         return Err(not_a_thread());
     }
+    Ok(peer_read(thread, &session))
+}
+
+/// What another computer reads of the session `thread` it started here (a coordinator's thread, or a
+/// subworker, agents/subworker_links/remote.rs): its state, its wait and the card to show there, which is
+/// watched from then on.
+pub(crate) fn peer_read(thread: SessionKey, session: &Value) -> Value {
     let state = classify_thread_session(
-        Some(&session),
+        Some(session),
         ThreadProgress {
             resolved: false,
             has_run: true,
@@ -188,7 +200,7 @@ pub fn read_remote_thread_wait(
         &crate::presentation::now_iso(),
         false,
     );
-    let wait = thread_wait_info(&session, state).map(|info| {
+    let wait = thread_wait_info(session, state).map(|info| {
         json!({
             "kind": info.kind.as_str(),
             "summary": info.summary,
@@ -198,7 +210,7 @@ pub fn read_remote_thread_wait(
         })
     });
     let card = (state == ThreadState::Waiting && !answered_lately(&thread))
-        .then(|| super::relay::relay_card(&session))
+        .then(|| super::relay::relay_card(session))
         .flatten();
     peer_watches()
         .lock()
@@ -213,12 +225,12 @@ pub fn read_remote_thread_wait(
                     .map(str::to_string),
             },
         );
-    Ok(json!({
+    json!({
         "state": state.as_str(),
         "wait": wait,
-        "needsApproval": state == ThreadState::Waiting && thread_needs_user_approval(&session),
+        "needsApproval": state == ThreadState::Waiting && thread_needs_user_approval(session),
         "card": card,
-    }))
+    })
 }
 
 /// `/api/repointRemoteCoordinatorThread`, from the coordinator's computer (`senderServerId`, set
@@ -390,6 +402,11 @@ pub fn remote_read_due(key: &RemoteThreadKey, idle: bool) -> bool {
 fn unsupported() -> &'static Mutex<HashMap<RemoteThreadKey, i64>> {
     static UNSUPPORTED: OnceLock<Mutex<HashMap<RemoteThreadKey, i64>>> = OnceLock::new();
     UNSUPPORTED.get_or_init(Default::default)
+}
+
+/// Whether the last read of the subworker `key` said it waits for an approval.
+pub(crate) fn remote_subworker_waits(key: &RemoteThreadKey) -> bool {
+    remote_thread_read(key).is_some_and(|read| read["needsApproval"] == true)
 }
 
 /// Whether the supervisor leaves the thread `key` unread for now.

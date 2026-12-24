@@ -252,4 +252,5 @@ pub const GXSERVER_MIGRATION_IDS: &[&str] = &[
     "0105_lead_links_report_marker",
     "0106_session_secret_lines",
     "0107_chat_compactions",
+    "0108_subworker_links",
 ];
