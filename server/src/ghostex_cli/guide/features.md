@@ -8833,6 +8833,9 @@ agents, a connection from either side is enough.
   like the desktop's Sessions search: newest first, and with words typed one list, best
   match first, with the matched chat words under each chat after "You:" or the agent's
   name (words said in chats are matched once that computer runs this release or later).
+  Under the chats, **Files** lists the files of all your projects whose names match, from
+  every connected computer; tapping one opens it. (A phone that reaches a computer only over
+  SSH needs a current Ghostex on it for this group.)
   Tapping an open session opens it; tapping a closed one (shown
   with a hollow dot) brings it back on its computer and opens it. Closed
   sessions appear once that computer runs an up-to-date Ghostex.
@@ -9145,13 +9148,17 @@ agents, a connection from either side is enough.
   of the iPhone app still bring it up on a tap.
   To browse a project's files on the phone, long-press the project and choose
   **Files**, or choose Files from a session's ⋯ menu. It is a read-only browser of
-  the whole project: tap folders to open them, search by name across the project,
-  or use **Filter by file type** (All files, Markdown, HTML, Excalidraw, Image,
-  Video). Recently changed Markdown and HTML files stay at the top. The Files
+  the whole project: tap folders to open them, search across the project, or use
+  **Filter by file type** (All files, Markdown, HTML, Excalidraw, Image, Video).
+  Under the search box, **Names** finds files by their name and **Text** finds the
+  words inside them: it lists each file with its matching lines, and tapping a line
+  opens the file there. Text skips files Git ignores and copied-in code. Recently changed Markdown and HTML files stay at the top. The Files
   menu offers **Refresh** and **Show Hidden Files**, remembered on the phone.
   Markdown and HTML open as pages; other text up to 2 MB opens as numbered
-  source. Pictures, binary files and files over 2 MB opened from Files show their
-  name, size and why they cannot be previewed, with Copy Full Path and Share….
+  source. Pictures (up to 12 MB), video and audio open in the same reader, and
+  Excalidraw drawings open in the Web preview, where edits save back. Files the phone
+  cannot show and text over 2 MB show their name, size and why they cannot be
+  previewed, with Copy Full Path and Share….
   Hold a file or folder for **Copy Full Path**; a file also offers **Share…**,
   which fetches a copy from the computer and opens the iPhone's share sheet.
   If Files was opened from an agent session, **Reference in Session** puts the
@@ -9161,8 +9168,10 @@ agents, a connection from either side is enough.
   the Agentation annotation tool (the pen button hides it); its copy button puts
   your notes on the phone's clipboard, ready to paste into a session.
   Tapping a link to a file on the computer in a chat or terminal opens it in
-  the same reader: Markdown, HTML, text and code files, and pictures (other
-  files show their path, copied, since the phone cannot preview them).
+  the same reader: Markdown, HTML, text and code files, pictures, video and audio.
+  A PDF or ZIP file opens in one of the phone's own apps, and an Excalidraw drawing
+  in the Web preview (any other file shows its path, copied, since the phone cannot
+  preview it).
   A picture opens at the screen's width and scrolls down like a page; pinch to
   zoom, and double-tap to switch between that and its actual size.
 
