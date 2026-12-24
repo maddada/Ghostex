@@ -904,27 +904,6 @@ pub(crate) async fn handle_renderer_command_http(
     } else {
         None
     };
-    // The approval was checked before this call had its turn; a feature the user turned off since
-    // is not turned back on without one.
-    if settings_before.is_some()
-        && crate::audit::current_caller().is_none_or(|(_, approval)| approval.is_none())
-        && payload
-            .get("patch")
-            .and_then(Value::as_object)
-            .is_some_and(|patch| {
-                !super::security_gates::features_turned_on(state, patch).is_empty()
-            })
-    {
-        return routed_json(
-            Some(endpoint_path),
-            StatusCode::CONFLICT,
-            rpc_error(
-                "conflict",
-                "The user just turned this off. Run it again to ask them.",
-                Some(request_id),
-            ),
-        );
-    }
     let answer = if action == "updateSettingsPatch" {
         save_settings_patch(state, payload, timeout_ms).await
     } else {

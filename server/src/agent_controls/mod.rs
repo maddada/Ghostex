@@ -411,7 +411,6 @@ async fn reconnect(state: &Arc<AppState>, params: &Map<String, Value>) -> Result
     if let Some(connected) = connected(state, name).await {
         return Ok(json!({ "computer": connected, "already": true }));
     }
-    let linked = crate::remote_access::server_link_dialer::reconnect_now(&state.paths, name);
     let payload = json!({ "computer": name });
     let app = state
         .event_hub
@@ -422,21 +421,24 @@ async fn reconnect(state: &Arc<AppState>, params: &Map<String, Value>) -> Result
         )
         .await
         .ok();
-    let several = app
+    // The user has to say which; reconnecting one of them would look like the answer.
+    if let Some(several) = app
         .as_ref()
         .and_then(|answer| answer["error"].as_str())
         .filter(|error| error.starts_with("Several"))
-        .map(str::to_string);
-    let app = app
+    {
+        return Err(bad(several));
+    }
+    let linked = crate::remote_access::server_link_dialer::reconnect_now(&state.paths, name);
+    let found = app
         .filter(|answer| answer["ok"] == true)
-        .and_then(|answer| answer["computer"].as_str().map(str::to_string));
-    let found = app.or(linked).ok_or_else(|| {
-        bad(several.unwrap_or_else(|| {
-            format!(
+        .and_then(|answer| answer["computer"].as_str().map(str::to_string))
+        .or(linked)
+        .ok_or_else(|| {
+            bad(format!(
                 "No saved computer called \"{name}\" could be reached from here. Saved computers are in Settings > Devices."
-            )
-        }))
-    })?;
+            ))
+        })?;
     Ok(json!({ "computer": found }))
 }
 

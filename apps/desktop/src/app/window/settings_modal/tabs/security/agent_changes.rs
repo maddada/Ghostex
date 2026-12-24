@@ -136,7 +136,10 @@ impl SecurityTab {
         if let Some(error) = &unread {
             rows.push(settings_note_row(
                 p,
-                format!("The list could not be read just now: {error}"),
+                ghostex_i18n::tr_args(
+                    "The list could not be read just now: {error}",
+                    &[("error", error)],
+                ),
             ));
         }
         if list.is_empty() && unread.is_none() {
@@ -154,7 +157,10 @@ impl SecurityTab {
             } else if list.len() == READ {
                 "Show all".to_string()
             } else {
-                format!("Show {} more", list.len() - FIRST_SHOWN)
+                ghostex_i18n::tr_args(
+                    "Show {count} more",
+                    &[("count", &(list.len() - FIRST_SHOWN).to_string())],
+                )
             };
             rows.push(settings_button(
                 p,
@@ -188,10 +194,16 @@ impl SecurityTab {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let text = |key: &str| change[key].as_str().unwrap_or_default().to_string();
-        let mut parts = vec![text("detail"), format!("By {}", text("who"))];
+        let mut parts = vec![
+            text("detail"),
+            ghostex_i18n::tr_args("By {who}", &[("who", &text("who"))]),
+        ];
         parts.push(when(change["atMs"].as_i64().unwrap_or_default()));
         if !change["undoneAtMs"].is_null() {
-            parts.push(format!("Undone by {}", text("undoneBy")));
+            parts.push(ghostex_i18n::tr_args(
+                "Undone by {who}",
+                &[("who", &text("undoneBy"))],
+            ));
         }
         parts.retain(|part| !part.is_empty());
         let id = change["id"].as_i64().unwrap_or_default();
