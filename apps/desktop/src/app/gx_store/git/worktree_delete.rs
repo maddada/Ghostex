@@ -85,8 +85,9 @@ async fn read_session_folder_facts(
         .find(|repo| repo["readable"] == Value::Bool(false))
     {
         let name = repo["name"].as_str().unwrap_or("one of its repos");
-        return Err(format!(
-            "Couldn't check {name} for uncommitted changes. Make sure Git works in its folder, then try again."
+        return Err(ghostex_i18n::tr_args(
+            "Couldn't check {name} for uncommitted changes. Make sure Git works in its folder, then try again.",
+            &[("name", name)],
         ));
     }
     let remote_branch_exists = repos
@@ -197,8 +198,8 @@ impl GhostexGpuiApp {
                 Err(message) => this.git_toast(
                     GitToastLevel::Error,
                     match remote {
-                        true => "Couldn't check the remote worktree",
-                        false => "Couldn't check the worktree",
+                        true => ghostex_i18n::tr("Couldn't check the remote worktree"),
+                        false => ghostex_i18n::tr("Couldn't check the worktree"),
                     },
                     ToastOptions::described(message),
                     cx,
@@ -295,14 +296,16 @@ impl GhostexGpuiApp {
                 Err(error) => this.git_toast(
                     GitToastLevel::Error,
                     match remote {
-                        true => "Couldn't delete the remote worktree",
-                        false => "Couldn't delete the worktree",
+                        true => ghostex_i18n::tr("Couldn't delete the remote worktree"),
+                        false => ghostex_i18n::tr("Couldn't delete the worktree"),
                     },
                     // The delete refused because it can't see what would be lost: closing
                     // terminals doesn't help there.
                     ToastOptions::keyed(&toast_id).with_description(match error.code.as_deref() {
                         Some("changesUnreadable") => error.message.as_str(),
-                        _ => "It's still there. Close its terminals, then try again.",
+                        _ => ghostex_i18n::tr(
+                            "It's still there. Close its terminals, then try again.",
+                        ),
                     }),
                     cx,
                 ),

@@ -291,22 +291,18 @@ pub(crate) fn segments_as_select(
     }
 }
 
-/// One keycap in the footer and the actions menu.
+/// One hotkey in the footer, as plain key icons (CDXC:Hotkeys 2026-12-24 in settings-catalog key_icons.rs).
 pub(crate) fn quick_access_keycap(p: &QuickAccessPalette, label: &str) -> AnyElement {
     div()
         .flex_shrink_0()
-        .min_w(px(FOOTER_KEYCAP_MIN_WIDTH))
         .h(px(20.0))
-        .px(px(FOOTER_KEYCAP_PAD_X))
         .flex()
         .items_center()
-        .justify_center()
-        .rounded(px(QUICK_ACCESS_RADIUS_MENU_ITEM))
-        .bg(hsla(p.keycap))
+        .whitespace_nowrap()
         .text_size(px(FOOTER_KEYCAP_SIZE))
         .line_height(px(14.0))
         .text_color(hsla(p.muted))
-        .child(SharedString::from(label.to_string()))
+        .child(crate::hotkey_label::key_cap_label(label))
         .into_any_element()
 }
 
@@ -321,10 +317,7 @@ const FOOTER_TAB_STRIP_GAP: f32 = 2.0;
 const FOOTER_ACTION_PAD_LEFT: f32 = 9.0;
 const FOOTER_ACTION_PAD_RIGHT: f32 = 6.0;
 const FOOTER_ACTION_GAP: f32 = 7.0;
-const FOOTER_KEYCAP_SIZE: f32 = 11.5;
-const FOOTER_KEYCAP_PAD_X: f32 = 5.0;
-const FOOTER_KEYCAP_MIN_WIDTH: f32 = 20.0;
-const FOOTER_KEYCAP_PAIR_GAP: f32 = 3.0;
+const FOOTER_KEYCAP_SIZE: f32 = 13.0;
 const FOOTER_DIVIDER_WIDTH: f32 = 1.0;
 /// The widest of the one-word Return labels gx-core gives the footer (`primary_action_label` in
 /// packages/gx-core/src/quick_access/controller_rows.rs: Run, Insert, Focus, Resume, Open, Restore).
@@ -370,10 +363,7 @@ impl FooterFit {
                     .width,
             )
         };
-        let keycap = |label: &str| {
-            (text(label, FOOTER_KEYCAP_SIZE) + FOOTER_KEYCAP_PAD_X * 2.0)
-                .max(FOOTER_KEYCAP_MIN_WIDTH)
-        };
+        let keycap = |label: &str| text(label, FOOTER_KEYCAP_SIZE);
         let tab_words: f32 = tabs
             .iter()
             .map(|(label, _, _)| text(label, FOOTER_TEXT_SIZE) + FOOTER_TAB_PAD_X * 2.0)
@@ -394,9 +384,15 @@ impl FooterFit {
                     0.0
                 }
         };
-        let actions_keycaps = keycap(actions_keycap) + FOOTER_KEYCAP_PAIR_GAP + keycap("K");
+        let actions_keycaps = keycap(actions_keycap);
         let primary = |word: &str, with_word: bool| {
-            action(word, keycap("↵"), with_word) + FOOTER_GAP + FOOTER_DIVIDER_WIDTH + FOOTER_GAP
+            action(
+                word,
+                keycap(&crate::hotkey_label::key_cap_label("Enter")),
+                with_word,
+            ) + FOOTER_GAP
+                + FOOTER_DIVIDER_WIDTH
+                + FOOTER_GAP
         };
         let right = |with_words: bool| {
             let primary = if primary_action.is_empty() {
@@ -444,11 +440,8 @@ pub(crate) fn quick_access_footer<V: 'static>(
 ) -> AnyElement {
     let p = *p;
     // Actions opens on `secondary()`: Cmd on macOS, Ctrl elsewhere.
-    let actions_keycap = if cfg!(target_os = "macos") {
-        "⌘"
-    } else {
-        "Ctrl"
-    };
+    let actions_keycap = crate::hotkey_label::terminal_overlay_hotkey_chord_label("cmd+k");
+    let actions_keycap = actions_keycap.as_str();
     let actions_word = ghostex_i18n::tr("Actions");
     let fit = FooterFit::choose(
         window,
@@ -568,12 +561,7 @@ pub(crate) fn quick_access_footer<V: 'static>(
                     on_actions(this, window, cx);
                 }))
                 .when(show_action_words, |this| this.child(actions_word))
-                .child(
-                    h_flex()
-                        .gap(px(FOOTER_KEYCAP_PAIR_GAP))
-                        .child(quick_access_keycap(&p, actions_keycap))
-                        .child(quick_access_keycap(&p, "K")),
-                ),
+                .child(quick_access_keycap(&p, actions_keycap)),
         )
         .into_any_element()
 }

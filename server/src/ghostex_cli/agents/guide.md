@@ -59,6 +59,11 @@ of its threads. When the user wants a separate session they chat to directly, ad
 `--standalone` (not linked, no reports to the coordinator), and use
 `ghostex coordinator unlink <thread-ref>` to turn an existing thread into one
 (both need 10.24.0 or later).
+Run by any other session, `ghostex agents create` (and `create-agent`) makes a
+subworker: it folds under your session, asks you its questions, and closes by itself
+once your own work is done, unless it holds changes that are not merged. So close
+one you no longer need, or leave it. When the user asked for a chat they will use
+themselves, add `--standalone`.
 Only if the user says "use ghostex leads command": `ghostex agents guide leads`.
 
 ## Other computers

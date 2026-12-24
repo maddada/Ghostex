@@ -652,6 +652,7 @@ pub async fn run_gxserver_foreground(
     crate::session_chat_mode_restart::resume_waiting_restarts(&state);
     coordinator_runtime::start_coordinator_runtime(state.clone());
     lead_runtime::start_lead_runtime(state.clone());
+    subworker_runtime::start_subworker_runtime(state.clone());
     session_stall_runtime::start_session_stall_runtime(state.clone());
     network_status_runtime::start_network_status_runtime(state.clone());
     autopilot_runtime::start_autopilot_runtime(state.clone());
@@ -805,6 +806,9 @@ pub async fn run_gxserver_foreground(
     let worktree_branch_rename_task = spawn_worktree_branch_rename_task(&state);
     // A coordinator's merged threads cleaned up by themselves (work_cleanup_threads.rs).
     let work_auto_cleanup_task = super::work_cleanup_threads::spawn_work_auto_cleanup_task(&state);
+    // Threads marked done by themselves, closed once nothing is left in them.
+    let finished_thread_close_task =
+        super::finished_thread_close::spawn_finished_thread_close_task(&state);
     let session_chat_follower_sync_task = spawn_session_chat_follower_sync_task(&state);
     let session_chat_fleet_status_task =
         crate::session_chat_fleet_status::spawn_fleet_status_task(&state);
@@ -815,6 +819,8 @@ pub async fn run_gxserver_foreground(
     crate::chat_compactions::install(&state.paths, &state.metadata.server_id);
     let session_chat_open_questions_task =
         crate::session_chat_open_questions::spawn_open_questions_task(&state);
+    let session_chat_finished_pages_task =
+        crate::session_chat_finished_pages::spawn_finished_pages_task(&state);
     let freebuff_activity_task = crate::freebuff_activity::spawn_freebuff_activity_task(&state);
     let dsh_activity_task = crate::dsh_activity::spawn_dsh_activity_task(&state);
     let hookless_activity_task = crate::hookless_activity::spawn_hookless_activity_task(&state);
@@ -971,10 +977,12 @@ pub async fn run_gxserver_foreground(
     project_metadata_refresh_task.abort();
     worktree_branch_rename_task.abort();
     work_auto_cleanup_task.abort();
+    finished_thread_close_task.abort();
     session_chat_follower_sync_task.abort();
     session_chat_fleet_status_task.abort();
     session_chat_async_question_status_task.abort();
     session_chat_open_questions_task.abort();
+    session_chat_finished_pages_task.abort();
     freebuff_activity_task.abort();
     dsh_activity_task.abort();
     hookless_activity_task.abort();

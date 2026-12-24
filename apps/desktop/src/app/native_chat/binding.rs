@@ -105,6 +105,7 @@ impl GhostexGpuiApp {
             initial_snapshot: None,
             initial_presentation: self.initial_session_chat_presentation(Some(&key)),
             in_flow: false,
+            page_box: None,
         };
         if let Some(view) = existing {
             self.agents_chat_page_states
@@ -165,6 +166,7 @@ impl GhostexGpuiApp {
                     NativeChatEvent::WorkButton => cx.notify(),
                     // The header leaves the project out while the pill names it.
                     NativeChatEvent::WherePillProject => cx.notify(),
+                    NativeChatEvent::PageBox(_) => {}
                     NativeChatEvent::ComposerFocused => {
                         this.reclaim_gpui_root_for_chrome_input_focus();
                         if this.record_shell_focus_for_session_chat(session_id) == Some(true) {
@@ -410,6 +412,7 @@ impl GhostexGpuiApp {
                     initial_presentation: self
                         .initial_session_chat_presentation(Some(&workspace_key)),
                     in_flow: false,
+                    page_box: None,
                 };
                 view.update(cx, |chat, cx| {
                     chat.rebind_moved_session(
@@ -510,6 +513,7 @@ impl GhostexGpuiApp {
                 initial_snapshot: None,
                 initial_presentation: self.initial_session_chat_presentation(Some(&remote_key)),
                 in_flow: false,
+                page_box: None,
             };
             view.update(cx, |chat, cx| {
                 chat.rebind_moved_session(

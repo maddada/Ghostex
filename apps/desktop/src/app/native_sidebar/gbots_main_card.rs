@@ -319,8 +319,8 @@ impl GhostexGpuiApp {
                     ),
                 ),
                 "failed" => (
-                    "GBots didn't move".to_string(),
-                    text(&job, "message").to_string(),
+                    ghostex_i18n::tr("GBots didn't move").to_string(),
+                    ghostex_i18n::tr_sent(text(&job, "message")),
                 ),
                 _ => (
                     if progress.is_empty() {
@@ -346,9 +346,9 @@ impl GhostexGpuiApp {
                 })
                 .collect();
             let label = if text(&job, "state") == "failed" {
-                "Try Again"
+                ghostex_i18n::tr("Try Again")
             } else {
-                "Cancel Move"
+                ghostex_i18n::tr("Cancel Move")
             };
             let retry = text(&job, "state") == "failed";
             let from_id = text(&job, "from").to_string();

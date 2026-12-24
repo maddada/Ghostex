@@ -24,6 +24,7 @@
 //!   the file.
 //! - [`dividers`]: the rows that say what changed.
 //! - [`lead_in`]: what the new agent is told, with the user's next message.
+//! - [`role`]: what a coordinator, a thread, a GBot's chat and Ghostex AI hand to their new agent.
 //! - [`leave`]: writes the current agent's part into the history when the chat leaves it.
 //! - [`switch`]: `/api/switchChatAgent`, another agent on the same computer.
 //! - [`fork_at`]: a fork from a message the current agent did not see or can't go back to.
@@ -39,6 +40,7 @@ pub(crate) mod leave;
 pub(crate) mod place;
 pub(crate) mod record;
 pub(crate) mod registry;
+pub(crate) mod role;
 pub(crate) mod switch;
 
 use std::path::{Path, PathBuf};

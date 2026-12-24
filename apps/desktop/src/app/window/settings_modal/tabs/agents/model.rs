@@ -227,7 +227,7 @@ pub(super) fn permission_mode_options(
                 label: "Use app default".to_string(),
                 value: "inherit".to_string(),
             },
-            Some("Follows Settings > Agents > Agent approvals.".to_string()),
+            Some("Follows Settings > Agent Permissions.".to_string()),
         ),
         (
             SettingOption {

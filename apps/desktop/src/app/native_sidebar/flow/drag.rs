@@ -1,30 +1,46 @@
-//! Dragging in the list. A lane on another lane merges into it, a lane between two lanes moves
-//! there, a chat goes into the lane it is dropped on or out to Ungrouped, a web page into a lane.
-//! Escape puts it back.
+//! What only Ghostex Flow's lanes do with a drag (drag.rs, row_drag.rs): a lane on another lane
+//! merges into it, a lane between two lanes moves there, a chat goes into the lane it is dropped on
+//! or out of all lanes, and between two lanes it gets one of its own; a web page goes into a lane. A
+//! chat dropped in the lane it is in moves as it does in a project. Escape puts it back.
 //!
 //! CDXC:Islands 2026-12-23 DECISION: User (Q18, "the final say about this UX"): "every single project becomes a lane to start then i can drag projects on top of other projects to merge their chats and make them into a lane". And (Q12) a chat in Ungrouped "has it's own lane until it's dragged into one of the lanes basically".
+//!
+//! CDXC:Islands 2026-12-24 DECISION: User: "things should be fluid and i can drag sessions to other lanes. for example i would 100% drag ghostex flow session to be it's own lane". The page they approved says where: "The edge of a lane counts as between, and so does the empty space under the list. Nothing in the list shifts when you start a drag, as you asked on 4 October."
 
-use std::ops::Range;
-
-use ghostex_gx_core::OTHER_SPACE_ID;
-use ghostex_gx_core::flow_lanes::{FlowEdit, FlowFold, FlowLaneRow, FlowRow, FlowSpaceRef};
+use ghostex_gx_core::flow_lanes::{
+    FLOW_GHOSTEX_AI_GROUP, FLOW_UNGROUPED_GROUP, FlowEdit, FlowSpaceRef, flow_lane_group_id,
+    flow_lane_of_group,
+};
+use ghostex_gx_core::{OTHER_SPACE_ID, SessionKey};
 use ghostex_i18n::{tr, tr_args};
-use gpui::{Bounds, DragMoveEvent, Pixels, Point, SharedString};
+use gpui::{Bounds, Pixels, Point, SharedString};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::state::{FlowView, lane_row_id};
+use super::state::lane_row_id;
 use crate::GhostexGpuiApp;
-use crate::app::native_sidebar::drag::SidebarDrag;
+use crate::app::native_sidebar::drag::{GROUP_GAP, SidebarDrag};
 
-/// A lane's row being dragged.
+/// A lane's header being dragged.
 pub(in crate::app::native_sidebar) const LANE_DRAG: &str = "flow-lane";
-/// A web page's.
+/// A web page's row.
 pub(in crate::app::native_sidebar) const PAGE_DRAG: &str = "flow-page";
-/// What `native_sidebar.drop_command` holds for this list.
+/// What `native_sidebar.drop_command` holds for a drop that changes the lanes.
 const DROP: &str = "flowDrop";
-/// How much of a lane's row, at its top and at its bottom, means the place beside it.
+/// How much of a lane's header, at its top and at its bottom, means the place beside it.
 const EDGE: f32 = 0.25;
+
+/// What of a group the pointer is on.
+#[derive(Clone, Copy)]
+enum Over {
+    /// How far down the header, from 0 to 1.
+    Header(f32),
+    Chats,
+    /// The space under its last row.
+    Gap,
+    /// The empty space under the list.
+    Nothing,
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -43,6 +59,12 @@ pub(super) enum FlowDrop {
         chat: String,
         lane: String,
     },
+    /// `chat` gets a lane of its own above (or below) the lane in `beside`; in a Space without
+    /// lanes there is none.
+    Own {
+        chat: String,
+        beside: Option<(String, bool)>,
+    },
     TakeOut {
         chat: String,
     },
@@ -52,150 +74,227 @@ pub(super) enum FlowDrop {
     },
 }
 
-/// A row on screen, with the gap under it.
-pub(crate) struct LaidRow {
-    pub(super) index: usize,
-    pub(super) top: Pixels,
-    pub(super) bottom: Pixels,
-}
-
-/// The rows that light up for a drop, and where its line goes.
-#[derive(Default)]
-pub(super) struct DropMarks {
-    pub(super) lit: Option<Range<usize>>,
-    /// Above this row; the end of the list for one past the last.
-    pub(super) line: Option<usize>,
-}
-
-impl FlowView {
-    fn lanes(&self) -> impl Iterator<Item = (usize, &FlowLaneRow)> {
-        self.rows
-            .iter()
-            .enumerate()
-            .filter_map(|(index, row)| match row {
-                FlowRow::Lane(lane) => Some((index, lane)),
-                _ => None,
-            })
-    }
-
-    fn lane(&self, id: &str) -> Option<(usize, &FlowLaneRow)> {
-        self.lanes().find(|(_, lane)| lane.id == id)
-    }
-
-    /// A lane's row and its chats, or Ungrouped and all of it.
-    fn part_at(&self, index: usize) -> Range<usize> {
-        let starts = |row: &FlowRow| match row {
-            FlowRow::Lane(_) | FlowRow::Nothing => true,
-            FlowRow::Heading(heading) => heading.fold == FlowFold::Ungrouped,
-            _ => false,
+impl GhostexGpuiApp {
+    /// Something from the sidebar is over a row or a header of the lanes. Returns whether that is
+    /// for the lanes to answer; a chat in its own lane is dropped like one in its project.
+    pub(in crate::app::native_sidebar) fn aim_flow_drop(
+        &mut self,
+        source: &SidebarDrag,
+        pointer: Point<Pixels>,
+        bounds: Bounds<Pixels>,
+        target_kind: &str,
+        target_id: &str,
+        group_id: Option<&str>,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        if self.native_sidebar.flow.escape.is_none() {
+            self.escape_cancels_flow_drag(cx);
+        }
+        let groups = self.native_sidebar.listed().map(|listed| &listed.groups);
+        let on = match target_kind {
+            "group" => {
+                let down = (pointer.y - bounds.top()) / bounds.size.height;
+                Some((target_id.to_string(), Over::Header(down)))
+            }
+            "session-group" => Some((target_id.to_string(), Over::Chats)),
+            // At Home there is nothing between the groups.
+            GROUP_GAP if flow_lane_of_group(target_id).is_none() => return true,
+            GROUP_GAP => Some((target_id.to_string(), Over::Gap)),
+            "ungroup" => {
+                let last = groups.and_then(|groups| groups.last());
+                let last = last.map(|last| last.group_id.clone()).unwrap_or_default();
+                Some((last, Over::Nothing))
+            }
+            _ => group_id.map(|group| (group.to_string(), Over::Chats)),
         };
-        let rows = &self.rows;
-        let start = (0..=index).rev().find(|at| starts(&rows[*at]));
-        let start = start.unwrap_or(index);
-        let end = (start + 1..rows.len()).find(|at| starts(&rows[*at]));
-        start..end.unwrap_or(rows.len())
-    }
-
-    pub(super) fn drop_marks(&self, drop: Option<&FlowDrop>) -> DropMarks {
-        let Some(drop) = drop else {
-            return DropMarks::default();
+        let Some((under, over)) = on else {
+            return false;
         };
-        let part = |lane: &str| Some(self.part_at(self.lane(lane)?.0));
-        match drop {
-            FlowDrop::Place { target, below, .. } => DropMarks {
-                lit: None,
-                line: part(target).map(|part| if *below { part.end } else { part.start }),
-            },
-            FlowDrop::Merge { into: lane, .. }
-            | FlowDrop::Put { lane, .. }
-            | FlowDrop::PutPage { lane, .. } => DropMarks {
-                lit: part(lane),
-                line: None,
-            },
-            FlowDrop::TakeOut { .. } => DropMarks {
-                lit: self
-                    .rows
-                    .iter()
-                    .position(|row| {
-                        matches!(row, FlowRow::Heading(heading) if heading.fold == FlowFold::Ungrouped)
+        let drop = match source.kind {
+            LANE_DRAG => self
+                .flow_lane_drop(&source.id, &under, over)
+                .filter(|drop| self.flow_drop_does_something(drop)),
+            // A page is in no lane already, so only a lane takes it.
+            PAGE_DRAG => flow_lane_of_group(&under).map(|lane| FlowDrop::PutPage {
+                page: source.id.clone(),
+                lane: lane.to_string(),
+            }),
+            "session" => {
+                let from = groups.and_then(|groups| {
+                    let mut groups = groups.iter();
+                    groups.find(|group| {
+                        let mut rows = group.sessions.iter();
+                        rows.any(|row| row.session_id == source.id)
                     })
-                    .map(|index| self.part_at(index)),
-                line: None,
-            },
+                });
+                let between = self.flow_edge(&under, over);
+                if between.is_none() && from.is_some_and(|from| from.group_id == under) {
+                    *source.hint.borrow_mut() = None;
+                    return false;
+                }
+                let key = SessionKey::parse_sidebar_session_id(&source.id);
+                let place = key.and_then(|key| self.gx_store_flow_place(&key));
+                let chat = place.map(|place| place.chat.clone());
+                chat.and_then(|chat| self.flow_chat_drop(chat, &under, between))
+            }
+            _ => return false,
+        };
+        *source.hint.borrow_mut() = drop.as_ref().and_then(|drop| self.flow_drop_hint(drop));
+        let command = drop.map(|drop| self.flow_drop_command(&drop));
+        if self.native_sidebar.drop_command != command {
+            self.native_sidebar.drop_command = command;
+            self.notify_native_sidebar(cx);
+        }
+        true
+    }
+
+    /// The lanes the sidebar lists, from top to bottom.
+    fn flow_lanes_drawn(&self) -> Vec<&str> {
+        let groups = self.native_sidebar.listed().map(|listed| &listed.groups);
+        let groups = groups.into_iter().flatten();
+        groups
+            .filter_map(|group| flow_lane_of_group(&group.group_id))
+            .collect()
+    }
+
+    /// The place between two lanes the pointer is at, by the lane beside it and whether that is the
+    /// one above. The inner `None` is a Space without lanes; `None` is no such place.
+    fn flow_edge(&self, under: &str, over: Over) -> Option<Option<(String, bool)>> {
+        if matches!(over, Over::Nothing) {
+            let last = self.flow_lanes_drawn().last().map(|lane| lane.to_string());
+            // There are no lanes at Home, so what is dropped there is in none.
+            let is_home = self.gx_store_flow_scope().is_home();
+            return (!is_home).then(|| last.map(|last| (last, true)));
+        }
+        let lane = flow_lane_of_group(under)?;
+        let down = match over {
+            Over::Gap => return Some(Some((lane.to_string(), true))),
+            Over::Header(down) => down,
+            _ => return None,
+        };
+        let mut groups = self.native_sidebar.listed()?.groups.iter();
+        let folded = groups.any(|group| group.group_id == under && group.collapsed);
+        if down < EDGE {
+            return Some(Some((lane.to_string(), false)));
+        }
+        (folded && down > 1.0 - EDGE).then(|| Some((lane.to_string(), true)))
+    }
+
+    /// Whether `lane`, which is drawn, stands beside `target` on that side already.
+    fn flow_lane_is_beside(&self, lane: &str, target: &str, below: bool) -> bool {
+        let lanes = self.flow_lanes_drawn();
+        let at = |lane: &str| lanes.iter().position(|known| *known == lane);
+        let Some((from, to)) = at(lane).zip(at(target)) else {
+            return false;
+        };
+        from == to
+            || match below {
+                true => to + 1 == from,
+                false => from + 1 == to,
+            }
+    }
+
+    /// What dropping a chat on the group `under` does, or `between` lanes.
+    fn flow_chat_drop(
+        &self,
+        chat: String,
+        under: &str,
+        between: Option<Option<(String, bool)>>,
+    ) -> Option<FlowDrop> {
+        let list = self.gx_store_flow_list()?;
+        // Ghostex AI is always at Home, and nothing else goes with it.
+        if under == FLOW_GHOSTEX_AI_GROUP || list.ghostex_ai.iter().any(|known| known.id == chat) {
+            return None;
+        }
+        if let Some(beside) = between {
+            let own = list.lanes().find(|lane| lane.is_own_of(&chat));
+            let stays = own
+                .zip(beside.as_ref())
+                .is_some_and(|(own, (target, below))| {
+                    self.flow_lane_is_beside(&own.id, target, *below)
+                });
+            return (!stays).then_some(FlowDrop::Own { chat, beside });
+        }
+        let chats = list.chats();
+        let (now, _) = chats.iter().find(|(_, known)| known.id == chat)?;
+        match flow_lane_of_group(under) {
+            Some(lane) if now.is_some_and(|now| now.id == lane) => None,
+            Some(lane) => Some(FlowDrop::Put {
+                chat,
+                lane: lane.to_string(),
+            }),
+            None => now.is_some().then_some(FlowDrop::TakeOut { chat }),
         }
     }
 
-    /// What dropping lane `source` on row `index` does; `part` is how far down the row the pointer
-    /// is, from 0 to 1.
-    fn lane_drop(&self, source: &str, index: usize, part: f32) -> Option<FlowDrop> {
+    /// What dropping `lane` on the group `under` does.
+    fn flow_lane_drop(&self, lane: &str, under: &str, over: Over) -> Option<FlowDrop> {
+        let list = self.gx_store_flow_list()?;
+        let dragged = list.lane(lane)?;
+        // A lane that is one chat is dropped like that chat.
+        if let Some(chat) = dragged.coordinator.as_ref().filter(|_| dragged.own) {
+            return self.flow_chat_drop(chat.id.clone(), under, self.flow_edge(under, over));
+        }
         let place = |target: &str, below: bool| {
-            let order: Vec<&str> = self.lanes().map(|(_, lane)| lane.id.as_str()).collect();
-            let from = order.iter().position(|lane| *lane == source)?;
-            let to = order.iter().position(|lane| *lane == target)?;
-            let stays = if below {
-                to + 1 == from
-            } else {
-                from + 1 == to
-            };
-            (from != to && !stays).then(|| FlowDrop::Place {
-                lane: source.to_string(),
+            (!self.flow_lane_is_beside(lane, target, below)).then(|| FlowDrop::Place {
+                lane: lane.to_string(),
                 target: target.to_string(),
                 below,
             })
         };
-        let own = self.part_at(index);
-        match &self.rows[own.start] {
-            FlowRow::Lane(target) if target.id == source => None,
-            FlowRow::Lane(target) => {
-                let last = index + 1 == own.end;
-                if index == own.start && part < EDGE {
-                    place(&target.id, false)
-                } else if last && part > 1.0 - EDGE {
-                    place(&target.id, true)
-                } else {
-                    Some(FlowDrop::Merge {
-                        lane: source.to_string(),
-                        into: target.id.clone(),
-                    })
-                }
-            }
-            _ => {
-                let (_, last) = self.lanes().last()?;
-                place(&last.id, true)
-            }
+        if let Some(between) = self.flow_edge(under, over) {
+            let (target, below) = between?;
+            return place(&target, below);
         }
+        // What Home has stands over the lanes.
+        let Some(target) = flow_lane_of_group(under) else {
+            return place(self.flow_lanes_drawn().first()?, false);
+        };
+        // A lane is no project, so it can't become part of one chat.
+        let takes = target != lane && list.lane(target).is_some_and(|into| !into.own);
+        takes.then(|| FlowDrop::Merge {
+            lane: lane.to_string(),
+            into: target.to_string(),
+        })
     }
 
-    fn chat_drop(&self, source_row: &str, index: usize) -> Option<FlowDrop> {
-        let (chat, lane) = self.rows.iter().find_map(|row| match row {
-            FlowRow::Chat(chat) if chat.chat.row.sidebar_session_id == source_row => {
-                Some((chat.chat.id.clone(), chat.lane.as_deref()))
+    /// The drop with what the sidebar draws for it: the line of a project's place, or the header it
+    /// goes into lit up.
+    fn flow_drop_command(&self, drop: &FlowDrop) -> Value {
+        let mut command = json!({ "type": DROP, "drop": drop });
+        let into = match drop {
+            // There is no lane yet to draw a line beside; the words under the row say it.
+            FlowDrop::Own { beside: None, .. } => return command,
+            FlowDrop::Place { target, below, .. }
+            | FlowDrop::Own {
+                beside: Some((target, below)),
+                ..
+            } => {
+                let target = flow_lane_group_id(target);
+                let groups = self.native_sidebar.listed().map(|listed| &listed.groups);
+                let ids = groups.into_iter().flatten().map(|group| &group.group_id);
+                let ids: Vec<&String> = ids.collect();
+                let at = ids.iter().position(|id| **id == target).unwrap_or(0);
+                let at = at + usize::from(*below);
+                let row = |id: Option<&&String>| id.map(|id| json!({ "kind": "group", "id": id }));
+                command["landing"] = json!({
+                    "after": row(at.checked_sub(1).and_then(|above| ids.get(above))),
+                    "before": row(ids.get(at)),
+                });
+                return command;
             }
-            _ => None,
-        })?;
-        match &self.rows[self.part_at(index).start] {
-            FlowRow::Lane(target) => (lane != Some(target.id.as_str())).then(|| FlowDrop::Put {
-                chat,
-                lane: target.id.clone(),
-            }),
-            FlowRow::Heading(_) => lane.is_some().then_some(FlowDrop::TakeOut { chat }),
-            _ => None,
-        }
+            FlowDrop::Merge { into: lane, .. }
+            | FlowDrop::Put { lane, .. }
+            | FlowDrop::PutPage { lane, .. } => flow_lane_group_id(lane),
+            FlowDrop::TakeOut { .. } => FLOW_UNGROUPED_GROUP.to_string(),
+        };
+        command["place"] = json!({ "groupId": into });
+        command
     }
 
-    /// A page is in Ungrouped already, so only a lane takes it.
-    fn page_drop(&self, page: &str, index: usize) -> Option<FlowDrop> {
-        match &self.rows[self.part_at(index).start] {
-            FlowRow::Lane(target) => Some(FlowDrop::PutPage {
-                page: page.to_string(),
-                lane: target.id.clone(),
-            }),
-            _ => None,
-        }
-    }
-
-    fn hint(&self, drop: &FlowDrop) -> Option<SharedString> {
-        let name = |lane: &str| Some(self.lane(lane)?.1.name.clone());
+    fn flow_drop_hint(&self, drop: &FlowDrop) -> Option<SharedString> {
+        let list = self.gx_store_flow_list()?;
+        let name = |lane: &str| Some(list.lane(lane)?.name.clone());
         Some(match drop {
             FlowDrop::Place { .. } => return None,
             FlowDrop::Merge { into, .. } => {
@@ -204,78 +303,15 @@ impl FlowView {
             FlowDrop::Put { lane, .. } | FlowDrop::PutPage { lane, .. } => {
                 tr_args("Move to {lane}", &[("lane", &name(lane)?)]).into()
             }
-            FlowDrop::TakeOut { .. } => tr("Move to Ungrouped").into(),
-        })
-    }
-}
-
-impl GhostexGpuiApp {
-    pub(super) fn flow_drop(&self) -> Option<FlowDrop> {
-        let command = self.native_sidebar.drop_command.as_ref()?;
-        (command["type"] == DROP)
-            .then(|| serde_json::from_value(command["drop"].clone()).ok())
-            .flatten()
-    }
-
-    /// The pointer moved with something from the sidebar. `event.bounds` is the list.
-    pub(super) fn move_flow_drag(
-        &mut self,
-        event: &DragMoveEvent<SidebarDrag>,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        let source = event.drag(cx).clone();
-        if self.native_sidebar.flow.escape.is_none() {
-            self.escape_cancels_flow_drag(cx);
-        }
-        self.aim_flow_drag(&source, event.event.position, event.bounds, cx);
-    }
-
-    pub(super) fn aim_flow_drag(
-        &mut self,
-        source: &SidebarDrag,
-        pointer: Point<Pixels>,
-        list: Bounds<Pixels>,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        let inside =
-            list.contains(&pointer) && self.native_sidebar.scroll.bounds().contains(&pointer);
-        let drop = inside.then(|| self.flow_drop_at(source, pointer)).flatten();
-        let view = self.native_sidebar.flow.view.as_ref();
-        let hint = view.zip(drop.as_ref());
-        *source.hint.borrow_mut() = hint.and_then(|(view, drop)| view.hint(drop));
-        let command = drop.map(|drop| json!({ "type": DROP, "drop": drop }));
-        let known = &mut self.native_sidebar.drop_command;
-        // Over a Space's tile its own drop stands.
-        if !inside && known.as_ref().is_some_and(|known| known["type"] != DROP) {
-            return;
-        }
-        if *known != command {
-            *known = command;
-            self.notify_native_sidebar(cx);
-        }
-    }
-
-    fn flow_drop_at(&self, source: &SidebarDrag, pointer: Point<Pixels>) -> Option<FlowDrop> {
-        let flow = &self.native_sidebar.flow;
-        let view = flow.view.as_ref()?;
-        let laid = flow.laid.borrow();
-        let row = laid
-            .iter()
-            .find(|row| row.top <= pointer.y && pointer.y < row.bottom)
-            .filter(|row| row.index < view.rows.len())?;
-        match source.kind {
-            LANE_DRAG => {
-                let drop = view.lane_drop(
-                    &source.id,
-                    row.index,
-                    (pointer.y - row.top) / (row.bottom - row.top),
-                )?;
-                self.flow_drop_does_something(&drop).then_some(drop)
+            FlowDrop::Own { chat, .. } => {
+                // One that has its own lane already only moves with it.
+                let has_own = list.lanes().any(|lane| lane.is_own_of(chat));
+                return (!has_own).then(|| tr("Its own lane").into());
             }
-            "session" => view.chat_drop(&source.id, row.index),
-            PAGE_DRAG => view.page_drop(&source.id, row.index),
-            _ => None,
-        }
+            FlowDrop::TakeOut { .. } => {
+                tr_args("Move to {lane}", &[("lane", tr("No project"))]).into()
+            }
+        })
     }
 
     /// A place among the lanes of another Space is none: that would move the lane there unasked.
@@ -373,6 +409,16 @@ impl GhostexGpuiApp {
             }
             Ok(FlowDrop::Put { chat, lane }) => {
                 self.move_flow_chat(&chat, Some(&lane), cx);
+                return true;
+            }
+            Ok(FlowDrop::Own { chat, beside }) => {
+                let beside = beside.as_ref();
+                self.give_flow_chat_own_lane(
+                    &chat,
+                    beside.map(|(lane, below)| (lane.as_str(), *below)),
+                    true,
+                    cx,
+                );
                 return true;
             }
             Ok(FlowDrop::TakeOut { chat }) => {

@@ -422,7 +422,8 @@ pub fn with_current_coordinator_line(text: &str) -> Option<String> {
 }
 
 /// What a coordinator is handed again when its agent starts a conversation that no longer holds its
-/// first message: after `/clear` (Claude, Codex), a compaction, or a fresh start of the session.
+/// first message: after `/clear` (Claude, Codex), a compaction, a fresh start of the session, or a
+/// change of agent (`switch`).
 /// `None` for a start that keeps it (a resume, a fork) and for a fresh start whose first message
 /// is still waiting in its queue (a coordinator just created or promoted).
 ///
@@ -438,6 +439,8 @@ pub fn coordinator_role_again(
     let why = match source {
         "clear" => "Your conversation was cleared",
         "compact" => "Your conversation was compacted",
+        // Another agent has the chat now (joined_chat/role.rs).
+        "switch" => "Another agent had this chat until now",
         "startup" => {
             // A coordinator's first message still on its way says all of this itself.
             let prefix = ghostex_gx_chat_core::composer::skill_invocation::SKILL_LINE_PREFIX;
@@ -644,4 +647,21 @@ pub fn codex_developer_instructions_arg(text: &str) -> String {
         "-c {}",
         crate::agents::quote_shell_arg(&format!("developer_instructions={value}"))
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session_chat_queue_runtime::ghostex_mark_check::shows;
+
+    #[test]
+    fn a_chat_shows_only_the_users_first_request() {
+        for family in COORDINATOR_AGENT_FAMILIES {
+            shows(&orchestrator_first_message(family, ""), "");
+            shows(
+                &orchestrator_first_message(family, "Clean up the notes.\n\nStart with 12.13."),
+                "Clean up the notes.\n\nStart with 12.13.",
+            );
+        }
+    }
 }

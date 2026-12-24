@@ -57,3 +57,14 @@ pub(crate) fn tell_every_bot(state: &AppState, repository: &DomainRepository<'_>
         tell_open_chats(state, repository, bot);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session_chat_queue_runtime::ghostex_mark_check::shows;
+
+    #[test]
+    fn no_chat_shows_the_notice() {
+        shows(CHANGED_LINE, "");
+    }
+}

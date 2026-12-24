@@ -54,6 +54,8 @@ pub(crate) struct GxStoreHost {
     pub(crate) sidebar_bulk: super::sidebar_bulk::SidebarBulkCounters,
     pub(crate) sidebar_drag: super::sidebar_drag::SidebarDragCounters,
     pub(crate) drop_queue: super::sidebar_drop_queue::SidebarDropQueue,
+    /// Where the user put chats in the list (`chat_places.rs`).
+    pub(crate) chat_places: super::chat_places::ChatPlacesHost,
     /// The client-owned workspace session groups document (`workspace_groups.rs`), stored in the page's localStorage and pushed to gxserver.
     pub(crate) workspace_groups: super::workspace_groups::WorkspaceGroupsHost,
     /// The project collections and Spaces documents (`client_document.rs`, `project_docs.rs`).
@@ -394,6 +396,13 @@ impl GhostexGpuiApp {
             ) || matches!(effect, ghostex_gx_core::Effect::RefetchCloudBoxes)
             {
                 self.gx_store_refresh_cloud_boxes(cx);
+            }
+            if matches!(
+                &effect,
+                ghostex_gx_core::Effect::MachineLive { machine } if machine.is_local()
+            ) || matches!(effect, ghostex_gx_core::Effect::FlowLanesChanged)
+            {
+                self.gx_store_read_chat_places(cx);
             }
             if let ghostex_gx_core::Effect::MachineLive { machine }
             | ghostex_gx_core::Effect::RefetchInbox { machine } = &effect

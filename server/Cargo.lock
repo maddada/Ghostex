@@ -1394,6 +1394,7 @@ dependencies = [
 name = "ghostex-find"
 version = "0.1.0"
 dependencies = [
+ "ghostex-gx-chat-core",
  "ghostex-paths",
  "libc",
  "rusqlite",
@@ -1448,6 +1449,10 @@ dependencies = [
  "serde",
  "serde_json",
 ]
+
+[[package]]
+name = "ghostex-hey-ghostex"
+version = "0.1.0"
 
 [[package]]
 name = "ghostex-i18n"
@@ -1577,6 +1582,7 @@ dependencies = [
  "ghostex-gx-core",
  "ghostex-gx-protocol",
  "ghostex-gx-visual",
+ "ghostex-hey-ghostex",
  "ghostex-i18n",
  "ghostex-owner-keys",
  "ghostex-pair-route",
@@ -1599,6 +1605,7 @@ dependencies = [
  "percent-encoding",
  "portable-pty",
  "rand 0.10.4",
+ "regex",
  "resvg",
  "ring",
  "roxmltree 0.21.2",

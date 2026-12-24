@@ -229,12 +229,15 @@ impl WorkspacesTab {
         } else if state.loading {
             "Reloading from file...".to_string()
         } else if load_failed {
-            "Couldn't read the instructions. Press Reload to try again.".to_string()
+            ghostex_i18n::tr("Couldn't read the instructions. Press Reload to try again.")
+                .to_string()
         } else if !state.loaded {
             "Loading...".to_string()
         } else if state.truncated {
-            "The file is over 32 KB, so only its start shows. Use Open file to change it."
-                .to_string()
+            ghostex_i18n::tr(
+                "The file is over 32 KB, so only its start shows. Use Open file to change it.",
+            )
+            .to_string()
         } else if too_long {
             "At most 32 KB.".to_string()
         } else if changed {

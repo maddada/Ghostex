@@ -207,6 +207,16 @@ impl NativeChatView {
     ) {
         // React dropped a pending pill open on any key press (`onKeyDownCapture` on its composer).
         self.cancel_composer_reference_open();
+        // A Live page's "Ask for changes" box answers its own keys, and none of the chat's.
+        if self.is_page_box() {
+            self.page_box_key_down(event, window, cx);
+            return;
+        }
+        // That box under Catch up's Live page is a view of its own inside this one, and its keys
+        // pass here first.
+        if self.board.catch_up_page.change_box.has_keyboard(window, cx) {
+            return;
+        }
         // The question keys (Control+Option+Enter, the arrows) reach their app hotkeys, never the
         // chat box's own Enter and arrow handling (question_steps.rs).
         if is_question_step_keystroke(&event.keystroke) {
@@ -595,6 +605,16 @@ impl NativeChatView {
             && !key.modifiers.alt
             && !key.modifiers.platform
             && !key.modifiers.control;
+        // CDXC:SessionChat 2026-12-24 DECISION:
+        // User (Q2568), on Esc with an approval card up while a sent message still waits: "Take the message back first". The next press answers the card. The repeats of a held Esc do nothing while a card is up: they would go on to the interrupt below, whose Escape in the agent's terminal denies the approval too.
+        let card_up = this.snapshot["noticeVisible"] == true
+            || (this.snapshot["questionCard"]["visible"] == true
+                && this.snapshot["prompt"]["kind"] == "approval");
+        if secondary && card_up && (event.is_held || this.unsend_on_escape(cx)) {
+            cx.stop_propagation();
+            window.prevent_default();
+            return;
+        }
         // CDXC:SessionChat 2026-11-20 WHY:
         // Cmd+Enter (Ctrl+Enter on Windows and Linux) also sends a typed message now, so with a draft in the box it sends the draft and never answers the notice: an urgent "stop" must not approve a command (security review of the dock approval rows).
         let draft_typed = this
@@ -1071,6 +1091,15 @@ pub(super) fn interrupt_send_shortcut() -> &'static str {
 }
 
 /// Settings > Chat > Auto List (`chatAutoList`); a missing key reads as its default, off.
+/// Enter in a list line writes the next one's marker; whether it did.
+pub(super) fn continue_list(
+    input: &gpui::Entity<gpui_component::input::TextareaState>,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) -> bool {
+    auto_list_on() && input.update(cx, |input, cx| auto_list(input, window, cx))
+}
+
 fn auto_list_on() -> bool {
     crate::shared_settings::shared_sidebar_settings_snapshot()
         .object()
