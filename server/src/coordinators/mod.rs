@@ -23,6 +23,7 @@ mod done_guard;
 mod drift;
 mod earlier_turns;
 mod endpoint;
+mod finished_by_itself;
 mod guide_changes;
 mod handoff;
 mod held_done_cards;
@@ -115,6 +116,7 @@ pub(crate) use done_guard::*;
 pub use drift::*;
 pub(crate) use earlier_turns::*;
 pub use endpoint::*;
+pub use finished_by_itself::*;
 pub(crate) use handoff::handle_role_handoff_http;
 pub use handoff::{
     find_imported_item, handoff_item_fingerprint, list_handoffs, read_handoff,
