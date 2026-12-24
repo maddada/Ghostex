@@ -2498,6 +2498,16 @@ keeps it at the bottom of the queue, dimmed with a Paused chip, and it never
 sends on its own until you press Resume, while Send now still sends it at once), transcript with thinking, tool, and edit cards, subagent
 transcripts, question and approval cards, rewind, and a note per session (with
 the Session notes extension on).
+**Messages Ghostex sends by itself**: the chat leaves out what is only Ghostex's
+instruction to the agent: what a coordinator, Ghostex AI or a GBot is told when it
+starts, "carry on" after a restart, a usage limit or an account switch, and
+similar notes. When a message also holds your words, or a coordinator's task, only
+those show (a worker's brief shows its task, goal and standing instructions
+without Ghostex's rules). The agent still gets every message in full, and old
+chats read the same way. Messages from other agents, questions, approvals and
+errors always show, and so does anything you write, even when you quote such a
+message. To read what the agent got, open the chat's Terminal view (a
+Terminal-based session). There is no setting for it.
 **Chat settings** are on three Settings pages: Chat (the default view, tips on new
 chats, question cards, Live pages, the Inbox, Read aloud and Marked handovers),
 **Chat Box** (`ghostex settings open --tab chatBox`: its buttons, how it sends, queues
@@ -5993,7 +6003,8 @@ version of the Projects features in Cursor and Claude Code.
   Its first message is always "Read and adhere to this skill: run `ghostex
   coordinator guide` and follow what it prints for the whole session.", the
   same for every agent: that guide is the
-  coordinator's playbook, built into the `ghostex` command. A Claude or Codex coordinator keeps its role after `/clear` or a
+  coordinator's playbook, built into the `ghostex` command. Once sent, that line
+  is not shown in the chat; only your request is. A Claude or Codex coordinator keeps its role after `/clear` or a
   compaction: Ghostex hands it that line again before its next message. A
   coordinator started without a name is named "<Topic> Coordinator" (for example
   "Inbox Redesign Coordinator") as soon as its first request is sent, by the
@@ -6042,9 +6053,9 @@ version of the Projects features in Cursor and Claude Code.
   sidebar, open **More** and choose **Make
   Coordinator** (optionally with a goal); on the phone it is in the session's
   menu too. The session keeps its conversation and is never restarted or
-  interrupted: it gets the coordinator crown right away, and a message telling
-  it to run `ghostex coordinator guide` (its playbook) waits in its chat
-  queue until its current turn is over. Sessions it started before are not its
+  interrupted: it gets the coordinator crown right away, and Ghostex tells
+  it to run `ghostex coordinator guide` (its playbook) once its current turn is
+  over; the chat shows only the goal you gave, if any. Sessions it started before are not its
   threads yet; ask it to adopt them. A thread of
   another coordinator, a session in a box, or a draft cannot be made an
   coordinator.
@@ -6269,7 +6280,11 @@ version of the Projects features in Cursor and Claude Code.
   in email: nothing is answered or dismissed, the pings stay in the list, a
   ping that arrives later counts again, and the computer and the phone agree on
   what is read. Approvals and other waits that can't be snoozed
-  stay put. Right under
+  stay put. A Live page leaves Pings by itself once its question is over: the
+  pull request it asks you to merge was merged, or the release it is about came
+  out. It goes to Recent with the reason, still opens and takes answers, and
+  **Mark as unread** puts it back for good. A page with answers you picked and
+  did not submit always stays. Right under
   the questions, **Statuses** lists the reports that ask nothing (what was
   done, answers to something you asked) apart from your asks, newest first, each
   with an icon (green for finished work), the thread that sent it and when ("2:14 PM", "Yesterday"). A

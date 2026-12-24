@@ -27,6 +27,7 @@ use crate::document::{
 use crate::questions::gates::{notice_visible, terminal_choice_pending};
 use crate::questions::model::TerminalNotice;
 use crate::state::{ChatContext, ChatState};
+use crate::transcript::ghostex_words::Words;
 
 /// Writes family d's keys into `into`.
 ///
@@ -304,8 +305,10 @@ fn queueing_prompts(state: &ChatState, queued: &[QueuedPrompt]) -> Vec<QueuedPro
                     .contains(&crate::composer::send::SendPhase::QueueText)
         })
         .filter_map(|(index, submission)| {
-            let text = crate::session::appended_notes::without_system_blocks(&submission.text)
-                .unwrap_or_else(|| submission.text.trim().to_string());
+            // A new coordinator's first line goes with the user's request; the row shows the request.
+            let text = crate::session::appended_notes::without_notes(&submission.text)
+                .trim()
+                .to_string();
             if (text.is_empty() && submission.image_paths.is_empty())
                 || queued.iter().any(|row| row.text.trim() == text)
             {
@@ -356,11 +359,19 @@ fn queued_prompt(prompt: &Value) -> Option<QueuedPrompt> {
         }
         row.text = plain;
     }
+    // Ghostex's own instructions wait unseen, as the chat will show them once they are sent
+    // (`transcript/internal_wake.rs`); one that failed shows, so the user can act on it. A row that
+    // also holds the user's words previews those and keeps its whole text, which Edit hands back.
+    let shown = match crate::transcript::internal_wake::read(&row.text) {
+        Words::Hidden if row.image_paths.is_empty() && row.state != "failed" => return None,
+        Words::Mixed(kept) => kept,
+        Words::Hidden | Words::Shown => row.text.clone(),
+    };
     // Answers or change requests a Live page queued read cleanly as what the user wrote, never
     // as their raw XML envelopes.
-    let (envelopes, rest) = crate::transcript::page_answers::split_all_page_answers(&row.text);
+    let (envelopes, rest) = crate::transcript::page_answers::split_all_page_answers(&shown);
     let (page_changes, change_rest) =
-        crate::transcript::page_change::split_all_page_changes(&row.text);
+        crate::transcript::page_change::split_all_page_changes(&shown);
     if !envelopes.is_empty() && rest.is_empty() {
         row.preview = match envelopes.as_slice() {
             [only] => queue_row_preview(&format!("Answers to \u{201c}{}\u{201d}", only.title)),
@@ -373,11 +384,11 @@ fn queued_prompt(prompt: &Value) -> Option<QueuedPrompt> {
                 queue_row_preview(&format!("Answers to {titles}"))
             }
         };
-        (row.detail_title, row.detail_text) = queue_row_detail(&row.text);
+        (row.detail_title, row.detail_text) = queue_row_detail(&shown);
     } else if !page_changes.is_empty() {
         let words = crate::transcript::page_change::combine_user_words(&page_changes, &change_rest);
         let label = crate::transcript::page_change::page_change_label(&page_changes);
-        row.preview = queue_row_preview(&crate::transcript::page_change::preview_line(&row.text));
+        row.preview = queue_row_preview(&crate::transcript::page_change::preview_line(&shown));
         if let Some(more) = queue_row_more(&words) {
             row.more_lines = more.label;
             row.full_text = more.full_text;
@@ -385,12 +396,12 @@ fn queued_prompt(prompt: &Value) -> Option<QueuedPrompt> {
         row.detail_title = label;
         row.detail_text = words;
     } else {
-        if let Some(more) = queue_row_more(&row.text) {
+        if let Some(more) = queue_row_more(&shown) {
             row.more_lines = more.label;
             row.full_text = more.full_text;
         }
-        row.preview = queue_row_preview(&row.text);
-        (row.detail_title, row.detail_text) = queue_row_detail(&row.text);
+        row.preview = queue_row_preview(&shown);
+        (row.detail_title, row.detail_text) = queue_row_detail(&shown);
     }
     row.busy = is_queue_row_busy(&row.state);
     (row.images, row.pictures_label) = queue_row_pictures(&row.image_paths);

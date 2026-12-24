@@ -442,6 +442,17 @@ fn look_status(id: &str, opened: &std::collections::BTreeSet<String>) -> &'stati
     }
 }
 
+/// Why page `id`'s question is over, when gxserver took it out of Pings by itself.
+pub fn over_because(state: &ChatState, id: &str) -> Option<String> {
+    state
+        .session
+        .resource_index
+        .view()
+        .page_by_id_ignore_ascii_case(id)?
+        .over_because
+        .clone()
+}
+
 /// Where an asker stands (`QuestionListRow::status`), or `None` for one this chat does not list (an
 /// unanswered question inherited from the session this one was forked from).
 fn status_of(
@@ -551,6 +562,8 @@ fn indexed_status(
         "waiting" if server_answered => "answered",
         "answered" if seen_only => SEEN_STATUS,
         "withdrawn" if seen_only => "withdrawn",
+        // Its question is over: the reader canceled nothing.
+        "waiting" if removed.contains(&entry.id) && entry.over_because.is_some() => "withdrawn",
         "waiting" if removed.contains(&entry.id) => "canceled",
         "waiting" if crate::extras::work_cards::covered_by_cards(&entry.tags, cards) => "answered",
         "waiting" if entry.offset.is_none() && entry.thread.is_none() => "withdrawn",
@@ -787,7 +800,11 @@ fn list_rows(state: &ChatState, context: &ChatContext, labels: bool) -> Vec<Ques
                 withdrawn,
             )?;
             let mut row = list_row(asker, context, labels);
-            row.status = status.to_string();
+            row.status = if status == "canceled" && over_because(state, &asker.id).is_some() {
+                "withdrawn".to_string()
+            } else {
+                status.to_string()
+            };
             row.thread = thread_of(state, asker.kind == AskerKind::Page, &asker.id);
             Some((asker.at, index, row))
         })
@@ -2272,6 +2289,27 @@ mod tests {
             state.questions.open_questions.filter, "",
             "an unknown filter is All"
         );
+    }
+
+    /// A page gxserver took out of Pings because its question is over: the reader canceled nothing,
+    /// so the list never says Canceled, and it is not counted.
+    #[test]
+    fn a_page_whose_question_is_over_is_not_called_canceled() {
+        let mut state = ChatState::default();
+        let mut over = indexed("over", "page", "waiting", 1);
+        over["tags"] = serde_json::json!(["Q1"]);
+        over["linkedFrom"] = serde_json::json!("published");
+        over["overBecause"] = serde_json::json!("Merged");
+        let mut dismissed = over.clone();
+        dismissed["id"] = serde_json::json!("dismissed");
+        dismissed.as_object_mut().unwrap().remove("overBecause");
+        *state.session.resource_index = vec![over, dismissed].into();
+        *state.session.removed_question_ids = vec!["over".to_string(), "dismissed".to_string()];
+        let pill = project(&state, &ChatContext::default());
+        assert_eq!(pill.count, 0);
+        assert_eq!(with_status(&pill, "withdrawn"), ["over"]);
+        assert_eq!(with_status(&pill, "canceled"), ["dismissed"]);
+        assert_eq!(over_because(&state, "OVER").as_deref(), Some("Merged"));
     }
 
     /// The search field: every word must be in the title, the thread's name or the tags, whatever

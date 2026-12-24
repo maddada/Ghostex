@@ -347,6 +347,7 @@ pub(crate) fn to_chat_message(message: &SessionChatMessage) -> ghostex_gx_protoc
         message_number: None,
         message_ref: None,
         held_notes: None,
+        user_wrote: false,
         compaction,
     }
 }
