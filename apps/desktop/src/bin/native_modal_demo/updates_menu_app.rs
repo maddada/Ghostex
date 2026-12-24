@@ -1066,6 +1066,14 @@ pub(crate) mod screenshot_mode {
         text.into()
     }
 
+    pub(crate) fn masked_markdown(text: &str) -> (String, Option<String>) {
+        (text.to_string(), None)
+    }
+
+    pub(crate) fn real_href(_shown: &str, _real: Option<&str>, href: &str) -> String {
+        href.to_string()
+    }
+
     pub(crate) fn tooltip(
         text: impl Into<gpui_component::text::Text>,
     ) -> gpui_component::tooltip::Tooltip {

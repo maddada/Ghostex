@@ -488,14 +488,12 @@ pub(crate) fn render_customize_sheet<V: HasCustomizeCoordinator>(
                                         .child("Shipped Ghostex v2 default"),
                                 )
                                 .child(
-                                    div()
-                                        .id("customize-default-text-scroll")
-                                        .max_h(px(140.0))
-                                        .overflow_y_scroll()
-                                        .text_size(px(13.0))
-                                        .line_height(px(18.0))
-                                        .text_color(hsla(p.muted))
-                                        .child(sec.default_text.clone()),
+                                    MarkdownBox::new(
+                                        "customize-default-text",
+                                        sec.default_text.clone(),
+                                        p,
+                                    )
+                                    .scrolls_within(140.0),
                                 )
                                 .into_any_element(),
                         );
@@ -783,27 +781,18 @@ pub(crate) fn render_customize_sheet<V: HasCustomizeCoordinator>(
                         .into_any_element(),
                 );
                 right_children.push(
-                    div()
-                        .id("customize-preview-scroll")
-                        .w_full()
-                        .flex_1()
-                        .min_h(px(280.0))
-                        .overflow_y_scroll()
-                        .p(px(12.0))
-                        .rounded(px(8.0))
-                        .border_1()
-                        .border_color(hsla(p.hairline))
-                        .bg(hsla(p.raised))
-                        .font_family(MODAL_MONO_FONT)
-                        .text_size(px(13.0))
-                        .line_height(px(19.0))
-                        .text_color(hsla(p.foreground))
-                        .child(if live_preview.is_empty() {
+                    MarkdownBox::new(
+                        "customize-preview",
+                        if live_preview.is_empty() {
                             "No guide text loaded yet.".to_string()
                         } else {
                             live_preview
-                        })
-                        .into_any_element(),
+                        },
+                        p,
+                    )
+                    .framed()
+                    .scrolls_within(420.0)
+                    .into_any_element(),
                 );
             }
         }

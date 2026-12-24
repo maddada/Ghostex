@@ -8,6 +8,7 @@ use super::settings_modal::{
     rail, shell,
 };
 use crate::app::{gx_store::gx_rpc, model::GpuiRemoteGxserverRequestTarget};
+use ghostex_gx_chat_core::transcript::line_breaks::user_line_breaks;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _,
@@ -1301,7 +1302,11 @@ impl ControlPanel {
             4 => {
                 body = body
                     .child(self.note("Required start instruction"))
-                    .child(text(&d["firstLine"]));
+                    .child(MarkdownBox::new(
+                        "control-first-line",
+                        text(&d["firstLine"]),
+                        &p,
+                    ));
                 if self.fresh() {
                     body = body
                         .child("First request · sent before the text in chat")
@@ -1316,7 +1321,16 @@ impl ControlPanel {
                         .child(
                             self.note("Already sent. Edit standing instructions for future work."),
                         )
-                        .child(text(&self.draft["firstRequest"]))
+                        .child(
+                            MarkdownBox::new(
+                                "control-first-request",
+                                text(&self.draft["firstRequest"]),
+                                &p,
+                            )
+                            .typed()
+                            .framed()
+                            .scrolls_within(360.),
+                        )
                 }
             }
             5 => {
@@ -1452,13 +1466,26 @@ impl ControlPanel {
                     w,
                     cx,
                 ));
-                if self.aux["preview"] == "Worker" {
-                    body = body.child(text(&self.aux["worker"]))
+                let (id, shown) = if self.aux["preview"] == "Worker" {
+                    ("control-preview-worker", text(&self.aux["worker"]))
                 } else {
-                    body = body
-                        .child(text(&self.draft["goal"]))
-                        .child(text(&self.draft["instructions"]))
-                        .child(text(&self.aux["guide"]))
+                    let parts = [
+                        user_line_breaks(&text(&self.draft["goal"])),
+                        user_line_breaks(&text(&self.draft["instructions"])),
+                        text(&self.aux["guide"]),
+                    ];
+                    let parts: Vec<_> = parts.iter().map(|part| part.trim()).collect();
+                    ("control-preview-coordinator", parts.join("\n\n"))
+                };
+                if !shown.trim().is_empty() {
+                    // What the dialog keeps around the box: its header, this page's title and
+                    // picker, and the footer.
+                    let room = f32::from(w.viewport_size().height) - 330.;
+                    body = body.child(
+                        MarkdownBox::new(id, shown.trim().to_string(), &p)
+                            .framed()
+                            .scrolls_within(room.max(180.)),
+                    )
                 }
             }
         }
