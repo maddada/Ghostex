@@ -267,6 +267,12 @@ pub(crate) struct PlacedSecretFile {
     pub(crate) source: String,
 }
 
+fn unreadable_placed(path: &std::path::Path, error: &dyn std::fmt::Display) -> String {
+    eprintln!("Could not read {}: {error}", path.display());
+    "Couldn't read the list of projects on this box. Push its work, then start the chat in a new box."
+        .to_string()
+}
+
 /// Nothing placed yet when the file is missing. A file that is there but can't be read is an
 /// error: read as empty, `work-status` would call every checkout clean and the next write would
 /// forget them all.
@@ -275,10 +281,9 @@ pub(crate) fn read_placed() -> Result<Placed, String> {
     let bytes = match std::fs::read(&path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Placed::default()),
-        Err(error) => return Err(format!("Can't read {}: {error}", path.display())),
+        Err(error) => return Err(unreadable_placed(&path, &error)),
     };
-    serde_json::from_slice(&bytes)
-        .map_err(|error| format!("Can't read {}: {error}", path.display()))
+    serde_json::from_slice(&bytes).map_err(|error| unreadable_placed(&path, &error))
 }
 
 pub(crate) fn write_placed(placed: &Placed) -> Result<(), String> {

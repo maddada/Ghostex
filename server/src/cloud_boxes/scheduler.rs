@@ -120,7 +120,7 @@ fn delete_due(state: &AppState) {
         }
         let note = match row.has_unpushed_work {
             Some(_) => "Has unpushed work: push or delete anyway.",
-            None => "Couldn't check for unpushed work: push its branch, or delete anyway.",
+            None => "Couldn't check for unpushed work. Open it and push its branch, or delete it.",
         }
         .to_string();
         if row.state_detail.as_deref() != Some(note.as_str()) {
