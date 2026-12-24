@@ -397,7 +397,7 @@ impl NativeChatView {
         let branch = text(row, "branch");
         let age = age_label(&text(row, "activeAt"));
         // A worker on another computer than the coordinator's: its server, which the click opens
-        // it on, and its name, which the hover card says (the title shows the computer's icon).
+        // it on, and its name, which the hover card says (`row_computer` draws the computer's icon).
         let computer = text(row, "computer");
         // The hover card: the title as its heading, then the Now line (and the computer); none
         // without a Now line.
@@ -447,18 +447,7 @@ impl NativeChatView {
                     .text_color(p.foreground)
                     .child(title.clone()),
             )
-            .when(!computer.is_empty(), |line| {
-                line.child(
-                    gpui::svg()
-                        // That computer's own icon (CDXC:SessionChat 2026-11-14 in session_directory.rs).
-                        .path(crate::app::gx_chat::session_directory::computer_icon(
-                            row["serverId"].as_str().unwrap_or_default(),
-                        ))
-                        .size(px(11.0 * s))
-                        .flex_shrink_0()
-                        .text_color(p.muted),
-                )
-            })
+            .children(self.row_computer(row, &key, p))
             .children(self.item_refs(row, &key, p, cx))
             .child(div().flex_1().min_w(px(8.0 * s)))
             .when(!branch.is_empty(), |line| {
@@ -535,6 +524,40 @@ impl NativeChatView {
                 this.close_pill_menu(cx);
             }))
             .into_any_element()
+    }
+
+    /// The icon of the computer the row's agent runs on, right after its title, on every row while
+    /// there is more than one computer (`worker_computer`); pointing at it names the computer. A
+    /// worker on a computer the sidebar doesn't list keeps the plain computer.
+    fn row_computer(&self, row: &Value, key: &str, p: &ChatAppearance) -> Option<AnyElement> {
+        use crate::app::window::native_modal_kit::ComputerGlyph;
+        let s = p.scale;
+        let server = row["serverId"].as_str().unwrap_or_default();
+        let (icon, name) = crate::app::gx_chat::session_directory::worker_computer(
+            server,
+            &self.config.machine_id,
+        )
+        .or_else(|| {
+            let name = text(row, "computer");
+            (!name.is_empty()).then_some((ComputerGlyph::PLAIN, name))
+        })?;
+        let label = crate::app::screenshot_mode::masked_string(name.clone());
+        Some(
+            div()
+                .id(gpui::SharedString::from(format!(
+                    "chat-coordinator-thread-computer:{key}"
+                )))
+                .role(gpui::Role::Image)
+                .aria_label(format!("Runs on {label}"))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .tooltip(move |window, cx| {
+                    crate::app::screenshot_mode::tooltip(name.clone()).build(window, cx)
+                })
+                .child(icon.element_in(11.0 * s, s, p.muted, super::fonts::CHAT_MONO))
+                .into_any_element(),
+        )
     }
 
     /// The work items the thread is on, after its title: the Work panel's board icon and the item's

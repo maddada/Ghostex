@@ -603,6 +603,28 @@ fn layout_rows(
             rows.push(("projectSessionOrder", row));
         }
     }
+    #[cfg(not(ghostex_web))]
+    if g.visible(s, "sidebarWhenClosed") {
+        let picked = g.values.string("sidebarWhenClosed");
+        rows.push((
+            "sidebarWhenClosed",
+            segmented_field(
+                &g.p,
+                "sidebarWhenClosed",
+                RowSpec::new("When the sidebar is closed")
+                    .description("Hide the sidebar fully (the default), or keep a narrow column of your lanes or projects beside the icons.")
+                    .modified(g.values.is_modified("sidebarWhenClosed")),
+                Some(reset_key::<GeneralTab>("sidebarWhenClosed")),
+                &g.options("SIDEBAR_WHEN_CLOSED_OPTIONS"),
+                Some(picked.as_str()),
+                None,
+                |page: &mut GeneralTab, next, _window, cx| {
+                    save(page, "sidebarWhenClosed", json!(next), cx)
+                },
+                cx,
+            ),
+        ));
+    }
     // After the Sidebar switch's own rows (Unified's and Project's), so their ↳ sits under it. One list for every
     // computer unless this is on (CDXC:RemoteMachines 2026-11-05 in gx-core
     // sidebar_view/merged.rs).

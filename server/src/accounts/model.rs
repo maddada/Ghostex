@@ -272,6 +272,16 @@ pub(crate) struct UsageWindow {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
 }
+impl UsageWindow {
+    /// A limit that comes back within the day (the 5-hour one), not the week's. Only Codex gives
+    /// its windows' lengths.
+    pub(crate) fn is_short(&self) -> bool {
+        self.id == "fiveHour"
+            || self
+                .limit_window_seconds
+                .is_some_and(|seconds| seconds > 0 && seconds <= 24 * 60 * 60)
+    }
+}
 #[derive(Clone)]
 pub(crate) struct DiscoveredAccount {
     pub provider: Provider,

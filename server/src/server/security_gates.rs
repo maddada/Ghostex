@@ -1144,6 +1144,12 @@ fn sensitive_action(
             input_action(state, caller, endpoint_path, params)
         }
         "/api/interruptSessionChat" => interrupt_action(state, caller, params),
+        "/api/setCoordinatorSettings"
+        | "/api/setCoordinatorSetup"
+        | "/api/copyCoordinatorSettings"
+        | "/api/coordinatorWorkMenu"
+        | "/api/updateExtensionState"
+        | "/api/dispatchRendererCommand" => agent_controls_action(state, endpoint_path, params),
         _ => match security::route_access(endpoint_path) {
             RouteAccess::Presence(action) => Some(
                 ActionRequest::new(
@@ -1154,6 +1160,80 @@ fn sensitive_action(
             ),
             _ => None,
         },
+    }
+}
+
+/// The built-in features that are on once `patch` is saved and that it names. One that is on
+/// already counts too: the user may turn it off before the save gets its turn.
+fn features_left_on(state: &AppState, patch: &Map<String, Value>) -> Vec<&'static str> {
+    use ghostex_settings_catalog::built_in_extensions as features;
+    let saved = crate::shared_settings_file::read_shared_settings(&state.paths);
+    // A value that is no switch position leaves the default, which may be on.
+    let after = |key: &str| match patch.get(key) {
+        Some(value) => value.as_bool(),
+        None => saved.as_ref()?.get(key)?.as_bool(),
+    };
+    patch
+        .keys()
+        .filter_map(|key| crate::agent_controls::feature_of_switch(key))
+        .filter(|id| features::enabled_with(id, after))
+        .collect()
+}
+
+/// The older routes to what `/api/agentControls` asks for first (new threads' model, turning a
+/// feature on), so an agent can't go around its card with them.
+fn agent_controls_action(
+    state: &AppState,
+    endpoint_path: &str,
+    params: &Map<String, Value>,
+) -> Option<ActionRequest> {
+    use ghostex_settings_catalog::built_in_extensions as features;
+    let request = |action, summary: String| {
+        Some(ActionRequest::new(action, summary).params(Value::Object(params.clone())))
+    };
+    let thread_models = || {
+        request(
+            SensitiveAction::ChangeThreadModels,
+            "Change which model new threads use".to_string(),
+        )
+    };
+    match endpoint_path {
+        "/api/setCoordinatorSettings" => ["work", "lowUsage", "otherAgent"]
+            .iter()
+            .any(|key| params.contains_key(*key))
+            .then(thread_models)?,
+        "/api/setCoordinatorSetup" => thread_models(),
+        "/api/coordinatorWorkMenu" => (text(params, "op") == Some("pick")).then(thread_models)?,
+        "/api/copyCoordinatorSettings" => {
+            matches!(text(params, "op"), Some("apply" | "undo")).then(thread_models)?
+        }
+        "/api/updateExtensionState" => {
+            (params.get("patch")?.get("enabled")? == true).then_some(())?;
+            let id = text(params, "id")?;
+            let title = state
+                .extension_registry
+                .list()
+                .ok()?
+                .into_iter()
+                .find(|extension| extension.id == id)?
+                .manifest
+                .title;
+            request(SensitiveAction::TurnOnFeature, format!("Turn on {title}"))
+        }
+        _ => {
+            (text(params, "action")? == "updateSettingsPatch").then_some(())?;
+            let patch = params.get("payload")?.get("patch")?.as_object()?;
+            let turned_on = features_left_on(state, patch);
+            (!turned_on.is_empty()).then_some(())?;
+            let titles: Vec<&str> = features::switchable()
+                .filter(|(id, _)| turned_on.contains(id))
+                .map(|(_, title)| title)
+                .collect();
+            request(
+                SensitiveAction::TurnOnFeature,
+                format!("Turn on {}", titles.join(", ")),
+            )
+        }
     }
 }
 

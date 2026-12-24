@@ -26,6 +26,9 @@ use std::time::Duration;
 const NUMERIC_SETTINGS_DEBOUNCE: Duration = Duration::from_millis(180);
 /// `SETTINGS_MODAL_NAVIGATION_SCROLL_DEBOUNCE_MS`.
 const NAVIGATION_SCROLL_DEBOUNCE: Duration = Duration::from_millis(220);
+/// Settings keys only the Settings window reads back: where it reopens, saved as the reader
+/// scrolls and changes pages.
+pub(crate) const SETTINGS_WINDOW_MEMORY_KEYS: &[&str] = &["settingsModalNavigation"];
 /// `MAX_SETTINGS_MODAL_SCROLL_TOP`.
 const MAX_SCROLL_TOP: f32 = 1_000_000.0;
 /// `.settings-section-anchor { scroll-margin-top: 1rem }`.

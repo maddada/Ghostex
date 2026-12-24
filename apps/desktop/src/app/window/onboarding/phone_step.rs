@@ -7,7 +7,7 @@
 use super::super::connect_device_modal::{GHOSTEX_ANDROID_INSTALL_URL, GHOSTEX_IPHONE_INSTALL_URL};
 use super::super::native_modal_kit::words::tr_text;
 use super::super::native_modal_kit::{
-    ModalButtonTone, ModalPalette, ModalSegmentedItem, bind_press, css_mix, hsla,
+    ComputerGlyph, ModalButtonTone, ModalPalette, ModalSegmentedItem, bind_press, css_mix, hsla,
     modal_segmented_control, rgba_of,
 };
 use super::super::settings_modal::fields::qr::{QrGrid, qr_code};
@@ -118,7 +118,7 @@ impl GpuiOnboardingWindow {
             "onboarding-phone-platform",
             &[
                 ModalSegmentedItem {
-                    icon: Some("modals/settings/brand-apple.svg"),
+                    icon: Some(ComputerGlyph::bare("modals/settings/brand-apple.svg")),
                     label: "iPhone",
                 },
                 ModalSegmentedItem {
