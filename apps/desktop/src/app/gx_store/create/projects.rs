@@ -25,6 +25,7 @@ use ghostex_gx_core::{ProjectKey, local_project_group_project_id};
 use serde_json::{Value, json};
 
 use super::super::gx_rpc;
+use super::super::sidebar_lifecycle::log_failed_call;
 use crate::GhostexGpuiApp;
 use crate::app::remote_conn::sidebar_rpc::GpuiRemoteSidebarRpcMode;
 
@@ -55,11 +56,12 @@ impl GhostexGpuiApp {
             )
             .await;
             if let Err(error) = removed {
+                log_failed_call(&error.path, &error.message);
                 let _ = this.update(cx, |this, cx| {
                     this.gx_store_create_toast(
                         "error",
                         "Couldn't remove the project",
-                        Some(&error.message),
+                        Some("It's still in the sidebar. Try again, or restart Ghostex if it keeps happening."),
                         cx,
                     )
                 });
@@ -205,11 +207,12 @@ impl GhostexGpuiApp {
             )
             .await;
             if let Err(error) = closed {
+                log_failed_call(&error.path, &error.message);
                 let _ = this.update(cx, |this, cx| {
                     this.gx_store_create_toast(
                         "error",
                         "Couldn't close the project",
-                        Some(&error.message),
+                        Some("It's still in the sidebar. Try again, or restart Ghostex if it keeps happening."),
                         cx,
                     )
                 });

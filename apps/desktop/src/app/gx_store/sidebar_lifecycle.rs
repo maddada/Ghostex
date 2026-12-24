@@ -18,6 +18,7 @@
 
 use std::time::Duration;
 
+use ghostex_gx_core::protocol::SessionKind;
 use ghostex_gx_core::{
     ActiveGroup, CloseAnswer, CloseFollowUp, CloseRequest, Event, FocusOptions, ForkFollowUp,
     ForkRequest, Intent, LifecycleAnswer, LifecycleCall, LifecycleFollowUp, LifecycleRequest,
@@ -89,6 +90,24 @@ pub(crate) struct SidebarLifecycleCounters {
     pub(crate) remounts: u64,
 }
 
+/// The sidebar action a failure toast names.
+#[derive(Clone, Copy)]
+pub(super) enum FailedStep {
+    Sleep,
+    Wake,
+    Close,
+    Reload,
+}
+
+/// Keeps what a failed call said in the support log; the toasts say it in plain words.
+pub(super) fn log_failed_call(path: &str, error: &str) {
+    crate::support_logs::append_always(
+        crate::support_logs::GpuiSupportLog::SidebarRefresh,
+        "sidebarActionFailed",
+        serde_json::json!({ "path": path, "error": error }),
+    );
+}
+
 impl GhostexGpuiApp {
     /// Answers a `setSessionSleeping` command in Rust when the store owns it. Returns whether it
     /// did, in which case the command must NOT also be sent to the old runtime, which would call
@@ -113,14 +132,18 @@ impl GhostexGpuiApp {
         }
         match self.gx_store_start_lifecycle(message, cx) {
             Some(task) => {
-                let title = match message.get("sleeping").and_then(Value::as_bool) {
-                    Some(true) => "Couldn't put it to sleep",
-                    _ => "Couldn't wake it",
+                let step = match message.get("sleeping").and_then(Value::as_bool) {
+                    Some(true) => FailedStep::Sleep,
+                    _ => FailedStep::Wake,
                 };
+                let session = message
+                    .get("sessionId")
+                    .and_then(Value::as_str)
+                    .and_then(SessionKey::parse_sidebar_session_id);
                 cx.spawn(async move |this, cx| {
                     if task.await == LifecycleAnswer::Failed {
                         let _ = this.update(cx, |this, cx| {
-                            this.gx_store_show_lifecycle_failure(title, cx);
+                            this.gx_store_show_lifecycle_failure(step, session.as_ref(), cx);
                         });
                     }
                 })
@@ -133,15 +156,35 @@ impl GhostexGpuiApp {
 
     pub(super) fn gx_store_show_lifecycle_failure(
         &mut self,
-        title: &str,
+        step: FailedStep,
+        session: Option<&SessionKey>,
         cx: &mut gpui::Context<Self>,
     ) {
-        self.dispatch_gpui_app_modal_toast(
-            "error",
-            title,
-            "Ghostex's background service refused it or didn't answer. Try again.",
-            cx,
-        );
+        let terminal = session
+            .and_then(|key| self.gx_store.core.presentation().session(key))
+            .is_some_and(|row| row.kind == SessionKind::Terminal);
+        let title = match (step, terminal) {
+            (FailedStep::Sleep, false) => "Couldn't put the chat to sleep",
+            (FailedStep::Sleep, true) => "Couldn't put the terminal to sleep",
+            (FailedStep::Wake, false) => "Couldn't wake the chat",
+            (FailedStep::Wake, true) => "Couldn't wake the terminal",
+            (FailedStep::Close, false) => "Couldn't close the chat",
+            (FailedStep::Close, true) => "Couldn't close the terminal",
+            (FailedStep::Reload, false) => "Couldn't reload the chat",
+            (FailedStep::Reload, true) => "Couldn't reload the terminal",
+        };
+        let description = match step {
+            FailedStep::Close => {
+                "It's back in the sidebar. Try again, or restart Ghostex if it keeps happening."
+            }
+            FailedStep::Reload => {
+                "It may be asleep now. Click it in the sidebar to wake it, then try again."
+            }
+            FailedStep::Sleep | FailedStep::Wake => {
+                "Try again. If it keeps happening, restart Ghostex."
+            }
+        };
+        self.dispatch_gpui_app_modal_toast("error", title, description, cx);
     }
 
     /// The same sleep or wake, as a task the caller can WAIT for, which resolves to the answer.
@@ -407,6 +450,9 @@ impl GhostexGpuiApp {
                 (CloseAnswer::Failed, true) => CloseAnswer::NeverAnswered,
                 (answer, _) => answer,
             };
+            if let Err(error) = &result {
+                log_failed_call(path, error);
+            }
             let _ = this.update(cx, |this, cx| {
                 if answer == CloseAnswer::Accepted && restorable {
                     this.gx_store_record_closed_session(request.session.clone());
@@ -432,7 +478,7 @@ impl GhostexGpuiApp {
         self.gx_store_run_close_follow_ups(apply_close_answer(request, answer), cx);
         if answer != CloseAnswer::Accepted {
             // The row came back; without a word that looks like a click that did nothing.
-            self.gx_store_show_lifecycle_failure("Couldn't close it", cx);
+            self.gx_store_show_lifecycle_failure(FailedStep::Close, Some(&request.session), cx);
         }
         self.gx_store.diagnostics.sidebar_close_ran(
             answer.as_str(),
@@ -498,6 +544,9 @@ impl GhostexGpuiApp {
         round_trip_ms: u64,
         cx: &mut gpui::Context<Self>,
     ) -> LifecycleAnswer {
+        if let Err(error) = &result {
+            log_failed_call(request.rpc_path, error);
+        }
         let answer = LifecycleAnswer::read(result.as_ref().map_err(String::as_str));
         match answer {
             LifecycleAnswer::Accepted => self.gx_store.sidebar_lifecycle.accepted += 1,

@@ -126,24 +126,31 @@ impl GhostexGpuiApp {
             &previous_settings_object,
             &settings_object,
         );
-        let write_result = match shared_settings::write_shared_sidebar_settings_object(
-            settings_object,
-        ) {
-            Ok(write_result) => write_result,
-            Err(_) => {
-                // The window already shows the new value: say it was not kept and show what is.
-                if !memory_only {
-                    self.dispatch_gpui_app_modal_toast(
+        let write_result =
+            match shared_settings::write_shared_sidebar_settings_object(settings_object) {
+                Ok(write_result) => write_result,
+                Err(error) => {
+                    crate::support_logs::append_always(
+                        crate::support_logs::GpuiSupportLog::HostLifecycle,
+                        "settingsSaveFailed",
+                        serde_json::json!({ "error": format!("{error:?}") }),
+                    );
+                    // The window already shows the new value: say it was not kept and show what is.
+                    if !memory_only {
+                        self.dispatch_gpui_app_modal_toast(
                         "error",
-                        "Setting not saved",
-                        "Ghostex couldn't write its settings file. Check that the disk isn't full, then try again.",
+                        "Couldn't save the setting",
+                        "The old choice is back. Check that your disk isn't full, then try again.",
                         cx,
                     );
-                    self.refresh_gpui_window_settings_consumers(&previous_settings_snapshot, cx);
+                        self.refresh_gpui_window_settings_consumers(
+                            &previous_settings_snapshot,
+                            cx,
+                        );
+                    }
+                    return;
                 }
-                return;
-            }
-        };
+            };
         if broadcast_turned_on {
             self.show_broadcast_mode_on_toast(cx);
         }
