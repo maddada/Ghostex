@@ -17,14 +17,14 @@ use ghostex_gx_core::{
 
 use super::host::now_ms;
 use super::sidebar_ui_storage::{read_preference_value, write_client_document_value};
-use super::unified_sidebar::unified_machines;
+use super::unified_sidebar::flow_machines;
 use crate::GhostexGpuiApp;
 use crate::app::native_sidebar::flow::{AgentRow, FlowView};
 use crate::app::native_sidebar::model::NativeSidebarRevealRequest;
 
 #[derive(Default)]
 pub(crate) struct FlowSidebarHost {
-    state: FlowSidebarState,
+    pub(super) state: FlowSidebarState,
     pub(super) scope: FlowScope,
     /// Where the user is while that is no chat, as the rows have it.
     pub(super) mark: Option<FlowMark>,
@@ -41,7 +41,7 @@ pub(crate) struct FlowSidebarHost {
 }
 
 /// What the picked computers are kept by.
-fn computer_id(machine: &MachineId) -> String {
+pub(super) fn computer_id(machine: &MachineId) -> String {
     machine.remote_id().unwrap_or(LOCAL_MACHINE_ID).to_string()
 }
 
@@ -138,7 +138,7 @@ impl GhostexGpuiApp {
         );
         let another_scope = host.scope != scope;
         host.scope = scope;
-        let computers = unified_machines(&store.core, &store.sidebar_list.last_inputs);
+        let computers = flow_machines(&store.core, &store.sidebar_list.last_inputs);
         let computers: Vec<_> = computers.iter().map(|(id, _)| computer_id(id)).collect();
         let mut lanes = flow_groups(
             &list,
@@ -298,13 +298,11 @@ impl GhostexGpuiApp {
         Some(space.space.clone())
     }
 
-    /// The connected computers and whether their chats are picked; none while there is one. The
-    /// lanes hold no chats of a computer that is not connected (gx-core `unified_shows_machine`), so
-    /// picking it would empty the list.
+    /// The computers the lanes hold chats of and whether those are picked; none while there is one.
     pub(crate) fn gx_store_flow_computers(&self) -> Vec<(String, String, bool)> {
         let store = &self.gx_store;
         let picked = &store.flow_lanes.sidebar.state.computers;
-        let computers = unified_machines(&store.core, &store.sidebar_list.last_inputs);
+        let computers = flow_machines(&store.core, &store.sidebar_list.last_inputs);
         if computers.len() < 2 {
             return Vec::new();
         }
@@ -471,7 +469,7 @@ impl GhostexGpuiApp {
     }
 
     /// Picks the Space of `lane` when another one is picked, or Home for a chat without one.
-    fn gx_store_show_flow_lane(
+    pub(crate) fn gx_store_show_flow_lane(
         &mut self,
         list: &FlowList,
         lane: Option<&str>,

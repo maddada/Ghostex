@@ -7,9 +7,10 @@ use gpui::{
 };
 use gpui_component::h_flex;
 
-/// One segment of [`modal_segmented_control`]: an optional 16px leading icon and the label.
+/// One segment of [`modal_segmented_control`]: an optional 16px leading icon (a computer's carries
+/// its letters) and the label.
 pub(crate) struct ModalSegmentedItem {
-    pub(crate) icon: Option<&'static str>,
+    pub(crate) icon: Option<ComputerGlyph>,
     pub(crate) label: &'static str,
 }
 
@@ -105,7 +106,7 @@ pub(crate) fn modal_segmented_control_with_extras<V: 'static>(
                 on_select(this, index, window, cx);
             })
             .children(item.icon.map(|icon| {
-                modal_icon(icon, 16.0, if pressed { active_text } else { text }).flex_shrink_0()
+                icon.element(16.0, 1.0, hsla(if pressed { active_text } else { text }))
             }))
             .child(ghostex_i18n::tr(item.label))
             .children(extra)

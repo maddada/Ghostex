@@ -85,10 +85,11 @@ fn update_remote_thread(
     project_id: &str,
     session_id: &str,
     action: &str,
+    keep_open: bool,
 ) -> CliResult<Value> {
     call_gxserver_rpc(
         "/api/updateRemoteCoordinatorThread",
-        &json!({ "serverId": server_id, "projectId": project_id, "sessionId": session_id, "action": action }),
+        &json!({ "serverId": server_id, "projectId": project_id, "sessionId": session_id, "action": action, "keepOpen": keep_open }),
         &crate::ghostex_cli::args::Flags::default(),
     )
 }
@@ -354,13 +355,13 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
         }
     }
     // Without --account, a Claude or Codex thread starts on its agent's account with the most
-    // room left, under the weekly cap (issue #970, thread_account.rs), and the receipt says which
-    // and why.
+    // room left (issue #970, thread_account.rs), and the receipt says which and why.
+    if flag_text(&parsed.flags, "maxWeekly").is_some() {
+        return Err(CliError::Other(
+            "Ghostex has no weekly cap any more, so --max-weekly does nothing. Start the thread without it.".into(),
+        ));
+    }
     let account_receipt = if create.get("account").is_none() {
-        let cap = match flag_text(&parsed.flags, "maxWeekly") {
-            Some(text) => super::thread_account::parse_cap(&text).map_err(CliError::Other)?,
-            None => super::thread_account::setup_cap(&local_flags),
-        };
         // The coordinator's own Manual (rigid) account is read on this computer, and passed on
         // only to a thread that runs here too (thread_account.rs `coordinator_rigid`).
         let coordinator_session = remote_server_id
@@ -371,7 +372,6 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
             &agent_rows[0],
             &agent_id,
             &project_id,
-            cap,
             coordinator_session.as_ref(),
             agents::text(&coordinator_row, "globalRef"),
             &flags,
@@ -388,7 +388,7 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
             }
             _ => {}
         }
-        super::thread_account::receipt(&choice, cap)
+        super::thread_account::receipt(&choice)
     } else {
         None
     };
@@ -891,7 +891,6 @@ fn thread_account_choice(
     agent_row: &Value,
     agent_id: &str,
     project_id: &str,
-    cap: Option<f64>,
     coordinator: Option<&(String, String)>,
     coordinator_ref: &str,
     flags: &crate::ghostex_cli::args::Flags,
@@ -951,8 +950,12 @@ fn thread_account_choice(
             }
         }
     };
-    super::thread_account::choose(provider, label, &roster, cap, chrono::Utc::now())
-        .map_err(CliError::Other)
+    Ok(super::thread_account::choose(
+        provider,
+        label,
+        &roster,
+        chrono::Utc::now(),
+    ))
 }
 
 /// What `created_or_late` needs to hand a late create over to this computer's gxserver.
@@ -1118,6 +1121,7 @@ pub(super) fn unlink(parsed: &ParsedArgs) -> CliResult<()> {
             &remote.project_id,
             &remote.session_id,
             "unlink",
+            false,
         )?;
         if parsed.flags.truthy("json") {
             print_json(&result);
@@ -1223,6 +1227,7 @@ pub(super) fn set_resolved(parsed: &ParsedArgs, resolved: bool) -> CliResult<()>
             &remote.project_id,
             &remote.session_id,
             if resolved { "resolve" } else { "reopen" },
+            resolved && !close_session,
         )?;
         let mut session = json!({ "projectId": remote.project_id, "sessionId": remote.session_id });
         if close_session {

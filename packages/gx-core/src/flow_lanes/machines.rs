@@ -10,13 +10,15 @@ use crate::sidebar_view::ordering::session_is_snoozed;
 use crate::sidebar_view::{
     GroupView, SessionRow, SidebarInputs, SidebarView, SpacesState, OTHER_SPACE_ID,
 };
-use crate::unified_sidebar::{came_back_ms, unified_machine_spaces, UnifiedMachineInput};
+use crate::unified_sidebar::{
+    came_back_ms, unified_machine_spaces, unified_shows_machine, UnifiedMachineInput,
+};
 
 use super::build::build_flow_list;
 use super::document::{FlowDocument, FlowSpaceRef};
 use super::keys::{flow_chat_ref, flow_project_key, flow_repo_keys, FlowProjectIdentity};
 use super::list::{FlowChatInput, FlowInput, FlowLane, FlowList, FlowNewChats, FlowProjectInput};
-use super::project_groups::FlowProjectGroup;
+use super::project_groups::group_lane_id;
 
 /// One computer's list (`unified_lane_inputs`) and its server id, this computer first.
 pub struct FlowMachineInput<'a> {
@@ -65,7 +67,7 @@ pub fn flow_list<'a>(
 }
 
 /// Every copy of a lane's projects: the project the lane started with first, and of each the copy
-/// on this computer before the ones on other computers.
+/// on this computer before the ones on other computers. Those out of reach come last.
 pub fn flow_lane_projects(store: &PresentationStore, lane: &FlowLane) -> Vec<ProjectKey> {
     let on = |server_id: &str| {
         store
@@ -77,7 +79,8 @@ pub fn flow_lane_projects(store: &PresentationStore, lane: &FlowLane) -> Vec<Pro
                     .is_some_and(|loaded| loaded.server_id == server_id)
             })
     };
-    lane.projects
+    let mut projects: Vec<ProjectKey> = lane
+        .projects
         .iter()
         .flat_map(|project| {
             let mut copies: Vec<ProjectKey> = project
@@ -93,7 +96,9 @@ pub fn flow_lane_projects(store: &PresentationStore, lane: &FlowLane) -> Vec<Pro
             copies.sort_by_key(|copy| !copy.machine.is_local());
             copies
         })
-        .collect()
+        .collect();
+    projects.sort_by_key(|copy| !unified_shows_machine(store, &copy.machine));
+    projects
 }
 
 /// The groups of Ghostex Classic's sidebar that make up a lane: its projects, their worktrees and
@@ -185,7 +190,8 @@ pub fn flow_input(
                     |identity| identity.title.clone(),
                 ),
                 space: spaces.and_then(|spaces| space_of(spaces, group)),
-                group: group_of(machine.list.view, group),
+                group: group_of(group),
+                out_of_reach: group.core.is_stale,
             });
             for session in &group.core.sessions {
                 let Some(key) = session.row.key.as_ref() else {
@@ -205,25 +211,31 @@ pub fn flow_input(
                     input.deadline_ms =
                         Some(input.deadline_ms.map_or(wakes, |known| known.min(wakes)));
                 }
+                // The kept copy of a computer that is not connected.
+                let is_stale = group.core.is_stale;
+                let mut row = row.clone();
+                if is_stale {
+                    std::sync::Arc::make_mut(&mut row).is_out_of_reach = Some(true);
+                }
                 input.chats.push(FlowChatInput {
                     id,
                     project,
                     parent: row.coordinator_parent.as_ref().and_then(chat_ref),
                     linked: row.is_only_linked(),
                     title: row.display_title.clone(),
-                    status: crate::unified_sidebar::unified_row_status(row),
+                    status: crate::unified_sidebar::unified_row_status(&row).filter(|_| !is_stale),
                     // Ghostex AI and Autopilot's supervisor lead the whole computer, not a lane.
                     coordinator: row.is_coordinator
                         && !row.is_chief
                         && !row.is_autopilot_supervisor,
                     main_coordinator: row.is_main_coordinator,
-                    last_used_ms: came_back_ms(row),
+                    last_used_ms: came_back_ms(&row),
                     resting: is_snoozed || (parking && row.is_parked),
                     focused: session.is_focused,
                     empty: row.is_draft,
                     ghostex_ai: row.is_chief,
                     made_in: None,
-                    row: Some(row.clone()),
+                    row: Some(row),
                 });
             }
         }
@@ -312,17 +324,12 @@ fn identities_of<'a>(machine: &FlowMachineInput<'a>) -> HashMap<&'a str, FlowPro
 }
 
 /// The Group of projects a project is in, a worktree with its parent.
-fn group_of(view: &SidebarView, group: &GroupView) -> Option<FlowProjectGroup> {
+fn group_of(group: &GroupView) -> Option<String> {
     let id = group
         .collection_id
         .as_ref()
         .or_else(|| group.space_project.as_ref()?.collection_id.as_ref())?;
-    let mut collections = view.collections.iter();
-    let named = collections.find(|collection| collection.collection_id == *id);
-    Some(FlowProjectGroup {
-        id: id.clone(),
-        name: named.map(|named| named.title.clone()).unwrap_or_default(),
-    })
+    Some(group_lane_id(id))
 }
 
 fn space_of(spaces: &SpacesState, group: &GroupView) -> Option<FlowSpaceRef> {

@@ -83,6 +83,14 @@ pub enum BrowserPageMetadataEvent {
         can_go_forward: bool,
     },
     TitleChanged(String),
+    /// The page can be heard now, or no longer.
+    #[allow(dead_code)]
+    SoundChanged(bool),
+    /// The process that runs the page ended by itself; the page is gone until it loads again.
+    #[allow(dead_code)]
+    Crashed {
+        out_of_memory: bool,
+    },
     /// A page context-menu copy (link/image address, or the image itself).
     CopyToClipboard(gpui::ClipboardItem),
     /// A page context-menu copy that could not be made, in the words the user sees.
@@ -376,6 +384,10 @@ impl CefBrowser {
 
     pub fn ask_page_keep_awake(&self) {}
 
+    pub fn page_kept_awake_within(&self, _time: std::time::Duration) -> Option<bool> {
+        None
+    }
+
     pub fn ask_about_swipe(&self) -> Option<PageSwipe> {
         None
     }
@@ -401,6 +413,8 @@ impl CefBrowser {
     }
 
     pub fn go_forward(&self) {}
+
+    pub fn set_muted(&self, _muted: bool) {}
 
     pub fn reload(&self) {}
 

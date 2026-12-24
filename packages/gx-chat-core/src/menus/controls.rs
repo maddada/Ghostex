@@ -55,8 +55,13 @@ pub fn account_providers(state: &ChatState) -> AccountProviders {
     AccountProviders { switch, panel }
 }
 
-/// The `accountSwitch` gxserver reports, read out of family a's fold.
+/// The switch the chat shows: the one gxserver reports, or a pick it does not report on yet.
 pub fn switch_progress(state: &ChatState) -> Option<SwitchProgress> {
+    crate::menus::switch_press::shown(state).or_else(|| reported_switch(state))
+}
+
+/// The `accountSwitch` gxserver reports, read out of family a's fold.
+pub fn reported_switch(state: &ChatState) -> Option<SwitchProgress> {
     state
         .session
         .account_switch
@@ -106,7 +111,7 @@ pub fn accounts_poll_key(state: &ChatState) -> Option<String> {
     if providers.switch.is_none() && providers.panel.is_none() {
         return None;
     }
-    let progress = switch_progress(state);
+    let progress = reported_switch(state);
     Some(format!(
         "{}\u{0}{}\u{0}{}\u{0}{}\u{0}{}",
         providers.switch.unwrap_or_default(),

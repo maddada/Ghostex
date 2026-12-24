@@ -2222,64 +2222,31 @@ impl ActivityReporter {
         };
         let (tx, rx) = mpsc::channel::<()>();
         thread::spawn(move || {
-            while rx.recv().is_ok() {
-                // Coalesce burst updates so we always publish the latest state.
-                while rx.try_recv().is_ok() {}
-                let (act, sid, perm, interrupted) = {
-                    let s = state.lock().unwrap_or_else(|p| p.into_inner());
-                    let front = s.pending_permissions.front().map(|p| p.perm.clone());
-                    let act = if front.is_some() {
-                        "attention"
-                    } else if s.working {
-                        "working"
-                    } else {
-                        "idle"
+            super::activity_report::deliver_reports(
+                &rx,
+                &super::activity_report::RETRY_DELAYS,
+                super::activity_report::newest,
+                |()| {
+                    let (act, sid, perm, interrupted) = {
+                        let s = state.lock().unwrap_or_else(|p| p.into_inner());
+                        let front = s.pending_permissions.front().map(|p| p.perm.clone());
+                        let act = if front.is_some() {
+                            "attention"
+                        } else if s.working {
+                            "working"
+                        } else {
+                            "idle"
+                        };
+                        (
+                            act,
+                            s.native_session_id.clone(),
+                            front,
+                            s.last_turn_interrupted,
+                        )
                     };
-                    (
-                        act,
-                        s.native_session_id.clone(),
-                        front,
-                        s.last_turn_interrupted,
-                    )
-                };
-                let mut ok =
-                    ep.report_activity(&family, act, sid.as_deref(), perm.as_ref(), interrupted);
-                for delay_ms in [500u64, 1_000, 2_000] {
-                    if ok {
-                        break;
-                    }
-                    match rx.recv_timeout(Duration::from_millis(delay_ms)) {
-                        Ok(()) => break,
-                        Err(mpsc::RecvTimeoutError::Disconnected) => return,
-                        Err(mpsc::RecvTimeoutError::Timeout) => {
-                            let (act, sid, perm, interrupted) = {
-                                let s = state.lock().unwrap_or_else(|p| p.into_inner());
-                                let front = s.pending_permissions.front().map(|p| p.perm.clone());
-                                let act = if front.is_some() {
-                                    "attention"
-                                } else if s.working {
-                                    "working"
-                                } else {
-                                    "idle"
-                                };
-                                (
-                                    act,
-                                    s.native_session_id.clone(),
-                                    front,
-                                    s.last_turn_interrupted,
-                                )
-                            };
-                            ok = ep.report_activity(
-                                &family,
-                                act,
-                                sid.as_deref(),
-                                perm.as_ref(),
-                                interrupted,
-                            );
-                        }
-                    }
-                }
-            }
+                    ep.report_activity(&family, act, sid.as_deref(), perm.as_ref(), interrupted)
+                },
+            );
         });
         Self { tx: Some(tx) }
     }

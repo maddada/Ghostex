@@ -34,9 +34,8 @@ pub struct FlowSidebarState {
     pub folded_together: BTreeSet<String>,
     /// The computers whose chats are listed (Classic has a tab for each); empty lists them all.
     pub computers: BTreeSet<String>,
-    /// The lanes seen since the list first showed, in the run that is new to it.
-    #[serde(skip)]
-    seen: Option<BTreeSet<String>>,
+    /// The lanes the list has shown; `None` in what a version before 2026-12-24 saved.
+    pub seen_lanes: Option<BTreeSet<String>>,
 }
 
 impl FlowSidebarState {
@@ -50,25 +49,23 @@ impl FlowSidebarState {
         serde_json::to_string(self).unwrap_or_else(|_| "{}".to_string())
     }
 
-    /// The first time the list shows, lanes with something running or waiting are open and the
-    /// others folded, because someone coming from Classic starts with a lane per project. A lane
-    /// that turns up later in that run (another computer connects) starts the same way. Returns
+    /// A lane that shows for the first time is open when something in it runs or waits, and folded
+    /// otherwise, because someone coming from Classic starts with a lane per project. Returns
     /// whether anything changed.
+    ///
+    /// CDXC:Islands 2026-12-24 WHY:
+    /// This held only for the first run with Flow. Someone who had been in Flow before then got everything that turned up later folded: the lanes of Spaces shown from another workspace, whose pinned coordinators Classic had in plain sight. A save from before does not say which lanes it had shown, so with one of those every lane counts as new, once.
     pub fn start(&mut self, list: &FlowList) -> bool {
-        if self.open_lanes.is_none() {
-            self.seen = Some(BTreeSet::new());
-        }
-        let Some(seen) = &mut self.seen else {
-            return false;
-        };
+        let seen = self.seen_lanes.get_or_insert_with(BTreeSet::new);
         let open = self.open_lanes.get_or_insert_with(BTreeSet::new);
         let mut changed = false;
         for lane in list.lanes() {
-            if seen.insert(lane.id.clone()) {
-                changed = true;
-                if super::sidebar::lane_status(lane).any() {
-                    open.insert(lane.id.clone());
-                }
+            if !seen.insert(lane.id.clone()) {
+                continue;
+            }
+            changed = true;
+            if super::sidebar::lane_status(lane).any() {
+                open.insert(lane.id.clone());
             }
         }
         changed

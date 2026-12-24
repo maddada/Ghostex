@@ -117,6 +117,13 @@ open_string_enum! {
         /// project's secret files onto a box (`/api/cloudBoxes` `create`, `setAgentLogin` with
         /// `allowed: true`, `projectSettings` with `settings`).
         CloudBoxShareLogins => "cloudBoxShareLogins",
+        // What agents change for the user (server/src/agent_controls/)
+        /// Change which agent, model and effort new threads use, or what they do when one runs low.
+        ChangeThreadModels => "changeThreadModels",
+        /// Turn a feature or an installed extension on.
+        TurnOnFeature => "turnOnFeature",
+        /// Wake a computer that sleeps.
+        WakeComputer => "wakeComputer",
         // Teams
         /// Connect a workspace to a team backend with a token made elsewhere
         /// (`ghostex team deploy`'s last step), by anyone but the owner's devices; the target is
@@ -190,6 +197,25 @@ pub const STILL_ASKS: &[(SensitiveAction, AsksWhen, &str)] = &[
         SensitiveAction::StorageFromAnotherComputer,
         AsksWhen::AgentAsks,
         "Another computer or an agent deleting files here through Storage, or installing its disk scanner",
+    ),
+    /*
+    CDXC:AgentControls 2026-12-24 DECISION:
+    User (Q2477): picked "Which model new threads use" ("asks first"), "Turn features and extensions on or off" ("turning on asks first") and "Reconnect or wake a computer" ("waking asks first") from the Live page of what agents may control. These three lines add to the 2026-11-10 list of what still asks.
+    */
+    (
+        SensitiveAction::ChangeThreadModels,
+        AsksWhen::AgentAsks,
+        "An agent changing which model new threads use",
+    ),
+    (
+        SensitiveAction::TurnOnFeature,
+        AsksWhen::AgentAsks,
+        "An agent turning on a feature or an extension",
+    ),
+    (
+        SensitiveAction::WakeComputer,
+        AsksWhen::AgentAsks,
+        "An agent waking one of your computers",
     ),
 ];
 
