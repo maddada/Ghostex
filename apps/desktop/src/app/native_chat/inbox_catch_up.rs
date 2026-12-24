@@ -2,7 +2,7 @@
 //! ▶ button with its count in the Inbox bar, and the run it starts. The run draws as one card of a fixed size centered over the window, inside it, over a
 //! dimmed backdrop: the list of everything it goes through on the left (the current one marked,
 //! the ones to come each a jump, the ones done ticked), the card on the right, and a bar fixed at
-//! the card's bottom with every action (Later, Snooze, Not needed; Read, an ask's answers, Go to
+//! the card's bottom with every action (Later, Snooze, Dismiss; Seen, an ask's answers, Go to
 //! the asks, Back to the chat), and the Live page window's controls in the header's right corner
 //! (⋯ with Pop out, the Keep open pin, ×). A Live page (a status or a ping that is a page) shows
 //! as itself, to read, scroll and answer there (catch_up_page.rs, one copy per host); anything else
@@ -1308,7 +1308,7 @@ fn centered(column: gpui::Div) -> AnyElement {
         .into_any_element()
 }
 
-/// A bar button with no key: Snooze, Not needed, an answer, a Snooze length.
+/// A bar button with no key: Snooze, Dismiss, an answer, a Snooze length.
 fn plain_button(
     id: impl Into<gpui::ElementId>,
     label: &str,
@@ -1481,16 +1481,15 @@ impl CatchUpTip for gpui::Stateful<gpui::Div> {
     }
 }
 
-/// The key cap Later and Read wear: their key as Settings > Hotkeys sets it, none when unassigned.
+/// The key cap Later and Seen wear: their key as Settings > Hotkeys sets it, none when unassigned.
 fn bound_key(hotkey: &str) -> String {
     super::composer::hotkey_chord(Some(hotkey))
 }
 
-/// What Not needed, Dismiss or Seen does, by the label the ask's row gives it.
+/// What Dismiss or Seen does, by the label the ask's row gives it.
 fn dismiss_tip(label: &str) -> &'static str {
     match label {
         "Seen" => "Mark it seen and go on",
-        "Not needed" => "No answer needed. Undo from Recent",
         _ => "Drop it unanswered. Undo from Recent",
     }
 }

@@ -572,16 +572,16 @@ pub fn handle_with_ids(
             state.core.request_publish();
             Vec::new()
         }
-        // Seen on a page, Not needed on a to-do, and Clear Inbox for all of them at once: each
+        // Seen on a page, Dismiss on a to-do, and Clear Inbox for all of them at once: each
         // leaves the Inbox as its own Dismiss would (the agent hears of it with its next message).
         // Only the bulk presses (Clear Inbox, the Statuses' Mark all read: `undo: true`) are kept
-        // for an Undo toast (`MarkAllReadUndo`, work_cards/dock.rs `undoToast`); one row's Seen or Not
-        // needed shows none and comes back from Recent's Mark as unread (`MarkInboxUnread`).
+        // for an Undo toast (`MarkAllReadUndo`, work_cards/dock.rs `undoToast`); one row's Seen or
+        // Dismiss shows none and comes back from Recent's Mark as unread (`MarkInboxUnread`).
         //
         // CDXC:Coordinators 2026-12-08 DECISION:
         // User, of the "Marked 1 status seen · Undo" toast: "no need for this one. i want to be
         // able to mark as unread from "recent" for everything there to bring them back to their
-        // original area tho". A single row's Seen or Not needed shows no toast. Supersedes the
+        // original area tho". A single row's Seen or Dismiss shows no toast. Supersedes the
         // 2026-11-25 Q4918 toast on every press; Q4931's Undo on Clear Inbox stays.
         ActionKind::MarkAllInboxRead => {
             let list = |key: &str| -> Vec<String> {
@@ -1094,7 +1094,7 @@ fn label(action: &UserAction, name: &str) -> Option<String> {
     (!crate::extras::agent_tasks::js_trim(value).is_empty()).then(|| value.to_string())
 }
 
-/// How long a Seen, Not needed or Clear Inbox press can be undone: the renderers show its toast
+/// How long a Seen, Dismiss or Clear Inbox press can be undone: the renderers show its toast
 /// for the time that is left (work_cards/dock.rs `undoToast`).
 pub(crate) const UNDO_TOAST_MS: i64 = 8_000;
 /// How long a user-initiated "Withdraw page" can be undone before the agent is told.
@@ -1102,7 +1102,7 @@ pub(crate) const WITHDRAW_UNDO_TOAST_MS: i64 = 10_000;
 
 /// What the Undo toast says for a press that cleared `pages` statuses (pages that ask nothing and
 /// to-do style statuses), `todos` to-dos and marked `pings` pings read: "Marked 1 status seen",
-/// "Marked 3 pings read", "Marked 2 statuses seen and 1 to-do not needed".
+/// "Marked 3 pings read", "Marked 2 statuses seen and 1 to-do dismissed".
 /// "Approved 3", or plain "Approved" for one.
 pub(crate) fn approved_label(count: usize) -> String {
     if count == 1 {
@@ -1125,7 +1125,7 @@ fn undo_label(pages: usize, todos: usize, pings: usize) -> String {
         }
     };
     let pages = (pages > 0).then(|| format!("{} seen", count(pages, "status", "statuses")));
-    let todos = (todos > 0).then(|| format!("{} not needed", count(todos, "to-do", "to-dos")));
+    let todos = (todos > 0).then(|| format!("{} dismissed", count(todos, "to-do", "to-dos")));
     let pings = (pings > 0).then(|| format!("{} read", count(pings, "ping", "pings")));
     let parts: Vec<String> = [pings, pages, todos].into_iter().flatten().collect();
     match parts.as_slice() {
