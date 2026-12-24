@@ -1392,7 +1392,7 @@ impl ControlPanel {
                         .experimental()
                         .always_show_info()
                         .description(
-                            "When this coordinator's chat gets too full, it starts a fresh one instead of compacting. The fresh chat gets your last 15 or so messages, the open work items and its rules. Your earlier chat stays above a thin line, so you can still scroll up to it.\n\nWhy: compacting makes the agent read the whole chat again and write a summary of it. A fresh chat skips that, so it's faster, uses less of your plan and starts out small. If it can't start one, it compacts as usual. Off by default.",
+                            "When this coordinator's chat gets long, it starts a fresh one instead of compacting. The fresh chat gets your last 15 or so messages, the open work items and its rules. Your earlier chat stays above a thin line, so you can still scroll up to it.\n\nWhy: compacting makes the agent read the whole chat again and write a summary of it. A fresh chat skips that, so it's faster, uses less of your plan and starts out small. If it can't start one, it compacts as usual. Off by default.",
                         )
                         .stacked(self.stacked),
                     rollover_switch,
