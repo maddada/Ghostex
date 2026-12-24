@@ -340,7 +340,14 @@ pub(crate) fn script(tool: ToolId, operation: &str, home: &Path) -> String {
 /// back to GitHub, and the installer keeps the saved release channel itself.
 fn trycua_update(executable: &Path) -> String {
     let quoted = format!("'{}'", executable.to_string_lossy().replace('\'', r"'\''"));
-    format!("{quoted} check-update --no-cache && {TRYCUA_INSTALL_JOB} && {TRYCUA_START}")
+    // CuaDriver.app is a Mac's; Freefall's notice updates the driver on Linux too, where agents
+    // start it themselves (server/src/freefall/cua_driver.rs).
+    let start = if platform::os() == Os::Mac {
+        format!(" && {TRYCUA_START}")
+    } else {
+        String::new()
+    };
+    format!("{quoted} check-update --no-cache && {TRYCUA_INSTALL_JOB}{start}")
 }
 
 /// Runs the official installer, updater or uninstaller.
