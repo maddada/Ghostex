@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use ghostex_gx_cloud::http::ProviderError;
 use ghostex_gx_cloud::metadata::BoxMetadata;
 use ghostex_gx_cloud::provider::{ExecOutput, ProviderMachine, ProviderSnapshot};
-use ghostex_gx_cloud::{boat, instabox, local};
+use ghostex_gx_cloud::{agent37, boat, instabox, local};
 use ghostex_gx_protocol::cloud_box::{CloudBoxState, CloudProviderId};
 
 use super::http::call;
@@ -30,6 +30,7 @@ pub(super) enum Ops {
     Local { home: PathBuf },
     Instabox { key: String },
     Boat { key: String },
+    Agent37 { key: String },
 }
 
 fn err(error: ProviderError) -> String {
@@ -56,6 +57,9 @@ impl Ops {
             CloudProviderId::Instabox => Ok(Ops::Instabox {
                 key: super::connect::provider_key(paths, provider)?,
             }),
+            CloudProviderId::Agent37 => Ok(Ops::Agent37 {
+                key: super::connect::provider_key(paths, provider)?,
+            }),
             CloudProviderId::Boat => Ok(Ops::Boat {
                 key: super::connect::provider_key(paths, provider)?,
             }),
@@ -69,6 +73,7 @@ impl Ops {
         match self {
             Ops::Local { .. } => CloudProviderId::Local,
             Ops::Instabox { .. } => CloudProviderId::Instabox,
+            Ops::Agent37 { .. } => CloudProviderId::Agent37,
             Ops::Boat { .. } => CloudProviderId::Boat,
         }
     }
@@ -99,6 +104,9 @@ impl Ops {
                     }
                 }
             }
+            Ops::Agent37 { key } => call(agent37::list(key), agent37::parse_list)
+                .map(|m| (m, 0.0))
+                .map_err(err),
             Ops::Boat { key } => {
                 let mut all = Vec::new();
                 let mut deleted = 0.0;
@@ -134,6 +142,14 @@ impl Ops {
                 Ok(machine) => Ok(Some(machine)),
                 Err(error) if gone(&error) => Ok(None),
                 Err(error) => Err(err(error)),
+            },
+            Ops::Agent37 { key } => match call(
+                agent37::get(key, &target.provider_box_id),
+                agent37::parse_machine,
+            ) {
+                Ok(m) => Ok(Some(m)),
+                Err(e) if gone(&e) => Ok(None),
+                Err(e) => Err(err(e)),
             },
             Ops::Boat { key } => match call(
                 boat::get_sandbox_request(key, &target.provider_box_id),
@@ -215,6 +231,45 @@ impl Ops {
                     self.resume(&target, &CloudBoxState::Stopped)?;
                 }
                 Ok(machine_id)
+            }
+            Ops::Agent37 { key } => {
+                let size = ghostex_gx_cloud::prices::size_or_default(
+                    &CloudProviderId::Agent37,
+                    Some(size_id),
+                )
+                .ok_or("Unknown Agent 37 size.")?;
+                let request = agent37::create(
+                    key,
+                    meta,
+                    provider_snapshot_id,
+                    &size,
+                    idle_minutes.unwrap_or(30),
+                );
+                let created = call(request.clone(), agent37::parse_machine)
+                    .or_else(|e| {
+                        if e.status != 0 && !e.retryable {
+                            return Err(e);
+                        }
+                        // A lost reply can hide a billed instance. Reuse the same idempotency key.
+                        call(request, agent37::parse_machine).or_else(|e| {
+                            self.list()
+                                .ok()
+                                .and_then(|(machines, _)| {
+                                    machines.into_iter().find(|m| {
+                                        m.metadata.as_ref().is_some_and(|x| x.box_id == meta.box_id)
+                                    })
+                                })
+                                .ok_or(e)
+                        })
+                    })
+                    .map_err(err)?;
+                on_machine(&created.provider_box_id);
+                let target = Target {
+                    box_id: meta.box_id.clone(),
+                    provider_box_id: created.provider_box_id,
+                };
+                self.wait_running(&target)?;
+                Ok(target.provider_box_id)
             }
             Ops::Boat { key } => {
                 let created = call(
@@ -311,6 +366,14 @@ impl Ops {
                 .map_err(err)?;
                 self.wait_operation(key, operation)
             }
+            Ops::Agent37 { key } => {
+                call(
+                    agent37::action(key, &target.provider_box_id, "start"),
+                    agent37::read,
+                )
+                .map_err(err)?;
+                self.wait_running(target)
+            }
             Ops::Boat { key } => {
                 call(
                     boat::sandbox_action_request(key, &target.provider_box_id, "resume"),
@@ -339,6 +402,12 @@ impl Ops {
                 .map_err(err)?;
                 self.wait_operation(key, operation)
             }
+            Ops::Agent37 { key } => call(
+                agent37::action(key, &target.provider_box_id, "stop"),
+                agent37::read,
+            )
+            .map(|_| ())
+            .map_err(err),
             Ops::Boat { key } => call(
                 boat::sandbox_action_request(key, &target.provider_box_id, "stop"),
                 |response| ghostex_gx_cloud::http::json_or_error(response, "Boat"),
@@ -364,6 +433,10 @@ impl Ops {
                 ),
                 |response| ghostex_gx_cloud::http::json_or_error(response, "Instabox"),
             )),
+            Ops::Agent37 { key } => gone_ok(call(
+                agent37::action(key, &target.provider_box_id, "delete"),
+                agent37::read,
+            )),
             Ops::Boat { key } => gone_ok(call(
                 boat::delete_sandbox_request(key, &target.provider_box_id),
                 |response| ghostex_gx_cloud::http::json_or_error(response, "Boat"),
@@ -384,6 +457,11 @@ impl Ops {
             Ops::Instabox { key } => call(
                 instabox::exec_request(key, &target.provider_box_id, argv, stdin, timeout_seconds),
                 instabox::parse_exec,
+            )
+            .map_err(err),
+            Ops::Agent37 { key } => call(
+                agent37::exec(key, &target.provider_box_id, argv, stdin, timeout_seconds),
+                agent37::parse_exec,
             )
             .map_err(err),
             Ops::Boat { key } => call(
@@ -409,6 +487,26 @@ impl Ops {
             )
             .map(|_| ())
             .map_err(err),
+            Ops::Agent37 { key } => {
+                let write = |request| call(request, agent37::parse_write).map(|_| ()).map_err(err);
+                let mut chunks = bytes.chunks(agent37::CHUNK_SIZE);
+                write(agent37::write(
+                    key,
+                    &target.provider_box_id,
+                    path,
+                    chunks.next().unwrap_or_default(),
+                ))?;
+                for chunk in chunks {
+                    write(agent37::write_chunk(
+                        key,
+                        &target.provider_box_id,
+                        path,
+                        chunk,
+                        true,
+                    ))?;
+                }
+                Ok(())
+            }
             Ops::Boat { key } => call(
                 boat::write_file_request(key, &target.provider_box_id, path, bytes),
                 |response| ghostex_gx_cloud::http::json_or_error(response, "Boat"),
@@ -449,6 +547,11 @@ impl Ops {
                 instabox::parse_snapshot,
             )
             .map_err(err),
+            Ops::Agent37 { key } => call(
+                agent37::snapshot(key, &target.provider_box_id, snapshot_id),
+                agent37::parse_snapshot,
+            )
+            .map_err(err),
             Ops::Boat { key } => call(
                 boat::save_snapshot_request(
                     key,
@@ -474,6 +577,10 @@ impl Ops {
                 instabox::get_snapshot_request(key, provider_snapshot_id),
                 instabox::parse_snapshot,
             ),
+            Ops::Agent37 { key } => call(
+                agent37::template(key, provider_snapshot_id, false),
+                agent37::parse_snapshot,
+            ),
             Ops::Boat { key } => call(
                 boat::get_snapshot_request(key, provider_snapshot_id),
                 boat::parse_snapshot,
@@ -498,6 +605,10 @@ impl Ops {
                     &idempotency(provider_snapshot_id, "delete"),
                 ),
                 |response| ghostex_gx_cloud::http::json_or_error(response, "Instabox"),
+            ),
+            Ops::Agent37 { key } => call(
+                agent37::template(key, provider_snapshot_id, true),
+                agent37::read,
             ),
             Ops::Boat { key } => call(
                 boat::delete_snapshot_request(key, provider_snapshot_id),

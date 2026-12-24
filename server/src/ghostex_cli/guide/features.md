@@ -10003,8 +10003,8 @@ CLI: `ghostex create-agent claude-cloud --project-id <id> --prompt "<task>"`,
 
 ## Cloud Boxes (sessions on a machine in the cloud)
 
-A Cloud Box is a Linux machine on your own Instabox (instabox.sh) or Boat
-(boat.dev) account that runs a Ghostex session: the agent works there, not on
+A Cloud Box is a Linux machine on your own Instabox (instabox.sh), Boat
+(boat.dev) or Agent 37 (agent37.com) account that runs a Ghostex session: the agent works there, not on
 this computer, and keeps working when this computer sleeps. Ghostex never
 bills; your provider account does. Cloud Boxes is a built-in extension, off by
 default (Settings > Extensions > Staff picks, `cloudBoxesEnabled`); it stays on
@@ -10017,7 +10017,13 @@ choice in a new chat's setup bar shows once you've connected a provider
 - **Connect a provider**: Settings > Cloud Boxes > Providers. Instabox's
   Connect signs in in your browser. Boat's Connect asks for your Boat email,
   opens Boat's page and shows a 6-digit code to type there. Paste Key takes an
-  API key instead. Free plans and trials work; Settings shows their limits
+  API key instead. For Agent 37, click Paste Key and save the API key from
+  your Agent 37 dashboard. Pick Agent 37 and a size under Cloud Box in a new
+  chat. Running boxes share 32 GB of memory before the first top-up. If you
+  hit that limit, stop another box or pick a smaller size. Agent 37 charges
+  for disk even while stopped. Delete the box to end charges. Spending shows
+  the whole workspace for today (UTC) and this month. Compute can take up
+  to two hours to appear. Free plans and trials work; Settings shows their limits
   (Instabox free: one box at a time, and a paused or stopped one counts, so
   delete it in Your boxes to start another; a box that failed before Instabox
   made it doesn't count. Boat trial: boxes stop after 2 hours). When Instabox
@@ -10068,7 +10074,7 @@ choice in a new chat's setup bar shows once you've connected a provider
 - **Cost and stopping**: Settings > Cloud Boxes shows this month's spend per
   provider and in total. The Monthly cap warns at 80% and starts no new box at
   100%; running boxes keep running. A box with no agent working and no
-  terminal open pauses (Instabox) or stops (Boat) after 15 minutes; opening its
+  terminal open pauses (Instabox or Agent 37) or stops (Boat) after 15 minutes; opening its
   session shows the last transcript without waking it, and sending a message
   wakes it. When every session on a box is archived it stops, and is deleted
   after 7 days unless it has unpushed work. Your boxes lists every box with
