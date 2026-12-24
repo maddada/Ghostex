@@ -139,8 +139,9 @@ impl GhostexGpuiApp {
         }
         let width = f32::from(frame.size.width).min(right - left);
         let height = f32::from(frame.size.height).min(bottom - top);
-        let x = f32::from(frame.origin.x).clamp(left, right - width);
-        let y = f32::from(frame.origin.y).clamp(top, bottom - height);
+        // `right - (right - left)` can round to just under `left`, and `clamp` panics on that.
+        let x = f32::from(frame.origin.x).clamp(left, (right - width).max(left));
+        let y = f32::from(frame.origin.y).clamp(top, (bottom - height).max(top));
         gpui::Bounds::new(
             gpui::point(gpui::px(x), gpui::px(y)),
             gpui::size(gpui::px(width), gpui::px(height)),
