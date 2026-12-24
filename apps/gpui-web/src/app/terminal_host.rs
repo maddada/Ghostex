@@ -24,6 +24,10 @@ impl GhostexGpuiApp {
         if let Some(view) = self.terminals.get(session) {
             return Some(view.clone());
         }
+        // The wake attaches it when it ends; gxserver would refuse one made now.
+        if self.web_host.waking_terminals.contains(session) {
+            return None;
+        }
         // A Cloud Box session's terminal is on the box's own gxserver (`gx_store/cloud_boxes.rs`).
         let endpoint = match session.machine.remote_id() {
             Some(machine_id) => crate::app::gx_store::cloud_box_endpoint(machine_id)?,

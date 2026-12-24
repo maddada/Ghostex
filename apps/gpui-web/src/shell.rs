@@ -463,9 +463,11 @@ impl GhostexGpuiApp {
                 });
             }
             if terminal {
+                self.web_wake_shown_terminal(&session, cx);
                 self.ensure_terminal(&session, cx);
             }
         }
+        self.web_remember_open_session();
         cx.notify();
     }
 }
