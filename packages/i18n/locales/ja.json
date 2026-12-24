@@ -6278,5 +6278,6 @@
  "Screen sharing isn't included": "画面共有が含まれていません",
  "The Ghostex on that computer has no screen sharing. Update Ghostex there and try again.": "そのコンピューターの Ghostex には画面共有がありません。Ghostex をアップデートしてから、もう一度お試しください。",
  "Copy report": "レポートをコピー",
- "Copy fix steps": "修正手順をコピー"
+ "Copy fix steps": "修正手順をコピー",
+ "Show my chats in the Codex app": "自分のチャットを Codex アプリに表示"
 }

@@ -6275,5 +6275,6 @@
  "Screen sharing isn't included": "不包含屏幕共享",
  "The Ghostex on that computer has no screen sharing. Update Ghostex there and try again.": "那台电脑上的 Ghostex 没有屏幕共享功能。请更新那里的 Ghostex，然后重试。",
  "Copy report": "复制报告",
- "Copy fix steps": "复制修复步骤"
+ "Copy fix steps": "复制修复步骤",
+ "Show my chats in the Codex app": "在 Codex 应用中显示我的聊天"
 }
