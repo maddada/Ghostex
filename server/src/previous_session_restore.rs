@@ -283,6 +283,13 @@ pub fn restore_previous_session_with_db(
                 ),
             });
         }
+        if error.code == "internalError" {
+            eprintln!("Could not carry a closed chat's work: {}", error.message);
+            return Err(DomainStateError {
+                code: error.code,
+                message: "Couldn't bring this chat's work along, so it wasn't restored. Try again, or restart Ghostex if it keeps happening.".to_string(),
+            });
+        }
         return Err(error);
     }
     // A failure here leaves an extra history row and changes nothing else.

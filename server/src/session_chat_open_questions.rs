@@ -4415,7 +4415,12 @@ fn notification_body(newly: &[OpenAsker]) -> String {
     let first_title = newly
         .iter()
         .find_map(|asker| asker.form.as_ref()?.questions.first())
-        .map(|question| question.title.trim().to_string())
+        .map(|question| {
+            ghostex_gx_chat_core::transcript::reference_words::reference_words(
+                question.title.trim(),
+            )
+            .into_owned()
+        })
         .filter(|title| !title.is_empty());
     match first_title {
         Some(title) => format!("{waiting}: {title}"),

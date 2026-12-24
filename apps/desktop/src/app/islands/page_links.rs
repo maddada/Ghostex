@@ -258,6 +258,8 @@ impl GhostexGpuiApp {
         let open = stage.read(cx).scene.lanes.place(content.id).is_some();
         match near {
             Near::Island(by) => {
+                // A page from a chat in a popup opens where the strip is, and has nothing to do with it.
+                let by = by.filter(|by| !self.is_popped_out(*by));
                 let by = by.or(self.islands.focused);
                 // One that is open already stays with what it was opened from.
                 if let Some(by) = by.filter(|_| !open) {

@@ -18078,11 +18078,23 @@
       "section": "freefall",
       "sectionTitle": "Freefall",
       "type": "enum",
-      "default": "gemini-live:gemini-4-live",
+      "default": "gemini-live:gemini-live-1",
       "options": [
         {
-          "label": "Gemini Live",
+          "label": "Gemini Live 1",
+          "value": "gemini-live:gemini-live-1"
+        },
+        {
+          "label": "Gemini 4 Live",
           "value": "gemini-live:gemini-4-live"
+        },
+        {
+          "label": "OpenAI Realtime 2.1",
+          "value": "openai-realtime:gpt-realtime-2.1"
+        },
+        {
+          "label": "OpenAI Realtime 2.1 mini",
+          "value": "openai-realtime:gpt-realtime-2.1-mini"
         },
         {
           "label": "OpenAI Realtime",
@@ -18101,15 +18113,15 @@
       "section": "freefall",
       "sectionTitle": "Freefall",
       "type": "enum",
-      "default": "openrouter:google/gemini-3.1-flash-lite",
+      "default": "openrouter:anthropic/claude-haiku-5.5",
       "options": [
-        {
-          "label": "OpenRouter: Gemini 3.1 Flash Lite",
-          "value": "openrouter:google/gemini-3.1-flash-lite"
-        },
         {
           "label": "OpenRouter: Claude Haiku 5.5",
           "value": "openrouter:anthropic/claude-haiku-5.5"
+        },
+        {
+          "label": "OpenRouter: Gemini 3.1 Flash Lite",
+          "value": "openrouter:google/gemini-3.1-flash-lite"
         },
         {
           "label": "OpenAI: GPT-6 Luna",
@@ -18138,7 +18150,7 @@
     {
       "key": "freefallCustomModel",
       "title": "Custom model",
-      "subtitle": "Any model Freefall supports, written as provider:model, such as openrouter:google/gemini-3.1-flash-lite or lmstudio:qwen2.5-vl.",
+      "subtitle": "Any model Freefall supports, written as provider:model, such as openrouter:anthropic/claude-haiku-5.5 or lmstudio:qwen2.5-vl.",
       "tab": "freefall",
       "tabTitle": "Freefall",
       "section": "freefall",
