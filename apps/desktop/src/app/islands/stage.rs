@@ -9,7 +9,7 @@ use std::time::Instant;
 use ghostex_islands_core::spring::Spring;
 use ghostex_islands_core::{
     Action, Content, ContentId, Focus, Frame, IslandFrame, LaneId, Lanes, Rect, Row, Scene, Size,
-    TabId, Was,
+    TabId, TileId, Was,
 };
 use gpui::{
     Bounds, Context, EventEmitter, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -28,12 +28,14 @@ use crate::app::element::GroundCards;
 use crate::app::model::{BrowserFaviconFetchSource, BrowserFaviconImage};
 use crate::app::panel_motion::{panel_motion_duration, panel_motion_pace};
 
-/// What an island's bar says about its session or page, and the live view of it once there is one.
+/// What an island's bar says about its session, page or view, and the live view of it once there is one.
 #[derive(Clone)]
 pub(crate) struct Face {
     pub(super) title: SharedString,
     /// Its agent's.
     pub(super) icon: Option<&'static str>,
+    /// A Classic view's icon path (titlebar/*.svg).
+    pub(super) view_icon: Option<&'static str>,
     pub(super) terminal: bool,
     /// What only a page has.
     pub(super) page: Option<PageFace>,
@@ -78,6 +80,9 @@ pub(crate) struct OtherViewAsked(pub(super) ContentId);
 
 /// A menu row wants the session in a window of its own.
 pub(crate) struct PopOutAsked(pub(super) ContentId);
+
+/// The `+` button in a view island's bar wants a new tab added inside that same island.
+pub(crate) struct AddTabAsked(pub(super) TileId);
 
 /// Where the window is among its lanes, as `StageChanged` last said.
 #[derive(Clone, Copy, PartialEq)]
@@ -146,6 +151,7 @@ impl EventEmitter<CloseAsked> for IslandsStage {}
 impl EventEmitter<OtherViewAsked> for IslandsStage {}
 impl EventEmitter<PopOutAsked> for IslandsStage {}
 impl EventEmitter<PageAsked> for IslandsStage {}
+impl EventEmitter<AddTabAsked> for IslandsStage {}
 
 impl IslandsStage {
     pub(super) fn new(lanes: Lanes) -> Self {
@@ -339,6 +345,16 @@ impl IslandsStage {
         self.held = None;
         self.catch_up();
         self.scene.open_beside(content, by, go);
+        self.note_change();
+        self.nudge(cx);
+        self.announce(cx);
+    }
+
+    /// Adds a new active tab directly inside `tile`.
+    pub(super) fn open_tab_in(&mut self, tile: TileId, content: Content, cx: &mut Context<Self>) {
+        self.held = None;
+        self.catch_up();
+        self.scene.open_tab_in(tile, content);
         self.note_change();
         self.nudge(cx);
         self.announce(cx);

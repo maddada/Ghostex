@@ -12144,6 +12144,11 @@ that run or wait for you and the new ones you have not written in yet, **More ch
 and **Web pages** the pages open in no lane. Point at a lane or at No project and click **+** for a new
 chat there. **New chat** in another Space starts one in the project you are in.
 
+**New pane**, right under New chat at the top of the Flow sidebar, opens a movable view island next
+to your chats where you can pick Files, Changes, Browser, Code, Project Board, Automate, or an
+extension. Use **+** in the island's bar to add more views as tabs inside that same island, drag a
+tab out to split it into its own island, or drag the island anywhere in the lane or to another lane.
+
 The rail's **Hermes**, **GBots** and **Autopilot** buttons work as in Classic: their list takes the
 place of the lanes, and a chat you click there opens as an island. The same button again, or the
 **Flow (beta)** button, brings the lanes back.
