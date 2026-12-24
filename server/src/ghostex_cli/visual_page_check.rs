@@ -2031,6 +2031,8 @@ mod tests {
             "<!doctype html><html><head><meta name=\"ghostex-page\" content=\"v2\"><title>Pick</title></head><body>{body}</body></html>"
         );
         let prepared = prepare_page(&html, dir.path()).expect("a prepared page");
+        // As every real check: browsers that all start at once can take longer than one may.
+        let _turn = limits::Turn::take().expect("a turn");
         let gate = Gate::open(&prepared.html).expect("a gate");
         let mut browser = Browser::start(
             &chrome,
