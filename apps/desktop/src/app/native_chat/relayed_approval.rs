@@ -785,6 +785,9 @@ impl NativeChatView {
     /// coordinator_board.rs `board_dock_card`) lets them wrap onto more lines and cuts a label
     /// longer than the card ("Yes, and don't ask again for rm commands") at its end; the tooltip
     /// keeps it whole.
+    ///
+    /// CDXC:Autopilot 2026-12-24 DECISION:
+    /// User, on the page "Inbox approvals: say when Autopilot is on it" (Q2707, "Show Autopilot's line"): "should but please move that "autopilot is looking at this" to be on the right of the allow and deny buttons not above them". The short Inbox row says it only while Autopilot decides (`deciding`, gx-chat-core `autopilot_card`); the full card keeps its own line with the buttons at its right end (`autopilot_card_line`). The phone matches.
     pub(super) fn board_relay_buttons(
         &self,
         card: &Value,
@@ -873,6 +876,18 @@ impl NativeChatView {
                             this.invoke(action.clone(), cx);
                         }
                     })),
+            );
+        }
+        let autopilot = &card["autopilot"];
+        if wrap && autopilot["deciding"] == true {
+            row = row.child(
+                div()
+                    .min_w_0()
+                    .pl(px(4.0 * s))
+                    .truncate()
+                    .text_size(px(12.5 * s))
+                    .text_color(p.card_muted)
+                    .child(text(autopilot, "text")),
             );
         }
         row.into_any_element()

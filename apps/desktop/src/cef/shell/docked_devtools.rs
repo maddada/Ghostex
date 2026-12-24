@@ -212,6 +212,7 @@ impl DockedDevTools {
             None,
             StdRc::new(Cell::new(false)),
             None,
+            None,
         ));
         let browser_settings = cef::BrowserSettings::default();
         host.show_dev_tools(
@@ -282,6 +283,7 @@ impl DockedDevTools {
             None,
             StdRc::new(Cell::new(false)),
             Some(view.render_handler()),
+            None,
         ));
         let browser_settings = cef::BrowserSettings::default();
         host.show_dev_tools(

@@ -86,6 +86,7 @@ impl FlowList {
             session_tags: false,
             show_coordinator_links: false,
             side_chat_needs: &side_chat_needs,
+            store,
         };
         let mut chats: Vec<FlowChat> = loaded
             .server_sessions()

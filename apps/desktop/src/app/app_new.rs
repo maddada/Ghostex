@@ -219,6 +219,7 @@ impl GhostexGpuiApp {
                 browser_agent_pages: HashMap::new(),
                 browser_tab_lends: Vec::new(),
                 waiting_parked_browser_pages: HashSet::new(),
+                cpu_frame_tabs: Default::default(),
                 background_page_frame: None,
                 browser_tabs_project_epoch: 0,
                 browser_tabs_runtime_key: 0,

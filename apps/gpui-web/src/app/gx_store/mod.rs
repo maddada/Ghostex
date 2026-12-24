@@ -36,6 +36,7 @@ mod primary_launcher;
 mod project_docs;
 mod quick_access_data;
 mod quick_access_files;
+mod row_work;
 mod rpc;
 mod rpc_types;
 mod runtime_facts;

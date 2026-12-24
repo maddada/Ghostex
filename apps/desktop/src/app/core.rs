@@ -159,6 +159,7 @@ pub struct GhostexGpuiApp {
     /// `start_waiting_parked_browser_pages` once it can, whichever tab is in front by then. Kept
     /// apart from `pending_parked_browser_opens`, which only names the tab to show. Runtime only.
     pub(crate) waiting_parked_browser_pages: HashSet<(String, BrowserTabId)>,
+    pub(crate) cpu_frame_tabs: crate::app::browser_blank_page::CpuFrameTabs,
     /// The frame a page opened in the background gets (`size_background_browser_page`), with the
     /// window's scale, as of the last render. A windowless page is made at it: Chromium takes no
     /// new size for one that is hidden, which stayed 1x1 for the agent driving it.
