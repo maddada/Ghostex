@@ -10020,7 +10020,7 @@ Ask any agent in Ghostex to change something and it can do it: "use Codex for si
 
 Three things ask you first, with one Approve / Deny card, because they change what you spend, what runs or a computer's power: which agent and model new threads use (and what happens when usage runs low), turning a feature or extension on, and waking a sleeping computer. The rest happens right away. Questions you have not answered are never cleared, a closed project keeps its chats in Recent Projects, and your rules for when agents may start work on a computer still apply after it wakes. Approval cards, sign-ins, passwords, pairing, spending limit resets and the rules for where threads run stay yours.
 
-**Settings > Permissions > Changes by agents** lists everything agents changed on this computer, settings and coordinators' Control panel switches included: what, which chat and when, with **Undo**. The phone has the same list in Settings › Permissions. Cleared notifications can't be put back; cleared Inbox reports are under Recent.
+**Settings > Agent Permissions > Changes by agents** lists everything agents changed on this computer, settings and coordinators' Control panel switches included: what, which chat and when, with **Undo**. The phone has the same list in Settings › Agent Permissions. Cleared notifications can't be put back; cleared Inbox reports are under Recent.
 
 A page an agent wants to show you (Usage, Notifications, the Inbox, a Control panel, Agents Hub and others) appears as a small notice with an **Open** button.
 
