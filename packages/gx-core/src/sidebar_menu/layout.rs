@@ -327,7 +327,7 @@ pub enum LayoutNode {
     /// A submenu named by its entry (the project menu's Copy and Organise). A submenu left with
     /// one row shows that row in its place.
     Submenu(&'static str, Vec<LayoutNode>),
-    /// A named group of rows inside More (only the phone chat's: Write, Files and code, Chat),
+    /// A named group of rows inside More (only the phone chat's: Write and Chat),
     /// which the phone draws as a heading over a grid of tiles. Elsewhere it reads as a heading
     /// and its rows.
     Group(&'static str, Vec<LayoutNode>),
@@ -430,10 +430,10 @@ fn spot_rows(spot: SessionMenuSpot) -> SpotRows {
             more: &[
                 "voiceCall",
                 "catchUp",
-                "beads",
                 "stashPrompt",
                 "skills",
                 "chatOptions",
+                "beads",
                 "killSession",
             ],
         },
@@ -480,11 +480,13 @@ fn nodes(ids: &[&'static str]) -> Vec<LayoutNode> {
 /// The phone chat's ⋯ starts with two rows of four tiles (ghostex-mobile#501): Rename, Files &
 /// Links, Side Chat and Attach, then Files, Changes, New Terminal and Search, so a project's files
 /// and changes are one tap closer. Attach and Search leave the rows below, so Close still fits on
-/// the smallest iPhone. Supersedes the grouping above for Files, Changes, New Terminal and
-/// Branches. In this menu alone it also supersedes the one quick row and the one name per action of
-/// 2026-11-20 (top of this file): there are two rows, and Attach and Search show a shorter name on
-/// their tile. Branches stands beside Fork because it lists this chat's forks, not Git's branches.
-/// `chatToolbar` still stands for Attach too: a phone page without the tile draws it there.
+/// the smallest iPhone. Supersedes the grouping above: with Files, Changes and New Terminal among
+/// the tiles and Branches in Chat, Files and code would be a heading over Beads alone and push Kill
+/// Session further down, so Beads is the last tile of Chat and that group is gone. In this menu
+/// alone it also supersedes the one quick row and the one name per action of 2026-11-20 (top of this
+/// file): there are two rows, and Attach and Search show a shorter name on their tile. Branches
+/// stands beside Fork because it lists this chat's forks, not Git's branches. `chatToolbar` still
+/// stands for Attach too: a phone page without the tile draws it there.
 fn phone_chat_more() -> Vec<LayoutNode> {
     use LayoutNode::{Group, Row, Separator};
     vec![
@@ -499,7 +501,6 @@ fn phone_chat_more() -> Vec<LayoutNode> {
                 "note",
             ]),
         ),
-        Group("Files and code", nodes(&["beads"])),
         Group(
             "Chat",
             nodes(&[
@@ -515,6 +516,7 @@ fn phone_chat_more() -> Vec<LayoutNode> {
                 "makeCoordinator",
                 "postponeBy",
                 "chatOptions",
+                "beads",
             ]),
         ),
         Separator,
