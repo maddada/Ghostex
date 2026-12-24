@@ -409,7 +409,11 @@ impl ScreenBar {
             MenuKind::Keys => key_rows(&info.os)
                 .iter()
                 .map(|(label, detail, keys)| MenuRow {
-                    label: (*label).into(),
+                    label: if label.contains('+') {
+                        crate::hotkey_label::hotkey_chord_label(label, info.os == "macos").into()
+                    } else {
+                        (*label).into()
+                    },
                     detail: (*detail).into(),
                     checked: false,
                     pick: MenuPick::Command(ScreenCommand::Keys(keys)),
@@ -444,7 +448,8 @@ impl ScreenBar {
                 .map(|(id, row)| {
                     json!({
                         "id": id,
-                        "label": row.label.as_str(),
+                        // The viewer's page has no key font.
+                        "label": ghostex_settings_catalog::key_icons::key_words(&row.label),
                         "detail": row.detail.as_str(),
                         "checked": row.checked,
                     })

@@ -275,6 +275,12 @@ pub(crate) struct SidebarMenuState {
     pub(crate) opened_at: web_time::Instant,
 }
 
+/// Whether a row ends in an arrow: it opens a submenu.
+pub(super) fn row_has_arrow(item: &Value) -> bool {
+    item.get("children").is_some()
+        || item["command"]["type"] == "sessionAccounts" && item["command"]["action"] == "load"
+}
+
 impl SidebarMenuPanel {
     pub(crate) fn new(items: Vec<Value>, anchor: Point<Pixels>) -> Self {
         Self {
@@ -654,6 +660,9 @@ impl SidebarMenuPanel {
         // 13px UI font; slightly wide so a label cannot wrap after rounding.
         const PX_PER_CHAR: f32 = 8.0;
         let rows = self.width_rows();
+        let marks = rows
+            .iter()
+            .any(|item| row_has_arrow(item) || item["checked"] == true);
         // A quick row: its buttons side by side, each wide enough for a short label ("Copy ID") at
         // 11px, 4px apart, inside the panel's padding and border. Tiles a narrow panel moved to
         // rows still count, so the width a fit is worked out from never changes with the fit.
@@ -675,17 +684,17 @@ impl SidebarMenuPanel {
                 let label = item["label"].as_str().unwrap_or("");
                 let suffix = item["suffix"].as_str().unwrap_or("");
                 let mut extra = 0.0;
-                if item.get("children").is_some()
-                    || item["command"]["type"] == "sessionAccounts"
-                        && item["command"]["action"] == "load"
-                {
-                    extra += 18.0;
+                // The arrow's or tick's column.
+                if marks {
+                    extra += 22.0;
                 }
+                // Its hotkey, an icon or a letter each about 13px wide, or room for its letter.
+                extra += match item["keyLabel"].as_str() {
+                    Some(keys) => 18.0 + keys.chars().count() as f32 * 13.0,
+                    None => 24.0,
+                };
                 if item.get("secondary").is_some() {
                     extra += 36.0;
-                }
-                if item["checked"] == true {
-                    extra += 22.0;
                 }
                 if item["supportsChat"] == true {
                     extra += 18.0;
@@ -714,7 +723,14 @@ impl SidebarMenuPanel {
         let margin = gpui::px(12.0 * scale);
         let launcher = self.is_agent_launcher();
         let fitted_width = gpui::px(self.fitted_width(nested) * scale);
-        let width = fitted_width.min((sidebar.size.width - margin * 2.0).max(gpui::px(0.0)));
+        // A menu wider than the sidebar's inner width may come closer to its sides than `margin`,
+        // so a label keeps its last letters beside its row's key.
+        let side = if launcher {
+            margin
+        } else {
+            gpui::px(4.0 * scale)
+        };
+        let width = fitted_width.min((sidebar.size.width - side * 2.0).max(gpui::px(0.0)));
         let estimate = if launcher {
             super::agent_launcher_menu::estimated_height(&self.items, width, scale)
         } else {

@@ -13,6 +13,7 @@ USAGE
                        [--task <text> | --body-file <path|->] [--model <m>] [--effort <e>]
                        [--chrome] [--role <line>] [--lead <session-ref|self>] [--allow-hidden]
                        [--standalone] [--computer <name|auto> [--light]]
+                       [--worktree [--base-branch <branch>]]
   ghostex agents list [--all] [--json]  Running agents in this project; --all lists every project
   ghostex agents send <session-ref> <text> [--interrupt | --queue | --with-next]
                      [--request-id <id>] [--as-user]
@@ -129,14 +130,14 @@ IDENTITY AND RECIPIENTS
   Use exact global references to avoid ambiguous IDs or titles.
 
   types, list --all, create, send, and close accept --server <profile>.
-  Remote create also requires --project-id or --path. Global references route
+  create --server also requires --project-id. Global references route
   to their server through configured connections; sender identity remains
   your own.
   create, send, and close return JSON; --json is also accepted for errors.
 
 OTHER COMPUTERS
-  When the user has connected another computer (Settings > Devices > Remote
-  machines on either side), any agent here can use its sessions, and its
+  When the user has connected another computer (Settings > Devices >
+  Computers this machine connects to, on either side), any agent here can use its sessions, and its
   agents can use this computer's. `ghostex computers` lists them.
     ghostex sessions --computer <name>       its projects (ids) and sessions
     ghostex agents types --computer <name>
@@ -168,11 +169,6 @@ SENDER BLOCK
   the caller"). An agent never adds --as-user: it reruns the command from its
   session's own shell.
 
-THREADS AND THEIR ORCHESTRATOR
-  A thread reports by ending its turn: Ghostex forwards its final message to
-  its coordinator. Ghostex refuses a thread's send, send-session-chat-message,
-  send-text, send-key or send-enter into its own coordinator's session.
-
   <message body>
 
   Message from another agent
@@ -182,6 +178,11 @@ THREADS AND THEIR ORCHESTRATOR
   Agent ID: <configured agent ID>
   Agent Session ID: <conversation ID, or unavailable>
   Reply to: <global session reference>
+
+THREADS AND THEIR ORCHESTRATOR
+  A thread reports by ending its turn: Ghostex forwards its final message to
+  its coordinator. Ghostex refuses a thread's send, send-session-chat-message,
+  send-text, send-key or send-enter into its own coordinator's session.
 
 DELIVERY
   Default       Submit normally. Use it for every message, whether the agent
