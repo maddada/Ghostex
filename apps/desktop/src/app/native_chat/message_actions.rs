@@ -425,7 +425,7 @@ impl NativeChatView {
 
     /// What a prompt's ⋯ menu offers, the actions its row of buttons held: Copy, Save prompt (where
     /// the host can stash), Rewind to here (where the agent's rewind can run now), and for a
-    /// message still waiting for the agent Edit, Back to composer and Delete.
+    /// message still waiting for the agent Edit, Unsend and Delete.
     ///
     /// CDXC:SavedPrompts 2026-09-06 DECISION:
     /// User: add Save prompt between Copy and Rewind on user messages, using the input box's stack-push icon.
@@ -535,7 +535,7 @@ impl NativeChatView {
         }
         if takeable {
             rows.push(json!({
-                "label": if taking_back { "Taking the message back\u{2026}" } else { "Back to composer" },
+                "label": if taking_back { "Taking the message back\u{2026}".to_string() } else { ghostex_i18n::tr("Unsend").to_string() },
                 "iconPath": if taking_back { "titlebar/loader2.svg" } else { "titlebar/arrow-back-up.svg" },
                 "disabled": taking_back,
                 "command":{"type":"takeBackQueued","messageId":id},

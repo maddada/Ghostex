@@ -18,6 +18,7 @@ mod headless_settings_routes;
 pub(crate) mod helpers;
 mod limit_carry_on;
 mod limit_hold;
+mod live_page_linked_rows;
 mod live_page_pings;
 mod notification_failures;
 #[cfg(unix)]

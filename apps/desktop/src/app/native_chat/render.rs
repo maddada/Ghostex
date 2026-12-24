@@ -565,6 +565,7 @@ impl Render for NativeChatView {
             .capture_key_down(cx.listener(Self::composer_key_down))
             .composer_input_actions(cx)
             .capture_key_up(cx.listener(|chat, _, _, _| chat.composer_held_key = None))
+            .on_modifiers_changed(cx.listener(|chat, _, _, _| chat.composer_chord_let_go = true))
             .capture_action(cx.listener(Self::composer_copy))
             .capture_action(cx.listener(Self::composer_cut))
             .capture_action(cx.listener(Self::composer_undo))

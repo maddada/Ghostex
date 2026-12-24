@@ -74,7 +74,7 @@ fn questions_cache() -> &'static Mutex<QuestionsCache> {
 ///
 /// CDXC:SessionChat 2026-12-08 WHY:
 /// The 10-second open-questions sweep, the Inbox, `readVisualPageSource` and the coordinator panels read every published page's whole HTML (inline images included, up to 8 MB) and parsed its questions on every call: about 330 MB read per sweep on the user's computer, held under a session's ledger lock, which stalled `sessionNeedsYou` for 6 to 13 s. A page's HTML only changes when it is published or refreshed (store.rs `write_page`, `replace_page_html`), each of which gives the file a new length or modification time, so the parse is kept per file version here instead.
-pub(crate) fn stored_page_questions(
+pub(super) fn stored_page_questions(
     gxserver_state_dir: &Path,
     id: &str,
 ) -> Option<Arc<Vec<PageQuestion>>> {

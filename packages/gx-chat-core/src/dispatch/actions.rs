@@ -159,6 +159,8 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::PauseQueue
         | ActionKind::RemoveQueue
         | ActionKind::TakeBackQueued
+        | ActionKind::Unsend
+        | ActionKind::SendWaitingNow
         | ActionKind::FirstMessageStart
         | ActionKind::FirstMessageEdit
         | ActionKind::FirstMessageToggle

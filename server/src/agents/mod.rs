@@ -5,6 +5,7 @@ mod bypass_consent;
 pub(crate) mod claude_idle_compaction;
 mod claude_launch_ultracode;
 pub(crate) mod claude_prompt_suggestions;
+pub(crate) mod claude_rows_shown;
 pub(crate) mod cli_missing;
 mod codex_daemon;
 pub(crate) mod codex_lean;

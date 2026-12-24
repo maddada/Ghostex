@@ -202,7 +202,7 @@ fn changed_words(setting: &str, switch: &CompactionSwitch) -> String {
 /// SEE-ALSO: packages/settings-catalog/src/pages/agents.rs (the titles).
 fn setting_title(setting: &str) -> &'static str {
     match setting {
-        WORKERS => "Compact workers before a coordinator returns to them",
+        WORKERS => "Compact workers before giving them more work",
         OFFER => "Offer to compact before sending",
         QUICK => "Quick Compact",
         ABOVE => "Compact chats above",

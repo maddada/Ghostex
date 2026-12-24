@@ -438,6 +438,13 @@ const STORES: &[ChatStore] = &[
         collection: true,
         backend: protected_disk("drafts"),
     },
+    // The messages waiting out their Unsend (gx-chat-core composer/unsend.rs).
+    ChatStore {
+        id: "unsend",
+        prefix: "ghostex.sessionChat.unsend.",
+        collection: true,
+        backend: protected_disk("unsend"),
+    },
     ChatStore {
         id: "recovery",
         prefix: "ghostex.sessionChat.recovery.",
