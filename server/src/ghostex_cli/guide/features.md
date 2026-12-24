@@ -11517,8 +11517,8 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   when something you set up needs them: Node.js and npm, uv, Homebrew (Mac),
   System tools (curl, certificates, unzip and git on Linux), Beads, the
   GitHub and GitLab CLIs, and Hex (the dictation app Dictate's Hex engine uses:
-  Ghostex downloads it from Hex's release service, checks its checksum, and on a Mac
-  and Windows its maker's signature, then installs it, replacing an older Hex). Each Install button installs with one click and its
+  Ghostex downloads it from Hex's release service, checks its checksum and its maker's
+  signature, then installs it, replacing an older Hex). Each Install button installs with one click and its
   tooltip says exactly how. When you already have a tool (for example Node.js
   from nvm or Homebrew), Ghostex uses yours and shows it as installed by you;
   otherwise it downloads the official release, checks its checksum and keeps
