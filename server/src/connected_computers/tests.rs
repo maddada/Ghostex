@@ -10,9 +10,13 @@ pub(crate) fn reset() {
     mesh::reset_for_tests();
 }
 
+/// The turn of a test that uses the process's connected computers. It starts with none, whatever
+/// the test before it left behind.
 pub(crate) fn serial() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    let turn = LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    reset();
+    turn
 }
 
 fn outbound(server_id: &str, agent_access: bool) -> Registration {

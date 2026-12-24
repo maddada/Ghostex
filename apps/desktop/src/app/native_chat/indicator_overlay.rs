@@ -153,7 +153,7 @@ pub(crate) fn hosted_picture(
         .child(chat)
         .children(overlay_el)
         // Toasts sit above a chat only while it is drawn (window/toast/placement.rs).
-        .child(crate::app::window::toast::drawn_chat_marker(chat_view))
+        .child(crate::app::window::toast::drawn_marker(chat_view, moved))
         .into_any_element()
 }
 

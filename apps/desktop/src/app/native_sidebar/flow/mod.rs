@@ -7,14 +7,14 @@
 //! - `state.rs`: what it keeps between frames.
 //! - `lane_header.rs`: what a lane's header has that a project's has not.
 //! - `page_row.rs`: a web page's row.
-//! - `header.rs`: New chat, New lane and the Space row.
+//! - `header.rs`: New chat, the Inbox and the Space row.
 //! - `agent_row.rs`: the chat with Flow, on top of the list.
 //! - `merge_card.rs`: the lanes Flow thinks belong together, in a card under the list.
 //! - `filed_notice.rs`: the notice after Flow filed a chat.
 //! - `drag.rs`: dragging lanes and chats.
 //! - `menus.rs`: the right-click menus.
 //! - `actions.rs`: what a click on a lane does.
-//! - `new_lane.rs`, `suggestions.rs`: the New lane box.
+//! - `new_lane.rs`, `suggestions.rs`: the box of New lane, a button in the sidebar's top row.
 //! - `space_panel.rs`, `space_panel_view.rs`: what a Space holds, from its tile's menu.
 
 mod actions;
@@ -36,5 +36,6 @@ pub(crate) use agent_row::AgentRow;
 pub(super) use drag::{LANE_DRAG, PAGE_DRAG};
 pub(super) use lane_header::LANE_NAME;
 pub(crate) use lane_header::lane_header_actions;
+pub(super) use menus::new_lane_menu_row;
 pub(super) use page_row::{PAGE_ICON, PAGE_INDENT};
 pub(crate) use state::{FlowListState, FlowView, lane_row_id, ungrouped_row_id};

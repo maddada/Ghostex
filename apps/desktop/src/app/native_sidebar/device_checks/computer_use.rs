@@ -49,11 +49,12 @@ impl Panel {
                 })
             })
             .and_then(|row| row["line"].as_str())
+            .map(ghostex_i18n::tr_sent)
         else {
             return line;
         };
         if line == "Online" {
-            return state.to_owned();
+            return state;
         }
         let mut letters = state.chars();
         let first = letters.next().map(|c| c.to_ascii_lowercase());

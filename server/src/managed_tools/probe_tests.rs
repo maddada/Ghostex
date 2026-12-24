@@ -34,6 +34,13 @@ fn fake_tool(dir: &Path, name: &str, body: &str) -> PathBuf {
     path
 }
 
+/// Starts the clock for a version check. The first command of a process also asks the login shell
+/// for its PATH, which may take over two seconds; it is asked here, so the clock times the tool.
+fn clock() -> Instant {
+    let _ = run::job_path(&[]);
+    Instant::now()
+}
+
 /// A shell condition that holds while this test process runs. Every endless fake tool loops on it:
 /// a test run killed mid-test (an interrupted `cargo test`) never reaches the code that stops its
 /// tools, and two such loops kept starting `sleep` every second for days (found 2026-11-04).
@@ -84,7 +91,7 @@ fn a_wrapper_that_re_execs_itself_forever_is_reported_not_answering_within_the_l
         "gh",
         &format!("{} || exit 0\nexec \"$0\" \"$@\"", while_tests_run()),
     );
-    let started = Instant::now();
+    let started = clock();
     let answer = tools::version_check(&gh, &["--version"]);
     let took = started.elapsed();
     assert_eq!(
@@ -165,12 +172,14 @@ fn a_normal_tool_still_reports_its_version() {
         "gh",
         "echo 'gh version 2.63.0 (2024-11-27)'\necho 'https://github.com/cli/cli/releases/tag/v2.63.0'",
     );
-    let started = Instant::now();
+    let started = clock();
     assert_eq!(
         tools::version_check(&gh, &["--version"]),
         Ok(Some("2.63.0".to_string()))
     );
-    assert!(started.elapsed() < Duration::from_secs(2));
+    // It answered because the tool ended, not because the time limit let it go.
+    let took = started.elapsed();
+    assert!(took < run::PROBE_TIMEOUT, "took {took:?}");
     let missing = dir.path().join("not-here");
     assert_eq!(tools::version_check(&missing, &["--version"]), Ok(None));
 }
