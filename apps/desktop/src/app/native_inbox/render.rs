@@ -42,6 +42,12 @@ impl InboxPage {
         }
     }
 
+    /// In Flow as tall as the bar of a chat, which no zoom changes, or more for its buttons.
+    pub(super) fn top_height(&self) -> gpui::Pixels {
+        self.in_flow
+            .map_or(at(48.0), |flow| px(flow.height).max(at(flow.height)))
+    }
+
     fn render_top(
         &self,
         run: Option<InboxRunPhase>,
@@ -54,8 +60,9 @@ impl InboxPage {
         h_flex()
             .flex_shrink_0()
             .w_full()
-            .h(at(48.0))
-            .px(at(16.0))
+            .h(self.top_height())
+            .pl(at(16.0) + px(self.in_flow.map_or(0.0, |flow| flow.past_lights)))
+            .pr(at(16.0))
             .gap(at(9.0))
             .border_b_1()
             .border_color(hsla(p.hairline))
@@ -685,7 +692,9 @@ impl Render for InboxPage {
             .id("inbox-page")
             .relative()
             .size_full()
-            .bg(workspace_column_background())
+            .when(self.in_flow.is_none(), |page| {
+                page.bg(workspace_column_background())
+            })
             .font_family(crate::ui_fonts::UI_FONT)
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key_down))

@@ -48,6 +48,16 @@ pub(crate) struct InboxPage {
     /// The run's cards and their background (run/deck.rs). Kept between runs, so the next one opens
     /// on its background at once.
     pub(super) deck: crate::app::native_chat::card_deck::CatchUpLook,
+    /// In Flow, which draws the page's ground itself (islands/inbox.rs).
+    pub(crate) in_flow: Option<InFlow>,
+}
+
+/// The top row in Flow, where it is at the window's top as a chat's bar is.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct InFlow {
+    pub(crate) height: f32,
+    /// How far it starts past the window's lights.
+    pub(crate) past_lights: f32,
 }
 
 /// A row's name in the page's own state.
@@ -94,6 +104,7 @@ impl InboxPage {
             page_bounds: Default::default(),
             run_view: Default::default(),
             deck: Default::default(),
+            in_flow: None,
         }
     }
 
