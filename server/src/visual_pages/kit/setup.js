@@ -151,7 +151,7 @@ function setup(root){
     if(button.disabled||exported||(window.ghostex&&(ghostex.shared||ghostex.answered||ghostex.withdrawn))||window.__gxReadOnly)return false;
     hideSkipConfirm();
     changeHint.classList.remove("gx-error");
-    if(hostBox("askChanges",{toggle:!!pressed}))return false;
+    if(hostBox("askChanges",{toggle:!!pressed})){hideChangeDrawer();return false;}
     syncChangeDrawer();
     if(window.ghostex&&ghostex.__refresh)ghostex.__refresh();
     changeDrawer.hidden=false;
@@ -160,6 +160,8 @@ function setup(root){
     return true;
   }
   window.__ghostexKit.openChangeBox=function(){return openChangeBox(false);};
+  /* An Android web view may add the app's hook only after this page has set itself up, when a page with unsent words has already opened its own drawer: the hook says it is here, and the app's box takes over. */
+  addEventListener("ghostexHostChangeBox",function(){if(!changeDrawer.hidden)openChangeBox(false);});
   /* What the app says of its box (`ChangeBoxState` in apps/desktop/src/app/page_change_box.rs). */
   window.__ghostexKit.changeBox=function(state){
     hostOpen=state==="open";

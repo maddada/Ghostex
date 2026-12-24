@@ -40,6 +40,8 @@
       }
     },
   });
+  // A page that was set up before this ran hears that the app has a box (visual_pages/kit/setup.js).
+  window.dispatchEvent(new Event('ghostexHostChangeBox'));
 })();
 
 // Tells the window the page's HTML is in and read (DOMContentLoaded), so the window shows the page
