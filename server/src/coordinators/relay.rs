@@ -546,6 +546,35 @@ fn live_card(thread: &RelayKey, key: &str) -> Option<Value> {
         .map(|live| live.card.clone())
 }
 
+/// The refusal of an answer to the approval card `key`, which ended with no newer card in its
+/// place: how it was answered. `None` when the thread shows another card, or never showed this one.
+fn card_ended(thread: &RelayKey, key: &str) -> Option<DomainStateError> {
+    let ended = {
+        let relays = relays().lock().unwrap_or_else(PoisonError::into_inner);
+        let relay = relays.get(thread).filter(|relay| relay.live.is_none())?;
+        relay
+            .settled
+            .iter()
+            .rev()
+            .map(|(_, card)| card)
+            .find(|card| card["key"] == key && card["prompt"]["kind"] == "approval")?["prompt"]
+            .clone()
+    };
+    let mut shown = Map::new();
+    for (from, to) in [
+        ("tool", "promptTool"),
+        ("summary", "promptSummary"),
+        ("toolUseId", "toolUseId"),
+    ] {
+        if let Some(value) = ended.get(from).filter(|value| value.is_string()) {
+            shown.insert(to.to_string(), value.clone());
+        }
+    }
+    Some(crate::session_chat_send::over_approvals::approval_over(
+        &thread.1, &thread.2, &shown,
+    ))
+}
+
 /// What a relayed answer names: the coordinator chat it was sent from and the card it answers.
 #[derive(Clone, Debug)]
 pub struct RelayedAnswer {
@@ -637,16 +666,22 @@ fn relayed_thread(
             .to_string()
     };
     let named = (named("serverId"), named("projectId"), named("sessionId"));
-    let carrying: Vec<RelayKey> = relays()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .iter()
-        .filter(|(_, relay)| relay.live.as_ref().is_some_and(|live| live.key == key))
-        .map(|(thread, _)| thread.clone())
-        .collect();
+    // The threads the card is open on, then those it ended on, whose refusal says how.
+    let carrying: Vec<RelayKey> = {
+        let relays = relays().lock().unwrap_or_else(PoisonError::into_inner);
+        let open = relays
+            .iter()
+            .filter(|(_, relay)| relay.live.as_ref().is_some_and(|live| live.key == key));
+        let ended = relays
+            .iter()
+            .filter(|(_, relay)| relay.settled.iter().any(|(_, card)| card["key"] == key));
+        open.chain(ended)
+            .map(|(thread, _)| thread.clone())
+            .collect()
+    };
     if !named.1.is_empty() && !named.2.is_empty() {
         // A chat core names no computer (cores before 2026-12-05 never do): a thread on another
-        // computer is the one of those ids whose open card was clicked.
+        // computer is the one of those ids whose card was clicked.
         if named.0.is_empty() {
             if let Some(remote) = carrying
                 .iter()
@@ -738,9 +773,9 @@ pub fn begin_relayed_answer(
             ));
         }
         let Some(card) = live_card(&relay_key, &key) else {
-            return Err(refused(
-                "That card changed before your answer arrived. Look at it again.",
-            ));
+            return Err(card_ended(&relay_key, &key).unwrap_or_else(|| {
+                refused("That card changed before your answer arrived. Look at it again.")
+            }));
         };
         let coordinator_title = repository
             .get_session(&coordinator.0, &coordinator.1)
@@ -855,12 +890,18 @@ pub fn begin_peer_relayed_answer(
                 super::started_by_peer_coordinator(session, peer_server, &coordinator)
             })
             .ok_or_else(|| refused("That session is not one of this coordinator's threads."))?;
-        let Some(card) = super::peer_thread_card(&session)
-            .filter(|card| card["key"].as_str() == Some(key.as_str()))
-        else {
-            return Err(refused(
-                "That card changed before your answer arrived. Look at it again.",
-            ));
+        let card = match super::peer_thread_card(&session) {
+            Some(card) if card["key"].as_str() == Some(key.as_str()) => card,
+            None if kind == "approval" => {
+                return Err(crate::session_chat_send::over_approvals::approval_over(
+                    &thread.0, &thread.1, params,
+                ))
+            }
+            _ => {
+                return Err(refused(
+                    "That card changed before your answer arrived. Look at it again.",
+                ))
+            }
         };
         let label = Some(text(peer, "label"))
             .filter(|label| !label.is_empty())
