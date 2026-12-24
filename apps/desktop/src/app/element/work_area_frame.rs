@@ -800,7 +800,7 @@ pub(crate) fn forget_work_area_frame_window(window_id: gpui::WindowId) {
     NOTCH_BAND_SPACER_PATHS.with(|cache| cache.borrow_mut().remove(&key));
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(ghostex_web)))]
 mod glass_ground_tests {
     use super::*;
 
