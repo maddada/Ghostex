@@ -1219,7 +1219,9 @@ pub(crate) struct StatusNoteExtras {
 
 /// Posts a silent to-do style status note (`S<n>`) directly into `session`'s Inbox Statuses
 /// section (used by Coordinators v2 for completed work items and `Suggestion:` extractions).
-/// Deduplicates against existing unseen/recent statuses with the same normalized title.
+/// Deduplicates against existing unseen/recent statuses with the same normalized title; a card
+/// about a work item (`item`) only against that item's own cards, so two pieces of work with the
+/// same headline ("Review finished") both reach the user (GitHub #2130).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn add_auto_status_note(
     state: &AppState,
@@ -1294,19 +1296,36 @@ pub(crate) fn add_auto_status_note_with_extras(
     let session = session_of(repository, project_id, session_id).ok()?;
     let mut record = NeedsYouRecord::of(&session);
     let wanted = clipped_title.to_ascii_lowercase();
-    if !extras.allow_same_title
-        && record
-            .statuses
-            .iter()
-            .any(|existing| existing.title.trim().to_ascii_lowercase() == wanted)
-    {
-        return None;
+    if !extras.allow_same_title {
+        let item = item.trim();
+        let same_title =
+            |existing: &store::StatusNote| existing.title.trim().to_ascii_lowercase() == wanted;
+        let same_work = |existing: &store::StatusNote| {
+            same_title(existing) && existing.item.eq_ignore_ascii_case(item)
+        };
+        let known = if item.is_empty() {
+            record.statuses.iter().any(same_title)
+        } else {
+            record
+                .statuses
+                .iter()
+                .any(|existing| same_work(existing) && existing.detail == clean_detail)
+        };
+        if known {
+            return None;
+        }
+        // The item finished again before the user read its last card: the new words replace it.
+        if !item.is_empty() && !extras.pre_seen {
+            record
+                .statuses
+                .retain(|existing| !(existing.seen_at.is_empty() && same_work(existing)));
+        }
     }
     let now = crate::coordinators::now_iso();
     let note = if extras.pre_seen {
         record.add_seen_status_with_kind(&clipped_title, &clean_detail, thread, &now, kind)
     } else {
-        record.add_status_with_kind(&clipped_title, &clean_detail, thread, &now, kind)
+        record.add_card(&clipped_title, &clean_detail, thread, &now, kind)
     }
     .ok()?;
     if let Some(added) = record
