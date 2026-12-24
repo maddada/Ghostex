@@ -5,7 +5,7 @@
 //! User (Q2609, picked "Sign-in codes stay out of Browser history"): History saves no one-time codes or access tokens that sign-in pages leave in the address, and tabs still reopen at their full address (CDXC:Browser 2026-09-09 in app/model/browser_tabs/tab_and_history.rs).
 //!
 //! CDXC:Browser 2026-12-24 WHY:
-//! What goes is decided by what the address is, never by a list of sites: a name that only ever carries a secret always goes, and an everyday name (`code`, `state`, `token`) only in a sign-in's return, so `?code=print` and `?code=90210&state=CA` stay and open the same page from History. The idea is opencode's (anomalyco/opencode, crates/browser-pane/src/history/page.rs, MIT), which drops the everyday names everywhere. Visits saved before this stay as they are.
+//! What goes is decided by what the address is, never by a list of sites: a name that only ever carries a secret always goes, and an everyday name (`code`, `state`, `token`) only in a sign-in's return, which a random `state` beside it shows, or a sign-in's path together with a value that looks made up. So `?code=print`, `/auth/errors?code=print` and `?code=90210&state=CA` stay and open the same page from History. The idea is opencode's (anomalyco/opencode, crates/browser-pane/src/history/page.rs, MIT), which drops the everyday names everywhere. Visits saved before this stay as they are.
 use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 
 /// Names that only ever carry a secret.
@@ -57,21 +57,34 @@ const SIGN_IN_WORDS: &[&str] = &[
 /// A `state` this long is a random value; shorter ones are words and US states.
 const RANDOM_LENGTH: usize = 8;
 
+/// A code or token without a digit is a word unless it is this long.
+const WORD_LENGTH: usize = 20;
+
+/// The shortest code worth looking for in a title.
+const SHORTEST_CODE: usize = 4;
+
 /// How deep an address inside an address (`?next=https%3A%2F%2F…`) is looked into.
 const MAX_DEPTH: u8 = 3;
 
-/// The address without its secrets, and the secrets it lost (as written and decoded).
+/// The address without its secrets, and the secrets it lost, decoded.
 pub(super) struct CleanAddress {
     pub(super) url: String,
     secrets: Vec<String>,
 }
 
 impl CleanAddress {
-    /// Whether `text` repeats a secret: a page without a title is titled by its address.
+    /// Whether `text` repeats a secret: a page without a title is titled by its address, where an
+    /// address inside it is encoded once more for each level.
     pub(super) fn repeats_secret(&self, text: &str) -> bool {
-        self.secrets
-            .iter()
-            .any(|secret| secret.len() >= 6 && text.contains(secret.as_str()))
+        let mut text = text.to_string();
+        (0..=MAX_DEPTH + 1).any(|_| {
+            let found = self
+                .secrets
+                .iter()
+                .any(|secret| secret.len() >= SHORTEST_CODE && text.contains(secret.as_str()));
+            text = decoded(&text);
+            found
+        })
     }
 }
 
@@ -91,6 +104,21 @@ fn named_values(parameters: &str) -> impl Iterator<Item = (String, &str)> {
         .split('&')
         .filter_map(|pair| pair.split_once('='))
         .map(|(name, value)| (decoded(name).to_ascii_lowercase(), value))
+}
+
+/// `otp` names nothing else; `code`, `token` and `ticket` also carry words.
+fn looks_made_up(name: &str, value: &str) -> bool {
+    let value = decoded(value);
+    name == "otp" || value.len() >= WORD_LENGTH || value.contains(|c: char| c.is_ascii_digit())
+}
+
+/// `https://…` or `/…` with parameters, not a sentence that mentions some.
+fn is_address(text: &str) -> bool {
+    text.split_once(['?', '#']).is_some_and(|(path, rest)| {
+        rest.contains('=')
+            && (path.starts_with('/') || path.contains("://"))
+            && !path.contains(char::is_whitespace)
+    })
 }
 
 fn is_sign_in_path(path: &str) -> bool {
@@ -135,13 +163,15 @@ fn clean(address: &str, depth: u8, secrets: &mut Vec<String>) -> String {
     let has = |wanted: &[&str], length: usize| {
         named
             .iter()
-            .any(|(name, value)| wanted.contains(&name.as_str()) && value.len() >= length)
+            .any(|(name, value)| wanted.contains(&name.as_str()) && decoded(value).len() >= length)
     };
     let sign_in_return = has(ALWAYS_SECRET, 1)
         || (has(RETURNED_SECRET, 1)
             && (has(RETURNED_BESIDE, RANDOM_LENGTH)
-                || is_sign_in_path(path)
-                || is_sign_in_path(fragment_path)));
+                || ((is_sign_in_path(path) || is_sign_in_path(fragment_path))
+                    && named.iter().any(|(name, value)| {
+                        RETURNED_SECRET.contains(&name.as_str()) && looks_made_up(name, value)
+                    }))));
 
     let mut parameters = |text: &str| -> String {
         let kept: Vec<String> = text
@@ -156,12 +186,11 @@ fn clean(address: &str, depth: u8, secrets: &mut Vec<String>) -> String {
                     || (sign_in_return
                         && (RETURNED_SECRET.contains(&lower) || RETURNED_BESIDE.contains(&lower)))
                 {
-                    secrets.push(value.to_string());
                     secrets.push(decoded(value));
                     return None;
                 }
                 let inner = decoded(value);
-                if depth < MAX_DEPTH && inner.contains(['?', '#']) && inner.contains('=') {
+                if depth < MAX_DEPTH && is_address(&inner) {
                     let cleaned = clean(&inner, depth + 1, secrets);
                     if cleaned != inner {
                         let value = utf8_percent_encode(&cleaned, NON_ALPHANUMERIC);
@@ -187,7 +216,7 @@ fn clean(address: &str, depth: u8, secrets: &mut Vec<String>) -> String {
             None => fragment.to_string(),
             Some(query) => {
                 let kept = parameters(query);
-                if fragment.contains('?') && !kept.is_empty() {
+                if fragment.contains('?') && (!kept.is_empty() || query.is_empty()) {
                     format!("{fragment_path}?{kept}")
                 } else {
                     format!("{fragment_path}{kept}")

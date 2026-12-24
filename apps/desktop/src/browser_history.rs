@@ -116,9 +116,10 @@ fn run_worker(receiver: mpsc::Receiver<Command>) {
                 page,
                 navigation,
             } => {
+                let address = page.url.clone();
                 let page = page.without_sign_in_secrets();
                 let result = database.as_ref().map_err(Clone::clone).and_then(|db| {
-                    record_visit(db, &mut current_visits, key, page, navigation)
+                    record_visit(db, &mut current_visits, key, page, address, navigation)
                         .map_err(|error| error.to_string())
                 });
                 if let Err(error) = result {
@@ -165,9 +166,11 @@ fn record_visit(
     current_visits: &mut HashMap<(u64, u64), (i64, String)>,
     key: (u64, u64),
     page: HistoryPage,
+    // Where the tab really is, codes and all: two sign-ins in a row are two visits.
+    address: String,
     navigation: bool,
 ) -> rusqlite::Result<()> {
-    let current = current_visits.get(&key).filter(|(_, url)| *url == page.url);
+    let current = current_visits.get(&key).filter(|(_, url)| *url == address);
     if let Some((id, _)) = current {
         db.execute(
             "UPDATE visits SET title = CASE WHEN ?1 = '' THEN title ELSE ?1 END,
@@ -181,7 +184,7 @@ fn record_visit(
             .unwrap_or_default()
             .as_millis() as i64;
         insert_visit(db, &page, timestamp)?;
-        current_visits.insert(key, (db.last_insert_rowid(), page.url));
+        current_visits.insert(key, (db.last_insert_rowid(), address));
     }
     Ok(())
 }
