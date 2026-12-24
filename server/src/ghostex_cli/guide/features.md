@@ -967,7 +967,7 @@ window); pinning, dragging and choosing which icons stay in view are on the comp
 
 ### The Inbox of every project
 
-**Inbox**, right under **New session** in the sidebar (at the top of the sessions list on the phone),
+**Inbox**, right under **New session** in the sidebar (on the phone, the card above the bottom bar),
 shows what waits for you in every chat of every project, on all your connected computers. The pink
 number counts only pings: questions, approvals, to-dos and Live pages that need an answer. Finished
 work never adds to it.
@@ -978,6 +978,12 @@ the command it allows), **Choices** for a question, **Read** for finished work. 
 **Undo** takes an answer back; it goes out even if you close Ghostex meanwhile. Click an item's title
 to open it in its chat. On the phone, tap an item to open it, or hold it for its answers. A
 coordinator's threads aren't listed on their own: what they need is in their coordinator's Inbox.
+
+On the phone the Inbox is a card above the bottom bar, one item at a time, in the order Catch up goes
+through them. Swipe it left or right for the next one or the one before, answer right on it, or swipe
+it down to tuck it into one line and tap that line to open it again. **Open Live page** shows the page
+full screen, and closing it brings you back. **See all** opens the whole list, which is also under
+**Inbox** in the ☰ menu. Nothing shows when nothing waits.
 
 - **Catch up on every project**: the play button on the Inbox row, or **Catch up** at the top of the
   list. It opens each chat in turn and goes through its pings, then its finished work, one card at a
@@ -1573,6 +1579,11 @@ button or a Space icon and choosing New Space, or from the More menu when
 Spaces overflow. To switch to the next or previous Space, swipe sideways over
 the sidebar list with the trackpad, or drag sideways with the mouse on an
 empty part of the list (below the last project or between projects).
+From anywhere in the window, hold Cmd+Ctrl+Shift (Ctrl+Alt+Shift on Windows and
+Linux) and swipe sideways with two fingers, or turn the mouse wheel, one Space
+for each notch. In Classic this does nothing while the pointer is over a web page.
+Pick other keys, or Off, in Settings > Hotkeys > Swipe and scroll > Go between
+Spaces (`spaceSwipeKeys`).
 Each Space has a name, an icon and a colour; change them with Edit Space in the
 Space's right-click menu. The Icon dropdown there picks what its tile shows: Icon
 (one from the list), Color only (the tile filled with its colour), Uploaded logo
@@ -9218,18 +9229,13 @@ agents, a connection from either side is enough.
   list row, or hold for the same menu. The choice is remembered, but the outer
   display and other phones use the list.
 
-  **Waiting for you** on the phone is a card above the Sessions screen's bottom
-  bar that holds the sessions waiting for you, longest wait first, on every
-  phone and in every pose of the iPhone Duo. It covers every computer the list
-  shows, within its filter. With several waiting, swipe the card left or right
-  for the next one ("2 of 4"); swipe it down to tuck it into one line, and tap
-  that line to open it again. Tap the card's heading to open its session, or
-  answer an approval or a single-choice question right on the card. **Open Live
-  page** opens the page a session waits on right there, full screen, and closing
-  it brings you back to the list. **Open Question** takes questions
-  needing several choices, several answers or written text into the session,
-  and **Open Chat** opens a session that needs a written reply. Nothing shows
-  when nothing waits.
+  The card above the Sessions screen's bottom bar is the phone's **Inbox**, one
+  item at a time (see The Inbox of every project). After its items come the
+  sessions that wait for you without one, longest wait first: **Open Chat** opens
+  a session that needs a written reply, and **Open Question** one that asks for
+  several choices or answers. A computer whose Ghostex has no Inbox yet shows
+  only these, under **Waiting for you**. It is there on every phone and in every
+  pose of the iPhone Duo.
 
   The project's **Actions…** menu on the phone lists **Project Actions**, then
   that computer's **Global Actions**, when available; a project with only
@@ -12024,6 +12030,13 @@ island's right-click menu moves it as well, under Move to lane. To go from
 lane to lane, swipe up or down with two fingers between or around the islands, or
 press Cmd+Option+1 to 9, which count the lanes as the sidebar lists them. With a Space picked,
 all of this stays inside that Space.
+
+Hold Option and swipe with two fingers to move around Flow from anywhere, over a chat, a
+terminal or a web page too, which then stay where they are: up or down between lanes,
+sideways along the lane. With a mouse, hold Option and turn the wheel to go from lane to
+lane, one for each notch, or Option and Shift to go sideways. Pick other keys, or Off, in
+Settings > Hotkeys > Swipe and scroll (`flowSwipeKeys`, `flowSidewaysWheelKeys`).
+
 After a click on the empty ground nothing has the keyboard,
 and swiping up or down goes from lane to lane from anywhere; just type, or click an
 island, to go on writing.
@@ -12081,7 +12094,7 @@ open in Classic, and opening a view from the rail or a link switches back to it.
 Popout is not in Flow yet either; popups you have open come back with Classic.
 
 Related settings: `islandsEnabled`, `preferredAgentInterface`, `confirmSessionClose`,
-`panelAnimationSpeed`.
+`panelAnimationSpeed`, `flowSwipeKeys`, `flowSidewaysWheelKeys`.
 
 ## Updates (Settings > Updates)
 

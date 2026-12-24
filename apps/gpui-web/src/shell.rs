@@ -699,6 +699,8 @@ impl Render for GhostexGpuiApp {
             .flex()
             .flex_col()
             .bg(window_shell_background())
+            // First, so it hears a scroll before anything else in the page.
+            .child(self.swipe_keys_listener(cx))
             .children(art_backdrop)
             // Zero-size and never hovered, so a click on it can't take focus from a field (the
             // desktop's handle, render/root.rs).
