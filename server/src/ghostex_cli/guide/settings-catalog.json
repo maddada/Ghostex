@@ -12097,7 +12097,7 @@
       "title": "Changes by agents",
       "subtitle": "What agents changed in Ghostex on this computer, newest first: settings, features, extensions, models, projects, Spaces and Control panel switches. Each says which chat did it and when, with Undo. `ghostex changes` reads the same list.",
       "tab": "permissions",
-      "tabTitle": "Permissions",
+      "tabTitle": "Agent Permissions",
       "section": "agentChanges",
       "sectionTitle": "Changes by agents",
       "type": "ui",
