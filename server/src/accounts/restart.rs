@@ -23,6 +23,7 @@ const ACCOUNT_SETTINGS: &[&str] = &[
     "agentCommand",
     "accountSuppressedUsageNotice",
     "accountSuppressedUsageNoticeAt",
+    super::space_pool::PICK_KEY,
 ];
 
 /// CDXC:AgentProviders 2026-09-11 WHY:
@@ -589,7 +590,7 @@ async fn finish(
             apply_account_settings(&mut runtime, &account_settings);
             super::switch_progress::set_phase(
                 &mut runtime,
-                if continue_turn && source != SwitchSource::Manual {
+                if continue_turn && !source.stays_quiet() {
                     "continuing"
                 } else {
                     "success"

@@ -540,6 +540,7 @@ fn send_gxserver_envelope(
     flags: &Flags,
 ) -> CliResult<Value> {
     refuse_relayed_answer(body)?;
+    super::flow_limits::refuse_for_flow_chat(target, pathname)?;
     let marked = with_agent_caller(pathname, body);
     let body = marked.as_ref().unwrap_or(body);
     let _tunnel = ensure_gxserver_tunnel_for_rpc(target, flags)?;

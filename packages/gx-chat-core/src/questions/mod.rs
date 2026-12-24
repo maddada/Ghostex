@@ -40,6 +40,7 @@ pub mod recorded_answers;
 pub mod resource_index;
 pub mod resource_modal;
 pub mod sign_in;
+mod space_wait;
 pub mod sync;
 pub mod terminal_dialog_copy;
 pub mod terminal_picker;

@@ -267,6 +267,22 @@ impl UnifiedSidebarHost {
             .find(|view| ghostex_gx_core::view_has_action_project(view, group_id))
     }
 
+    /// The machine list that holds a session's row, its own computer's before the copy under a
+    /// coordinator on another one.
+    fn view_holding_row(&self, sidebar_session_id: &str) -> Option<&ghostex_gx_core::SidebarView> {
+        let holding = |borrowed: bool| {
+            let mut views = self.lanes.values().map(|lane| lane.model.view());
+            views.find(|view| {
+                let mut rows = view.groups.iter().flat_map(|group| &group.core.sessions);
+                rows.any(|session| {
+                    session.row.sidebar_session_id == sidebar_session_id
+                        && session.row.is_borrowed_thread() == borrowed
+                })
+            })
+        };
+        holding(false).or_else(|| holding(true))
+    }
+
     /// The row id the Unified lists draw `key` under: a borrowed thread's copy in its coordinator's
     /// lane first, since that is the row nested under the card. The web build reveals it when it
     /// opens a session.
@@ -338,6 +354,19 @@ impl UnifiedSidebarHost {
         action: Option<HoverAction>,
         now_ms: u64,
     ) -> Option<Vec<Value>> {
+        self.row_menu_in_list(core, menu_host, sidebar_session_id, action, None, now_ms)
+    }
+
+    /// The same for a list that has other rows under it than its computer's: `below`.
+    pub(crate) fn row_menu_in_list(
+        &self,
+        core: &Core,
+        menu_host: &MenuHost,
+        sidebar_session_id: &str,
+        action: Option<HoverAction>,
+        below: Option<Vec<Arc<ghostex_gx_core::SessionRow>>>,
+        now_ms: u64,
+    ) -> Option<Vec<Value>> {
         // A thread on another computer is also held, borrowed, in its coordinator's lane, inside the
         // coordinator's project: its own computer's lane comes first, so its project actions (Delete
         // Worktree) are its own project's.
@@ -353,7 +382,8 @@ impl UnifiedSidebarHost {
                 })
         };
         let menu_from = |lane: &MachineLane| {
-            let menus = SidebarMenus::new(core, lane.model.view(), &lane.inputs, menu_host, now_ms);
+            let menus = SidebarMenus::new(core, lane.model.view(), &lane.inputs, menu_host, now_ms)
+                .with_rows_below(below.clone());
             let items = match action {
                 // A card's Snooze button opens the submenu whatever the hover strip shows.
                 Some(action) => menus.row_action_submenu(sidebar_session_id, action),
@@ -508,24 +538,25 @@ impl UnifiedSidebarHost {
         worktrees
     }
 
-    /// Brings every machine's list up to date with `changes` and builds the Unified list.
+    /// Brings every machine's list up to date with `changes`. Returns whether any of them moved, or
+    /// a machine came or went. Ghostex Flow's sidebar draws from these too (flow_lanes.rs).
     #[allow(clippy::too_many_arguments)]
-    fn update(
+    pub(super) fn update_lanes(
         &mut self,
         core: &Core,
         list_inputs: &SidebarInputs,
+        machines: &[(MachineId, String)],
         changes: &ChangeSummary,
         menu_host: &MenuHost,
         hud: &Arc<Value>,
         now_ms: u64,
-    ) -> UnifiedSidebarSnapshot {
-        self.ensure_saved_read();
-        let store = core.presentation();
-        let machines = unified_machines(core, list_inputs);
+    ) -> bool {
+        let known = self.lanes.len();
         self.lanes
             .retain(|machine, _| machines.iter().any(|(id, _)| id == machine));
+        let mut moved = self.lanes.len() != known;
 
-        for (machine, _) in &machines {
+        for (machine, _) in machines {
             let lane = self.lanes.entry(machine.clone()).or_default();
             lane.inputs = unified_lane_inputs(list_inputs, machine);
             let machine_changes = changes.for_machine(machine);
@@ -541,6 +572,7 @@ impl UnifiedSidebarHost {
             if !model_changed && carry_same {
                 continue;
             }
+            moved = true;
             let menus = SidebarMenus::new(core, lane.model.view(), &lane.inputs, menu_host, now_ms);
             let snapshot_groups = snapshot_groups_from_view(
                 lane.model.view(),
@@ -580,6 +612,69 @@ impl UnifiedSidebarHost {
             lane.cached_menu_host = Some(menu_host.clone());
             lane.cached_populated = true;
         }
+        moved
+    }
+
+    /// Every machine's list, for Ghostex Flow's lanes (flow_lanes.rs).
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    pub(super) fn lane_views(
+        &self,
+    ) -> impl Iterator<Item = (&MachineId, &ghostex_gx_core::SidebarView)> {
+        self.lanes
+            .iter()
+            .map(|(machine, lane)| (machine, lane.model.view()))
+    }
+
+    /// The drawn row of a session and the group it is in, from the computer that lists it: its
+    /// coordinator's for a thread on another one, which knows what the thread is doing.
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    pub(crate) fn drawn_row(
+        &self,
+        row: &ghostex_gx_core::SessionRow,
+    ) -> Option<(Arc<NativeSidebarSession>, Arc<NativeSidebarGroup>)> {
+        let own = row.key.as_ref().map(|key| &key.machine);
+        let held = |own_lane: bool| {
+            self.lanes
+                .iter()
+                .filter(move |(machine, _)| (Some(*machine) == own) == own_lane)
+                .find_map(|(_, lane)| {
+                    let session = lane.cached_sessions.get(&row.sidebar_session_id)?;
+                    let group = lane.cached_session_groups.get(&row.sidebar_session_id)?;
+                    Some((session.clone(), lane.cached_groups.get(group)?.clone()))
+                })
+        };
+        held(false).or_else(|| held(true))
+    }
+
+    /// Lets the lists go; the next update builds them again.
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    pub(super) fn forget_lanes(&mut self) {
+        self.lanes.clear();
+    }
+
+    /// Brings every machine's list up to date with `changes` and builds the Unified list.
+    #[allow(clippy::too_many_arguments)]
+    fn update(
+        &mut self,
+        core: &Core,
+        list_inputs: &SidebarInputs,
+        changes: &ChangeSummary,
+        menu_host: &MenuHost,
+        hud: &Arc<Value>,
+        now_ms: u64,
+    ) -> UnifiedSidebarSnapshot {
+        self.ensure_saved_read();
+        let store = core.presentation();
+        let machines = unified_machines(core, list_inputs);
+        self.update_lanes(
+            core,
+            list_inputs,
+            &machines,
+            changes,
+            menu_host,
+            hud,
+            now_ms,
+        );
 
         if let Some(project_id) = self.pending_project.clone() {
             let views: Vec<&ghostex_gx_core::SidebarView> = machines
@@ -984,7 +1079,10 @@ impl UnifiedSidebarHost {
 
 /// This computer always, then every remote machine the host feeds into the store, under the names
 /// their tabs carry.
-fn unified_machines(core: &Core, list_inputs: &SidebarInputs) -> Vec<(MachineId, String)> {
+pub(super) fn unified_machines(
+    core: &Core,
+    list_inputs: &SidebarInputs,
+) -> Vec<(MachineId, String)> {
     let store = core.presentation();
     let mut machines: Vec<(MachineId, String)> = vec![(MachineId::Local, "Local".to_string())];
     for tab in &list_inputs.host.machines {
@@ -1204,6 +1302,11 @@ impl GhostexGpuiApp {
     ) {
         // Read with the Project sidebar selected too: the tray's project chip reads and writes it.
         self.gx_store.unified_sidebar.ensure_saved_read();
+        // Ghostex Flow draws its lanes in place of either sidebar's list (flow_lanes.rs).
+        #[cfg(not(ghostex_web))]
+        if self.gx_store_flow_sidebar_changed(changes, cx) {
+            return;
+        }
         if !self
             .gx_store
             .sidebar_list
@@ -1326,6 +1429,10 @@ impl GhostexGpuiApp {
         older: bool,
         cx: &mut gpui::Context<Self>,
     ) {
+        #[cfg(not(ghostex_web))]
+        if self.gx_store_toggle_flow_threads(key, older, cx) {
+            return;
+        }
         let host = &mut self.gx_store.unified_sidebar;
         if older {
             host.saved.toggle_older_threads(key);
@@ -1467,6 +1574,27 @@ impl GhostexGpuiApp {
         } else if opened {
             cx.notify();
         }
+    }
+
+    /// The list an action on a session's row is planned against: the Project sidebar's, or the one
+    /// Ghostex Flow and the Unified sidebar draw from when that one leaves the row out.
+    ///
+    /// CDXC:Sidebar 2026-12-24 WHY:
+    /// Rename, Note, Snooze, Delayed Send and the Undo notice were planned against the Project sidebar's list alone, which holds the picked Space's rows. On a chat of another Space or of none, which Ghostex Flow and the Unified sidebar list too, they did nothing and said nothing.
+    pub(crate) fn gx_store_view_for_row(
+        &self,
+        sidebar_session_id: Option<&str>,
+    ) -> &ghostex_gx_core::SidebarView {
+        let list = self.gx_store.sidebar_list.view();
+        let Some(id) = sidebar_session_id else {
+            return list;
+        };
+        let mut rows = list.groups.iter().flat_map(|group| &group.core.sessions);
+        if rows.any(|session| session.row.sidebar_session_id == id) {
+            return list;
+        }
+        let holding = self.gx_store.unified_sidebar.view_holding_row(id);
+        holding.unwrap_or(list)
     }
 
     /// A filter row's project menu (`UnifiedSidebarHost::project_menu`).
@@ -1705,6 +1833,18 @@ fn with_unified_nesting(
     row: &UnifiedRow,
     nesting: &RowNesting,
 ) -> Arc<NativeSidebarSession> {
+    let fold_key = row.crew.as_ref().map(|crew| crew.key.as_str());
+    with_own_nesting(session, &row.session.row, nesting, fold_key)
+}
+
+/// The session's sidebar row with `nesting` in place of the Project sidebar's; its fold control
+/// toggles `fold_key`.
+pub(crate) fn with_own_nesting(
+    session: &Arc<NativeSidebarSession>,
+    row: &ghostex_gx_core::SessionRow,
+    nesting: &RowNesting,
+    fold_key: Option<&str>,
+) -> Arc<NativeSidebarSession> {
     let mut drawn = (**session).clone();
     for key in [
         "threadDepth",
@@ -1714,19 +1854,15 @@ fn with_unified_nesting(
     ] {
         drawn.details.remove(key);
     }
-    super::sidebar_snapshot::insert_coordinator_nesting(
-        &mut drawn.details,
-        &row.session.row,
-        nesting,
-    );
-    if let (Some(crew), Some(threads)) = (
-        row.crew.as_ref(),
+    super::sidebar_snapshot::insert_coordinator_nesting(&mut drawn.details, row, nesting);
+    if let (Some(key), Some(threads)) = (
+        fold_key,
         drawn
             .details
             .get_mut("coordinatorThreads")
             .and_then(Value::as_object_mut),
     ) {
-        threads.insert("unifiedKey".to_string(), Value::from(crew.key.clone()));
+        threads.insert("unifiedKey".to_string(), Value::from(key));
     }
     Arc::new(drawn)
 }

@@ -1,6 +1,6 @@
 use gpui::{
-    AnyElement, App, Bounds, Element, ElementId, EntityId, GlobalElementId, InspectorElementId,
-    IntoElement, LayoutId, Pixels, Window, WindowId,
+    AnyElement, App, Bounds, Element, ElementId, EntityId, GlobalElementId, Hsla,
+    InspectorElementId, IntoElement, LayoutId, PathBuilder, Pixels, Window, WindowId, point, px,
 };
 use std::{
     cell::RefCell,
@@ -416,5 +416,51 @@ impl<E: IntoElement + 'static> Element for ThrottledAnimation<E> {
         cx: &mut App,
     ) {
         element.paint(window, cx);
+    }
+}
+
+/// Paints a progress ring in the middle of `bounds`: a full circle in `track`, and over it an arc
+/// from noon, clockwise, for `share` (0 to 1) in `fill`.
+pub(crate) fn paint_progress_ring(
+    bounds: Bounds<Pixels>,
+    radius: f32,
+    stroke: f32,
+    share: f32,
+    track: Hsla,
+    fill: Hsla,
+    window: &mut Window,
+) {
+    let center = bounds.center();
+    let (center_x, center_y) = (f32::from(center.x), f32::from(center.y));
+    let radii = point(px(radius), px(radius));
+    let mut circle = PathBuilder::stroke(px(stroke));
+    circle.move_to(point(px(center_x + radius), px(center_y)));
+    for x in [center_x - radius, center_x + radius] {
+        circle.arc_to(radii, px(0.0), false, true, point(px(x), px(center_y)));
+    }
+    if let Ok(path) = circle.build() {
+        window.paint_path(path, track);
+    }
+    if share <= 0.0 {
+        return;
+    }
+    // Cap just under a full turn so the arc endpoint never coincides with its
+    // start point (a zero-length lyon arc would drop the full-progress ring).
+    let sweep = share.min(0.999) * std::f32::consts::TAU;
+    let end_angle = -std::f32::consts::FRAC_PI_2 + sweep;
+    let mut arc = PathBuilder::stroke(px(stroke));
+    arc.move_to(point(px(center_x), px(center_y - radius)));
+    arc.arc_to(
+        radii,
+        px(0.0),
+        sweep > std::f32::consts::PI,
+        true,
+        point(
+            px(center_x + radius * end_angle.cos()),
+            px(center_y + radius * end_angle.sin()),
+        ),
+    );
+    if let Ok(path) = arc.build() {
+        window.paint_path(path, fill);
     }
 }

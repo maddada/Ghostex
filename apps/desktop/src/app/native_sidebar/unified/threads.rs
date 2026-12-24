@@ -76,22 +76,22 @@ pub(super) fn folded_slot(
 
 /// The thread's row with its time labels read now from its session, as a card reads its own: the
 /// row was built with the list, and the Project list's relabel pass refreshes only its own rows.
-fn with_live_labels(thread: &UnifiedCard) -> std::sync::Arc<NativeSidebarSession> {
+pub(in crate::app::native_sidebar) fn with_live_labels(
+    session: &std::sync::Arc<NativeSidebarSession>,
+    row: &ghostex_gx_core::SessionRow,
+) -> std::sync::Arc<NativeSidebarSession> {
     let now = now_ms().max(0) as u64;
     let labels = [
-        ("timerLabel", thread.row.timer_label(now)),
-        (
-            "lastInteractionLabel",
-            thread.row.last_interaction_label(now),
-        ),
+        ("timerLabel", row.timer_label(now)),
+        ("lastInteractionLabel", row.last_interaction_label(now)),
     ];
-    let stale = labels.iter().any(|(key, label)| {
-        thread.session.details.get(*key).and_then(Value::as_str) != label.as_deref()
-    });
+    let stale = labels
+        .iter()
+        .any(|(key, label)| session.details.get(*key).and_then(Value::as_str) != label.as_deref());
     if !stale {
-        return thread.session.clone();
+        return session.clone();
     }
-    let mut session = (*thread.session).clone();
+    let mut session = (**session).clone();
     for (key, label) in labels {
         match label {
             Some(label) => {
@@ -217,7 +217,7 @@ impl GhostexGpuiApp {
                     card: thread,
                     group,
                 } => {
-                    let session = &with_live_labels(thread);
+                    let session = &with_live_labels(&thread.session, &thread.row);
                     let row = self.render_native_sidebar_session(
                         group,
                         session,

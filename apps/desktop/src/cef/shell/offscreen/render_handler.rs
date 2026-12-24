@@ -71,7 +71,8 @@ fn cef_rect((x, y, width, height): (i32, i32, i32, i32)) -> Rect {
 }
 
 impl OffscreenView {
-    pub fn new(width: i32, height: i32, scale: f32) -> Arc<Self> {
+    /// `driven`: see `PageFrameRate`.
+    pub fn new(width: i32, height: i32, scale: f32, driven: bool) -> Arc<Self> {
         Arc::new(Self {
             geometry: Mutex::new(ViewGeometry {
                 width: width.max(1),
@@ -84,7 +85,7 @@ impl OffscreenView {
             cursor: Mutex::new(gpui::CursorStyle::Arrow),
             ime: Mutex::default(),
             drag: Mutex::new(None),
-            rate: PageFrameRate::default(),
+            rate: PageFrameRate::new(driven),
             display: Mutex::new(None),
         })
     }
@@ -205,21 +206,32 @@ impl OffscreenView {
         GhostexOffscreenRenderHandler::new(self.clone())
     }
 
-    /// Whether pages are made with shared textures (`gpu_frames/` installed its hook).
-    pub fn accelerated_paint() -> bool {
+    /// Whether the page is made with shared textures (`gpu_frames/` installed its hook).
+    fn accelerated_paint(&self) -> bool {
         // Probes the GPU path the first time and installs its hook (gpu_frames/); false after a
         // GPU frame failed, so later pages take CPU frames.
-        super::gpu_frames::install() && accelerated_paint_hook().is_some()
+        self.rate.driven() && super::gpu_frames::install() && accelerated_paint_hook().is_some()
+    }
+
+    /// An element drew the page on screen (`FrameSlot::note_shown`). Only a driven page is owed the
+    /// GPU frame that arms the watchdog for.
+    pub fn note_shown(&self) {
+        if self.rate.driven() {
+            self.frames.note_shown();
+        }
     }
 }
 
 /// The CEF window info for a windowless page whose window is `parent` (a native window or view,
 /// as the platform passes it; null for none). CEF uses the parent only to find the screen and to
 /// own native dialogs and menus.
-pub fn windowless_window_info(parent: cef::sys::cef_window_handle_t) -> WindowInfo {
+pub fn windowless_window_info(
+    parent: cef::sys::cef_window_handle_t,
+    view: &OffscreenView,
+) -> WindowInfo {
     let mut window_info = WindowInfo::default().set_as_windowless(parent);
-    window_info.shared_texture_enabled = c_int::from(OffscreenView::accelerated_paint());
-    window_info.external_begin_frame_enabled = c_int::from(external_begin_frame());
+    window_info.shared_texture_enabled = c_int::from(view.accelerated_paint());
+    window_info.external_begin_frame_enabled = c_int::from(view.rate.external_begin_frame());
     window_info
 }
 

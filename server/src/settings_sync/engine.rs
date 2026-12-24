@@ -339,6 +339,7 @@ impl Engine<'_> {
         self.welcome(&server_id, &name);
         self.take_over_when_picked();
         self.export_values()?;
+        self.sync_flow_lanes()?;
         if !self.enabled("spaces/") {
             return Ok(());
         }

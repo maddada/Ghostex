@@ -58,17 +58,32 @@ pub(crate) struct UnbuiltSpan {
     /// Each row's top and height in unscaled pixels.
     pub(crate) tops: Rc<[f32]>,
     pub(crate) heights: Rc<[f32]>,
-    pub(crate) sessions: Rc<[Arc<NativeSidebarSession>]>,
+    pub(crate) rows: SpanRows,
     /// The rows in view, which the list built.
     pub(crate) built: Range<usize>,
     /// The focused row, built wherever it is (session_list.rs).
     pub(crate) kept: Option<usize>,
 }
 
+/// What the rows of a span are called.
+pub(crate) enum SpanRows {
+    Sessions(Rc<[Arc<NativeSidebarSession>]>),
+    /// Each row's only stop, or none (native_sidebar/flow/).
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    Named(Arc<[Option<SharedString>]>),
+}
+
 impl UnbuiltSpan {
     fn unbuilt(&self) -> impl Iterator<Item = usize> + '_ {
-        (0..self.sessions.len())
-            .filter(|index| !self.built.contains(index) && self.kept != Some(*index))
+        let rows = match &self.rows {
+            SpanRows::Sessions(sessions) => sessions.len(),
+            SpanRows::Named(names) => names.len(),
+        };
+        (0..rows).filter(|index| {
+            !self.built.contains(index)
+                && self.kept != Some(*index)
+                && !matches!(&self.rows, SpanRows::Named(names) if names[*index].is_none())
+        })
     }
 
     fn bounds(&self, index: usize) -> Bounds<Pixels> {
@@ -80,7 +95,13 @@ impl UnbuiltSpan {
 
     /// The row's first stop (the row) and its last (its coordinator fold button, when it has one).
     fn keys(&self, index: usize) -> (SharedString, SharedString) {
-        let session = &self.sessions[index];
+        let session = match &self.rows {
+            SpanRows::Sessions(sessions) => &sessions[index],
+            SpanRows::Named(names) => {
+                let name = names[index].clone().unwrap_or_default();
+                return (name.clone(), name);
+            }
+        };
         let first = session_stop_key(&session.session_id);
         let last = super::decorations::coordinator_fold_button(session)
             .map(|_| coordinator_fold_stop_key(&session.session_id))

@@ -367,15 +367,16 @@ async fn send_message_attempt(
                             )
                         }
                         Err(error) => {
-                            if settle_dead_acp_host_on_abort(state, &target, antigravity_was_active)
-                                .await
+                            if let Some(host_exited) =
+                                settle_dead_acp_host_on_abort(state, &target, antigravity_was_active)
+                                    .await
                             {
                                 routed_json(
                                     Some(endpoint_path),
                                     StatusCode::OK,
                                     rpc_success(
                                         request_id,
-                                        json!({ "queued": true, "textBytes": 0, "hostExited": true }),
+                                        json!({ "queued": true, "textBytes": 0, "hostExited": host_exited }),
                                     ),
                                 )
                             } else {
@@ -947,9 +948,12 @@ async fn send_message_attempt(
 }
 
 fn antigravity_turn_active(session: &Value) -> bool {
-    if session_chat_agent_for_session(session).as_deref() != Some("antigravity") {
-        return false;
-    }
+    session_chat_agent_for_session(session).as_deref() == Some("antigravity")
+        && turn_active(session)
+}
+
+/// Whether gxserver's record of the session has a turn running, or waiting for an approval.
+fn turn_active(session: &Value) -> bool {
     let now_iso = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     crate::session_chat_follower::session_chat_hook_working(session)
         || crate::session_approval::session_awaits_approval(session, &now_iso)
@@ -1053,18 +1057,23 @@ pub(crate) fn clear_session_chat_interrupt(
 
 /// If the Native host already exited back to the shell, stopping the turn has nothing to cancel;
 /// settle any stale `"working"` state to `"idle"` cleanly so the chat does not stay wedged.
+/// A host that has not connected yet has nothing to cancel either: a sleeping chat was just opened,
+/// and until its host is up no turn runs. `Some` when the stop is done with, saying whether the
+/// host had exited; `None` when a running turn could not be stopped.
 async fn settle_dead_acp_host_on_abort(
     state: &AppState,
     target: &SessionChatSendTarget,
     antigravity_was_active: bool,
-) -> bool {
+) -> Option<bool> {
     let zmx_name = target.zmx_name.clone();
     let host_running =
         tokio::task::spawn_blocking(move || crate::acp::host_process_running(&zmx_name))
             .await
             .unwrap_or(true);
     if host_running {
-        return false;
+        let connected =
+            crate::acp::channel::live(&target.project_id, &target.session_id, "abort").is_some();
+        return (!connected && !turn_active(&target.session)).then_some(false);
     }
     let agent_name = target
         .session
@@ -1098,7 +1107,7 @@ async fn settle_dead_acp_host_on_abort(
     if antigravity_was_active {
         record_antigravity_user_interrupt(state, target);
     }
-    true
+    Some(true)
 }
 
 /// Whether an interrupt is a person stopping the session (the chat's Stop or Escape, desktop or
@@ -1245,13 +1254,15 @@ pub(crate) async fn handle_interrupt_session_chat_http(
                 )
             }
             Err(error) => {
-                if settle_dead_acp_host_on_abort(state, &target, antigravity_was_active).await {
+                if let Some(host_exited) =
+                    settle_dead_acp_host_on_abort(state, &target, antigravity_was_active).await
+                {
                     routed_json(
                         Some(endpoint_path),
                         StatusCode::OK,
                         rpc_success(
                             request_id,
-                            json!({ "interrupted": true, "hostExited": true }),
+                            json!({ "interrupted": true, "hostExited": host_exited }),
                         ),
                     )
                 } else {

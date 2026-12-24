@@ -22,6 +22,8 @@ pub(crate) struct ClaudeJsonSummary {
     pub(crate) email_address: Option<String>,
     pub(crate) organization_uuid: Option<String>,
     pub(crate) claude_ai_mcp_ever_connected: Option<Vec<String>>,
+    /// Claude was set up with an API key, Bedrock, Vertex or Foundry instead of a subscription.
+    pub(crate) without_subscription: bool,
 }
 
 impl ClaudeJsonSummary {
@@ -101,7 +103,16 @@ fn parse_claude_json_summary(path: &Path) -> Option<ClaudeJsonSummary> {
     let claude_ai_mcp_ever_connected = data
         .get("claudeAiMcpEverConnected")
         .and_then(extract_connector_names);
+    let approved_key = data["customApiKeyResponses"]["approved"]
+        .as_array()
+        .is_some_and(|keys| !keys.is_empty());
+    let without_subscription = approved_key
+        || data["primaryApiKey"]
+            .as_str()
+            .is_some_and(|key| !key.is_empty())
+        || (account.is_none() && data["hasCompletedOnboarding"] == true);
     Some(ClaudeJsonSummary {
+        without_subscription,
         email_address,
         organization_uuid,
         claude_ai_mcp_ever_connected,

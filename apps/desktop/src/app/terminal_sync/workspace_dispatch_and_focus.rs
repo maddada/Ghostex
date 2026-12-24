@@ -184,7 +184,8 @@ impl GhostexGpuiApp {
         let Some(session) = self.workspace_terminal_session_key(shell_session_id) else {
             return false;
         };
-        if !session.machine.is_local() {
+        // Rename asked for a chat with no Agents tab (an island, a side chat) is its sidebar row's too.
+        if !session.machine.is_local() || action == "rename" {
             return self.dispatch_gpui_remote_session_runtime_action(action, &session, cx);
         }
         let key = GpuiLocalWorkspaceSessionKey {
@@ -278,10 +279,8 @@ impl GhostexGpuiApp {
         agent_id: &str,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
-        let Some(key) = self
-            .local_workspace_session_mappings
-            .iter()
-            .find_map(|(key, mapped)| (*mapped == shell_session_id).then(|| key.clone()))
+        let Some(GpuiWorkspaceTerminalSessionKey::Local(key)) =
+            self.workspace_terminal_key_for_shell_session(shell_session_id)
         else {
             return false;
         };
@@ -365,8 +364,10 @@ impl GhostexGpuiApp {
 
     /// The Agents workspace session behind the focused terminal. Session-scoped agent actions
     /// (Rename, Delayed Send, Close After Done, Prompts, the overlay cluster) all resolve through it.
+    /// In Islands it is the focused island's chat.
     pub(crate) fn focused_agents_or_companion_shell_session_id(&self) -> Option<TerminalSessionId> {
-        self.focused_agents_workspace_shell_session_id()
+        self.islands_focused_shell_session()
+            .or_else(|| self.focused_agents_workspace_shell_session_id())
     }
 
     /// The sidebar projection is the title authority for Agents tabs. It owns
@@ -380,6 +381,7 @@ impl GhostexGpuiApp {
         self.agents_workspace
             .session(session_id)
             .map(|session| session.title.clone())
+            .or_else(|| self.island_title_for_shell_session(session_id))
             .unwrap_or_else(|| "Terminal Session".to_string())
     }
 }

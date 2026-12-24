@@ -45,6 +45,16 @@ const VARIANTS: &[Variant] = &[
         code_server_port: "3781",
         cef_remote_debugging_port: "9341",
     },
+    // CDXC:Build 2026-12-23 WHY: the Islands beta is tried in a copy of its own, so a build of that branch never replaces the Ghostex in use.
+    Variant {
+        name: "islands-beta",
+        app_name: "Ghostex-Islands-Beta",
+        bundle_id: "com.madda.ghostex.gpui.islands-beta",
+        storage_directory_name: "ghostex-islands-beta",
+        gxserver_dev_port: "58753",
+        code_server_port: "3783",
+        cef_remote_debugging_port: "9343",
+    },
 ];
 
 pub struct Isolated {

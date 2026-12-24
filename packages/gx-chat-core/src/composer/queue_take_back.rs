@@ -1,4 +1,4 @@
-//! Back to composer on a message the agent CLI queued behind its running turn.
+//! Unsend on a message the agent CLI queued behind its running turn.
 //!
 //! The message lives in the agent's own queue, not in Ghostex's queue strip, so gxserver takes it
 //! out (`/api/takeBackSessionChatQueuedMessage`, server/src/session_chat_send/claude_queue_pull.rs)
@@ -47,9 +47,9 @@ pub struct QueueTakeBack {
 /// Agents whose own queue gxserver can take a message back out of (Claude Code with Up and its
 /// transcript, Grok Build with its queue panel's `x`). Only their terminal apps have that queue.
 ///
-/// CDXC:SessionChat 2026-12-12 WHY: A Native chat writes a message sent mid-turn straight into the agent's input stream (driver_claude.rs `mid_turn_send`), which has no way to take one back, and its pane has no terminal input box for the take-back to read. Offering Back to composer there failed with "Claude is not showing its input box, so nothing was taken back" under the "Not sent" card.
+/// CDXC:SessionChat 2026-12-12 WHY: A Native chat writes a message sent mid-turn straight into the agent's input stream (driver_claude.rs `mid_turn_send`), which has no way to take one back, and its pane has no terminal input box for the take-back to read. Offering Unsend there failed with "Claude is not showing its input box, so nothing was taken back" under the "Not sent" card.
 fn agent_supports_take_back(state: &ChatState) -> bool {
-    !state.session.non_cli_mode && matches!(state.session.agent.as_deref(), Some("claude" | "grok"))
+    !state.session.is_native() && matches!(state.session.agent.as_deref(), Some("claude" | "grok"))
 }
 
 /// A user message the agent holds in its own queue: Claude's enqueue row, or chat's echo of a send
@@ -62,7 +62,7 @@ fn is_takeable(message: &ChatMessage) -> bool {
         && !message_text(message).trim().is_empty()
 }
 
-/// Every message Back to composer is offered on, oldest first; the last is the one a
+/// Every message Unsend is offered on, oldest first; the last is the one a
 /// `takeBackQueued` with no message id takes back. Empty when the agent's queue cannot give messages back.
 pub fn takeable_ids(state: &ChatState) -> Vec<String> {
     // A message still waiting for its pictures never left, whatever the agent (attaching.rs).

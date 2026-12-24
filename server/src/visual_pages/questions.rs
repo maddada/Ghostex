@@ -74,7 +74,7 @@ fn questions_cache() -> &'static Mutex<QuestionsCache> {
 ///
 /// CDXC:SessionChat 2026-12-08 WHY:
 /// The 10-second open-questions sweep, the Inbox, `readVisualPageSource` and the coordinator panels read every published page's whole HTML (inline images included, up to 8 MB) and parsed its questions on every call: about 330 MB read per sweep on the user's computer, held under a session's ledger lock, which stalled `sessionNeedsYou` for 6 to 13 s. A page's HTML only changes when it is published or refreshed (store.rs `write_page`, `replace_page_html`), each of which gives the file a new length or modification time, so the parse is kept per file version here instead.
-pub(crate) fn stored_page_questions(
+pub(super) fn stored_page_questions(
     gxserver_state_dir: &Path,
     id: &str,
 ) -> Option<Arc<Vec<PageQuestion>>> {
@@ -252,9 +252,10 @@ fn draft_kit(record: &serde_json::Value) -> Option<&serde_json::Value> {
 /// How many of the page's questions the reader's draft answers, and how many it asks:
 /// `(answered, total)`, a question counting as answered once its key in the draft has a pick or
 /// text (anything but missing or `"skipped"`, as `questions_left_in` reads it) and the reader
-/// touched it: the kit saves the whole form on the first change, its suggested picks included, and
-/// lists the reader's own answers in `draft.touched` (kit/setup.js; a draft without the list, from
-/// an older page, counts every pick). `None` for a page
+/// touched it or one after it: the kit saves the whole form on the first change, its suggested
+/// picks included, and lists the reader's own answers in `draft.touched` (kit/setup.js; for a draft
+/// without the list, from an older page, they are the ones that differ from the page's
+/// suggestions, `draft_carry::own_answer_keys`). `None` for a page
 /// with no questions or one gxserver does not have. A draft answered on the page but not sent
 /// yet counts; once the page is sent every question counts as answered.
 ///
@@ -262,9 +263,9 @@ fn draft_kit(record: &serde_json::Value) -> Option<&serde_json::Value> {
 /// User, of a page row in the dock: "also show (10/16 answered) or (14 questions) next to the
 /// page name to know how many i need to answer" (gx-chat-core work_cards/questions.rs `page_count`).
 ///
-/// CDXC:SessionChat 2026-12-23 SEE-ALSO: only touched answers count, as in the page's own count
-/// ("1 answered · 21 suggested", Q2405, the DECISION on kit/setup.js `countText`), or the page's
-/// pill would read "22/22" beside it.
+/// CDXC:SessionChat 2026-12-24 SEE-ALSO: suggested picks below the last touched question do not
+/// count, as in the page's own count (the DECISIONs on kit/setup.js `countText`), or the page's
+/// pill would read "22/22" beside its "1 answered · 21 suggested".
 pub(crate) fn page_question_counts(gxserver_state_dir: &Path, id: &str) -> Option<(usize, usize)> {
     let record = read_record_shared(gxserver_state_dir, id)?;
     let questions = stored_page_questions(gxserver_state_dir, id)?;
@@ -287,16 +288,35 @@ pub(crate) fn question_counts_in(
         .get("draft")
         .and_then(|draft| draft.get("touched"))
         .and_then(serde_json::Value::as_array);
-    let answered = questions
+    let own: Vec<String> = match touched {
+        Some(keys) => keys
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .map(str::to_string)
+            .collect(),
+        None => draft
+            .and_then(serde_json::Value::as_object)
+            .map(|kit| super::draft_carry::own_answer_keys(kit, questions))
+            .unwrap_or_default(),
+    };
+    // How far down the page the reader got: the questions up to the last one they touched or sent.
+    let reached = questions
+        .iter()
+        .rposition(|question| {
+            own.contains(&question.key) || super::cards::is_sent(record, &question.key)
+        })
+        .map_or(0, |last| last + 1);
+    let answered = questions[..reached]
         .iter()
         .filter(|question| {
             super::cards::is_sent(record, &question.key)
-                || touched.is_none_or(|keys| keys.iter().any(|key| key == question.key.as_str()))
-                    && match draft.and_then(|draft| draft.get(&question.key)) {
-                        None => false,
-                        Some(serde_json::Value::String(value)) => value != "skipped",
-                        Some(_) => true,
-                    }
+                || match draft.and_then(|draft| draft.get(&question.key)) {
+                    // A draft carried from an earlier version holds only the reader's own
+                    // answers; the page keeps its suggestions for the rest.
+                    None => super::draft_carry::has_suggestion(question),
+                    Some(serde_json::Value::String(value)) => value != "skipped",
+                    Some(_) => true,
+                }
         })
         .count();
     Some((answered, questions.len()))
@@ -657,4 +677,47 @@ fn attribute(head: &str, name: &str) -> Option<String> {
 fn has_attribute(head: &str, name: &str) -> bool {
     head.split(|character: char| character.is_whitespace())
         .any(|word| word == name || word.starts_with(&format!("{name}=")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const PAGE: &str = "<gx-questions>\
+        <gx-question name=\"a\" title=\"A\"><gx-choice value=\"x\" recommended>X</gx-choice><gx-choice value=\"y\">Y</gx-choice></gx-question>\
+        <gx-question name=\"b\" title=\"B\"><gx-choice value=\"x\" recommended>X</gx-choice><gx-choice value=\"y\">Y</gx-choice></gx-question>\
+        <gx-question name=\"c\" title=\"C\"><gx-choice value=\"x\" recommended>X</gx-choice><gx-choice value=\"y\">Y</gx-choice></gx-question>\
+        <gx-question name=\"d\" title=\"D\"><gx-choice value=\"x\" recommended>X</gx-choice><gx-choice value=\"y\">Y</gx-choice></gx-question>\
+        </gx-questions>";
+
+    /// Suggested picks count only up to the last question the reader touched.
+    #[test]
+    fn suggested_picks_count_once_the_reader_went_past_them() {
+        let questions = parse_questions(PAGE);
+        let count = |draft: serde_json::Value| {
+            question_counts_in(&json!({ "draft": draft }), &questions).expect("counts")
+        };
+        let kept = json!({ "a": "x", "b": "x", "c": "x", "d": "x" });
+        assert_eq!(count(json!({ "kit": kept, "touched": [] })), (0, 4));
+        assert_eq!(count(json!({ "kit": kept, "touched": ["a"] })), (1, 4));
+        assert_eq!(count(json!({ "kit": kept, "touched": ["c"] })), (3, 4));
+        let blank = json!({ "a": "x", "b": "skipped", "c": "y", "d": "x" });
+        assert_eq!(count(json!({ "kit": blank, "touched": ["c"] })), (2, 4));
+
+        // A draft saved before the page listed the touched questions.
+        assert_eq!(count(json!({ "kit": kept })), (0, 4));
+        let mut noted = kept.clone();
+        noted["b (note)"] = json!("why?");
+        assert_eq!(count(json!({ "kit": noted })), (2, 4));
+        let mut row_noted = kept.clone();
+        row_noted["b \u{b7} x (note)"] = json!("why?");
+        assert_eq!(count(json!({ "kit": row_noted })), (2, 4));
+        let mut cleared = kept.clone();
+        cleared["b"] = json!("skipped");
+        assert_eq!(count(json!({ "kit": cleared })), (1, 4));
+
+        // One carried from an earlier version holds only the reader's own answers.
+        assert_eq!(count(json!({ "kit": { "c": "y" } })), (3, 4));
+    }
 }

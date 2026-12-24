@@ -75,6 +75,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("backgroundModelNameBoardItems", J::Bool(true)),
     ("backgroundModelGbotMemory", J::Bool(true)),
     ("backgroundModelCommitMessages", J::Bool(true)),
+    ("backgroundModelFlowLanes", J::Bool(true)),
     // CDXC:Navigation 2026-07-02-13:05:
     // In-app link routing is the default so cmd-clicked web links land in the
     // project Browser view unless the user opts back into the system browser in
@@ -803,6 +804,9 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:SessionChat 2026-10-16 DECISION: User: "please add a setting to enable the behavior ... but keep it disabled by default" and "make it an advanced setting". Picking an answer sends a one-question card only while this is on.
     ("chatSendOnPick", J::Bool(false)),
     ("chatAnswersWaitForIdle", J::Bool(false)),
+    // CDXC:SessionChat 2026-12-23 DECISION: User: "let's please add it set to 3 seconds enabled by default" (packages/gx-chat-core/src/composer/unsend.rs).
+    ("chatUnsend", J::Bool(true)),
+    ("chatUnsendSeconds", J::Num(3.0)),
     ("chatQueueWhileWorking", J::Bool(false)),
     ("chatCopyOnSelect", J::Bool(false)),
     ("chatTypeToReply", J::Bool(true)),
@@ -1000,6 +1004,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("terminalCursorStyleBlink", J::Bool(true)),
     // macOS Metal terminal effect; ordinary rendering remains the default.
     ("terminalShadersEnabled", J::Bool(false)),
+    // Ghostex Flow and its two rail buttons (macOS).
+    ("islandsEnabled", J::Bool(false)),
     // CDXC:PlatformSupport 2026-09-14 DECISION: User: make PowerShell the default Windows environment.
     ("windowsTerminalBackend", J::Str("powershell")),
     ("windowsWslDistribution", J::Str("")),
@@ -1055,6 +1061,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
         J::Obj(&[
             ("scrollChatToBottom", J::Str("ctrl+shift+down")),
             ("focusChatComposer", J::Str("")),
+            ("unsendMessage", J::Str("cmd+z")),
+            ("sendWaitingNow", J::Str("cmd+enter")),
             ("replyAddToPrompt", J::Str("alt+enter")),
             ("replySend", J::Str("enter")),
             ("copyLastChatCodeBlock", J::Str("cmd+shift+;")),

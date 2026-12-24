@@ -259,9 +259,11 @@ impl GhostexGpuiApp {
         &self,
         session_id: TerminalSessionId,
     ) -> bool {
-        self.agents_workspace
-            .session(session_id)
-            .is_some_and(|session| session.zmx_session_name.is_some())
+        self.island_terminal_is_zmx_client(session_id)
+            || self
+                .agents_workspace
+                .session(session_id)
+                .is_some_and(|session| session.zmx_session_name.is_some())
             || self
                 .remote_attach_sessions
                 .iter()

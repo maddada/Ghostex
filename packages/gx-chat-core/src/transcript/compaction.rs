@@ -131,10 +131,20 @@ fn agent_name(setting: &str) -> &'static str {
     }
 }
 
-/// What the row says happened, and why.
-fn words(reason: &str, setting: &str) -> (&'static str, String) {
+/// What the row says happened, and why. `by`: the chat's agent, when it is known.
+///
+/// CDXC:SessionChat 2026-12-24 DECISION:
+/// User, of "Compacted automatically when full" on a 1M chat compacted at 370K: "everywhere we say "when full" it's not full yet tho so its wrong". Picked (Q2506): the line names who did it, and "you need to say that this is the "model recommended target tokens""; elsewhere (Q2509) "need to call it the "recommended compaction target" somehow". Quick Compact's line stays as it was (Q2507). So only a chat the agent refuses to go on with is called full.
+fn words(reason: &str, setting: &str, by: Option<&str>) -> (String, String) {
+    if reason == "full" {
+        let by = by.unwrap_or("The agent");
+        return (
+            format!("{by} compacted this chat by itself"),
+            "It reached the model's recommended compaction target.".into(),
+        );
+    }
     let agent = agent_name(setting);
-    match reason {
+    let (label, why) = match reason {
         UNKNOWN => ("Chat compacted", String::new()),
         "idle" => (
             "Compacted automatically while idle",
@@ -156,10 +166,6 @@ fn words(reason: &str, setting: &str) -> (&'static str, String) {
             "Compacted automatically by Quick Compact",
             "The chat was nearly full. Its summary was already written, so there was almost no wait.".into(),
         ),
-        "full" => (
-            "Compacted automatically when full",
-            "The agent ran out of room and shortened the chat by itself. Ghostex can't turn this off.".into(),
-        ),
         "restart" => (
             "Compacted automatically after a restart",
             "The chat was long and out of the cache, so carrying on this way costs less.".into(),
@@ -174,7 +180,8 @@ fn words(reason: &str, setting: &str) -> (&'static str, String) {
         ),
         // A reason a newer gxserver knows and this chat does not.
         _ => ("Compacted automatically", String::new()),
-    }
+    };
+    (label.to_string(), why)
 }
 
 /// What the row says once its setting was turned off or on from it.
@@ -187,7 +194,7 @@ fn changed_words(setting: &str, switch: &CompactionSwitch) -> String {
         }
         (OFFER, _) => "Turned off. Ghostex no longer asks to compact before sending.".into(),
         (QUICK, _) => {
-            "Turned off. Chats are summarized only once they are full, which takes longer.".into()
+            "Turned off. Compacting takes longer again.".into()
         }
         _ if switch.later => format!(
             "Turned off for {agent} chats you start or reopen from now on. This one keeps it until you reopen it."
@@ -202,7 +209,7 @@ fn changed_words(setting: &str, switch: &CompactionSwitch) -> String {
 /// SEE-ALSO: packages/settings-catalog/src/pages/agents.rs (the titles).
 fn setting_title(setting: &str) -> &'static str {
     match setting {
-        WORKERS => "Compact workers before a coordinator returns to them",
+        WORKERS => "Compact workers before giving them more work",
         OFFER => "Offer to compact before sending",
         QUICK => "Quick Compact",
         ABOVE => "Compact chats above",
@@ -275,7 +282,7 @@ pub fn presentation(message: &ChatMessage, tokens: Option<String>) -> Option<Val
     let info = message.compaction.as_ref()?;
     let reason = info.reason.as_deref()?;
     let setting = info.setting.as_deref().unwrap_or_default();
-    let (label, why) = words(reason, setting);
+    let (label, why) = words(reason, setting, info.agent.as_deref());
     let switch = info.switch.as_ref();
     let (note, failed) = match switch {
         Some(switch) if switch.failed.is_some() => {
@@ -324,11 +331,32 @@ pub struct CompactionSwitches {
     /// Each setting of [`SWITCHES`] on the chat's computer; empty from an older gxserver.
     pub on: BTreeMap<String, bool>,
     pub change: Option<CompactionChange>,
+    /// The chat's agent as its rows name it; only on the copy [`for_rows`] makes.
+    pub agent: Option<String>,
 }
 
-/// Puts each row's switch on it, as `switches` has it now.
+/// What the rows are drawn from: the switches, and who the chat's agent is.
+pub fn for_rows(state: &ChatState) -> CompactionSwitches {
+    CompactionSwitches {
+        agent: crate::announcements::known_agent_name(state),
+        ..state.core.compaction.clone()
+    }
+}
+
+/// Puts each row's switch on it, as `switches` has it now, and the agent's name on the ones the
+/// agent did by itself.
 pub fn stamp_switches(rows: &mut [ChatRow], switches: &CompactionSwitches) {
     for row in rows {
+        if reason_of(row) == Some("full")
+            && row
+                .compaction
+                .as_ref()
+                .is_some_and(|info| info.agent != switches.agent)
+        {
+            if let Some(info) = &mut Arc::make_mut(row).compaction {
+                info.agent = switches.agent.clone();
+            }
+        }
         let Some(setting) = row
             .compaction
             .as_ref()

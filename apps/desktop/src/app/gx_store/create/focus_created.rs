@@ -112,7 +112,13 @@ impl GhostexGpuiApp {
         // The store's selection above already gave the session its tab (session_chat_launch.rs).
         // A create that names no view follows its agent's Default Agent View
         // (`CDXC:SessionChat 2026-09-30 DECISION` in session_chat_launch.rs).
-        if preferred_interface.is_none() {
+        // In Islands it has no tab: its chat opens in the strip.
+        #[cfg(not(ghostex_web))]
+        let has_tab = !self.islands_on();
+        #[cfg(ghostex_web)]
+        let has_tab = true;
+        if !has_tab {
+        } else if preferred_interface.is_none() {
             self.arm_local_default_view_chat_launch_intent(key);
         } else if message.preferred_interface == GpuiPreferredAgentInterface::Chat {
             self.arm_created_session_chat_launch_intent(key);
@@ -139,7 +145,14 @@ impl GhostexGpuiApp {
         key: &GpuiLocalWorkspaceSessionKey,
         cx: &mut gpui::Context<Self>,
     ) {
-        self.swap_agents_workspace_to_project_id(Some(key.project_id.clone()), cx);
+        // The strip holds chats of every project, and today's window behind it stays as it was.
+        #[cfg(not(ghostex_web))]
+        let shows_project = !self.islands_on();
+        #[cfg(ghostex_web)]
+        let shows_project = true;
+        if shows_project {
+            self.swap_agents_workspace_to_project_id(Some(key.project_id.clone()), cx);
+        }
         self.gx_store_select_opened_session(
             &ghostex_gx_core::SessionKey::local(key.project_id.as_str(), key.session_id.as_str()),
             cx,
