@@ -1,5 +1,5 @@
-//! The page's menus, drawn by the sidebar's menu builder: a question's Choices, a project's Mute,
-//! and which projects the Inbox shows. Their rows come back as `inboxMenu` commands
+//! The page's menus, drawn by the sidebar's menu builder: an item's own, a question's Choices, a
+//! project's Mute, and which projects the Inbox shows. Their rows come back as `inboxMenu` commands
 //! (native_sidebar/actions.rs).
 
 use ghostex_gx_core::{InboxList, InboxMark, InboxProject, InboxStepId, MachineId, SessionKey};
@@ -10,10 +10,10 @@ use gpui::{
 use serde_json::{Value, json};
 
 use super::page::InboxPage;
-use super::parts::small_button;
+use super::parts::{icon_button, small_button};
 use super::rows::text;
 use crate::GhostexGpuiApp;
-use crate::app::gx_store::InboxItemRef;
+use crate::app::gx_store::{InboxItemRef, InboxWrite};
 use crate::app::native_sidebar::menus::{
     MenuOwner, SidebarMenuOpener, press_position, record_menu_owner,
 };
@@ -28,6 +28,21 @@ fn machine_of(command: &Value) -> MachineId {
     }
 }
 
+/// Runs `command`, one that `row` offers. `words` say what was done, for its Undo.
+fn answer_command(session: &SessionKey, row: &Value, command: &Value, words: &str) -> Value {
+    json!({
+        "type": "inboxMenu",
+        "op": "answer",
+        "machineId": session.machine.remote_id(),
+        "projectId": session.project_id,
+        "sessionId": session.session_id,
+        "item": row["id"],
+        "offer": row["offer"],
+        "command": command,
+        "words": format!("{words}: {}", text(row, "title")),
+    })
+}
+
 /// A question's answers.
 pub(super) fn choices(session: &SessionKey, row: &Value) -> Vec<Value> {
     row["answers"]
@@ -40,17 +55,7 @@ pub(super) fn choices(session: &SessionKey, row: &Value) -> Vec<Value> {
             let mut item = json!({
                 "label": label,
                 "detail": description,
-                "command": {
-                    "type": "inboxMenu",
-                    "op": "answer",
-                    "machineId": session.machine.remote_id(),
-                    "projectId": session.project_id,
-                    "sessionId": session.session_id,
-                    "item": row["id"],
-                    "offer": row["offer"],
-                    "command": answer["command"],
-                    "words": format!("{label}: {}", text(row, "title")),
-                },
+                "command": answer_command(session, row, &answer["command"], label),
             });
             if answer["recommended"] == true {
                 item["tag"] = json!("Recommended");
@@ -60,12 +65,17 @@ pub(super) fn choices(session: &SessionKey, row: &Value) -> Vec<Value> {
         .collect()
 }
 
-/// What a row's ⋯ and right-click have besides its buttons. `key` names the item in Catch up while
-/// it is the one on screen; `gone` when it was answered somewhere else.
+/// What a row's ⋯ and right-click have, and with `on_screen` the ⋯ of the item that is open in
+/// Catch up, whose bar has Approve, Reply, Snooze and Seen, and whose page has its own Ask for
+/// changes. `key` names the item; `gone` when it was answered somewhere else.
+///
+/// Which rows and in what order is the item's own `menu` (gx-chat-core `extras/inbox_menu.rs`), the
+/// same one its row has in the chat.
 pub(super) fn item_menu(
     session: &SessionKey,
     row: &Value,
-    key: Option<&str>,
+    key: &str,
+    on_screen: bool,
     gone: bool,
 ) -> Vec<Value> {
     let command = |op: &str| {
@@ -77,38 +87,115 @@ pub(super) fn item_menu(
             "sessionId": session.session_id,
         })
     };
+    let answered = gone || row["busy"] == true;
     let mut chat = command("chat");
     if row["finished"] != true && !gone {
         chat["ask"] = row["id"].clone();
     }
-    let mut items = vec![json!({ "label": "Open chat", "icon": "message", "command": chat })];
-    if row["page"].is_object() {
+    let own_page = (on_screen && row["page"].is_object()).then(|| {
         let mut page = command("page");
         page["url"] = row["page"]["url"].clone();
-        items.push(json!({
-            "label": "Open page on its own",
-            "icon": "external-link",
-            "command": page,
-        }));
-    }
-    if let Some(key) = key.filter(|_| row["dismiss"].is_object() && !gone) {
-        items.push(json!({
-            "label": row["dismiss"]["label"],
-            "icon": "x",
-            "detail": "Takes it out of your Inbox",
-            "command": run_command(
-                "notNeeded",
-                key,
-                text(&row["dismiss"], "label"),
-                &row["dismiss"]["command"],
+        json!({ "label": "Open page on its own", "icon": "external-link", "command": page })
+    });
+    // Runs one of the item's own commands: in Catch up, which goes on with it, or from the list.
+    let run = |op: &str, words: &str, command: &Value| {
+        if on_screen {
+            run_command(op, key, words, command)
+        } else {
+            answer_command(session, row, command, words)
+        }
+    };
+    let write = |op: &str| json!({ "type": "inboxMenu", "op": op, "key": key });
+    let copy = |words: &str| json!({ "type": "inboxMenu", "op": "copy", "text": words });
+    let item = |label: &str, icon: &str, command: Value| {
+        Some(json!({ "label": label, "icon": icon, "command": command }))
+    };
+    let menu = row["menu"].as_array().filter(|_| !answered);
+    let Some(menu) = menu else {
+        // Sending, answered elsewhere, or from a Ghostex that lists no menu with its items yet.
+        let dismiss = &row["dismiss"];
+        let label = text(dismiss, "label");
+        let dismiss = (on_screen && !answered && dismiss.is_object())
+            .then(|| item(label, "x", run("notNeeded", label, &dismiss["command"])))
+            .flatten();
+        return item("Open chat", "message", chat)
+            .into_iter()
+            .chain(own_page)
+            .chain(dismiss)
+            .collect();
+    };
+    let rows = menu.iter().filter_map(|entry| {
+        let label = text(entry, "label");
+        if entry["heading"] == true {
+            return Some(json!({ "label": label, "heading": true }));
+        }
+        let action = text(entry, "action");
+        let in_bar = matches!(action, "approve" | "reply" | "snooze" | "askForChanges")
+            || (action == "seen" && !row["review"].is_object());
+        if on_screen && in_bar {
+            return None;
+        }
+        match action {
+            "approve" => {
+                let approve = &row["review"]["approve"]["command"];
+                item(label, "check", run("approved", "Approved", approve))
+            }
+            "reply" => item(label, "arrow-back-up", write("reply")),
+            "askForChanges" => item(label, "edit", write("askForChanges")),
+            "markAnswered" => item(
+                label,
+                "circle-check",
+                run("answered", "Marked answered", &row["markAnswered"]),
             ),
-        }));
+            "snooze" => Some(json!({
+                "label": label,
+                "icon": "moon",
+                "children": snooze_rows(row, |command| run("snoozed", "Snoozed", command)),
+            })),
+            "seen" if row["review"].is_object() => {
+                item(label, "x", run("notNeeded", "Dismissed", &row["read"]))
+            }
+            "seen" => item(label, "check", run("read", "Seen", &row["read"])),
+            "dismiss" => {
+                let dismiss = &row["dismiss"]["command"];
+                item(label, "x", run("notNeeded", "Dismissed", dismiss))
+            }
+            "copyCommand" => item(label, "copy", copy(text(row, "command"))),
+            "showInChat" | "openChat" => item(label, "message-share", chat.clone()),
+            "copyReference" => item(label, "hash", copy(text(row, "reference"))),
+            _ => None,
+        }
+    });
+    headed(rows.chain(own_page).collect())
+}
+
+/// Leaves out a heading with nothing under it, and the only one there is.
+fn headed(rows: Vec<Value>) -> Vec<Value> {
+    fn heads(row: &Value) -> bool {
+        row["heading"] == true
     }
-    items
+    let filled: Vec<Value> = rows
+        .iter()
+        .enumerate()
+        .filter(|(at, row)| !heads(row) || rows.get(at + 1).is_some_and(|next| !heads(next)))
+        .map(|(_, row)| row.clone())
+        .collect();
+    let several = filled.iter().filter(|row| heads(row)).count() > 1;
+    filled
+        .into_iter()
+        .filter(|row| several || !heads(row))
+        .collect()
 }
 
 /// Catch up's Snooze: the row's own lengths, which also move the run on.
 pub(super) fn snooze_menu(row: &Value, key: &str) -> Vec<Value> {
+    snooze_rows(row, |command| {
+        run_command("snoozed", key, "Snoozed", command)
+    })
+}
+
+/// The row's own Snooze lengths, each run through `run`.
+fn snooze_rows(row: &Value, run: impl Fn(&Value) -> Value) -> Vec<Value> {
     row["snooze"]
         .as_array()
         .into_iter()
@@ -116,7 +203,7 @@ pub(super) fn snooze_menu(row: &Value, key: &str) -> Vec<Value> {
         .map(|choice| {
             let mut choice = choice.clone();
             if choice["command"].is_object() {
-                choice["command"] = run_command("snoozed", key, "Snoozed", &choice["command"]);
+                choice["command"] = run(&choice["command"]);
             }
             choice
         })
@@ -200,6 +287,29 @@ impl InboxPage {
         );
     }
 
+    /// The ⋯ at the end of a row, which opens `items` under it.
+    pub(super) fn more_button(
+        &self,
+        id: gpui::SharedString,
+        items: Vec<Value>,
+        p: &ModalPalette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let owner = MenuOwner::default();
+        let record = record_menu_owner(&owner);
+        gpui_component::ElementExt::on_prepaint(
+            icon_button(id.clone(), "titlebar/dots.svg", "More", p).on_click(cx.listener(
+                move |this, event: &gpui::ClickEvent, window, cx| {
+                    let Some(bounds) = owner.get() else { return };
+                    let press = press_position(event);
+                    this.show_menu(id.to_string(), items.clone(), bounds, press, window, cx);
+                },
+            )),
+            record,
+        )
+        .into_any_element()
+    }
+
     /// A small button that opens `items` under it.
     pub(super) fn menu_button(
         &self,
@@ -254,11 +364,13 @@ impl GhostexGpuiApp {
                     cx,
                 );
             }
-            op @ ("snoozed" | "notNeeded") => {
-                let mark = if op == "snoozed" {
-                    InboxMark::Snoozed
-                } else {
-                    InboxMark::NotNeeded
+            op @ ("answered" | "approved" | "read" | "snoozed" | "notNeeded") => {
+                let mark = match op {
+                    "answered" => InboxMark::Answered,
+                    "approved" => InboxMark::Approved,
+                    "read" => InboxMark::Read,
+                    "snoozed" => InboxMark::Snoozed,
+                    _ => InboxMark::NotNeeded,
                 };
                 self.inbox_run_answer(
                     &InboxStepId::One(text(command, "key").to_string()),
@@ -267,6 +379,18 @@ impl GhostexGpuiApp {
                     command["command"].clone(),
                     cx,
                 );
+            }
+            op @ ("reply" | "askForChanges") => {
+                let write = if op == "reply" {
+                    InboxWrite::Reply
+                } else {
+                    InboxWrite::Change
+                };
+                self.write_in_inbox_run(text(command, "key"), write, cx);
+            }
+            "copy" => {
+                let words = text(command, "text").to_string();
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(words));
             }
             op @ ("chat" | "page") => {
                 let session = SessionKey {

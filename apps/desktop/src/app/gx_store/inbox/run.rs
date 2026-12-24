@@ -19,6 +19,16 @@ pub(crate) struct OpenRun {
     run: Rc<InboxRun>,
     used: Instant,
     undo_until: Instant,
+    /// The item whose box opens as soon as it is on screen.
+    write: Option<(String, InboxWrite)>,
+}
+
+/// What a row's menu writes to the agent with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum InboxWrite {
+    Reply,
+    /// The "Ask for changes" box under its Live page.
+    Change,
 }
 
 impl OpenRun {
@@ -76,11 +86,29 @@ impl GhostexGpuiApp {
         self.with_inbox_run(|run| run.open(id), cx);
     }
 
+    /// Opens the item `key` in Catch up with the box to write in.
+    pub(crate) fn write_in_inbox_run(
+        &mut self,
+        key: &str,
+        write: InboxWrite,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.open_in_inbox_run(InboxStepId::One(key.to_string()), cx);
+        if let Some(open) = &mut self.gx_store.inbox.run {
+            open.write = Some((key.to_string(), write));
+        }
+    }
+
+    pub(crate) fn take_inbox_write(&mut self) -> Option<(String, InboxWrite)> {
+        self.gx_store.inbox.run.as_mut()?.write.take()
+    }
+
     fn hold_inbox_run(&mut self, run: InboxRun) {
         self.gx_store.inbox.run = Some(OpenRun {
             run: Rc::new(run),
             used: Instant::now(),
             undo_until: Instant::now(),
+            write: None,
         });
     }
 
@@ -147,7 +175,7 @@ impl GhostexGpuiApp {
         self.inbox_run_take(on, mark, label, answers, cx);
     }
 
-    /// Read, for one finished item or everything a project finished.
+    /// Seen, for one finished item or everything a project finished.
     pub(crate) fn inbox_run_read(
         &mut self,
         on: &InboxStepId,

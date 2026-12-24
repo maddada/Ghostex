@@ -116,6 +116,36 @@ fn dismiss_of(row: &Value) -> Value {
     json!({ "label": label, "command": row["dismiss"] })
 }
 
+/// The row's own ⋯ (`menu`) for a list outside the chat, where there is always a way into it: a row
+/// without Show in chat gets Open chat.
+fn menu_of(row: &Value) -> Value {
+    let Some(rows) = row["menu"].as_array() else {
+        return Value::Null;
+    };
+    let mut rows = rows.clone();
+    if !rows.iter().any(|entry| entry["action"] == "showInChat") {
+        let elsewhere = "Use elsewhere";
+        let headed = rows.iter().any(|entry| entry["heading"] == true);
+        if headed && !rows.iter().any(|entry| entry["label"] == elsewhere) {
+            rows.push(json!({ "heading": true, "label": elsewhere }));
+        }
+        let at = rows
+            .iter()
+            .position(|entry| entry["action"] == "copyReference")
+            .unwrap_or(rows.len());
+        rows.insert(at, json!({ "action": "openChat", "label": "Open chat" }));
+    }
+    Value::Array(rows)
+}
+
+/// What Copy reference copies: the item as a link named by its title.
+fn reference_of(row: &Value) -> &str {
+    match text(row, "reference") {
+        "" => text(row, "mention"),
+        reference => reference,
+    }
+}
+
 fn ping(state: &ChatState, context: &ChatContext, row: &Value) -> Value {
     let found = answers::of(state, context, row);
     let approval = &found.approval;
@@ -207,6 +237,9 @@ fn ping(state: &ChatState, context: &ChatContext, row: &Value) -> Value {
         "why": why::asked(state, row),
         "snooze": row_snooze::choices(row),
         "dismiss": dismiss_of(row),
+        "markAnswered": row["markAnswered"],
+        "menu": menu_of(row),
+        "reference": reference_of(row),
         "reply": if row["reply"].is_object() {
             reply_of(text(row, "key"), text(&row["reply"], "name"))
         } else {
@@ -387,6 +420,8 @@ fn finished(state: &ChatState, row: &Value) -> Value {
         "body": body_of(row),
         "why": why::asked(state, row),
         "snooze": row_snooze::choices(row),
+        "menu": menu_of(row),
+        "reference": reference_of(row),
         "reply": if row["reply"].is_object() {
             reply_of(id, text(&row["reply"], "name"))
         } else {

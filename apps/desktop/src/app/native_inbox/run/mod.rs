@@ -33,6 +33,7 @@ use web_time::{Duration, Instant};
 
 use super::page::InboxPage;
 use super::rows::text;
+use crate::app::gx_store::InboxWrite;
 use crate::app::native_chat::keyboard::matches_configured_inbox_hotkey as bound;
 use crate::app::native_sidebar::menus::MenuOwner;
 use crate::app::window::native_modal_kit::{ModalPalette, hsla};
@@ -162,6 +163,26 @@ impl InboxPage {
         self.run_view.item_scroll = ScrollHandle::new();
         self.run_view.reveal.set(true);
         self.take_keyboard_after_draw(window, cx);
+        cx.defer_in(window, |this, window, cx| this.start_writing(window, cx));
+    }
+
+    /// Reply or Ask for changes from a row's menu: the item is on screen now, so its box opens.
+    fn start_writing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let write = app.update(cx, |app, _| app.take_inbox_write());
+        let item = self.run(cx).and_then(|run| self.run_item(&run));
+        let (Some((key, write)), Some((on, row))) = (write, item) else {
+            return;
+        };
+        if on != InboxStepId::One(key) {
+            return;
+        }
+        match write {
+            InboxWrite::Reply => self.open_run_reply(&on, window, cx),
+            InboxWrite::Change => self.ask_for_change(text(&row, "title"), cx),
+        }
     }
 
     /// The run is over or was stopped.
@@ -256,7 +277,7 @@ impl InboxPage {
         }
     }
 
-    /// Approve, Read or Read all: the item's own next step.
+    /// Approve, Seen or Mark all seen: the item's own next step.
     fn run_next(&mut self, run: &InboxRun, cx: &mut Context<Self>) {
         if self.too_soon() {
             return;
@@ -286,7 +307,7 @@ impl InboxPage {
                 .iter()
                 .all(|entry| entry.row["finished"] == true)
         }) {
-            self.with_app(cx, move |app, cx| app.inbox_run_read(&on, "Read", cx));
+            self.with_app(cx, move |app, cx| app.inbox_run_read(&on, "Seen", cx));
         }
     }
 

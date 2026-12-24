@@ -106,7 +106,7 @@ impl InboxPage {
         let menu = single
             .then(|| run.session(first))
             .flatten()
-            .map(|session| item_menu(&session, &first.row, Some(&first.key), gone));
+            .map(|session| item_menu(&session, &first.row, &first.key, true, gone));
         let more = self.run_view.more_button.clone();
         let muted = |words: String| {
             div()

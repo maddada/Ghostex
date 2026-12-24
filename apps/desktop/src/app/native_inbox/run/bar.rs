@@ -160,9 +160,9 @@ impl InboxPage {
         let next = if approves {
             Some("Approve")
         } else if finished && single.is_none() {
-            Some("Read all")
+            Some("Mark all seen")
         } else if finished {
-            Some("Read")
+            Some("Seen")
         } else {
             None
         };

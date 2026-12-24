@@ -177,6 +177,23 @@ impl InboxPage {
         crate::app::page_change_box::take_page_message(self, page, said, cx);
     }
 
+    /// Opens the "Ask for changes" box under the page, before the page itself could ask for it.
+    pub(super) fn ask_for_change(&mut self, title: &str, cx: &mut Context<Self>) {
+        let live = &self.run_view.live;
+        let Some(id) = web_page::page_id(&live.url) else {
+            return;
+        };
+        let page = ChangePage {
+            id,
+            url: live.url.clone(),
+            remote: None,
+            machine_id: live.machine.clone(),
+            title: title.to_string(),
+        };
+        let asks = serde_json::json!({ "type": "askChanges" });
+        crate::app::page_change_box::take_page_message(self, page, &asks, cx);
+    }
+
     pub(super) fn live_page_failed(&self) -> bool {
         false
     }

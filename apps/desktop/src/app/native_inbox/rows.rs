@@ -97,11 +97,14 @@ impl InboxPage {
         };
         let wash = ui_hover_wash(p.foreground);
         let open_key = key.clone();
-        let menu = item_menu(&session, row, None, false);
+        let menu = item_menu(&session, row, &key, false, false);
+        let more = menu.clone();
         let menu_name = format!("inbox-row-menu-{key}");
         let refused = text(row, "refused").to_string();
+        let group = SharedString::from(format!("inbox-row-group-{key}"));
         v_flex()
             .id(SharedString::from(format!("inbox-row-{key}")))
+            .group(group.clone())
             .w_full()
             .rounded(px(8.0))
             .hover(move |row| row.bg(hsla(wash)))
@@ -183,6 +186,18 @@ impl InboxPage {
                         )
                     })
                     .children(self.row_buttons(project, row, &key, p, cx))
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .invisible()
+                            .group_hover(group, |more| more.visible())
+                            .child(self.more_button(
+                                SharedString::from(format!("inbox-more-{key}")),
+                                more,
+                                p,
+                                cx,
+                            )),
+                    )
                     .child(
                         div()
                             .flex_shrink_0()
@@ -342,13 +357,13 @@ impl InboxPage {
             } else if row["read"].is_object() {
                 let row = row.clone();
                 buttons.push(
-                    small_button(id("read"), None, "Read", false, p)
+                    small_button(id("read"), None, "Seen", false, p)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.answer(
                                 session.clone(),
                                 &row,
                                 row["read"].clone(),
-                                Some(format!("Read: {title}")),
+                                Some(format!("Seen: {title}")),
                                 cx,
                             )
                         }))

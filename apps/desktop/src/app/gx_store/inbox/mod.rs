@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 use web_time::{Duration, Instant};
 
 pub(crate) use asked::PageAsk;
+pub(crate) use run::InboxWrite;
 
 use super::gx_rpc;
 use crate::GhostexGpuiApp;

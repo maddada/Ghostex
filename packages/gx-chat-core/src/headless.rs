@@ -192,8 +192,8 @@ fn without(command: &Value, fields: &[&str]) -> Value {
     command
 }
 
-/// Whether `command` is one `item` offers: an answer, its Read, its Approve, its Not needed, its
-/// Unsnooze, a Snooze of any length, or words or ticks sent through its Reply.
+/// Whether `command` is one `item` offers: an answer, its Seen, its Approve, its Dismiss, its Mark
+/// answered, its Unsnooze, a Snooze of any length, or words or ticks sent through its Reply.
 pub fn offers(item: &Value, command: &Value) -> bool {
     const LENGTH: [&str; 3] = ["hours", "snoozeIndefinite", "snoozeUntil"];
     const SENT: [&str; 2] = ["text", "picks"];
@@ -212,6 +212,7 @@ pub fn offers(item: &Value, command: &Value) -> bool {
             || item["read"] == *command
             || item["review"]["approve"]["command"] == *command
             || item["dismiss"]["command"] == *command
+            || item["markAnswered"] == *command
             || item["unsnooze"] == *command
             || rows(&item["snooze"]).iter().any(|row| {
                 row["command"].is_object()

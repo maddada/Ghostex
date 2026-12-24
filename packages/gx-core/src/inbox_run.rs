@@ -881,9 +881,9 @@ impl InboxRun {
         let done = [
             (tally.answered, "answered"),
             (tally.approved, "approved"),
-            (tally.read, "read"),
+            (tally.read, "seen"),
             (tally.snoozed, "snoozed"),
-            (tally.not_needed, "not needed"),
+            (tally.not_needed, "dismissed"),
         ]
         .into_iter()
         .filter(|(count, _)| *count > 0)

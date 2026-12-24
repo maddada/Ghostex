@@ -984,10 +984,11 @@ work never adds to it.
 Click it for the whole list. **Urgent** is on top: the questions and approvals an agent has stopped
 for, from every project. Then it goes project by project in the sidebar's order: a project's pings
 first, then its finished work under **N finished**. Answer right there: **Done**, **Allow** or **Deny**
-(with the command it allows), **Choices** for a question, **Read** for finished work. For five seconds
+(with the command it allows), **Choices** for a question, **Seen** for finished work. For five seconds
 **Undo** takes an answer back; it goes out even if you close Ghostex meanwhile. Click an item to open
-it beside the list and go on from there; right-click it for **Open chat** and the rest. On the phone,
-tap an item to open it, or hold it for its answers. A coordinator's threads aren't listed on their
+it beside the list and go on from there; its **⋯** (or a right-click) has the rest: **Reply…**, **Ask
+for changes…** on a Live page, **Mark answered**, **Snooze**, **Dismiss**, **Show in chat** and **Copy
+reference**. On the phone, tap an item to open it, or hold it for its answers and the same menu. A coordinator's threads aren't listed on their
 own: what they need is in their coordinator's Inbox.
 
 On the phone the Inbox is a card above the bottom bar, one item at a time, project by project. Swipe it left or right for the next one or the one before, answer right on it, or swipe
@@ -1001,9 +1002,9 @@ full screen, and closing it brings you back. **See all** opens the whole list, w
   answers** or **Finished** (keys 1 to 4). With one thing to go through, it opens right away.
   - Items open one by one, **Urgent** first, then project by project. A Live page opens right there; a
     question shows its answers, with keys 1 to 9. What a project finished comes as one list with
-    **Read all**.
+    **Mark all seen**.
   - The bar under each item is always in the same place: **Later** (←), **Snooze**, **Reply** (R) and
-    **Approve** or **Read** (→). **Undo** (Z) takes the last step back for five seconds.
+    **Approve** or **Seen** (→). **Undo** (Z) takes the last step back for five seconds.
   - The list shows what is done and what is left. Click any row to jump to it, and **Skip** on a
     project leaves it for later. **Stop** (Escape) ends it; the rest stays in your Inbox.
   - On the phone it fills the screen, and the list button at the top right opens the list.
