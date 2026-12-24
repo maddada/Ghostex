@@ -34,6 +34,7 @@ pub mod layout;
 pub mod modules;
 pub mod never_stop;
 mod pages;
+pub mod pages_list;
 pub mod permission_level;
 pub mod platform_text;
 pub mod power_user_flags;
@@ -68,6 +69,7 @@ pub use hotkeys::{
 pub use intros::page_intro;
 pub use json::{Json, ToJson, J};
 pub use layout::{general_group, general_navigation, GeneralGroup, NavItem, GENERAL_GROUPS};
+pub use pages_list::{is_settings_page, settings_page, OLD_SETTINGS_PAGES, SETTINGS_PAGES};
 pub use rows::{Page, RuntimeOptions, Section, SettingOption, SettingRow};
 
 /// The desktop platform a catalog is built for: shortcut labels and a few rows differ.

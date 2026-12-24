@@ -27,9 +27,6 @@ const SETTINGS_WRITE_CONFIRM_TIMEOUT: Duration = Duration::from_secs(3);
 const SETTINGS_WRITE_POLL_INTERVAL: Duration = Duration::from_millis(100);
 pub(super) const SETTINGS_UPDATE_SOURCE: &str = "cli:settings";
 
-// The tabs `--tab` may name: the desktop app's own list, so the two never drift apart.
-use ghostex_gx_core::SETTINGS_MODAL_TABS;
-
 #[derive(Clone, Debug, Deserialize)]
 pub struct CatalogOption {
     pub label: String,
@@ -347,6 +344,17 @@ pub fn settings_command(args: &[String]) -> CliResult<()> {
     }
 }
 
+/// Refuses a `--tab` that names no Settings page, listing the ones there are.
+fn require_settings_page(tab: &str) -> CliResult<()> {
+    if ghostex_settings_catalog::settings_page(tab).is_some() {
+        return Ok(());
+    }
+    Err(CliError::Other(format!(
+        "There is no Settings page \"{tab}\". Pages: {}",
+        ghostex_settings_catalog::SETTINGS_PAGES.join(", ")
+    )))
+}
+
 fn list_command(args: &[String]) -> CliResult<()> {
     let parsed = parse_args(args);
     let catalog = catalog()?;
@@ -358,12 +366,7 @@ fn list_command(args: &[String]) -> CliResult<()> {
         .map(|tab| tab.trim().to_string())
         .filter(|tab| !tab.is_empty());
     if let Some(tab) = &tab_filter {
-        if !SETTINGS_MODAL_TABS.contains(&tab.as_str()) {
-            return Err(CliError::Other(format!(
-                "Unknown Settings tab \"{tab}\". Tabs: {}",
-                SETTINGS_MODAL_TABS.join(", ")
-            )));
-        }
+        require_settings_page(tab)?;
     }
     let entries: Vec<&CatalogEntry> = catalog
         .settings
@@ -376,7 +379,7 @@ fn list_command(args: &[String]) -> CliResult<()> {
                 if tab == "interface" {
                     entry.group.as_deref() == Some("appearance")
                 } else {
-                    entry.tab == tab
+                    Some(entry.tab.as_str()) == ghostex_settings_catalog::settings_page(tab)
                 }
             })
         })
@@ -908,12 +911,7 @@ pub(super) fn open_command(args: &[String]) -> CliResult<()> {
         .map(|tab| tab.trim().to_string())
         .filter(|tab| !tab.is_empty());
     if let Some(tab) = &explicit_tab {
-        if !SETTINGS_MODAL_TABS.contains(&tab.as_str()) {
-            return Err(CliError::Other(format!(
-                "Unknown Settings tab \"{tab}\". Tabs: {}",
-                SETTINGS_MODAL_TABS.join(", ")
-            )));
-        }
+        require_settings_page(tab)?;
     }
     let tab = explicit_tab
         .or_else(|| entry.map(|entry| entry.tab.clone()))
