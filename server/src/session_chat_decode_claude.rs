@@ -547,7 +547,10 @@ pub(crate) fn claude_lineage_fields(line: &str) -> Option<Map<String, Value>> {
         }
     }
     if let Some(event) = fields.attachment.and_then(|hook| hook.hook_event) {
-        record.insert("attachment".to_string(), serde_json::json!({ "hookEvent": event }));
+        record.insert(
+            "attachment".to_string(),
+            serde_json::json!({ "hookEvent": event }),
+        );
     }
     Some(record)
 }
