@@ -131,6 +131,83 @@ impl FreefallError {
     }
 }
 
+/// The notice that this computer's Cua driver is behind (`cuaDriver` in the Freefall state,
+/// server/src/freefall/cua_driver.rs); null or missing when there is nothing to say.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FreefallCuaDriver {
+    /// `available`, `updating`, `updated` or `failed`.
+    pub state: String,
+    pub step: Option<String>,
+    pub current: Option<String>,
+    pub latest: Option<String>,
+    pub better_browser_control: bool,
+    pub message: Option<String>,
+    /// A failed installer's last lines, for behind Details.
+    pub lines: Vec<String>,
+}
+
+impl FreefallCuaDriver {
+    /// Reads `cuaDriver` out of a Freefall state.
+    pub fn from_state(state: &Value) -> Option<Self> {
+        let notice: Self = serde_json::from_value(state.get("cuaDriver")?.clone()).ok()?;
+        matches!(
+            notice.state.as_str(),
+            "available" | "updating" | "updated" | "failed"
+        )
+        .then_some(notice)
+    }
+
+    pub fn updating(&self) -> bool {
+        self.state == "updating"
+    }
+
+    /// The words of the notice. The phone keeps a copy (`RemoteScreenVoiceCopy` in
+    /// apps/mobile/app/src/copy/remoteScreen.ts).
+    pub fn title(&self) -> &'static str {
+        match self.state.as_str() {
+            "updating" => "Updating the Cua driver",
+            "updated" => "Cua driver updated",
+            "failed" => "Cua driver wasn't updated",
+            _ => "Cua driver is out of date",
+        }
+    }
+
+    pub fn body(&self) -> String {
+        let current = self.current.as_deref().unwrap_or_default();
+        let latest = self.latest.as_deref().unwrap_or_default();
+        match self.state.as_str() {
+            "updating" => format!("{}…", self.step.as_deref().unwrap_or("Getting ready")),
+            "updated" => format!("Agents you start now use version {current}."),
+            "failed" => self.message.clone().unwrap_or_default(),
+            _ if self.better_browser_control => format!(
+                "Version {latest} controls browsers much better than your {current}. Updating interrupts agents using it."
+            ),
+            _ => format!(
+                "Version {latest} is out, and you have {current}. Updating interrupts agents using it."
+            ),
+        }
+    }
+
+    /// The button that acts: `None` while it updates and once it is done.
+    pub fn update_label(&self) -> Option<&'static str> {
+        match self.state.as_str() {
+            "available" => Some("Update"),
+            "failed" => Some("Try again"),
+            _ => None,
+        }
+    }
+
+    /// The button that puts the notice away.
+    pub fn dismiss_label(&self) -> Option<&'static str> {
+        match self.state.as_str() {
+            "updating" => None,
+            "updated" => Some("Done"),
+            _ => Some("Not now"),
+        }
+    }
+}
+
 /// Live desktop Freefall state published on `freefallStateChanged` and `/api/freefallCommand`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]

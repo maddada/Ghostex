@@ -722,6 +722,7 @@ pub(super) fn apply_setting(
     }
     let file = read_settings_file()?;
     let (previous, previous_source) = current_value(entry, &file);
+    refuse_taken_swipe_keys(entry, &value, &file)?;
     let payload = json!({
         "patch": { entry.key.clone(): value.clone() },
         "source": SETTINGS_UPDATE_SOURCE,
@@ -771,6 +772,33 @@ pub(super) fn apply_setting(
         );
     }
     Ok(())
+}
+
+/// Two rows of Settings > Hotkeys > Swipe and scroll never have the same keys, as in Settings.
+fn refuse_taken_swipe_keys(
+    entry: &CatalogEntry,
+    value: &Value,
+    file: &Map<String, Value>,
+) -> CliResult<()> {
+    use ghostex_settings_catalog::{built_in_extensions, swipe_keys, Platform};
+    let hidden = built_in_extensions::hidden_setting_keys_with(|key| file.get(key)?.as_bool());
+    let taken_by = value.as_str().and_then(|value| {
+        swipe_keys::taken_by(
+            Platform::current(),
+            &entry.key,
+            value,
+            |other| !hidden.contains(&other),
+            |key| Some(file.get(key)?.as_str()?.to_string()),
+        )
+    });
+    taken_by.map_or(Ok(()), |other| {
+        Err(CliError::Other(format!(
+            "{} already goes with \"{}\" ({other}). Pick other keys for \"{}\", or change that one first.",
+            format_value(value),
+            swipe_keys::title(other),
+            entry.title
+        )))
+    })
 }
 
 const WINDOWLESS_WEB_VIEWS_KEY: &str = "windowlessWebViews";

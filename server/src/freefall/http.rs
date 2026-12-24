@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 use super::brain::{self, Launch};
 use super::install::Client;
 use super::keys::{self, Vendor};
-use super::{feature, install, remote};
+use super::{cua_driver, feature, install, remote};
 use crate::domain::{read_domain_rpc_params, DomainStateError};
 use crate::protocol::{rpc_error, rpc_success};
 use crate::security::Principal;
@@ -102,6 +102,7 @@ pub(super) fn read_server_facts(paths: &crate::paths::GxserverPaths, client: Cli
         "install": install::client_view(paths, client),
         "keys": keys_view,
         "brain": brain::client_view(),
+        "cuaDriver": cua_driver::view(paths),
     })
 }
 
