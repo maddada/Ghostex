@@ -434,6 +434,9 @@ impl GhostexGpuiApp {
 
     /// Goes to the chat after or before the focused one, in the order of the lanes and the islands in
     /// them, wrapping at the ends. Only through what is open here, so holding the key opens nothing.
+    ///
+    /// CDXC:Islands 2026-12-24 DECISION:
+    /// User (Q65, the page "What is wrong in Flow"): in Flow, Ctrl+Tab goes through the open chats across all lanes of the Space, also now that the sidebar is the one Classic has, where it goes through the list.
     pub(crate) fn islands_walk_chats(
         &mut self,
         reverse: bool,
