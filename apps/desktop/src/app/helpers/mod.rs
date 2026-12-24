@@ -23,6 +23,7 @@ pub(crate) mod manage_docs_listing;
 pub(crate) mod manage_docs_resources;
 pub(crate) mod manage_embed_page_rules;
 pub(crate) mod markdown_table_csv;
+pub(crate) mod menu_letters;
 pub(crate) mod os_cli;
 pub(crate) mod project;
 pub(crate) mod remote;

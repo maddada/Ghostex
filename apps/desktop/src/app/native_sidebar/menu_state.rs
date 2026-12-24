@@ -1,3 +1,4 @@
+use ghostex_gx_core::menu_letters::MenuRowLetters;
 use gpui::{Bounds, FocusHandle, Pixels, Point};
 use serde_json::Value;
 
@@ -386,6 +387,16 @@ impl SidebarMenuPanel {
         } else {
             SIDEBAR_MENU_ROW_HEIGHT
         }
+    }
+
+    /// The letters its common actions are picked with (gx-core menu_letters.rs), read from the
+    /// rows as they are now. A panel that narrows as the user types has none, nor has the Agent
+    /// Launcher, whose rows are agents.
+    pub(crate) fn letters(&self) -> MenuRowLetters {
+        if self.search.is_some() || self.picker.is_some() || self.is_agent_launcher() {
+            return MenuRowLetters::default();
+        }
+        MenuRowLetters::new(&self.items, super::menus::menu_text)
     }
 
     /// Whether this row's two-click button is waiting for its second click.
@@ -946,6 +957,19 @@ mod tests {
 
     fn sidebar(height: f32) -> Bounds<Pixels> {
         Bounds::new(Point::default(), size(px(300.0), px(height)))
+    }
+
+    #[test]
+    fn a_menu_that_is_typed_in_has_no_letters() {
+        let rows = vec![serde_json::json!({"label": "Rename", "command": {}})];
+        let mut panel = SidebarMenuPanel::new(rows, Point::default());
+        assert_eq!(panel.letters().picks('r'), Some((0, None)));
+        panel.search = Some(SidebarMenuSearch {
+            placeholder: "Search".into(),
+            query: String::new(),
+            rows: Vec::new(),
+        });
+        assert_eq!(panel.letters().picks('r'), None);
     }
 
     fn filter_rows() -> Vec<Value> {
