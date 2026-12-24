@@ -716,7 +716,8 @@ fn changed_paths(repo: &std::path::Path) -> Vec<String> {
         }
         let (status, path) = entry.split_at(3);
         paths.push(path.to_string());
-        if status.starts_with('R') || status.starts_with('C') {
+        // `R ` in the index, ` R` in the worktree (after `git add -N`): the old name follows.
+        if status.contains(['R', 'C']) {
             entries.next();
         }
     }

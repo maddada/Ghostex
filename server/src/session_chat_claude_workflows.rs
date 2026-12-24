@@ -83,14 +83,8 @@ impl WorkflowRuns {
         };
         let mut script = script.to_string();
         if script.len() > MAX_WORKFLOW_SCRIPT_BYTES {
-            let cut = script[..MAX_WORKFLOW_SCRIPT_BYTES]
-                .rfind('\n')
-                .unwrap_or_else(|| {
-                    (0..=MAX_WORKFLOW_SCRIPT_BYTES)
-                        .rev()
-                        .find(|at| script.is_char_boundary(*at))
-                        .unwrap_or(0)
-                });
+            let limit = script.floor_char_boundary(MAX_WORKFLOW_SCRIPT_BYTES);
+            let cut = script[..limit].rfind('\n').unwrap_or(limit);
             script.truncate(cut);
         }
         self.scripts.insert(call_id.to_string(), script);
