@@ -1,6 +1,6 @@
 //! Remote screen, the row at the bottom of Settings > Devices: its switch, then (only while it is
 //! on) whether this computer can capture its screen, file transfers, agent access and the devices
-//! that are always allowed. Also the Open screen row in a connected computer's dialog.
+//! that are always allowed, and always how scrolling goes to a computer viewed from this one. Also the Open screen row in a connected computer's dialog.
 //!
 //! CDXC:RemoteScreen 2026-12-06 DECISION:
 //! The user picked a section inside Settings > Devices for Remote screen's controls (Q664, option A
@@ -40,6 +40,8 @@ const AGENT_ACCESS: &str = "remoteScreenAgentAccess";
 const QUALITY: &str = "remoteScreenQuality";
 const NOTIFICATION_TARGET: &str = "remoteScreenNotificationTarget";
 const LOCK_ON_END: &str = "remoteScreenLockOnEnd";
+const REVERSE_MOUSE: &str = "remoteScreenReverseMouseScroll";
+const REVERSE_TRACKPAD: &str = "remoteScreenReverseTrackpadScroll";
 
 /// What opening a window-linked to-do notification shows on the phone (`remoteScreenNotificationTarget`).
 const NOTIFICATION_TARGETS: [(&str, &str, &str); 2] = [
@@ -295,6 +297,7 @@ pub(super) fn remote_screen_rows(
         rows.extend(super::remote_screen_mic::installed_microphone_row(
             tab, t, cx,
         ));
+        rows.extend(scrolling_rows(tab, t, cx));
         return rows;
     }
     let reset_card = tab.remote_screen.reset_error.clone().map(|error| {
@@ -391,7 +394,38 @@ pub(super) fn remote_screen_rows(
         approved_devices_row(tab, t, cx),
         remove_card,
     ));
+    rows.extend(scrolling_rows(tab, t, cx));
     rows
+}
+
+/// The rows about viewing another computer from this one. Allow remote screen is about sharing
+/// this one, so they show while it is off too (CDXC:RemoteScreen 2026-12-24 in
+/// app/window/remote_screen/scroll_direction.rs).
+fn scrolling_rows(
+    tab: &RemoteTab,
+    t: &RemoteTokens,
+    cx: &mut Context<RemoteTab>,
+) -> [AnyElement; 2] {
+    [
+        switch_row(
+            t,
+            "remote-screen-reverse-mouse",
+            "Reverse mouse scrolling",
+            "Flips the mouse wheel while you view another computer's screen from this one.",
+            tab.remote_screen_switch(REVERSE_MOUSE, cx),
+            REVERSE_MOUSE,
+            cx,
+        ),
+        switch_row(
+            t,
+            "remote-screen-reverse-trackpad",
+            "Reverse trackpad scrolling",
+            "Flips two-finger scrolling while you view another computer's screen from this one. A Magic Mouse counts as a trackpad.",
+            tab.remote_screen_switch(REVERSE_TRACKPAD, cx),
+            REVERSE_TRACKPAD,
+            cx,
+        ),
+    ]
 }
 
 /// A Remote row with its warning or error card under it, as one child of its frame, lined up with
