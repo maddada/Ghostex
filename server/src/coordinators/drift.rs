@@ -60,6 +60,13 @@ pub struct DriftRecord {
     pending_post_compact_summary: bool,
 }
 
+impl DriftDelivery {
+    /// Whether the notes carry the whole guide, so no other note sends the coordinator to it.
+    pub fn shows_rules(&self) -> bool {
+        self.rules.is_some()
+    }
+}
+
 impl DriftRecord {
     fn from_value(value: &Value) -> Self {
         Self {
@@ -99,6 +106,10 @@ impl DriftRecord {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DriftDelivery {
     pub notes: Vec<String>,
+    /// The notes tell the coordinator its context was compacted.
+    pub compaction_noted: bool,
+    /// The rules shown again after a compaction.
+    rules: Option<super::playbook::RulesShown>,
     record: DriftRecord,
     /// The record changed (a reply was judged or a compaction seen), so it is written.
     changed: bool,
@@ -138,6 +149,9 @@ pub fn mark_compaction_needs_summary(db: &Connection, key: &SessionKey) {
 /// Keeps what a delivered message's notes were based on, so the same reply is not judged again
 /// and the next reminder waits its turns.
 pub fn record_coordinator_drift(db: &Connection, key: &SessionKey, delivery: &DriftDelivery) {
+    if let Some(rules) = &delivery.rules {
+        super::playbook::record_rules_shown(db, key, rules);
+    }
     if !delivery.changed {
         return;
     }
@@ -1157,6 +1171,8 @@ pub fn coordinator_drift_delivery(
     let mut changed = first_look;
     let messages = transcript_tail(session).unwrap_or_default();
 
+    let mut rules = None;
+    let mut compaction_noted = false;
     // Claude gets its role back from its SessionStart hook (which also carries
     // `compaction_summary`). Codex and other agents receive both notes here on the first message
     // after compaction; on every agent, a compaction clears the problem-digest dedupe so
@@ -1175,8 +1191,15 @@ pub fn coordinator_drift_delivery(
         if !first_look || pending_from_supervisor {
             record.problems_digest = None;
             record.problems_reminded_at_turn = None;
-            if !hook_hands_role_back {
+            // Every agent gets its rules here: a hook's text is capped at 10,000 characters.
+            rules = super::playbook::rules_after_compaction(db, paths, key, session);
+            compaction_noted = rules.is_some() || !hook_hands_role_back;
+            if let Some(rules) = &rules {
+                notes.push(rules.note.clone());
+            } else if !hook_hands_role_back {
                 notes.push(CONTEXT_COMPACTED_NOTE.to_string());
+            }
+            if !hook_hands_role_back {
                 if let Some((summary, digest)) = super::work::compaction_summary(db, key) {
                     notes.push(summary);
                     summary_digest = digest;
@@ -1390,6 +1413,8 @@ pub fn coordinator_drift_delivery(
     }
 
     Some(DriftDelivery {
+        compaction_noted,
+        rules,
         notes,
         record,
         changed,

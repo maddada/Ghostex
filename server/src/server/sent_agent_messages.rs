@@ -14,7 +14,7 @@
 
 use std::collections::BTreeMap;
 
-use ghostex_gx_chat_core::session::appended_notes::{held_notes, without_notes};
+use ghostex_gx_chat_core::session::appended_notes::{held_notes, without_added_notes};
 use ghostex_gx_protocol::{ChatBlock, ChatMessage, ChatRole};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Deserialize;
@@ -159,7 +159,7 @@ fn row_of(message: &ChatMessage, sender: &str) -> Option<Row> {
         })
         .collect::<Vec<_>>()
         .join("\n");
-    let from_sender = std::iter::once(without_notes(&text))
+    let from_sender = std::iter::once(without_added_notes(&text))
         .chain(held_notes(&text))
         .filter_map(|text| sent_by(sender, text.trim()))
         .collect();

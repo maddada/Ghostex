@@ -169,7 +169,6 @@ pub struct BoundariedKey {
     pub list_revision: u64,
     pub markers: Vec<crate::state::CommandMarker>,
     pub agent: Option<String>,
-    pub coordinator: bool,
 }
 
 impl BoundariedKey {
@@ -178,7 +177,6 @@ impl BoundariedKey {
             list_revision: state.messages.list_revision,
             markers: state.pending.markers.clone(),
             agent: state.session.agent.clone(),
-            coordinator: crate::transcript::quiet_view::is_coordinator_chat(state),
         }
     }
 }
@@ -226,11 +224,10 @@ pub fn refresh_boundaried(state: &mut ChatState) {
         return;
     }
     let messages = &mut state.messages;
-    let previous = messages.boundaried_key.take().filter(|previous| {
-        previous.markers == key.markers
-            && previous.agent == key.agent
-            && previous.coordinator == key.coordinator
-    });
+    let previous = messages
+        .boundaried_key
+        .take()
+        .filter(|previous| previous.markers == key.markers && previous.agent == key.agent);
     let added = match (
         previous.as_ref(),
         messages.pushed_since,
@@ -256,7 +253,7 @@ pub fn refresh_boundaried(state: &mut ChatState) {
             let (assembled, mut tail) =
                 crate::session::assembler::assembled_with_tail(&messages.list, key.list_revision);
             // Ghostex's notes, and a turn one opened, are never drawn (`session/appended_notes.rs`).
-            let mut notes = crate::session::appended_notes::NoteTurns::in_chat(key.coordinator);
+            let mut notes = crate::session::appended_notes::NoteTurns::default();
             let assembled =
                 crate::session::appended_notes::without_note_turns_after(assembled, &mut notes);
             if let Some(tail) = tail.as_mut() {
@@ -327,9 +324,7 @@ pub fn boundaried_transcript(state: &ChatState) -> Vec<ChatRow> {
     let surfaced = surface_skill_invocation_user_turns_in(
         crate::session::appended_notes::without_note_turns_after(
             assembled_messages(&state.messages.list),
-            &mut crate::session::appended_notes::NoteTurns::in_chat(
-                crate::transcript::quiet_view::is_coordinator_chat(state),
-            ),
+            &mut crate::session::appended_notes::NoteTurns::default(),
         ),
     );
     apply_marker_boundaries_in(surfaced, &state.pending.markers)

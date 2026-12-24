@@ -1681,7 +1681,7 @@ pub(super) fn panel_defaults(
         String::new()
     };
     Ok(
-        json!({"mode":c.mode.as_str(),"workerRules":c.worker_rules,"extraRules":c.extra_rules,"customPrompt":if c.custom_coordinator_prompt.is_empty(){super::customize::MINIMAL_CUSTOM_COORDINATOR_STARTER}else{&c.custom_coordinator_prompt},"workItems":c.work_items,"inboxAndPages":c.inbox_and_pages,"autoHeal":c.auto_heal,"replyLengthCheck":checks.reply_length_check,"reminders":checks.reminders,"blockSubagents":c.block_subagents,"freshChatRollover":c.fresh_chat_rollover,"sections":sections,"preamble":preamble,"overrides":legacy_overrides,"firstLine":super::role::coordinator_skill_line("")}),
+        json!({"mode":c.mode.as_str(),"workerRules":c.worker_rules,"extraRules":c.extra_rules,"customPrompt":if c.custom_coordinator_prompt.is_empty(){super::customize::MINIMAL_CUSTOM_COORDINATOR_STARTER}else{&c.custom_coordinator_prompt},"workItems":c.work_items,"inboxAndPages":c.inbox_and_pages,"autoHeal":c.auto_heal,"replyLengthCheck":checks.reply_length_check,"reminders":checks.reminders,"blockSubagents":c.block_subagents,"sections":sections,"preamble":preamble,"overrides":legacy_overrides,"firstLine":super::role::coordinator_skill_line("")}),
     )
 }
 
@@ -2174,6 +2174,70 @@ fn record_guide_read(
         texts.retain(|version, _| read_versions.contains(version.as_str()));
     }
     write_metadata(db, GUIDE_TEXTS_METADATA_KEY, &texts)
+}
+
+/// The rules a coordinator is shown under its first message after a compaction.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct RulesShown {
+    pub note: String,
+    version: String,
+    guide: String,
+}
+
+/// The guide and the memory notes as they stand now, for the message that follows a compaction;
+/// `None` for Coordinator v1, which is frozen, or when they can't be read.
+///
+/// CDXC:Coordinators 2026-12-24 DECISION:
+/// User (Q2585 "Yes, automatic"), asked whether a long chat keeps following old rules: after every compaction Ghostex shows the coordinator its current rules and memory notes instead of asking it to read them. In 30 of one coordinator's 44 compactions it had sent `ghostex coordinator guide` to /dev/null, which counted as read, and a rule its own summary had dropped was broken 26 times out of 27 until the guide was shown again. No setting, no button and no fresh chat ("so no need to start new chat yea?").
+/// SEE-ALSO: server/src/acp/claude_session_start_hook.rs (what a compaction is told to keep), server/src/coordinators/versions.rs (`upgrade_message`).
+pub(super) fn rules_after_compaction(
+    db: &Connection,
+    paths: &GxserverPaths,
+    key: &SessionKey,
+    session: &Value,
+) -> Option<RulesShown> {
+    let coord_version = super::v2_rollout::coordinator_version(db, key);
+    if coord_version == super::v2_rollout::CoordinatorVersion::V1 {
+        return None;
+    }
+    let repository = DomainRepository::new(db, session["serverId"].as_str().unwrap_or_default());
+    let (guide, version, _, _) = guide_for_detailed_version(
+        db,
+        &repository,
+        paths,
+        Some(&key.0),
+        coord_version,
+        Some(key),
+    )
+    .ok()?;
+    let record = super::records::read_coordinator(db, &key.0, &key.1).ok()??;
+    let mut text = format!(
+        "Your context was compacted. These are your current rules and memory notes. Where your summary says something else, follow these. Don't run `ghostex coordinator guide` or `status memory` again now.\n\n{}",
+        guide.trim()
+    );
+    let instructions = record.instructions.trim();
+    if !instructions.is_empty() {
+        text.push_str(&format!("\n\n## Standing instructions\n\n{instructions}"));
+    }
+    if !record.memory.is_empty() {
+        text.push_str("\n\n## Memory notes\n");
+        for (index, note) in record.memory.iter().enumerate() {
+            text.push_str(&format!("\n{}. {}", index + 1, note.text.trim()));
+        }
+    }
+    Some(RulesShown {
+        // What a user or an agent wrote must not end the block it rides in.
+        note: ghostex_gx_chat_core::session::appended_notes::neutralised_held_note(&text),
+        version,
+        guide,
+    })
+}
+
+/// Records the rules shown as read, once the message that carried them is delivered.
+pub(super) fn record_rules_shown(db: &Connection, key: &SessionKey, shown: &RulesShown) {
+    let _ = in_write_transaction(db, |db| {
+        record_guide_read(db, key, &shown.version, &shown.guide)
+    });
 }
 
 /// `/api/readCoordinatorPlaybook` `{ projectId? }`, `/api/setCoordinatorPlaybook`
