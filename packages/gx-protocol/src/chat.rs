@@ -226,7 +226,8 @@ pub struct ChatMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mention_paths: Option<Vec<String>>,
     /// On a row OMP wrote as a `custom_message`: its own type and, for the types the chat draws as
-    /// cards or rows, the details OMP recorded with it (server/src/session_chat_decode_pi.rs).
+    /// cards or rows, the details OMP recorded with it (server/src/session_chat_decode_pi.rs). Also
+    /// on the row of a model Claude changed by itself (gx-chat-core `transcript/model_change.rs`).
     /// Absent on every other row and from an older gxserver; the row's text is the same either way.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub custom_message: Option<CustomMessage>,

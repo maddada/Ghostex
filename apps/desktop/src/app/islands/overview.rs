@@ -67,7 +67,12 @@ impl IslandsStage {
                     .when(hint > 0.0, |lane| {
                         let words = ghostex_i18n::tr_args(
                             "This lane is empty. Drag chats into it in the overview ({keys}).",
-                            &[("keys", "⌘⌥O")],
+                            &[(
+                                "keys",
+                                &crate::hotkey_label::terminal_overlay_hotkey_chord_label(
+                                    "cmd+alt+o",
+                                ),
+                            )],
                         );
                         let color = titlebar_text_color().opacity(0.6);
                         lane.child(text(words, 14.0, color).opacity(hint))
@@ -226,7 +231,7 @@ impl IslandsStage {
         } else {
             titlebar_text_color()
         };
-        let word = text(ghostex_i18n::tr("Ungrouped"), TEXT, color);
+        let word = text(ghostex_i18n::tr("No project"), TEXT, color);
         let label = at(Rect {
             w: place.w.max(120.0),
             ..place

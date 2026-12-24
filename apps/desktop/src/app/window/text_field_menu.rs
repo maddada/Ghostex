@@ -57,7 +57,7 @@ use gpui::{
 };
 use gpui_component::input::{InputContextMenuCapabilities, InputContextMenuRequest};
 
-use crate::app::helpers::menu_letters::{lettered_label, types_a_character};
+use crate::app::helpers::menu_letters::{menu_key_cell, menu_row_key, types_a_character};
 use crate::app::helpers::{
     popup_menu_surface, titlebar_popup_menu_background, titlebar_popup_menu_border_color,
     titlebar_popup_menu_foreground, titlebar_popup_menu_hover_color,
@@ -147,7 +147,7 @@ pub(crate) fn takes_keystroke(keystroke: &Keystroke) -> bool {
 }
 
 /// Escape, Up, Down and Return without modifiers, and every key that types something (a row's
-/// underlined letter picks it): the keys the menu handles itself.
+/// letter picks it): the keys the menu handles itself.
 fn is_menu_key(keystroke: &Keystroke) -> bool {
     types_a_character(keystroke)
         || (!keystroke.modifiers.modified()
@@ -435,7 +435,7 @@ fn refresh(cx: &mut App) {
 }
 
 /// Escape closes the menu, the arrow keys move between its rows, Return picks one and a row's
-/// underlined letter picks that row; any other key that types something does nothing, and a
+/// letter picks that row; any other key that types something does nothing, and a
 /// shortcut closes the menu and reaches the field.
 fn menu_key(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
     let keystroke = &event.keystroke;
@@ -628,10 +628,11 @@ fn menu_panel(hosted: bool) -> AnyElement {
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
-                        .child(lettered_label(
-                            row.label.clone(),
-                            letter.filter(|_| !disabled),
-                        )),
+                        .child(row.label.clone()),
+                )
+                .children(
+                    menu_row_key(letter.filter(|_| !disabled), None)
+                        .map(|key| menu_key_cell(key, foreground.into(), 1.0)),
                 ),
         );
     }
