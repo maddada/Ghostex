@@ -277,54 +277,58 @@ pub(crate) fn build_group(
         Some((_, open)) => !open,
         None => ui.collapse.collapsed_groups.contains(&plan.group_id),
     };
-    let core = GroupCore {
-        group_id: plan.group_id.clone(),
-        storage_id: plan.storage_id.clone(),
-        title: plan.title.clone(),
-        title_tooltip: plan.project.as_ref().map(|project| {
-            super::project_tooltip::project_title_tooltip(
-                plan,
-                project,
-                sessions.len(),
-                home_folder,
-            )
-        }),
-        is_active,
-        project_context: plan.project.as_deref().map(project_context_view),
-        summary,
-        collapsed,
-        lane: plan
-            .lane
-            .as_ref()
-            .map(|(lane, open)| lane.view(lead, *open, &store_rows, is_active, now_ms)),
-        hover_actions_expanded: ui
-            .collapse
-            .expanded_hover_actions
-            .contains(&plan.storage_id),
-        folders_expanded: ui
-            .collapse
-            .expanded_project_folders
-            .contains(&plan.storage_id),
-        sections: layout.sections,
-        sessions,
-        remote_machine: plan.remote_machine.clone(),
-        is_stale: plan.is_stale,
-        machine_names: plan.machine_names.clone(),
-        action_target: plan.action_target.as_ref().map(|target| GroupActionTarget {
-            group_id: target.group_id.clone(),
-            project_context: project_context_view(&target.project),
-            remote_machine: target.remote_machine.clone(),
-        }),
-        folded_worktrees: plan
-            .folded_worktrees
-            .iter()
-            .map(|folded| FoldedWorktree {
-                group_id: folded.group_id.clone(),
-                project_context: project_context_view(&folded.project),
-                remote_machine: folded.remote_machine.clone(),
-            })
-            .collect(),
-    };
+    let core =
+        GroupCore {
+            group_id: plan.group_id.clone(),
+            storage_id: plan.storage_id.clone(),
+            title: plan.title.clone(),
+            title_tooltip: plan.project.as_ref().map(|project| {
+                super::project_tooltip::project_title_tooltip(
+                    plan,
+                    project,
+                    sessions.len(),
+                    home_folder,
+                )
+            }),
+            is_active,
+            project_context: plan.project.as_deref().map(project_context_view),
+            summary,
+            collapsed,
+            lane: plan
+                .lane
+                .as_ref()
+                .map(|(lane, open)| lane.view(lead, *open, &store_rows, is_active, now_ms)),
+            all: super::lanes::status_of(store_rows.iter().filter(|row| {
+                !(row.row.is_parked || super::ordering::is_snoozed(&row.row, now_ms))
+            })),
+            hover_actions_expanded: ui
+                .collapse
+                .expanded_hover_actions
+                .contains(&plan.storage_id),
+            folders_expanded: ui
+                .collapse
+                .expanded_project_folders
+                .contains(&plan.storage_id),
+            sections: layout.sections,
+            sessions,
+            remote_machine: plan.remote_machine.clone(),
+            is_stale: plan.is_stale,
+            machine_names: plan.machine_names.clone(),
+            action_target: plan.action_target.as_ref().map(|target| GroupActionTarget {
+                group_id: target.group_id.clone(),
+                project_context: project_context_view(&target.project),
+                remote_machine: target.remote_machine.clone(),
+            }),
+            folded_worktrees: plan
+                .folded_worktrees
+                .iter()
+                .map(|folded| FoldedWorktree {
+                    group_id: folded.group_id.clone(),
+                    project_context: project_context_view(&folded.project),
+                    remote_machine: folded.remote_machine.clone(),
+                })
+                .collect(),
+        };
     GroupBuild {
         deadline_ms: rows
             .iter()

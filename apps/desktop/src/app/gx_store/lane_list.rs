@@ -118,6 +118,7 @@ impl GhostexGpuiApp {
         let list = &mut self.gx_store.sidebar_list;
         list.update_lanes(Some(lanes), now_ms());
         self.gx_store_draw_lanes(cx);
+        self.gx_store_update_narrow_column(&Default::default(), cx);
     }
 
     /// Brings what the sidebar draws of the lanes up to date, and returns how many of them changed.

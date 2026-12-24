@@ -1086,9 +1086,10 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         */
         "/api/createGithubIssue" | "/api/dismissWorkNotice" => remote_allowed(path),
         // CDXC:RemoteMachines 2026-11-12 WHY: a computer's icon is a picture name the user picked for it (computer_icon.rs); every client that reaches this computer reads it, and the desktop app and phone of its owner set it from wherever they are, so both answer on either listener.
-        "/api/computerIcon" | "/api/setComputerIcon" | "/api/setComputerShortName" => {
-            remote_allowed(path)
-        }
+        "/api/computerIcon"
+        | "/api/setComputerIcon"
+        | "/api/setComputerShortName"
+        | "/api/setComputerLetters" => remote_allowed(path),
         "/api/readWorkTracker" | "/api/setWorkTracker" => full_local(path),
         "/api/updateTeamFlow" => full_local(path),
         /*

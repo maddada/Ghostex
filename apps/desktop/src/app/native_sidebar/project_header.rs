@@ -204,7 +204,7 @@ impl GhostexGpuiApp {
                 name: chip.name.clone(),
                 icon: self
                     .sidebar_machine_icon_asset(&chip.machine_id)
-                    .unwrap_or("titlebar/device-desktop.svg"),
+                    .unwrap_or(crate::app::window::native_modal_kit::ComputerGlyph::PLAIN),
                 hidden: chip.hidden,
             })
             .collect();
@@ -889,9 +889,9 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) -> Option<AnyElement> {
         let scale = appearance.scale;
-        let asset = self
+        let icon = self
             .sidebar_machine_icon_asset(&chip.machine_id)
-            .unwrap_or("titlebar/device-desktop.svg");
+            .unwrap_or(crate::app::window::native_modal_kit::ComputerGlyph::PLAIN);
         let dot = chip
             .hidden_needs_you
             .as_deref()
@@ -933,7 +933,8 @@ impl GhostexGpuiApp {
                 .flex()
                 .items_center()
                 .justify_center()
-                .size(px(16.0 * scale))
+                .h(px(16.0 * scale))
+                .w(px(icon.width(12.0 * scale, scale) + 4.0 * scale))
                 .rounded(px(3.0 * scale))
                 .aria_label(tooltip.clone())
                 .when(toggles, |icon| {
@@ -945,10 +946,11 @@ impl GhostexGpuiApp {
                     div()
                         .when(chip.hidden, |icon| icon.opacity(0.35))
                         // The computer you're on has its dot (computer_mark.rs `with_here_dot`).
-                        .child(super::computer_mark::with_here_dot(
-                            titlebar_svg_icon(asset, 12.0 * scale, appearance.muted),
+                        .child(super::computer_mark::computer_icon(
+                            icon,
                             12.0 * scale,
                             scale,
+                            appearance.muted,
                             chip.machine_id == ghostex_gx_core::LOCAL_MACHINE_ID
                                 && crate::app::gx_chat::session_directory::mark_this_computer(),
                             appearance.muted,

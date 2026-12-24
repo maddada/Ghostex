@@ -18,8 +18,8 @@ use crate::app::helpers::titlebar_svg_icon;
 use crate::app::native_kanban::palette::KanbanPalette;
 use crate::app::native_kanban::widgets::{CONTROL_HEIGHT, CONTROL_RADIUS};
 use crate::app::window::native_modal_kit::{
-    ModalRailItem, ModalSegmentedItem, modal_bordered_segmented_control, modal_segmented_control,
-    modal_switch,
+    ComputerGlyph, ModalRailItem, ModalSegmentedItem, modal_bordered_segmented_control,
+    modal_segmented_control, modal_switch,
 };
 
 pub(crate) fn section_label(text: impl Into<SharedString>, p: &KanbanPalette) -> gpui::Div {
@@ -164,11 +164,13 @@ impl BeadsView {
                             "beads-layout",
                             &[
                                 ModalSegmentedItem {
-                                    icon: Some("titlebar/sitemap.svg"),
+                                    icon: Some(ComputerGlyph::bare("titlebar/sitemap.svg")),
                                     label: "Tree",
                                 },
                                 ModalSegmentedItem {
-                                    icon: Some("titlebar/layout-board-split.svg"),
+                                    icon: Some(ComputerGlyph::bare(
+                                        "titlebar/layout-board-split.svg",
+                                    )),
                                     label: "Board",
                                 },
                             ],
