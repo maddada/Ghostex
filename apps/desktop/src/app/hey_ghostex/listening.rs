@@ -24,8 +24,9 @@ use crate::app::voice_agent::{
 const RATE: usize = 24_000;
 /// Kept from before the name was heard: the name itself.
 const BEFORE: usize = RATE * 22 / 10;
-/// The longest a check may take before the held sound is given up.
-const HOLD_AT_MOST: usize = RATE * 20;
+/// The longest a check may take before the held sound is given up. Longer than `CHECK_TIMEOUT`
+/// (flow.rs): a late yes with the words gone would leave a card that stays empty.
+const HOLD_AT_MOST: usize = RATE * 40;
 /// Between two tries to open a microphone that wouldn't start.
 const RETRY: Duration = Duration::from_secs(10);
 /// Earbuds that change their profile stop the microphone; it opens again after this.
