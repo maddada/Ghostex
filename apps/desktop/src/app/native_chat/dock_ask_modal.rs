@@ -56,7 +56,7 @@ pub(super) const THEN_CLOSE: &str = "dockAskModalThen";
 pub(super) const PANEL_WIDTH: f32 = 680.0;
 const PANEL_OPEN_HEIGHT: f32 = 420.0;
 /// The shortest it fits itself to, and the most of the main window's height it takes.
-const PANEL_MIN_HEIGHT: f32 = 200.0;
+const PANEL_MIN_HEIGHT: f32 = 120.0;
 const PANEL_MAX_SHARE: f32 = 0.85;
 pub(super) const PANEL_PAD_X: f32 = 20.0;
 
@@ -1536,7 +1536,7 @@ mod tests {
 
     #[test]
     fn the_panel_fits_its_ask_between_its_shortest_and_most_of_the_main_window() {
-        assert_eq!(fitted_height(120.0, 900.0), PANEL_MIN_HEIGHT);
+        assert_eq!(fitted_height(80.0, 900.0), PANEL_MIN_HEIGHT);
         assert_eq!(fitted_height(480.0, 900.0), 480.0);
         assert_eq!(fitted_height(2000.0, 900.0), 900.0 * PANEL_MAX_SHARE);
     }
