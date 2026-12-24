@@ -880,7 +880,7 @@ impl NativeChatView {
     /// CDXC:Coordinators 2026-12-24 DECISION:
     /// User, of a Finished card whose icon and pill had a row of their own under the band: "please let's put the icon and "Live in your app now" pil both to be on the same row as the close and 3 dots button". Every floating card does it, with or without a pill, and its text starts at the title's left edge. A long pill is cut with an ellipsis and never moves the age or the buttons.
     pub(super) fn panel_mark(
-        icon: &'static str,
+        icon: impl Into<gpui::SharedString>,
         color: gpui::Hsla,
         availability: &str,
         p: &ChatAppearance,
