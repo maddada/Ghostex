@@ -41,6 +41,18 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 const FINISH_TIMEOUT: Duration = Duration::from_secs(10);
 /// Hex refuses more than 256 KiB of audio in one request.
 const MAX_REQUEST: usize = 128 * 1024;
+/// Written along: what is longer than this is split at a pause, and at [`PART_AT_MOST`] without one.
+/// Hex writes up to 30 s at once on the model it holds.
+const PART_ENDS_FROM: usize = 12 * PCM_SECOND;
+const PART_AT_MOST: usize = 25 * PCM_SECOND;
+/// The last words are written together with this much before them (see [`write_along`]).
+const BEFORE_LAST: usize = 4 * PCM_SECOND;
+const PCM_SECOND: usize = 2 * wav::RATE_16K as usize;
+/// This much quiet is a pause.
+const PAUSE: usize = PCM_SECOND * 2 / 5;
+/// A piece whose loudest 20 ms stay below this (of 32,768) has no voice in it.
+const QUIET: f64 = 120.0;
+const WRITE_TIMEOUT: Duration = Duration::from_secs(20);
 /// Speech enough to make Hex load a model it does not hold yet.
 const WARM_UP_BYTES: usize = 48_000;
 
@@ -83,6 +95,8 @@ pub(super) fn joined(parts: &[String]) -> String {
 struct Session {
     jobs: Sender<Job>,
     heard: Arc<Mutex<Heard>>,
+    /// By [`write_along`], whose last words are Hex's transcription of the sound itself.
+    written_along: bool,
     /// Bytes of the file handed over so far.
     next: u64,
     last_piece: Instant,
@@ -93,6 +107,8 @@ struct Session {
 pub(super) struct Heard {
     parts: BTreeMap<u64, String>,
     guess: Option<(u64, String)>,
+    /// Up to where in the recording the words go, when it is written along.
+    until: Duration,
 }
 
 impl Heard {
@@ -153,6 +169,8 @@ pub(crate) struct Start {
     pub(crate) discovery: PathBuf,
     pub(crate) model: Option<String>,
     pub(crate) language: Option<String>,
+    /// Somebody waits for the words so far ([`write_along`]).
+    pub(crate) words_needed: bool,
 }
 
 /// Hands over a saved piece of recording `id`. The first one starts a live transcription with what
@@ -199,6 +217,7 @@ pub(crate) fn piece(
         !quiet
     });
     let (jobs, waiting) = mpsc::channel();
+    let written_along = start.words_needed;
     let heard = Arc::new(Mutex::new(Heard::default()));
     let _ = jobs.send(Job::Audio(bytes[wav::HEADER_BYTES..].to_vec()));
     let spawned = std::thread::Builder::new()
@@ -219,6 +238,7 @@ pub(crate) fn piece(
             Session {
                 jobs,
                 heard,
+                written_along,
                 next: bytes.len() as u64,
                 last_piece: Instant::now(),
             },
@@ -235,6 +255,14 @@ fn forget_ended(id: &str, heard: &Arc<Mutex<Heard>>) {
     {
         all.remove(id);
     }
+}
+
+/// Up to where in recording `id` its words so far go: what was said later is still to come.
+pub(crate) fn heard_until(id: &str) -> Option<Duration> {
+    let all = sessions();
+    let session = all.get(id).filter(|session| session.written_along)?;
+    let until = lock(&session.heard).until;
+    Some(until)
 }
 
 /// The recording was dismissed or deleted: Hex stops hearing it.
@@ -254,7 +282,8 @@ pub(crate) fn finish(
     language: Option<&str>,
 ) -> Option<String> {
     let session = sessions().remove(id)?;
-    let use_text = length >= LIVE_TEXT_FROM && session.next == file_bytes;
+    let use_text =
+        (session.written_along || length >= LIVE_TEXT_FROM) && session.next == file_bytes;
     let (answer, answered) = mpsc::channel();
     session.jobs.send(Job::Finish { use_text, answer }).ok()?;
     let live = answered
@@ -275,6 +304,22 @@ fn transcribe_live(start: &Start, rate: u32, jobs: &Receiver<Job>, heard: &Arc<M
         return;
     };
     let mut converter = To16k::new(rate);
+    if start.words_needed {
+        let write = |pcm: &[u8]| {
+            let wav = wav::with_header(pcm);
+            client
+                .transcribe(&model, language.as_deref(), &wav, WRITE_TIMEOUT)
+                .ok()
+        };
+        let only_english = matches!(model.languages.as_slice(), [one] if one == "en");
+        let language = if only_english {
+            Some("en")
+        } else {
+            language.as_deref()
+        };
+        write_along(write, language.unwrap_or("auto"), converter, jobs, heard);
+        return;
+    }
     match Stream::create(&client, &model, language.as_deref()) {
         Some(stream) => {
             stream.follow(heard.clone());
@@ -282,6 +327,161 @@ fn transcribe_live(start: &Start, rate: u32, jobs: &Receiver<Job>, heard: &Arc<M
         }
         None => warm_up(&client, &model, language.as_deref(), &mut converter, jobs),
     }
+}
+
+/// Has the last words written again with every piece, for as long as somebody speaks.
+///
+/// CDXC:HeyGhostex 2026-12-24 WHY: Hex's live transcription answers "engine-unavailable" on Linux and
+/// Windows while its own shortcut is taken by another app or its dictation is off, and without a
+/// strong graphics card it gives no words before a pause (1.5 s late), so "over" was heard late or
+/// never. Its transcription of a whole sound works everywhere and takes 0.2 to 0.4 s for a sentence,
+/// on the processor too. It often hears nothing in one short word on its own, so an "over" said after
+/// a pause was lost: the last words always go with the sentence before them, without the silence
+/// between.
+fn write_along(
+    write: impl Fn(&[u8]) -> Option<String>,
+    language: &str,
+    mut converter: To16k,
+    jobs: &Receiver<Job>,
+    heard: &Mutex<Heard>,
+) {
+    let mut part: Vec<u8> = Vec::new();
+    // The silent piece before a voice: it may hold the beginning of a word.
+    let mut before: Vec<u8> = Vec::new();
+    // Where somebody spoke on after a pause.
+    let mut pauses: Vec<usize> = Vec::new();
+    let mut number = 0;
+    let mut taken = 0;
+    // The piece after the last voice is written too: it may hold the end of a word.
+    let mut due = 0;
+    let mut spoke = false;
+    // The guess has everything there is.
+    let mut written = false;
+    loop {
+        let mut next = jobs.recv_timeout(ABANDONED);
+        loop {
+            match next {
+                Ok(Job::Audio(audio)) => {
+                    let fresh = converter.push(&audio);
+                    taken += fresh.len();
+                    if loudness(&fresh) >= QUIET {
+                        if due == 0 && !part.is_empty() {
+                            pauses.push(part.len());
+                        }
+                        part.append(&mut before);
+                        part.extend(fresh);
+                        (due, spoke, written) = (2, true, false);
+                    } else if due > 0 {
+                        part.extend(fresh);
+                        written = false;
+                    } else {
+                        before = fresh;
+                    }
+                }
+                Ok(Job::Finish { use_text, answer }) => {
+                    let guess = lock(heard).guess.clone();
+                    let last = match guess {
+                        _ if !use_text => None,
+                        Some((_, text)) if written => Some(text),
+                        _ if part.is_empty() => Some(String::new()),
+                        _ => write(&part),
+                    };
+                    let text = last.map(|last| LiveText {
+                        parts: lock(heard).parts.values().cloned().chain([last]).collect(),
+                        language: language.to_string(),
+                    });
+                    let _ = answer.send(text);
+                    return;
+                }
+                Ok(Job::Cancel) | Err(_) => return,
+            }
+            match jobs.try_recv() {
+                Ok(job) => next = Ok(job),
+                Err(_) => break,
+            }
+        }
+        let until = Duration::from_millis((taken * 1000 / PCM_SECOND) as u64);
+        if due == 0 {
+            lock(heard).until = until;
+            continue;
+        }
+        due -= 1;
+        let end = (part.len() > PART_ENDS_FROM)
+            .then(|| {
+                let latest = part.len() - BEFORE_LAST;
+                let pause = pauses.iter().copied().rfind(|at| *at <= latest);
+                pause.or_else(|| {
+                    (part.len() >= PART_AT_MOST)
+                        .then(|| quietest(&part[..latest], PART_ENDS_FROM - BEFORE_LAST))
+                })
+            })
+            .flatten();
+        let ended = match end.map(|end| (end, write(&part[..end]))) {
+            Some((end, Some(text))) => Some((end, text)),
+            Some((_, None)) => {
+                due = due.max(1);
+                continue;
+            }
+            None => None,
+        };
+        let from = ended.as_ref().map_or(0, |(end, _)| *end);
+        // Hex gave no answer: once more with the next piece, or the last words would stay lost.
+        let Some(text) = write(&part[from..]) else {
+            due = due.max(1);
+            continue;
+        };
+        let mut heard = lock(heard);
+        heard.until = until;
+        if let Some((end, text)) = ended {
+            part.drain(..end);
+            pauses.retain(|at| *at > end);
+            pauses.iter_mut().for_each(|at| *at -= end);
+            heard.parts.insert(number, text);
+            number += 1;
+        } else if !spoke
+            && heard
+                .guess
+                .as_ref()
+                .is_some_and(|(_, last)| count(last) > count(&text))
+        {
+            // Silence takes no words away.
+            written = true;
+            continue;
+        }
+        heard.guess = Some((number, text));
+        (spoke, written) = (false, true);
+    }
+}
+
+fn count(text: &str) -> usize {
+    text.split_whitespace().count()
+}
+
+/// Where `pcm` is quietest from byte `from` on: the middle of a [`PAUSE`], for a room too loud to
+/// ever be quiet.
+fn quietest(pcm: &[u8], from: usize) -> usize {
+    let step = PAUSE / 4;
+    (from..pcm.len().saturating_sub(PAUSE))
+        .step_by(step)
+        .min_by(|a, b| {
+            let loud = |at: &usize| loudness(&pcm[*at..*at + PAUSE]);
+            loud(a).total_cmp(&loud(b))
+        })
+        .map_or(pcm.len(), |at| at + PAUSE / 2)
+}
+
+/// The root mean square of the loudest 20 ms of 16 kHz sound.
+fn loudness(pcm: &[u8]) -> f64 {
+    pcm.chunks(PCM_SECOND / 50)
+        .map(|chunk| {
+            let samples = chunk.chunks_exact(2);
+            let count = samples.len().max(1) as f64;
+            let sum: f64 = samples
+                .map(|sample| f64::from(i16::from_le_bytes([sample[0], sample[1]])).powi(2))
+                .sum();
+            (sum / count).sqrt()
+        })
+        .fold(0.0, f64::max)
 }
 
 /// The running Hex and the model and language Dictate uses, once Hex answers.

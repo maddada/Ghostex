@@ -6,7 +6,7 @@
 //! States: `remote` (the Remote story), `remote-easy-connect` (Easy Connect expanded),
 //! `remote-computer` (its Connect a computer tab), `remote-qr` (the Show QR dialog),
 //! `remote-paired-confirm` (a paired device's Remove confirmation), `remote-ssh-off`
-//! (RemoteSshAccessOff, Easy Connect expanded), `remote-ssh-link` (SSH off on the Tailscale tab,
+//! (RemoteSshAccessOff, Easy Connect expanded), `remote-ssh-link` (SSH off on the Tailscale page,
 //! its "turn it on in Current machine" link just followed), `remote-ssh-popover` (SSH off with the Windows
 //! instructions open), `remote-ec-off` (RemoteEasyConnectOff, expanded), `remote-ec-off-waiting` (Easy Connect
 //! off, nothing paired yet, a phone that signs in over SSH waiting with its three words),

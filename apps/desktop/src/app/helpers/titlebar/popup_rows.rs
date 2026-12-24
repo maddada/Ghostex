@@ -15,7 +15,7 @@ use gpui_component::{
 };
 
 use super::*;
-use crate::app::helpers::menu_letters::lettered_label;
+use crate::app::helpers::menu_letters::{menu_key_cell, menu_row_key};
 use crate::app::screenshot_mode::masked_string;
 use crate::*;
 
@@ -366,7 +366,11 @@ pub(crate) fn titlebar_popup_git_action_menu_row(
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
-                .child(lettered_label(masked_string(row.label), letter)),
+                .child(masked_string(row.label)),
+        )
+        .children(
+            menu_row_key(letter, None)
+                .map(|key| menu_key_cell(key, titlebar_popup_menu_foreground(), 1.0)),
         )
 }
 

@@ -203,6 +203,33 @@ int32_t GhostexGpuiCaptureFrontmostPid(void) {
   return app ? app.processIdentifier : 0;
 }
 
+/// The app the user is in and its front window's title, as "App — Title". macOS gives titles only
+/// to an app that may record the screen; without that it is the app's name alone.
+bool GhostexGpuiFrontWindowDescription(char *text, size_t capacity) {
+  @autoreleasepool {
+    NSRunningApplication *app = NSWorkspace.sharedWorkspace.frontmostApplication;
+    if (!app || !text || capacity == 0) {
+      return false;
+    }
+    NSString *description = app.localizedName ?: @"";
+    NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(
+        kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements,
+        kCGNullWindowID));
+    for (NSDictionary *info in windows) {
+      NSNumber *owner = info[(__bridge NSString *)kCGWindowOwnerPID];
+      NSNumber *layer = info[(__bridge NSString *)kCGWindowLayer];
+      NSString *title = info[(__bridge NSString *)kCGWindowName];
+      if (owner.intValue == app.processIdentifier && layer.integerValue == 0 &&
+          title.length > 0) {
+        description = [NSString stringWithFormat:@"%@ \u2014 %@", description, title];
+        break;
+      }
+    }
+    strlcpy(text, description.UTF8String ?: "", capacity);
+    return true;
+  }
+}
+
 bool GhostexGpuiCaptureScreenAccess(bool request) {
   if (@available(macOS 10.15, *)) {
     if (CGPreflightScreenCaptureAccess()) {

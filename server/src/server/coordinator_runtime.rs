@@ -1253,6 +1253,12 @@ fn tick(state: &Arc<AppState>, memory: &Mutex<SupervisorMemory>) -> TickOutput {
             }
         }
     }
+    for link in crate::agents::subworker_links::list_subworker_links(&db) {
+        let key = link.key();
+        if !link.is_remote() && link.closed_at.is_none() && !screen_keys.contains(&key) {
+            screen_keys.push(key);
+        }
+    }
     refresh_thread_screen_waits(state, &mut sessions, &screen_keys);
     crate::coordinators::load_audit(&state.paths);
     // The relayed account cards list the saved logins from the registry as last read
@@ -1547,6 +1553,14 @@ fn supervise(
         }
         if !matches!(lifecycle.as_str(), "running" | "sleeping") {
             // `missing` / `unknown`: the provider has not been probed or died; nothing to report yet.
+            continue;
+        }
+        // It is getting another agent: that it sleeps and starts for it is no turn that ended
+        // (joined_chat/role.rs `settle_thread`).
+        if crate::agents::draft_agent_switch_in_progress(&key.0, &key.1) {
+            memory.not_working_since.remove(&key);
+            memory.stalls.remove(&key);
+            memory.idle_waits.remove(&key);
             continue;
         }
         // CDXC:Coordinators 2026-11-14 DECISION in coordinators/stopped_by_restart.rs (GitHub #608,
