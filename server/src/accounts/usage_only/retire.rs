@@ -78,7 +78,7 @@ mod tests {
     /// setup sign-in, and (since the Fable review's finding 9) the model lineups and pickers, the
     /// agent update check, the title and Catch me up jobs, Ghostex AI's welcome card and the agent
     /// CLI catalog.
-    const SOURCES: [&str; 23] = [
+    const SOURCES: [&str; 36] = [
         include_str!("antigravity.rs"),
         include_str!("copilot.rs"),
         include_str!("cursor.rs"),
@@ -90,7 +90,20 @@ mod tests {
         include_str!("../hub/client.rs"),
         include_str!("../hub/mod.rs"),
         include_str!("../hub/usage_reads.rs"),
-        include_str!("../../acp/host.rs"),
+        include_str!("../../acp/host/mod.rs"),
+        include_str!("../../acp/host/signals.rs"),
+        include_str!("../../acp/host/args.rs"),
+        include_str!("../../acp/host/endpoint.rs"),
+        include_str!("../../acp/host/live_stream.rs"),
+        include_str!("../../acp/host/spool.rs"),
+        include_str!("../../acp/host/permissions.rs"),
+        include_str!("../../acp/host/transport.rs"),
+        include_str!("../../acp/host/state.rs"),
+        include_str!("../../acp/host/session_config.rs"),
+        include_str!("../../acp/host/approval_mode.rs"),
+        include_str!("../../acp/host/prompt.rs"),
+        include_str!("../../acp/host/entry.rs"),
+        include_str!("../../acp/host/run_generic.rs"),
         include_str!("../../acp/mod.rs"),
         include_str!("../../agent_sign_in.rs"),
         include_str!("../hub/launch.rs"),

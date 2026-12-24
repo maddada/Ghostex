@@ -120,7 +120,7 @@ pub(crate) const FX_HELD_BACK_ASK_REASON: &str = "fx's own check held this back 
 
 /// True for an approval card fx forwarded in Auto after its own check held it back.
 pub(crate) fn is_fx_held_back_ask(reason: Option<&str>) -> bool {
-    // fx's own words follow on the next line when it gives some (host.rs).
+    // fx's own words follow on the next line when it gives some (host/).
     reason.is_some_and(|reason| reason.trim_start().starts_with(FX_HELD_BACK_ASK_REASON))
 }
 
