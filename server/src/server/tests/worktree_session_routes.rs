@@ -201,6 +201,45 @@ async fn worktree_session_checkout_rolls_back_when_the_setup_command_fails() {
     assert_eq!(siblings, 0, "no stray worktree directory survives");
 }
 
+/// A start that failed force-deleted any `ghostex/` branch, also one with commits nobody had pushed.
+#[tokio::test]
+async fn a_failed_worktree_start_keeps_a_branch_that_was_there_before() {
+    if !git_available() {
+        return;
+    }
+    let temp = tempfile::tempdir().expect("tempdir");
+    let paths = get_gxserver_paths(Some(temp.path().to_path_buf()));
+    let state = test_app_state(paths.clone());
+    let token = state.auth_token.clone();
+    let parent = paths.root_dir.join("worktree-session-kept-branch");
+    create_git_repository_for_server_test(&parent);
+    run_git_for_server_test(&parent, &["checkout", "--quiet", "-b", "ghostex/my-work"]);
+    fs::write(parent.join("work.txt"), "not pushed\n").expect("work");
+    run_git_for_server_test(&parent, &["add", "work.txt"]);
+    run_git_for_server_test(&parent, &["commit", "-m", "my work"]);
+    run_git_for_server_test(&parent, &["checkout", "--quiet", "-"]);
+    let project =
+        add_project_path_for_server_test(state.clone(), &token, &parent, Some("Parent")).await;
+    let project_id = project["projectId"].as_str().expect("projectId");
+    set_worktree_command_for_test(state.clone(), &token, project_id, "exit 3").await;
+    let context = worktree_session_context_for_test(state.clone(), project_id).await;
+    for (branch, stays) in [("ghostex/my-work", true), ("ghostex/new-work", false)] {
+        let params = json!({ "branch": branch });
+        let request = normalize_worktree_session_create_request(params.as_object().unwrap())
+            .expect("request");
+        assert!(
+            prepare_worktree_session_checkout(&state, &context, &request)
+                .await
+                .is_err()
+        );
+        let branches = run_git_for_server_test(&parent, &["branch", "--list", branch]);
+        assert_eq!(!branches.trim().is_empty(), stays, "{branch}: {branches}");
+        let worktrees = run_git_for_server_test(&parent, &["worktree", "list", "--porcelain"]);
+        assert_eq!(worktrees.matches("worktree ").count(), 1, "{worktrees}");
+    }
+    run_git_for_server_test(&parent, &["show", "ghostex/my-work:work.txt"]);
+}
+
 #[tokio::test]
 async fn create_worktree_session_route_rejects_a_foreign_existing_worktree_path() {
     if !git_available() {
