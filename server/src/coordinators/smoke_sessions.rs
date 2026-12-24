@@ -1,17 +1,15 @@
 //! Post-smoke/test session cleanup detection (work-items review Card 8):
 //! after a smoke or test thread finishes (or after a coordinator turn that ran a smoke/test),
-//! lists standalone Ghostex sessions opened during the run that are still open and any throwaway
-//! `cargo xtask test-server` instances still running so nothing is left behind in the sidebar.
+//! lists the Ghostex sessions it opened that are still open and the throwaway `cargo xtask
+//! test-server` instances it started that still run, so nothing is left behind in the sidebar.
 
-use std::collections::HashSet;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, Utc};
 use serde_json::Value;
 
 use super::endpoint::session_title_of;
-use super::records::{list_coordinators, list_open_threads, SessionKey};
+use super::records::SessionKey;
 use crate::domain::DomainRepository;
 use crate::ids::create_global_session_ref;
 use crate::presentation::effective_lifecycle_state;
@@ -63,24 +61,7 @@ pub fn is_smoke_or_test_text(text: &str) -> bool {
     has_test && has_target
 }
 
-/// Whether a session's title explicitly looks like a throwaway smoke or test session.
-fn looks_like_throwaway_title(title: &str) -> bool {
-    let lower = title.to_ascii_lowercase();
-    lower.contains("smoke")
-        || lower.contains("throwaway")
-        || lower.starts_with("test-")
-        || lower.starts_with("test ")
-        || lower.contains(" test ")
-        || lower.ends_with(" test")
-}
-
-fn parse_rfc3339(value: &str) -> Option<DateTime<Utc>> {
-    DateTime::parse_from_rfc3339(value)
-        .ok()
-        .map(|dt| dt.with_timezone(&Utc))
-}
-
-/// One standalone session left open after a smoke or test run.
+/// One session left open after the smoke or test run that opened it.
 #[derive(Clone, Debug)]
 pub struct LeftoverSession {
     pub global_ref: String,
@@ -96,102 +77,57 @@ pub struct RunningTestServer {
     pub pid: u32,
 }
 
-/// Finds standalone open sessions created at or after `since_iso` (excluding coordinators, open
-/// coordinator threads, and `exclude_keys`) plus any running throwaway `cargo xtask test-server`
-/// instances (excluding this server itself).
+/// The running sessions `opener` opened and the throwaway `cargo xtask test-server` instances it
+/// started (this server itself left out).
+///
+/// CDXC:Coordinators 2026-12-24 WHY:
+/// The report suggests closing what it lists, so it names only what `opener` itself opened. Everything created since the thread started, and every test server on the computer, used to count: reports listed an empty Codex chat the user had opened and the test servers of threads still working. A session is matched by its opener's link, a test server by the `openedBy` in its record; one without either is not named.
+/// SEE-ALSO: tooling/xtask/src/test_server.rs (`openedBy`), server/src/agents/subworker_links/records.rs.
 pub fn find_leftovers(
     repository: &DomainRepository<'_>,
-    exclude_keys: &[SessionKey],
-    since_iso: Option<&str>,
+    opener: &SessionKey,
 ) -> (Vec<LeftoverSession>, Vec<RunningTestServer>) {
     let db = repository.connection();
-    let since = since_iso.and_then(parse_rfc3339);
-
-    let mut excluded: HashSet<SessionKey> = exclude_keys.iter().cloned().collect();
-    if let Ok(coords) = list_coordinators(db) {
-        for coord in coords {
-            excluded.insert(coord.key());
-        }
-    }
-    if let Ok(threads) = list_open_threads(db) {
-        for thread in threads {
-            excluded.insert(thread.key());
-        }
-    }
-    // Exclude resolved coordinator threads too so finished smoke threads are never re-flagged as
-    // standalone leftovers (Q1132).
-    if let Ok(mut stmt) = db.prepare("SELECT projectId, sessionId FROM coordinator_threads") {
-        if let Ok(rows) = stmt.query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        }) {
-            for key in rows.flatten() {
-                excluded.insert(key);
-            }
-        }
-    }
-
     let mut sessions = Vec::new();
-    if let Ok(rows) = repository.list_sessions_excluding_stopped(None) {
-        for row in rows {
-            let (Some(pid), Some(sid)) = (
-                row.get("projectId").and_then(Value::as_str),
-                row.get("sessionId").and_then(Value::as_str),
-            ) else {
-                continue;
-            };
-            let key = (pid.to_string(), sid.to_string());
-            if excluded.contains(&key) {
-                continue;
-            }
-            let lifecycle = effective_lifecycle_state(&row);
-            // Only flag actively running leftover sessions; already sleeping/closed smoke sessions
-            // are idle and previously repeated on every smoke check (Q1132).
-            if lifecycle != "running" {
-                continue;
-            }
-            let title = session_title_of(&row);
-            let created_after = since.is_some_and(|cutoff| {
-                row.get("createdAt")
-                    .and_then(Value::as_str)
-                    .and_then(parse_rfc3339)
-                    .is_some_and(|created| created >= cutoff)
-            });
-            if since.is_some() {
-                if !created_after {
-                    continue;
-                }
-            } else if !looks_like_throwaway_title(&title) {
-                continue;
-            }
-            let global_ref = if repository.server_id.is_empty() {
-                sid.to_string()
-            } else {
-                create_global_session_ref(&repository.server_id, pid, sid)
-            };
-            sessions.push(LeftoverSession {
-                global_ref,
-                title: if title.is_empty() {
-                    sid.to_string()
-                } else {
-                    title
-                },
-                state: lifecycle,
-            });
+    for link in crate::agents::subworker_links::list_subworker_links(db) {
+        if link.is_remote() || link.opener_key() != *opener {
+            continue;
         }
+        let (project_id, session_id) = link.key();
+        let Ok(Some(row)) = repository.get_session(&project_id, &session_id) else {
+            continue;
+        };
+        // Only actively running sessions; already sleeping or closed smoke sessions are idle and
+        // previously repeated on every smoke check (Q1132).
+        let state = effective_lifecycle_state(&row);
+        if state != "running" {
+            continue;
+        }
+        let title = session_title_of(&row);
+        sessions.push(LeftoverSession {
+            global_ref: if repository.server_id.is_empty() {
+                session_id.clone()
+            } else {
+                create_global_session_ref(&repository.server_id, &project_id, &session_id)
+            },
+            title: if title.is_empty() { session_id } else { title },
+            state,
+        });
     }
-
-    let servers = running_test_servers(&repository.server_id);
+    let opened_by = create_global_session_ref(&repository.server_id, &opener.0, &opener.1);
+    let servers = test_servers_root()
+        .map(|root| running_test_servers(&root, &repository.server_id, &opened_by))
+        .unwrap_or_default();
     (sessions, servers)
 }
 
-/// Formats a concise cleanup block listing any sessions or throwaway test servers left open after
-/// a smoke or test run, or `None` when everything is clean.
+/// Formats a concise cleanup block listing the sessions and throwaway test servers `opener` left
+/// open after a smoke or test run, or `None` when everything is clean.
 pub fn leftover_sessions_note(
     repository: &DomainRepository<'_>,
-    exclude_keys: &[SessionKey],
-    since_iso: Option<&str>,
+    opener: &SessionKey,
 ) -> Option<String> {
-    let (sessions, servers) = find_leftovers(repository, exclude_keys, since_iso);
+    let (sessions, servers) = find_leftovers(repository, opener);
     if sessions.is_empty() && servers.is_empty() {
         return None;
     }
@@ -226,14 +162,17 @@ pub fn leftover_sessions_note(
     Some(lines.join("\n"))
 }
 
-fn running_test_servers(own_server_id: &str) -> Vec<RunningTestServer> {
-    let Some(home) = std::env::var_os("HOME")
+fn test_servers_root() -> Option<PathBuf> {
+    std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from)
-    else {
-        return Vec::new();
-    };
-    let root = home.join(".local/share/agent-work/Ghostex/test-servers");
+        .map(|home| PathBuf::from(home).join(".local/share/agent-work/Ghostex/test-servers"))
+}
+
+fn running_test_servers(
+    root: &Path,
+    own_server_id: &str,
+    opened_by: &str,
+) -> Vec<RunningTestServer> {
     let Ok(entries) = fs::read_dir(root) else {
         return Vec::new();
     };
@@ -249,6 +188,9 @@ fn running_test_servers(own_server_id: &str) -> Vec<RunningTestServer> {
         let Ok(record) = serde_json::from_str::<Value>(&record_text) else {
             continue;
         };
+        if record.get("openedBy").and_then(Value::as_str) != Some(opened_by) {
+            continue;
+        }
         let Some(name) = record.get("name").and_then(Value::as_str) else {
             continue;
         };
@@ -303,4 +245,82 @@ fn pid_is_alive(pid: u32) -> bool {
 #[cfg(not(unix))]
 fn pid_is_alive(_pid: u32) -> bool {
     false
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use crate::server::tests::helpers::test_app_state;
+    use serde_json::json;
+
+    /// 2026-12-24: G5hii's report listed the user's own Codex chat and other threads' servers.
+    #[tokio::test]
+    async fn a_report_names_only_the_sessions_its_thread_opened() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let state = test_app_state(crate::paths::get_gxserver_paths(Some(
+            temp.path().to_path_buf(),
+        )));
+        let db = crate::storage::open_gxserver_database(&state.paths).expect("db");
+        let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+        let project = repository
+            .create_project(
+                json!({"name": "Smoke", "path": temp.path()})
+                    .as_object()
+                    .expect("params"),
+            )
+            .expect("project");
+        let open = |title: &str| -> SessionKey {
+            let session = repository
+                .create_session(
+                    json!({
+                        "projectId": project["projectId"], "kind": "agent", "agentId": "claude",
+                        "title": title, "lifecycleState": "running",
+                    })
+                    .as_object()
+                    .expect("params"),
+                    false,
+                )
+                .expect("session");
+            (
+                session["projectId"].as_str().expect("project").to_string(),
+                session["sessionId"].as_str().expect("session").to_string(),
+            )
+        };
+        let thread = open("Smoke test the release");
+        let other = open("Another thread");
+        let own = open("Its smoke chat");
+        let others = open("Another thread's chat");
+        let users = open("Codex Session");
+        use crate::agents::subworker_links::add_subworker_link;
+        add_subworker_link(&db, "", &own, &thread, "").expect("link");
+        add_subworker_link(&db, "", &others, &other, "").expect("link");
+        let (sessions, _) = find_leftovers(&repository, &thread);
+        let named: Vec<_> = sessions.iter().map(|left| left.title.as_str()).collect();
+        assert_eq!(named, vec!["Its smoke chat"]);
+        assert!(find_leftovers(&repository, &users).0.is_empty());
+    }
+
+    #[test]
+    fn a_report_names_only_the_test_servers_its_thread_started() {
+        let root = tempfile::tempdir().expect("root");
+        for (name, opened_by) in [
+            ("mine", Some("S7k:P1:G1")),
+            ("w953", Some("S7k:P1:G2")),
+            ("old", None),
+        ] {
+            let folder = root.path().join(name);
+            fs::create_dir(&folder).expect("folder");
+            let mut record = json!({"name": name, "port": 58900});
+            if let Some(opened_by) = opened_by {
+                record["openedBy"] = json!(opened_by);
+            }
+            fs::write(folder.join("test-server.json"), record.to_string()).expect("record");
+            fs::write(folder.join("gxserver.pid"), std::process::id().to_string()).expect("pid");
+        }
+        let named: Vec<_> = running_test_servers(root.path(), "S7k", "S7k:P1:G1")
+            .into_iter()
+            .map(|server| server.name)
+            .collect();
+        assert_eq!(named, vec!["mine"]);
+    }
 }

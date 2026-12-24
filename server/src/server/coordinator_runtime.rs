@@ -3453,13 +3453,12 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                     || coordinators::is_smoke_or_test_text(&report.thread.task)
                 {
                     let leftover_state = state.clone();
-                    let exclude = vec![coordinator.clone(), report.thread.key()];
-                    let since = report.thread.created_at.clone();
+                    let opener = report.thread.key();
                     tokio::task::spawn_blocking(move || {
                         let db = open_gxserver_database(&leftover_state.paths).ok()?;
                         let repo =
                             DomainRepository::new(&db, leftover_state.metadata.server_id.as_str());
-                        coordinators::leftover_sessions_note(&repo, &exclude, Some(&since))
+                        coordinators::leftover_sessions_note(&repo, &opener)
                     })
                     .await
                     .ok()

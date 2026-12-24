@@ -169,6 +169,36 @@ pub(super) fn last_assistant_message(chat: &Value) -> Option<(Option<String>, St
         })
 }
 
+/// Whether nothing but a compaction followed the chat's last reply: no turn ran, whatever its row
+/// showed meanwhile (CDXC:Coordinators 2026-12-23 in notification_feed/body.rs).
+fn only_compacted_since_reply(chat: &Value) -> bool {
+    use ghostex_gx_chat_core::transcript::noise::is_compaction_user_text;
+    let Some(messages) = chat.get("messages").and_then(Value::as_array) else {
+        return false;
+    };
+    let mut compacted = false;
+    for message in messages.iter().rev() {
+        if message.get("queued").and_then(Value::as_bool) == Some(true) {
+            continue;
+        }
+        let text = message
+            .get("blocks")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|block| block.get("text").and_then(Value::as_str))
+            .collect::<Vec<_>>()
+            .join(" ");
+        match message.get("role").and_then(Value::as_str) {
+            Some("system") => {}
+            Some("user") if is_compaction_user_text(&text) => compacted = true,
+            Some("assistant") if !text.trim().is_empty() => return compacted,
+            _ => return false,
+        }
+    }
+    false
+}
+
 /// When the row last moved: the later of its meaningful-activity and last-active times. It only
 /// moves forward, so a turn that ended between two passes still shows as newer than the last
 /// report.
@@ -1423,10 +1453,11 @@ async fn deliver(
             )
         }
         RemoteReport::Finished | RemoteReport::TurnEnded { .. } => {
+            let only_compacted = chat.as_ref().is_some_and(only_compacted_since_reply);
             let reply = finished_reply(
                 chat.as_ref().and_then(last_assistant_message),
                 report.thread.reported_message_id.as_deref(),
-                report.thread.observed_working,
+                report.thread.observed_working && !only_compacted,
             );
             // While the coordinator is compacting, let plain-text Needs you / question / Blocked
             // reports skip the compaction queue just like local threads; hold non-urgent turns
@@ -1466,6 +1497,17 @@ async fn deliver(
                 .await;
             }
             let Some(reply) = reply else {
+                if only_compacted {
+                    let settled_state = state.clone();
+                    let settled_key = key.clone();
+                    let _ = tokio::task::spawn_blocking(move || {
+                        if let Ok(db) = open_gxserver_database(&settled_state.paths) {
+                            let _ =
+                                record_remote_thread_progress(&db, &settled_key, false, "finished");
+                        }
+                    })
+                    .await;
+                }
                 if let Ok(mut memory) = memory.lock() {
                     memory.in_flight.remove(&key);
                 }
@@ -2048,6 +2090,26 @@ mod tests {
             waiting_prompt(&json!({"prompt": {"kind": "other"}})).expect("a question");
         assert_ne!(first_key, second_key, "a new question is reported again");
         assert_eq!(waiting_prompt(&json!({})), None);
+    }
+
+    #[test]
+    fn a_compaction_after_the_last_reply_is_no_finished_turn() {
+        let row = |role: &str, text: &str| json!({"role": role, "blocks": [{"type": "text", "text": text}]});
+        let mut messages = vec![
+            row("assistant", "Done: all green."),
+            row("system", "Conversation compacted"),
+            row("user", "<command-name>/compact</command-name>\n            <command-message>compact</command-message>\n            <command-args></command-args>"),
+            row("user", "<local-command-stdout>Compacted PreCompact ['/opt/ghostex/gxserver/bin/gxserver' acp-claude-session-start] completed successfully\nPostCompact [GHOSTEX_AGENT='claude' /bin/bash '/home/u/.local/share/ghostex/hooks/agent-shell-notify.sh'] completed successfully: {\"continue\":true}</local-command-stdout>"),
+        ];
+        assert!(only_compacted_since_reply(&json!({ "messages": messages })));
+        // A turn that ran and left no reply is still reported.
+        messages.push(row("user", "Carry on"));
+        assert!(!only_compacted_since_reply(
+            &json!({ "messages": messages })
+        ));
+        assert!(!only_compacted_since_reply(
+            &json!({ "messages": messages[..1] })
+        ));
     }
 
     #[test]
