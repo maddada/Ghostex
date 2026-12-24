@@ -4,8 +4,8 @@
 
 use ghostex_gx_core::{InboxList, InboxMark, InboxProject, InboxStepId, MachineId, SessionKey};
 use gpui::{
-    AnyElement, Bounds, Context, IntoElement as _, StatefulInteractiveElement as _, Window, point,
-    px,
+    AnyElement, Bounds, Context, InteractiveElement as _, IntoElement as _,
+    StatefulInteractiveElement as _, Styled as _, Window, point, px,
 };
 use serde_json::{Value, json};
 
@@ -17,7 +17,7 @@ use crate::app::gx_store::{InboxItemRef, InboxWrite};
 use crate::app::native_sidebar::menus::{
     MenuOwner, SidebarMenuOpener, press_position, record_menu_owner,
 };
-use crate::app::window::native_modal_kit::ModalPalette;
+use crate::app::window::native_modal_kit::{ModalPalette, hsla, ui_focus_ring_inset};
 
 pub(super) const PROJECTS_MENU: &str = "inbox-projects";
 
@@ -287,24 +287,36 @@ impl InboxPage {
         );
     }
 
-    /// The ⋯ at the end of a row, which opens `items` under it.
+    /// The ⋯ at the end of a row, there while the pointer is on the row (`group`) or the keyboard
+    /// on the button. It opens `items` under it.
     pub(super) fn more_button(
         &self,
         id: gpui::SharedString,
+        group: gpui::SharedString,
         items: Vec<Value>,
         p: &ModalPalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let owner = MenuOwner::default();
         let record = record_menu_owner(&owner);
+        let (raised, ring) = (p.raised, p.focus_border);
         gpui_component::ElementExt::on_prepaint(
-            icon_button(id.clone(), "titlebar/dots.svg", "More", p).on_click(cx.listener(
-                move |this, event: &gpui::ClickEvent, window, cx| {
-                    let Some(bounds) = owner.get() else { return };
-                    let press = press_position(event);
-                    this.show_menu(id.to_string(), items.clone(), bounds, press, window, cx);
-                },
-            )),
+            icon_button(id.clone(), "titlebar/dots.svg", "More", p)
+                .invisible()
+                .group_hover(group, |button| button.visible())
+                .focus_visible(move |button| {
+                    button
+                        .visible()
+                        .bg(hsla(raised))
+                        .shadow(ui_focus_ring_inset(ring))
+                })
+                .on_click(
+                    cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                        let Some(bounds) = owner.get() else { return };
+                        let press = press_position(event);
+                        this.show_menu(id.to_string(), items.clone(), bounds, press, window, cx);
+                    }),
+                ),
             record,
         )
         .into_any_element()

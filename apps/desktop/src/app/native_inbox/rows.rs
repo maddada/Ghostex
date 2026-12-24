@@ -187,25 +187,27 @@ impl InboxPage {
                     })
                     .children(self.row_buttons(project, row, &key, p, cx))
                     .child(
-                        div()
+                        // ⋯ takes the place of the age while the pointer is on the row.
+                        h_flex()
+                            .relative()
                             .flex_shrink_0()
-                            .invisible()
-                            .group_hover(group, |more| more.visible())
-                            .child(self.more_button(
+                            .w(px(AGE_WIDTH))
+                            .h(px(26.0))
+                            .justify_end()
+                            .text_size(px(SMALL_TEXT))
+                            .text_color(hsla(p.muted))
+                            .child(
+                                div()
+                                    .group_hover(group.clone(), |age| age.invisible())
+                                    .child(age(row["at"].as_i64())),
+                            )
+                            .child(div().absolute().top_0().right_0().child(self.more_button(
                                 SharedString::from(format!("inbox-more-{key}")),
+                                group,
                                 more,
                                 p,
                                 cx,
-                            )),
-                    )
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .w(px(AGE_WIDTH))
-                            .text_right()
-                            .text_size(px(SMALL_TEXT))
-                            .text_color(hsla(p.muted))
-                            .child(age(row["at"].as_i64())),
+                            ))),
                     ),
             )
             .children(self.allows(row, &key, false, p, cx))

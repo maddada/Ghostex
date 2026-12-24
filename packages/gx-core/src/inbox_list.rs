@@ -12,7 +12,7 @@
 
 use serde_json::Value;
 
-use crate::keys::{MachineId, SessionKey};
+use crate::keys::MachineId;
 
 pub const INBOX_READ_ENDPOINT: &str = "/api/readInbox";
 pub const INBOX_UPDATE_ENDPOINT: &str = "/api/updateInbox";
