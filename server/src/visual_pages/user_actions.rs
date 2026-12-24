@@ -43,7 +43,6 @@ pub(crate) const UNDO_WITHDRAW_VISUAL_PAGE_ENDPOINT: &str = "/api/undoWithdrawVi
 pub(crate) const REQUEST_VISUAL_PAGE_CHANGES_ENDPOINT: &str = "/api/requestVisualPageChanges";
 
 const REQUEST_CHANGES_SUFFIX: &str = "/request-changes";
-const REQUEST_CHANGES_BODY_MAX_BYTES: usize = 256 * 1024;
 const CHANGE_NOTE_MAX_CHARS: usize = 16_000;
 const WITHDRAW_UNDO_WINDOW_MS: i64 = 10_000;
 const WITHDRAW_UNDO_GRACE_MS: i64 = 1_500;
@@ -982,13 +981,13 @@ pub(crate) async fn submit_request_changes_http(
             json!({"ok": false, "error": "No such page."}),
         );
     };
-    let Ok(bytes) = to_bytes(body, REQUEST_CHANGES_BODY_MAX_BYTES).await else {
+    let Ok(bytes) = to_bytes(body, super::change_pictures::BODY_MAX_BYTES).await else {
         return json_page_reply(
             StatusCode::PAYLOAD_TOO_LARGE,
             json!({"ok": false, "error": "The change request is too large."}),
         );
     };
-    let parsed: Value = match serde_json::from_slice(&bytes) {
+    let mut parsed: Value = match serde_json::from_slice(&bytes) {
         Ok(v) => v,
         Err(_) => {
             return json_page_reply(
@@ -1001,6 +1000,19 @@ pub(crate) async fn submit_request_changes_http(
         super::change_send::discard(&state, id).await;
         return json_page_reply(StatusCode::OK, json!({"ok": true}));
     }
+    let change_id = super::change_send::change_id(parsed.get("changeId"));
+    let (worker, page_id, known) = (state.clone(), id.clone(), change_id.clone());
+    let parsed = tokio::task::spawn_blocking(move || {
+        // One posted again after a lost reply has its pictures already.
+        let taken = read_record_shared(&worker.paths.root_dir, &page_id)
+            .is_some_and(|r| super::change_send::already_taken(&r, known.as_deref()));
+        if !taken {
+            super::change_pictures::save(&worker, &mut parsed);
+        }
+        parsed
+    })
+    .await
+    .unwrap_or(Value::Null);
     let note = parsed
         .get("note")
         .or_else(|| parsed.get("change"))
@@ -1010,7 +1022,7 @@ pub(crate) async fn submit_request_changes_http(
         .to_string();
     let draft = parsed.get("draft").cloned();
     let picked = parsed.get("pickedSoFar").cloned();
-    let change_id = super::change_send::change_id(parsed.get("changeId"));
+    let sent_note = note.trim().to_string();
     match request_page_changes(&state, &id, note, draft, picked, change_id).await {
         Ok(mut payload) => {
             if let Some(obj) = payload.as_object_mut() {
@@ -1025,7 +1037,12 @@ pub(crate) async fn submit_request_changes_http(
                 "badRequest" => StatusCode::BAD_REQUEST,
                 _ => StatusCode::INTERNAL_SERVER_ERROR,
             };
-            json_page_reply(status, json!({"ok": false, "error": error.message}))
+            // Whether the page has the words now, for an app that would otherwise show them itself.
+            let kept = super::change_send::has_unsent(&state.paths.root_dir, &id, &sent_note);
+            json_page_reply(
+                status,
+                json!({"ok": false, "error": error.message, "kept": kept}),
+            )
         }
     }
 }

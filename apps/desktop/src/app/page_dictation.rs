@@ -98,7 +98,7 @@ impl PageDictation {
                         }
                         return;
                     }
-                    if message["type"].as_str() == Some("submit") {
+                    if crate::app::pending_actions::is_page_hand_off(&message) {
                         if let Some(expected_id) =
                             crate::app::window::visual_page_modal::page_id(&page_url)
                         {
@@ -114,7 +114,8 @@ impl PageDictation {
                                     .filter(|title| !title.is_empty())
                                     .unwrap_or("Page")
                                     .to_string();
-                                crate::app::pending_actions::enqueue_live_page_submit(
+                                crate::app::pending_actions::enqueue_live_page_hand_off(
+                                    &message,
                                     &expected_id,
                                     &page_url,
                                     body,

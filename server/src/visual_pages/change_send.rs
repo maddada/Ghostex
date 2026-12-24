@@ -180,28 +180,43 @@ fn emit(state: &AppState, id: &str, record: Option<Value>) {
     }
 }
 
-/// Keeps the words of a request gxserver refused, on the page the reader finds next: the one asked
-/// about, or its newest replacement. An answered page has no box for them; its app keeps them.
-pub(super) fn keep_refused(gxserver_state_dir: &Path, id: &str, note: &str, reason: &str) -> bool {
+/// The page the reader finds next: the one asked about, or its newest replacement.
+fn newest(gxserver_state_dir: &Path, id: &str) -> Option<(String, Value)> {
     let mut page = id.to_string();
     for _ in 0..MAX_REPLACEMENTS {
-        let Some(record) = read_record(gxserver_state_dir, &page) else {
-            return false;
-        };
-        if let Some(next) = replaced_by(&record) {
-            page = next.to_string();
-            continue;
+        let record = read_record(gxserver_state_dir, &page)?;
+        match replaced_by(&record).map(str::to_string) {
+            Some(next) => page = next,
+            None => return Some((page, record)),
         }
-        return update_record(gxserver_state_dir, &page, |record| {
-            if !still_wanted(record) {
-                return None;
-            }
-            record["changeUnsent"] = unsent(note, reason);
-            Some(())
-        })
-        .is_some();
     }
-    false
+    None
+}
+
+/// Keeps the words of a request gxserver refused, on the page the reader finds next. An answered
+/// page has no box for them; the app that sent them shows them.
+pub(super) fn keep_refused(gxserver_state_dir: &Path, id: &str, note: &str, reason: &str) {
+    let Some((page, _)) = newest(gxserver_state_dir, id) else {
+        return;
+    };
+    update_record(gxserver_state_dir, &page, |record| {
+        if !still_wanted(record) {
+            return None;
+        }
+        record["changeUnsent"] = unsent(note, reason);
+        Some(())
+    });
+}
+
+/// Whether the page the reader finds next has these words in its box.
+pub(super) fn has_unsent(gxserver_state_dir: &Path, id: &str, note: &str) -> bool {
+    newest(gxserver_state_dir, id).is_some_and(|(_, record)| {
+        unsent_words(&record).is_some_and(|words| {
+            words["note"]
+                .as_str()
+                .is_some_and(|kept| !kept.is_empty() && note.starts_with(kept))
+        })
+    })
 }
 
 /// Moves words that were never sent onto the page that replaces the one they were written on.

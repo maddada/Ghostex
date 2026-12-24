@@ -221,6 +221,74 @@ pub fn handle_with_ids(
                 }]
             }
         }
+        // "Ask for changes" sent from the open page (the window, the Inbox's reader, the web app, the
+        // phone): the app that took it says so, and the page is being updated everywhere at once.
+        ActionKind::PageChangePending => {
+            let id = text(action, "pageId").trim().to_ascii_lowercase();
+            if id.is_empty() {
+                return Vec::new();
+            }
+            let title = text(action, "title").trim();
+            let update = crate::state::PendingPageUpdate {
+                id: id.clone(),
+                title: if title.is_empty() { "Live page" } else { title }.to_string(),
+                note: text(action, "note").trim().to_string(),
+                target_title: String::new(),
+                target_state: "sent".to_string(),
+                computer_name: None,
+                requested_at_ms: action
+                    .param("atMs")
+                    .and_then(Value::as_i64)
+                    .unwrap_or_else(|| context.now_millis()),
+                from_page: true,
+                in_flight: true,
+            };
+            state.extras.panels.pending_page_updates.insert(id, update);
+            state.core.request_publish();
+            state.core.request_render();
+            Vec::new()
+        }
+        // gxserver has it, and says itself that the page is being updated.
+        ActionKind::PageChangeSettled => {
+            let id = text(action, "pageId").trim().to_ascii_lowercase();
+            let known = state
+                .session
+                .resource_index
+                .view()
+                .page_by_id_ignore_ascii_case(&id)
+                .is_some();
+            let updates = &mut state.extras.panels.pending_page_updates;
+            match updates.get_mut(&id).filter(|update| update.from_page) {
+                Some(update) if known => update.in_flight = false,
+                Some(_) => {
+                    updates.remove(&id);
+                }
+                None => {}
+            }
+            state.core.request_publish();
+            Vec::new()
+        }
+        // It could not be sent (or its row was dismissed): the page waits on the user again.
+        ActionKind::PageChangeFailed => {
+            let id = text(action, "pageId").trim().to_ascii_lowercase();
+            let updates = &mut state.extras.panels.pending_page_updates;
+            if updates.get(&id).is_some_and(|update| update.from_page) {
+                updates.remove(&id);
+            }
+            state.core.request_publish();
+            state.core.request_render();
+            let error = text(action, "error").trim();
+            if error.is_empty() {
+                return Vec::new();
+            }
+            vec![Effect::Toast {
+                level: "error".to_string(),
+                message: crate::session::error_card::failure_toast_message(
+                    "Change request not sent",
+                    error,
+                ),
+            }]
+        }
         ActionKind::WithdrawPage => {
             let id = text(action, "id")
                 .trim()
@@ -350,6 +418,8 @@ pub fn handle_with_ids(
                     target_state: "sent".to_string(),
                     computer_name: None,
                     requested_at_ms: now,
+                    from_page: false,
+                    in_flight: false,
                 },
             );
             state.extras.panels.board_change_requests.insert(

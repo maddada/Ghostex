@@ -164,7 +164,24 @@ impl NativeChatView {
                 if page_id.is_empty() {
                     return;
                 }
+                let change = get_str("type") == "ghostexPageChange";
                 let action = match phase.as_str() {
+                    "pending" if change => json!({
+                        "type": "pageChangePending",
+                        "pageId": page_id,
+                        "title": get_str("title"),
+                        "note": get_str("note"),
+                        "atMs": js_sys::Date::now() as i64,
+                    }),
+                    "settled" if change => json!({
+                        "type": "pageChangeSettled",
+                        "pageId": page_id,
+                    }),
+                    "failed" if change => json!({
+                        "type": "pageChangeFailed",
+                        "pageId": page_id,
+                        "error": error,
+                    }),
                     "pending" => json!({
                         "type": "pageSubmitPending",
                         "pageId": page_id,

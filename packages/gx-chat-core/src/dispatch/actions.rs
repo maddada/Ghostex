@@ -234,6 +234,9 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::PageSubmitPending
         | ActionKind::PageSubmitSettled
         | ActionKind::PageSubmitFailed
+        | ActionKind::PageChangePending
+        | ActionKind::PageChangeSettled
+        | ActionKind::PageChangeFailed
         | ActionKind::MarkAllInboxRead
         | ActionKind::UndoMarkAllInboxRead
         | ActionKind::MarkInboxUnread
@@ -470,6 +473,9 @@ fn clears_error(kind: &ActionKind) -> bool {
         | ActionKind::PageSubmitPending
         | ActionKind::PageSubmitSettled
         | ActionKind::PageSubmitFailed
+        | ActionKind::PageChangePending
+        | ActionKind::PageChangeSettled
+        | ActionKind::PageChangeFailed
         | ActionKind::MarkAllInboxRead
         | ActionKind::UndoMarkAllInboxRead
         | ActionKind::MarkInboxUnread

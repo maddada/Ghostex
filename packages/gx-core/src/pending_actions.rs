@@ -21,6 +21,9 @@ pub enum PendingActionKind {
     PageSend,
     /// A Live page that asks nothing, archived from its end (Archive).
     PageArchive,
+    /// "Ask for changes" sent from an open Live page: `body` is what the page would post to its
+    /// `/request-changes` (CDXC:LivePages 2026-12-24 in server/src/visual_pages/kit/setup.js).
+    PageChange,
     /// A share link for a Live page or a port (the Share link popover's Create): `url` is the
     /// `/api/sharing` route and `body` its params, sent as an authenticated gxserver call.
     ShareLink,
@@ -31,6 +34,11 @@ impl PendingActionKind {
     /// page's address.
     pub fn is_gxserver_call(self) -> bool {
         matches!(self, Self::ShareLink)
+    }
+
+    /// Sent from a Live page, which its id ends with.
+    pub fn is_page(self) -> bool {
+        matches!(self, Self::PageSend | Self::PageArchive | Self::PageChange)
     }
 }
 
@@ -101,12 +109,13 @@ pub fn pending_action_outcome(
     match status {
         200..=299 => PendingActionOutcome::Done,
         // The page took answers before (an earlier try that landed after its answer was lost, or
-        // another device): nothing is left to send.
-        409 => PendingActionOutcome::Done,
+        // another device): nothing is left to send. A change request is refused with it instead,
+        // when the page was answered or replaced meanwhile or its chat is closed.
+        409 if kind != PendingActionKind::PageChange => PendingActionOutcome::Done,
         404 => PendingActionOutcome::Failed(match kind {
-            PendingActionKind::PageSend | PendingActionKind::PageArchive => {
-                "The page is no longer on its computer.".to_string()
-            }
+            PendingActionKind::PageSend
+            | PendingActionKind::PageArchive
+            | PendingActionKind::PageChange => "The page is no longer on its computer.".to_string(),
             PendingActionKind::ShareLink => failed_default(kind),
         }),
         408 | 429 => PendingActionOutcome::TryAgain(
@@ -125,6 +134,7 @@ fn failed_default(kind: PendingActionKind) -> String {
     match kind {
         PendingActionKind::PageSend => "Ghostex did not take the answers.",
         PendingActionKind::PageArchive => "Ghostex did not archive the page.",
+        PendingActionKind::PageChange => "Ghostex did not take the change request.",
         PendingActionKind::ShareLink => "Ghostex could not create the link.",
     }
     .to_string()
@@ -152,6 +162,31 @@ pub fn pending_action_call_outcome(
             })
         }
     }
+}
+
+/// How long one try of `action` waits: longer for a change request that brings pictures the page
+/// had not saved yet, which a slow link to another computer takes a while to carry.
+pub fn pending_action_try_timeout_ms(action: &PendingAction) -> u64 {
+    PENDING_ACTION_TRY_TIMEOUT_MS + action.body.len() as u64 / 50
+}
+
+/// The words of a change request, from its body.
+pub fn page_change_note(body: &str) -> String {
+    serde_json::from_str::<serde_json::Value>(body)
+        .ok()
+        .and_then(|body| body["note"].as_str().map(str::to_string))
+        .unwrap_or_default()
+}
+
+/// `action` without the pictures its change request brings, for keeping on this computer when they
+/// are too large for it. The words stay; gxserver names each picture as not sent.
+pub fn without_pictures(action: &PendingAction) -> Option<PendingAction> {
+    let mut body = serde_json::from_str::<serde_json::Value>(&action.body).ok()?;
+    body.as_object_mut()?.remove("images")?;
+    Some(PendingAction {
+        body: body.to_string(),
+        ..action.clone()
+    })
 }
 
 /// Which kind a Live page's posted body (`{"answers": …}`) is: Archive when it only says the page
@@ -197,6 +232,8 @@ pub fn pending_action_row(action: &PendingAction) -> PendingActionRow {
         (PendingActionKind::PageSend, true) => "Answers not sent",
         (PendingActionKind::PageArchive, false) => "Archiving page",
         (PendingActionKind::PageArchive, true) => "Page not archived",
+        (PendingActionKind::PageChange, false) => "Sending your change request",
+        (PendingActionKind::PageChange, true) => "Change request not sent",
         (PendingActionKind::ShareLink, false) => "Creating share link",
         (PendingActionKind::ShareLink, true) => "Share link not created",
     };
@@ -207,12 +244,34 @@ pub fn pending_action_row(action: &PendingAction) -> PendingActionRow {
         subject: if subject.is_empty() {
             match action.kind {
                 PendingActionKind::ShareLink => "Share link",
-                PendingActionKind::PageSend | PendingActionKind::PageArchive => "Live page",
+                PendingActionKind::PageSend
+                | PendingActionKind::PageArchive
+                | PendingActionKind::PageChange => "Live page",
             }
             .to_string()
         } else {
             subject.to_string()
         },
-        failure: action.failure.clone(),
+        failure: action
+            .failure
+            .as_deref()
+            .map(|reason| failure_words(action, reason)),
     }
+}
+
+/// The failed row's tooltip: the reason, and for a change request what the user wrote, which a page
+/// that was answered or is gone has no box for.
+fn failure_words(action: &PendingAction, reason: &str) -> String {
+    const SHOWN_CHARS: usize = 600;
+    if action.kind != PendingActionKind::PageChange {
+        return reason.to_string();
+    }
+    let note = page_change_note(&action.body);
+    let shown: String = note.chars().take(SHOWN_CHARS).collect();
+    let more = if shown.len() < note.len() {
+        "\u{2026}"
+    } else {
+        ""
+    };
+    format!("{reason} You wrote: \u{201c}{shown}{more}\u{201d}")
 }

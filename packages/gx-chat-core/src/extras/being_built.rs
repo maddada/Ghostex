@@ -289,19 +289,21 @@ fn updating_page_entries(
         {
             continue;
         }
+        let known = state
+            .session
+            .resource_index
+            .view()
+            .page_by_id_ignore_ascii_case(&pending.id);
+        if pending.from_page && known.is_none() {
+            continue;
+        }
         seen_lower.insert(lower.clone());
         let trimmed = pending.title.trim().to_ascii_lowercase();
         if !trimmed.is_empty() {
             raw_titles.insert(trimmed);
         }
-        let url = crate::questions::open_questions::page_url(state, &pending.id).or_else(|| {
-            state
-                .session
-                .resource_index
-                .view()
-                .page_by_id_ignore_ascii_case(&pending.id)
-                .and_then(|e| e.url.clone())
-        });
+        let url = crate::questions::open_questions::page_url(state, &pending.id)
+            .or_else(|| known.and_then(|e| e.url.clone()));
         out.push(build_row(
             &pending.id,
             &pending.title,
