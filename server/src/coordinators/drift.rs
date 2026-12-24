@@ -1338,14 +1338,7 @@ pub fn coordinator_drift_delivery(
                     .and_then(Value::as_str)
                     .unwrap_or_default();
                 let repo = crate::domain::DomainRepository::new(db, server_id);
-                let since = super::turns::read_turn_starts(db)
-                    .remove(&format!("{}:{}", key.0, key.1))
-                    .map(|(_, current)| current);
-                if let Some(leftover) = super::smoke_sessions::leftover_sessions_note(
-                    &repo,
-                    std::slice::from_ref(key),
-                    since.as_deref(),
-                ) {
+                if let Some(leftover) = super::smoke_sessions::leftover_sessions_note(&repo, key) {
                     let now_ms = chrono::Utc::now().timestamp_millis();
                     let same_leftovers =
                         record.leftovers_digest.as_deref() == Some(leftover.as_str());

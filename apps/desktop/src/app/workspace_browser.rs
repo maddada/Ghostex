@@ -1,5 +1,6 @@
 //! Which Browser profile a workspace's tabs use, and the wait for its disk-backed context.
 use crate::app::gx_store::ComputerMark;
+use crate::app::window::native_modal_kit::ComputerGlyph;
 use crate::cef::WorkspaceBrowserContextState;
 use crate::*;
 use futures::FutureExt as _;
@@ -173,7 +174,10 @@ impl GhostexGpuiApp {
         let project = self.browser_tabs_project_id.as_deref();
         if let Some(name) = project.and_then(|project| self.space_sign_ins_name(project)) {
             let asset = "titlebar/user.svg";
-            return Some(ComputerMark { asset, name });
+            return Some(ComputerMark {
+                icon: ComputerGlyph::bare(asset),
+                name,
+            });
         }
         let workspace_id = self.browser_project_workspace_id()?;
         let workspace = self
@@ -181,7 +185,7 @@ impl GhostexGpuiApp {
             .workspaces
             .get(&workspace_id)?;
         Some(ComputerMark {
-            asset: workspace_icon_asset(workspace.icon_id()),
+            icon: ComputerGlyph::bare(workspace_icon_asset(workspace.icon_id())),
             name: workspace.name.clone(),
         })
     }

@@ -284,6 +284,12 @@ pub fn plan_remote_session_action(
         "setSessionPinned" | "setSessionParked" | "setSessionTag" | "setSessionFavorite" => {
             let (flags, then_sleep) = session_flags_of(message, sleep_session_when_parking)?;
             let params = flags.to_params(&session);
+            // The row showed the press at once, so a refusal has to say that it went back.
+            let refused = super::press::session_press(message, 0).map(|press| RemoteFailureToast {
+                level: ToastLevel::Error,
+                title: press.failure_title,
+                description: Some(press.failure_description),
+            });
             match then_sleep {
                 // "A fire-and-forget remote update can race a response-backed sleep request", so a
                 // park that also sleeps WAITS for the flag before it sleeps, and a failed flag stops
@@ -291,13 +297,13 @@ pub fn plan_remote_session_action(
                 true => (
                     RemoteActionKind::ParkThenSleep,
                     vec![
-                        RemoteLeg::awaited("/api/updateSession", params, None),
+                        RemoteLeg::awaited("/api/updateSession", params, refused),
                         lifecycle_leg(&session, LifecycleCall::Sleep),
                     ],
                 ),
                 false => (
                     RemoteActionKind::Flags,
-                    vec![RemoteLeg::fire_and_forget("/api/updateSession", params)],
+                    vec![RemoteLeg::awaited("/api/updateSession", params, refused)],
                 ),
             }
         }
