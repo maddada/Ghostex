@@ -28,7 +28,7 @@
 //! because plain words like "Q2310: merge" settle the question they name (`said_in`).
 //!
 //! CDXC:LivePages 2026-12-23 SEE-ALSO:
-//! kit/send_one.js (the button and the folded line), packages/gx-chat-core/src/transcript/page_card.rs
+//! kit/send_one.js (the button and the folded line; its `ONE_HOLD` is `UNSEND_WINDOW_MS`), packages/gx-chat-core/src/transcript/page_card.rs
 //! (reads the message), packages/find/src/scan/prompt_text.rs, coordinators/brief.rs
 //! (`CONTROL_MARKERS`), ghostex_cli/page.rs (`ghostex page card`), ghostex_cli/visual_guide.md and
 //! coordinators/playbook_chapters.md (what the agent does with one card).

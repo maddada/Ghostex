@@ -3,7 +3,7 @@
 //! (`apps/desktop/views/manage/embed.tsx`) as a normal child of the document area, showing that
 //! one file.
 
-use gpui::{AnyElement, Context, IntoElement as _};
+use gpui::{AnyElement, Context, IntoElement as _, ParentElement as _, Styled as _, div};
 
 use super::state::DocsFileKind;
 use crate::GhostexGpuiApp;
@@ -114,9 +114,24 @@ impl GhostexGpuiApp {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let slot = ProjectWorkareaCefSurfaceSlotKey::Manage;
+        let page_id = self
+            .native_docs_active_page()
+            .and_then(|page| crate::app::window::visual_page_modal::page_id(&page.url));
+        self.native_docs.change_box.keep_for(page_id.as_deref());
         let surface = self.project_workarea_runtime_cef_surface_for_render(slot)?;
+        let page = self
+            .render_project_workarea_runtime_cef_surface(slot, surface, cx)
+            .into_any_element();
+        let Some(change_box) = self.native_docs.change_box.shown() else {
+            return Some(page);
+        };
         Some(
-            self.render_project_workarea_runtime_cef_surface(slot, surface, cx)
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(div().flex_1().min_h_0().w_full().child(page))
+                .child(change_box)
                 .into_any_element(),
         )
     }

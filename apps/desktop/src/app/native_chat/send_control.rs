@@ -91,7 +91,8 @@ impl NativeChatView {
         // CDXC:SessionChat 2026-11-28 SEE-ALSO: the popup replaced this tooltip's gesture rows
         // (Queue, Compact & Send, Interrupt and send now); the user's words are in send_popup.rs.
         // The 2026-11-27 decision to name Tab for Queue, not Hold, is kept there.
-        let popup_ready = !stop && has_draft;
+        let page_box = self.is_page_box();
+        let popup_ready = !stop && has_draft && !page_box;
         let chord = super::keyboard::chat_chord_label;
         let (label, keys): (gpui::SharedString, String) = if stop {
             let label = "Stop the agent";
@@ -102,6 +103,8 @@ impl NativeChatView {
                 label
             };
             (label.into(), String::new())
+        } else if page_box {
+            ("Send to agent".into(), chord("cmd+enter"))
         } else if self.snapshot["sendWillQueue"] == true {
             ("Queue".into(), chord(super::keyboard::send_shortcut()))
         } else {
@@ -167,7 +170,7 @@ impl NativeChatView {
                     .on_mouse_down(
                         gpui::MouseButton::Left,
                         cx.listener(move |this, _, window, cx| {
-                            if !stop {
+                            if !stop && !page_box {
                                 this.begin_send_hold(window, cx);
                             }
                         }),
@@ -193,7 +196,7 @@ impl NativeChatView {
                         }),
                     )
             })
-            .when(!stop, |this| {
+            .when(!stop && !page_box, |this| {
                 this.on_mouse_down(
                     gpui::MouseButton::Right,
                     cx.listener(move |this, _: &gpui::MouseDownEvent, _, cx| {
@@ -227,7 +230,7 @@ impl NativeChatView {
             .into_any_element();
         // The one-time tip's dot sits on Send's corner, never on Stop; an open tip stays open
         // when Send turns into Stop under it (send_tip.rs).
-        let show_dot = !stop && super::send_tip::send_tip_pending();
+        let show_dot = !stop && !page_box && super::send_tip::send_tip_pending();
         if !show_dot && !self.send_tip_open {
             return button;
         }
