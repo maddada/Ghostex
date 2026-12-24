@@ -6,9 +6,10 @@
 //! name. "unsend"". Picked on the Live page (Q2385 to Q2388) and in its notes: the arrow and the
 //! countdown stand beside the message ("beside"); "Esc and Ctrl+Z" take it back and leave the
 //! agent running; answers to an agent's question never wait ("Messages only"); the time is "off or
-//! let them pick the time by inputting in a text box. let's please add it set to 3 seconds enabled
-//! by default. with button like 3 dots next to it to "disable undo""; and "even interrupt and send
-//! should have this undo thing please", so the agent is stopped only when the wait is over.
+//! let them pick the time by inputting in a text box. let's please add it [...] enabled by
+//! default. with button like 3 dots next to it to "disable undo""; and "even interrupt and send
+//! should have this undo thing please", so the agent is stopped only when the wait is over. The
+//! default is 5 seconds since 2026-12-24 ("looks great make it 5s by default"), 3 before that.
 //!
 //! CDXC:SessionChat 2026-12-24 DECISION:
 //! User: "clicking on the timer itself, like hovering on it, should show an up arrow, and if you
@@ -56,7 +57,7 @@ use crate::wire::{ChatRpcMethod, RpcOutcome};
 /// Settings > Chat > Unsend, and the seconds under it.
 pub const SETTING: &str = "chatUnsend";
 pub const SECONDS_SETTING: &str = "chatUnsendSeconds";
-const DEFAULT_SECONDS: f64 = 3.0;
+const DEFAULT_SECONDS: f64 = 5.0;
 
 /// The `unsendMs` a send from the chat box carries, from the saved settings: 0 while Unsend is off.
 /// A missing or unreadable number is the default and one out of range is the nearest that fits, so

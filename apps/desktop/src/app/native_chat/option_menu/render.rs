@@ -1,6 +1,8 @@
 use super::super::{appearance::ChatAppearance, mode_section};
 use super::window::ChatOptionMenuPanel;
-use crate::app::helpers::menu_letters::{lettered_label, picked_menu_letter, types_a_character};
+use crate::app::helpers::menu_letters::{
+    menu_key_cell, menu_row_key, menu_tile_letter, picked_menu_letter, types_a_character,
+};
 use crate::app::window::native_modal_kit::SideListPlace;
 use ghostex_gx_core::menu_letters::MenuRowLetters;
 use gpui::prelude::FluentBuilder as _;
@@ -16,6 +18,22 @@ pub(super) const BADGE_SIZE: f32 = 14.0;
 pub(super) const INFO_ICON: f32 = 14.0;
 
 impl ChatOptionMenuPanel {
+    /// Scrolls a row its letter picked into view, so "Are you sure?" is seen asking. It moves the
+    /// list now, not at the next paint as `scroll_to_item` does: a submenu that opens in the same
+    /// key press sits beside where its row is.
+    fn show_row(&self, index: usize) {
+        let Some(row) = self.scroll.bounds_for_item(index) else {
+            return;
+        };
+        let (view, mut offset) = (self.scroll.bounds(), self.scroll.offset());
+        if row.top() + offset.y < view.top() {
+            offset.y = view.top() - row.top();
+        } else if row.bottom() + offset.y > view.bottom() {
+            offset.y = view.bottom() - row.bottom();
+        }
+        self.scroll.set_offset(offset);
+    }
+
     fn activate(
         &mut self,
         index: usize,
@@ -361,10 +379,13 @@ impl ChatOptionMenuPanel {
                             .line_clamp(2)
                             .text_size(px(super::geometry::QUICK_TILE_TEXT * scale))
                             .line_height(px(14.0 * scale))
-                            .child(lettered_label(
-                                label,
-                                letters.letter(index, Some(tile_index)),
-                            )),
+                            .child(label),
+                    )
+                    .relative()
+                    .children(
+                        letters
+                            .letter(index, Some(tile_index))
+                            .map(|letter| menu_tile_letter(letter, foreground.into(), scale)),
                     )
                     .on_click(cx.listener(move |this, _, _window, cx| {
                         cx.stop_propagation();
@@ -577,14 +598,15 @@ impl ChatOptionMenuPanel {
                 };
                 self.activate(index, true, window, cx);
             }
-            // An action's underlined letter does what a click on it does.
+            // An action's letter does what a click on it does.
             _ if types_a_character(&event.keystroke) => {
                 if let Some((index, tile)) = picked_menu_letter(event)
                     .and_then(|letter| self.letters().picks(letter))
                     .filter(|(index, _)| !self.row_is_armed(*index))
                 {
                     self.selected = Some(index);
-                    // A row that asks "Are you sure?" is seen asking.
+                    self.show_row(index);
+                    // In place of a scroll Home or an arrow asked for that has not run yet.
                     self.scroll.scroll_to_item(index);
                     match tile {
                         Some(tile) => {
@@ -630,6 +652,8 @@ impl Render for ChatOptionMenuPanel {
             .overflow_y_scroll()
             .track_scroll(&self.scroll);
         let letters = self.letters();
+        // A menu with an arrow or a tick keeps their column in every row, so its keys line up.
+        let right_marks = self.rows.iter().any(super::geometry::has_right_mark);
         for (index, row) in self.rows.iter().enumerate() {
             if row["snoozePicker"].is_object() {
                 body = body.children(self.snooze_picker.clone());
@@ -874,12 +898,7 @@ impl Render for ChatOptionMenuPanel {
                             .flex()
                             .items_center()
                             .gap(px(6.0 * scale))
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .text_ellipsis()
-                                    .child(lettered_label(label, letter)),
-                            )
+                            .child(div().min_w_0().text_ellipsis().child(label))
                             // A pick-several ask's recommended answer keeps its star.
                             .when(row["pick"] == true && row["recommended"] == true, |this| {
                                 this.child(
@@ -985,17 +1004,17 @@ impl Render for ChatOptionMenuPanel {
                         }),
                 );
             }
-            if let Some(detail) = row["detail"].as_str() {
+            if let Some(value) = super::geometry::row_value(row) {
                 item = item.child(
                     div()
                         .text_size(px(12.0 * scale))
                         .text_color(foreground.opacity(0.58))
-                        .child(detail.to_owned()),
+                        .child(value.to_owned()),
                 );
             }
-            // An unchecked row with a hotkey drops its empty check slot, so the hotkey sits on the
-            // right edge like the hotkeys of rows that cannot be checked.
-            let empty_check_beside_hotkey = row["checked"] == false && row["detail"].is_string();
+            if let Some(key) = menu_row_key(letter, super::geometry::row_hotkey(row)) {
+                item = item.child(menu_key_cell(key, foreground.into(), scale));
+            }
             if row["toggle"] == true {
                 // A row that turns something on or off draws the app's switch (the Mode menu's
                 // "Restart in Bypass when idle", chat core `menus/mode_restart.rs`).
@@ -1021,7 +1040,7 @@ impl Render for ChatOptionMenuPanel {
                     )
                     .flex_shrink_0(),
                 );
-            } else if children || (row.get("checked").is_some() && !empty_check_beside_hotkey) {
+            } else if right_marks {
                 item = item.child(div().flex_shrink_0().size(px(m.icon * scale)).when(
                     children || row["checked"] == true,
                     |item| {

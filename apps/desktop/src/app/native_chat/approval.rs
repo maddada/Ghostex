@@ -161,17 +161,14 @@ impl NativeChatView {
             );
         }
         let hints = self.snapshot["showShortcutLabels"] != false;
+        let approve_keys = super::keyboard::chat_chord_label("cmd+enter");
         let footer_end: Vec<AnyElement> = [
             ("approval-deny", "Deny", ToneButton::Secondary, "Esc", ""),
             (
                 "approval-allow",
                 "Allow",
                 ToneButton::Primary,
-                if super::keyboard::chat_mac_keys() {
-                    "⌘ ↵"
-                } else {
-                    "Ctrl ↵"
-                },
+                approve_keys.as_str(),
                 "1",
             ),
         ]

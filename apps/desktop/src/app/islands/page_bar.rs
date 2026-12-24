@@ -166,7 +166,7 @@ impl IslandsStage {
                 "reload",
                 BROWSER_ICON_RELOAD,
                 "Reload",
-                "⌘R",
+                "cmd+r",
                 PageWish::Reload,
                 true,
             )
@@ -177,12 +177,19 @@ impl IslandsStage {
             .flex()
             .items_center()
             .gap(px(GAP))
-            .child(press("back", back, "Back", "⌘[", PageWish::Back, face.back))
+            .child(press(
+                "back",
+                back,
+                "Back",
+                "cmd+[",
+                PageWish::Back,
+                face.back,
+            ))
             .child(press(
                 "forward",
                 forward,
                 "Forward",
-                "⌘]",
+                "cmd+]",
                 PageWish::Forward,
                 face.forward,
             ))

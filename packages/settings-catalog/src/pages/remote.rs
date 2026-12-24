@@ -1,6 +1,28 @@
 use crate::json::opt;
 use crate::rows::{row, section, Page, Section};
 
+/// The pages Settings > Devices lists, in order: the section each one shows (and is searched by),
+/// and its name. The section's id is also the page's id in the desktop, except Overview's, which
+/// keeps the old page's id `remote`.
+/// SEE-ALSO: apps/desktop/src/app/window/settings_modal/model.rs (`SettingsTabId::devices_section`).
+pub const DEVICES_PAGES: [(&str, &str); 7] = [
+    ("yourComputers", "Overview"),
+    ("easyConnect", "Pairing & access"),
+    ("remoteMachines", "Saved computers"),
+    ("currentMachine", "This computer"),
+    ("tailscale", "Tailscale"),
+    ("remoteScreen", "Remote screen"),
+    ("remoteAdvanced", "Advanced"),
+];
+
+/// The name of the Devices page that shows `section`.
+pub fn devices_page_title(section: &str) -> Option<&'static str> {
+    DEVICES_PAGES
+        .iter()
+        .find(|(id, _)| *id == section)
+        .map(|(_, title)| *title)
+}
+
 pub(crate) fn page() -> Page {
     Page {
         id: "remote",
@@ -133,7 +155,7 @@ pub(crate) fn remote_advanced() -> Section {
             row(
                 "allowedClientKeys",
                 "Allowed client keys",
-                "Client keys allowed to connect; empty allows any device that scanned the code.",
+                "Client keys allowed to connect. A device you pair is added by itself; empty lets no device in.",
             ),
             row(
                 "pairingAddress",

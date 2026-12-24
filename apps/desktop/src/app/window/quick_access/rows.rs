@@ -296,36 +296,15 @@ fn status_dot(p: &QuickAccessPalette, lit: bool) -> gpui::Div {
         .bg(hsla(if lit { p.status_dot_open } else { p.status_dot }))
 }
 
-/// A formatted accelerator (`⌘⇧T`, `Ctrl+Shift+T`) as one keycap per key.
+/// A row's hotkey, as plain key icons (CDXC:Hotkeys 2026-12-24 in settings-catalog key_icons.rs).
 pub(crate) fn hotkey_keycaps(p: &QuickAccessPalette, label: &str) -> AnyElement {
-    let mut keys: Vec<String> = Vec::new();
-    if label.contains('+') && label.chars().count() > 1 {
-        keys.extend(
-            label
-                .split(['+', ' '])
-                .filter(|part| !part.is_empty())
-                .map(str::to_string),
-        );
-    } else {
-        // Mac labels have no separator: a symbol is its own key, a run of letters or digits (`F12`) is one key.
-        for character in label.chars().filter(|character| !character.is_whitespace()) {
-            match keys.last_mut() {
-                Some(last)
-                    if character.is_ascii_alphanumeric()
-                        && last
-                            .chars()
-                            .all(|previous| previous.is_ascii_alphanumeric()) =>
-                {
-                    last.push(character)
-                }
-                _ => keys.push(character.to_string()),
-            }
-        }
-    }
-    h_flex()
+    div()
         .flex_shrink_0()
-        .gap(px(3.0))
-        .children(keys.iter().map(|key| quick_access_keycap(p, key)))
+        .whitespace_nowrap()
+        .text_size(px(13.0))
+        .line_height(px(20.0))
+        .text_color(hsla(p.muted))
+        .child(SharedString::from(label.to_string()))
         .into_any_element()
 }
 
