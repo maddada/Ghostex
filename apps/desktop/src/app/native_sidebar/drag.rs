@@ -94,11 +94,29 @@ impl GhostexGpuiApp {
         if source.kind == super::flow::LANE_DRAG {
             if target_kind == "space" {
                 self.aim_flow_lane_at_space(source, target_id, cx);
+                return;
             }
+        }
+        #[cfg(not(ghostex_web))]
+        if source.kind == super::flow::PAGE_DRAG && target_kind == "space" {
             return;
         }
         #[cfg(not(ghostex_web))]
-        if source.kind == super::flow::PAGE_DRAG {
+        if target_kind != "space"
+            && self
+                .native_sidebar
+                .listed()
+                .is_some_and(|listed| listed.lists_lanes)
+            && self.aim_flow_drop(
+                source,
+                position,
+                bounds,
+                target_kind,
+                target_id,
+                group_id,
+                cx,
+            )
+        {
             return;
         }
         if source.panes_only {
@@ -222,7 +240,7 @@ impl GhostexGpuiApp {
                 ),
                 // CDXC:Sidebar 2026-10-23 WHY:
                 // The empty list space under the last block is that block's for a session: a session dropped below a session group (often an empty one, whose header is its only row) joins it at the end. This zone took no session before, so a release there under an empty group moved nothing. A collection as the last block takes nothing, as before.
-                "ungroup" => self.gx_store.sidebar_list.view().last_drawn_group_id().map(|group_id| {
+                "ungroup" => self.gx_store.sidebar_list.model().drawn_view().last_drawn_group_id().map(|group_id| {
                     json!({"type": "moveSession", "sessionId": source.id, "groupId": group_id, "position": "after", "zone": ghostex_gx_core::SESSION_DROP_ZONE_LIST_END})
                 }),
                 _ => None,
@@ -366,29 +384,21 @@ impl GhostexGpuiApp {
 
     fn with_native_sidebar_session_drop_landing(&mut self, mut command: Value) -> Option<Value> {
         let stale = |session_id: &str| {
-            self.native_sidebar
-                .snapshot
-                .as_ref()
-                .is_some_and(|snapshot| {
-                    snapshot.groups.iter().any(|group| {
-                        group.is_stale
-                            && group
-                                .sessions
-                                .iter()
-                                .any(|session| session.session_id == session_id)
+            self.native_sidebar.listed().is_some_and(|snapshot| {
+                snapshot.groups.iter().any(|group| {
+                    group.sessions.iter().any(|session| {
+                        session.session_id == session_id && group.is_out_of_reach(session)
                     })
                 })
+            })
         };
         let stale_group = |group_id: &str| {
-            self.native_sidebar
-                .snapshot
-                .as_ref()
-                .is_some_and(|snapshot| {
-                    snapshot
-                        .groups
-                        .iter()
-                        .any(|group| group.is_stale && group.group_id == group_id)
-                })
+            self.native_sidebar.listed().is_some_and(|snapshot| {
+                snapshot
+                    .groups
+                    .iter()
+                    .any(|group| group.is_stale && group.group_id == group_id)
+            })
         };
         {
             let session_id = command["sessionId"].as_str()?;
@@ -482,6 +492,7 @@ impl GhostexGpuiApp {
         if !event.bounds.contains(&event.event.position)
             && self.native_sidebar.drop_command.take().is_some()
         {
+            *event.drag(cx).hint.borrow_mut() = None;
             cx.notify();
         }
     }

@@ -23,6 +23,7 @@ use super::flow_agent::FlowFindsHost;
 use super::flow_new_chats::FlowNewChatsHost;
 use super::flow_sidebar::FlowSidebarHost;
 use super::host::now_ms;
+use super::lane_list::LaneListHost;
 use super::rpc::gx_rpc;
 use super::unified_sidebar::unified_machines;
 use crate::GhostexGpuiApp;
@@ -52,6 +53,7 @@ pub(crate) struct FlowLanesHost {
     /// Or only the web pages that have a row.
     pub(super) held_pages: bool,
     pub(super) sidebar: FlowSidebarHost,
+    pub(super) drawn: LaneListHost,
     pub(super) new_chats: FlowNewChatsHost,
     pub(super) finds: FlowFindsHost,
     /// The chat with Flow this window opened last.
@@ -311,7 +313,6 @@ impl GhostexGpuiApp {
                     request: host.request + 1,
                     // The chats still empty are where they were when Flow comes back.
                     new_chats: host.new_chats,
-                    sidebar: host.sidebar.while_in_classic(),
                     ..FlowLanesHost::default()
                 };
                 self.gx_store.unified_sidebar.forget_lanes();
@@ -323,6 +324,7 @@ impl GhostexGpuiApp {
             self.gx_store.flow_lanes.running = true;
             self.native_sidebar.unified = None;
             self.gx_store_start_flow_sidebar();
+            self.gx_store_build_flow_rows(cx);
             self.gx_store_refresh_flow_lanes(cx);
         }
         // Without the HUD no row can be drawn, and the lists would miss this change: they start

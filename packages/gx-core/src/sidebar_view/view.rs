@@ -334,6 +334,33 @@ pub struct GroupCore {
     /// sessions show in their project is on (`worktree_fold.rs`): the header's Delete Worktree
     /// submenu lists them, and a folded row's menus act on its worktree's project.
     pub folded_worktrees: Vec<FoldedWorktree>,
+    /// The group is a lane of Ghostex Flow, or its chats without one (`lanes.rs`).
+    pub lane: Option<LaneView>,
+}
+
+/// What a lane's header draws, where a project's has its icon and its folder's facts.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LaneView {
+    /// The chat the header stands for, which is not among the group's rows.
+    ///
+    /// CDXC:Islands 2026-12-23 DECISION: User (Q11): a lane's row is its coordinator, so clicking the lane opens the coordinator and it is not listed again among the lane's chats.
+    pub lead: Option<SessionView>,
+    /// The lead's dots; folded, the one most urgent dot of all the lane's chats.
+    pub status: FoldedStatus,
+    /// Something typed and not sent is in the lead, or in one of the chats and the lane is folded.
+    pub draft: bool,
+    /// The user is in one of its chats and the lane is folded.
+    pub holds_focus: bool,
+    pub plan: super::lanes::LanePlan,
+}
+
+/// A web page open in the window that is in no lane.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LanePage {
+    pub id: String,
+    pub title: String,
+    pub address: String,
+    pub focused: bool,
 }
 
 /// A worktree project drawn inside its parent project's group (`GroupCore::folded_worktrees`).
@@ -664,6 +691,33 @@ pub struct RowNesting {
     pub team_status: FoldedStatus,
 }
 
+impl RowNesting {
+    /// Drops what a coordinator's row says about its threads' branches.
+    ///
+    /// CDXC:Islands 2026-12-23 DECISION: User (Q19), of folders and worktrees in Ghostex Flow: "i don't want anything in ghostex flow about this. let the agent handle it." So no thread in a lane offers to clean up its branch, and no coordinator tells what was cleaned up.
+    pub(super) fn leave_folders_to_the_agent(&mut self) {
+        self.cleanup_offers = 0;
+        self.auto_cleaned = 0;
+        self.auto_cleaned_undo = 0;
+        self.auto_kept = 0;
+        self.auto_kept_reasons = 0;
+        self.cleanup_in_banner = true;
+    }
+
+    /// Draws the row `levels` higher: the rows above it that made those levels are gone.
+    pub(super) fn lift(&mut self, levels: u8) {
+        if levels == 0 {
+            return;
+        }
+        // Level 0 has no line.
+        let up = |lines: u8| (lines >> levels) & !1;
+        self.depth = self.depth.saturating_sub(levels);
+        self.passing_lines = up(self.passing_lines);
+        self.lines_below = up(self.lines_below);
+        self.last_child &= self.depth > 0;
+    }
+}
+
 /// Which status dots a folded coordinator's stack draws, counted as the computer tabs count them
 /// (`group_summary`): a row with a pending question, or a thread waiting on the user, is pink, not
 /// blue.
@@ -703,6 +757,23 @@ impl FoldedStatus {
             self.attention = false;
         }
         self.background_work |= row.shows_background_work();
+    }
+
+    /// One dot at most: what waits for the user first, then what runs.
+    pub(crate) fn most_urgent(self) -> Self {
+        let mut one = Self::default();
+        if self.approval {
+            one.approval = true;
+        } else if self.question {
+            one.question = true;
+        } else if self.attention {
+            one.attention = true;
+        } else if self.working {
+            one.working = true;
+        } else {
+            one.background_work = self.background_work;
+        }
+        one
     }
 
     /// Whether the stack draws any dot.

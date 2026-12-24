@@ -11999,12 +11999,20 @@ unsent message. When two lanes have the same name, rest the pointer on one to se
 An open lane has its pinned chats under **Pinned** and the others under **Chats**. The threads its
 coordinator started are under **Threads** on top, folded until you click it, with how many work or
 wait for you; the older ones are behind a row at its end, as in Classic. A lane with nothing pinned
-and no threads lists its chats without headings. A lane with many chats keeps
-the resting ones behind a row at the end of Chats, and a chat you park or snooze goes there at once; the row
-says how many older, parked and snoozed chats it holds.
+and no threads lists its chats without headings. All its chats are listed, however old, and the ones
+you park or snooze have headings of their own, as in Classic.
+
+The rest of the list works as in Classic too. Drag a chat to change its place in its lane, or onto
+Pinned to pin it. **Sort & Filter** in the sidebar's ☰ menu has Session order, Pinned order and the
+tags, and, with other computers connected, **Show only computers** to list the chats of some
+computers alone. **Collapse All**, below it, folds every lane. Cmd-click or Shift-click chats to
+select several, then right-click one for what to do with all of them. A lane's name stays in view
+while you scroll through its chats, its arrow beside the new chat button picks what to start in the
+lane, and its right-click menu has **Sleep Inactive** and **Close Inactive**.
+
 **Ungrouped** is always last and holds the chats in no lane: **Recent** has the ones that
 run or wait for you and the new ones you have not written in yet, **More chats** all the others,
-then the web pages open in no lane. Point at a lane or at Ungrouped and click **+** for a new chat
+and **Web pages** the pages open in no lane. Point at a lane or at Ungrouped and click **+** for a new chat
 there. The chat with Ghostex AI is not listed: it opens with its button on the rail.
 
 The rail's **Hermes**, **GBots** and **Autopilot** buttons work as in Classic: their list takes the

@@ -1,20 +1,22 @@
-//! Ghostex Flow's sidebar: which rows it lists and how the user left it. gx-core's `flow_lanes`
-//! works the rows out of the lanes (flow_lanes.rs); this keeps the folds, brings a chat's row on
-//! screen and picks the Space it is in. native_sidebar/flow/ draws them.
+//! Ghostex Flow's sidebar: which lanes it lists and how the user left them. gx-core's `flow_lanes`
+//! works them out (flow_lanes.rs); this keeps their folds, brings a chat's row on screen and picks
+//! the Space it is in. lane_list.rs hands them to the sidebar's list.
 
 use std::sync::Arc;
 
 use ghostex_gx_core::flow_lanes::{
-    FLOW_SIDEBAR_STATE_KEY, FlowChat, FlowFold, FlowLane, FlowList, FlowMark, FlowPageRow, FlowRow,
-    FlowScope, FlowSidebarState, FlowSpaceRef, FlowSpaceTile, flow_lane_groups, flow_lane_tooltip,
-    flow_scope, flow_sidebar, flow_space_to_show, flow_spaces, flow_tiles,
+    FLOW_SIDEBAR_STATE_KEY, FLOW_UNGROUPED_GROUP, FlowChat, FlowFold, FlowLane, FlowList, FlowMark,
+    FlowScope, FlowSidebarState, FlowSpaceRef, FlowSpaceTile, flow_groups, flow_lane_groups,
+    flow_lane_of_group, flow_lane_tooltip, flow_scope, flow_space_to_show, flow_spaces, flow_tiles,
 };
 use ghostex_gx_core::{
-    MachineId, ProjectTooltip, SessionKey, SidebarMode, SidebarUiIntent, sidebar_mode_of_row,
+    LOCAL_MACHINE_ID, LaneGroups, LanePage, MachineId, ProjectTooltip, SessionKey, SidebarMode,
+    SidebarUiIntent, sidebar_mode_of_row,
 };
 
 use super::host::now_ms;
 use super::sidebar_ui_storage::{read_preference_value, write_client_document_value};
+use super::unified_sidebar::unified_machines;
 use crate::GhostexGpuiApp;
 use crate::app::native_sidebar::flow::{AgentRow, FlowView};
 
@@ -22,8 +24,6 @@ use crate::app::native_sidebar::flow::{AgentRow, FlowView};
 pub(crate) struct FlowSidebarHost {
     state: FlowSidebarState,
     pub(super) scope: FlowScope,
-    /// Folded, with their rows still there until they have closed.
-    closing: Vec<FlowFold>,
     /// Where the user is while that is no chat, as the rows have it.
     pub(super) mark: Option<FlowMark>,
     /// A row to bring on screen once a list has it.
@@ -36,23 +36,16 @@ pub(crate) struct FlowSidebarHost {
     unsaved: u64,
 }
 
-impl FlowSidebarHost {
-    /// What the window keeps of it while it shows Classic: which threads are open. That is not
-    /// saved, and only a start of the app folds them again.
-    pub(super) fn while_in_classic(self) -> Self {
-        let mut kept = Self::default();
-        kept.state.open_coordinators = self.state.open_coordinators;
-        kept
-    }
+/// What the picked computers are kept by.
+fn computer_id(machine: &MachineId) -> String {
+    machine.remote_id().unwrap_or(LOCAL_MACHINE_ID).to_string()
 }
 
 impl GhostexGpuiApp {
     pub(super) fn gx_store_start_flow_sidebar(&mut self) {
         let saved = read_preference_value(FLOW_SIDEBAR_STATE_KEY).unwrap_or_default();
         let host = &mut self.gx_store.flow_lanes.sidebar;
-        let open_coordinators = std::mem::take(&mut host.state.open_coordinators);
         host.state = FlowSidebarState::parse(saved.as_deref());
-        host.state.open_coordinators = open_coordinators;
         host.classic_shows_hidden = self.gx_store.sidebar_ui.state().show_hidden;
     }
 
@@ -86,11 +79,7 @@ impl GhostexGpuiApp {
     pub(super) fn gx_store_stop_flow_sidebar(&mut self, cx: &mut gpui::Context<Self>) {
         self.gx_store_flush_flow_sidebar();
         self.native_sidebar.flow = Default::default();
-        // Classic's list starts higher. Its headers, as they were last drawn, would seem to have
-        // been scrolled past, and one of them would stand still at the top (sticky.rs).
-        self.native_sidebar.group_bounds.clear();
-        self.native_sidebar.session_card_bounds.clear();
-        cx.notify();
+        self.gx_store_unlist_lanes(cx);
     }
 
     /// The web pages that have a row changed: one opened, closed, went to a lane or got the focus,
@@ -120,7 +109,7 @@ impl GhostexGpuiApp {
         let mark = self.islands_flow_mark(cx);
         let pages = self.islands_lone_pages().iter();
         let pages: Vec<_> = pages
-            .map(|page| FlowPageRow {
+            .map(|page| LanePage {
                 id: page.id.to_string(),
                 title: page.title.to_string(),
                 address: page.address.to_string(),
@@ -129,6 +118,10 @@ impl GhostexGpuiApp {
             .collect();
         let store = &mut self.gx_store;
         let Some(list) = store.flow_lanes.list.clone() else {
+            // Until the lanes are read the sidebar says that they load, not Classic's projects.
+            if store.flow_lanes.running() {
+                self.gx_store_list_lanes(LaneGroups::default(), cx);
+            }
             return;
         };
         let host = &mut store.flow_lanes.sidebar;
@@ -140,13 +133,15 @@ impl GhostexGpuiApp {
         );
         let another_scope = host.scope != scope;
         host.scope = scope;
-        let mut rows = flow_sidebar(
+        let computers = unified_machines(&store.core, &store.sidebar_list.last_inputs);
+        let computers: Vec<_> = computers.iter().map(|(id, _)| computer_id(id)).collect();
+        let mut lanes = flow_groups(
             &list,
-            &pages,
+            pages,
             mark.as_ref(),
             &host.scope,
             &host.state,
-            &host.closing,
+            &computers,
             now_ms(),
         );
         let spaces = host.scope.has_space_row().then(|| {
@@ -160,30 +155,25 @@ impl GhostexGpuiApp {
                 let lane = list.lane(id);
                 lane.is_some_and(|lane| self.gx_store_flow_lane_hidden_in_classic(lane))
             };
-            for row in &mut rows.rows {
-                if let FlowRow::Lane(lane) = row {
-                    lane.hidden = lane.hidden || hidden_in_classic(&lane.id);
+            for group in &mut lanes.groups {
+                if let Some(lane) = flow_lane_of_group(&group.group_id) {
+                    group.plan.hidden = group.plan.hidden || hidden_in_classic(lane);
                 }
             }
         }
-        let deadline = [list.deadline_ms, rows.deadline_ms];
         if started {
             self.gx_store_save_flow_sidebar(cx);
         }
-        self.gx_store_book_flow_deadline(deadline.into_iter().flatten().min(), cx);
-        let extra_lines = self.flow_rows_extra_lines(&rows.rows);
-        let agent = AgentRow::of(&list);
-        let suggestions = self.gx_store_flow_suggestions();
-        let view = FlowView::new(
-            rows.rows,
-            rows.blocks,
-            extra_lines,
+        self.gx_store_list_lanes(lanes, cx);
+        let lanes_deadline = self.gx_store.sidebar_list.model().lanes_deadline_ms();
+        let deadline = list.deadline_ms.into_iter().chain(lanes_deadline).min();
+        self.gx_store_book_flow_deadline(deadline, cx);
+        let view = FlowView {
             spaces,
-            agent,
-            suggestions,
-        );
-        let shown = self.native_sidebar.flow.view.as_deref();
-        if shown.is_none_or(|shown| !shown.is_same(&view)) {
+            agent: AgentRow::of(&list),
+            suggestions: self.gx_store_flow_suggestions(),
+        };
+        if self.native_sidebar.flow.view.as_deref() != Some(&view) {
             self.native_sidebar.flow.view = Some(Arc::new(view));
             self.notify_native_sidebar(cx);
         }
@@ -247,6 +237,35 @@ impl GhostexGpuiApp {
         Some(space.space.clone())
     }
 
+    /// The connected computers and whether their chats are picked; none while there is one. The
+    /// lanes hold no chats of a computer that is not connected (gx-core `unified_shows_machine`), so
+    /// picking it would empty the list.
+    pub(crate) fn gx_store_flow_computers(&self) -> Vec<(String, String, bool)> {
+        let store = &self.gx_store;
+        let picked = &store.flow_lanes.sidebar.state.computers;
+        let computers = unified_machines(&store.core, &store.sidebar_list.last_inputs);
+        if computers.len() < 2 {
+            return Vec::new();
+        }
+        let row = |(machine, name): (MachineId, String)| {
+            let id = computer_id(&machine);
+            let is_picked = picked.contains(&id);
+            (id, name, is_picked)
+        };
+        computers.into_iter().map(row).collect()
+    }
+
+    pub(crate) fn gx_store_toggle_flow_computer(
+        &mut self,
+        computer: &str,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let host = &mut self.gx_store.flow_lanes.sidebar;
+        host.state.toggle_computer(computer);
+        self.gx_store_save_flow_sidebar(cx);
+        self.gx_store_build_flow_rows(cx);
+    }
+
     pub(crate) fn gx_store_flow_fold_is_open(&self, fold: &FlowFold) -> bool {
         self.gx_store.flow_lanes.sidebar.state.is_open(fold)
     }
@@ -291,61 +310,18 @@ impl GhostexGpuiApp {
     ) {
         let host = &mut self.gx_store.flow_lanes.sidebar;
         folds.retain(|fold| host.state.set_open(fold, open));
-        if folds.is_empty() {
-            return;
-        }
-        self.gx_store_save_flow_sidebar(cx);
-        let duration = self.native_sidebar_fold_duration();
-        for fold in &folds {
-            self.native_sidebar
-                .flow
-                .fold_to(fold.clone(), !open, duration);
-        }
-        let closing = &mut self.gx_store.flow_lanes.sidebar.closing;
-        closing.retain(|known| !folds.contains(known));
-        if !duration.is_zero() {
-            if !open {
-                closing.extend(folds);
-            }
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(duration).await;
-                let _ = this.update(cx, |this, cx| this.gx_store_flow_folds_rest(cx));
-            })
-            .detach();
-        }
-        self.gx_store_build_flow_rows(cx);
-    }
-
-    /// Lets go of the rows whose fold has closed.
-    fn gx_store_flow_folds_rest(&mut self, cx: &mut gpui::Context<Self>) {
-        let flow = &mut self.native_sidebar.flow;
-        flow.forget_resting_folds();
-        let closing = &mut self.gx_store.flow_lanes.sidebar.closing;
-        let before = closing.len();
-        closing.retain(|fold| flow.is_folding(fold));
-        if closing.len() != before {
+        if !folds.is_empty() {
+            self.gx_store_save_flow_sidebar(cx);
             self.gx_store_build_flow_rows(cx);
         }
     }
 
-    /// A coordinator row's own fold: its threads, or its older ones. Returns whether Flow has it.
-    pub(super) fn gx_store_toggle_flow_threads(
-        &mut self,
-        chat: &str,
-        older: bool,
-        cx: &mut gpui::Context<Self>,
-    ) -> bool {
-        if !self.gx_store.flow_lanes.running() {
-            return false;
+    /// The fold of a lane, or of Ungrouped, by its group in the list.
+    pub(super) fn gx_store_flow_fold_of(&self, group_id: &str) -> Option<FlowFold> {
+        match flow_lane_of_group(group_id) {
+            Some(lane) => Some(FlowFold::Lane(lane.to_string())),
+            None => (group_id == FLOW_UNGROUPED_GROUP).then_some(FlowFold::Ungrouped),
         }
-        let chat = chat.to_string();
-        let fold = match older {
-            true => FlowFold::ThreadsOlder(chat),
-            false => FlowFold::Threads(chat),
-        };
-        let open = self.gx_store_flow_fold_is_open(&fold);
-        self.gx_store_set_flow_fold(fold, !open, cx);
-        true
     }
 
     /// Opens what hides a session's row and picks its lane's Space. Returns whether that was Flow's
@@ -394,7 +370,14 @@ impl GhostexGpuiApp {
             self.gx_store.flow_lanes.sidebar.reveal = Some(sidebar_session_id.to_string());
             return true;
         };
-        let opened = self.gx_store.flow_lanes.sidebar.state.reveal(&list, &chat);
+        let fold = match &lane {
+            // A lane's own row is there while the lane is folded.
+            Some(id) if leads(&list, id, &chat) => None,
+            Some(id) => Some(FlowFold::Lane(id.clone())),
+            None => Some(FlowFold::Ungrouped),
+        };
+        let state = &mut self.gx_store.flow_lanes.sidebar.state;
+        let opened = fold.is_some_and(|fold| state.set_open(&fold, true));
         if opened {
             self.gx_store_save_flow_sidebar(cx);
         }
@@ -407,6 +390,20 @@ impl GhostexGpuiApp {
         // Another Space brings the rows with it.
         if opened && shown {
             self.gx_store_build_flow_rows(cx);
+        }
+        if self.islands_sliding(cx) {
+            // The rows wait for the islands to rest, and the row's heading with them.
+            self.gx_store.flow_lanes.sidebar.reveal = Some(sidebar_session_id.to_string());
+            return true;
+        }
+        // Twice, because what folds a row that a filter left out is known once that is lifted.
+        for _ in 0..2 {
+            let list = self.gx_store.sidebar_list.model();
+            let intents = list.lane_reveal_intents(sidebar_session_id, now_ms());
+            if intents.is_empty() {
+                break;
+            }
+            self.gx_store_apply_sidebar_ui_intents(intents, cx);
         }
         true
     }
@@ -502,6 +499,12 @@ fn row_of(list: &FlowList, sidebar_session_id: &str) -> Option<(Option<String>, 
         .into_iter()
         .find(|(_, chat)| is_row(chat, sidebar_session_id))
         .map(|(lane, chat)| (lane.map(|lane| lane.id.clone()), chat.id.clone()))
+}
+
+/// Whether `chat` is the one the row of `lane` stands for.
+fn leads(list: &FlowList, lane: &str, chat: &str) -> bool {
+    let coordinator = list.lane(lane).and_then(|lane| lane.coordinator.as_ref());
+    coordinator.is_some_and(|coordinator| coordinator.id == chat)
 }
 
 fn is_row(chat: &FlowChat, sidebar_session_id: &str) -> bool {

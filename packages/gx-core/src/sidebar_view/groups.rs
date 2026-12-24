@@ -12,6 +12,7 @@ use std::sync::Arc;
 use crate::keys::SessionKey;
 
 use super::inputs::{SectionId, SidebarSettings, SidebarUiState};
+use super::lanes::LanePlan;
 use super::ordering::{held_out_of_working, order_rows_for_display, row_deadline_ms};
 use super::sections::{project_session_sections, SectionLayout};
 use super::tags::matches_session_filters;
@@ -27,6 +28,8 @@ pub(crate) enum GroupKind {
     Project,
     /// A user-made session group inside a project.
     Subgroup,
+    /// A lane of Ghostex Flow, or the chats without one (`lanes.rs`).
+    Lane,
 }
 
 /// The project facts a project group draws.
@@ -122,6 +125,8 @@ pub(crate) struct GroupPlan {
     pub(crate) action_target: Option<PlanActionTarget>,
     /// [`GroupCore::folded_worktrees`]: set by `worktree_fold.rs` (and carried by the merge).
     pub(crate) folded_worktrees: Vec<FoldedWorktreePlan>,
+    /// What makes it a lane (`lanes.rs`), and whether that is open.
+    pub(crate) lane: Option<(LanePlan, bool)>,
 }
 
 /// A worktree project whose rows a parent project's plan took (`worktree_fold.rs`).
@@ -235,8 +240,10 @@ pub(crate) fn build_group(
         .collect();
 
     let is_home = plan.project.as_ref().is_some_and(|project| project.is_home);
+    let lane = plan.lane.as_ref().map(|(lane, _)| lane);
     let GroupLayout {
         mut sessions,
+        mut lead,
         layout,
         tag_filtered_out,
         ..
@@ -245,11 +252,12 @@ pub(crate) fn build_group(
         &plan.storage_id,
         is_active,
         is_home,
+        lane,
         ui,
         settings,
         now_ms,
     );
-    for session in &mut sessions {
+    for session in sessions.iter_mut().chain(&mut lead) {
         if let Some(tally) = session
             .row
             .key
@@ -260,8 +268,15 @@ pub(crate) fn build_group(
             session.nesting.threads = *tally;
         }
         session.thread_of = thread_drawn_apart(&session.row, &session.nesting, coordinator_titles);
+        if lane.is_some() {
+            session.nesting.leave_folders_to_the_agent();
+        }
     }
     let summary = group_summary(&sessions);
+    let collapsed = match &plan.lane {
+        Some((_, open)) => !open,
+        None => ui.collapse.collapsed_groups.contains(&plan.group_id),
+    };
     let core = GroupCore {
         group_id: plan.group_id.clone(),
         storage_id: plan.storage_id.clone(),
@@ -277,7 +292,11 @@ pub(crate) fn build_group(
         is_active,
         project_context: plan.project.as_deref().map(project_context_view),
         summary,
-        collapsed: ui.collapse.collapsed_groups.contains(&plan.group_id),
+        collapsed,
+        lane: plan
+            .lane
+            .as_ref()
+            .map(|(lane, open)| lane.view(lead, *open, &store_rows, is_active, now_ms)),
         hover_actions_expanded: ui
             .collapse
             .expanded_hover_actions
@@ -357,6 +376,8 @@ pub(crate) struct GroupLayout {
     /// The section each of those rows sits under.
     pub(crate) section_by_session: Vec<SectionId>,
     pub(crate) layout: SectionLayout,
+    /// The chat a lane's header stands for, which is not among the rows (`lanes.rs`).
+    pub(crate) lead: Option<SessionView>,
     /// The tag filter is on and left the group empty.
     pub(crate) tag_filtered_out: bool,
 }
@@ -374,6 +395,7 @@ pub(crate) fn lay_out_group_rows(
     storage_id: &str,
     is_active: bool,
     is_home: bool,
+    lane: Option<&LanePlan>,
     ui: &SidebarUiState,
     settings: &SidebarSettings,
     now_ms: u64,
@@ -410,11 +432,14 @@ pub(crate) fn lay_out_group_rows(
         })
         .collect();
     let tag_filtered_out = !ui.selected_tag_filters.is_empty() && sessions.is_empty();
-    // A coordinator (or a lead) is folded unless the user unfolded it during this run.
+    let lane_lead = lane.and_then(|lane| lane.lead.as_deref());
+    // A coordinator (or a lead) is folded unless the user unfolded it during this run. A lane's
+    // own has a heading over its threads for that.
     let folded_coordinators: BTreeSet<String> = sessions
         .iter()
         .filter(|session| session.row.folds_threads())
         .map(|session| session.row.sidebar_session_id.clone())
+        .filter(|id| lane_lead != Some(id.as_str()))
         .filter(|id| !ui.collapse.expanded_coordinators.contains(id))
         .collect();
     let (mut sessions, mut section_by_session) = nest_threads(
@@ -438,10 +463,37 @@ pub(crate) fn lay_out_group_rows(
     if is_home {
         section_collapse.autopilot = false;
     }
-    let layout =
-        project_session_sections(&sessions, &section_by_session, is_active, section_collapse);
+    let lead = lane.and_then(|lane| lane.place_rows(&mut sessions, &mut section_by_session));
+    if let Some(lead) = lane_lead {
+        // Alone in the lane they have no heading, and the lane's own fold is their coordinator's.
+        let alone = section_by_session
+            .iter()
+            .all(|section| *section == SectionId::Threads);
+        section_collapse.threads = !alone && !ui.collapse.expanded_coordinators.contains(lead);
+    }
+    let lead = lead.map(|mut lead| {
+        lead.nesting.collapsed = section_collapse.threads;
+        lead
+    });
+    let older_threads = lead
+        .as_ref()
+        .is_some_and(|lead| lead.nesting.older_threads > 0);
+    let mut layout = project_session_sections(
+        &sessions,
+        &section_by_session,
+        is_active,
+        section_collapse,
+        older_threads,
+    );
+    if let Some(pages) = lane
+        .map(|lane| &lane.pages)
+        .filter(|pages| !pages.is_empty())
+    {
+        layout.add_pages(pages, section_collapse);
+    }
     GroupLayout {
         sessions,
+        lead,
         section_by_session,
         layout,
         tag_filtered_out,

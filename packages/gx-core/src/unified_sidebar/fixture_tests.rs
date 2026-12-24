@@ -161,6 +161,7 @@ fn project_group(machine: &MachineId, project: &Value, sessions: &[&Value]) -> G
             machine_names: Vec::new(),
             action_target: None,
             folded_worktrees: Vec::new(),
+            lane: None,
         }),
         collection_color: None,
         collection_id: None,

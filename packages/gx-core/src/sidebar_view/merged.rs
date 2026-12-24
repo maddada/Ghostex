@@ -550,6 +550,7 @@ pub(super) fn merge_machines(
                 machine_names: Vec::new(),
                 action_target: None,
                 folded_worktrees: Vec::new(),
+                lane: None,
             });
             for subgroup in &members.subgroups {
                 let rows: Vec<RowRef> = subgroup
@@ -572,6 +573,7 @@ pub(super) fn merge_machines(
                     machine_names: Vec::new(),
                     action_target: None,
                     folded_worktrees: Vec::new(),
+                    lane: None,
                 });
             }
             if let Some(project) = mergeable(GroupKind::Project, Some(project)) {

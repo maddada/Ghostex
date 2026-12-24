@@ -64,8 +64,22 @@ pub fn plan_session_drop(
     if let Some(drop) = plan_drawn_manual_move(inputs, model, command) {
         return drop;
     }
+    // A lane of Ghostex Flow is no project: its rows only change places as they are drawn, or take
+    // a section's flags.
+    let in_lane = command
+        .get("groupId")
+        .and_then(Value::as_str)
+        .and_then(|group_id| model.drawn_group(group_id))
+        .is_some_and(|group| group.core.lane.is_some());
+    if in_lane && command.get("type").and_then(Value::as_str) != Some("moveSessionToSection") {
+        return None;
+    }
     // Ahead of every move rule below, which would refuse a row leaving its project.
-    match check_session_to_project(core, inputs, command) {
+    let across = match in_lane {
+        true => SessionToProjectCheck::NotAcross,
+        false => check_session_to_project(core, inputs, command),
+    };
+    match across {
         SessionToProjectCheck::Move(to_project) => {
             return Some(SessionDrop {
                 messages: Vec::new(),
@@ -176,11 +190,7 @@ fn plan_drawn_pinned_move(
             position,
         } => (coordinator, position.to_string()),
     };
-    let group = model
-        .view()
-        .groups
-        .iter()
-        .find(|group| group.core.group_id == group_id)?;
+    let group = model.drawn_group(group_id)?;
     let pinned_section = group
         .core
         .sections
@@ -291,13 +301,20 @@ fn plan_drawn_manual_move(
             position,
         } => (coordinator, position.to_string()),
     };
-    let group = model
-        .view()
-        .groups
-        .iter()
-        .find(|group| group.core.group_id == group_id)?;
+    let group = model.drawn_group(group_id)?;
+    // The last three are a lane's, for the rows a project has under Sessions.
+    let in_order = |section: SectionId| {
+        matches!(
+            section,
+            SectionId::Working
+                | SectionId::Sessions
+                | SectionId::Threads
+                | SectionId::Recent
+                | SectionId::More
+        )
+    };
     let section = group.core.sections.iter().find(|section| {
-        matches!(section.id, SectionId::Working | SectionId::Sessions)
+        in_order(section.id)
             && section.session_ids.iter().any(|id| id == session_id)
             && section.session_ids.iter().any(|id| *id == target)
     })?;
@@ -307,7 +324,7 @@ fn plan_drawn_manual_move(
         .core
         .sections
         .iter()
-        .filter(|section| matches!(section.id, SectionId::Working | SectionId::Sessions))
+        .filter(|section| in_order(section.id))
         .flat_map(|section| section.session_ids.iter())
         .filter_map(|id| {
             let row = &group
@@ -329,7 +346,8 @@ fn plan_drawn_manual_move(
     match projects.next() {
         Some(Some(first)) => {
             let mut rest = projects.collect::<Option<Vec<_>>>()?.into_iter();
-            if first.machine.is_local() && rest.all(|project| project == first) {
+            let one_project = first.machine.is_local() && rest.all(|project| project == first);
+            if one_project && group.core.lane.is_none() {
                 return None;
             }
         }
@@ -520,10 +538,10 @@ pub fn plan_section_move(
 
 /// Whether the list draws `session_id` as a coordinator's thread (`SessionRow::stays_under_coordinator`).
 fn stays_under_coordinator(model: &SidebarViewModel, session_id: &str) -> bool {
-    model
-        .view()
-        .groups
-        .iter()
+    let lanes = model.lanes_view().into_iter();
+    lanes
+        .chain([model.view()])
+        .flat_map(|view| &view.groups)
         .flat_map(|group| group.core.sessions.iter())
         .any(|session| {
             session.row.sidebar_session_id == session_id && session.row.stays_under_coordinator()
@@ -542,11 +560,7 @@ fn drawn_pinned_rows(
     group_id: &str,
     session_id: &str,
 ) -> Option<Vec<(String, Option<i64>)>> {
-    let group = model
-        .view()
-        .groups
-        .iter()
-        .find(|group| group.core.group_id == group_id)?;
+    let group = model.drawn_group(group_id)?;
     Some(
         group
             .core

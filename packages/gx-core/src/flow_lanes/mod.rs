@@ -8,8 +8,9 @@
 //! - `history.rs`: who changed what and when, and undoing it.
 //! - `list.rs`, `build.rs`: the saved lanes and today's projects and chats, as the list a sidebar
 //!   draws.
-//! - `sidebar.rs`, `folds.rs`: the rows the sidebar draws from that list, and what it remembers
-//!   of how the user left them; `lane_tooltip.rs`: what a lane says on resting the pointer on it.
+//! - `sidebar.rs`, `folds.rs`: the lanes of the picked Space, and which of them the user left open;
+//!   `groups.rs`: those lanes as groups of the one sidebar list; `lane_tooltip.rs`: what a lane says
+//!   on resting the pointer on it.
 //! - `holds.rs`, `plan_holds.rs`: what a Space holds for its chats (accounts, apps, browser
 //!   sign-ins) and its edits; `apps.rs`: the ids of the apps; `space_of.rs`: which Space a chat is in.
 //! - `suggest.rs`: what a new lane could take along.
@@ -23,6 +24,7 @@ mod build;
 mod document;
 mod edits;
 mod folds;
+mod groups;
 mod history;
 mod holds;
 mod keys;
@@ -46,6 +48,7 @@ pub use build::build_flow_list;
 pub use document::{FlowDocument, FlowSpaceRef};
 pub use edits::{FlowChatMove, FlowEdit, FlowNames};
 pub use folds::{FlowFold, FlowSidebarState, FLOW_SIDEBAR_STATE_KEY};
+pub use groups::{flow_groups, flow_lane_group_id, flow_lane_of_group, FLOW_UNGROUPED_GROUP};
 pub use history::{FlowApplied, FlowChange, FlowEditContext, FlowEditRecord, FlowEditor};
 pub use holds::{FlowBrowser, FlowHeld, FlowHolds};
 pub use keys::{
@@ -59,9 +62,7 @@ pub use list::{
 };
 pub use machines::{flow_input, flow_lane_groups, flow_lane_projects, flow_list, FlowMachineInput};
 pub use sidebar::{
-    flow_scope, flow_sidebar, flow_space_to_show, flow_spaces, FlowAway, FlowBlock, FlowChatRow,
-    FlowHeadingRow, FlowLaneRow, FlowMark, FlowOlderRow, FlowPageRow, FlowRow, FlowRowChat,
-    FlowScope, FlowSidebar, FlowSpaceTile,
+    flow_scope, flow_space_to_show, flow_spaces, FlowMark, FlowScope, FlowSpaceTile,
 };
 pub use space_of::{FlowChatLine, FlowPlaces};
 pub use suggest::{flow_offers, FlowOffer, FlowOfferOf};
