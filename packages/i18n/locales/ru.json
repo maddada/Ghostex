@@ -8806,5 +8806,6 @@
  "Screen sharing isn't included": "Показ экрана не входит в эту версию",
  "The Ghostex on that computer has no screen sharing. Update Ghostex there and try again.": "В Ghostex на том компьютере нет показа экрана. Обновите там Ghostex и повторите попытку.",
  "Copy report": "Копировать отчёт",
- "Copy fix steps": "Копировать шаги исправления"
+ "Copy fix steps": "Копировать шаги исправления",
+ "Show my chats in the Codex app": "Показывать мои чаты в приложении Codex"
 }

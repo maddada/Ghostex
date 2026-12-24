@@ -151,6 +151,11 @@ pub struct ResourceEntry {
     /// Active "Ask for changes…" state while the agent revises this page. Optional.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updating: Option<PageUpdatingInfo>,
+    /// Why this page's question is over ("Merged", "13.9.0 is out"), when gxserver moved it to
+    /// Recent by itself (server/src/session_chat_finished_pages.rs). Older clients ignore it and
+    /// say Dismissed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub over_because: Option<String>,
 }
 
 impl ResourceEntry {
@@ -381,6 +386,7 @@ impl IndexView {
             let mut withdrawn_by_user = false;
             let mut withdraw_undo_until_ms: Option<i64> = None;
             let mut updating: Option<PageUpdatingInfo> = None;
+            let mut over_because: Option<String> = None;
             let mut parse_ok = true;
 
             for (k, v) in obj {
@@ -492,6 +498,7 @@ impl IndexView {
                         Value::Null => {}
                         _ => replaced_by = parse_replaced_page_ref(v),
                     },
+                    "overBecause" => over_because = v.as_str().map(str::to_string),
                     "withdrawnByUser" => {
                         if let Some(b) = v.as_bool() {
                             withdrawn_by_user = b;
@@ -583,6 +590,7 @@ impl IndexView {
                 withdrawn_by_user,
                 withdraw_undo_until_ms,
                 updating,
+                over_because,
             };
             let idx = records.len();
             if entry.kind == "page" {
