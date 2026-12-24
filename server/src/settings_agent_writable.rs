@@ -52,11 +52,7 @@ fn agent_writable_keys() -> &'static HashSet<String> {
 /// The sign-ins choice and Read chats from outside Ghostex are the phone's Accounts screen
 /// (CDXC:AgentDataAccess 2026-11-29 in agent_data_access.rs): only the user chooses or turns the
 /// switch, never an agent.
-/// Each agent's Default model is a row of the phone's Settings > Agents (`agentDefaultModelWrites` in
-/// cli.rs tells the phone this computer takes it).
 const OWNER_DEVICE_ONLY_API_KEYS: &[&str] = &[
-    crate::agent_model_pins::AGENT_DEFAULT_MODELS_SETTING_KEY,
-    crate::agent_model_pins::AGENT_DEFAULT_EFFORTS_SETTING_KEY,
     "analyticsEnabled",
     ghostex_settings_catalog::help::AGENT_PAGES_OPEN_WITHOUT_ASKING_SETTING,
     "agentSignIns",
@@ -159,7 +155,7 @@ const EDITED_ON_PAGE: &[(&str, &str, &str)] = &[
 /// What a refused change of the read-out settings answers, on this route and on the voice settings
 /// route (server/security_gates.rs): what was not done and where it is done, and nothing about who
 /// asked, since a check knows a caller only by what the request carries.
-pub(crate) const READ_OUT_NOT_CHANGED: &str = "What the voice agent reads out wasn't changed. Change it in Settings > Voice Agent, on the computer or your phone.";
+pub(crate) const READ_OUT_NOT_CHANGED: &str = "What the voice agent reads out wasn't changed. Change it in Settings > Voice Agent, or in Settings > Voice on your phone.";
 
 /// Added to a refusal when the request carried more than what was refused: a refused request
 /// saves none of it.
