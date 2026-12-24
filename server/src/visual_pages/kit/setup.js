@@ -40,7 +40,7 @@ function setup(root){
   function answerOf(q){var out={};q.collect(out);return JSON.stringify(out);}
   function opened(){var kept=ghostex.__draft&&ghostex.__draft("touched");listed=Array.isArray(kept);questions.forEach(function(q){q.last=answerOf(q);q.mine=q.last!==q.suggested||listed&&kept.indexOf(q.key)>=0;});if(typeof tallied==="function")tallied();}
   function touched(){var more=!listed;questions.forEach(function(q){var now=answerOf(q);if(now===q.last)return;q.last=now;if(!q.mine)q.mine=more=true;});if(more&&window.ghostex&&ghostex.__saveDraft){listed=true;ghostex.__saveDraft("touched",questions.filter(function(q){return q.mine;}).map(function(q){return q.key;}));}}
-  function changed(){touched();hideSkipConfirm();if(row&&!button.disabled&&bar.classList.contains("gx-said"))say("");syncOptions();syncSeenButton();syncAnswerButton();if(typeof tallied==="function")tallied();if(one)one.sync();if(window.ghostex&&ghostex.__saveDraft)ghostex.__saveDraft("kit",collect());}
+  function changed(){touched();if(row&&!button.disabled&&bar.classList.contains("gx-said"))say("");syncOptions();syncSeenButton();syncAnswerButton();if(typeof tallied==="function")tallied();if(one)one.sync();if(window.ghostex&&ghostex.__saveDraft)ghostex.__saveDraft("kit",collect());}
   addRowChoices(root);
   var made=addCardChoices(root),orphans=[];
   questions=Array.prototype.map.call(root.querySelectorAll("gx-question"),function(qe,index){return question(qe,index,used,changed);});
@@ -99,7 +99,6 @@ function setup(root){
   var mac=/Mac|iPhone|iPad/.test(navigator.platform||"");
   /* The shortcuts show in the kit's tooltip as key caps, the keys this platform uses, not on the buttons. */
   button.setAttribute("data-gx-tip",seen?"Seen":"Submit");button.setAttribute("data-gx-tip-keys",mac?"⌘ Enter":"Ctrl Enter");
-  /* Skip all: has no keyboard shortcut, asks before dropping any picks or typed text, and never clears picks, notes or typed text on the page (the draft keeps them until the user really sends). */
   var askChanges=el("button","gx-ask-changes","Ask for changes");askChanges.type="button";askChanges.setAttribute("data-gx-item","ask");
   var changeDrawer=el("div","gx-change-drawer"),changeHead=el("div","gx-change-head"),changeTitle=el("b",null,"Ask for changes"),changeTarget=el("span",null,""),changeInput=el("textarea","gx-change-input"),changeFoot=el("div","gx-change-foot"),changeHint=el("span","gx-change-hint"),changeCancel=el("button","gx-change-cancel","Cancel"),changeSend=el("button","gx-change-send","Send to agent");
   changeDrawer.hidden=true;changeDrawer.setAttribute("role","dialog");changeDrawer.setAttribute("aria-label","Ask for changes");
@@ -119,7 +118,6 @@ function setup(root){
   function hideChangeDrawer(){if(changeDrawer)changeDrawer.hidden=true;}
   function openChangeBox(){
     if(button.disabled||exported||(window.ghostex&&(ghostex.shared||ghostex.answered||ghostex.withdrawn))||window.__gxReadOnly)return false;
-    hideSkipConfirm();
     changeHint.classList.remove("gx-error");
     syncChangeDrawer();
     if(window.ghostex&&ghostex.__refresh)ghostex.__refresh();
@@ -153,7 +151,7 @@ function setup(root){
       hideChangeDrawer();
       changeInput.value="";
       changeInput.disabled=changeCancel.disabled=false;
-      button.disabled=askChanges.disabled=skipAll.disabled=true;
+      button.disabled=askChanges.disabled=true;
       var who=res&&res.targetState==="waiting_computer"&&res.computerName?"Waiting for "+res.computerName:res&&res.targetTitle?"Updating \u00b7 waiting for "+res.targetTitle:"Changes requested";
       say(who,"Changes requested");
     },function(err){
@@ -168,56 +166,23 @@ function setup(root){
     if(e.key==="Enter"&&(e.ctrlKey||e.metaKey)&&!e.shiftKey&&!e.altKey&&!e.isComposing){e.preventDefault();submitChangeRequest();}
     else if(e.key==="Escape"){e.preventDefault();e.stopPropagation();hideChangeDrawer();}
   });
-  var skipAll=el("button","gx-skip-all");skipAll.type="button";skipAll.setAttribute("data-gx-item","skip");skipAll.append(el("span",null,"Skip all"));
-  var skipConfirm=el("div","gx-skip-confirm"),skipMsg=el("span","gx-skip-confirm-msg"),skipActions=el("span","gx-skip-confirm-actions"),skipKeep=el("button","gx-skip-keep","Keep my picks"),skipGo=el("button","gx-skip-go","Skip all");
-  skipConfirm.hidden=true;skipConfirm.setAttribute("role","alertdialog");skipConfirm.setAttribute("aria-live","polite");
-  skipKeep.type="button";skipGo.type="button";skipActions.append(skipKeep,skipGo);skipConfirm.append(skipMsg,skipActions);
-  function hideSkipConfirm(){if(skipConfirm)skipConfirm.hidden=true;}
-  function skipPrompt(){
-    var picked=questions.filter(function(q){return q.el.classList.contains("gx-has-answer")&&!(one&&one.isSent(q));}).length;
-    var extraNotes=!!(notes&&notes.value.trim())||allRows.some(function(o){return !!o.note.value.trim()&&!(one&&one.isSent(o.q));});
-    var typed=boxes().some(function(b){return !!b.value.trim()&&!b.readOnly;}),left=one&&one.left(),what=left?"Skip the other "+left:"Skip all";
-    if(picked>0&&extraNotes)return what+" and drop your "+picked+(picked===1?" pick":" picks")+" and notes?";
-    if(picked>0)return what+" and drop your "+picked+(picked===1?" pick":" picks")+"?";
-    if(typed)return what+" and drop what you typed?";
-    return"";
-  }
-  function doSkipAll(){
-    if(button.disabled)return;
-    hideSkipConfirm();
-    var out={};questions.forEach(function(q){out[q.key]=SKIPPED;});
-    /* Never clear picks, notes or typed text on the page; the draft keeps them until the user really sends. */
-    send(out);
-  }
   var canShowAskChanges=!seen&&!(window.ghostex&&(ghostex.exported||ghostex.shared))&&!window.__gxReadOnly;
-  button.type="button";if(seen){var archiveText=root.getAttribute("submit")||"Seen";button.classList.add("gx-send-seen");button.setAttribute("data-gx-mode","archive");button.setAttribute("aria-label",archiveText);archiveState=el("span","gx-btn-state gx-btn-archive");archiveState.insertAdjacentHTML("afterbegin",'<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>');archiveLabel=el("span",null,archiveText);archiveState.append(archiveLabel);sendState=el("span","gx-btn-state gx-btn-send");sendLabel=el("span",null,"Send to agent");sendState.append(sendLabel);sendState.setAttribute("aria-hidden","true");button.append(archiveState,sendState);status.append(info);bar.append(status,button);}else{button.append(label);bar.append(sendCount,status,info);if(canShowAskChanges)bar.append(askChanges);bar.append(skipAll,button);}if(notesCard)root.append(notesCard);
+  button.type="button";if(seen){var archiveText=root.getAttribute("submit")||"Seen";button.classList.add("gx-send-seen");button.setAttribute("data-gx-mode","archive");button.setAttribute("aria-label",archiveText);archiveState=el("span","gx-btn-state gx-btn-archive");archiveState.insertAdjacentHTML("afterbegin",'<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>');archiveLabel=el("span",null,archiveText);archiveState.append(archiveLabel);sendState=el("span","gx-btn-state gx-btn-send");sendLabel=el("span",null,"Send to agent");sendState.append(sendLabel);sendState.setAttribute("aria-hidden","true");button.append(archiveState,sendState);status.append(info);bar.append(status,button);}else{button.append(label);bar.append(sendCount,status,info);if(canShowAskChanges)bar.append(askChanges);bar.append(button);}if(notesCard)root.append(notesCard);
   /* The seen footer stays at the page's end, in place; a question page's bar goes to its row (kit/send_bar.js). */
-  var row=null;if(seen)root.append(changeDrawer,bar);else{barText(label,"Submit");panels.append(changeDrawer,skipConfirm);row=sendBar(root,bar,button,label,sendCount,status,info,panels);root.__gxRow=row;}
+  var row=null;if(seen)root.append(changeDrawer,bar);else{barText(label,"Submit");panels.append(changeDrawer);row=sendBar(root,bar,button,label,sendCount,status,info,panels);root.__gxRow=row;}
   /* `long` is what the bar says instead of the count, `short` its few words for a tight row, `full` the whole sentence, shown under the row. */
   function say(long,short,full,error){if(row){row.say(long,short,full,error);return;}if(!long&&!full)return;status.classList.toggle("gx-error",!!error);status.textContent=full||long;}
-  skipAll.addEventListener("click",function(){
-    if(button.disabled)return;
-    var prompt=skipPrompt();
-    if(!prompt){doSkipAll();return;}
-    if(!skipConfirm.hidden){hideSkipConfirm();return;}
-    skipMsg.textContent=prompt;skipConfirm.hidden=false;skipKeep.focus();
-  });
-  skipKeep.addEventListener("click",hideSkipConfirm);
-  skipGo.addEventListener("click",doSkipAll);
-  document.addEventListener("keydown",function(e){
-    if(e.key==="Escape"&&!skipConfirm.hidden){e.preventDefault();e.stopPropagation();hideSkipConfirm();skipAll.focus();}
-  },true);
   var dictStop=null;
-  function lock(){if(dictStop)dictStop();hideSkipConfirm();hideChangeDrawer();questions.forEach(function(q){q.lock();});var replied=hasReply();if(notes){notes.readOnly=true;notesCard.hidden=!notes.value.trim();}syncOptions();allPills();button.disabled=true;askChanges.remove();changeDrawer.remove();skipAll.remove();skipConfirm.remove();if(seen&&archiveState&&sendState){button.setAttribute("data-gx-mode",replied?"send":"archive");archiveState.setAttribute("aria-hidden",replied?"true":"false");sendState.setAttribute("aria-hidden",replied?"false":"true");archiveLabel.textContent="Seen";sendLabel.textContent="Sent";button.setAttribute("aria-label",replied?"Sent":"Seen");}else{barText(label,seen?"Seen":"Answered");}button.removeAttribute("data-gx-tip");button.removeAttribute("data-gx-tip-keys");if(seen)say(replied?"Sent to the agent and marked seen.":"Marked seen.");else say(one&&one.left()!=null?"All "+questions.length+" sent":"The agent has your answers","");if(row)row.close();if(one)one.close();}
+  function lock(){if(dictStop)dictStop();hideChangeDrawer();questions.forEach(function(q){q.lock();});var replied=hasReply();if(notes){notes.readOnly=true;notesCard.hidden=!notes.value.trim();}syncOptions();allPills();button.disabled=true;askChanges.remove();changeDrawer.remove();if(seen&&archiveState&&sendState){button.setAttribute("data-gx-mode",replied?"send":"archive");archiveState.setAttribute("aria-hidden",replied?"true":"false");sendState.setAttribute("aria-hidden",replied?"false":"true");archiveLabel.textContent="Seen";sendLabel.textContent="Sent";button.setAttribute("aria-label",replied?"Sent":"Seen");}else{barText(label,seen?"Seen":"Answered");}button.removeAttribute("data-gx-tip");button.removeAttribute("data-gx-tip-keys");if(seen)say(replied?"Sent to the agent and marked seen.":"Marked seen.");else say(one&&one.left()!=null?"All "+questions.length+" sent":"The agent has your answers","");if(row)row.close();if(one)one.close();}
   function reviewOnly(){
     hideChangeDrawer();
     questions.forEach(function(q){q.lock(true);});
     if(notes)notes.readOnly=true;
     syncOptions();allPills();
-    button.disabled=skipAll.disabled=askChanges.disabled=true;
+    button.disabled=askChanges.disabled=true;
     askChanges.remove();
     info.remove();
-    [button,skipAll].forEach(function(b){b.removeAttribute("data-gx-tip");});
+    button.removeAttribute("data-gx-tip");
     if(row)row.close();
     if(one)one.close();
   }
@@ -340,8 +305,7 @@ function setup(root){
         if(notesTitleEl)notesTitleEl.textContent=entry.by+"'s note";
         if(notesCard)notesCard.hidden=!notes.value.trim();
       }
-      hideSkipConfirm();
-      setPreviewHidden(bar,true);
+        setPreviewHidden(bar,true);
       setPreviewHidden(document.getElementById("gx-answered"),true);
       if(!outsideBanner){
         outsideBanner=el("div","gx-outside-banner");
@@ -404,7 +368,7 @@ function setup(root){
       if(target)enterPreview(target);
     };
   }
-  if(!window.ghostex){button.disabled=true;askChanges.remove();changeDrawer.remove();skipAll.remove();skipConfirm.remove();if(row)row.close();say("Can't send here",null,"This Ghostex can't send answers from a page; type them in the chat.");return;}
+  if(!window.ghostex){button.disabled=true;askChanges.remove();changeDrawer.remove();if(row)row.close();say("Can't send here",null,"This Ghostex can't send answers from a page; type them in the chat.");return;}
   one=sendOne(questions,{
     busy:function(){return pendingImages?"Wait for the image to finish saving.":"";},
     redraw:function(){syncOptions();allPills();syncAnswerButton();if(typeof tallied==="function")tallied();},
@@ -417,7 +381,7 @@ function setup(root){
   document.addEventListener("gx-answers-restored",function(){restore(ghostex.answers||{});lock();showDelivery();});
   /* An exported page has no Ghostex to send to: Send becomes Export answers, which shows the answers to copy or download, and the page stays open for more (exported.rs). */
   exported=!!ghostex.exported;
-  if(exported){askChanges.remove();changeDrawer.remove();if(seen){button.classList.remove("gx-send-seen");button.removeAttribute("data-gx-mode");button.removeAttribute("aria-label");archiveState=sendState=null;button.textContent="";button.append(label);}else{var svg=button.querySelector("svg");if(svg)svg.remove();}barText(label,"Export answers","Export");button.setAttribute("data-gx-tip","Export answers");skipAll.remove();skipConfirm.remove();infoText=seen?"Exports that you saw the page, with your reply if you write one.":"Questions you leave blank are exported as skipped.";info.setAttribute("aria-label",infoText);info.setAttribute("data-gx-tip",infoText);}
+  if(exported){askChanges.remove();changeDrawer.remove();if(seen){button.classList.remove("gx-send-seen");button.removeAttribute("data-gx-mode");button.removeAttribute("aria-label");archiveState=sendState=null;button.textContent="";button.append(label);}else{var svg=button.querySelector("svg");if(svg)svg.remove();}barText(label,"Export answers","Export");button.setAttribute("data-gx-tip","Export answers");infoText=seen?"Exports that you saw the page, with your reply if you write one.":"Questions you leave blank are exported as skipped.";info.setAttribute("aria-label",infoText);info.setAttribute("data-gx-tip",infoText);}
   prefill();questions.forEach(function(q){q.suggested=answerOf(q);});
   var saved=ghostex.__draft&&ghostex.__draft("kit");if(saved&&typeof saved==="object")restore(saved,true);opened();syncOptions();
   syncSeenButton();syncAnswerButton();

@@ -47,7 +47,6 @@ enum MoreAction {
     CopyReference,
     ReferenceInChat,
     AskForChanges,
-    SkipAll,
     WithdrawPage,
     Theme(&'static str),
 }
@@ -59,7 +58,6 @@ fn actions(
     star: Option<bool>,
     reference: (bool, bool),
     ask_for_changes: bool,
-    skip_all: bool,
     withdraw: bool,
     theme: Option<&str>,
 ) -> Vec<MoreAction> {
@@ -78,9 +76,6 @@ fn actions(
     }
     if ask_for_changes {
         actions.push(MoreAction::AskForChanges);
-    }
-    if skip_all {
-        actions.push(MoreAction::SkipAll);
     }
     if withdraw {
         actions.push(MoreAction::WithdrawPage);
@@ -159,7 +154,6 @@ impl GpuiVisualPageModalWindow {
             self.star_state(),
             self.reference_rows(),
             self.offers_ask_for_changes(),
-            self.send_bar.skip_all_folded(),
             self.can_withdraw,
             self.page_theme,
         )
@@ -329,7 +323,6 @@ impl GpuiVisualPageModalWindow {
             self.star_state(),
             self.reference_rows(),
             self.offers_ask_for_changes(),
-            self.send_bar.skip_all_folded(),
             self.can_withdraw,
             self.page_theme,
         )
@@ -469,7 +462,6 @@ impl GpuiVisualPageModalWindow {
                     });
                 }
             }
-            MoreAction::SkipAll => self.press_send_bar("skip", cx),
             MoreAction::WithdrawPage => self.withdraw_page(cx),
             MoreAction::Star => self.star_page(cx),
             MoreAction::Snooze => {}

@@ -121,7 +121,6 @@ impl Render for PageWindowMenuDemo {
             Some(false),
             (true, true),
             true,
-            false,
             true,
             Some(if light { "light" } else { "dark" }),
         );
@@ -154,7 +153,6 @@ impl Render for PageWindowMenuDemo {
                             Some(false),
                             (true, true),
                             true,
-                            false,
                             true,
                             None,
                         )) + 32.0))

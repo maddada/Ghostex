@@ -3525,13 +3525,14 @@ questions, using `ghostex page retire` (`ghostex page --help`): it stops waiting
 in every chat that shows it, so it no longer keeps that chat's Needs you or
 holds up clearing its conversation. A page with
 questions shows "N of M answered" in its send bar: at the top on a computer, across
-from the window's round buttons (at the end of a long page, Submit is also right there
-under the last answer), and flat on the bottom edge on a phone, right above the
-keyboard while you type, so one tap on Submit sends (it
+from the window's round buttons, and flat on the bottom edge on a phone, right above the
+keyboard while you type. Submit is always in reach: on a computer it floats at the
+bottom right of the page, with a row of its own below the last answer, and on a phone
+it is in that bar, so one press sends (the count
 reads "N suggested" until you change something, then "1 answered · 21 suggested",
 counting the cards you touched yourself and the suggested picks you kept above
 them, and turns green once you have answered every question; the page's Inbox row
-counts the same), along with **Ask for changes** beside Skip all and Submit.
+counts the same), along with **Ask for changes**.
 In a narrow window, what does not fit moves into the ⋯ menu.
 You can also pick **Ask for changes…** (to send a note with your picks so far so the
 agent publishes a replacement in its place) or **Withdraw page** (to take the page

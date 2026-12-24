@@ -1,10 +1,13 @@
-//! A question page's send bar (count, (i), Ask for changes, Skip all, Submit), drawn in the
+//! A question page's send bar (count, (i), Ask for changes), drawn in the
 //! window's own row, across from its round buttons. The page is a native view nothing drawn in this
 //! window can sit above, so the page hands over a copy of its bar (`__ghostexHostBar`,
 //! send_bar.js) and this draws it; a press goes back to the page, which presses its own button.
 //!
-//! The user's choice of place is the CDXC:SessionChat 2026-12-23 DECISION in
-//! server/src/visual_pages/kit/send_bar.js.
+//! The user's choice of place, of the order on each side and of Submit floating over the page are
+//! the CDXC:SessionChat 2026-12-23 and 2026-12-24 DECISIONs in
+//! server/src/visual_pages/kit/send_bar.js. The page hands the items over in the order to draw. A
+//! page from an older gxserver (another computer's) still hands over Submit, which is drawn here,
+//! and Skip all, which is left out.
 //! SEE-ALSO: that file's `items` (what the page hands over) and `data-gx-fold` (the same steps by
 //! which a tight row gives way).
 
@@ -83,6 +86,7 @@ impl SendBar {
             .into_iter()
             .flatten()
             .take(MAX_ITEMS)
+            .filter(|item| item["id"] != "skip")
             .filter_map(|item| {
                 Some(SendBarItem {
                     id: item["id"].as_str().filter(|id| !id.is_empty())?.to_string(),
@@ -115,11 +119,6 @@ impl SendBar {
         self.fold >= 2 && self.can_press("ask")
     }
 
-    /// Whether the ⋯ menu has to offer Skip all, which the row has no room for.
-    pub(super) fn skip_all_folded(&self) -> bool {
-        self.fold >= 3 && self.can_press("skip")
-    }
-
     fn can_press(&self, id: &str) -> bool {
         self.items
             .iter()
@@ -129,12 +128,12 @@ impl SendBar {
 
 impl SendBarItem {
     /// The item's words at a fold step, or `None` when it is not shown. The (i) goes first, then
-    /// Ask for changes and Skip all (both in the ⋯ menu), then the long words.
+    /// Ask for changes (it is in the ⋯ menu), then the long words. Step 3 was Skip all's; the page's
+    /// kit counts the same steps, so it stays, unused.
     fn shown(&self, fold: u8) -> Option<&str> {
         match (self.kind, self.id.as_str()) {
             (ItemKind::Info, _) if fold >= 1 => None,
             (_, "ask") if fold >= 2 => None,
-            (_, "skip") if fold >= 3 => None,
             (ItemKind::Text, _) if fold >= 4 => Some(self.short.as_str()),
             (ItemKind::Primary, _) if fold >= 5 => Some(self.short.as_str()),
             _ => Some(self.label.as_str()),
@@ -199,7 +198,7 @@ impl GpuiVisualPageModalWindow {
     /// The page's bar changed, or a new document began without one.
     pub(super) fn send_bar_changed(&mut self, state: &Value, cx: &mut Context<Self>) {
         self.send_bar.read(state);
-        // The menu's rows depend on it (Skip all).
+        // The menu's rows depend on it (Ask for changes).
         if self.more_menu.is_some() {
             self.refresh_more_menu(cx);
         }
@@ -214,8 +213,7 @@ impl GpuiVisualPageModalWindow {
         };
         let id = Value::from(id);
         surface.update(cx, |surface, _| {
-            // What a press opens (Ask for changes, the Skip all question) is in the page, and
-            // typing and Escape go there.
+            // What a press opens (Ask for changes) is in the page, and typing and Escape go there.
             surface.focus();
             surface.execute_app_owned_script(&format!(
                 "window.__ghostexKit&&__ghostexKit.barPress&&__ghostexKit.barPress({id});"
@@ -258,6 +256,10 @@ impl GpuiVisualPageModalWindow {
             }
         }
         let items = self.send_bar.items.clone();
+        let place = |wanted: fn(&SendBarItem) -> bool| items.iter().position(wanted);
+        // The (i) belongs to the count: the wider gap is on its other side.
+        let count_after_info = place(|item| item.kind == ItemKind::Text)
+            > place(|item| item.kind == ItemKind::Info);
         let light = self.glass.light;
         Some(
             div()
@@ -272,7 +274,7 @@ impl GpuiVisualPageModalWindow {
                 .max_w(px(room.max(CONTROL_SIZE)))
                 .children(items.into_iter().filter_map(|item| {
                     let words = item.shown(fold)?.to_string();
-                    Some(self.send_bar_item(item, words, glass, light, cx))
+                    Some(self.send_bar_item(item, words, count_after_info, glass, light, cx))
                 }))
                 .into_any_element(),
         )
@@ -282,6 +284,7 @@ impl GpuiVisualPageModalWindow {
         &self,
         item: SendBarItem,
         words: String,
+        count_after_info: bool,
         glass: ControlGlass,
         light: bool,
         cx: &mut Context<Self>,
@@ -337,7 +340,7 @@ impl GpuiVisualPageModalWindow {
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, _, cx| this.press_send_bar(&press, cx)))
             });
-        // Ask for changes and Skip all say what they do; a tooltip repeating the words is noise.
+        // Ask for changes says what it does; a tooltip repeating the words is noise.
         let tip = Some(item.tip.clone()).filter(|tip| {
             !tip.is_empty() && !item.away && (item.kind != ItemKind::Button || *tip != item.label)
         });
@@ -358,7 +361,13 @@ impl GpuiVisualPageModalWindow {
             button.when(item.focused, |button| button.child(focus_ring(ring)))
         };
         if item.kind == ItemKind::Info {
-            return ringed(button.w(px(INFO_WIDTH)).mr(px(GAP)).rounded_full())
+            let button = button.w(px(INFO_WIDTH)).rounded_full();
+            let button = if count_after_info {
+                button.ml(px(GAP))
+            } else {
+                button.mr(px(GAP))
+            };
+            return ringed(button)
                 .child(modal_icon(
                     "titlebar/info-circle.svg",
                     16.0,
