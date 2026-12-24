@@ -204,7 +204,7 @@ impl GhostexGpuiApp {
                 name: chip.name.clone(),
                 icon: self
                     .sidebar_machine_icon_asset(&chip.machine_id)
-                    .unwrap_or("titlebar/device-desktop.svg"),
+                    .unwrap_or(crate::app::window::native_modal_kit::ComputerGlyph::PLAIN),
                 hidden: chip.hidden,
             })
             .collect();
@@ -454,7 +454,11 @@ impl GhostexGpuiApp {
             })
             .on_prepaint({
                 let header_bounds = header_bounds.clone();
-                move |bounds, _, _| header_bounds.set(Some(bounds))
+                let (hint_rows, id) = (self.native_sidebar.hint_rows.clone(), id.clone());
+                move |bounds, _, _| {
+                    header_bounds.set(Some(bounds));
+                    hint_rows.note(&id, bounds);
+                }
             })
             // Resting on Main Hub's header opens its card beside the sidebar (chief.rs).
             .when(home.is_some(), |row| {
@@ -798,7 +802,8 @@ impl GhostexGpuiApp {
 
 impl GhostexGpuiApp {
     /// A lane's header is the row of its `lead`: a notice about that session sits beside it, and
-    /// bringing the session on screen brings the header there.
+    /// bringing the session on screen brings the header there. So does going to a chat that is
+    /// folded away in the lane, which is asked for by the lane's group.
     fn lane_header_probe(
         &self,
         group_id: &str,
@@ -808,31 +813,17 @@ impl GhostexGpuiApp {
     ) -> impl Fn(gpui::Bounds<gpui::Pixels>, &mut gpui::Window, &mut gpui::App) + 'static {
         let (view, group_id) = (cx.weak_entity(), group_id.to_string());
         move |bounds, window, cx| {
-            crate::app::window::toast::note_sidebar_row(window, &group_id, bounds);
+            for row in lead.iter().chain([&group_id]) {
+                crate::app::window::toast::note_sidebar_row(window, row, bounds);
+            }
             let _ = view.update(cx, |app, cx| {
-                // One that a scroll or a jump to another lane took away would leave its tooltip
-                // there: that only sees the pointer leave the place it was shown for
-                // (gpui-component's `request_hide_for`).
-                let pointed = &mut app.native_sidebar.pointed_lane;
-                let known = pointed.as_ref().filter(|(id, _)| *id == group_id);
-                let moved = known.is_some_and(|(_, place)| *place != bounds);
-                if bounds.contains(&window.mouse_position()) {
-                    *pointed = Some((group_id.clone(), bounds));
-                } else if known.is_some() {
-                    *pointed = None;
+                if let Some(lead) = &lead {
+                    let known = &mut app.native_sidebar.session_card_bounds;
+                    known.insert(lead.clone(), bounds);
                 }
-                if moved {
-                    gpui_component::Root::hide_tooltip(window, cx);
+                for row in lead.iter().chain([&group_id]) {
+                    app.reveal_lane_header(row, &group_id, bounds, scale, window, cx);
                 }
-            });
-            let Some(lead) = &lead else {
-                return;
-            };
-            crate::app::window::toast::note_sidebar_row(window, lead, bounds);
-            let _ = view.update(cx, |app, cx| {
-                let known = &mut app.native_sidebar.session_card_bounds;
-                known.insert(lead.clone(), bounds);
-                app.reveal_native_session_bounds(lead, bounds, scale, window, cx);
             });
         }
     }
@@ -898,9 +889,9 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) -> Option<AnyElement> {
         let scale = appearance.scale;
-        let asset = self
+        let icon = self
             .sidebar_machine_icon_asset(&chip.machine_id)
-            .unwrap_or("titlebar/device-desktop.svg");
+            .unwrap_or(crate::app::window::native_modal_kit::ComputerGlyph::PLAIN);
         let dot = chip
             .hidden_needs_you
             .as_deref()
@@ -942,7 +933,8 @@ impl GhostexGpuiApp {
                 .flex()
                 .items_center()
                 .justify_center()
-                .size(px(16.0 * scale))
+                .h(px(16.0 * scale))
+                .w(px(icon.width(12.0 * scale, scale) + 4.0 * scale))
                 .rounded(px(3.0 * scale))
                 .aria_label(tooltip.clone())
                 .when(toggles, |icon| {
@@ -954,10 +946,11 @@ impl GhostexGpuiApp {
                     div()
                         .when(chip.hidden, |icon| icon.opacity(0.35))
                         // The computer you're on has its dot (computer_mark.rs `with_here_dot`).
-                        .child(super::computer_mark::with_here_dot(
-                            titlebar_svg_icon(asset, 12.0 * scale, appearance.muted),
+                        .child(super::computer_mark::computer_icon(
+                            icon,
                             12.0 * scale,
                             scale,
+                            appearance.muted,
                             chip.machine_id == ghostex_gx_core::LOCAL_MACHINE_ID
                                 && crate::app::gx_chat::session_directory::mark_this_computer(),
                             appearance.muted,

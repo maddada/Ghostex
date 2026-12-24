@@ -39,8 +39,8 @@ use crate::session_chat::SessionChatTurnLifecycleState;
 
 use super::coordinator_compaction::is_holding_reports;
 use super::coordinator_remote_runtime::{
-    activity_marker_ms, last_assistant_message, observe_remote_session, remote_rpc, waiting_prompt,
-    RemoteObservation,
+    activity_marker_ms, last_assistant_message, observe_remote_session, remote_rpc,
+    wait_without_prompt, waiting_prompt, RemoteObservation,
 };
 use super::coordinator_runtime::{
     agent_names, send_to_coordinator, session_sender, waiting_report_prompt,

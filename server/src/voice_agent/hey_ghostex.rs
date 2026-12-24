@@ -3,7 +3,8 @@
 //!
 //! - `/api/heyGhostexCheck` `{sound (base64, 16 kHz mono PCM16)}`: whether Hex, too, hears the name in
 //!   it. Answers `{named, text}`. The sound stays in memory: it is no recording, and nothing of it is
-//!   kept or logged.
+//!   kept or logged. With `words: true` it is part of a request, in the language Dictate uses, and
+//!   only its `text` is asked for.
 //! - `/api/heyGhostexPick` `{text, screen?, targets: [{id, title, project, computer?, main}],
 //!   lastId?}`: which coordinator the words are for. Answers `{pick, how}`, or `{ask: [ids]}` with the
 //!   likeliest first when it could be several. The app sends the coordinators, since it knows those of
@@ -21,9 +22,13 @@ use crate::domain::{read_domain_rpc_params, DomainStateError};
 use crate::protocol::rpc_success;
 use crate::server::{domain_error_response, routed_json, AppState, RoutedResponse};
 
-/// Five seconds: the listener hands over three.
-const MAX_SOUND_BYTES: usize = 5 * 32_000;
-const CHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
+/// Ten seconds: the listener hands over three, a circle the last eight before it.
+const MAX_SOUND_BYTES: usize = 10 * 32_000;
+/// A circle's words are of use only soon.
+const WORDS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
+/// After a rest and on a busy computer Hex takes this long, and without its answer the whole request
+/// is lost. The app holds twenty seconds of sound meanwhile.
+const NAME_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(18);
 /// How Hex wrote the name in the user's own voice, from setup.
 const MAX_LIKE: usize = 12;
 const MAX_TARGETS: usize = 200;
@@ -42,7 +47,7 @@ async fn check(state: &AppState, params: &Value) -> Result<Value, DomainStateErr
         let home = state.paths.home_dir.clone();
         let model = dictate::current_settings(&state.paths).hex_model;
         let _ =
-            tokio::task::spawn_blocking(move || hex::wake(&home, model.as_deref(), CHECK_TIMEOUT))
+            tokio::task::spawn_blocking(move || hex::wake(&home, model.as_deref(), NAME_TIMEOUT))
                 .await;
         return Ok(json!({}));
     }
@@ -50,18 +55,24 @@ async fn check(state: &AppState, params: &Value) -> Result<Value, DomainStateErr
         .decode(params["sound"].as_str().unwrap_or_default())
         .map_err(|_| bad("sound must be base64."))?;
     if sound.is_empty() || sound.len() > MAX_SOUND_BYTES {
-        return Err(bad("sound must hold up to 5 seconds."));
+        return Err(bad("sound must hold up to 10 seconds."));
     }
     let home = state.paths.home_dir.clone();
-    let model = dictate::current_settings(&state.paths).hex_model;
+    let settings = dictate::current_settings(&state.paths);
+    let only_words = params["words"] == true;
     let heard = tokio::task::spawn_blocking(move || {
-        // English whatever Dictate's language is: the name is English.
+        // The name is English whatever Dictate's language is.
+        let (language, timeout) = if only_words {
+            (settings.language_hint(), WORDS_TIMEOUT)
+        } else {
+            (Some("en"), NAME_TIMEOUT)
+        };
         hex::transcribe_sound(
             &home,
-            model.as_deref(),
+            settings.hex_model.as_deref(),
             &wav::with_header(&sound),
-            Some("en"),
-            CHECK_TIMEOUT,
+            language,
+            timeout,
         )
     })
     .await
@@ -70,6 +81,9 @@ async fn check(state: &AppState, params: &Value) -> Result<Value, DomainStateErr
         code: failure.code,
         message: failure.message,
     })?;
+    if only_words {
+        return Ok(json!({"text": text}));
+    }
     let like: Vec<String> = params["like"]
         .as_array()
         .into_iter()

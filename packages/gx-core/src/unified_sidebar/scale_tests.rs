@@ -74,6 +74,7 @@ fn group(project: &str, origin: &str, sessions: Vec<SessionRow>) -> GroupView {
             action_target: None,
             folded_worktrees: Vec::new(),
             lane: None,
+            all: Default::default(),
         }),
         collection_color: None,
         collection_id: None,

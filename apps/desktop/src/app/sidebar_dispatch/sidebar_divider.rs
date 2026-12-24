@@ -24,6 +24,9 @@ use gpui::div;
 use gpui::prelude::FluentBuilder as _;
 use gpui::px;
 
+/// Narrower than this the open list and two islands do not fit side by side.
+const FLOW_DOCKED_SIDEBAR_MIN_WINDOW: f32 = 960.0;
+
 use crate::app::consts::*;
 use crate::app::helpers::*;
 use crate::app::model::*;
@@ -276,10 +279,16 @@ impl GhostexGpuiApp {
     ) {
         let view_beside_agents =
             self.view_panel_open() && !self.view_panel_maximized() && !self.side_panel_popped_out();
-        let hidden = view_beside_agents
-            && !docked_sidebar_fits_beside_open_view(window.bounds().size.width.as_f32());
+        let width = window.bounds().size.width.as_f32();
+        let hidden = if self.islands_on() {
+            // Beside the column the list opens over the islands where it would leave them no room.
+            width < FLOW_DOCKED_SIDEBAR_MIN_WINDOW && self.sidebar_closes_to_column()
+        } else {
+            view_beside_agents && !docked_sidebar_fits_beside_open_view(width)
+        };
         if hidden != self.sidebar_hidden_for_narrow_window {
             self.sidebar_hidden_for_narrow_window = hidden;
+            self.gx_store_update_narrow_column(&Default::default(), cx);
             self.panel_motion.sidebar.reset();
             self.cancel_sidebar_divider_interaction_state();
             // Wakes the floating reveal's parked sweep, which now has (or no longer has) an edge to watch.
@@ -312,6 +321,10 @@ impl GhostexGpuiApp {
         GPUI Cmd+B and the shared `toggleSidebarCollapsed` action collapse only shell chrome state. Preserve `sidebar_width` and cancel divider interaction state so expanding restores the user's resized sidebar without writing a zero-width setting or leaving stale hover/drag chrome active.
         */
         self.sidebar_collapsed = gpui_next_sidebar_collapsed_state(self.sidebar_collapsed);
+        if self.sidebar_collapsed && self.sidebar_rail_hovered() {
+            self.hold_sidebar_rail_reveal();
+        }
+        self.gx_store_update_narrow_column(&Default::default(), cx);
         self.cancel_sidebar_divider_interaction_state();
         self.update_sidebar_cef_surface_visibility(cx);
         self.persist_shell_layout_state();

@@ -279,6 +279,9 @@ impl GhostexGpuiApp {
                 .pending_agents_chat_launch_intents
                 .contains(&GpuiWorkspaceTerminalSessionKey::Remote(key.clone()));
         let preview_pane_id = requested_pane_id.unwrap_or(self.agents_workspace.focused_pane);
+        // Only a session whose row can't tell waits for its computer to describe it.
+        let open_chat_early =
+            open_chat_early && !self.show_remote_chat_from_row(&key, preview_pane_id, cx);
         self.prepare_gpui_remote_attach_request(
             reference,
             config,
@@ -297,7 +300,7 @@ impl GhostexGpuiApp {
     ///
     /// CDXC:RemoteMachines 2026-09-27 WHY:
     /// Such a click used to change nothing on screen until `/api/wakeSession` answered over the tunnel, which takes from a few milliseconds to several seconds, so a second click in that gap dropped the first open and the session never switched. The tab is selected in the click's own frame, as a local restored tab is (CDXC:FocusRouting 2026-07-11), and the prepared plan re-arms this same tab when it lands (`open_gpui_remote_attach_terminal`). The keep-view intent is left for that re-arm to consume.
-    fn show_rearming_gpui_remote_attach_tab(
+    pub(super) fn show_rearming_gpui_remote_attach_tab(
         &mut self,
         key: &GpuiRemoteAttachSessionKey,
         cx: &mut gpui::Context<Self>,

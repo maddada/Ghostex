@@ -181,24 +181,33 @@ impl NativeChatView {
         )
     }
 
-    /// Decides this frame's `held_text_width`: while a window panel or the docked Session details
-    /// column slides (`terminal_element::grid_resize_held`, `session_details.motion`) and the pane's width would change the transcript's
-    /// text width, the rows keep the width they had before the slide, centred; the settling frame
-    /// gives them the new one.
+    /// Decides this frame's `held_text_width`: while a window panel slides
+    /// (`terminal_element::grid_resize_held`) and the pane's width would change the transcript's text
+    /// width, the rows have the width they come to rest at from the start, centred. While the docked
+    /// Session details column or the board slides, and where nobody says what is to come, they keep
+    /// the width they had, and the settling frame gives them the new one.
     ///
-    /// CDXC:SessionChat 2026-10-10 WHY: a slide that squeezed or freed the chat (the side panel
+    /// CDXC:SessionChat 2026-12-24 WHY: a slide that squeezed or freed the chat (the side panel
     /// opening beside it) re-wrapped and re-measured every visible message on every frame; a long
-    /// thread on a 4K 240 Hz screen drew it at ~30 ms a frame. A pane that only re-centres a
-    /// capped transcript keeps sliding live, so nothing holds then. Terminals hold their grid the
-    /// same way.
+    /// thread on a 4K 240 Hz screen drew it at ~30 ms a frame. Keeping the old width to the end (until
+    /// 2026-12-24) made the text jump in the frame the panel came to rest. A pane that only re-centres
+    /// a capped transcript keeps sliding live. Terminals hold their old grid, which their program
+    /// has to redraw.
     fn hold_text_width_while_sliding(&mut self, p: &ChatAppearance) {
+        /// A split pane's share of what is to come is off by a part of the dividers' width.
+        const SLACK: f32 = 4.0;
         let pane = self.bounds.get().size.width.as_f32();
-        let natural = self.transcript_text_width(p);
+        let natural = self.transcript_text_width(pane, p);
         self.frame_text_width = natural;
-        if crate::terminal_element::grid_resize_held()
-            || self.session_details.motion.frame().animating
-            || self.board.motion.frame().animating
-        {
+        let inside =
+            self.session_details.motion.frame().animating || self.board.motion.frame().animating;
+        let beside = crate::terminal_element::grid_resize_held();
+        if let Some(to_come) = self.width_to_come.filter(|_| beside && !inside) {
+            let rest = self.transcript_text_width((pane + to_come).max(0.0), p);
+            let held = self.held_text_width;
+            let held = held.filter(|held| (held - rest).abs() <= SLACK);
+            self.held_text_width = Some(held.unwrap_or(rest));
+        } else if beside || inside {
             self.held_text_width = self
                 .settled_text_width
                 .filter(|settled| (settled - natural).abs() > 0.5);
@@ -206,6 +215,18 @@ impl NativeChatView {
             self.settled_text_width = (pane > 0.0).then_some(natural);
             self.held_text_width = None;
         }
+    }
+
+    /// Set by the app each frame: what the panes are yet to get in width together after this frame
+    /// (below 0: to give), and the width they share in it. The pane's own width is known from the
+    /// frame before, so what was said then goes with it.
+    pub(crate) fn set_shared_width_to_come(&mut self, next: (f32, f32)) {
+        let (to_come, shared) = std::mem::replace(&mut self.shared_width_to_come, next);
+        let pane = self.bounds.get().size.width.as_f32();
+        let share = if shared > 0.0 { pane / shared } else { 1.0 };
+        // A pane alone gets all of it.
+        let share = if share > 0.9 { 1.0 } else { share };
+        self.width_to_come = Some(to_come * share);
     }
 
     /*

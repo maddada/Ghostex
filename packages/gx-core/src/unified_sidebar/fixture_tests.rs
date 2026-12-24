@@ -162,6 +162,7 @@ fn project_group(machine: &MachineId, project: &Value, sessions: &[&Value]) -> G
             action_target: None,
             folded_worktrees: Vec::new(),
             lane: None,
+            all: Default::default(),
         }),
         collection_color: None,
         collection_id: None,

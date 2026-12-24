@@ -25,11 +25,17 @@ wrap_client! {
         app_initiated_close: StdRc<Cell<bool>>,
         // A windowless page's frames, cursor, popups and IME boxes (offscreen/render_handler.rs).
         render_handler: Option<cef::RenderHandler>,
+        // A Browser page's (page_sound.rs).
+        page_sound: Option<StdRc<page_sound::PageSound>>,
     }
 
     impl Client {
         fn render_handler(&self) -> Option<cef::RenderHandler> {
             self.render_handler.clone()
+        }
+
+        fn audio_handler(&self) -> Option<cef::AudioHandler> {
+            self.page_sound.as_ref().map(|sound| sound.audio_handler())
         }
 
         fn focus_handler(&self) -> Option<FocusHandler> {
@@ -99,6 +105,17 @@ wrap_client! {
                 return 0;
             };
             let message_name = CefString::from(&message.name()).to_string();
+            let mut frame = frame;
+            if let Some(sound) = &self.page_sound
+                && sound.take_message(
+                    browser,
+                    frame.as_deref_mut(),
+                    &message_name,
+                    message,
+                )
+            {
+                return 1;
+            }
             let project_workarea_event_kind =
                 project_workarea_bridge_event_kind_for_process_message(&message_name);
             let is_extension_bridge_message =
@@ -204,6 +221,7 @@ wrap_load_handler! {
         code_editor_origin: Option<String>,
         page_load_end_handler: Option<PageLoadEndHandler>,
         app_initiated_close: StdRc<Cell<bool>>,
+        page_sound: Option<StdRc<page_sound::PageSound>>,
     }
 
     impl LoadHandler {
@@ -238,6 +256,9 @@ wrap_load_handler! {
             if let (Some(browser), Some(frame)) = (browser, frame)
                 && frame.is_main() != 0
             {
+                if let Some(sound) = &self.page_sound {
+                    sound.mute_new_document(browser);
+                }
                 // A navigation can swap the page's renderer for one that starts unfocused; the
                 // page the user has in front gets Chromium's focus back (CDXC:FocusRouting
                 // 2026-12-09 in app/element/page_frame.rs).
@@ -488,11 +509,16 @@ wrap_render_process_handler! {
             browser: Option<&mut cef::Browser>,
             extra_info: Option<&mut DictionaryValue>,
         ) {
-            super::super::offscreen_slot_bridge::slot_browser_created(browser, extra_info);
+            let mut browser = browser;
+            let mut extra_info = extra_info;
+            super::super::offscreen_slot_bridge::slot_browser_created(browser.as_deref_mut(), extra_info.as_deref_mut());
+            crate::cef::page_sound_bridge::sound_browser_created(browser, extra_info);
         }
 
         fn on_browser_destroyed(&self, browser: Option<&mut cef::Browser>) {
-            super::super::offscreen_slot_bridge::slot_browser_destroyed(browser);
+            let mut browser = browser;
+            super::super::offscreen_slot_bridge::slot_browser_destroyed(browser.as_deref_mut());
+            crate::cef::page_sound_bridge::sound_browser_destroyed(browser);
         }
 
         fn on_context_created(
@@ -501,7 +527,10 @@ wrap_render_process_handler! {
             frame: Option<&mut Frame>,
             context: Option<&mut cef::V8Context>,
         ) {
-            super::super::offscreen_slot_bridge::slot_context_created(browser, frame, context);
+            let mut browser = browser;
+            let mut context = context;
+            super::super::offscreen_slot_bridge::slot_context_created(browser.as_deref_mut(), frame, context.as_deref_mut());
+            crate::cef::page_sound_bridge::sound_context_created(browser, context);
         }
 
         fn on_process_message_received(

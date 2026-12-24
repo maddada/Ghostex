@@ -579,6 +579,7 @@ impl GhostexGpuiApp {
             session_id: sidebar_session_id,
             // Only reveal requests of the sidebar snapshot are numbered.
             request_id: 0,
+            follows: false,
         });
     }
 }

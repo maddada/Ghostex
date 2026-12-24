@@ -20,15 +20,18 @@ use super::sidebar_ui_storage::{read_preference_value, write_client_document_val
 use super::unified_sidebar::unified_machines;
 use crate::GhostexGpuiApp;
 use crate::app::native_sidebar::flow::{AgentRow, FlowView};
+use crate::app::native_sidebar::model::NativeSidebarRevealRequest;
 
 #[derive(Default)]
 pub(crate) struct FlowSidebarHost {
-    state: FlowSidebarState,
+    pub(super) state: FlowSidebarState,
     pub(super) scope: FlowScope,
     /// Where the user is while that is no chat, as the rows have it.
     pub(super) mark: Option<FlowMark>,
     /// A row to bring on screen once a list has it.
     pub(super) reveal: Option<String>,
+    /// Where the user was when the list last went along with them.
+    followed: Option<String>,
     /// Show Hidden as Classic had it when this window went over to Flow.
     classic_shows_hidden: bool,
     /// The list Classic had in the sidebar then: the projects, or one of the rail's.
@@ -38,7 +41,7 @@ pub(crate) struct FlowSidebarHost {
 }
 
 /// What the picked computers are kept by.
-fn computer_id(machine: &MachineId) -> String {
+pub(super) fn computer_id(machine: &MachineId) -> String {
     machine.remote_id().unwrap_or(LOCAL_MACHINE_ID).to_string()
 }
 
@@ -80,6 +83,7 @@ impl GhostexGpuiApp {
     pub(super) fn gx_store_stop_flow_sidebar(&mut self, cx: &mut gpui::Context<Self>) {
         self.gx_store_flush_flow_sidebar();
         self.native_sidebar.flow = Default::default();
+        self.gx_store.flow_lanes.sidebar.followed = None;
         self.gx_store_unlist_lanes(cx);
     }
 
@@ -166,7 +170,9 @@ impl GhostexGpuiApp {
         if started {
             self.gx_store_save_flow_sidebar(cx);
         }
+        let here = lanes.focused.clone().or_else(|| lanes.active_group.clone());
         self.gx_store_list_lanes(lanes, cx);
+        self.gx_store_flow_follow_user(here, cx);
         let lanes_deadline = self.gx_store.sidebar_list.model().lanes_deadline_ms();
         let deadline = list.deadline_ms.into_iter().chain(lanes_deadline).min();
         self.gx_store_book_flow_deadline(deadline, cx);
@@ -189,6 +195,51 @@ impl GhostexGpuiApp {
         if let Some(row) = self.gx_store.flow_lanes.sidebar.reveal.take() {
             self.gx_store_flow_reveal(&row, cx);
         }
+    }
+
+    /// The user went `here`, to a chat (a sidebar session id) or into a lane (its group), and the
+    /// list goes along when that is out of sight, like Classic's. A chat that is folded away stays
+    /// folded: its lane's header is lit then, and that is what comes in sight.
+    ///
+    /// CDXC:Islands 2026-12-24 DECISION: User picked "Fix it" for a list that kept showing web-shop with a chat of marketing-site open (Q62): "The chat you are in is lit in the list, as here in Classic." It hangs off the rows rather than off the islands' focus, which moves in the middle of a slide while the rows wait for its end (`gx_store_flow_holds_update`).
+    fn gx_store_flow_follow_user(&mut self, here: Option<String>, cx: &mut gpui::Context<Self>) {
+        let followed = self.gx_store.flow_lanes.sidebar.followed.as_ref();
+        let Some(here) = here.filter(|here| followed != Some(here)) else {
+            return;
+        };
+        let model = self.gx_store.sidebar_list.model();
+        let groups = model.lanes_view().into_iter().flat_map(|view| &view.groups);
+        let row = groups.into_iter().find_map(|group| {
+            let core = &group.core;
+            let lead = core.lane.as_ref().and_then(|lane| lane.lead.as_ref());
+            if core.group_id == here || lead.is_some_and(|it| it.row.sidebar_session_id == here) {
+                return Some(here.clone());
+            }
+            let mut rows = core.sessions.iter();
+            rows.find(|it| it.row.sidebar_session_id == here)?;
+            let folded = core.collapsed || !model.lane_reveal_intents(&here, now_ms()).is_empty();
+            Some(match folded {
+                true => core.group_id.clone(),
+                false => here.clone(),
+            })
+        });
+        // In another Space, or left out by a filter: it is followed once the list has it.
+        let Some(row) = row else {
+            return;
+        };
+        self.gx_store.flow_lanes.sidebar.followed = Some(here);
+        let sidebar = &mut self.native_sidebar;
+        let waits = sidebar.pending_reveal.as_ref();
+        if waits.is_some_and(|request| request.session_id == row) {
+            return;
+        }
+        sidebar.pending_reveal = Some(NativeSidebarRevealRequest {
+            session_id: row,
+            // Only reveal requests of the sidebar snapshot are numbered.
+            request_id: 0,
+            follows: true,
+        });
+        self.notify_native_sidebar(cx);
     }
 
     /// The lanes the Space row has picked, and the Space a new lane goes in.
@@ -420,7 +471,7 @@ impl GhostexGpuiApp {
     }
 
     /// Picks the Space of `lane` when another one is picked, or Home for a chat without one.
-    fn gx_store_show_flow_lane(
+    pub(crate) fn gx_store_show_flow_lane(
         &mut self,
         list: &FlowList,
         lane: Option<&str>,

@@ -370,6 +370,21 @@ fn file(paths: &GxserverPaths) -> PathBuf {
 
 pub(super) fn tailnet(ip: IpAddr) -> bool {
     matches!(ip,IpAddr::V4(v) if v.octets()[0]==100 && (64..128).contains(&v.octets()[1]))
+        || (cfg!(test) && ip.is_loopback())
+}
+
+/// The address this computer listens on for its pairs.
+#[cfg(not(test))]
+fn this_tailnet_ip() -> Option<IpAddr> {
+    crate::remote_access::read_tailscale_status()
+        .ip
+        .and_then(|s| s.parse::<IpAddr>().ok())
+}
+/// The tests open real connections between pairs, and a computer without Tailscale (a contributor's,
+/// GitHub's) has no tailnet address to open them on.
+#[cfg(test)]
+fn this_tailnet_ip() -> Option<IpAddr> {
+    Some(IpAddr::V4(std::net::Ipv4Addr::LOCALHOST))
 }
 
 fn validate_distinct_hosts(pair: &Pair, allow_same_ip: bool) -> Result<()> {
@@ -520,9 +535,7 @@ fn start(paths: &GxserverPaths, server: &str) -> Result<()> {
             (data, listener)
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            let ip = crate::remote_access::read_tailscale_status()
-                .ip
-                .and_then(|s| s.parse::<IpAddr>().ok())
+            let ip = this_tailnet_ip()
                 .filter(|ip| tailnet(*ip))
                 .context("Connect your computers to Tailscale first.")?;
             let listener = TcpListener::bind((ip, 0))
@@ -1459,6 +1472,7 @@ pub(super) fn allowed(path: &str) -> bool {
                 | "/api/readSidebarHud"
                 | "/api/listAgentTypes"
                 | crate::free_computers::READ_ENDPOINT
+                | crate::accounts::reset_asks::READ_ENDPOINT
         )
 }
 
