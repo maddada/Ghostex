@@ -4,7 +4,7 @@ use serde_json::json;
 
 use super::*;
 use crate::agents::subworker_links::{
-    add_subworker_link, backfill_subworker_links, read_subworker_link,
+    add_subworker_link, backfill_subworker_links, read_subworker_link, remove_subworker_link,
 };
 use crate::coordinators::SessionKey;
 use crate::domain::DomainRepository;
@@ -186,6 +186,12 @@ fn chats_of_the_user_coordinators_and_threads_stay_where_they_are() {
             worker.clone(),
             coordinator,
         ];
+        let opened_by_user = fixture.session("Opened by the user", Some(&text));
+        fixture.set(
+            &opened_by_user,
+            "runtimeSettingsJson = json_set(runtimeSettingsJson, '$.userNewSession', json('true'))",
+        );
+        unchanged.push(opened_by_user);
         for column in ["isPinned", "isFavorite", "isParked"] {
             let kept = fixture.session(column, Some(&text));
             fixture.set(&kept, &format!("{column} = 1"));
@@ -241,5 +247,19 @@ fn a_computer_that_ran_the_first_pass_gets_what_it_missed_once() {
         fixture.set(&later, "createdAt = '2026-06-18T00:00:00.000Z'");
         fixture.backfill();
         assert_eq!(fixture.opener(&later), None);
+    });
+}
+
+#[test]
+fn a_subworker_taken_out_stays_out() {
+    with_fixture(|fixture| {
+        let worker = fixture.session("Worker", None);
+        let chat = fixture.session("Mine after all", Some(&one_line(&worker)));
+        fixture.backfill();
+        assert_eq!(fixture.opener(&chat), Some(worker));
+        // Keep as a Normal Session (agents/lead_links, op `unlink`).
+        remove_subworker_link(fixture.db, "", &chat.0, &chat.1).unwrap();
+        fixture.backfill();
+        assert_eq!(fixture.opener(&chat), None);
     });
 }

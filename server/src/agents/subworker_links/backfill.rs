@@ -13,11 +13,11 @@ const DONE_KEY: &str = "subworkerLinks.backfilledOneLine";
 
 /// Folds the subworkers already open under the sessions that opened them, once: an agent's first
 /// message to a session it opened ends with its own address (`Reply to:`). One with no match, whose
-/// opener is on another computer or gone, or that the user pinned, starred or parked, stays an
-/// ordinary chat.
+/// opener is on another computer or gone, or that the user opened, pinned, starred or parked, stays
+/// an ordinary chat.
 ///
 /// CDXC:SubworkerSessions 2026-12-24 WHY:
-/// Who opened these is read from a message, not recorded, so they only fold and never close by themselves (`add_folded_subworker_link`). Where the first pass ran, later sessions have a record, and one without it was made with `--standalone`: only sessions from before that pass are looked at.
+/// Who opened these is read from a message, not recorded, so they only fold and never close by themselves (`add_folded_subworker_link`). A chat the user opened and an agent wrote to first can look the same when it has no marker of who opened it: Keep as a Normal Session in its menu takes it out, and the pass never runs again. Where the first pass ran, later sessions have a record, and one without it was made with `--standalone`: only sessions from before that pass are looked at.
 pub(crate) fn backfill_subworker_links(db: &Connection, repository: &DomainRepository<'_>) {
     let pass_at = |key: &str| {
         db.query_row(
@@ -46,6 +46,7 @@ pub(crate) fn backfill_subworker_links(db: &Connection, repository: &DomainRepos
             .any(|key| session.get(*key).and_then(Value::as_bool) == Some(true));
         if !is_open(session)
             || kept
+            || crate::empty_session_cleanup::opened_by_the_user(session)
             || first_pass
                 .as_ref()
                 .is_some_and(|pass| text("createdAt") > *pass)
