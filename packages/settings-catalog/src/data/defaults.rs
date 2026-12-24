@@ -797,6 +797,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("dictateHotkeyMode", J::Str("auto")),
     ("dictateMicrophone", J::Str("")),
     ("dictateInsertSpacing", J::Bool(true)),
+    ("heyGhostexEnabled", J::Bool(false)),
     // Read aloud's Voice (empty is the system voice) and Speed, on Settings > Chat. Auto-read has no
     // saved value: CDXC:VoiceMode 2026-10-21 DECISION in packages/gx-chat-core/src/read_aloud/events.rs.
     ("readAloudVoice", J::Str("")),
