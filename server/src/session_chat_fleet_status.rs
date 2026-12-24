@@ -160,14 +160,20 @@ pub(crate) fn spawn_fleet_status_task(state: &Arc<AppState>) -> tokio::task::Joi
     let mut loop_state = FleetStatusLoopState::new();
     tokio::spawn(async move {
         loop {
-            let state = state.clone();
+            let refreshing = state.clone();
             (shutdown, loop_state) = match tokio::task::spawn_blocking(move || {
-                refresh_fleet_status(&state, &shutdown, &mut loop_state);
+                refresh_fleet_status(&refreshing, &shutdown, &mut loop_state);
                 (shutdown, loop_state)
             })
             .await
             {
                 Ok(returned) => returned,
+                // One session's transcript made the scan panic (crash_report.rs logged it). The
+                // scan took its state with it, so start over instead of leaving every session's
+                // fleet status frozen until gxserver restarts.
+                Err(error) if error.is_panic() => {
+                    (state.shutdown_tx.subscribe(), FleetStatusLoopState::new())
+                }
                 Err(_) => return,
             };
             tokio::select! {

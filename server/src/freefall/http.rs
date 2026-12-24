@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 use super::brain::{self, Launch};
 use super::install::Client;
 use super::keys::{self, Vendor};
-use super::{feature, install, remote};
+use super::{cua_driver, feature, install, remote};
 use crate::domain::{read_domain_rpc_params, DomainStateError};
 use crate::protocol::{rpc_error, rpc_success};
 use crate::security::Principal;
@@ -102,6 +102,7 @@ pub(super) fn read_server_facts(paths: &crate::paths::GxserverPaths, client: Cli
         "install": install::client_view(paths, client),
         "keys": keys_view,
         "brain": brain::client_view(),
+        "cuaDriver": cua_driver::view(paths),
     })
 }
 
@@ -142,7 +143,7 @@ fn start(paths: &crate::paths::GxserverPaths, client: Client) -> Result<Value, D
     }
     let settings = crate::shared_settings_file::read_shared_settings(paths).unwrap_or(Value::Null);
     let launch = Launch::read(&settings).map_err(|message| failure("badSettings", message))?;
-    let url = brain::ensure(paths, &launch).map_err(|message| failure("startFailed", message))?;
+    let brain = brain::ensure(paths, &launch).map_err(|message| failure("startFailed", message))?;
     let live_key_missing = brain::live_key_missing(paths, &launch);
     let text = |key: &str| {
         settings
@@ -173,7 +174,8 @@ fn start(paths: &crate::paths::GxserverPaths, client: Client) -> Result<Value, D
         _ => "background",
     };
     Ok(json!({
-        "brainUrl": url,
+        "brainUrl": brain.url,
+        "ownerToken": brain.owner_token,
         "driverPath": install::driver_path(paths, client).display().to_string(),
         "model": launch.model,
         "liveModel": launch.live_model,

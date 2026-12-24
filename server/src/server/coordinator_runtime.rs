@@ -5457,7 +5457,11 @@ pub(crate) fn handle_coordinator_http_with_caller(
                 crate::visual_pages::note_page_purpose(&state.paths.root_dir, &page_id, *purpose);
             }
         }
-        if is_v2 {
+        // A v1 coordinator posts no cards of its own, but what an agent asks the user to check still
+        // has to reach them.
+        let asks_review = crate::session_needs_you::review_what_to_check(params.get("review"))
+            .is_ok_and(|what| what.is_some());
+        if is_v2 || asks_review {
             // CDXC:Coordinators 2026-12-12 DECISION (Q1112-Q1114 "One result per task in Inbox"):
             // User, after W22 posted both Q24 ("Choose a look for How Ghostex works") in Pings
             // and unread S11 ("Six onboarding designs ready") in Finished because `--landed main`
@@ -5624,12 +5628,19 @@ pub(crate) fn handle_coordinator_http_with_caller(
                             );
                             let thread_label =
                                 output.result["threadTitle"].as_str().unwrap_or_default();
+                            let review = crate::session_needs_you::review_what_to_check(
+                                params.get("review"),
+                            )
+                            .ok()
+                            .flatten()
+                            .unwrap_or_default();
                             // CDXC:Coordinators 2026-12-13 DECISION: after a thread posted four videos to Slack for the user and closed with `--landed none`, the finish was filed quietly in Recent and the user had to ask whether it was posted. The user approved: an outward action done for the user (a Slack or Teams post, an email sent, a file uploaded or shared, a ticket comment) finishes with `--landed posted`, which counts as a real result and posts an unread Finished card labelled "Posted" with the post's link as its button, even right after the user answered the item's ask. Triage, handoffs and answered-page wrap-ups stay `--landed none` and quiet in Recent.
                             let is_landed_none = effective_landed.is_empty()
                                 || effective_landed.eq_ignore_ascii_case("none");
                             let explicit_status = params.get("postStatus").and_then(Value::as_bool)
                                 == Some(true)
-                                || params.get("status").and_then(Value::as_bool) == Some(true);
+                                || params.get("status").and_then(Value::as_bool) == Some(true)
+                                || !review.is_empty();
                             let has_external_link = links.iter().any(|u| {
                                 let t = u.trim();
                                 (t.starts_with("http://") || t.starts_with("https://"))
@@ -5678,6 +5689,8 @@ pub(crate) fn handle_coordinator_http_with_caller(
                                         action: card.action,
                                         pre_seen,
                                         allow_same_title: false,
+                                        review,
+                                        links,
                                     },
                                 )
                             {
@@ -5761,6 +5774,7 @@ pub(crate) fn handle_coordinator_http_with_caller(
                         action: None,
                         pre_seen: true,
                         allow_same_title: false,
+                        ..Default::default()
                     },
                 );
             }

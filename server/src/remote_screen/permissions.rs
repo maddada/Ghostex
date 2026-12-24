@@ -192,7 +192,7 @@ pub(crate) fn note_turned_on(state: &AppState) {
             title: format!("Allow screen sharing on {name}"),
             subtitle: name.clone(),
             body: format!(
-                "Remote screen is on, but {missing} is off for GhostexScreen. In Ghostex, open Settings > Devices > Remote screen > Set up permissions and drag GhostexScreen into the list."
+                "Remote screen is on, but {missing} is off for GhostexScreen. In Ghostex there, open Settings > macOS Permissions and press Allow beside Remote screen."
             ),
             agent_name: None,
             attention_event_id: None,

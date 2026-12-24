@@ -150,7 +150,7 @@ pub(super) async fn route_control_http(
             )
         }
         "/api/recordClientEvent" => {
-            handle_record_client_event_http(endpoint.path, request_id, &body_json)
+            handle_record_client_event_http(&caller, endpoint.path, request_id, &body_json)
         }
         super::telemetry_http::TELEMETRY_PREVIEW_ENDPOINT => {
             handle_telemetry_preview_http(&state, &caller, endpoint.path, request_id).await
@@ -204,6 +204,21 @@ pub(super) async fn route_control_http(
                 Err(error) => domain_error_response(endpoint.path, request_id, error),
                 Ok(params) => {
                     match crate::accounts::hub::setup::dispatch(&state, &caller, &params).await {
+                        Ok(result) => routed_json(
+                            Some(endpoint.path),
+                            StatusCode::OK,
+                            rpc_success(request_id, result),
+                        ),
+                        Err(error) => domain_error_response(endpoint.path, request_id, error),
+                    }
+                }
+            }
+        }
+        ghostex_gx_protocol::mac_permissions::MAC_PERMISSIONS_ENDPOINT => {
+            match crate::domain::read_domain_rpc_params(&body_json) {
+                Err(error) => domain_error_response(endpoint.path, request_id, error),
+                Ok(params) => {
+                    match crate::mac_permissions::dispatch(&state, &caller, &params).await {
                         Ok(result) => routed_json(
                             Some(endpoint.path),
                             StatusCode::OK,

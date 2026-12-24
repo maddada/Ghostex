@@ -22,6 +22,7 @@ use super::overview::floating;
 use super::picture::{Coming, Look};
 use super::pointer::{self, Held};
 use super::stage::IslandsStage;
+use crate::app::element::work_area_ground_card;
 use crate::app::helpers::*;
 
 /// The card under the pointer while an island is dragged.
@@ -97,6 +98,7 @@ impl Element for StageElement {
             stage.settle_into(bounds, cx);
             stage.strip(window, cx)
         });
+        self.stage.read(cx).ground_cards.borrow_mut().clear();
         let room = bounds.size.map(AvailableSpace::Definite);
         strip.prepaint_as_root(bounds.origin, room, window, cx);
         let lid = window.insert_hitbox(bounds, HitboxBehavior::Normal);
@@ -115,6 +117,8 @@ impl Element for StageElement {
     ) {
         // Before the islands, so the strip hears everything before a chat or a terminal does.
         pointer::listen(&self.stage, lid.clone(), window);
+        self.stage
+            .update(cx, |stage, _| stage.lid = Some(lid.clone()));
         strip.paint(window, cx);
         let stage = self.stage.read(cx);
         match stage.held.as_ref().map(|hold| hold.what) {
@@ -415,7 +419,20 @@ impl IslandsStage {
                 .border_1()
                 .border_color(focus.opacity(frame.overview * island.opacity))
         });
-        let both = at(Rect::default()).children(ring).child(body);
+        let ground =
+            at(visible).child(work_area_ground_card(self.ground_cards.clone(), px(radius)));
+        // The ground is left out under it, so while it fades the ground fades the other way.
+        let bare = 1.0 - island.opacity;
+        let faded = (bare > 0.0 && window_glass_active()).then(|| {
+            at(visible)
+                .rounded(px(radius))
+                .bg(sidebar_glass_tint().opacity(bare))
+        });
+        let both = at(Rect::default())
+            .child(ground)
+            .children(faded)
+            .children(ring)
+            .child(body);
         Some(both.into_any_element())
     }
 

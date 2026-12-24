@@ -107,7 +107,7 @@ const HOME_FOLDERS: [&str; 5] = [".cargo", ".docker", ".kube", ".ghostex", ".gho
 
 /// Files of the same kinds, by name wherever they lie: shell startup files, git's and package
 /// tools' own settings and logins, an agent's tool list.
-const PROTECTED_FILES: [&str; 20] = [
+const PROTECTED_FILES: [&str; 21] = [
     ".bashrc",
     ".bash_profile",
     ".bash_login",
@@ -128,6 +128,7 @@ const PROTECTED_FILES: [&str; 20] = [
     ".mcp.json",
     ".claude.json",
     "autopilot.json",
+    "autopilot.json.bak",
 ];
 
 /// What an agent keeps in its own folder that is no setting: its chats' records and notes
