@@ -53,13 +53,15 @@ impl PageDictation {
     /// Gives `surface`'s page the microphone (where enabled), video bridge, and Live page submit
     /// handoff into `pending_actions`. `change_sent` runs once the reader's request for a change is
     /// on its way, for the Files view to close the page (CDXC:LivePages 2026-12-24 in
-    /// server/src/visual_pages/kit/setup.js).
+    /// server/src/visual_pages/kit/setup.js), and `ask_changes` hears the page's messages about its
+    /// "Ask for changes" box (app/page_change_box.rs) while it is on screen.
     pub(crate) fn attach(
         surface: &Entity<CefSurface>,
         shown: PageShown,
         page_url: String,
         machine_id: Option<String>,
         change_sent: Rc<dyn Fn(&mut App)>,
+        ask_changes: Rc<dyn Fn(&Value, &mut App)>,
         cx: &mut App,
     ) -> Option<Self> {
         // The Files viewer shares its single queue with the same submit + video host as the popup.
@@ -81,6 +83,7 @@ impl PageDictation {
             _phase: None,
         });
         let handle_dictation = dictation.message_handler();
+        let on_screen = dictation.shown.clone();
         dictation._bridge = Some(cx.spawn(async move |cx| {
             while let Some(message) = bridge.next().await {
                 let Ok(message) = serde_json::from_str::<Value>(&message) else {
@@ -98,6 +101,19 @@ impl PageDictation {
                                     view.video_message(&page_url, &message["payload"], window, cx)
                                 });
                             });
+                        }
+                        return;
+                    }
+                    if crate::app::page_change_box::is_change_box_message(&message) {
+                        let expected = crate::app::window::visual_page_modal::page_id(&page_url);
+                        if expected.is_some()
+                            && message["path"]
+                                .as_str()
+                                .and_then(crate::app::window::visual_page_modal::page_id)
+                                == expected
+                            && on_screen(cx)
+                        {
+                            ask_changes(&message, cx);
                         }
                         return;
                     }

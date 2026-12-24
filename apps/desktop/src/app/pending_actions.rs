@@ -220,6 +220,37 @@ fn drop_failed_changes(page_id: &str, machine_id: Option<&str>, cx: &mut App) {
     }
 }
 
+/// Tells the open chats of a page's computer that a change to it was asked for, before the request
+/// itself can go (its files are still on their way, app/page_change_box.rs), or, with `asked` off,
+/// that it will not go after all.
+pub(crate) fn page_change_asked(
+    page_id: &str,
+    machine_id: Option<&str>,
+    title: &str,
+    asked: bool,
+    cx: &mut App,
+) {
+    let chats: Vec<Entity<NativeChatView>> = cx
+        .try_global::<PendingActions>()
+        .map(|queue| {
+            queue
+                .chats
+                .iter()
+                .filter_map(WeakEntity::upgrade)
+                .filter(|chat| machine_matches(machine_id, &chat.read(cx).config.machine_id))
+                .collect()
+        })
+        .unwrap_or_default();
+    for chat in chats {
+        let payload = if asked {
+            json!({ "type": "pageChangePending", "pageId": page_id, "title": title, "note": "" })
+        } else {
+            json!({ "type": "pageChangeFailed", "pageId": page_id, "error": "" })
+        };
+        chat.update(cx, |chat, cx| chat.invoke(payload, cx));
+    }
+}
+
 fn notify_chats_for_page_action(action: &PendingAction, phase: PageActionPhase<'_>, cx: &mut App) {
     let Some(page_id) = page_id_of(action) else {
         return;
@@ -636,7 +667,7 @@ fn settle(id: &str, outcome: PendingActionOutcome, cx: &mut App) -> Option<Durat
 }
 
 /// The remote computer's current tunnel to its gxserver, asked of any window that knows it.
-fn remote_target(machine_id: &str, cx: &mut App) -> Option<GpuiRemoteGxserverRequestTarget> {
+pub(crate) fn remote_target(machine_id: &str, cx: &mut App) -> Option<GpuiRemoteGxserverRequestTarget> {
     let apps = cx
         .try_global::<PendingActions>()
         .map(|queue| queue.apps.clone())

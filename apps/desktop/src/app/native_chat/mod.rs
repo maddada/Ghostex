@@ -190,6 +190,7 @@ mod mermaid_render;
 mod message_actions;
 mod message_spacing;
 mod page_answers;
+pub(crate) mod page_box;
 mod page_card;
 mod permission_card;
 mod plan_card;

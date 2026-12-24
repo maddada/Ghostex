@@ -361,6 +361,8 @@ requestChanges:function(changeNote,kitDraft,pickedSoFar,pictures,waiting){
   });
 },
 /* Cancel on a request that was not sent lets its words go. */
+/* The reader's answers so far as a change request carries them, for the app's own box (kit/setup.js `hostBox`). */
+__draftWith:function(kitDraft){var all=Object.assign({},draft);if(kitDraft&&typeof kitDraft==="object")all.kit=kitDraft;return all;},
 dropUnsentChange:function(){if(!st||!st.changeUnsent)return;delete st.changeUnsent;fetch(base+"/request-changes",{method:"POST",body:JSON.stringify({discard:true})}).catch(function(){});},
 /* Cards sent on their own (kit/send_one.js, cards.rs): what the page knows of them, a press, a fresh look, and the page being answered once its last card went out. */
 get sentCards(){return st?st.sentCards:undefined;},
