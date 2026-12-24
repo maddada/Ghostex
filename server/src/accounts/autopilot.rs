@@ -60,7 +60,7 @@ pub(crate) fn switch_at_limit(
         &snapshot,
         provider,
         current.as_deref(),
-        "",
+        super::reset_used::session_model(&session).unwrap_or_default(),
         policy.priority,
         workspace_pool.as_deref(),
     )
@@ -170,8 +170,7 @@ pub(super) fn provider_has_eligible_room_for_model_in_pool(
         account.status == "ready"
             && account.usage_error.is_none()
             && account
-                .usage
-                .iter()
+                .limits()
                 .filter(|window| window_applies_to_model(window, model))
                 .all(|window| window.used_percent < 100.0)
     };

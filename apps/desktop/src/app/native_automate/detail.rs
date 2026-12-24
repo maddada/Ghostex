@@ -6,11 +6,12 @@ use super::drafts::{
 use super::lists::agent_icon;
 use super::model::{AutomationExecutionMode, AutomationRun, AutomationSchedule, AutomationState};
 use super::style::{
-    AutomatePalette, CARD_RADIUS, ICON_ARCHIVE, ICON_BELL, ICON_COPY, ICON_EXTERNAL,
-    ICON_FOLDER_OPEN, ICON_PENCIL, ICON_PLAY, ICON_TRASH, ROW_RADIUS, detail_row, empty_state,
-    group_card, heading, icon_button, section_label, status_dot, truncated,
+    AutomatePalette, ICON_ARCHIVE, ICON_BELL, ICON_COPY, ICON_EXTERNAL, ICON_FOLDER_OPEN,
+    ICON_PENCIL, ICON_PLAY, ICON_TRASH, ROW_RADIUS, detail_row, empty_state, group_card, heading,
+    icon_button, section_label, status_dot, truncated,
 };
 use super::view::NativeAutomateView;
+use crate::app::window::native_modal_kit::{MarkdownBox, MarkdownColors};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, ClickEvent, Context, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -22,21 +23,24 @@ fn text(value: impl Into<String>) -> AnyElement {
     truncated(value.into()).into_any_element()
 }
 
-/// The prompt or run summary in its own card, wrapped and selectable-looking like the React `<p>`.
-fn body_card(p: &AutomatePalette, body: String) -> AnyElement {
-    div()
-        .w_full()
-        .min_w_0()
-        .p(px(16.0))
-        .rounded(px(CARD_RADIUS))
-        .border_1()
-        .border_color(p.border)
-        .bg(p.card)
-        .text_size(px(14.0))
-        .line_height(px(22.0))
-        .text_color(p.foreground.opacity(0.9))
-        .child(crate::app::screenshot_mode::masked_string(body))
-        .into_any_element()
+/// The prompt or run summary in its own card; a long one scrolls inside it.
+fn body_card(p: &AutomatePalette, id: String, body: String) -> AnyElement {
+    MarkdownBox::new(
+        id,
+        body,
+        MarkdownColors {
+            light: p.light,
+            foreground: p.foreground,
+            muted: p.muted,
+            panel: p.card,
+            hairline: p.border,
+        },
+    )
+    .typed()
+    .framed()
+    .scrolls_within(360.0)
+    .text_size(14.0)
+    .into_any_element()
 }
 
 fn section(p: &AutomatePalette, label: &'static str, card: AnyElement) -> AnyElement {
@@ -399,7 +403,11 @@ impl NativeAutomateView {
             "automate-automation-detail",
             vec![
                 header,
-                body_card(p, automation.prompt.clone()),
+                body_card(
+                    p,
+                    format!("automate-prompt-{}", automation.id),
+                    automation.prompt.clone(),
+                ),
                 section(p, "Details", group_card(p, rows).into_any_element()),
                 recent_section,
             ],
@@ -568,7 +576,11 @@ impl NativeAutomateView {
             "automate-run-detail",
             vec![
                 header,
-                body_card(p, run.summary().to_string()),
+                body_card(
+                    p,
+                    format!("automate-run-{}", run.id),
+                    run.summary().to_string(),
+                ),
                 section(p, "Details", group_card(p, rows).into_any_element()),
             ],
         )
