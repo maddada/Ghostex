@@ -642,6 +642,7 @@ impl NativeChatView {
                 div().relative().w(px(panel_width)).h(px(panel_height)),
                 radius,
                 p,
+                1.0,
             )
             .id("inbox-catch-up")
             .border_1()

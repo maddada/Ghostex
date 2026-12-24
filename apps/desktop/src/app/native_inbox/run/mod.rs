@@ -49,6 +49,8 @@ use crate::app::window::native_modal_kit::{ModalPalette, hsla};
 /// The list beside an item, and on a page narrower than `NARROW`.
 const LIST_WIDTH: f32 = 336.0;
 const LIST_WIDTH_NARROW: f32 = 290.0;
+/// What of the list beside an item is not a row's title: the icon before it, the time after it.
+const BESIDE_TITLE: f32 = 90.0;
 const NARROW: f32 = 920.0;
 /// A page narrower than this has no room for a list beside the item.
 const NO_LIST: f32 = 640.0;
@@ -124,6 +126,7 @@ impl InboxPage {
         } else {
             0.0
         };
+        self.split.title = at(self.run_list_width() - BESIDE_TITLE);
         let split = self.split.sample(
             run,
             page.map_or(0.0, |page| (page - list).max(0.0)),

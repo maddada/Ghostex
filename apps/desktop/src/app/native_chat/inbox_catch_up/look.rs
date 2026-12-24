@@ -460,14 +460,21 @@ pub(crate) trait CardDeck: Sized + 'static {
         self.set_catch_up_glass(glass, cx);
     }
 
-    /// The whole window's own background, first in its panel.
-    fn catch_up_backed(&self, panel: gpui::Div, radius: f32, p: &ChatAppearance) -> gpui::Div {
-        backed(
+    /// The whole window's own background, first in its panel, as far as it is `shown`.
+    fn catch_up_backed(
+        &self,
+        panel: gpui::Div,
+        radius: f32,
+        p: &ChatAppearance,
+        shown: f32,
+    ) -> gpui::Div {
+        faded(
             panel,
             self.look().glass.as_ref(),
             radius,
             gpui::transparent_black(),
             p.light,
+            shown,
         )
     }
 

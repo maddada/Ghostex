@@ -119,8 +119,12 @@ impl InboxPage {
     }
 
     /// The whole page's background while a run is on, first in the page.
-    pub(in crate::app::native_inbox) fn run_backdrop(&self, p: &ModalPalette) -> AnyElement {
-        self.catch_up_backed(div().absolute().inset_0(), 0.0, &deck_colors(p))
+    pub(in crate::app::native_inbox) fn run_backdrop(
+        &self,
+        shown: f32,
+        p: &ModalPalette,
+    ) -> AnyElement {
+        self.catch_up_backed(div().absolute().inset_0(), 0.0, &deck_colors(p), shown)
             .into_any_element()
     }
 }

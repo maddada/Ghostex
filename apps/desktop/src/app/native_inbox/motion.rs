@@ -14,18 +14,34 @@ use std::rc::Rc;
 
 use ghostex_gx_core::InboxRun;
 use gpui::{
-    AnyElement, App, Bounds, Element, GlobalElementId, InspectorElementId, IntoElement, LayoutId,
-    Pixels, Point, ScrollHandle, SharedString, Window, point, px,
+    AnyElement, App, Bounds, ContentMask, Element, GlobalElementId, InspectorElementId,
+    IntoElement, LayoutId, Pixels, Point, ScrollHandle, SharedString, Styled as _, Window, div,
+    point, px, size,
 };
 use web_time::Instant;
 
 use super::parts::at;
 use crate::app::panel_motion::{PanelFrame, PanelMotion};
 
-/// The share of the way over which the list that comes fades in, and the one that goes fades out.
-/// The first is there before the second leaves, so a title in both never dims.
-const COMES: (f32, f32) = (0.0, 0.45);
-const GOES: (f32, f32) = (0.25, 0.75);
+/// The parts of the way over which the list that comes fades in, the one that goes fades out, and
+/// the wide list's rows are cut to the narrow one's titles or grow out of them. A title in both
+/// never dims, and the narrow row's time is not on top of the wide row's title.
+struct Parts {
+    comes: (f32, f32),
+    goes: (f32, f32),
+    cuts: (f32, f32),
+}
+
+const OPENS: Parts = Parts {
+    comes: (0.35, 0.7),
+    goes: (0.5, 0.85),
+    cuts: (0.0, 0.5),
+};
+const CLOSES: Parts = Parts {
+    comes: (0.0, 0.35),
+    goes: (0.15, 0.5),
+    cuts: (0.4, 1.0),
+};
 
 /// Which of the two lists.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,9 +60,19 @@ fn over(at: f32, (start, end): (f32, f32)) -> f32 {
     ((at - start) / (end - start)).clamp(0.0, 1.0)
 }
 
+/// A row at rest in its list: where its title is from the top of the list's content, and how high
+/// the row is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Spot {
+    title: Pixels,
+    height: Pixels,
+}
+
 /// Where the rows stand, by name.
 #[derive(Default)]
 struct Places {
+    /// Where each list's rows are at rest, as they were last laid out.
+    spots: [HashMap<SharedString, Spot>; 2],
     /// Where each list's rows were last drawn, from the top left of its content, which scrolling
     /// moves without drawing the rows again.
     drawn: [HashMap<SharedString, Point<Pixels>>; 2],
@@ -58,6 +84,13 @@ struct Places {
     content: Point<Pixels>,
     /// How far the row before was moved: one the other list does not have goes along with it.
     carry: Point<Pixels>,
+    /// The same for a row that is not built, to tell whether it has to be: how far it starts and
+    /// how far it ends from its place at rest.
+    carry_unbuilt: (Pixels, Pixels),
+    /// The list that comes is not seen yet, and nothing is known of where its rows are.
+    unseen: bool,
+    /// How far the list that comes was scrolled since its rows were noted in `landing`.
+    scrolled: Pixels,
     /// The rows of which the first one found keeps its place on screen, by scrolling the list.
     hold: Vec<SharedString>,
 }
@@ -95,9 +128,13 @@ impl SplitFrame {
 pub(super) struct SplitMotion {
     pane: PanelMotion,
     to: Side,
-    /// The item's width on screen, and what showed of each list, when this way began.
-    began: (f32, [f32; 2]),
+    /// How wide a title is beside an item.
+    pub(super) title: Pixels,
+    /// The item's width on screen, what showed of each list and how far the wide one's rows were
+    /// cut, when this way began.
+    began: (f32, [f32; 2], f32),
     shown: [f32; 2],
+    cut: f32,
     places: Rc<RefCell<Places>>,
     /// The run whose item is on its way out.
     leaving: Option<Rc<InboxRun>>,
@@ -108,8 +145,10 @@ impl Default for SplitMotion {
         Self {
             pane: PanelMotion::default(),
             to: Side::Alone,
-            began: (0.0, [1.0, 0.0]),
+            title: px(0.0),
+            began: (0.0, [1.0, 0.0], 0.0),
             shown: [1.0, 0.0],
+            cut: 0.0,
             places: Rc::default(),
             leaving: None,
         }
@@ -138,8 +177,10 @@ impl SplitMotion {
         let turned = to != self.to;
         if turned {
             self.to = to;
-            self.began = (before.extent, self.shown);
-            self.places.borrow_mut().turn(to, scrolls);
+            self.began = (before.extent, self.shown, self.cut);
+            let mut places = self.places.borrow_mut();
+            places.turn(to, scrolls);
+            places.unseen = self.shown[to as usize] <= 0.0;
         }
         let pane = self.pane.sample(open, item, 0.0, still, now);
         let target = if open { item } else { 0.0 };
@@ -150,15 +191,17 @@ impl SplitMotion {
             ((pane.extent - self.began.0) / all).clamp(0.0, 1.0)
         };
         let nth = |side: Side| side as usize;
+        let (parts, cut) = if open { (OPENS, 1.0) } else { (CLOSES, 0.0) };
         let (comes, goes) = if pane.animating {
             let other = if open { Side::Alone } else { Side::Beside };
             (
-                between(self.began.1[nth(to)], 1.0, over(way, COMES)),
-                between(self.began.1[nth(other)], 0.0, over(way, GOES)),
+                between(self.began.1[nth(to)], 1.0, over(way, parts.comes)),
+                between(self.began.1[nth(other)], 0.0, over(way, parts.goes)),
             )
         } else {
             (1.0, 0.0)
         };
+        self.cut = between(self.began.2, cut, over(way, parts.cuts));
         self.shown[nth(to)] = comes;
         self.shown[1 - nth(to)] = goes;
         if let Some(run) = run {
@@ -168,9 +211,11 @@ impl SplitMotion {
             if !open {
                 self.leaving = None;
             }
-            self.places.borrow_mut().rest();
+            self.places.borrow_mut().rest(to);
         }
-        self.places.borrow_mut().start_frame();
+        self.places
+            .borrow_mut()
+            .start_frame(turned && pane.animating);
         SplitFrame {
             pane,
             way,
@@ -193,6 +238,7 @@ impl SplitMotion {
             side,
             way: frame.moving().then_some(frame.way),
             comes: side == frame.to,
+            cut: (side == Side::Alone && frame.moving()).then_some((self.cut, self.title)),
             scroll: scroll.clone(),
         }
     }
@@ -218,14 +264,19 @@ impl Places {
         self.hold.clear();
     }
 
-    fn rest(&mut self) {
+    fn rest(&mut self, on: Side) {
+        self.spots[on as usize].clear();
+        self.scrolled = px(0.0);
+        self.unseen = false;
         self.from.clear();
         self.landing.clear();
         self.hold.clear();
     }
 
-    fn start_frame(&mut self) {
+    fn start_frame(&mut self, turned: bool) {
         self.drawn.iter_mut().for_each(HashMap::clear);
+        // Its rows were noted in the frame the way began with.
+        self.unseen &= turned;
     }
 }
 
@@ -238,6 +289,8 @@ pub(super) struct Rows {
     way: Option<f32>,
     /// Whether this is the list that comes.
     comes: bool,
+    /// How far the wide list's rows are cut, and how wide a title is beside an item.
+    cut: Option<(f32, Pixels)>,
     scroll: ScrollHandle,
 }
 
@@ -262,6 +315,51 @@ impl Rows {
         )
     }
 
+    /// Empty room in place of a row that is out of sight in this frame of the way, so a long list
+    /// costs what is seen of it. `usual` is how high such a row is, where that is known before it
+    /// was ever laid out.
+    pub(super) fn space(
+        &self,
+        name: SharedString,
+        title: (f32, f32),
+        usual: Option<f32>,
+    ) -> Option<AnyElement> {
+        let way = self.way?;
+        let height = {
+            let mut places = self.places.borrow_mut();
+            let places = &mut *places;
+            let spot = places.spots[self.side as usize].get(&name).copied();
+            let height = spot.map(|spot| spot.height).or(usual.map(at))?;
+            if !(self.comes && places.unseen) {
+                let view = self.scroll.bounds();
+                let rests = view.top() + self.scroll.offset().y + spot?.title;
+                let from = places.from.get(&name).map(|from| from.y);
+                let lands = (places.landing.get(&name)).map(|lands| lands.y + places.scrolled);
+                let (starts, ends) = match (self.comes, from, lands) {
+                    (true, Some(from), _) => (from - rests, px(0.0)),
+                    (false, Some(from), Some(lands)) => (from - rests, lands - rests),
+                    (false, Some(from), None) if places.landing.is_empty() => {
+                        (from - rests, from - rests)
+                    }
+                    _ => places.carry_unbuilt,
+                };
+                places.carry_unbuilt = (starts, ends);
+                let top = rests + starts + (ends - starts) * way - at(title.1);
+                let near = at(48.0);
+                if top + height > view.top() - near && top < view.bottom() + near {
+                    return None;
+                }
+            }
+            height
+        };
+        let room = div().flex_shrink_0().w_full().h(height);
+        Some(self.wrap(
+            Some(name),
+            point(at(title.0), at(title.1)),
+            room.into_any_element(),
+        ))
+    }
+
     fn wrap(
         &self,
         name: Option<SharedString>,
@@ -270,6 +368,7 @@ impl Rows {
     ) -> AnyElement {
         Moved {
             rows: self.clone(),
+            mask: None,
             name,
             title,
             child,
@@ -291,12 +390,15 @@ impl Rows {
                         && places.hold.contains(name)
                     {
                         places.hold.clear();
-                        self.keep_in_place(from.y, rests.y);
+                        places.scrolled = self.keep_in_place(from.y, rests.y);
                     }
                     from.map_or(places.carry, |from| (from - rests) * (1.0 - way))
                 } else {
+                    let scrolled = point(px(0.0), places.scrolled);
                     match (from, places.landing.get(name)) {
-                        (Some(from), Some(lands)) => from + (*lands - from) * way - rests,
+                        (Some(from), Some(lands)) => {
+                            from + (*lands + scrolled - from) * way - rests
+                        }
                         // The first frame of the way: nothing has landed yet.
                         (Some(from), None) if places.landing.is_empty() => from - rests,
                         _ => places.carry,
@@ -311,22 +413,26 @@ impl Rows {
 
     /// Scrolls the list so the row that rests at `rests` does so at `seen`, as far as it can. The
     /// next frame has it. The list that has the page to itself stays as it was left when the row
-    /// is in view there.
-    fn keep_in_place(&self, seen: Pixels, rests: Pixels) {
+    /// is in view there. Returns how far it was scrolled.
+    fn keep_in_place(&self, seen: Pixels, rests: Pixels) -> Pixels {
         let view = self.scroll.bounds();
         let in_view = rests > view.top() + at(18.0) && rests < view.bottom() - at(18.0);
         if self.side == Side::Alone && in_view {
-            return;
+            return px(0.0);
         }
         let mut offset = self.scroll.offset();
+        let before = offset.y;
         offset.y = (offset.y + seen - rests).clamp(-self.scroll.max_offset().y, px(0.0));
         self.scroll.set_offset(offset);
+        offset.y - before
     }
 }
 
 /// A row on its way, or at rest and only noted.
 struct Moved {
     rows: Rows,
+    /// What the row is cut to on its way.
+    mask: Option<ContentMask<Pixels>>,
     /// `None` for the column around the rows.
     name: Option<SharedString>,
     title: Point<Pixels>,
@@ -377,11 +483,24 @@ impl Element for Moved {
             let mut places = self.rows.places.borrow_mut();
             places.content = bounds.origin;
             places.carry = Point::default();
+            places.carry_unbuilt = Default::default();
+            if self.rows.comes {
+                places.scrolled = px(0.0);
+            }
             drop(places);
             self.child.prepaint(window, cx);
             return true;
         };
-        let shift = self.rows.shift(name, bounds.origin + self.title);
+        let rests = bounds.origin + self.title;
+        let shift = self.rows.shift(name, rests);
+        {
+            let mut places = self.rows.places.borrow_mut();
+            let spot = Spot {
+                title: rests.y - places.content.y,
+                height: bounds.size.height,
+            };
+            places.spots[self.rows.side as usize].insert(name.clone(), spot);
+        }
         if self.rows.way.is_some() {
             let drawn = Bounds::new(bounds.origin + shift, bounds.size);
             // Most of a long list is far off screen on every frame of the way.
@@ -389,7 +508,17 @@ impl Element for Moved {
                 return false;
             }
         }
-        window.with_element_offset(shift, |window| self.child.prepaint(window, cx));
+        self.mask = self.rows.cut.map(|(cut, title)| {
+            let row = Bounds::new(bounds.origin + shift, bounds.size);
+            let end = rests.x + shift.x + title;
+            let width = row.size.width + (end - row.right()) * cut;
+            ContentMask {
+                bounds: Bounds::new(row.origin, size(width.max(px(0.0)), row.size.height)),
+            }
+        });
+        window.with_content_mask(self.mask.clone(), |window| {
+            window.with_element_offset(shift, |window| self.child.prepaint(window, cx))
+        });
         true
     }
 
@@ -404,7 +533,7 @@ impl Element for Moved {
         cx: &mut App,
     ) {
         if *on_screen {
-            self.child.paint(window, cx);
+            window.with_content_mask(self.mask.clone(), |window| self.child.paint(window, cx));
         }
     }
 }
@@ -510,6 +639,26 @@ mod tests {
         assert_eq!(back.pane.extent, last.pane.extent);
         // What came is what goes now, as far as it was there.
         assert_eq!((back.comes, back.goes), (last.goes, last.comes));
+    }
+
+    #[test]
+    fn the_wide_rows_are_cut_and_grow_back_without_a_jump() {
+        let mut way = Way::new();
+        let run = a_run();
+        let mut last = way.motion.cut;
+        let mut step = |way: &mut Way, run: Option<&Rc<InboxRun>>, grows: bool| {
+            let moving = way.frame(run).moving();
+            let cut = way.motion.cut;
+            assert!(if grows { cut >= last } else { cut <= last });
+            last = cut;
+            moving
+        };
+        for _ in 0..4 {
+            step(&mut way, Some(&run), true);
+        }
+        assert!(way.motion.cut > 0.0 && way.motion.cut < 1.0);
+        while step(&mut way, None, false) {}
+        assert_eq!(way.motion.cut, 0.0);
     }
 
     #[test]

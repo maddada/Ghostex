@@ -795,12 +795,11 @@ impl Render for InboxPage {
                 .children(undo);
         };
         let body = self.render_run(&shown, run.is_none(), &split, alone, &p, window, cx);
-        let backdrop = div()
-            .absolute()
-            .inset_0()
-            .when(split.moving(), |behind| behind.opacity(split.pane.opened))
-            .child(self.run_backdrop(&p));
-        page.child(backdrop)
+        let shown = match split.moving() {
+            true => split.pane.opened,
+            false => 1.0,
+        };
+        page.child(self.run_backdrop(shown, &p))
             .when(run.is_some(), |page| {
                 page.capture_any_mouse_up(cx.listener(Self::keep_run_keys))
             })

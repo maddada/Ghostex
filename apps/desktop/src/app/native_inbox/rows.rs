@@ -66,6 +66,9 @@ fn short(code: &str) -> (String, bool) {
     (out, cut)
 }
 
+/// Where a row's title starts, and the middle of its line.
+const TITLE_AT: (f32, f32) = (55.0, 18.0);
+
 impl InboxPage {
     pub(super) fn render_row(
         &self,
@@ -78,6 +81,11 @@ impl InboxPage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let key = row_key(project, row);
+        let extra = row["allows"].is_object() || !text(row, "refused").is_empty();
+        let height = (!extra).then_some(36.0);
+        if let Some(space) = rows.space(row_name(&key), TITLE_AT, height) {
+            return space;
+        }
         let session = session_of(project, row);
         let (icon, color) = mark(row, p);
         let title = masked_string(text(row, "title"));
@@ -224,7 +232,7 @@ impl InboxPage {
                         .child(masked_string(refused)),
                 )
             });
-        rows.row(row_name(&key), (55.0, 18.0), line)
+        rows.row(row_name(&key), TITLE_AT, line)
     }
 
     /// What an approval lets the agent do, whole or with its cut said; `alone` when it is the one

@@ -423,8 +423,11 @@ impl InboxPage {
         let mut rows: Vec<AnyElement> = asked
             .into_iter()
             .map(|entry| {
-                let row = self.run_row(run, entry, p, cx);
-                place.row(row_name(&entry.key), ROW_TITLE, row)
+                let name = row_name(&entry.key);
+                if let Some(space) = place.space(name.clone(), ROW_TITLE, Some(ROW)) {
+                    return space;
+                }
+                place.row(name, ROW_TITLE, self.run_row(run, entry, p, cx))
             })
             .collect();
         match (finished.as_slice(), section.project) {
