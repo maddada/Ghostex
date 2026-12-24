@@ -949,6 +949,7 @@ on the rail, under the usage switch, is the Settings gear, which opens Settings
 like the ☰ menu's Settings row. It is on by default and always stays at the
 bottom; right-click it for Tuck away or Unpin from rail, and pin it again from Settings in
 ⋯, where it shows only while unpinned.
+Right-click Toggle sidebar to choose what closing the sidebar leaves (see When the sidebar is closed).
 Toggle sidebar is the rail's top button, above Search, whether the sidebar is
 shown, hidden or sliding out (on Windows and Linux, and in full screen on
 macOS), and the sidebar's top bar and the work area header have none. On macOS
@@ -1767,6 +1768,16 @@ where they are while you open, change and close views.
 - Width: the sidebar sits on the left; drag the divider to resize,
   double-click it to restore the width set in Settings > Size & Zoom > Power User Flags
   (`sidebarDefaultWidthPx`). Cmd+B collapses it.
+- When the sidebar is closed (`sidebarWhenClosed`, in Settings > Sidebar and in the menu
+  that opens when you right-click Toggle sidebar): **Keep a narrow column** leaves Home and a
+  tile for each lane in Ghostex Flow, or each project in Ghostex Classic, beside the rail.
+  A dot on a tile shows what needs you there. Click a tile to go to the chat you last used
+  there (in Flow, a lane with a coordinator opens the coordinator); with no chat to open, the full
+  list slides out instead. A click never starts an agent. Rest the pointer on the column to
+  slide the full list out. The column shows the Space you are in; with Home picked it keeps the
+  lanes or projects of the Space you had before. **Hide it fully**, the default, leaves
+  only the rail. In a window too narrow for the sidebar, Classic hides the column too, and Flow
+  keeps it. The web app always hides the sidebar fully.
 - Reveal active session: the hollow-circle header button expands its section and scrolls
   the active session into view with 50px of space from the top or bottom edge
   (below any pinned headers, where scrolling allows), then blinks its outline

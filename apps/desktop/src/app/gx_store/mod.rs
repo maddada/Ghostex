@@ -108,6 +108,8 @@ mod local_focus;
 mod local_last_seen;
 pub(crate) mod machine_short_names;
 mod machine_switch;
+#[cfg(not(ghostex_web))]
+mod narrow_column;
 mod notifications;
 pub(crate) mod panel_refs;
 mod presentation_ready;

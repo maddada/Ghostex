@@ -1003,6 +1003,28 @@
       "agentWritable": true
     },
     {
+      "key": "sidebarWhenClosed",
+      "title": "When the sidebar is closed",
+      "subtitle": "Hide the sidebar fully (the default), or keep a narrow column of your lanes or projects beside the icons. Also in the menu that opens when you right-click Toggle sidebar.",
+      "tab": "sidebarLook",
+      "tabTitle": "Sidebar",
+      "section": "sidebarLook",
+      "sectionTitle": "Sidebar look",
+      "type": "enum",
+      "default": "hidden",
+      "options": [
+        {
+          "label": "Keep a narrow column",
+          "value": "column"
+        },
+        {
+          "label": "Hide it fully",
+          "value": "hidden"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
       "key": "sidebarSeparateByMachine",
       "title": "Computers",
       "subtitle": "One list (the default): every connected computer in one list, where a project on several computers is one entry with the sessions of all of them, and Spaces and project groups are shared by all of them. A tab each: one computer at a time, each with its own tab, project list and Spaces.",

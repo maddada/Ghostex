@@ -22,7 +22,9 @@ use super::overview::floating;
 use super::picture::{Coming, Look};
 use super::pointer::{self, Held};
 use super::stage::IslandsStage;
-use crate::app::element::work_area_ground_card;
+use crate::app::element::{
+    WorkAreaCardNotch, island_step_fill, island_step_overlay, work_area_ground_card,
+};
 use crate::app::helpers::*;
 
 /// The card under the pointer while an island is dragged.
@@ -295,6 +297,12 @@ impl IslandsStage {
             ..
         } = *island;
         let radius = (RADIUS * scale).max(6.0).min(visible.w * 0.5);
+        let step = self.place.lights.and_then(|(right, bottom)| {
+            let (width, height) = (right - visible.x, bottom - visible.y);
+            let under = width > 1.0 && height > 1.0;
+            let past = visible.w > width + 2.0 * radius && visible.h > height + 2.0 * radius;
+            (under && past).then_some(WorkAreaCardNotch { width, height })
+        });
         let turned = smoothstep(BAR_TURNS.0, BAR_TURNS.1, frame.overview);
         let bar_picture = (scale != 1.0 && turned < 1.0)
             .then(|| {
@@ -384,15 +392,18 @@ impl IslandsStage {
                 .when(scale != 1.0, |veil| veil.cursor_pointer())
         });
         let focus = focus_color(frame.overview).opacity(island.focus);
+        let line = work_area_frame_border_color().blend(focus);
         let body = at(visible)
             .id(("island", tile.id.0))
             .occlude()
             .rounded(px(radius))
             .overflow_hidden()
             .opacity(island.opacity)
-            .bg(workspace_column_background())
             .border_1()
-            .border_color(work_area_frame_border_color().blend(focus))
+            .map(|body| match step {
+                Some(_) => body.border_color(gpui::transparent_black()),
+                None => body.bg(workspace_column_background()).border_color(line),
+            })
             .map(|body| match (view, stand_in) {
                 (Some(view), Some(card)) if card.instead => body
                     .child(view.opacity(1.0 - frame.overview))
@@ -401,7 +412,10 @@ impl IslandsStage {
             })
             .map(|body| {
                 if scale == 1.0 {
-                    body.child(self.bar(bar, rect.w, tile, window, cx))
+                    // Past the window's lights.
+                    let past = step.map_or(0.0, |step| (step.width - slid - 1.0).max(0.0));
+                    let bar = bar.left(px(slid + past)).w(px(rect.w - past));
+                    body.child(self.bar(bar, rect.w - past, tile, window, cx))
                 } else {
                     let w = content.w * scale;
                     let place = Rect::new(slid + (rect.w - w) * 0.5, -1.0, w, shrunk);
@@ -432,7 +446,17 @@ impl IslandsStage {
             .child(ground)
             .children(faded)
             .children(ring)
-            .child(body);
+            .children(step.map(|step| {
+                at(visible)
+                    .opacity(island.opacity)
+                    .child(island_step_fill(step, radius))
+            }))
+            .child(body)
+            .children(step.map(|step| {
+                at(visible)
+                    .opacity(island.opacity)
+                    .child(island_step_overlay(step, radius, line))
+            }));
         Some(both.into_any_element())
     }
 
