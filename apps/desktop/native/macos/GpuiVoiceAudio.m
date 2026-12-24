@@ -83,6 +83,9 @@ static BOOL GhostexVoiceMicrophoneAllowed(void) {
   return granted;
 }
 
+/* The same question on its own, for the dictation setup (app/hex_setup.rs): 1 once allowed. */
+int32_t GhostexVoiceMicrophoneAsk(void) { return GhostexVoiceMicrophoneAllowed() ? 1 : 0; }
+
 /* 0 authorized, 1 denied or restricted, 2 never asked. */
 int32_t GhostexVoiceMicrophoneStatus(void) {
   AVAuthorizationStatus status = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];

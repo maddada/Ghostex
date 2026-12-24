@@ -352,6 +352,18 @@ fn find_binary(names: &[&str], extra_paths: &[PathBuf]) -> Option<PathBuf> {
     None
 }
 
+/// What a worker prints for `--version`, within the time a probe gets.
+fn worker_version(binary: &Path) -> Option<String> {
+    let mut command = Command::new(binary);
+    command.arg("--version");
+    let finished =
+        crate::managed_tools::run::output_within(command, crate::managed_tools::run::PROBE_TIMEOUT)
+            .ok()
+            .filter(|finished| finished.status.success())?;
+    let text = finished.stdout.trim().to_string();
+    (!text.is_empty()).then_some(text)
+}
+
 pub fn probe_worker(provider: MediaProviderId) -> WorkerProbe {
     let home = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
@@ -366,14 +378,7 @@ pub fn probe_worker(provider: MediaProviderId) -> WorkerProbe {
             extra.push(PathBuf::from("/usr/local/bin/agy"));
             extra.push(PathBuf::from("/opt/homebrew/bin/agy"));
             let binary_path = find_binary(&["agy", "agy.exe"], &extra);
-            let version = binary_path.as_ref().and_then(|bin| {
-                let out = Command::new(bin).arg("--version").output().ok()?;
-                if !out.status.success() {
-                    return None;
-                }
-                let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                (!text.is_empty()).then_some(text)
-            });
+            let version = binary_path.as_ref().and_then(|bin| worker_version(bin));
             let signed_in_hint = home.as_ref().is_some_and(|h| {
                 h.join(".gemini/antigravity-cli").exists() || h.join(".antigravity").exists()
             });
@@ -406,14 +411,7 @@ pub fn probe_worker(provider: MediaProviderId) -> WorkerProbe {
             extra.push(PathBuf::from("/usr/local/bin/codex"));
             extra.push(PathBuf::from("/opt/homebrew/bin/codex"));
             let binary_path = find_binary(&["codex", "codex.exe"], &extra);
-            let version = binary_path.as_ref().and_then(|bin| {
-                let out = Command::new(bin).arg("--version").output().ok()?;
-                if !out.status.success() {
-                    return None;
-                }
-                let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                (!text.is_empty()).then_some(text)
-            });
+            let version = binary_path.as_ref().and_then(|bin| worker_version(bin));
             let signed_in_hint = home.as_ref().is_some_and(|h| {
                 h.join(".codex/auth.json").is_file() || h.join(".codex/config.toml").is_file()
             });

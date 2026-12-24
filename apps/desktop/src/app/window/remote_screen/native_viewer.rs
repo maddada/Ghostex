@@ -26,6 +26,7 @@ use tungstenite::Message;
 use super::decoder::{Decoder, Unpacked};
 use super::native_sound::{SoundPlayer, SoundSwitch};
 use super::picture::{Decoded, Picture};
+use super::scroll_direction;
 use super::top_bar::{ScreenCommand, ScreenInfo};
 
 /// How near the window's edge the mouse moves a screen shown at its actual size, and the most it
@@ -71,6 +72,8 @@ pub(crate) struct NativeRemoteScreenViewer {
     info: ScreenInfo,
     /// What the window last showed.
     status: ViewerStatus,
+    /// Which device the scrolling comes from, for Reverse mouse and trackpad scrolling.
+    scroll_device: scroll_direction::ScrollDevice,
     /// One pixel of the screen on one of this window's, instead of fitting it.
     actual_size: bool,
     /// Where the top left of a screen larger than the window is, in logical pixels from the
@@ -200,6 +203,7 @@ impl NativeRemoteScreenViewer {
             sound,
             info: ScreenInfo::default(),
             status: ViewerStatus::Connecting,
+            scroll_device: Default::default(),
             actual_size: false,
             pan: Point::default(),
             scale_factor: window.scale_factor(),
@@ -382,7 +386,8 @@ impl NativeRemoteScreenViewer {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (dx, dy) = match event.delta {
+        let trackpad = self.scroll_device.is_trackpad(&event.delta);
+        let (mut dx, mut dy) = match event.delta {
             ScrollDelta::Pixels(p) => (-p.x.as_f32() as f64, -p.y.as_f32() as f64),
             ScrollDelta::Lines(l) => (-l.x as f64 * 48.0, -l.y as f64 * 48.0),
         };
@@ -392,6 +397,9 @@ impl NativeRemoteScreenViewer {
                 cx.notify();
             }
             return;
+        }
+        if scroll_direction::reversed(trackpad) {
+            (dx, dy) = (-dx, -dy);
         }
         if dx.abs() > 0.01 || dy.abs() > 0.01 {
             self.send(format!("sp,{dx:.1},{dy:.1}"));
@@ -659,8 +667,8 @@ fn run_viewer_loop(
         }
     };
     let _ = stream.set_nodelay(true);
-    // Also the longest a click or key waits before it is sent.
-    let _ = stream.set_read_timeout(Some(Duration::from_millis(4)));
+    // A computer further away answers the opening later than one picture takes to arrive.
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));
     let (mut socket, _resp) = match tungstenite::client(ws_url.as_str(), stream) {
         Ok(v) => v,
         Err(e) => {
@@ -668,6 +676,10 @@ fn run_viewer_loop(
             return;
         }
     };
+    // Also the longest a click or key waits before it is sent.
+    let _ = socket
+        .get_ref()
+        .set_read_timeout(Some(Duration::from_millis(4)));
 
     {
         let mut sh = shared.lock().unwrap_or_else(|e| e.into_inner());

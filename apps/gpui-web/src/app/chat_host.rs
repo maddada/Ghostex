@@ -1122,8 +1122,7 @@ impl GhostexGpuiApp {
     }
 
     /// A session's own controls in the chat's More actions menu (Rename, Sleep, Delayed actions,
-    /// Close After Done, Fork, Full Reload, Handoff / Export, Switch Account) and the model
-    /// picker's handoff: the commands the sidebar row's menu sends for the same session, through
+    /// Close After Done, Fork, Full Reload, Export, Switch Account): the commands the sidebar row's menu sends for the same session, through
     /// the same store handlers, as the desktop's terminal bar does
     /// (`gx_store/terminal_lifecycle/runtime_actions.rs`).
     fn web_chat_session_control(
@@ -1192,32 +1191,26 @@ impl GhostexGpuiApp {
                 return true;
             }
             Some("exportTranscript") => {
-                self.git_export_session_transcript(&row, None, cx);
+                self.git_export_session_transcript(&row, cx);
                 return true;
             }
             Some("changeChiefAgent") => {
                 self.change_chief_agent_from_chat(session, message, cx);
                 return true;
             }
-            Some("handoffToModel") => {
-                let text = |key: &str| message[key].as_str().map(str::trim).unwrap_or_default();
-                let (provider, model) = (text("provider"), text("model"));
-                if matches!(
-                    provider,
-                    "claude" | "codex" | "cursor" | "grok" | "antigravity" | "opencode"
-                ) && !model.is_empty()
-                {
-                    let effort = text("effort");
-                    self.git_export_session_transcript(
-                        &row,
-                        Some(crate::app::gx_store::git::HandoffTarget {
-                            provider: provider.to_string(),
-                            model: model.to_string(),
-                            effort: (!effort.is_empty()).then(|| effort.to_string()),
-                        }),
-                        cx,
-                    );
-                }
+            // The where pill's project and computer lists (gx_store/chat_move.rs).
+            Some("moveChat") => {
+                let from = session.clone();
+                self.gx_store_move_chat(
+                    session.clone(),
+                    message,
+                    move |app, answer, cx| {
+                        if let Some((_, chat)) = app.native_chats.get(&from).cloned() {
+                            chat.update(cx, |chat, cx| chat.invoke(answer, cx));
+                        }
+                    },
+                    cx,
+                );
                 return true;
             }
             Some("switchAccount") => {

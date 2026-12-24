@@ -251,7 +251,7 @@ impl TerminalAgentBarAction {
             Self::FullReload => ("Full Reload", "reloadSession"),
             Self::SwitchAccount => ("Switch Account", ""),
             Self::Skills => ("Skills", ""),
-            Self::ExportTranscript => ("Handoff / Export", "exportTranscript"),
+            Self::ExportTranscript => ("Export", "exportTranscript"),
         }
     }
 
@@ -329,7 +329,7 @@ remaining actions in host-list order under no heading at all. The headings thems
 block. Prompt editor is intentionally absent because its accent button is always
 visible immediately beside the menu. Saved prompts is the one terminal-only row (see
 the decision on `render_terminal_agent_action_bar`); Session note, Skills, Stash prompt
-and Handoff are in the chat's order.
+and Export are in the chat's order.
 */
 const TERMINAL_AGENT_BAR_MENU_ROWS: &[Option<TerminalAgentBarAction>] = &[
     Some(TerminalAgentBarAction::VerboseMode),
@@ -341,7 +341,7 @@ const TERMINAL_AGENT_BAR_MENU_ROWS: &[Option<TerminalAgentBarAction>] = &[
     Some(TerminalAgentBarAction::Sleep),
     Some(TerminalAgentBarAction::Fork),
     // Full reload sits directly above Switch Account, which is Full reload
-    // under another same-family agent configuration; both above Handoff.
+    // under another same-family agent configuration; both above Export.
     Some(TerminalAgentBarAction::FullReload),
     Some(TerminalAgentBarAction::SwitchAccount),
     None,
