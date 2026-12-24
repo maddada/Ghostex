@@ -291,7 +291,7 @@
       "section": "chat",
       "sectionTitle": "Chat",
       "type": "number",
-      "default": 3,
+      "default": 5,
       "min": 1,
       "max": 60,
       "step": 1,
@@ -2272,7 +2272,7 @@
     {
       "key": "showQuickModelPickerInTerminal",
       "title": "Model picker in terminal view",
-      "subtitle": "Show a model button in the terminal bar and open the model picker with its shortcut (⌥P by default) in agent terminal sessions. Turn off to use terminal bindings.",
+      "subtitle": "Show a model button in the terminal bar and open the model picker with its shortcut (Option+P by default) in agent terminal sessions. Turn off to use terminal bindings.",
       "tab": "terminal",
       "tabTitle": "Terminal",
       "section": "terminal",
@@ -2345,8 +2345,8 @@
     },
     {
       "key": "promptEditorBackend",
-      "title": "Editor for ⌃G and $EDITOR prompts",
-      "subtitle": "Choose which editor ⌃G uses when a terminal prompt asks for $EDITOR.",
+      "title": "Editor for Control+G and $EDITOR prompts",
+      "subtitle": "Choose which editor Control+G uses when a terminal prompt asks for $EDITOR.",
       "tab": "terminal",
       "tabTitle": "Terminal",
       "section": "terminal",
@@ -2496,7 +2496,7 @@
     {
       "key": "terminalPastePreviewableImages",
       "title": "Paste images as preview links",
-      "subtitle": "Paste clipboard images as previewable Markdown links with ⌘V. Hold ⌘ over the linked path to preview it in the terminal, and see the same image preview in the ⌃G Rich Prompt Editor.",
+      "subtitle": "Paste clipboard images as previewable Markdown links with Cmd+V. Hold Cmd over the linked path to preview it in the terminal, and see the same image preview in the Control+G Rich Prompt Editor.",
       "tab": "terminal",
       "tabTitle": "Terminal",
       "section": "terminalBehavior",
@@ -14246,7 +14246,7 @@
     {
       "key": "titlebarViewOrder",
       "title": "Arrange views",
-      "subtitle": "Reorder built-in, extension, and custom views. New tabs open in this order, and ⌥1 through ⌥9 follow the tabs in the view panel.",
+      "subtitle": "Reorder built-in, extension, and custom views. New tabs open in this order, and Option+1 through Option+9 follow the tabs in the view panel.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "viewOrder",
@@ -18613,63 +18613,63 @@
           "value": "off"
         },
         {
-          "label": "⌘ Command",
+          "label": "Cmd",
           "value": "cmd"
         },
         {
-          "label": "⌃ Control",
+          "label": "Control",
           "value": "ctrl"
         },
         {
-          "label": "⌥ Option",
+          "label": "Option",
           "value": "alt"
         },
         {
-          "label": "⇧ Shift",
+          "label": "Shift",
           "value": "shift"
         },
         {
-          "label": "⌘⌃",
+          "label": "Control+Cmd",
           "value": "cmd+ctrl"
         },
         {
-          "label": "⌘⌥",
+          "label": "Option+Cmd",
           "value": "cmd+alt"
         },
         {
-          "label": "⌘⇧",
+          "label": "Shift+Cmd",
           "value": "cmd+shift"
         },
         {
-          "label": "⌃⌥",
+          "label": "Control+Option",
           "value": "ctrl+alt"
         },
         {
-          "label": "⌃⇧",
+          "label": "Control+Shift",
           "value": "ctrl+shift"
         },
         {
-          "label": "⌥⇧",
+          "label": "Option+Shift",
           "value": "alt+shift"
         },
         {
-          "label": "⌘⌃⌥",
+          "label": "Control+Option+Cmd",
           "value": "cmd+ctrl+alt"
         },
         {
-          "label": "⌘⌃⇧",
+          "label": "Control+Shift+Cmd",
           "value": "cmd+ctrl+shift"
         },
         {
-          "label": "⌘⌥⇧",
+          "label": "Option+Shift+Cmd",
           "value": "cmd+alt+shift"
         },
         {
-          "label": "⌃⌥⇧",
+          "label": "Control+Option+Shift",
           "value": "ctrl+alt+shift"
         },
         {
-          "label": "⌘⌃⌥⇧",
+          "label": "Control+Option+Shift+Cmd",
           "value": "cmd+ctrl+alt+shift"
         }
       ],
@@ -18691,63 +18691,63 @@
           "value": "off"
         },
         {
-          "label": "⌘ Command",
+          "label": "Cmd",
           "value": "cmd"
         },
         {
-          "label": "⌃ Control",
+          "label": "Control",
           "value": "ctrl"
         },
         {
-          "label": "⌥ Option",
+          "label": "Option",
           "value": "alt"
         },
         {
-          "label": "⇧ Shift",
+          "label": "Shift",
           "value": "shift"
         },
         {
-          "label": "⌘⌃",
+          "label": "Control+Cmd",
           "value": "cmd+ctrl"
         },
         {
-          "label": "⌘⌥",
+          "label": "Option+Cmd",
           "value": "cmd+alt"
         },
         {
-          "label": "⌘⇧",
+          "label": "Shift+Cmd",
           "value": "cmd+shift"
         },
         {
-          "label": "⌃⌥",
+          "label": "Control+Option",
           "value": "ctrl+alt"
         },
         {
-          "label": "⌃⇧",
+          "label": "Control+Shift",
           "value": "ctrl+shift"
         },
         {
-          "label": "⌥⇧",
+          "label": "Option+Shift",
           "value": "alt+shift"
         },
         {
-          "label": "⌘⌃⌥",
+          "label": "Control+Option+Cmd",
           "value": "cmd+ctrl+alt"
         },
         {
-          "label": "⌘⌃⇧",
+          "label": "Control+Shift+Cmd",
           "value": "cmd+ctrl+shift"
         },
         {
-          "label": "⌘⌥⇧",
+          "label": "Option+Shift+Cmd",
           "value": "cmd+alt+shift"
         },
         {
-          "label": "⌃⌥⇧",
+          "label": "Control+Option+Shift",
           "value": "ctrl+alt+shift"
         },
         {
-          "label": "⌘⌃⌥⇧",
+          "label": "Control+Option+Shift+Cmd",
           "value": "cmd+ctrl+alt+shift"
         }
       ],
@@ -18769,63 +18769,63 @@
           "value": "off"
         },
         {
-          "label": "⌘ Command",
+          "label": "Cmd",
           "value": "cmd"
         },
         {
-          "label": "⌃ Control",
+          "label": "Control",
           "value": "ctrl"
         },
         {
-          "label": "⌥ Option",
+          "label": "Option",
           "value": "alt"
         },
         {
-          "label": "⇧ Shift",
+          "label": "Shift",
           "value": "shift"
         },
         {
-          "label": "⌘⌃",
+          "label": "Control+Cmd",
           "value": "cmd+ctrl"
         },
         {
-          "label": "⌘⌥",
+          "label": "Option+Cmd",
           "value": "cmd+alt"
         },
         {
-          "label": "⌘⇧",
+          "label": "Shift+Cmd",
           "value": "cmd+shift"
         },
         {
-          "label": "⌃⌥",
+          "label": "Control+Option",
           "value": "ctrl+alt"
         },
         {
-          "label": "⌃⇧",
+          "label": "Control+Shift",
           "value": "ctrl+shift"
         },
         {
-          "label": "⌥⇧",
+          "label": "Option+Shift",
           "value": "alt+shift"
         },
         {
-          "label": "⌘⌃⌥",
+          "label": "Control+Option+Cmd",
           "value": "cmd+ctrl+alt"
         },
         {
-          "label": "⌘⌃⇧",
+          "label": "Control+Shift+Cmd",
           "value": "cmd+ctrl+shift"
         },
         {
-          "label": "⌘⌥⇧",
+          "label": "Option+Shift+Cmd",
           "value": "cmd+alt+shift"
         },
         {
-          "label": "⌃⌥⇧",
+          "label": "Control+Option+Shift",
           "value": "ctrl+alt+shift"
         },
         {
-          "label": "⌘⌃⌥⇧",
+          "label": "Control+Option+Shift+Cmd",
           "value": "cmd+ctrl+alt+shift"
         }
       ],

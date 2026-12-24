@@ -58,7 +58,7 @@ pub(crate) fn action_item(
 ) -> QuickAccessMenuItem {
     let hotkey = hotkey.unwrap_or_else(|| {
         if id == ACTIVATE_ACTION_ID {
-            "↵".to_string()
+            format_hotkey_label("enter", platform)
         } else {
             wire_hotkey(id)
                 .map(|hotkey| format_hotkey_label(hotkey, platform))

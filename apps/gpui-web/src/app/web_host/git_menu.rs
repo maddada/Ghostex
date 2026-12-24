@@ -5,7 +5,7 @@ use gpui::{
 
 use crate::GhostexGpuiApp;
 use crate::app::consts::GPUI_TITLEBAR_GIT_ACTION_REFRESH_SELECTOR;
-use crate::app::helpers::menu_letters::{lettered_label, menu_letter_reader};
+use crate::app::helpers::menu_letters::{menu_key_cell, menu_letter_reader, menu_row_key};
 use crate::app::helpers::*;
 use ghostex_gx_core::menu_letters::{MenuLabel, MenuLetter, menu_letters};
 
@@ -72,7 +72,11 @@ impl GhostexGpuiApp {
             .rounded(px(6.0))
             .text_size(px(12.5))
             .text_color(if disabled { text.opacity(0.45) } else { text })
-            .child(lettered_label(label, letter.filter(|_| !disabled)));
+            .child(div().flex_1().min_w_0().truncate().child(label))
+            .children(
+                menu_row_key(letter.filter(|_| !disabled), None)
+                    .map(|key| menu_key_cell(key, text, 1.0)),
+            );
         match selector.filter(|_| !disabled) {
             Some(selector) => row
                 .cursor_pointer()
@@ -99,7 +103,7 @@ impl GhostexGpuiApp {
         menu_letters(&labels)
     }
 
-    /// An underlined letter pressed while the menu is open: what a click on its row does.
+    /// An action's letter pressed while the menu is open: what a click on its row does.
     fn web_pick_git_menu_letter(&mut self, letter: char, cx: &mut Context<Self>) {
         let picked = self
             .web_git_menu_letters()

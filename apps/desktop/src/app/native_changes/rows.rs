@@ -1138,9 +1138,12 @@ impl ChangesView {
                             .flex_1()
                             .text_size(px(SMALL_SIZE))
                             .text_color(hsla(s.faint))
-                            .child(
-                                "\u{2318}\u{21b5} adds it to the chat composer \u{b7} Esc cancels",
-                            ),
+                            .child(format!(
+                                "{} adds it to the chat composer \u{b7} Esc cancels",
+                                crate::hotkey_label::terminal_overlay_hotkey_chord_label(
+                                    "cmd+enter"
+                                )
+                            )),
                     )
                     .child(small_button(
                         s,
