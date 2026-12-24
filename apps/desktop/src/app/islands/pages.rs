@@ -559,6 +559,7 @@ impl GhostexGpuiApp {
         Face {
             title: SharedString::from(crate::app::screenshot_mode::masked_string(title)),
             icon: None,
+            view_icon: None,
             terminal: false,
             page: tab.map(PageFace::of),
             dot: None,
