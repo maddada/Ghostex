@@ -1073,6 +1073,7 @@ pub(crate) fn plan_session(
         .as_ref()
         .and_then(|o| o.selection.model.as_ref())
         .map(|m| m.value.clone())
+        .or_else(|| super::reset_used::session_model(&session).map(str::to_string))
         .unwrap_or_default();
     // CDXC:AgentProviders 2026-11-26 WHY: GitHub #770: Native Claude chats on an account at its
     // weekly limit ended on an error recovery did not recognise, and it sent "Continue" on that
@@ -1474,8 +1475,7 @@ pub(crate) fn plan_session(
         } else if !current.is_some_and(|a| has_room(a, &model, now)) {
             let reset = current
                 .and_then(|a| {
-                    a.usage
-                        .iter()
+                    a.limits()
                         .filter(|w| relevant(w, &model) && w.used_percent >= 100.)
                         .filter_map(|w| {
                             time(
@@ -1528,7 +1528,7 @@ pub(crate) fn plan_session(
                             "status": found.map(|d| d.status.as_str()),
                             "usageError": found.and_then(|d| d.usage_error.as_deref()),
                             "usageUpdatedAt": found.and_then(|d| d.usage_updated_at.as_deref()),
-                            "maxUsedPercent": found.map(|d| d.usage.iter().filter(|w| relevant(w, &model)).map(|w| w.used_percent).fold(0f64, f64::max)),
+                            "maxUsedPercent": found.map(|d| d.limits().filter(|w| relevant(w, &model)).map(|w| w.used_percent).fold(0f64, f64::max)),
                             "heldBackUntilNewReading": matches!(&target, SwitchTarget::HeldBack { id, .. } if *id == a.id),
                         })
                     })
@@ -1744,8 +1744,7 @@ pub(super) fn trusted_room(account: &DiscoveredAccount, model: &str) -> bool {
         && reading_time(account).is_some()
         && !account.usage.is_empty()
         && account
-            .usage
-            .iter()
+            .limits()
             .filter(|w| relevant(w, model))
             .all(|w| w.used_percent < 100.)
 }
@@ -1881,15 +1880,13 @@ pub(super) fn ranked_in_pool<'a>(
         .collect();
     rows.sort_by(|(a, ua), (b, ub)| {
         let score = |u: &DiscoveredAccount| {
-            u.usage
-                .iter()
+            u.limits()
                 .filter(|w| relevant(w, model))
                 .map(|w| w.used_percent)
                 .fold(0f64, f64::max)
         };
         let reset = |u: &DiscoveredAccount| {
-            u.usage
-                .iter()
+            u.limits()
                 .filter(|w| relevant(w, model))
                 .filter_map(|w| {
                     w.resets_at
