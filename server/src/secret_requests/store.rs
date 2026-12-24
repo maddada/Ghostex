@@ -1040,6 +1040,8 @@ pub(crate) fn sweep_expired_files(dir: &Path) -> usize {
             None => continue,
             Some(SweptName::Secret(id)) => match read_keep_record(dir, id) {
                 Some(record) => record.expires_at_ms.is_some_and(|at| now >= at),
+                // A record that is there but can't be read says nothing about how long: keep it.
+                None if dir.join(format!("{id}{KEEP_RECORD_SUFFIX}")).exists() => false,
                 None => older_than(&path, LEGACY_FILE_TTL),
             },
             Some(SweptName::Record(id)) => {
