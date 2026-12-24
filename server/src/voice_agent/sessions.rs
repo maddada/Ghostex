@@ -476,7 +476,8 @@ pub(super) fn session_info(
             .then_some(VoiceState::WaitingOnApproval),
         attention: attention::attention(session, thread),
         turn_over: thread == ThreadState::Finished,
-        question_card: crate::session_approval::session_awaits_answer(session),
+        question_card: crate::session_approval::session_awaits_answer(session)
+            && !crate::model_switch_question::writes_summary(session),
     };
     let waiting = match shown.attention {
         Some(Attention::Blocked | Attention::NeedsALook) => blocked_state(session)
