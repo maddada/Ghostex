@@ -695,10 +695,12 @@ impl GpuiContextMenu {
                         entries,
                         ..
                     } => {
+                        // Opening it closes this menu. Dismissing this one as well would arrive
+                        // after the submenu opened, and the app would forget the submenu.
                         let open = self.reopen_with(entries);
                         Some(MenuPick::new(letter, move |window, cx| {
                             open(window, cx);
-                            true
+                            false
                         }))
                     }
                     ContextMenuEntry::Submenu { .. } | ContextMenuEntry::Separator => None,

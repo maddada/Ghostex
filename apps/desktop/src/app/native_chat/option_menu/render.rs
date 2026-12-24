@@ -584,6 +584,8 @@ impl ChatOptionMenuPanel {
                     .filter(|(index, _)| !self.row_is_armed(*index))
                 {
                     self.selected = Some(index);
+                    // A row that asks "Are you sure?" is seen asking.
+                    self.scroll.scroll_to_item(index);
                     match tile {
                         Some(tile) => {
                             self.selected_tile = tile;

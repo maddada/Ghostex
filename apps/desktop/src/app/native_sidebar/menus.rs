@@ -1336,6 +1336,8 @@ impl GhostexGpuiApp {
             match pick {
                 Some((index, None)) => {
                     panel.selected = Some(index);
+                    // A row that asks "Are you sure?" is seen asking.
+                    panel.scroll.scroll_to_item(index);
                     "enter"
                 }
                 pick => {

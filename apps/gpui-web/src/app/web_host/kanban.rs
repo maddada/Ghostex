@@ -87,6 +87,34 @@ struct WebMenuState {
     armed: Option<(usize, web_time::Instant)>,
 }
 
+/// Reads Enter for as long as the board's menu is drawn, as `menu_letter_reader` reads its letters;
+/// `answer` says whether the key was the menu's.
+fn menu_enter_reader(
+    id: &'static str,
+    answer: impl Fn(&mut Window, &mut App) -> bool + 'static,
+) -> impl IntoElement {
+    gpui::canvas(
+        move |_, window, cx| {
+            window.use_keyed_state(id, cx, |window, cx| {
+                let here = window.window_handle();
+                cx.intercept_keystrokes(move |event, window, cx| {
+                    let key = &event.keystroke;
+                    if Window::window_handle(window) == here
+                        && key.key == "enter"
+                        && !key.modifiers.modified()
+                        && answer(window, cx)
+                    {
+                        cx.stop_propagation();
+                    }
+                })
+            });
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .size_0()
+}
+
 impl WebMenuState {
     /// The letter each row is picked with, as the desktop's `GpuiContextMenu` gives them.
     fn row_letters(&self) -> Vec<Option<MenuLetter>> {
@@ -497,6 +525,26 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// Enter pressed while a row of the board's menu asks "Are you sure?": what a second click on
+    /// it does. False when no row asks.
+    fn answer_kanban_menu_row(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(menu) = OPEN_MENU.with(|open| open.borrow().clone()) else {
+            return false;
+        };
+        let Some(index) = (0..menu.rows.len()).find(|index| menu.row_is_armed(*index)) else {
+            return false;
+        };
+        if let WebMenuRow::Item {
+            confirm,
+            action: Some(action),
+            ..
+        } = &menu.rows[index]
+        {
+            self.press_kanban_menu_row(index, *confirm, action, window, cx);
+        }
+        true
+    }
+
     /// The menu open over the board (Filters, card details, a card's right-click menu).
     pub(crate) fn native_kanban_menu_overlay(
         &self,
@@ -618,6 +666,13 @@ impl GhostexGpuiApp {
                                 let _ = app.update(cx, |app, cx| {
                                     app.pick_kanban_menu_letter(letter, window, cx);
                                 });
+                            }
+                        }))
+                        .child(menu_enter_reader("kanban-web-menu-enter", {
+                            let app = cx.weak_entity();
+                            move |window, cx| {
+                                app.update(cx, |app, cx| app.answer_kanban_menu_row(window, cx))
+                                    .unwrap_or(false)
                             }
                         }))
                         .children(rows),

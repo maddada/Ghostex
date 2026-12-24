@@ -22,10 +22,12 @@ scrollbar.
 
 In a right-click or ⋯ menu the common actions have one letter underlined. Press
 it while the menu is open to do that action, or to open its submenu, where the
-letters work too: S for Snooze, D for Dismiss, R for Rename, C for Copy. A letter
-never skips a confirmation: when the row asks "Are you sure?", press Enter or
-click it. The arrow keys, Enter and Escape work as before, and menus with a
-search box still take what you type as a search. The letters are fixed and need no setup.
+letters work too. In English that is S for Snooze, D for Dismiss, R for Rename
+and C for Copy, unless another action in the same menu has that letter: the
+underline always shows the right one. A letter never skips a confirmation: when
+the row asks "Are you sure?", press Enter or click it. The arrow keys, Enter and
+Escape work as before, and menus with a search box still take what you type as a
+search. The letters are fixed and need no setup.
 
 ## Views (tabs in the view panel)
 

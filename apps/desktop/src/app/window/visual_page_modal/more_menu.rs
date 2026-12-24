@@ -222,6 +222,10 @@ impl GpuiVisualPageModalWindow {
         let Some(button) = self.more_button.get() else {
             return;
         };
+        // The page may hold the keyboard (a text box in it), and the menu's letters are read here.
+        if let Ok(root) = crate::app::helpers::cef_parent_native_view(window) {
+            crate::cef::focus_gpui_root_view(root);
+        }
         let lines = self.more_menu_lines();
         let left = (button.right() - px(MENU_WIDTH)).max(px(8.0));
         let frame = Bounds::new(
@@ -245,6 +249,9 @@ impl GpuiVisualPageModalWindow {
         };
         let snooze = self.can_snooze();
         let lines = self.more_menu_lines();
+        // Taken with the lines, so a click runs the row it was on even when the rows change
+        // before the menu is drawn again.
+        let shown: Rc<[MoreAction]> = self.more_actions().into();
         let light = self.glass.light;
         let view = cx.entity();
         show_frosted_host(
@@ -254,13 +261,16 @@ impl GpuiVisualPageModalWindow {
             None,
             Rc::new(move |_, _| {
                 let view = view.clone();
+                let shown = shown.clone();
                 panel(
                     "visual-page-more-menu",
                     menu_ink(light),
                     lines.clone(),
                     (menu.snooze && snooze).then_some(0),
                     Rc::new(move |index, cx| {
-                        view.update(cx, |this, cx| this.pick_more_row(index, cx));
+                        if let Some(action) = shown.get(index).copied() {
+                            view.update(cx, |this, cx| this.run_more_action(action, cx));
+                        }
                     }),
                 )
             }),
@@ -312,9 +322,9 @@ impl GpuiVisualPageModalWindow {
         )
     }
 
-    /// A press on the menu's row `index`.
-    fn pick_more_row(&mut self, index: usize, cx: &mut Context<Self>) {
-        let action = actions(
+    /// What the menu's rows do now, in order.
+    fn more_actions(&self) -> Vec<MoreAction> {
+        actions(
             self.can_snooze(),
             self.star_state(),
             self.reference_rows(),
@@ -323,11 +333,6 @@ impl GpuiVisualPageModalWindow {
             self.can_withdraw,
             self.page_theme,
         )
-        .get(index)
-        .copied();
-        if let Some(action) = action {
-            self.run_more_action(action, cx);
-        }
     }
 
     /// A press on the Snooze lengths' row `index`.
@@ -360,7 +365,11 @@ impl GpuiVisualPageModalWindow {
             .position(|row| row.is_some_and(|row| row.letter == letter));
         match row {
             Some(row) if lengths => self.pick_snooze_length(row, cx),
-            Some(row) => self.pick_more_row(row, cx),
+            Some(row) => {
+                if let Some(action) = self.more_actions().get(row).copied() {
+                    self.run_more_action(action, cx);
+                }
+            }
             None => {}
         }
     }
