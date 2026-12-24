@@ -670,7 +670,7 @@ pub fn usage() -> String {
     );
     let ui_commands = [
         format_help_command(
-            "lanes [show <lane>] | new | rename | merge | split | delete | move | add | remove | coordinator | hide | unhide | holds | undo | history | suggestions | guide",
+            "lanes [show <lane>] | new | rename | merge | split | delete | move | add | remove | own | coordinator | hide | unhide | holds | undo | history | suggestions | guide",
             "Ghostex Flow's lanes (Beta): list them with their chats, put projects and chats in them, say which accounts and apps a Space's chats use, and take a change back; --help has each form",
         ),
         format_help_command(
