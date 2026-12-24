@@ -1031,6 +1031,15 @@ fn decode_claude_record(
     if let Some(output) = decode_claude_local_command_output(record, fallback_id) {
         return Some(output);
     }
+    if role == "system" {
+        if let Some(row) = crate::session_chat_claude_model_change::decode_claude_model_change(
+            record,
+            extract_string(record.get("uuid")).unwrap_or_else(|| fallback_id.to_string()),
+            parse_timestamp(record.get("timestamp")),
+        ) {
+            return Some(row);
+        }
+    }
     if role == "system" && record.get("subtype").and_then(Value::as_str) == Some("compact_boundary")
     {
         return Some(SessionChatMessage {
