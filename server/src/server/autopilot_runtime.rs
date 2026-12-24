@@ -1843,6 +1843,13 @@ mod nudge_due_tests {
     use super::*;
     use crate::server::tests::helpers::test_app_state;
 
+    /// The list of chats Autopilot is about to carry on belongs to the process, and each look
+    /// replaces it, so the tests that look take turns. Hold the guard for the whole test.
+    async fn list_turn() -> tokio::sync::MutexGuard<'static, ()> {
+        static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        TURN.lock().await
+    }
+
     /// A running Terminal-based Claude chat whose last turn ended `minutes` ago with `words`.
     fn idle_chat(state: &AppState, folder: &std::path::Path, words: &str, minutes: i64) -> Value {
         idle_chat_after(state, folder, "Build it", words, minutes)
@@ -1927,6 +1934,7 @@ mod nudge_due_tests {
 
     #[tokio::test]
     async fn a_chat_waiting_on_a_background_job_is_not_slept_before_autopilot_carries_it_on() {
+        let _turn = list_turn().await;
         const WAITS: &str = "The build is still running in the background.";
         let temp = tempfile::tempdir().expect("temp dir");
         let state = test_app_state(crate::paths::get_gxserver_paths(Some(
@@ -1974,6 +1982,7 @@ mod nudge_due_tests {
 
     #[tokio::test]
     async fn a_thread_whose_work_is_closed_is_not_reminded_of_a_job() {
+        let _turn = list_turn().await;
         const WAITS: &str = "The build is still running in the background.";
         let temp = tempfile::tempdir().expect("temp dir");
         let state = test_app_state(crate::paths::get_gxserver_paths(Some(
