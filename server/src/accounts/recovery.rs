@@ -1371,7 +1371,17 @@ pub(crate) fn plan_session(
     }
     let exact_next_at = hub_reset_at
         .map(|at| at.max(now + chrono::Duration::minutes(1)))
-        .or_else(|| message_resume_at.map(|at| at.max(now)))
+        .or_else(|| {
+            message_resume_at.map(|at| {
+                // Refused again although the named time has passed: not one Continue after another.
+                let earliest = if attempts > 0 && at <= now {
+                    now + backoff(attempts)
+                } else {
+                    now
+                };
+                at.max(earliest)
+            })
+        })
         .unwrap_or_else(|| now + delay);
     let same_waiting_notice = recovery["status"].as_str() == Some("waiting")
         && (message_resume_at.is_none()
@@ -1394,7 +1404,7 @@ pub(crate) fn plan_session(
             && hub_id.is_none()
             && policy.enabled
             && policy.at_limit == LimitAction::Switch
-            && message_resume_at.is_some_and(|at| at > now)
+            && message_resume_at.is_some()
         {
             recovery["waitsForNamedReset"] = json!(true);
         }
