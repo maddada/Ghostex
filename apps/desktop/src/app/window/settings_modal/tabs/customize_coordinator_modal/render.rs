@@ -396,8 +396,8 @@ pub(crate) fn render_customize_sheet<V: HasCustomizeCoordinator>(
                 let sec = loaded.as_ref().and_then(|l| l.section(sec_id)).cloned();
                 let heading = sec
                     .as_ref()
-                    .map(|s| format!("## {}", s.heading))
-                    .unwrap_or_else(|| format!("## {sec_id}"));
+                    .map(|s| s.heading.clone())
+                    .unwrap_or_else(|| sec_id.to_string());
                 let status = sec
                     .as_ref()
                     .map(|s| {
