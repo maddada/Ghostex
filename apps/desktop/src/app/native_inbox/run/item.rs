@@ -286,11 +286,8 @@ impl InboxPage {
                 .text_color(hsla(p.muted))
                 .child(words)
         };
-        let review = &row["review"];
-        let detail = match text(review, "what") {
-            "" => text(row, "detail"),
-            what => what,
-        };
+        let to_check = text(&row["review"], "what");
+        let detail = text(row, "detail");
         let body = text(row, "body");
         let command = text(row, "command").to_string();
         let from = text(row, "from");
@@ -336,6 +333,19 @@ impl InboxPage {
                         .line_height(px(22.0))
                         .text_color(hsla(p.foreground))
                         .child(masked_string(detail)),
+                )
+            })
+            .when(!to_check.is_empty(), |column| {
+                column.child(
+                    v_flex()
+                        .w_full()
+                        .pt(px(4.0))
+                        .gap(px(2.0))
+                        .text_size(px(14.0))
+                        .line_height(px(22.0))
+                        .text_color(hsla(p.foreground))
+                        .child(div().font_weight(FontWeight::MEDIUM).child("What to check"))
+                        .child(masked_string(to_check)),
                 )
             })
             .when(!command.is_empty(), |column| {
