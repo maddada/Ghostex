@@ -301,15 +301,11 @@ fn plan_drawn_manual_move(
         } => (coordinator, position.to_string()),
     };
     let group = model.drawn_group(group_id)?;
-    // The last three are a lane's, for the rows a project has under Sessions.
+    // Threads is a lane's, for its coordinator's.
     let in_order = |section: SectionId| {
         matches!(
             section,
-            SectionId::Working
-                | SectionId::Sessions
-                | SectionId::Threads
-                | SectionId::Recent
-                | SectionId::More
+            SectionId::Working | SectionId::Sessions | SectionId::Threads
         )
     };
     let section = group.core.sections.iter().find(|section| {

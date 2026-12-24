@@ -12112,9 +12112,12 @@ Lanes in the sidebar: Flow lists the lanes of the Space you picked, the same Spa
 Classic, each with its chats under it. Every project is a lane, also one in a Group, and Groups
 themselves are not shown. They come in the order Classic has their projects until you drag one.
 The chats of a computer that is not connected stay in the list, faded, and can't be opened until
-it is back. A lane's row is its coordinator, with the crown, and a
+it is back. In front of a lane stands a square with two letters of its name, in a colour that tells
+it from the other lanes of its Space; another computer with the same lanes shows the same ones. A
+lane's row is its coordinator: a
 click on it goes to the lane and opens the coordinator. A lane without one opens an empty
-chat, and your first message there starts its coordinator. Point at the crown and click the
+chat, and your first message there starts its coordinator. Other coordinators in the lane are listed
+among its chats, with a white crown. Point at the square and click the
 arrow to fold a lane; folded, it shows the most urgent state of its chats and the mark of an
 unsent message. When two lanes have the same name, rest the pointer on one to see its folder.
 An open lane has its pinned chats under **Pinned** and the others under **Chats**. The threads its
@@ -12132,9 +12135,8 @@ while you scroll through its chats, its arrow beside the new chat button picks w
 lane, and its right-click menu has **Sleep Inactive** and **Close Inactive**.
 
 **Home**, the first Space (see Spaces), holds what is in no lane: Flow's own row, **Ghostex AI** with
-a row for each computer, and under **No project** the chats without a lane: **Recent** has the ones
-that run or wait for you and the new ones you have not written in yet, **More chats** all the others,
-and **Web pages** the pages open in no lane. Point at a lane or at No project and click **+** for a new
+a row for each computer, and under **No project** the chats without a lane, listed as in Classic,
+and under **Web pages** the pages open in no lane. Point at a lane or at No project and click **+** for a new
 chat there. **New chat** in another Space starts one in the project you are in.
 
 **New pane**, right under New chat at the top of the Flow sidebar, opens a movable view island next
@@ -12162,7 +12164,8 @@ the sidebar's ☰ menu lists hidden lanes again, faded, and **Unhide** in such a
 brings it back. Classic keeps showing its projects. A project you hid in Classic is no lane here;
 Show Hidden lists it too. A chat's menu has **Move to lane**, with **Its own lane** and **New lane**.
 
-**New lane**, above the lanes, asks what you are working on. As you type it offers the projects and
+**New lane** is the button beside the ☰ at the top of the sidebar, where Classic has Add project;
+in Flow **Add Project** is in the ☰ menu. It asks what you are working on. As you type it offers the projects and
 chats that fit, ticked; untick what does not belong and press Return.
 
 What a Space's chats use: right-click a Space's button in Flow and choose **Accounts and
