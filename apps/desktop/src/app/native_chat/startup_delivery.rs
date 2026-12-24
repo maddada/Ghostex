@@ -293,14 +293,14 @@ impl NativeChatView {
     /// CDXC:SessionChat 2026-10-22 DECISION:
     /// User: "add button to cancel sending and bring it back to chat". A queued message the agent can give back (`queueTakeBackIds`, Claude Code and Grok Build: packages/gx-chat-core/src/composer/queue_take_back.rs) gets Unsend (Back to composer until 2026-12-23) left of its play button, the same take-back as the hover row's button and the composer's Up key; it spins while gxserver pulls the message out of the agent's queue.
     ///
-    /// Answers the indicator and how many 24px slots it is wide, so the caller hangs it off the
-    /// bubble's left edge at the right distance.
+    /// Answers the indicator and its width at scale 1 (24px a button, 2px between two), so the
+    /// caller hangs it off the bubble's edge at the right distance.
     pub(super) fn delivery_indicator(
         &self,
         message: &Value,
         p: &ChatAppearance,
         cx: &Context<Self>,
-    ) -> Option<(AnyElement, usize)> {
+    ) -> Option<(AnyElement, f32)> {
         let id = text(message, "id");
         let s = p.scale;
         // A message still waiting out its Unsend has not gone anywhere yet (unsend.rs).
@@ -358,7 +358,7 @@ impl NativeChatView {
                             .text_color(p.muted),
                     )
                     .into_any_element(),
-                1,
+                24.0,
             ));
         }
         if waiting || attaching {
@@ -374,10 +374,10 @@ impl NativeChatView {
                         .child(self.take_back_indicator(message, p, cx))
                         .child(spinner)
                         .into_any_element(),
-                    2,
+                    50.0,
                 ));
             }
-            return Some((spinner.into_any_element(), 1));
+            return Some((spinner.into_any_element(), 24.0));
         }
         let take_back = (!self.in_subagent
             && self.snapshot["queueTakeBackIds"]
@@ -401,7 +401,7 @@ impl NativeChatView {
             .on_click(cx.listener(|this, _, _, cx| {
                 this.invoke(json!({"type":"sendKey","key":"escape"}), cx)
             }));
-        let slots = 1 + usize::from(take_back.is_some());
+        let width = if take_back.is_some() { 50.0 } else { 24.0 };
         Some((
             div()
                 .flex()
@@ -410,7 +410,7 @@ impl NativeChatView {
                 .children(take_back)
                 .child(play)
                 .into_any_element(),
-            slots,
+            width,
         ))
     }
 
