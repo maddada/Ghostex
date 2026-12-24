@@ -1480,7 +1480,7 @@ impl ControlPanel {
                 if !shown.trim().is_empty() {
                     // What the dialog keeps around the box: its header, this page's title and
                     // picker, and the footer.
-                    let room = f32::from(w.viewport_size().height) - 330.;
+                    let room = f32::from(w.viewport_size().height) - 236.;
                     body = body.child(
                         MarkdownBox::new(id, shown.trim().to_string(), &p)
                             .framed()

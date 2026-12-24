@@ -268,7 +268,7 @@ const LINE_HEIGHT: f32 = 1.625;
 /// The chat Markdown metrics (packages/gx-chat-core/visual/markdown-visual.json, designed at 14px)
 /// at `text_size`: headings 22/19/17px on a 1.3 line with 20px above, 10.4px between blocks, the
 /// 20px list gutter with 4px between items, inline code as a small bordered chip, tables as rules.
-/// Bold and headings are medium weight, as in the dialogs around them.
+/// Bold and headings are bold, as in the chat (CDXC:SessionChat 2026-11-15 in native_chat/markdown_style.rs).
 pub(crate) fn markdown_style(c: &MarkdownColors, text_size: f32) -> TextViewStyle {
     #[derive(serde::Deserialize)]
     #[serde(rename_all = "camelCase")]
@@ -292,7 +292,7 @@ pub(crate) fn markdown_style(c: &MarkdownColors, text_size: f32) -> TextViewStyl
         .heading_font_size(|level, base| {
             base * VISUAL.heading_font_sizes[(level.clamp(1, 6) - 1) as usize] / 14.0
         })
-        .strong_weight(FontWeight::MEDIUM);
+        .strong_weight(FontWeight::BOLD);
     style.is_dark = !c.light;
     style.highlight_theme = if c.light {
         gpui_component::highlighter::HighlightTheme::default_light()
@@ -301,7 +301,7 @@ pub(crate) fn markdown_style(c: &MarkdownColors, text_size: f32) -> TextViewStyl
     };
     style.heading_base_font_size = px(text_size);
     style.heading = StyleRefinement::default()
-        .font_weight(FontWeight::MEDIUM)
+        .font_weight(FontWeight::BOLD)
         .text_color(c.foreground)
         .line_height(relative(VISUAL.heading_line_height))
         .pt(px((VISUAL.heading_gap_before - gap).max(0.0) * scale))
@@ -336,7 +336,7 @@ pub(crate) fn markdown_style(c: &MarkdownColors, text_size: f32) -> TextViewStyl
         .border_b(px(1.0))
         .border_color(c.hairline);
     style.table_head_cell = StyleRefinement::default()
-        .font_weight(FontWeight::MEDIUM)
+        .font_weight(FontWeight::SEMIBOLD)
         .text_color(c.foreground);
     style.inline_code_style = Some(InlineCodeStyle {
         font_family: MODAL_MONO_FONT.into(),
