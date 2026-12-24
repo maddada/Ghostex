@@ -29,7 +29,9 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use ghostex_gx_core::MachineId;
-use ghostex_gx_protocol::remote_screen::{RemoteScreenPendingApproval, RemoteScreenStatus};
+use ghostex_gx_protocol::remote_screen::{
+    RemoteScreenPendingApproval, RemoteScreenScope, RemoteScreenStatus,
+};
 use gpui::AnyElement;
 use serde_json::{Value, json};
 
@@ -40,7 +42,9 @@ use crate::app::helpers::{
     parse_gpui_gxserver_rpc_result, titlebar_active_text_color, titlebar_inactive_text_color,
     titlebar_popup_menu_hover_color,
 };
-use crate::app::window::remote_screen::shared_bar::{SharedBarColors, shared_screen_bar};
+use crate::app::window::remote_screen::shared_bar::{
+    SharedBarColors, SharedBarState, shared_screen_bar,
+};
 use crate::app::window::toast::{
     GpuiAppToast, GpuiAppToastAction, GpuiAppToastLevel, RemoteScreenDecision,
 };
@@ -326,29 +330,46 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// Who sees this computer's screen right now, for the shared-screen bar.
-    fn remote_screen_shared_with(&self) -> Option<String> {
-        let status = status_of("")?;
-        status.running.then(|| {
-            status
-                .viewer_name
-                .filter(|name| !name.trim().is_empty())
-                .unwrap_or_else(|| "another device".to_string())
-        })
-    }
-
-    /// Stop sharing on the bar: ends the stream for every viewer at once.
+    /// Stop sharing on the bar: ends the stream for every viewer at once (`force`; without it
+    /// gxserver ends only the caller's own viewer).
     fn remote_screen_stop_sharing(&mut self, cx: &mut gpui::Context<Self>) {
         let stop = cx
             .background_executor()
-            .spawn(async move { post(None, "/api/remoteScreenStop", &json!({})) });
+            .spawn(async move { post(None, "/api/remoteScreenStop", &json!({ "force": true })) });
         cx.spawn(async move |this, cx| {
             if let Err(error) = stop.await {
                 let _ = this.update(cx, |this, cx| {
-                    this.dispatch_gpui_workspace_action_toast(
+                    this.dispatch_gpui_workspace_action_toast_with_details(
                         "warning",
                         "Sharing did not stop",
-                        &format!("{error} Try again."),
+                        "Try again, or turn off Allow remote screen in Settings > Devices.",
+                        &error,
+                        cx,
+                    );
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Mute or unmute the phone microphone for this sharing session only (does not change
+    /// `remoteScreenMic` in Settings).
+    fn remote_screen_set_session_mic_mute(&mut self, muted: bool, cx: &mut gpui::Context<Self>) {
+        let call = cx.background_executor().spawn(async move {
+            post(None, "/api/remoteScreenMicMute", &json!({ "muted": muted }))
+        });
+        cx.spawn(async move |this, cx| {
+            if let Err(error) = call.await {
+                let _ = this.update(cx, |this, cx| {
+                    this.dispatch_gpui_workspace_action_toast_with_details(
+                        "warning",
+                        if muted {
+                            "Microphone did not mute"
+                        } else {
+                            "Microphone did not unmute"
+                        },
+                        "Try again, or stop sharing.",
+                        &error,
                         cx,
                     );
                 });
@@ -377,8 +398,9 @@ impl GhostexGpuiApp {
         } else {
             RECHECK_ASKS.take()
         };
-        // The notice says whether the sound is asked for too, so it follows the Sound switch.
-        let same_words = old
+        // The notice says whether the sound is asked for too (CDXC:RemoteScreen 2026-12-17), so
+        // it follows the Sound switch.
+        let same_sound = old
             .as_ref()
             .is_some_and(|old| old.sound_enabled == status.sound_enabled);
         let shown: Vec<String> = old
@@ -395,13 +417,12 @@ impl GhostexGpuiApp {
             }
         }
         for pending in answerable_asks(status) {
-            if same_words
-                && shown.contains(&pending.approval_id)
-                && !retry.contains(&pending.approval_id)
-            {
+            let already_shown_same =
+                !epoch_changed && same_sound && shown.contains(&pending.approval_id);
+            if already_shown_same && !retry.contains(&pending.approval_id) {
                 continue;
             }
-            self.show_remote_screen_ask(pending, status.sound_enabled, cx);
+            self.show_remote_screen_ask(pending, status.sound_enabled, status.sharing_epoch, cx);
         }
     }
 
@@ -409,6 +430,7 @@ impl GhostexGpuiApp {
         &mut self,
         pending: &RemoteScreenPendingApproval,
         sound_enabled: bool,
+        sharing_epoch: Option<u64>,
         cx: &mut gpui::Context<Self>,
     ) {
         let device = if pending.device_name.trim().is_empty() {
@@ -435,6 +457,7 @@ impl GhostexGpuiApp {
                 action: Some(GpuiAppToastAction::RemoteScreenApproval {
                     approval_id: pending.approval_id.clone(),
                     decision: RemoteScreenDecision::Decline,
+                    sharing_epoch,
                 }),
                 loading: false,
                 persistent: true,
@@ -476,12 +499,12 @@ impl GhostexGpuiApp {
             return false;
         };
         // A status event during the RPC may already have changed the notice’s sound wording.
-        let sound = if LOCAL_STATUS_REVISION.get() == revision {
-            refreshed.sound_enabled
+        let newest = if LOCAL_STATUS_REVISION.get() == revision {
+            &refreshed
         } else {
-            current.sound_enabled
+            &current
         };
-        self.show_remote_screen_ask(pending, sound, cx);
+        self.show_remote_screen_ask(pending, newest.sound_enabled, newest.sharing_epoch, cx);
         true
     }
 
@@ -490,10 +513,14 @@ impl GhostexGpuiApp {
         &mut self,
         approval_id: String,
         decision: RemoteScreenDecision,
+        card_sharing_epoch: Option<u64>,
         cx: &mut gpui::Context<Self>,
     ) {
         let revision = LOCAL_STATUS_REVISION.get();
-        let sharing_epoch = status_of("").and_then(|status| status.sharing_epoch);
+        let sharing_epoch = effective_answer_sharing_epoch(
+            card_sharing_epoch,
+            status_of("").and_then(|status| status.sharing_epoch),
+        );
         let mut params = json!({ "approvalId": approval_id, "decision": decision.wire() });
         if let Some(epoch) = sharing_epoch {
             params["sharingEpoch"] = json!(epoch);
@@ -547,7 +574,29 @@ impl GhostexGpuiApp {
         &self,
         cx: &mut gpui::Context<Self>,
     ) -> Option<AnyElement> {
-        let viewer = self.remote_screen_shared_with()?;
+        let status = status_of("")?;
+        if !status.running && !status.agent_active {
+            return None;
+        }
+        let viewer = status.running.then(|| {
+            status
+                .viewer_name
+                .clone()
+                .filter(|name| !name.trim().is_empty())
+                .unwrap_or_else(|| "another device".to_string())
+        });
+        let other_viewers = (status.viewer_count as usize).saturating_sub(1);
+        let (scope_label, scope_is_window) = shared_bar_scope_label(&status);
+        let mic_muted = status.mic_enabled && status.mic_muted;
+        let next_mute = !mic_muted;
+        let on_toggle_mic_mute = (status.mic_active || mic_muted).then(|| {
+            let listener = cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                cx.stop_propagation();
+                this.remote_screen_set_session_mic_mute(next_mute, cx);
+            });
+            Box::new(listener)
+                as Box<dyn Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static>
+        });
         // The traffic lights sit at the window's top left on the Mac, over this bar.
         let leading = if cfg!(target_os = "macos") {
             78.0
@@ -555,18 +604,84 @@ impl GhostexGpuiApp {
             12.0
         };
         Some(shared_screen_bar(
-            &viewer,
-            status_of("").is_some_and(|status| status.listening),
+            SharedBarState {
+                viewer: viewer.as_deref(),
+                other_viewers,
+                scope_label: scope_label.as_deref(),
+                scope_is_window,
+                listening: status.listening,
+                mic_active: status.mic_active,
+                mic_muted_for_session: mic_muted,
+            },
             SharedBarColors {
                 text: titlebar_active_text_color(),
                 muted: titlebar_inactive_text_color(),
                 wash: titlebar_popup_menu_hover_color(),
             },
             leading,
+            on_toggle_mic_mute,
             cx.listener(|this, _, _, cx| {
                 cx.stop_propagation();
                 this.remote_screen_stop_sharing(cx);
             }),
         ))
+    }
+}
+
+fn shared_bar_scope_label(status: &RemoteScreenStatus) -> (Option<String>, bool) {
+    match status.scope.as_ref() {
+        Some(RemoteScreenScope::Window {
+            title, app_name, ..
+        }) => {
+            let name = title
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .or_else(|| app_name.as_deref().map(str::trim).filter(|s| !s.is_empty()));
+            let label = match name {
+                Some(name) => format!("Only {name}"),
+                None => "Only this window".to_string(),
+            };
+            (Some(label), true)
+        }
+        Some(RemoteScreenScope::Display { name, display_id }) => {
+            let label = match name.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                Some(n) if n.chars().all(|c| c.is_ascii_digit()) => format!("Display {n}"),
+                Some(n) => n.to_string(),
+                None => display_id
+                    .map(|id| format!("Display {id}"))
+                    .unwrap_or_default(),
+            };
+            if label.is_empty() {
+                (None, false)
+            } else {
+                (Some(label), false)
+            }
+        }
+        _ if status.window_id.is_some() || status.window_scope_locked => {
+            (Some("Only this window".to_string()), true)
+        }
+        _ => (None, false),
+    }
+}
+
+/// Picks the `sharingEpoch` sent with an approval card click: the card's own stamped epoch wins
+/// over any newer `status_of("")` so a late click on a pre-off/on card cannot inherit the new epoch.
+fn effective_answer_sharing_epoch(
+    card_sharing_epoch: Option<u64>,
+    live_status_epoch: Option<u64>,
+) -> Option<u64> {
+    card_sharing_epoch.or(live_status_epoch)
+}
+
+#[cfg(test)]
+mod sharing_epoch_tests {
+    use super::effective_answer_sharing_epoch;
+
+    #[test]
+    fn card_epoch_wins_over_newer_live_status_epoch() {
+        assert_eq!(effective_answer_sharing_epoch(Some(3), Some(4)), Some(3));
+        assert_eq!(effective_answer_sharing_epoch(None, Some(4)), Some(4));
+        assert_eq!(effective_answer_sharing_epoch(None, None), None);
     }
 }

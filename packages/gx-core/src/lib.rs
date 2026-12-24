@@ -38,6 +38,7 @@ mod handoff_fixture_tests;
 pub mod handoff_prefs;
 pub mod handoff_target;
 pub mod hud;
+mod inbox_list;
 pub mod indicators;
 mod keys;
 pub mod machine_short_names;
@@ -108,6 +109,10 @@ pub use crate::doc_sync::{
 pub use crate::focus::{
     empty_tab_list_confirmed, next_visible_sessions_for_local_focus, ActiveGroup,
     ExternalFocusUpdate, FocusField, FocusOutcome, FocusState,
+};
+pub use crate::inbox_list::{
+    joined_inbox, InboxList, InboxProject, InboxStop, MachineInbox, INBOX_READ_ENDPOINT,
+    INBOX_UPDATE_ENDPOINT,
 };
 pub use crate::keys::{
     decode_uri_component, encode_uri_component, encode_workspace_subgroup_id,
@@ -233,10 +238,10 @@ pub use crate::sidebar_drag::{
     plan_project_order_write, plan_section_move, plan_session_drop, plan_session_move,
     project_body_drop_command, project_drop_command, project_drop_landing,
     project_list_end_drop_command, sidebar_group_membership, sidebar_project_group_order,
-    AddedProjectPlacement, NewProjectPlaceChoice, NewProjectPlacement, OrderWrite, OrderWritePlan,
-    PinnedReorder, ProjectMovePlan, ProjectWrite, SessionDrop, SessionHandoffCheck,
-    SessionHandoffDrop, SessionMovePlan, ORDER_WRITE_MESSAGE_TYPES, PROJECT_MOVE_COMMAND_TYPES,
-    PROJECT_ORDER_MESSAGE_TYPE, SESSION_DROP_ZONE_LIST_END,
+    sidebar_project_order, AddedProjectPlacement, NewProjectPlaceChoice, NewProjectPlacement,
+    OrderWrite, OrderWritePlan, PinnedReorder, ProjectMovePlan, ProjectWrite, SessionDrop,
+    SessionHandoffCheck, SessionHandoffDrop, SessionMovePlan, ORDER_WRITE_MESSAGE_TYPES,
+    PROJECT_MOVE_COMMAND_TYPES, PROJECT_ORDER_MESSAGE_TYPE, SESSION_DROP_ZONE_LIST_END,
 };
 pub use crate::sidebar_menu::{
     agent_launcher_items, agent_launcher_items_with_accounts, agent_logo_color, agent_logo_icons,

@@ -86,6 +86,11 @@ const COMMANDS: &[Entry] = &[
     (&["coordinator", "list"], JSON, 0, &[]),
     (&["coordinator", "options"], JSON, 0, &[]),
     (&["coordinator", "panel", "show"], JSON, 0, &[]),
+    (&["coordinator", "panel", "changes"], JSON, 0, &[]),
+    // The coordinator's own harmless switches: gxserver refuses every other setting and every
+    // other coordinator, and the user sees each change with Undo (coordinators/control_direct.rs).
+    (&["coordinator", "panel", "set"], JSON, 2, &[]),
+    (&["coordinator", "panel", "undo"], JSON, 1, &[]),
     (
         &["image", "peek"],
         &[

@@ -66,6 +66,7 @@ fn stream_name(mode: EventStreamMode) -> &'static str {
         EventStreamMode::SessionChat => "sessionChat",
         EventStreamMode::Notifications => "notifications",
         EventStreamMode::SessionsList => "sessionsList",
+        EventStreamMode::Freefall => "freefall",
     }
 }
 

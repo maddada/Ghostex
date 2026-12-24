@@ -83,6 +83,24 @@ pub fn cached_thread_rows(key: &SessionKey) -> Vec<Value> {
         .unwrap_or_default()
 }
 
+/// What of a coordinator's panel its Inbox is made of, as a digest that a thread's own progress
+/// does not move (inbox_list/read.rs); 0 when the session has no panel.
+pub fn inbox_digest(key: &SessionKey) -> u64 {
+    use std::hash::{Hash, Hasher};
+    panels()
+        .lock()
+        .ok()
+        .and_then(|panels| {
+            let summary = &panels.get(key)?.summary;
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            for field in ["work", "approvals", "relayedWaits"] {
+                summary[field].to_string().hash(&mut hasher);
+            }
+            Some(hasher.finish())
+        })
+        .unwrap_or(0)
+}
+
 fn panels() -> &'static Mutex<HashMap<SessionKey, CachedPanel>> {
     static PANELS: OnceLock<Mutex<HashMap<SessionKey, CachedPanel>>> = OnceLock::new();
     PANELS.get_or_init(|| Mutex::new(HashMap::new()))
