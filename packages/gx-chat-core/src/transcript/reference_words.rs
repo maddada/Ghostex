@@ -9,7 +9,16 @@
 
 use std::borrow::Cow;
 
-use crate::composer::reference_pills::{composer_references, markdown_destination};
+use serde_json::{json, Value};
+
+use crate::composer::reference_pills::{composer_references, markdown_destination, ReferenceKind};
+
+/// A stretch of the words: plain, or a picture's label with the picture it stands for.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Piece {
+    pub text: String,
+    pub path: Option<String>,
+}
 
 /// `text` with each reference the chat draws as a pill or picture replaced by its label. A picture
 /// or link an older length limit cut off before its `)` reads as its label too.
@@ -17,37 +26,130 @@ pub fn reference_words(text: &str) -> Cow<'_, str> {
     if !text.contains("](") {
         return Cow::Borrowed(text);
     }
+    Cow::Owned(words_of(&reference_pieces(text)))
+}
+
+/// [`reference_words`] on one line, cut to `max_chars` with an ellipsis; `None` when empty.
+pub fn reference_line(text: &str, max_chars: usize) -> Option<String> {
+    let line = words_of(&one_line(&reference_pieces(text), max_chars));
+    (!line.is_empty()).then_some(line)
+}
+
+/// The words of [`reference_words`], with each picture's label apart and carrying its path.
+///
+/// CDXC:Coordinators 2026-12-24 DECISION:
+/// User, on the page of the cleaned words, picked "Merge it, then add the chips" and wrote: "wish if hovering over the word Image #1 would show me preview of the image like we do in the live page input box" and "we need to color Image #1 and give it icon like we do in the chat box of chat". So a picture in the user's quoted words draws as the chat box's coloured pill, on one line too; hovering it shows the picture, and a click (a tap on the phone) opens it.
+///
+/// CDXC:Coordinators 2026-12-24 SEE-ALSO:
+/// Drawn by apps/desktop/src/app/native_chat/request_words.rs and apps/mobile/app/src/chat/native/cards/RequestWords.tsx.
+pub fn reference_pieces(text: &str) -> Vec<Piece> {
+    let mut pieces = Vec::new();
     let units: Vec<u16> = text.encode_utf16().collect();
     let slice = |from: usize, to: usize| String::from_utf16_lossy(&units[from..to]);
-    let mut out = String::with_capacity(text.len());
     let mut copied = 0;
     for reference in composer_references(text) {
         // The Side chat pill stands for a typed `/btw `, not for a link.
         if reference.start < copied || units.get(reference.start) != Some(&u16::from(b'[')) {
             continue;
         }
-        out.push_str(&other_links(&slice(copied, reference.start)));
-        out.push_str(&reference.label);
+        push(
+            &mut pieces,
+            other_links(&slice(copied, reference.start)),
+            None,
+        );
+        let picture = reference.kind == ReferenceKind::Image && !reference.path.is_empty();
+        push(
+            &mut pieces,
+            reference.label,
+            picture.then_some(reference.path),
+        );
         copied = reference.end;
     }
-    out.push_str(&cut_link(&other_links(&slice(copied, units.len()))));
-    Cow::Owned(out)
+    push(
+        &mut pieces,
+        cut_link(&other_links(&slice(copied, units.len()))),
+        None,
+    );
+    pieces
 }
 
-/// [`reference_words`] on one line, cut to `max_chars` with an ellipsis; `None` when empty.
-pub fn reference_line(text: &str, max_chars: usize) -> Option<String> {
-    let line = reference_words(text)
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-    if line.is_empty() {
-        return None;
+/// `pieces` on one line, cut to `max_chars` with an ellipsis.
+pub fn one_line(pieces: &[Piece], max_chars: usize) -> Vec<Piece> {
+    let mut line: Vec<Piece> = Vec::new();
+    let mut last = ' ';
+    for piece in pieces {
+        let mut text = String::new();
+        for character in piece.text.chars() {
+            let character = if character.is_whitespace() {
+                ' '
+            } else {
+                character
+            };
+            if character != ' ' || last != ' ' {
+                text.push(character);
+                last = character;
+            }
+        }
+        push(&mut line, text, piece.path.clone());
     }
-    if line.chars().count() <= max_chars {
-        return Some(line);
+    trim_end(&mut line);
+    if line
+        .iter()
+        .map(|piece| piece.text.chars().count())
+        .sum::<usize>()
+        <= max_chars
+    {
+        return line;
     }
-    let cut: String = line.chars().take(max_chars.saturating_sub(1)).collect();
-    Some(format!("{}\u{2026}", cut.trim_end()))
+    let mut room = max_chars.saturating_sub(1);
+    let mut cut = Vec::new();
+    for piece in line {
+        let text: String = piece.text.chars().take(room).collect();
+        room -= text.chars().count();
+        push(&mut cut, text, piece.path);
+    }
+    trim_end(&mut cut);
+    push(&mut cut, "\u{2026}".to_string(), None);
+    cut
+}
+
+pub fn words_of(pieces: &[Piece]) -> String {
+    pieces.iter().map(|piece| piece.text.as_str()).collect()
+}
+
+/// `[{text, path?}]` for the renderers, or `null` when there is no picture among the words.
+pub fn pieces_value(pieces: &[Piece]) -> Value {
+    if pieces.iter().all(|piece| piece.path.is_none()) {
+        return Value::Null;
+    }
+    pieces
+        .iter()
+        .map(|piece| match &piece.path {
+            Some(path) => json!({ "text": piece.text, "path": path }),
+            None => json!({ "text": piece.text }),
+        })
+        .collect()
+}
+
+/// Adds words to `pieces`, joined to plain ones before them.
+fn push(pieces: &mut Vec<Piece>, text: String, path: Option<String>) {
+    if text.is_empty() {
+        return;
+    }
+    match pieces.last_mut() {
+        Some(last) if last.path.is_none() && path.is_none() => last.text.push_str(&text),
+        _ => pieces.push(Piece { text, path }),
+    }
+}
+
+fn trim_end(pieces: &mut Vec<Piece>) {
+    while let Some(last) = pieces.last_mut() {
+        last.text.truncate(last.text.trim_end().len());
+        if !last.text.is_empty() {
+            break;
+        }
+        pieces.pop();
+    }
 }
 
 /// Markdown images (`![alt](target)`), which `composer_references` leaves alone.
@@ -105,7 +207,9 @@ fn cut_link(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{reference_line, reference_words};
+    use super::{
+        one_line, pieces_value, reference_line, reference_pieces, reference_words, words_of,
+    };
 
     const PICTURE: &str = "[Image #1](/home/m/.local/share/ghostex/i/1798029562940.png)";
 
@@ -166,5 +270,25 @@ mod tests {
             "fix this Image #2\u{2026}"
         );
         assert_eq!(reference_line(" \n ", 20), None);
+    }
+
+    #[test]
+    fn a_picture_keeps_its_path_beside_its_label() {
+        let of = |text: &str, max| pieces_value(&one_line(&reference_pieces(text), max));
+        assert_eq!(
+            of(
+                &format!("see  [Six](page:0123456789abcdef0123456789abcdef)\n{PICTURE} now"),
+                99
+            ),
+            serde_json::json!([
+                { "text": "see Six " },
+                { "text": "Image #1", "path": "/home/m/.local/share/ghostex/i/1798029562940.png" },
+                { "text": " now" },
+            ])
+        );
+        assert!(of("no picture here", 99).is_null());
+        let cut = one_line(&reference_pieces(&format!("{PICTURE} went ahead")), 12);
+        assert_eq!(words_of(&cut), "Image #1 we\u{2026}");
+        assert!(cut[0].path.is_some());
     }
 }

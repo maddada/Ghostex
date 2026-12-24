@@ -25,7 +25,7 @@ use super::view::{tile_status, MachineSummary};
 /// The projects a machine draws: everything loaded, minus the ones it parked as Recent Projects
 /// and the ones a local close hid. The same filter `build_project_meta` applies before it orders
 /// them, without the ordering, which a count does not need.
-fn drawn_project_ids<'a>(
+pub(super) fn drawn_project_ids<'a>(
     machine: &'a MachinePresentation,
     parked: &BTreeSet<String>,
 ) -> Vec<&'a str> {

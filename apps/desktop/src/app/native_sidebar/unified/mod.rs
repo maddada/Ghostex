@@ -13,6 +13,4 @@ pub(crate) mod model;
 pub(super) mod pinned_drag;
 mod shelves;
 pub(crate) mod status_groups;
-pub(super) mod threads;
-
-pub(super) use shelves::wake_mark;
+pub(crate) mod threads;

@@ -19,7 +19,16 @@ fn section_of<'a>(group: &'a NativeSidebarGroup, session_id: &str) -> Option<&'a
         .sections
         .iter()
         .find(|section| section.session_ids.iter().any(|id| id == session_id))
-        .map(|section| section.id.as_str())
+        .map(|section| as_projects_section(&section.id))
+}
+
+/// Ghostex Flow has the chats without a lane under Recent and More chats (gx-core
+/// `sidebar_view/lanes.rs`), which a project has under Sessions.
+fn as_projects_section(section: &str) -> &str {
+    match section {
+        "recent" | "more" => "sessions",
+        section => section,
+    }
 }
 
 /// Whether Parked exists at all (Settings > Sidebar > session parking, on by default).
@@ -42,7 +51,7 @@ impl GhostexGpuiApp {
         group_id: Option<&str>,
         position: &str,
     ) -> Option<Value> {
-        let snapshot = self.native_sidebar.snapshot.as_ref()?;
+        let snapshot = self.native_sidebar.listed()?;
         let group = snapshot.groups.iter().find(|group| {
             group
                 .sessions
@@ -51,12 +60,16 @@ impl GhostexGpuiApp {
         })?;
         // Another machine's group moves its rows between sections too: the pin and park calls go
         // to that machine (CDXC:Sidebar 2026-11-13 in sessions.rs).
-        if group.is_stale {
+        let mut rows = group.sessions.iter();
+        let row = rows.find(|session| session.session_id == session_id)?;
+        if group.is_out_of_reach(row) {
             return None;
         }
         let from = section_of(group, session_id)?;
         let to = match target_kind {
-            "section" if group_id == Some(group.group_id.as_str()) => target_id,
+            "section" if group_id == Some(group.group_id.as_str()) => {
+                as_projects_section(target_id)
+            }
             "session" => section_of(group, target_id)?,
             _ => return None,
         };
@@ -93,7 +106,9 @@ impl GhostexGpuiApp {
             .is_some_and(|command| {
                 command["type"] == "moveSessionToSection"
                     && command["landing"]["groupId"] == group_id
-                    && command["landing"]["section"] == section
+                    && command["landing"]["section"].as_str().is_some_and(|lands| {
+                        lands == section || lands == as_projects_section(section)
+                    })
             })
     }
 

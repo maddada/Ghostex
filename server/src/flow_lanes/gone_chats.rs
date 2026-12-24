@@ -11,15 +11,11 @@ use crate::server::{lock_presentation_event_sequence, AppState};
 use crate::storage::open_gxserver_database;
 
 use super::edit::tell_clients;
-use super::feature::flow_on;
 use super::store::{read_flow_document, write_flow_document};
 
 /// Runs once with gxserver's start: a chat is deleted in many ways (with its project too), and a
 /// place more until the next start costs nothing. The same goes for one that failed.
 pub(crate) fn drop_gone_chats(state: &AppState) {
-    if !flow_on(&state.paths) {
-        return;
-    }
     if drop_in(state).is_ok_and(|dropped| dropped) {
         crate::settings_sync::nudge_settings_sync();
     }
@@ -33,9 +29,6 @@ pub(crate) fn follow_chat_to_computer(
     from: [&str; 2],
     to: [&str; 3],
 ) -> Result<(), DomainStateError> {
-    if !flow_on(&state.paths) {
-        return Ok(());
-    }
     let from = flow_chat_ref(&state.metadata.server_id, from[0], from[1]);
     {
         let _event_sequence = lock_presentation_event_sequence(state)?;
