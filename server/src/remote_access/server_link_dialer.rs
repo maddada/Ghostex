@@ -38,6 +38,14 @@ const CONNECT_BACK_RETRY: Duration = Duration::from_secs(5 * 60);
 /// An ended link stays listed this long, so `ghostex computers add` can say why.
 const ENDED_KEPT_MS: u64 = 10 * 60 * 1000;
 const ASK_TIMEOUT: Duration = Duration::from_secs(20);
+/// An ask to pair back: the other computer dials this one inside it, and gives that 30 s itself
+/// (`ASK_TIMEOUT` in computer_pairing.rs).
+const CONNECT_BACK_ASK_TIMEOUT: Duration = Duration::from_secs(45);
+/// A link the other computer or a refused request asks to renew early waits at least this long
+/// after its last grant.
+const EARLY_RENEWAL_AFTER: Duration = Duration::from_secs(5);
+/// More than this between two beats of the dialer means this computer slept.
+const ASLEEP: Duration = Duration::from_secs(15);
 /// The door's helper restarts with a new key; the code waits for it like Connect a Computer does.
 const DOOR_READY_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -47,8 +55,16 @@ struct LiveLink {
     local_port: u16,
     address: String,
     last_grant: Option<Instant>,
+    /// Asked for early (`renew_early`, `note_woke`), before `RENEW_EVERY`.
+    renew: bool,
     /// The tunnel is new: the next grant rotates the token (it must not outlive its tunnel).
     rotate: bool,
+}
+
+impl LiveLink {
+    fn grant_due(&self) -> bool {
+        self.renew || self.last_grant.is_none_or(|at| at.elapsed() >= RENEW_EVERY)
+    }
 }
 
 fn live() -> &'static Mutex<HashMap<String, LiveLink>> {
@@ -85,10 +101,19 @@ fn connect_back_tries() -> &'static Mutex<HashMap<String, (Instant, u32)>> {
     TRIES.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// A link whose last renewal failed waits before the next (review of #674, finding 5): 10 s,
-/// then twice as long each time, up to ten minutes. By server id: (retry at, failures in a row).
-fn backoff() -> &'static Mutex<HashMap<String, (Instant, u32)>> {
-    static BACKOFF: OnceLock<Mutex<HashMap<String, (Instant, u32)>>> = OnceLock::new();
+/// How long a link that can't be reached waits before its next try.
+struct Backoff {
+    retry_at: Instant,
+    failures: u32,
+    since: Instant,
+}
+
+/*
+CDXC:ServerLinks 2026-12-24 WHY:
+A link whose last renewal failed waits before the next (review of #674, finding 5). That wait grew to ten minutes and nothing ended it early, so a computer that was off for a while stayed unreachable for up to ten minutes after it was back. It now grows from 10 s to a minute, and to five minutes once the computer has been away for an hour (the desktop's own pace, remote_conn/reconnect_schedule.rs), and it ends at once when that computer asks here (`heard_from`), when this computer wakes (`note_woke`) or when Agent access is turned back on.
+*/
+fn backoff() -> &'static Mutex<HashMap<String, Backoff>> {
+    static BACKOFF: OnceLock<Mutex<HashMap<String, Backoff>>> = OnceLock::new();
     BACKOFF.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -97,18 +122,26 @@ fn backing_off(server_id: &str) -> bool {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .get(server_id)
-        .is_some_and(|(until, _)| Instant::now() < *until)
+        .is_some_and(|wait| Instant::now() < wait.retry_at)
 }
 
 fn note_failure(server_id: &str) {
+    let now = Instant::now();
     let mut backoff = backoff()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let failures = backoff.get(server_id).map_or(0, |(_, failures)| *failures) + 1;
-    let wait = Duration::from_secs(10)
-        .saturating_mul(1 << failures.min(6))
-        .min(Duration::from_secs(600));
-    backoff.insert(server_id.to_string(), (Instant::now() + wait, failures));
+    let entry = backoff.entry(server_id.to_string()).or_insert(Backoff {
+        retry_at: now,
+        failures: 0,
+        since: now,
+    });
+    let wait = if now.duration_since(entry.since) >= Duration::from_secs(60 * 60) {
+        Duration::from_secs(5 * 60)
+    } else {
+        Duration::from_secs(10 << entry.failures.min(3)).min(Duration::from_secs(60))
+    };
+    entry.failures += 1;
+    entry.retry_at = now + wait;
 }
 
 fn note_success(server_id: &str) {
@@ -116,6 +149,60 @@ fn note_success(server_id: &str) {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .remove(server_id);
+}
+
+/// `server_id` just asked here with a checked signature, so it is on and online: a link of this
+/// side that waits after a failure tries now. `new_tunnel`: its ask came over a tunnel it just
+/// opened, as after a restart, which forgets the grant it gave this computer, so a new one is
+/// asked for at once instead of within a minute. That ask goes over a tunnel this side already
+/// has (`rotate` off), so the two never keep waking each other.
+pub(crate) fn heard_from(server_id: &str, new_tunnel: bool) {
+    let waited = backoff()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .remove(server_id)
+        .is_some();
+    if new_tunnel {
+        renew_early(server_id);
+    }
+    if waited {
+        wake();
+    }
+}
+
+/// Asks for a new grant now: the other computer refused the one this side holds, or its tunnel
+/// didn't answer. Does nothing for a computer without a live link here.
+pub(crate) fn renew_early(server_id: &str) {
+    let due = live()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get_mut(server_id)
+        .is_some_and(|open| {
+            let due = open
+                .last_grant
+                .is_some_and(|at| at.elapsed() >= EARLY_RENEWAL_AFTER);
+            open.renew |= due;
+            due
+        });
+    if due {
+        wake();
+    }
+}
+
+/// This computer slept (its clocks stop meanwhile, so no timer here noticed): every link is asked
+/// again now, since the other computers' grants lapse after three minutes.
+fn note_woke() {
+    backoff()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clear();
+    for open in live()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .values_mut()
+    {
+        open.renew = true;
+    }
 }
 
 /// Asks to pair back stop after this many failures in a row (`ghostex computers` shows why).
@@ -359,12 +446,18 @@ pub(crate) fn start(state: Arc<AppState>) {
     tokio::spawn(async move {
         static PREP_RUNNING: AtomicBool = AtomicBool::new(false);
         let mut tick = crate::ticks::steady_interval(PAIRING_POLL_EVERY);
+        let mut last_beat_ms = crate::security::now_ms();
         loop {
             tokio::select! {
                 _ = shutdown.recv() => break,
                 _ = tick.tick() => {}
                 () = wake_signal().notified() => {}
             }
+            let now_ms = crate::security::now_ms();
+            if now_ms.saturating_sub(last_beat_ms) > ASLEEP.as_millis() as u64 {
+                note_woke();
+            }
+            last_beat_ms = now_ms;
             // Nothing to keep up: no sweep, no file read (review of #674, finding 10).
             if !links::has_links() {
                 continue;
@@ -494,7 +587,7 @@ fn link_has_due_work(state: &AppState, file: &links::LinksFile, link: &OutgoingL
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .get(server_id)
-                .is_none_or(|open| open.last_grant.is_none_or(|at| at.elapsed() >= RENEW_EVERY));
+                .is_none_or(LiveLink::grant_due);
             if grant_due && !backing_off(server_id) {
                 return true;
             }
@@ -665,6 +758,7 @@ fn ensure_tunnel(link: &OutgoingLink, server_id: &str) -> Result<u16> {
                         local_port,
                         address: link.address.clone(),
                         last_grant: None,
+                        renew: false,
                         rotate: true,
                     },
                 );
@@ -678,6 +772,7 @@ fn ensure_tunnel(link: &OutgoingLink, server_id: &str) -> Result<u16> {
                     local_port,
                     address: link.address.clone(),
                     last_grant: None,
+                    renew: false,
                     rotate: true,
                 },
             );
@@ -761,7 +856,11 @@ fn ask(
             crate::constants::GXSERVER_PROTOCOL_VERSION.to_string(),
         )
         .config()
-        .timeout_global(Some(ASK_TIMEOUT))
+        .timeout_global(Some(if op == "connectBack" {
+            CONNECT_BACK_ASK_TIMEOUT
+        } else {
+            ASK_TIMEOUT
+        }))
         .http_status_as_error(false)
         .build()
         .send(body.to_string().as_str())
@@ -784,6 +883,27 @@ fn ask(
     ))
 }
 
+/// One ask for a grant through the link's tunnel: its port, whether that tunnel carried a grant
+/// before, and the answer. `Err` when there is no tunnel.
+#[allow(clippy::type_complexity)]
+fn ask_for_grant(
+    paths: &GxserverPaths,
+    own_server_id: &str,
+    link: &OutgoingLink,
+    server_id: &str,
+) -> Result<(u16, bool, std::result::Result<Value, (String, String)>)> {
+    let port = ensure_tunnel(link, server_id)?;
+    let (rotate, worked_before) = live()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(server_id)
+        .map_or((false, false), |open| {
+            (open.rotate, open.last_grant.is_some())
+        });
+    let answer = ask(paths, port, own_server_id, server_id, "grant", rotate, None);
+    Ok((port, worked_before, answer))
+}
+
 fn keep_linked(state: &AppState, link: &OutgoingLink) {
     let Some(server_id) = link.server_id.clone() else {
         return;
@@ -800,28 +920,34 @@ fn keep_linked(state: &AppState, link: &OutgoingLink) {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .get(&server_id)
-        .is_none_or(|open| open.last_grant.is_none_or(|at| at.elapsed() >= RENEW_EVERY));
+        .is_none_or(LiveLink::grant_due);
     if !due || backing_off(&server_id) {
         maybe_connect_back(state, link, &server_id);
         return;
     }
-    let local_port = match ensure_tunnel(link, &server_id) {
-        Ok(port) => port,
-        Err(error) => {
-            note_failure(&server_id);
-            eprintln!(
-                "[gxserver] server link to {}: no tunnel ({error:#})",
-                link.name
-            );
-            return;
+    let (local_port, answer) = {
+        let mut asked = ask_for_grant(paths, &own, link, &server_id);
+        // A tunnel that worked before and doesn't answer is most often only a stale one (the other
+        // computer restarted, the network changed, this one slept): a new one is tried at once.
+        if let Ok((_, true, Err((code, _)))) = &asked {
+            if code == "unreachable" {
+                drop_tunnel(&server_id);
+                asked = ask_for_grant(paths, &own, link, &server_id);
+            }
+        }
+        match asked {
+            Ok((port, _, answer)) => (port, answer),
+            Err(error) => {
+                note_failure(&server_id);
+                eprintln!(
+                    "[gxserver] server link to {}: no tunnel ({error:#})",
+                    link.name
+                );
+                return;
+            }
         }
     };
-    let rotate = live()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .get(&server_id)
-        .is_some_and(|open| open.rotate);
-    match ask(paths, local_port, &own, &server_id, "grant", rotate, None) {
+    match answer {
         Ok(answer) => {
             if let Some(open) = live()
                 .lock()
@@ -829,6 +955,7 @@ fn keep_linked(state: &AppState, link: &OutgoingLink) {
                 .get_mut(&server_id)
             {
                 open.last_grant = Some(Instant::now());
+                open.renew = false;
                 open.rotate = false;
             }
             note_success(&server_id);
@@ -1253,12 +1380,15 @@ pub(crate) fn answer_local(
                     Duration::from_secs(10),
                 );
                 drop_tunnel(&server_id);
-            } else if let Some(open) = live()
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .get_mut(&server_id)
-            {
-                open.last_grant = None;
+            } else {
+                note_success(&server_id);
+                if let Some(open) = live()
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .get_mut(&server_id)
+                {
+                    open.renew = true;
+                }
             }
             crate::audit::record(
                 crate::audit::Action::new(

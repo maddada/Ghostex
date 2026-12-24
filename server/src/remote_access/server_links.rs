@@ -859,6 +859,9 @@ pub fn answer_ask(context: &DoorContext<'_>, ask: ServerLinkAsk) -> Result<Value
             device.name
         );
     }
+    if ask.op != "unlink" {
+        super::server_link_dialer::heard_from(&pin.server_id, ask.op == "grant" && ask.rotate);
+    }
     let this = crate::connected_computers::this_computer_name();
     match ask.op.as_str() {
         "grant" => {
