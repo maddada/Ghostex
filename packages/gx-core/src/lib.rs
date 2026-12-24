@@ -233,18 +233,20 @@ pub use crate::sidebar_command_run::{
     SIDEBAR_COMMAND_ACTION_MESSAGE_VERSION,
 };
 pub use crate::sidebar_drag::{
-    check_session_to_project, owns_order_write_message, owns_project_move_command,
+    check_session_place, owns_order_write_message, owns_project_move_command,
     owns_project_order_message, owns_session_drop_command, owns_session_move_command,
     plan_added_project_placement, plan_added_project_space_membership, plan_manual_order_seed,
     plan_merged_project_move, plan_merged_project_order_write, plan_new_project_placement,
     plan_new_project_space_membership, plan_order_write, plan_pinned_reorder, plan_project_move,
     plan_project_order_write, plan_section_move, plan_session_drop, plan_session_move,
-    project_body_drop_command, project_drop_command, project_drop_landing,
-    project_list_end_drop_command, sidebar_group_membership, sidebar_project_group_order,
-    sidebar_project_order, AddedProjectPlacement, NewProjectPlaceChoice, NewProjectPlacement,
-    OrderWrite, OrderWritePlan, PinnedReorder, ProjectMovePlan, ProjectWrite, SessionDrop,
-    SessionMovePlan, SessionToProject, SessionToProjectCheck, ORDER_WRITE_MESSAGE_TYPES,
-    PROJECT_MOVE_COMMAND_TYPES, PROJECT_ORDER_MESSAGE_TYPE, SESSION_DROP_ZONE_LIST_END,
+    plan_session_place, project_body_drop_command, project_drop_command, project_drop_landing,
+    project_list_end_drop_command, session_place_menu, sidebar_group_membership,
+    sidebar_project_group_order, sidebar_project_order, AddedProjectPlacement,
+    NewProjectPlaceChoice, NewProjectPlacement, OrderWrite, OrderWritePlan, PinnedReorder,
+    ProjectMovePlan, ProjectWrite, SessionDrop, SessionMovePlan, SessionPlace, SessionPlaceCheck,
+    SessionPlaceLands, SessionPlaceMenu, ORDER_WRITE_MESSAGE_TYPES, PROJECT_MOVE_COMMAND_TYPES,
+    PROJECT_ORDER_MESSAGE_TYPE, SESSION_DROP_ZONE_ABOVE, SESSION_DROP_ZONE_BELOW,
+    SESSION_DROP_ZONE_LIST_END,
 };
 pub use crate::sidebar_menu::{
     agent_launcher_items, agent_launcher_items_with_accounts, agent_logo_color, agent_logo_icons,

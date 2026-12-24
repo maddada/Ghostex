@@ -124,7 +124,7 @@ impl ActionRows {
 /// made pane switching slow enough to notice (the TypeScript measured 30 to 40 ms per publish over
 /// two hundred rows). A row publishes this one item; the host answers `sessionMenu` with the full
 /// menu for the one row the user opened.
-fn lazy_menu(session_id: &str, action: Option<HoverAction>) -> Vec<MenuItem> {
+pub(super) fn lazy_menu(session_id: &str, action: Option<HoverAction>) -> Vec<MenuItem> {
     let owner = format!("session:{session_id}");
     vec![MenuItem {
         label: Some("Loading…".to_string()),

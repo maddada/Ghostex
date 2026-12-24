@@ -556,6 +556,12 @@ impl<'a> SidebarMenus<'a> {
     /// A project header's context menu, with the buttons the header no longer draws (layout.rs
     /// `project_menu_layout`).
     pub fn project_menu(&self, group: &GroupView) -> Vec<MenuItem> {
+        // A chat's own line has the menu of that chat.
+        if let Some(lane) = &group.core.lane {
+            let lead = lane.lead.as_ref();
+            let menu = lead.map(|lead| session::lazy_menu(&lead.row.sidebar_session_id, None));
+            return menu.unwrap_or_default();
+        }
         let menu_group = self.menu_group(group);
         // The worktrees whose sessions this project lists (`sidebar_view/worktree_fold.rs`) have
         // no header of their own, so their Delete Worktree is here, as on a Unified repository.
@@ -628,6 +634,9 @@ impl<'a> SidebarMenus<'a> {
     /// CDXC:Sidebar 2026-10-08 DECISION:
     /// User (for the phone, applied to the desktop header too): keep only the agent picker and New agent on the project row and move the other buttons into the 3-dots menu. The ⋯ button opens the same menu as a right click.
     pub fn header_actions(&self, group: &GroupView) -> Vec<MenuItem> {
+        if group.core.lane.is_some() {
+            return Vec::new();
+        }
         let menu_group = self.action_menu_group(group);
         let mut actions =
             header::project_header_actions(&menu_group, &self.inputs.settings, self.host);
@@ -867,10 +876,10 @@ impl<'a> SidebarMenus<'a> {
 
     fn find_row(&self, sidebar_session_id: &str) -> Option<(&'a GroupView, &'a SessionView)> {
         self.view.groups.iter().find_map(|group| {
-            group
-                .core
-                .sessions
-                .iter()
+            // A chat's own line has that chat in its header.
+            let lead = group.core.lane.iter().flat_map(|lane| &lane.lead);
+            (group.core.sessions.iter())
+                .chain(lead)
                 .find(|session| session.row.sidebar_session_id == sidebar_session_id)
                 .map(|session| (group, session))
         })

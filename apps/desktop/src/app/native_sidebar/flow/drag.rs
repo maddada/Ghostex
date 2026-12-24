@@ -280,7 +280,7 @@ impl GhostexGpuiApp {
             | FlowDrop::PutPage { lane, .. } => flow_lane_group_id(lane),
             FlowDrop::TakeOut { .. } => FLOW_UNGROUPED_GROUP.to_string(),
         };
-        command["toProject"] = json!({ "groupId": into });
+        command["place"] = json!({ "groupId": into });
         command
     }
 

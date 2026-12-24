@@ -34,7 +34,9 @@ use super::rows::{session_row, RowContext};
 use super::spaces::SpacesState;
 use super::tags::{tag_label, TagCatalog};
 use super::threads::{coordinator_titles, tally_threads};
-use super::view::{MachineSummary, RemoteMachineView, SidebarView, ThreadTally};
+use super::view::{
+    GroupCore, MachineSummary, RemoteMachineView, SessionRow, SidebarView, ThreadTally,
+};
 
 /// The inputs of one group, so a group that nothing touched is kept as it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -151,6 +153,8 @@ struct CacheState {
     /// The rows a parent project lists for its worktrees, marked with their worktree
     /// (`worktree_fold.rs`).
     worktree_rows: super::worktree_fold::MarkedRows,
+    /// The projects a dragged chat can be put with, while chats have places (`placed_chats.rs`).
+    placeable: Vec<super::placed_chats::NamedProject>,
 }
 
 /// The sidebar list of one machine, kept up to date from the store.
@@ -188,6 +192,49 @@ impl SidebarViewModel {
             Some(state) => &state.view,
             None => EMPTY.get_or_init(SidebarView::default),
         }
+    }
+
+    /// What each project is called where the chats' places are saved, by its group, in every Space.
+    pub(crate) fn project_lane_keys(
+        &self,
+        store: &PresentationStore,
+        inputs: &SidebarInputs,
+    ) -> std::collections::HashMap<String, String> {
+        let places = inputs.host.chat_places.as_ref();
+        let known = self.state.as_ref().zip(places);
+        known
+            .map(|(state, places)| {
+                super::placed_chats::project_keys(&state.placeable, store, places)
+            })
+            .unwrap_or_default()
+    }
+
+    /// The group a row is in, in whichever Space, and the row.
+    pub(crate) fn group_of_row(&self, sidebar_session_id: &str) -> Option<(&str, &SessionRow)> {
+        let groups = &self.state.as_ref()?.groups;
+        groups.iter().find_map(|(group_id, group)| {
+            let mut rows = group.build.store_rows.iter();
+            let found = rows.find(|known| known.row.sidebar_session_id == sidebar_session_id)?;
+            Some((group_id.as_str(), &*found.row))
+        })
+    }
+
+    pub(crate) fn built_core(&self, group_id: &str) -> Option<&GroupCore> {
+        let groups = &self.state.as_ref()?.groups;
+        Some(&groups.get(group_id)?.build.core)
+    }
+
+    /// The group of the list that stands for a project: its own, or the one it was merged into.
+    pub(crate) fn entry_of_project(&self, group_id: &str) -> Option<String> {
+        let state = self.state.as_ref()?;
+        if state.groups.contains_key(group_id) {
+            return Some(group_id.to_string());
+        }
+        let copies = state.view.project_copies(group_id)?;
+        let mut copies = copies.iter().map(|copy| &copy.group_id);
+        copies
+            .find(|copy| state.groups.contains_key(*copy))
+            .cloned()
     }
 
     /// `resolveCloseProjectSuccessorSessionId`: the session Close Project focuses before it parks
@@ -582,6 +629,7 @@ impl SidebarViewModel {
             machine_summaries: BTreeMap::new(),
             merge: None,
             worktree_rows: BTreeMap::new(),
+            placeable: Vec::new(),
             work: SidebarUpdateWork {
                 reset,
                 rows_all_dirty,
@@ -845,6 +893,7 @@ impl SidebarViewModel {
         let mut placed = super::placed_chats::PlacedChats::default();
         if !effective.settings.unified_sidebar {
             if let Some(places) = &effective.host.chat_places {
+                state.placeable = super::placed_chats::named_projects(&plans);
                 placed = super::placed_chats::place_chats(
                     &mut plans,
                     &mut drawn_focus,

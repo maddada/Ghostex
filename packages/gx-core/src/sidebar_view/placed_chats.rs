@@ -8,7 +8,7 @@
 //! there instead of under its coordinator (`thread_fold.rs`).
 //!
 //! SEE-ALSO: packages/gx-core/src/flow_lanes/classic.rs (what is read),
-//! packages/gx-core/src/sidebar_drag/session_to_project.rs (the drop).
+//! packages/gx-core/src/sidebar_drag/session_place.rs (the drop).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
@@ -108,7 +108,7 @@ pub(super) fn place_chats(
     }
 
     let owners: Vec<usize> = owners_of(plans);
-    placed.keys = project_keys(plans, store, document);
+    placed.keys = project_keys(&named_projects(plans), store, document);
     let mut grouped: Option<CollectionsState> = None;
     let mut goes: HashMap<SessionKey, Target> = HashMap::new();
     for (plan, row) in found {
@@ -257,24 +257,35 @@ fn owners_of(plans: &[GroupPlan]) -> Vec<usize> {
     owners.map(|(at, plan)| owner(plan).unwrap_or(at)).collect()
 }
 
+/// A project of the list, by its group, and the computer that is on.
+pub(super) type NamedProject = (String, MachineId, Arc<ProjectContextInput>);
+
+pub(super) fn named_projects(plans: &[GroupPlan]) -> Vec<NamedProject> {
+    let projects = plans.iter().filter(|plan| plan.kind == GroupKind::Project);
+    projects
+        .filter_map(|plan| {
+            let project = plan.project.clone()?;
+            Some((plan.group_id.clone(), machine_of(plan), project))
+        })
+        .collect()
+}
+
 /// What each project is called in the document, by its group; a worktree is called as its parent.
-fn project_keys(
-    plans: &[GroupPlan],
+pub(super) fn project_keys(
+    projects: &[NamedProject],
     store: &PresentationStore,
     document: &FlowDocument,
 ) -> HashMap<String, String> {
-    let identities: Vec<(&str, FlowProjectIdentity)> = plans
+    let identities: Vec<(&str, FlowProjectIdentity)> = projects
         .iter()
-        .filter(|plan| plan.kind == GroupKind::Project)
-        .filter_map(|plan| {
-            let project = plan.project.as_ref()?;
+        .filter_map(|(group_id, machine, project)| {
             let is_homeless = project.is_home
                 || project.is_help_home
                 || project.is_no_project
                 || project.is_autopilot
                 || project.gbot.is_some()
                 || project.bot_profile.is_some();
-            let server_id = store.loaded(&machine_of(plan))?.server_id.clone();
+            let server_id = store.loaded(machine)?.server_id.clone();
             let (project_id, path, title) = match &project.worktree {
                 Some(of) => (
                     &of.parent_project_id,
@@ -291,7 +302,7 @@ fn project_keys(
                 origin_url: project.git_remote_origin_url.clone(),
                 repository_root_path: project.git_repository_root_path.clone(),
             };
-            (!is_homeless).then_some((plan.group_id.as_str(), identity))
+            (!is_homeless).then_some((group_id.as_str(), identity))
         })
         .collect();
     let repos = flow_repo_keys(identities.iter().map(|(_, identity)| identity), document);

@@ -20,7 +20,8 @@ pub(super) const PROJECT_HEADER_CHEVRON_GUTTER: f32 = 18.0;
 /// How far the header box reaches left of where its parent places a row: the chevron slot minus the old 3px side margin, so the icon and name stay where they were.
 pub(super) const PROJECT_HEADER_CHEVRON_INSET: f32 = PROJECT_HEADER_CHEVRON_GUTTER - 3.0;
 
-/// What the header of a lane of Ghostex Flow has that a project's has not (flow/lane_header.rs).
+/// What the header of a lane of Ghostex Flow (flow/lane_header.rs) or of a chat on its own line
+/// (own_line.rs) has that a project's has not.
 pub(super) struct LaneHeader {
     pub(super) view: Arc<ghostex_gx_core::LaneView>,
     /// The session the header stands for, a sidebar session id.
@@ -102,9 +103,10 @@ impl GhostexGpuiApp {
             .map(|_| super::chief_row_view::HOME_LABEL.to_string());
         let hovered = self.native_sidebar.hovered_group.as_ref() == Some(&id);
         #[cfg(not(ghostex_web))]
-        let mut lane = self.lane_header(group, hovered, appearance, cx);
+        let of_flow = self.lane_header(group, hovered, appearance, cx);
         #[cfg(ghostex_web)]
-        let mut lane: Option<LaneHeader> = None;
+        let of_flow: Option<LaneHeader> = None;
+        let mut lane = of_flow.or_else(|| self.own_line_header(group, hovered, appearance, cx));
         // None at all in a Space whose tile shows its first project's icon, so the names line up
         // at the left, as with Project icons off (CDXC:Spaces 2026-12-22 in gx-protocol space_icon.rs).
         let show_icon = lane.is_none()
@@ -383,10 +385,12 @@ impl GhostexGpuiApp {
             .id(format!("native-sidebar-project-{id}"))
             .role(gpui::Role::TreeItem)
             .aria_label(match &lane {
-                Some(lane) if lane.drag.is_some() => match is_hidden {
-                    true => format!("{title_text} lane, hidden"),
-                    false => format!("{title_text} lane"),
-                },
+                Some(lane) if lane.drag.is_some() && !lane.view.plan.among_projects => {
+                    match is_hidden {
+                        true => format!("{title_text} lane, hidden"),
+                        false => format!("{title_text} lane"),
+                    }
+                }
                 _ => home_title.clone().unwrap_or_else(|| title_text.clone()),
             })
             .when_some(lane.as_ref(), |row, lane| {

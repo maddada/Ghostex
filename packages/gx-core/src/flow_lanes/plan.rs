@@ -515,8 +515,13 @@ impl<'a> Plan<'a> {
                 .as_deref()
                 .map(|home| self.document.resolve(home).to_string());
             let is_own = self.document.chat_of_lane(&target) == Some(moved.chat.as_str());
-            let follows = home.as_deref() == Some(target.as_str()) && !is_own;
-            let placed = (!follows).then(|| json!(target));
+            // Ghostex Classic names a project, which can be merged into the lane of another here:
+            // there the two still stand apart, so the project is what is saved.
+            let named = lane.filter(|lane| founder_of(lane).is_some() && *lane != target);
+            let is_home = home.as_deref() == Some(target.as_str())
+                && (named.is_none() || moved.home.as_deref() == named);
+            let follows = is_home && !is_own;
+            let placed = (!follows).then(|| json!(named.unwrap_or(&target)));
             self.put(CHAT, &moved.chat, placed);
         }
         if self.new.contains(&target) {

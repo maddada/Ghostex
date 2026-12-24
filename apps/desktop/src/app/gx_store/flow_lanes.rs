@@ -190,6 +190,12 @@ impl GhostexGpuiApp {
         id: Option<&str>,
         cx: &mut gpui::Context<Self>,
     ) {
+        if !self.gx_store.flow_lanes.running {
+            if let Some(id) = id {
+                self.gx_store_undo_chat_place(id, cx);
+            }
+            return;
+        }
         let undo = id.map_or(json!(true), |id| json!(id));
         self.gx_store_send_flow_change(json!({ "undo": undo }), None, cx);
     }
@@ -259,7 +265,7 @@ impl GhostexGpuiApp {
     /// they changed (here, in the CLI, or on another computer).
     pub(super) fn gx_store_refresh_flow_lanes(&mut self, cx: &mut gpui::Context<Self>) {
         if !self.gx_store.flow_lanes.running {
-            self.gx_store_read_sign_ins(cx);
+            self.gx_store_read_chat_places(cx);
             return;
         }
         let request = self.gx_store.flow_lanes.next_request();
@@ -317,6 +323,8 @@ impl GhostexGpuiApp {
                     ..FlowLanesHost::default()
                 };
                 self.gx_store.unified_sidebar.forget_lanes();
+                // Classic's list has the chats where they were here from its first frame.
+                self.gx_store_set_chat_places(host.document, cx);
             }
             return false;
         }
@@ -327,6 +335,7 @@ impl GhostexGpuiApp {
             self.gx_store_start_flow_sidebar();
             self.gx_store_build_flow_rows(cx);
             self.gx_store_refresh_flow_lanes(cx);
+            self.gx_store_set_chat_places(None, cx);
         }
         // Without the HUD no row can be drawn, and the lists would miss this change: they start
         // over once it is back, as the Unified sidebar's do.
