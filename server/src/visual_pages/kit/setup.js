@@ -42,7 +42,7 @@ function setup(root){
   function answerOf(q){var out={};q.collect(out);return JSON.stringify(out);}
   function opened(){var kept=ghostex.__draft&&ghostex.__draft("touched");listed=Array.isArray(kept);questions.forEach(function(q){q.last=answerOf(q);q.mine=q.last!==q.suggested||listed&&kept.indexOf(q.key)>=0;});if(typeof tallied==="function")tallied();}
   function touched(){var more=!listed;questions.forEach(function(q){var now=answerOf(q);if(now===q.last)return;q.last=now;if(!q.mine)q.mine=more=true;});if(more&&window.ghostex&&ghostex.__saveDraft){listed=true;ghostex.__saveDraft("touched",questions.filter(function(q){return q.mine;}).map(function(q){return q.key;}));}}
-  function changed(){touched();hideSkipConfirm();if(row&&!button.disabled&&bar.classList.contains("gx-said"))say("");syncOptions();syncSeenButton();syncAnswerButton();if(typeof tallied==="function")tallied();if(one)one.sync();if(window.ghostex&&ghostex.__saveDraft)ghostex.__saveDraft("kit",collect());}
+  function changed(){touched();hideSkipConfirm();if(row&&!button.disabled&&bar.classList.contains("gx-said"))say("");syncOptions();syncSeenButton();syncAnswerButton();if(typeof tallied==="function")tallied();if(one)one.sync();if(window.ghostex&&ghostex.__saveDraft)ghostex.__saveDraft("kit",collect());if(typeof tellHost==="function")tellHost();}
   addRowChoices(root);
   var made=addCardChoices(root),orphans=[];
   questions=Array.prototype.map.call(root.querySelectorAll("gx-question"),function(qe,index){return question(qe,index,used,changed);});
@@ -119,10 +119,41 @@ function setup(root){
     changeSend.disabled=closed||!changeInput.value.trim();
   }
   function hideChangeDrawer(){if(changeDrawer)changeDrawer.hidden=true;}
-  function openChangeBox(){
+  /* CDXC:LivePages 2026-12-24 DECISION: User: "in the ask for changes box for live pages please allow me to use all the tags and paste images/files like we can in the actual chat box". An app that offers `__ghostexHostChangeBox` shows its own chat box under the page instead of this drawer (apps/desktop/src/app/page_change_box.rs, the phone's PageSheet), so the tags, pictures and files are the chat's own and the page never sees them. The page only says the box was asked for and brings the reader's answers so far, again on each change while it may be open, since Send closes the page without asking it anything. A browser tab and a shared page keep this drawer. */
+  var hostOpen=false,hostOff=false,hostTimer=0;
+  /* The web app shows the page in a frame, so the two talk by messages; it says in the address that it has a box (apps/gpui-web/www/src/catch-up-page.js). */
+  if(window.parent!==window&&/[?&]gx-change-box=1(&|$)/.test(location.search)&&!window.__ghostexHostChangeBox){
+    window.__ghostexHostChangeBox=function(message){window.parent.postMessage({type:"ghostexPageChangeBox",message:message},ghostex.__frameOrigin());return true;};
+    addEventListener("message",function(e){if(e.source===window.parent&&e.data&&e.data.type==="ghostexChangeBox")window.__ghostexKit.changeBox(String(e.data.state));});
+  }
+  function hostBox(type,more){
+    var host=window.__ghostexHostChangeBox,taken=true;
+    if(typeof host!=="function"||hostOff||exported||!window.ghostex||ghostex.shared)return false;
+    withPictures(function(pictures){
+      var collected=collect();
+      try{taken=host(JSON.stringify(Object.assign({type:type,path:location.pathname,title:document.title,answers:{draft:ghostex.__draftWith(collected),pickedSoFar:pickedSoFar(collected),images:pictures.length?pictures:undefined}},more||{})))===true;}catch(e){taken=false;}
+    });
+    return taken;
+  }
+  /* The app drops these while its box is closed. */
+  function tellHost(){if(typeof window.__ghostexHostChangeBox!=="function"||hostOff||hostTimer||button.disabled)return;hostTimer=setTimeout(function(){hostTimer=0;hostBox("askChangesAnswers");},120);}
+  document.addEventListener("input",tellHost);document.addEventListener("change",tellHost);
+  function pickedSoFar(collected){
+    var picked={};
+    questions.forEach(function(q){
+      var v=collected[q.key];
+      /* A picture still being saved into an empty box has not marked its question answered yet. */
+      if(!q.el.classList.contains("gx-has-answer")&&!(typeof v==="string"&&/\[Image #\d+\]\(/.test(v)&&savingImages.some(function(b){return q.el.contains(b.area);})))return;
+      if(v==null||v===SKIPPED||(Array.isArray(v)&&!v.length))return;
+      picked[q.tag||q.key]=v;
+    });
+    return picked;
+  }
+  function openChangeBox(pressed){
     if(button.disabled||exported||(window.ghostex&&(ghostex.shared||ghostex.answered||ghostex.withdrawn))||window.__gxReadOnly)return false;
     hideSkipConfirm();
     changeHint.classList.remove("gx-error");
+    if(hostBox("askChanges",{toggle:!!pressed})){hideChangeDrawer();return false;}
     syncChangeDrawer();
     if(window.ghostex&&ghostex.__refresh)ghostex.__refresh();
     changeDrawer.hidden=false;
@@ -130,12 +161,22 @@ function setup(root){
     changeInput.focus({preventScroll:true});
     return true;
   }
-  window.__ghostexKit.openChangeBox=openChangeBox;
+  window.__ghostexKit.openChangeBox=function(){return openChangeBox(false);};
+  /* An Android web view may add the app's hook only after this page has set itself up, when a page with unsent words has already opened its own drawer: the hook says it is here, and the app's box takes over. */
+  addEventListener("ghostexHostChangeBox",function(){if(!changeDrawer.hidden)openChangeBox(false);});
+  /* What the app says of its box (`ChangeBoxState` in apps/desktop/src/app/page_change_box.rs). */
+  window.__ghostexKit.changeBox=function(state){
+    hostOpen=state==="open";
+    if(state==="asked"){showAsked();if(window.ghostex&&ghostex.__flush)ghostex.__flush();}
+    else if(state==="cancelled"){if(window.ghostex&&ghostex.dropUnsentChange)ghostex.dropUnsentChange();}
+    else if(state==="unavailable"){hostOff=true;openChangeBox(false);}
+    else if(state==="notSent"){if(asked)showUnsent("","");}
+  };
   document.addEventListener("gx-page-meta",function(){if(!changeDrawer.hidden)syncChangeDrawer();});
   changeInput.addEventListener("input",function(){changeHint.classList.remove("gx-error");syncChangeDrawer();});
   askChanges.addEventListener("click",function(){
     if(!changeDrawer.hidden){hideChangeDrawer();return;}
-    openChangeBox();
+    openChangeBox(true);
   });
   changeCancel.addEventListener("click",function(){hideChangeDrawer();if(window.ghostex&&ghostex.dropUnsentChange)ghostex.dropUnsentChange();if(!seen&&askChanges.offsetParent)askChanges.focus();});
   /* CDXC:LivePages 2026-12-24 DECISION: User: "when I ask for a change on a live page and then click Send, I wanted to optimistically update and just close the live page instantly ... it has to literally instantly close as soon as I click Send to Agent or I do Command-Enter on the "Ask for a change" box". The press is all the reader waits for: the app that shows the page takes the request and closes it (PAGE_API's requestChanges), and where nothing closes the page (a browser tab) it says "Changes requested" at once. A request that can't be sent opens the box again with the words and the reason. */
@@ -152,14 +193,7 @@ function setup(root){
     changeSend.disabled=changeCancel.disabled=changeInput.disabled=true;
     showAsked();
     withPictures(function(pictures){
-      var collected=collect(),picked={};
-      questions.forEach(function(q){
-        var v=collected[q.key];
-        /* A picture still being saved into an empty box has not marked its question answered yet. */
-        if(!q.el.classList.contains("gx-has-answer")&&!(typeof v==="string"&&/\[Image #\d+\]\(/.test(v)&&savingImages.some(function(b){return q.el.contains(b.area);})))return;
-        if(v==null||v===SKIPPED||(Array.isArray(v)&&!v.length))return;
-        picked[q.tag||q.key]=v;
-      });
+      var collected=collect(),picked=pickedSoFar(collected);
       var sent=ghostex.requestChanges(text,collected,picked,pictures,function(why){say(why,"Not sent yet",why,true);});
       sent.then(function(res){handedNote=res&&res.handedOff?text:"";changeInput.value="";changeInput.disabled=changeCancel.disabled=false;say("Changes requested","Changes requested");},function(err){showUnsent(text,err&&err.message||"Ghostex did not take it.");});
     });
@@ -451,7 +485,6 @@ function setup(root){
   if(savedThumbs&&typeof savedThumbs==="object")Object.keys(savedThumbs).forEach(function(k){keepSmall(k,savedThumbs[k]);});
   if(window.__gxReadOnly){reviewOnly();setupOutsideAnswers();return;}
   if(one)one.start();
-  syncUnsent();
   /* A small JPEG of the pasted image for the draft, so a reopened page still shows its thumbnail. */
   function shrink(file){return new Promise(function(resolve){var url=URL.createObjectURL(file),img=new Image();
     img.onload=function(){var k=Math.min(1,112/Math.max(img.naturalWidth,img.naturalHeight,1)),c=document.createElement("canvas");c.width=Math.max(1,Math.round(img.naturalWidth*k));c.height=Math.max(1,Math.round(img.naturalHeight*k));var g=c.getContext("2d");g.fillStyle="rgb(128,128,128)";g.fillRect(0,0,c.width,c.height);g.drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(url);try{resolve(c.toDataURL("image/jpeg",0.7));}catch(x){resolve(null);}};
@@ -479,6 +512,7 @@ function setup(root){
   }
   /* The batches of pictures still being saved, each picture with its bytes as text. A change request sent meanwhile takes those along, since the page may be gone before they are saved: its boxes name each as `gx-image:<token>`, and gxserver saves it and writes its path there (change_pictures.rs). */
   var savingImages=[];
+  syncUnsent();tellHost();
   function carried(held){
     var picture={token:"",data:"",path:""};
     try{picture.token=Array.prototype.map.call(crypto.getRandomValues(new Uint8Array(12)),function(n){return(n+256).toString(16).slice(1);}).join("");}catch(x){}
@@ -499,7 +533,7 @@ function setup(root){
   function addImages(area,files,at){
     var original=area.value,ed=area.__gxBox,start=at?at.start:original.length,paths=[],holds=files.map(hold);
     var batch={area:area,original:original,start:start,end:at?at.end:start,pictures:exported?[]:holds.map(carried)};
-    savingImages.push(batch);pendingImages++;hint(area,files.length>1?"Saving the images…":"Saving the image…");
+    savingImages.push(batch);pendingImages++;tellHost();hint(area,files.length>1?"Saving the images…":"Saving the image…");
     return holds.reduce(function(chain,held,i){return chain.then(function(){return held;}).then(function(f){return upload(f).then(function(p){paths.push(p);if(batch.pictures[i])batch.pictures[i].path=p;knownImage(p,f);if(area.__gxThumbs)keepThumb(p,f);});});},Promise.resolve()).then(function(){hint(area,"");},function(error){hint(area,error&&error.message||"The image could not be saved.",true);}).then(function(){
       pendingImages--;savingImages.splice(savingImages.indexOf(batch),1);if(!paths.length)return;
       var s=placeImages(batch,paths);
@@ -607,7 +641,7 @@ function setup(root){
   button.addEventListener("click",pressSend);
   document.addEventListener("keydown",function(e){
     if(e.key!=="Enter"||e.isComposing||button.disabled)return;
-    if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&!e.altKey){e.preventDefault();if(e.repeat)return;if(changeDrawer&&!changeDrawer.hidden)submitChangeRequest();else pressSend();}
+    if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&!e.altKey){e.preventDefault();if(e.repeat)return;if(changeDrawer&&!changeDrawer.hidden)submitChangeRequest();else if(hostOpen)openChangeBox(false);else pressSend();}
   });
   /* The app's question keys (issue #1069, CDXC:Hotkeys 2026-12-03 DECISION in packages/settings-catalog/src/hotkey_definitions.rs): the page's window catches them before the page and calls `step` with next, back, up, down, pick or note. Next walks the questions, then "Anything else?", then Send; Back walks back; Up and Down move between the focused question's answers; Pick picks (or ticks, on a pick-any question) the answer in focus, types in a text question, and on Send sends; Note puts the keyboard in the focused question's note box (or "Anything else?"). The focused question and answer wear an outline that moves, never a fill. `stepKeys` gets the keys' labels for the Send button's tooltip. */
   var stepAt=-1,stepAnswer=-1,stepOn=null;
