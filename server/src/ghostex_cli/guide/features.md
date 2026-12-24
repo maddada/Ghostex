@@ -5716,7 +5716,7 @@ Nothing is installed unless you agree. Once it is on, the chat says so with a
 Restart button, since the hook takes over the next time the agent starts there. Claude Code older than 2.1.172 keeps its hook, and a Codex
 older than 0.163 can't show its approvals without one, so its chat asks you to
 update it (Update Codex). To use the hooks for these three again, turn on
-Settings > Agents > Power User Flags > Use agent hooks (`useAgentHooks`). Every other
+Settings > Agents > Power User Flags > Use agent hooks (`useAgentHooks`). That switch shows only if you use one of the three Terminal-based, or already turned it on: Native chats don't use hooks. Every other
 agent still uses its hooks. To install hooks on another computer, use Settings >
 Agents with that computer picked. From a terminal, `ghostex agent-hooks status`,
 `ghostex agent-hooks install <agent>` (or `--all`) and `ghostex agent-hooks
@@ -6778,14 +6778,14 @@ version of the Projects features in Cursor and Claude Code.
   and playbook preferences while the goal, instructions, memory and opening
   message stay private to this coordinator. Changes apply to future work.
   Ask the coordinator to turn the simple switches on or off and it does so at
-  once: Fresh-chat rollover, Work items, Inbox and Live pages and Automatic
+  once: Work items, Inbox and Live pages and Automatic
   recovery. It can turn Follow-up reminders, Check reply length and Keep work
   in Ghostex threads on, but only you turn them off, because they check the
   coordinator. **Tools & checks** → **Recent changes** shows what changed, who
   changed it and when, with **Undo**; a switch you turn back stays that way.
   For thread rules, the playbook and prompts it suggests an edit, which you
   review in **Control panel**. Commands: `ghostex coordinator panel show`,
-  `ghostex coordinator panel set fresh-chat-rollover on`,
+  `ghostex coordinator panel set work-items off`,
   `ghostex coordinator panel undo` and `ghostex coordinator panel changes`.
   Read `ghostex coordinator panel show` before each launch. Preview with
   `ghostex coordinator panel resolve --revision <revision> --rule <number|default> --work focused`

@@ -32,13 +32,7 @@ pub(super) struct Switch {
     pub guard: bool,
 }
 
-pub(super) const SWITCHES: [Switch; 7] = [
-    Switch {
-        key: "freshChatRollover",
-        name: "fresh-chat-rollover",
-        label: "Fresh-chat rollover",
-        guard: false,
-    },
+pub(super) const SWITCHES: [Switch; 6] = [
     Switch {
         key: "workItems",
         name: "work-items",
@@ -80,7 +74,6 @@ pub(super) const SWITCHES: [Switch; 7] = [
 impl Switch {
     fn slot<'a>(&self, config: &'a mut Config) -> &'a mut Option<bool> {
         match self.key {
-            "freshChatRollover" => &mut config.fresh_chat_rollover,
             "workItems" => &mut config.work_items,
             "inboxAndPages" => &mut config.inbox_and_pages,
             "autoHeal" => &mut config.auto_heal,
