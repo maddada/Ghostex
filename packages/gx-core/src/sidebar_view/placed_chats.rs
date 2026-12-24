@@ -344,18 +344,31 @@ fn own_plan(
     }
 }
 
-/// Adds the threads under the chats that move, down the tree.
+/// Adds the threads under the chats that move, down the tree. A chat that is only linked to a lead
+/// goes along from the lead's own list; one that stands with another project stays there
+/// (`thread_fold.rs`).
 fn with_what_they_started(
     plans: &[GroupPlan],
     goes: &mut HashMap<SessionKey, Target>,
     apart: &HashSet<SessionKey>,
 ) {
-    let threads: Vec<(&SessionKey, &SessionKey)> = plans
-        .iter()
-        .flat_map(|plan| &plan.rows)
-        .filter_map(|row| Some((row.row.key.as_ref()?, row.row.coordinator_parent.as_ref()?)))
-        .filter(|(thread, _)| !apart.contains(thread))
-        .collect();
+    let mut threads: Vec<(&SessionKey, &SessionKey)> = Vec::new();
+    for plan in plans {
+        let here: HashSet<&SessionKey> = plan
+            .rows
+            .iter()
+            .filter_map(|row| row.row.key.as_ref())
+            .collect();
+        for row in plan.rows.iter().map(|row| &row.row) {
+            let (Some(key), Some(parent)) = (&row.key, &row.coordinator_parent) else {
+                continue;
+            };
+            let only_linked = row.lead_linked && !row.is_subworker;
+            if !apart.contains(key) && (!only_linked || here.contains(parent)) {
+                threads.push((key, parent));
+            }
+        }
+    }
     loop {
         let more: Vec<(SessionKey, Target)> = threads
             .iter()
