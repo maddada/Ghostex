@@ -1310,11 +1310,7 @@ fn skip_all_confirm_prompt(form: &Value) -> Option<String> {
 
 /// The chord the Send button's tooltip names, written the way the app's tooltips write shortcuts.
 fn send_chord() -> String {
-    if super::keyboard::chat_mac_keys() {
-        "⌘Enter".to_string()
-    } else {
-        "Ctrl+Enter".to_string()
-    }
+    super::keyboard::chat_chord_label("cmd+enter")
 }
 
 /// What the microphone in a box says while a dictation will type there; the phone

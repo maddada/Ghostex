@@ -147,11 +147,7 @@ impl GhostexGpuiApp {
                 },
                 target.agent_label,
                 target.session_title,
-                if cfg!(target_os = "macos") {
-                    "⌘↩"
-                } else {
-                    "Ctrl+↩"
-                },
+                crate::hotkey_label::terminal_overlay_hotkey_chord_label("cmd+enter"),
             )
             .into(),
             (_, None) => format!(
@@ -724,11 +720,7 @@ impl GhostexGpuiApp {
     ) -> Option<gpui::Stateful<gpui::Div>> {
         let input = self.native_docs_composer_input(window, cx)?;
         let editing = self.native_docs.composer.as_ref()?.editing.is_some();
-        let chord = if cfg!(target_os = "macos") {
-            "⌘↩"
-        } else {
-            "Ctrl+↩"
-        };
+        let chord = crate::hotkey_label::terminal_overlay_hotkey_chord_label("cmd+enter");
         let panel = div()
             .id("native-docs-composer")
             .relative()

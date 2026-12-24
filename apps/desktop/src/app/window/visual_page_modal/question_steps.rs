@@ -50,27 +50,8 @@ impl GpuiVisualPageModalWindow {
     }
 }
 
-/// A hotkey label ("⌃⌥Enter", "Ctrl+Alt+Shift+Enter") as the page tooltip's key caps, one per
-/// space-separated part ("⌃ ⌥ Enter", "Ctrl Alt Shift Enter").
+/// A hotkey label in words with a space between the keys ("Ctrl Alt Shift Enter"): the page has no
+/// key font to draw its icons with.
 fn page_tip_keys(label: &str) -> String {
-    if label.contains('+') && label.len() > 1 {
-        return label
-            .split('+')
-            .filter(|part| !part.is_empty())
-            .collect::<Vec<_>>()
-            .join(" ");
-    }
-    let mut caps: Vec<String> = Vec::new();
-    let mut rest = String::new();
-    for character in label.chars() {
-        if matches!(character, '⌃' | '⌥' | '⇧' | '⌘') && rest.is_empty() {
-            caps.push(character.to_string());
-        } else {
-            rest.push(character);
-        }
-    }
-    if !rest.is_empty() {
-        caps.push(rest);
-    }
-    caps.join(" ")
+    ghostex_settings_catalog::key_icons::key_words(label).replace('+', " ")
 }

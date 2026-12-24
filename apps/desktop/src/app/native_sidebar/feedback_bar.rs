@@ -137,7 +137,7 @@ impl GhostexGpuiApp {
             return;
         };
         let mut items = self.native_sidebar_more_menu_now(
-            &snapshot.more_menu,
+            self.native_sidebar.own_more_menu(snapshot),
             true,
             snapshot.commands_shortcut.as_deref(),
             cx,
