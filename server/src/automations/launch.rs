@@ -703,3 +703,19 @@ pub(super) fn build_automation_prompt_with_target(
         "{base}\n\nThis automation reports to \"{title}\". If you need a decision from the user, run `ghostex needs-you add \"<short question>\" --detail \"<context>\" --answer \"<choice>\" --recommended \"<choice>\"` (or publish a Live page with `ghostex show <file.html>`), never write plain-text \"Q1\" questions in prose. Your summary is delivered automatically when the result is findings or needs_attention; pick no_findings to stay silent."
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session_chat_queue_runtime::ghostex_mark_check::shows;
+
+    #[test]
+    fn a_chat_shows_only_the_users_prompt() {
+        for target in [None, Some("Ghostex PM")] {
+            shows(
+                &build_automation_prompt_with_target("Check the nightly build.", target),
+                "Check the nightly build.",
+            );
+        }
+    }
+}

@@ -12878,6 +12878,18 @@
       "agentWritable": false
     },
     {
+      "key": "codexShowGhostexChats",
+      "title": "Show my chats in the Codex app",
+      "subtitle": "Codex chats you start in Ghostex also show in the Codex app and in codex resume.\n\nTurn it off to keep that list to the chats you started in Codex. New ones, coordinators included, then stay in Ghostex, with the same sign-in, settings and connectors. Chats you already have stay where they are. Codex reads its memories in them but doesn't learn from them. Chats a coordinator's workers start never show there.",
+      "tab": "agents",
+      "tabTitle": "Agents",
+      "section": "agentList",
+      "sectionTitle": "Agents",
+      "type": "boolean",
+      "default": true,
+      "agentWritable": true
+    },
+    {
       "key": "agentDefaultModels",
       "title": "Default model",
       "subtitle": "Choose the model and effort new chats and threads of this agent start on, in the same picker as a new chat. Overrides the last model you picked in chat.",
@@ -16204,7 +16216,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "yourComputers",
-      "sectionTitle": "Your computers",
+      "sectionTitle": "Overview",
       "type": "ui",
       "agentWritable": false
     },
@@ -16215,7 +16227,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "yourComputers",
-      "sectionTitle": "Your computers",
+      "sectionTitle": "Overview",
       "type": "ui",
       "agentWritable": false
     },
@@ -16226,7 +16238,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "currentMachine",
-      "sectionTitle": "The computer you're on",
+      "sectionTitle": "This computer",
       "type": "ui",
       "agentWritable": false
     },
@@ -16237,7 +16249,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "currentMachine",
-      "sectionTitle": "The computer you're on",
+      "sectionTitle": "This computer",
       "type": "ui",
       "agentWritable": false
     },
@@ -16248,7 +16260,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "currentMachine",
-      "sectionTitle": "The computer you're on",
+      "sectionTitle": "This computer",
       "type": "ui",
       "agentWritable": false
     },
@@ -16259,7 +16271,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "currentMachine",
-      "sectionTitle": "The computer you're on",
+      "sectionTitle": "This computer",
       "type": "ui",
       "agentWritable": false
     },
@@ -16270,7 +16282,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "easyConnect",
-      "sectionTitle": "Phones and computers that can reach this machine",
+      "sectionTitle": "Pairing & access",
       "type": "ui",
       "agentWritable": false
     },
@@ -16281,7 +16293,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "easyConnect",
-      "sectionTitle": "Phones and computers that can reach this machine",
+      "sectionTitle": "Pairing & access",
       "type": "ui",
       "agentWritable": false
     },
@@ -16292,7 +16304,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "easyConnect",
-      "sectionTitle": "Phones and computers that can reach this machine",
+      "sectionTitle": "Pairing & access",
       "type": "ui",
       "agentWritable": false
     },
@@ -16348,7 +16360,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteMachines",
-      "sectionTitle": "Computers this machine connects to",
+      "sectionTitle": "Saved computers",
       "type": "ui",
       "agentWritable": false
     },
@@ -16359,7 +16371,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteMachines",
-      "sectionTitle": "Computers this machine connects to",
+      "sectionTitle": "Saved computers",
       "type": "ui",
       "agentWritable": false
     },
@@ -16370,7 +16382,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteMachines",
-      "sectionTitle": "Computers this machine connects to",
+      "sectionTitle": "Saved computers",
       "type": "ui",
       "agentWritable": false
     },
@@ -16381,7 +16393,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteMachines",
-      "sectionTitle": "Computers this machine connects to",
+      "sectionTitle": "Saved computers",
       "type": "ui",
       "agentWritable": false
     },
@@ -16392,7 +16404,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteMachines",
-      "sectionTitle": "Computers this machine connects to",
+      "sectionTitle": "Saved computers",
       "type": "ui",
       "agentWritable": false
     },
@@ -16403,7 +16415,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteMachines",
-      "sectionTitle": "Computers this machine connects to",
+      "sectionTitle": "Saved computers",
       "type": "ui",
       "agentWritable": false
     },
@@ -16414,7 +16426,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteMachines",
-      "sectionTitle": "Computers this machine connects to",
+      "sectionTitle": "Saved computers",
       "type": "ui",
       "agentWritable": false
     },
@@ -16425,7 +16437,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteMachines",
-      "sectionTitle": "Computers this machine connects to",
+      "sectionTitle": "Saved computers",
       "type": "ui",
       "agentWritable": false
     },
@@ -16436,7 +16448,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteMachines",
-      "sectionTitle": "Computers this machine connects to",
+      "sectionTitle": "Saved computers",
       "type": "ui",
       "agentWritable": false
     },
@@ -16447,7 +16459,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteMachines",
-      "sectionTitle": "Computers this machine connects to",
+      "sectionTitle": "Saved computers",
       "type": "ui",
       "agentWritable": false
     },
@@ -16648,7 +16660,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteAdvanced",
-      "sectionTitle": "Power User Flags",
+      "sectionTitle": "Advanced",
       "type": "ui",
       "powerUserFlag": true,
       "agentWritable": false
@@ -16660,7 +16672,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteAdvanced",
-      "sectionTitle": "Power User Flags",
+      "sectionTitle": "Advanced",
       "type": "ui",
       "powerUserFlag": true,
       "agentWritable": false
@@ -16672,7 +16684,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteAdvanced",
-      "sectionTitle": "Power User Flags",
+      "sectionTitle": "Advanced",
       "type": "ui",
       "powerUserFlag": true,
       "agentWritable": false
@@ -16684,7 +16696,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteAdvanced",
-      "sectionTitle": "Power User Flags",
+      "sectionTitle": "Advanced",
       "type": "ui",
       "powerUserFlag": true,
       "agentWritable": false
@@ -16696,7 +16708,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteAdvanced",
-      "sectionTitle": "Power User Flags",
+      "sectionTitle": "Advanced",
       "type": "ui",
       "powerUserFlag": true,
       "agentWritable": false
@@ -16708,7 +16720,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteAdvanced",
-      "sectionTitle": "Power User Flags",
+      "sectionTitle": "Advanced",
       "type": "ui",
       "powerUserFlag": true,
       "agentWritable": false
@@ -16720,7 +16732,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteAdvanced",
-      "sectionTitle": "Power User Flags",
+      "sectionTitle": "Advanced",
       "type": "ui",
       "powerUserFlag": true,
       "agentWritable": false
@@ -17557,6 +17569,29 @@
       "agentWritable": true
     },
     {
+      "key": "heyGhostexEnabled",
+      "title": "Listen for “Hey Ghostex”",
+      "subtitle": "Say the name in any app, talk, circle things on the screen and end with “over”. It goes to the right coordinator, with a picture of each circle. Your microphone stays on, and only this computer listens.",
+      "tab": "dictation",
+      "tabTitle": "Dictation",
+      "section": "heyGhostex",
+      "sectionTitle": "Hey Ghostex",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": false
+    },
+    {
+      "key": "heyGhostexSetup",
+      "title": "Your voice",
+      "subtitle": "Say the name three times again, for example when it often misses you.",
+      "tab": "dictation",
+      "tabTitle": "Dictation",
+      "section": "heyGhostex",
+      "sectionTitle": "Hey Ghostex",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
       "key": "voiceAgentDictationHistory",
       "title": "Dictation history",
       "subtitle": "Every recording you made with the dictation microphone, newest first, with its text and the engine that made it. Play, download or delete a recording, copy its text, recover one you cancelled, or transcribe one that failed (the text is copied to your clipboard too). Recordings stay on this computer for 60 days, or until you delete them.",
@@ -18078,11 +18113,23 @@
       "section": "freefall",
       "sectionTitle": "Freefall",
       "type": "enum",
-      "default": "gemini-live:gemini-4-live",
+      "default": "gemini-live:gemini-live-1",
       "options": [
         {
-          "label": "Gemini Live",
+          "label": "Gemini Live 1",
+          "value": "gemini-live:gemini-live-1"
+        },
+        {
+          "label": "Gemini 4 Live",
           "value": "gemini-live:gemini-4-live"
+        },
+        {
+          "label": "OpenAI Realtime 2.1",
+          "value": "openai-realtime:gpt-realtime-2.1"
+        },
+        {
+          "label": "OpenAI Realtime 2.1 mini",
+          "value": "openai-realtime:gpt-realtime-2.1-mini"
         },
         {
           "label": "OpenAI Realtime",
@@ -18101,15 +18148,15 @@
       "section": "freefall",
       "sectionTitle": "Freefall",
       "type": "enum",
-      "default": "openrouter:google/gemini-3.1-flash-lite",
+      "default": "openrouter:anthropic/claude-haiku-5.5",
       "options": [
-        {
-          "label": "OpenRouter: Gemini 3.1 Flash Lite",
-          "value": "openrouter:google/gemini-3.1-flash-lite"
-        },
         {
           "label": "OpenRouter: Claude Haiku 5.5",
           "value": "openrouter:anthropic/claude-haiku-5.5"
+        },
+        {
+          "label": "OpenRouter: Gemini 3.1 Flash Lite",
+          "value": "openrouter:google/gemini-3.1-flash-lite"
         },
         {
           "label": "OpenAI: GPT-6 Luna",
@@ -18138,7 +18185,7 @@
     {
       "key": "freefallCustomModel",
       "title": "Custom model",
-      "subtitle": "Any model Freefall supports, written as provider:model, such as openrouter:google/gemini-3.1-flash-lite or lmstudio:qwen2.5-vl.",
+      "subtitle": "Any model Freefall supports, written as provider:model, such as openrouter:anthropic/claude-haiku-5.5 or lmstudio:qwen2.5-vl.",
       "tab": "freefall",
       "tabTitle": "Freefall",
       "section": "freefall",

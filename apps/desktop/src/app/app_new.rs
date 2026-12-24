@@ -424,6 +424,7 @@ impl GhostexGpuiApp {
                 command_close_after_done_generation: 0,
                 command_close_after_done_countdown_ticker_active: false,
                 gxserver_agent_settings_reconciliation_in_flight: false,
+                gxserver_unsent_level_retrying: false,
                 workspace_drop_feedback: None,
                 command_drop_feedback: None,
                 workspace_tab_drag_active: false,
@@ -580,6 +581,7 @@ impl GhostexGpuiApp {
                 native_beads: None,
                 floating_reveal: Default::default(),
                 ghostex_capture: Default::default(),
+                hey_ghostex: Default::default(),
                 panel_motion: Default::default(),
                 gx_store: Default::default(),
                 quick_access: Default::default(),
@@ -652,6 +654,7 @@ impl GhostexGpuiApp {
             );
             if lead {
                 this.initialize_ghostex_capture(cx);
+                this.initialize_hey_ghostex(cx);
             }
             let startup_activity_changed = this.restore_gpui_command_startup_activity_intents(
                 command_startup_activity_restore_intents,

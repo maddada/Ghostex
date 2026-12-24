@@ -2,6 +2,9 @@
 //!
 //! Only removes stale `.git/worktrees/<name>` administrative records whose working directory is
 //! already gone on disk; never touches live worktrees, branches, or working files.
+//!
+//! CDXC:Worktrees 2026-12-24 WHY:
+//! `git worktree prune` can't tell a deleted folder from one on a disk that is not mounted, and once the record is gone the returned folder is no longer a checkout: its staged changes and detached commits are out of reach and `git worktree repair` can't bring them back. A repository with a worktree on a missing disk is skipped until the disk is back.
 
 use std::{
     collections::HashSet,
@@ -54,7 +57,7 @@ pub(crate) fn prune_git_worktrees(db: &Connection) -> WorktreePruneSummary {
             continue;
         }
         let before = count_dir_entries(&worktrees_admin);
-        if before == 0 {
+        if before == 0 || any_worktree_on_missing_disk(&worktrees_admin) {
             continue;
         }
         if run_git_command(repo_path, &["worktree", "prune"], GIT_PRUNE_TIMEOUT).is_some() {
@@ -64,6 +67,35 @@ pub(crate) fn prune_git_worktrees(db: &Connection) -> WorktreePruneSummary {
         }
     }
     summary
+}
+
+/// Whether the folder of a worktree recorded in `worktrees_admin` can't be seen because its disk is
+/// not mounted: nothing of its path is left below a mount parent, or below an empty folder (a
+/// mount point anywhere else).
+fn any_worktree_on_missing_disk(worktrees_admin: &Path) -> bool {
+    let Ok(entries) = fs::read_dir(worktrees_admin) else {
+        return true;
+    };
+    entries.flatten().any(|entry| {
+        // The path of the worktree's own `.git` file; relative ones start at the record's folder.
+        let Ok(recorded) = fs::read_to_string(entry.path().join("gitdir")) else {
+            return false;
+        };
+        let git_file = entry.path().join(recorded.trim());
+        let Some(folder) = git_file.parent().filter(|folder| !folder.exists()) else {
+            return false;
+        };
+        #[cfg(unix)]
+        if !crate::zmx::on_present_volume(folder) {
+            return true;
+        }
+        folder
+            .ancestors()
+            .find(|ancestor| ancestor.is_dir())
+            .is_none_or(|existing| {
+                fs::read_dir(existing).is_ok_and(|mut inside| inside.next().is_none())
+            })
+    })
 }
 
 fn count_dir_entries(dir: &Path) -> u64 {

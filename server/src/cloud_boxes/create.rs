@@ -703,6 +703,9 @@ async fn session_steps(
                 home_session_id: request.home_session_id.clone(),
                 archived: false,
             });
+            // The box is in use again: no delete date, and new work nobody checked.
+            stored.row.delete_after = None;
+            stored.row.has_unpushed_work = None;
             stored.row.last_active_at = Some(super::time::now_iso());
         });
     } else {
@@ -768,6 +771,7 @@ pub(super) async fn resume(
     let _ = registry::update(&state.paths, &box_id, |stored| {
         stored.row.state = CloudBoxState::Creating;
         stored.row.state_detail = None;
+        stored.row.has_unpushed_work = None;
     });
     tokio::spawn(async move {
         let resume_ops = ops.clone();

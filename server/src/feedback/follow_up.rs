@@ -10,6 +10,7 @@ use serde_json::{json, Map, Value};
 use super::attachments::FeedbackAttachment;
 use super::draft::{github_username, utf16_len, FeedbackClient, FEEDBACK_BODY_MAX_UNITS};
 use super::relay::{post_to_relay, relay_base_url, require_relay_feature, FeedbackImage};
+use crate::platform::kept_file::read_json_to_change;
 
 /// CDXC:Feedback 2026-12-11 WHY:
 /// The relay files every issue as its own GitHub app, so it can't tell who reported one; each
@@ -33,7 +34,15 @@ fn read_store(path: &Path) -> Map<String, Value> {
     fs::read_to_string(path)
         .ok()
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        .and_then(|value| value.get("issues").and_then(Value::as_object).cloned())
+        .map(|value| issues_in(&value))
+        .unwrap_or_default()
+}
+
+fn issues_in(value: &Value) -> Map<String, Value> {
+    value
+        .get("issues")
+        .and_then(Value::as_object)
+        .cloned()
         .unwrap_or_default()
 }
 
@@ -44,7 +53,13 @@ pub(super) fn remember_follow_up_token(state_dir: &Path, issue: u64, url: &str, 
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let path = store_path(state_dir);
-    let mut issues = read_store(&path);
+    let mut issues = match read_json_to_change::<Value>(&path) {
+        Ok(value) => issues_in(&value),
+        Err(error) => {
+            eprintln!("Could not save the follow-up key for feedback issue #{issue}: {error}");
+            return;
+        }
+    };
     issues.insert(
         issue.to_string(),
         json!({ "token": token, "url": url, "savedAt": chrono::Utc::now().to_rfc3339() }),

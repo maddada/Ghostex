@@ -227,7 +227,7 @@ impl GhostexGpuiApp {
             }
             return;
         }
-        // The rail's Remote screen menu: Settings › Devices on its Remote screen tab.
+        // The rail's Remote screen menu: Settings › Devices on its Remote screen page.
         #[cfg(not(ghostex_web))]
         if command["type"] == "connectForScreen" {
             self.connect_for_full_access(cx);

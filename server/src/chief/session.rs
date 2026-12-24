@@ -539,7 +539,13 @@ fn create_chief_session(
             .or(hand_pick),
     };
     if let Some(old) = previous {
-        move_coordinator(db, old, &record.key())?;
+        move_coordinator(db, old, &record.key()).map_err(|error| {
+            eprintln!("Could not move Ghostex AI to its new chat: {}", error.message);
+            DomainStateError {
+                code: error.code,
+                message: "Couldn't move Ghostex AI to a new chat, so it stays in the old one. Try again, or restart Ghostex if it keeps happening.".to_string(),
+            }
+        })?;
         if verified {
             if crate::session_chat_send::merge_held_for_handoff(
                 db,
@@ -630,9 +636,10 @@ pub(crate) fn start_provider(
     started
 }
 
-/// Moves a coordinator's goal, instructions, memory, threads (here and on other computers) and
-/// board items, and the record of the guide it last read, from session `old` to session `new`,
-/// and drops the old coordinator row. All of it is one transaction: a coordinator reading its
+/// Moves a coordinator's goal, instructions, memory, standing rules, threads (here and on other
+/// computers), the sessions it leads, its work items with their notes and archive, and the record
+/// of the guide it last read, from session `old` to session `new`, and drops the old coordinator
+/// row. All of it is one transaction: a coordinator reading its
 /// guide meanwhile never sees the old row gone with its guide records not yet moved (it would
 /// drop them as a removed coordinator's), and a failure moves nothing.
 pub(super) fn move_coordinator(
@@ -666,6 +673,7 @@ pub(super) fn move_coordinator(
         "coordinator_remote_threads",
         "coordinator_board_items",
         "coordinator_work_items",
+        "coordinator_work_archive",
         "coordinator_coming_pages",
         "coordinator_user_requests",
     ] {
@@ -678,6 +686,12 @@ pub(super) fn move_coordinator(
         )
         .map_err(sql)?;
     }
+    db.execute(
+        "UPDATE lead_links SET leadProjectId = ?1, leadSessionId = ?2, updatedAt = ?5 \
+         WHERE leadProjectId = ?3 AND leadSessionId = ?4",
+        rusqlite::params![new.0, new.1, old.0, old.1, now_iso()],
+    )
+    .map_err(sql)?;
     // The timer and composer must remain in the same chat.
     db.execute(
         "UPDATE agent_reminders SET projectId = ?1, sessionId = ?2, updatedAt = ?5 \
@@ -691,6 +705,8 @@ pub(super) fn move_coordinator(
     )
     .map_err(sql)?;
     crate::coordinators::carry_guide_records(db, old, new)?;
+    crate::coordinators::carry_item_outcomes(db, old, new)?;
+    crate::coordinators::carry_standing_rules(db, old, new)?;
     if let Some(tx) = transaction {
         tx.commit().map_err(sql)?;
     }
@@ -828,5 +844,15 @@ mod tests {
         assert_eq!(old_record.expect("old row kept").goal, "The goal");
         let new_record = read_coordinator(&db, &new.0, &new.1).expect("read new");
         assert_eq!(new_record.expect("new row").goal, "");
+    }
+
+    #[test]
+    fn no_chat_shows_the_first_request() {
+        use crate::session_chat_queue_runtime::ghostex_mark_check::shows;
+        for family in ["claude", "codex"] {
+            let first =
+                crate::coordinators::orchestrator_first_message(family, CHIEF_FIRST_REQUEST);
+            shows(&first, "");
+        }
     }
 }

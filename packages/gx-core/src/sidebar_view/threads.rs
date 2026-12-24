@@ -10,7 +10,7 @@ use crate::keys::SessionKey;
 
 use super::inputs::SectionId;
 use super::ordering::{is_snoozed, section_of};
-use super::view::{FoldedStatus, RowNesting, SessionRow, SessionView, ThreadTally};
+use super::view::{FoldedStatus, NeedsYou, RowNesting, SessionRow, SessionView, ThreadTally};
 
 /// How long after its last activity a thread that neither works nor waits is still listed.
 const RECENT_THREAD_MS: i64 = 2 * 60 * 60 * 1000;
@@ -24,6 +24,15 @@ fn is_busy_thread(row: &SessionRow) -> bool {
 ///
 /// CDXC:WorkMode 2026-11-20 SEE-ALSO: the user's decision in server/src/server/work_cleanup_threads.rs (Q4286, C): finished threads fold away behind the coordinator's older-threads row however recently they were active, and the row reads "N finished threads" while every thread it holds is finished.
 pub(crate) fn is_finished_thread(row: &SessionRow) -> bool {
+    // A subworker has no PR to wait for: it is finished once it rests, unseen reply or not.
+    if row.is_subworker {
+        return !is_busy_thread(row)
+            && !row.needs_user_only
+            && !matches!(
+                row.needs_you(),
+                Some(NeedsYou::Approval | NeedsYou::Question)
+            );
+    }
     !is_busy_thread(row)
         && row.needs_you().is_none()
         && row
@@ -34,6 +43,9 @@ pub(crate) fn is_finished_thread(row: &SessionRow) -> bool {
 
 /// A thread an expanded coordinator lists without its "N older threads" row.
 pub(crate) fn is_recent_thread(row: &SessionRow, now_ms: u64) -> bool {
+    if row.is_subworker {
+        return !is_finished_thread(row);
+    }
     is_busy_thread(row)
         || (!is_finished_thread(row)
             && row
@@ -348,14 +360,19 @@ pub(crate) fn nest_threads(
     // its coordinator's section, and is folded when a coordinator above it is folded or it waits
     // behind its coordinator's "N older threads" row.
     // A lead (lead links) folds like a coordinator but has no "N older threads" row, so all its
-    // linked sessions stay listed while it is open.
+    // linked sessions stay listed while it is open; only its finished subworkers wait behind one.
     let lead_parent: Vec<bool> = sessions
         .iter()
         .map(|session| session.row.is_lead && !session.row.is_coordinator)
         .collect();
-    let hidden = |parent: usize, child: usize| {
-        !lead_parent[parent] && !shows_older[parent] && is_older[child]
+    let is_subworker: Vec<bool> = sessions
+        .iter()
+        .map(|session| session.row.is_subworker)
+        .collect();
+    let tucks = |parent: usize, child: usize| {
+        (!lead_parent[parent] || is_subworker[child]) && is_older[child]
     };
+    let hidden = |parent: usize, child: usize| !shows_older[parent] && tucks(parent, child);
     // Only move children hidden behind "N older threads" after the drawn ones so `lay_out_tree`
     // marks the last drawn child cleanly; leads and coordinators with older threads shown hide
     // nothing, so clicking a row never jumps it to the top of its group (#725).
@@ -515,25 +532,23 @@ pub(crate) fn nest_threads(
                 .map_or(0, |list| u16::try_from(list.len()).unwrap_or(u16::MAX)),
             collapsed: is_collapsed[index],
             folded: folded_of[index],
-            older_threads: children
-                .get(&index)
-                .filter(|_| !lead_parent[index])
-                .map_or(0, |list| {
-                    u16::try_from(list.iter().filter(|child| is_older[**child]).count())
-                        .unwrap_or(u16::MAX)
-                }),
-            older_threads_shown: shows_older[index],
-            finished_threads: children.get(&index).filter(|_| !lead_parent[index]).map_or(
-                0,
-                |list| {
-                    u16::try_from(
-                        list.iter()
-                            .filter(|child| is_older[**child] && is_finished[**child])
-                            .count(),
-                    )
+            older_threads: children.get(&index).map_or(0, |list| {
+                u16::try_from(list.iter().filter(|child| tucks(index, **child)).count())
                     .unwrap_or(u16::MAX)
-                },
-            ),
+            }),
+            older_are_subworkers: children.get(&index).is_some_and(|list| {
+                list.iter()
+                    .all(|child| is_subworker[*child] || !tucks(index, *child))
+            }),
+            older_threads_shown: shows_older[index],
+            finished_threads: children.get(&index).map_or(0, |list| {
+                u16::try_from(
+                    list.iter()
+                        .filter(|child| tucks(index, **child) && is_finished[**child])
+                        .count(),
+                )
+                .unwrap_or(u16::MAX)
+            }),
             cleanup_offers: banner.get(&index).map_or(0, |counts| counts.0),
             auto_cleaned: banner.get(&index).map_or(0, |counts| counts.1),
             auto_cleaned_undo: banner.get(&index).map_or(0, |counts| counts.2),

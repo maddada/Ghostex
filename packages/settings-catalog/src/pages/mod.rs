@@ -36,6 +36,8 @@ mod updates;
 mod voice_agent;
 mod workspaces;
 
+pub use remote::{devices_page_title, DEVICES_PAGES};
+
 use crate::rows::Page;
 use crate::Platform;
 

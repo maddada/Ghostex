@@ -214,7 +214,7 @@ fn presentation_is_empty(session: &Value) -> bool {
 }
 
 /// Any synced chat draft with text, parked recovery text included; a failed read counts as text.
-fn holds_chat_text(db: &Connection, project_id: &str, session_id: &str) -> bool {
+pub(crate) fn holds_chat_text(db: &Connection, project_id: &str, session_id: &str) -> bool {
     db.query_row(
         "SELECT 1 FROM session_chat_drafts WHERE projectId = ?1 AND sessionId = ?2 AND TRIM(content) <> '' LIMIT 1",
         params![project_id, session_id],
