@@ -124,6 +124,7 @@ mod remote_last_seen_prune;
 mod remote_project_docs;
 mod remote_recent_projects;
 mod renderer_commands;
+mod row_work;
 mod rpc;
 mod rpc_types;
 mod runtime_facts;

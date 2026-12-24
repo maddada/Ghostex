@@ -1173,6 +1173,8 @@ pub struct SessionRow {
     pub rename_failed_title: Option<String>,
     /// When that rename was given up on; a new value is a failure the title shakes for.
     pub rename_failed_at: Option<String>,
+    /// What is being done to it right now, in place of its time.
+    pub work_in_progress: Option<crate::RowWork>,
     /// Inputs of the time-based values), which the renderer formats against its own clock.
     pub timing: SessionTiming,
     /// The session facts only the row's menus and its Copy Details text read.

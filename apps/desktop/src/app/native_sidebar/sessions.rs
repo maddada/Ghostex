@@ -139,7 +139,14 @@ impl GhostexGpuiApp {
                 json!({"type": "unifiedHoverExpand"}),
             ),
         };
+        // What is being done to it now, said where its time is, also under the pointer that asked.
+        let work_label = session
+            .details
+            .get("workLabel")
+            .and_then(Value::as_str)
+            .map(str::to_string);
         let buttons_shown = hovered
+            && work_label.is_none()
             && !super::hover_actions::session_hover_items(session, strip_expanded).is_empty();
         // CDXC:Sidebar 2026-09-19 WHY: sidebar clicks and tab selections must show in the same frame (user decision in gx_store/local_focus.rs). The focused and visible fills of a local session row read the Rust store, which a selection changes in the same frame; the snapshot's flags arrive a sidebar projection later. This supersedes the click-only `optimistic_focus` mark and its 1.5 second timeout of earlier the same day.
         let (focused, visible) = self.gx_store_sidebar_row_focus(
@@ -472,7 +479,9 @@ impl GhostexGpuiApp {
             ));
         }
         // CDXC:SessionStatus 2026-09-13 DECISION: User: hide Last Active while the question dot is shown so they do not overlap, including when the session is not working.
-        if !buttons_shown
+        if let Some(work_label) = &work_label {
+            trailing.push(session_time_label(work_label.clone(), true, scale).into_any_element());
+        } else if !buttons_shown
             && folded_dots.is_none()
             && !question
             && !approval

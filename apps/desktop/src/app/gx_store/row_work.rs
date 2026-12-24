@@ -1,0 +1,106 @@
+//! Says on a row what is being done to its chat, and shows a copy's or a reopened chat's row while
+//! gxserver makes it (CDXC:SessionStatus 2026-12-24 in packages/gx-core/src/row_work.rs).
+
+use ghostex_gx_core::protocol::SessionKind;
+use ghostex_gx_core::{Event, Intent, RowWork, SessionKey};
+
+use super::host::now_ms;
+use crate::GhostexGpuiApp;
+
+impl GhostexGpuiApp {
+    /// `None` when it is done or failed.
+    pub(crate) fn gx_store_say_row_work(
+        &mut self,
+        session: &SessionKey,
+        work: Option<RowWork>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let intent = Intent::ShowRowWork {
+            session: session.clone(),
+            work,
+        };
+        let output = self.gx_store.core.handle(Event::Intent(intent), now_ms());
+        if !output.changes.is_empty() {
+            self.gx_store.sidebar_list.note_changes(&output.changes);
+            self.gx_store_update_sidebar_list(cx);
+        }
+    }
+
+    /// The row of a copy of `source`, named as gxserver will name it, until it is made.
+    pub(crate) fn gx_store_show_copy_being_made(
+        &mut self,
+        source: &SessionKey,
+        cx: &mut gpui::Context<Self>,
+    ) -> Option<SessionKey> {
+        let row = self.gx_store.core.presentation().session(source)?;
+        let row = row.into_owned();
+        let pending = self.gx_store_stage_pending_session(
+            &source.project_key(),
+            row.kind,
+            &format!("Fork: {}", row.title.trim()),
+            false,
+            row.agent_id.as_deref(),
+            row.agent_icon.as_deref(),
+            row.agent_name.as_deref(),
+            false,
+            cx,
+        )?;
+        self.gx_store_say_row_work(&pending, Some(RowWork::BeingMade), cx);
+        Some(pending)
+    }
+
+    /// The row of a closed chat on its way back. `named` is its title and agent icon where the
+    /// caller's list has them; otherwise the row this computer closed says them.
+    pub(crate) fn gx_store_show_chat_reopening(
+        &mut self,
+        closed: &SessionKey,
+        named: Option<(String, Option<String>)>,
+        cx: &mut gpui::Context<Self>,
+    ) -> Option<SessionKey> {
+        let store = self.gx_store.core.presentation();
+        let row = store
+            .loaded(&closed.machine)?
+            .server_session(&closed.project_id, &closed.session_id)
+            .cloned();
+        let (title, icon) = named.or_else(|| {
+            let row = row.as_ref()?;
+            let title = row.display_title.as_ref().unwrap_or(&row.title);
+            Some((title.clone(), row.agent_icon.clone()))
+        })?;
+        let row = row.as_ref();
+        let pending = self.gx_store_stage_pending_session(
+            &closed.project_key(),
+            row.map_or(SessionKind::Agent, |row| row.kind.clone()),
+            title.trim(),
+            false,
+            row.and_then(|row| row.agent_id.as_deref()),
+            icon.as_deref(),
+            row.and_then(|row| row.agent_name.as_deref()),
+            false,
+            cx,
+        )?;
+        self.gx_store_say_row_work(&pending, Some(RowWork::Reopening), cx);
+        Some(pending)
+    }
+
+    /// The chat `pending` stood for is there as `made`, or could not be made. True when its row was closed meanwhile,
+    /// so nothing opens.
+    pub(crate) fn gx_store_chat_was_made(
+        &mut self,
+        pending: Option<SessionKey>,
+        made: Option<&SessionKey>,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        let Some(pending) = pending else {
+            return false;
+        };
+        self.gx_store_say_row_work(&pending, None, cx);
+        match made {
+            Some(made) => self.gx_store_finish_pending_create(Some(&pending), made, cx),
+            None => {
+                self.gx_store_cancel_pending_session(Some(&pending), cx);
+                false
+            }
+        }
+    }
+}

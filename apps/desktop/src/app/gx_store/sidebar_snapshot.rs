@@ -946,6 +946,12 @@ fn build_session(
         Value::from(row.queued_prompt_failed_count.unwrap_or(0)),
     );
     insert_optional(&mut details, "timerLabel", timer_label);
+    insert_optional(
+        &mut details,
+        "workLabel",
+        row.work_in_progress
+            .map(|work| ghostex_i18n::tr(work.label()).to_string()),
+    );
     insert_optional(&mut details, "lastInteractionLabel", last_interaction_label);
     let delayed = row.delayed_send.as_ref();
     insert_optional(
