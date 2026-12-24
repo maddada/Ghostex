@@ -225,6 +225,7 @@ pub(crate) fn gpui_workspace_shell_state_json(
             .claude_takeover
             .as_ref()
             .map(crate::app::claude_web::ClaudeTakeover::to_shell_state_json),
+        "islands": app.islands_saved_json(),
         "lastOpenViewMode": app.last_open_view_mode.map(TitlebarMode::element_slug),
         "viewPaneLayouts": app.view_pane_layouts_with_live_values().to_shell_state_json(),
     });

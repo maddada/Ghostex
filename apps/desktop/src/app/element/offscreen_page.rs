@@ -194,7 +194,8 @@ impl OffscreenPageState {
             let _ = sender.unbounded_send(event);
         });
         let events = cx.spawn_in(window, async move |this, cx| {
-            let external_bf = crate::cef::external_begin_frame();
+            // A slot is driven as the app's pages are (`OffscreenBrowser::create`).
+            let external_bf = crate::cef::windowless_pages();
             loop {
                 let next_event = if external_bf {
                     let recv = receiver.next();

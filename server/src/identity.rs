@@ -69,7 +69,9 @@ fn default_profile_server_id() -> Option<String> {
         .map(str::to_string)
 }
 
-fn read_gxserver_identity(paths: &GxserverPaths) -> Result<Option<GxserverIdentityFile>> {
+pub(crate) fn read_gxserver_identity(
+    paths: &GxserverPaths,
+) -> Result<Option<GxserverIdentityFile>> {
     match fs::read_to_string(&paths.identity_file) {
         Ok(text) => {
             let parsed: Value =

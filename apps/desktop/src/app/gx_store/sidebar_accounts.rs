@@ -256,7 +256,7 @@ impl GhostexGpuiApp {
         }
         // Read when the page is built, as the TypeScript read the store after its `await`.
         let session_working = request.session_id().is_some_and(|session_id| {
-            account_session_working(self.gx_store.sidebar_list.view(), session_id)
+            account_session_working(self.gx_store_view_for_row(Some(session_id)), session_id)
         });
         let menu_host = self.gx_store_menu_host();
         let host = AccountMenuHost {

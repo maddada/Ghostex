@@ -36,7 +36,8 @@ enum SessionHoverChange {
 /// Each visible row gets a non-interactive hit-test probe, and the list resolves the hovered card from the frame's hit test after every paint and on every mouse move.
 pub(super) struct SessionHoverProbes {
     probes: Vec<(String, Hitbox)>,
-    sessions: std::rc::Rc<[Arc<NativeSidebarSession>]>,
+    /// Whether a row is this list's to let go of.
+    owns: Box<dyn Fn(&str) -> bool>,
 }
 
 impl SessionHoverProbes {
@@ -46,9 +47,22 @@ impl SessionHoverProbes {
         rows: impl Iterator<Item = (usize, Bounds<Pixels>)>,
         window: &mut Window,
     ) -> Self {
+        let named = sessions.clone();
+        Self::insert_named(
+            rows.map(|(index, bounds)| (named[index].session_id.clone(), bounds)),
+            move |id| sessions.iter().any(|session| session.session_id == id),
+            window,
+        )
+    }
+
+    /// [`Self::insert`] for a list whose rows are not all sessions.
+    pub(super) fn insert_named(
+        rows: impl Iterator<Item = (String, Bounds<Pixels>)>,
+        owns: impl Fn(&str) -> bool + 'static,
+        window: &mut Window,
+    ) -> Self {
         let probes = rows
-            .map(|(index, bounds)| {
-                let session_id = sessions[index].session_id.clone();
+            .map(|(session_id, bounds)| {
                 // Where a toast about this row sits beside it (window/toast/placement.rs).
                 crate::app::window::toast::note_sidebar_row(window, &session_id, bounds);
                 (
@@ -57,7 +71,10 @@ impl SessionHoverProbes {
                 )
             })
             .collect();
-        Self { probes, sessions }
+        Self {
+            probes,
+            owns: Box::new(owns),
+        }
     }
 
     /// Called during paint, once this frame's hit test is known.
@@ -102,11 +119,7 @@ impl SessionHoverProbes {
         match under_pointer {
             Some(id) => (current != Some(id)).then(|| SessionHoverChange::Claim(id.to_owned())),
             None => current
-                .filter(|id| {
-                    self.sessions
-                        .iter()
-                        .any(|session| session.session_id == *id)
-                })
+                .filter(|id| (self.owns)(id))
                 .map(|id| SessionHoverChange::Release(id.to_owned())),
         }
     }
@@ -168,6 +181,11 @@ impl GhostexGpuiApp {
                     })
                 })
             });
+        #[cfg(not(ghostex_web))]
+        let opens_card = match self.flow_lanes_listed() {
+            true => self.flow_row_opens_links_card(&id),
+            false => opens_card,
+        };
         if opens_card {
             self.open_session_links_card_after_delay(id, cx);
         }

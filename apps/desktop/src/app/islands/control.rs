@@ -1,0 +1,544 @@
+//! A socket that drives the window for tests, so trying Islands out takes nobody's mouse, keyboard
+//! or focus. Only in builds made on a developer's computer (see `mod.rs`), and there only when
+//! `GHOSTEX_ISLANDS_CONTROL` names the socket's path. One JSON value per line, one line back once
+//! it is done. Points are the window's, from its top left corner.
+//!
+//! {"islands":true}                    the rail's switch
+//! {"open":"<sidebar session id>"}     what clicking that row opens
+//! {"page":"http://localhost:8000"}    a page beside what is focused
+//! {"do":"FocusRight"}                 one of the strip's actions, or for whole lanes: LaneNext,
+//!                                     LanePrev, Lane 2, Overview, NewLane, RenameLane (opens the
+//!                                     field), RenameLane <name>, DeleteLane; for the focused
+//!                                     island MoveToLane 2, MoveToNewLane, Ungroup
+//! {"key":"cmd-alt-right"}             a key press
+//! {"type":"hello"}                    text into whatever has the keyboard
+//! {"move":{"x":1,"y":2}}  {"click":{"x":1,"y":2,"count":1,"right":false}}
+//! {"drag":{"x":1,"y":2,"to_x":3,"to_y":4,"ms":400,"hold":false}}   hold: do not let go
+//! {"release":{"x":3,"y":4}}
+//! {"swipe":{"x":900,"y":500,"dx":-400,"dy":0,"ms":180}}   two fingers, without coasting
+//! {"pinch":{"x":900,"y":500,"by":-0.6,"ms":250}}   less than 0 zooms out
+//! {"wait":500}                        milliseconds
+//! "state"                             where everything is, and how many frames were drawn
+
+use std::io::{BufRead as _, BufReader, Write as _};
+use std::os::unix::fs::PermissionsExt as _;
+use std::os::unix::net::UnixListener;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use futures::StreamExt as _;
+use futures::channel::mpsc::{UnboundedSender, unbounded};
+use ghostex_islands_core::{Action, ContentKind, Destination, DragSource, Rect};
+use gpui::{
+    AnyWindowHandle, AsyncApp, Context, Keystroke, Modifiers, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, PinchEvent, PlatformInput, ScrollDelta, ScrollEvent, TouchPhase,
+    WeakEntity, Window, point, px,
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use super::chats::shell_id;
+use super::stage::IslandsStage;
+use crate::GhostexGpuiApp;
+use crate::app::gx_store::RowFocusOptions;
+
+const STEP: f32 = 8.0;
+
+static LISTENING: AtomicBool = AtomicBool::new(false);
+static FRAMES: AtomicU64 = AtomicU64::new(0);
+
+/// The strip was drawn.
+pub(super) fn count_frame() {
+    FRAMES.fetch_add(1, Ordering::Relaxed);
+}
+
+#[derive(Clone, Copy, Deserialize)]
+struct At {
+    x: f32,
+    y: f32,
+}
+
+#[derive(Deserialize)]
+struct Click {
+    x: f32,
+    y: f32,
+    count: Option<usize>,
+    #[serde(default)]
+    right: bool,
+}
+
+#[derive(Deserialize)]
+struct Drag {
+    x: f32,
+    y: f32,
+    to_x: f32,
+    to_y: f32,
+    #[serde(default)]
+    ms: f32,
+    #[serde(default)]
+    hold: bool,
+}
+
+#[derive(Deserialize)]
+struct Swipe {
+    x: f32,
+    y: f32,
+    #[serde(default)]
+    dx: f32,
+    #[serde(default)]
+    dy: f32,
+    #[serde(default)]
+    ms: f32,
+}
+
+#[derive(Deserialize)]
+struct Pinch {
+    x: f32,
+    y: f32,
+    by: f32,
+    #[serde(default)]
+    ms: f32,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Command {
+    Islands(bool),
+    Open(String),
+    Page(String),
+    Do(String),
+    Key(String),
+    Type(String),
+    Move(At),
+    Click(Click),
+    Drag(Drag),
+    Release(At),
+    Swipe(Swipe),
+    Pinch(Pinch),
+    Wait(u64),
+    State,
+}
+
+struct Request {
+    command: Command,
+    reply: mpsc::Sender<Value>,
+}
+
+/// Listens for the process's first window.
+pub(crate) fn listen(window: &Window, cx: &mut Context<GhostexGpuiApp>) {
+    let Some(path) = std::env::var_os("GHOSTEX_ISLANDS_CONTROL").filter(|path| !path.is_empty())
+    else {
+        return;
+    };
+    if LISTENING.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let (sender, mut requests) = unbounded::<Request>();
+    let _ = std::fs::remove_file(&path);
+    let bound = UnixListener::bind(&path).and_then(|listener| {
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+        std::thread::Builder::new()
+            .name("islands-control".into())
+            .spawn(move || serve(listener, sender))
+    });
+    if let Err(error) = bound {
+        log::error!("the Islands test socket did not open: {error}");
+        return;
+    }
+    let window = window.window_handle();
+    cx.spawn(async move |app, cx| {
+        while let Some(request) = requests.next().await {
+            let answer = run(request.command, &app, window, cx).await;
+            let answer = answer.unwrap_or_else(|error| json!({ "error": error.to_string() }));
+            let _ = request.reply.send(answer);
+        }
+    })
+    .detach();
+}
+
+fn serve(listener: UnixListener, sender: UnboundedSender<Request>) {
+    for stream in listener.incoming().flatten() {
+        let sender = sender.clone();
+        std::thread::spawn(move || {
+            let Ok(mut out) = stream.try_clone() else {
+                return;
+            };
+            for line in BufReader::new(stream).lines().map_while(Result::ok) {
+                if line.trim().is_empty() {
+                    continue;
+                }
+                let answer = match serde_json::from_str::<Command>(&line) {
+                    Ok(command) => {
+                        let (reply, answer) = mpsc::channel();
+                        if sender.unbounded_send(Request { command, reply }).is_err() {
+                            return;
+                        }
+                        answer
+                            .recv_timeout(Duration::from_secs(20))
+                            .unwrap_or_else(|_| json!({ "error": "no answer" }))
+                    }
+                    Err(error) => json!({ "error": error.to_string() }),
+                };
+                if writeln!(out, "{answer}").is_err() {
+                    return;
+                }
+            }
+        });
+    }
+}
+
+fn action(name: &str) -> Option<Action> {
+    Some(match name {
+        "FocusLeft" => Action::FocusLeft,
+        "FocusRight" => Action::FocusRight,
+        "FocusUp" => Action::FocusUp,
+        "FocusDown" => Action::FocusDown,
+        "MoveLeft" => Action::MoveLeft,
+        "MoveRight" => Action::MoveRight,
+        "MoveUp" => Action::MoveUp,
+        "MoveDown" => Action::MoveDown,
+        "Merge" => Action::Merge,
+        "NextTab" => Action::NextTab,
+        "PrevTab" => Action::PrevTab,
+        "Close" => Action::Close,
+        "ToggleFill" => Action::ToggleFill,
+        "LaneNext" => Action::LaneNext,
+        "LanePrev" => Action::LanePrev,
+        "Overview" => Action::ToggleOverview,
+        _ => Action::Lane(counted(name.strip_prefix("Lane ")?)?),
+    })
+}
+
+/// A lane by its number, the first being 1, as its index.
+fn counted(number: &str) -> Option<usize> {
+    number.trim().parse::<usize>().ok()?.checked_sub(1)
+}
+
+impl IslandsStage {
+    /// What the buttons, fields and menus do to whole lanes. `None` for another name.
+    fn do_to_lanes(
+        &mut self,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<bool> {
+        let lane = self.scene.lanes.current().map(|lane| lane.id);
+        let island = self.scene.lanes.current().and_then(|lane| lane.focused());
+        let island = island.map(|tile| DragSource::Tile(tile.id));
+        let (word, rest) = name.split_once(' ').unwrap_or((name, ""));
+        let to = match word {
+            "NewLane" => {
+                self.new_lane(window, cx);
+                return Some(true);
+            }
+            "RenameLane" if rest.is_empty() => {
+                self.name_lane(lane?, window, cx);
+                return Some(self.naming.is_some());
+            }
+            "RenameLane" => {
+                self.end_naming(false, cx);
+                return Some(self.rename_lane(lane?, rest, cx));
+            }
+            "DeleteLane" => return Some(self.delete_lane(lane?, cx)),
+            "MoveToLane" => {
+                let lanes = &self.scene.lanes;
+                Destination::Lane(lanes.list()[..lanes.made()].get(counted(rest)?)?.id)
+            }
+            "MoveToNewLane" => Destination::NewLane,
+            "Ungroup" => Destination::Ungrouped,
+            _ => return None,
+        };
+        Some(self.move_to(island?, to, window, cx))
+    }
+}
+
+fn moved(at: At, pressed: bool) -> PlatformInput {
+    PlatformInput::MouseMove(MouseMoveEvent {
+        position: point(px(at.x), px(at.y)),
+        pressed_button: pressed.then_some(MouseButton::Left),
+        modifiers: Modifiers::default(),
+    })
+}
+
+fn down(at: At, button: MouseButton, click_count: usize) -> PlatformInput {
+    PlatformInput::MouseDown(MouseDownEvent {
+        button,
+        position: point(px(at.x), px(at.y)),
+        modifiers: Modifiers::default(),
+        click_count,
+        first_mouse: false,
+    })
+}
+
+fn up(at: At, button: MouseButton, click_count: usize) -> PlatformInput {
+    PlatformInput::MouseUp(MouseUpEvent {
+        button,
+        position: point(px(at.x), px(at.y)),
+        modifiers: Modifiers::default(),
+        click_count,
+    })
+}
+
+fn scrolled(at: At, dx: f32, dy: f32, touch_phase: TouchPhase) -> PlatformInput {
+    PlatformInput::Scroll(ScrollEvent {
+        position: point(px(at.x), px(at.y)),
+        delta: ScrollDelta::Pixels(point(px(dx), px(dy))),
+        touch_phase,
+        ..Default::default()
+    })
+}
+
+fn pinched(at: At, delta: f32, phase: TouchPhase) -> PlatformInput {
+    PlatformInput::Pinch(PinchEvent {
+        position: point(px(at.x), px(at.y)),
+        delta,
+        modifiers: Modifiers::default(),
+        phase,
+    })
+}
+
+/// What a command puts through the window's own event path, each after a pause.
+fn events(command: &Command) -> Vec<(f32, PlatformInput)> {
+    let steps = |ms: f32| (ms / STEP).round().max(4.0) as usize;
+    match *command {
+        Command::Move(at) => vec![(0.0, moved(at, false))],
+        Command::Click(Click { x, y, count, right }) => {
+            let at = At { x, y };
+            let button = if right {
+                MouseButton::Right
+            } else {
+                MouseButton::Left
+            };
+            let mut events = vec![(0.0, moved(at, false))];
+            for n in 1..=count.unwrap_or(1) {
+                events.push((30.0, down(at, button, n)));
+                events.push((30.0, up(at, button, n)));
+            }
+            events
+        }
+        Command::Drag(ref drag) => {
+            let from = At {
+                x: drag.x,
+                y: drag.y,
+            };
+            let to = At {
+                x: drag.to_x,
+                y: drag.to_y,
+            };
+            let n = steps(drag.ms.max(120.0));
+            let mut events = vec![
+                (0.0, moved(from, false)),
+                (30.0, down(from, MouseButton::Left, 1)),
+            ];
+            for i in 1..=n {
+                let t = i as f32 / n as f32;
+                let at = At {
+                    x: from.x + (to.x - from.x) * t,
+                    y: from.y + (to.y - from.y) * t,
+                };
+                events.push((STEP, moved(at, true)));
+            }
+            if !drag.hold {
+                events.push((250.0, up(to, MouseButton::Left, 1)));
+            }
+            events
+        }
+        Command::Release(at) => vec![(0.0, up(at, MouseButton::Left, 1))],
+        Command::Swipe(Swipe { x, y, dx, dy, ms }) => {
+            let at = At { x, y };
+            let n = steps(ms.max(60.0));
+            let mut events = vec![
+                (0.0, moved(at, false)),
+                (0.0, scrolled(at, 0.0, 0.0, TouchPhase::Started)),
+            ];
+            for _ in 0..n {
+                let (dx, dy) = (dx / n as f32, dy / n as f32);
+                events.push((STEP, scrolled(at, dx, dy, TouchPhase::Moved)));
+            }
+            events.push((STEP, scrolled(at, 0.0, 0.0, TouchPhase::Ended)));
+            events
+        }
+        Command::Pinch(Pinch { x, y, by, ms }) => {
+            let at = At { x, y };
+            let n = steps(ms.max(60.0));
+            let mut events = vec![
+                (0.0, moved(at, false)),
+                (0.0, pinched(at, 0.0, TouchPhase::Started)),
+            ];
+            events.extend((0..n).map(|_| (STEP, pinched(at, by / n as f32, TouchPhase::Moved))));
+            events.push((STEP, pinched(at, 0.0, TouchPhase::Ended)));
+            events
+        }
+        _ => Vec::new(),
+    }
+}
+
+async fn run(
+    command: Command,
+    app: &WeakEntity<GhostexGpuiApp>,
+    window: AnyWindowHandle,
+    cx: &mut AsyncApp,
+) -> anyhow::Result<Value> {
+    let did = json!({ "ok": true });
+    match &command {
+        Command::Islands(on) => {
+            app.update(cx, |app, cx| app.set_islands_on(*on, cx))?;
+            Ok(did)
+        }
+        Command::Open(row) => {
+            let known = app.update(cx, |app, cx| {
+                app.gx_store_focus_session_row(row, RowFocusOptions::default(), cx)
+            })?;
+            Ok(json!({ "ok": known }))
+        }
+        Command::Page(url) => {
+            let opened = app.update(cx, |app, cx| {
+                let project = app.island_page_project()?;
+                let reuse = crate::app::model::GpuiBrowserRendererOpenReuse::None;
+                let near = super::page_links::Near::Island(None);
+                app.islands_open_page(project, url.clone(), reuse, near, true, cx)
+            })?;
+            Ok(json!({ "ok": opened.is_some() }))
+        }
+        Command::Do(name) => {
+            let stage = app.update(cx, |app, cx| app.islands_stage(cx))?;
+            let done = window.update(cx, |_, window, cx| {
+                stage.update(cx, |stage, cx| match action(name) {
+                    Some(action) => Some(stage.act(action, cx)),
+                    None => stage.do_to_lanes(name, window, cx),
+                })
+            })?;
+            let done =
+                done.ok_or_else(|| anyhow::anyhow!("no such action, or nothing to do it to"))?;
+            Ok(json!({ "ok": done }))
+        }
+        Command::Key(key) => {
+            let os = cx.update(|cx| cx.platform_info().os);
+            let key = Keystroke::parse_with_os(key, os)?;
+            window.update(cx, |_, window, cx| window.dispatch_keystroke(key, cx))?;
+            Ok(did)
+        }
+        Command::Type(text) => {
+            for letter in text.chars() {
+                let key = Keystroke {
+                    key: match letter {
+                        ' ' => "space".into(),
+                        letter => letter.to_lowercase().collect(),
+                    },
+                    key_char: Some(letter.into()),
+                    modifiers: Modifiers::default(),
+                };
+                window.update(cx, |_, window, cx| window.dispatch_keystroke(key, cx))?;
+            }
+            Ok(did)
+        }
+        Command::Wait(ms) => {
+            pause(*ms as f32, cx).await;
+            Ok(did)
+        }
+        Command::State => app.update(cx, |app, cx| app.islands_state(cx)),
+        gesture => {
+            // By the clock, so a gesture lasts its time however busy the app is.
+            let started = Instant::now();
+            let mut due = 0.0;
+            for (after, event) in events(gesture) {
+                due += after;
+                pause(due - started.elapsed().as_secs_f32() * 1000.0, cx).await;
+                window.update(cx, |_, window, cx| {
+                    window.dispatch_event(event, cx);
+                })?;
+            }
+            Ok(did)
+        }
+    }
+}
+
+async fn pause(ms: f32, cx: &mut AsyncApp) {
+    if ms > 0.0 {
+        cx.background_executor()
+            .timer(Duration::from_secs_f32(ms / 1000.0))
+            .await;
+    }
+}
+
+impl GhostexGpuiApp {
+    /// In the window's points, like the commands.
+    fn islands_state(&self, cx: &gpui::App) -> Value {
+        let mut state = json!({
+            "on": self.islands_on(),
+            "offered": self.islands_offered(),
+            "frames": FRAMES.load(Ordering::Relaxed),
+        });
+        let Some(stage) = self.islands.stage.as_ref().map(|stage| stage.read(cx)) else {
+            return state;
+        };
+        let place = |r: Rect| {
+            json!([
+                stage.origin.x.as_f32() + r.x,
+                stage.origin.y.as_f32() + r.y,
+                r.w,
+                r.h
+            ])
+        };
+        let frame = stage.scene.frame();
+        let lanes = &stage.scene.lanes;
+        let focused = stage.scene.focused().map(|tile| tile.id);
+        let rows = lanes.list().iter().map(|lane| {
+            let row = frame.rows.iter().find(|row| row.lane == lane.id);
+            json!({
+                "lane": lane.id.0,
+                "name": lane.name,
+                "ungrouped": lane.ungrouped,
+                "in_view": lanes.current().is_some_and(|current| current.id == lane.id),
+                "islands": lane.tiles().count(),
+                "at": row.map(|row| place(row.rect)),
+                "name_at": row.and_then(|row| row.label).map(place),
+            })
+        });
+        let islands = frame.islands.iter().map(|island| {
+            let tabs = lanes.tile(island.tile).map(|tile| {
+                tile.tabs
+                    .iter()
+                    .map(|tab| {
+                        json!({
+                            "session": self.islands.contents.key(tab.content.id)
+                                .map(|key| key.to_sidebar_session_id()),
+                            "title": stage.face(tab.content.id).map(|face| face.title.to_string()),
+                            "live": self.islands.chats.contains_key(&tab.content.id)
+                                || self.island_terminal_record(shell_id(tab.content.id)).is_some()
+                                || self.island_page_surface(tab.content.id).is_some(),
+                            "page": self.islands.contents.page(tab.content.id)
+                                .and_then(|page| self.island_page_tab(page))
+                                .map(|tab| tab.url.clone()),
+                            "terminal": tab.content.kind == ContentKind::Terminal,
+                        })
+                    })
+                    .collect::<Vec<_>>()
+            });
+            json!({
+                "island": island.tile.0,
+                "lane": island.lane.0,
+                "scale": island.scale,
+                "at": place(island.rect),
+                "whole": island.whole,
+                "closing": island.closing,
+                "opacity": island.opacity,
+                "focused": focused == Some(island.tile),
+                "tabs": tabs,
+            })
+        });
+        let gaps = stage.scene.gaps();
+        state["view"] = place(stage.scene.view());
+        state["moving"] = json!(stage.driver.moving);
+        state["open"] = json!(lanes.contents().count());
+        state["overview"] = json!(frame.overview);
+        state["inbox"] = json!(self.islands_inbox().is_some());
+        state["naming"] = json!(stage.naming.as_ref().map(|naming| naming.lane.0));
+        state["new_lane"] = json!(frame.new_lane.map(place));
+        state["lanes"] = rows.collect();
+        state["islands"] = islands.collect();
+        state["gaps"] = gaps.into_iter().map(|(_, gap)| place(gap)).collect();
+        state
+    }
+}

@@ -101,15 +101,21 @@ fn with_keys(text: &str) -> Option<String> {
     })
 }
 
+/// A tip's title and body in the words of the window it shows in, with this person's keys; `None`
+/// when it is not for that window or one of its keys is unbound.
+fn words(tip: &NewChatTip, in_flow: bool) -> Option<(String, String)> {
+    let (title, body) = tip.words(in_flow)?;
+    Some((with_keys(title)?, with_keys(body)?))
+}
+
 /// The unread tips that apply now, in today's order.
-fn current_order(settings: &Map<String, Value>) -> Vec<&'static NewChatTip> {
+fn current_order(settings: &Map<String, Value>, in_flow: bool) -> Vec<&'static NewChatTip> {
     let read = read_tip_ids(settings);
     new_chat_tip_order(
         |tip| {
             new_chat_tip_applies(tip, platform_name(), |id| {
                 ghostex_settings_catalog::built_in_extensions::enabled(settings, id)
-            }) && with_keys(&tip.title).is_some()
-                && with_keys(&tip.body).is_some()
+            }) && words(tip, in_flow).is_some()
         },
         |id| read.contains(id),
         today(),
@@ -195,7 +201,8 @@ impl NativeChatView {
         if tips_turned_off(settings) {
             return None;
         }
-        let order = current_order(settings);
+        let in_flow = self.config.in_flow;
+        let order = current_order(settings, in_flow);
         if order.is_empty() {
             return None;
         }
@@ -229,10 +236,7 @@ impl NativeChatView {
                 "You can bring them back in Settings > Chat > Tips on new chats.".to_string(),
             )
         } else {
-            (
-                with_keys(&tip.title).unwrap_or_default(),
-                with_keys(&tip.body).unwrap_or_default(),
-            )
+            words(tip, in_flow).unwrap_or_default()
         };
         let text_column = div()
             .flex()
@@ -398,7 +402,7 @@ impl NativeChatView {
     /// Previous (-1) or Next (1), wrapping around today's order.
     fn step_new_chat_tip(&mut self, step: isize, cx: &mut Context<Self>) {
         let snapshot = crate::shared_settings::shared_sidebar_settings_snapshot();
-        let order = current_order(snapshot.object());
+        let order = current_order(snapshot.object(), self.config.in_flow);
         if order.is_empty() {
             return;
         }
@@ -412,7 +416,7 @@ impl NativeChatView {
     fn mark_new_chat_tip_read(&mut self, cx: &mut Context<Self>) {
         let snapshot = crate::shared_settings::shared_sidebar_settings_snapshot();
         let settings = snapshot.object();
-        let order = current_order(settings);
+        let order = current_order(settings, self.config.in_flow);
         if order.is_empty() {
             return;
         }

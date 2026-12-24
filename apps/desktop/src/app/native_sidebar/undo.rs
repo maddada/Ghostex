@@ -26,7 +26,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use ghostex_gx_core::{SidebarUndoStep, plan_sidebar_undo, session_history_id, sidebar_undo_title};
+use ghostex_gx_core::{SidebarUndoStep, plan_sidebar_undo, sidebar_undo_title};
 use serde_json::{Value, json};
 
 use crate::app::window::toast::{
@@ -43,6 +43,8 @@ const TOAST_ID: &str = "sidebar-undo";
 struct PendingUndo {
     id: u64,
     steps: Vec<SidebarUndoStep>,
+    /// A change to Ghostex Flow's lanes, which gxserver takes back (gx_store/flow_lanes.rs).
+    lanes: Option<String>,
     last_at: Instant,
     shown_at: Option<Instant>,
     /// A key was typed since the action: Cmd+Z belongs to the text again.
@@ -74,7 +76,9 @@ impl crate::GhostexGpuiApp {
         if STATE.with(|state| state.borrow().replaying) {
             return None;
         }
-        plan_sidebar_undo(self.gx_store.sidebar_list.view(), command, now_ms())
+        let message = command.get("message").unwrap_or(command);
+        let view = self.gx_store_view_for_row(message["sessionId"].as_str());
+        plan_sidebar_undo(view, command, now_ms())
     }
 
     /// Remembers an action that went ahead, and shows (or updates) the notice.
@@ -93,16 +97,16 @@ impl crate::GhostexGpuiApp {
         let row = step.sidebar_session_id.clone();
         let Some((id, title)) = STATE.with(|state| {
             let mut state = state.borrow_mut();
-            let merges = state
-                .pending
-                .as_ref()
-                .is_some_and(|pending| pending.last_at.elapsed() < MERGE_WINDOW);
+            let merges = state.pending.as_ref().is_some_and(|pending| {
+                pending.lanes.is_none() && pending.last_at.elapsed() < MERGE_WINDOW
+            });
             if !merges {
                 state.next_id += 1;
                 let id = state.next_id;
                 state.pending = Some(PendingUndo {
                     id,
                     steps: Vec::new(),
+                    lanes: None,
                     last_at: Instant::now(),
                     shown_at: None,
                     typed: false,
@@ -118,11 +122,51 @@ impl crate::GhostexGpuiApp {
         }) else {
             return;
         };
+        self.show_sidebar_undo(id, title, Some(row), cx);
+    }
+
+    /// The notice for a change to Ghostex Flow's lanes: `text` says what changed, `change` is what
+    /// gxserver knows it by.
+    pub(crate) fn lanes_undo_record(
+        &mut self,
+        change: String,
+        text: String,
+        row: Option<String>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let id = STATE.with(|state| {
+            let mut state = state.borrow_mut();
+            state.next_id += 1;
+            let id = state.next_id;
+            state.pending = Some(PendingUndo {
+                id,
+                steps: Vec::new(),
+                lanes: Some(change),
+                last_at: Instant::now(),
+                shown_at: Some(Instant::now()),
+                typed: false,
+            });
+            id
+        });
+        self.show_sidebar_undo(id, text, row, cx);
+    }
+
+    /// `row` is the sidebar row the notice sits beside.
+    fn show_sidebar_undo(
+        &mut self,
+        id: u64,
+        title: String,
+        row: Option<String>,
+        cx: &mut gpui::Context<Self>,
+    ) {
         let app = cx.weak_entity();
         let run: Rc<dyn Fn(&mut gpui::App)> = Rc::new(move |cx: &mut gpui::App| {
             let _ = app.update(cx, |app, cx| app.run_sidebar_undo(Some(id), cx));
         });
-        self.app_toast_rows.insert(TOAST_ID.to_string(), row);
+        match row {
+            Some(row) => self.app_toast_rows.insert(TOAST_ID.to_string(), row),
+            None => self.app_toast_rows.remove(TOAST_ID),
+        };
         self.upsert_gpui_app_toast(
             GpuiAppToast {
                 id: TOAST_ID.to_string(),
@@ -187,13 +231,16 @@ impl crate::GhostexGpuiApp {
         let Some(pending) = pending else {
             return false;
         };
+        if let Some(change) = &pending.lanes {
+            self.gx_store_undo_flow_change(Some(change), cx);
+        }
         STATE.with(|state| state.borrow_mut().replaying = true);
         for step in pending.steps.iter().rev() {
             for message in &step.reverse {
                 self.dispatch_native_sidebar_command(message.clone(), cx);
             }
             if let Some(session) = &step.reopen {
-                self.restore_previous_session_from_history(session_history_id(session), cx);
+                self.undo_session_close(session, cx);
             }
         }
         STATE.with(|state| state.borrow_mut().replaying = false);

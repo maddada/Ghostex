@@ -2132,12 +2132,13 @@ falls back to the next enabled and installed supported agent so background jobs 
 working across machines. Use the Test button to verify the model right away, check the
 quiet daily activity line under the row for run count and any recent error, or toggle
 individual jobs (Auto-name sessions & coordinators, Name untitled board items, GBot
-memory reflection, Git commit messages) without turning off on-demand Generate name or
+memory reflection, Git commit messages, and with Ghostex Flow on Let Flow keep lanes
+organized) without turning off on-demand Generate name or
 Catch Me Up. Picking Off stops everything at once. Settings:
 `sessionTitleGenerationAgent`, `sessionTitleGenerationModel`,
 `sessionTitleGenerationEffort`, `customSessionTitleGenerationCommand`,
 `backgroundModelAutoNameSessions`, `backgroundModelNameBoardItems`,
-`backgroundModelGbotMemory`, `backgroundModelCommitMessages`.
+`backgroundModelGbotMemory`, `backgroundModelCommitMessages`, `backgroundModelFlowLanes`.
 In a Hermes chat, `/rename <name>` is sent as Hermes' own `/title <name>`.
 A renamed agent session shows its new name right away, on the computer and the
 phone, while the agent saves it. If the agent has not taken the name within 8
@@ -2612,7 +2613,7 @@ Ghostex: Ghostex keeps one copy of it on this computer and shows its thumbnail.
 Press Enter while a pasted, dropped or attached picture is still being saved and
 the message is sent at once: it moves into the chat with a loading tile where the
 picture will be, and goes to the agent the moment the picture is in. When saving
-takes more than a moment, the message gets a spinner and the Back to composer
+takes more than a moment, the message gets a spinner and the Unsend
 arrow beside it; the arrow puts the text back in the
 chat box until the message leaves, and the picture lands there instead. If the
 picture can't be saved, the message comes back to the chat box and its error card
@@ -2921,13 +2922,28 @@ the ids).
 A long message you sent (more than 20 lines or 2,000 characters, such as a
 pasted log) shows its first lines with Show more under them; Show less folds it
 again. Copy still copies the whole message.
+Unsend: every message you send from a chat box waits 3 seconds before the agent gets
+it. It shows in the chat right away, with an arrow, a countdown and three dots beside it.
+Click the arrow (tap it on the phone), or press Esc or Ctrl+Z (Cmd+Z on a Mac), to get it
+back in the chat box with its pictures, files and tags, after anything you typed since. Ctrl+Z does this only while the chat box is empty, since it undoes typing
+otherwise. To send at once, click the countdown (it turns into an up arrow under the
+pointer; on the phone, tap it) or press Cmd+Enter (Ctrl+Enter on Windows and Linux) in the
+empty chat box, which sends everything that waits, in order. Interrupt & Send waits too: the agent
+is stopped only when the wait is over, so unsending leaves it working. Messages keep
+their order, and a waiting message still goes if you close the window or quit. Answers
+to an agent's question, side chats, Send now, and messages from agents or the
+`ghostex` command go right away. To turn it off, choose Turn off Unsend under the three
+dots, or use Settings > Chat > Unsend (`chatUnsend`, on by default); type how long
+messages wait in Unsend for (`chatUnsendSeconds`, 3 by default, 1 to 60). Both sync
+across your computers and phone. The keys are Unsend (`unsendMessage`) and Send now, skip
+the wait (`sendWaitingNow`) in Settings > Hotkeys; Esc always unsends.
 Under your own messages and an agent's final reply, a quiet line shows the time
 (hover it for the full date; under your own messages it sits at the bubble's edge).
 Point at the message, its time or that line and a ⋯ button appears beside the
 time. Click ⋯ for the message's actions:
 Copy message, Reply (quotes the whole reply as a quote pill), Reply by
 Annotating, Save to Markdown and Read aloud for an agent's final reply; Copy message, Save prompt and Rewind to here for your own
-messages, plus Edit message, Back to composer and Delete message while one still
+messages, plus Edit message, Unsend and Delete message while one still
 waits for the agent.
 Message IDs: every message you write in a chat gets an ID that counts up in that
 chat (M1, M2, M3…), so you can point back to it instead of pasting it again. The ID
@@ -3816,7 +3832,7 @@ Ghostex waits for the agent to be ready. It appears once, with a spinner beside 
 bubble's bottom-left corner while it waits; you can retry or remove it if delivery fails.
 A message sent while the agent is still working shows a play button there instead:
 click it (tap it on the phone) to interrupt the agent so it takes that message right away. For Claude
-Code and Grok Build, Back to composer (the arrow left of the play button, also in the message's ⋯
+Code and Grok Build, Unsend (the arrow left of the play button, also in the message's ⋯
 menu and in the menu you get by holding the message on the phone) takes it out of the agent's queue
 and adds its text and pictures to your chat draft instead, unsent. Pressing Up in an empty chat box
 brings back the messages you sent earlier in this chat, newest first (Down goes forward again); it
@@ -3915,18 +3931,17 @@ To compact before sending a new prompt, press `⌥Enter` on macOS or `Alt+Enter`
 Option-click Send (Alt-click on Windows and Linux), or right-click Send and choose Compact & Send. Ghostex sends `/compact` first,
 then puts your written prompt in the queue above the input to send after compaction.
 On a Codex chat whose last turn is more than 30 minutes old (its prompt cache is gone by then), the chat box
-shows an "Option + Enter to compact then send" hint ("Alt + Enter" on Windows and Linux) until the next turn.
+shows an "Option + Enter to compact then send (saves tokens)" hint ("Alt + Enter" on Windows and Linux) until the next turn.
 Compact context in Session details (the context ring) sends `/compact` the same way a typed
 `/compact` goes, and says why in the chat box when it can't run.
 When you send to a big chat after a long break, a card above the chat box asks **Compact before
-sending?** and says how full the chat is and why it asks: after a break (an hour for Claude, 30
+sending?**, because it saves a lot of usage: after a break (an hour for Claude, 30
 minutes for the others) the agent reads the whole chat again. Pick Compact, then send or Send
 now; without a pick it runs your last one after 5 seconds, and sends without compacting if you
 never picked. Moving the pointer over the card pauses the countdown, and typing or pressing the
 card stops it. Settings > Agents > Defaults > Offer to compact before sending sets when it asks.
 Automatic, the default, goes by the size the agent compacts at by itself. For Claude it is that
-size: 367K tokens in a 1M chat, which is Claude Code's own number (its 400K automatic size minus
-the 33K it keeps free), and 167K in a 200K one, so the card seldom shows there. It doesn't know a
+size: 367K tokens in a 1M chat, which is Claude Code's own number, and 167K in a 200K one, so the card seldom shows there. It doesn't know a
 size you set with Claude's `/autocompact`; pick a size here then. For the
 others it is 80% of it: 196K for Codex with 272K, 174K for Grok Build with 256K, never under
 100K or over 500K. Or pick 200K to 500K, or Never. The i beside the setting explains the choices
@@ -4312,10 +4327,10 @@ reports and notes that arrive while it compacts (urgent reports that need you or
 through right away) and delivers them in arrival order once compaction finishes and the
 coordinator is idle. Expand Claude Code's row in
 Settings > Agents: its Context group has Compact idle chats automatically (on by
-default), its own Compact chats above (Inherit by default), Compact workers before a coordinator returns to them (on by
-default; waits for Claude's 5-minute or 1-hour cache, or 30 minutes for Codex) and Use a 1-hour
+default), its own Compact chats above (Inherit by default), Compact workers before giving them more work (on by
+default; a worker as big as Compact chats above under Defaults, once it has been idle longer than Claude's 5-minute or 1-hour cache, or 30 minutes for Codex) and Use a 1-hour
 prompt cache (off by default). Idle compaction runs only on a 1-hour cache, which a Claude subscription gets; an
-API key, Bedrock, Vertex or Foundry gets 5 minutes unless Use a 1-hour prompt cache (in Claude Code's row, shown with the page's Power User Flags) is on, and
+API key, Bedrock, Vertex or Foundry gets 5 minutes unless Use a 1-hour prompt cache (in Claude Code's row, shown with the page's Power User Flags, and only where Claude runs on one of those or it is already on) is on, and
 1-hour cache writes cost more. Ghostex passes a value to Claude only once you have changed it in
 Ghostex (then it wins over your Claude settings files, even when it matches Claude's default); one
 you never touched leaves your own Claude settings in charge. They apply to Claude sessions started
@@ -5675,7 +5690,10 @@ conversations stay on disk instead of being deleted after 30 days; a value you
 set yourself is left unchanged. Installing the Claude Code hooks also
 registers a Ghostex status line command, which still runs your
 own status line script so the terminal footer looks the same; it is what feeds
-the chat's status line and More details. Removing the hooks restores your own command. The Hermes Agent hooks
+the chat's status line and More details. Removing the hooks restores your own command. That command is only for
+Terminal-based chats (Native ones get the same details from Claude directly), so its switch, Read live status from Claude
+Code (Settings > Agents > Power User Flags), shows only while Claude is set to Terminal-based, you have a Terminal-based
+Claude chat, or you changed it. The Hermes Agent hooks
 cover every Hermes profile as well as the default one, so each bot's sessions
 report their status and fill their chat; a profile you add later gets them the
 next time Ghostex starts. Claude Code, Codex and OpenCode need no hooks:
@@ -9382,8 +9400,9 @@ agents, a connection from either side is enough.
   Merge copies of the same repository, Worktree sessions, the Spaces switch, Show Ghostex AI on all Spaces, Hide projects
   without sessions, Group working sessions, session parking, Pinned order, the
   Project sidebar's Session order, the Unified sidebar's Moving section, Session order, Group by project, Group
-  sessions by tags and project order, and your Session Tags (the tags you made
-  and the tag list's order, including where the status entries stand). A change
+  sessions by tags and project order, your Session Tags (the tags you made
+  and the tag list's order, including where the status entries stand), and Ghostex
+  Flow's lanes on the computers that have it on. A change
   shows on your other computers within a minute, without a restart. A project
   one computer doesn't have keeps its place and shows there once you add it.
   The sidebar's width, animations, tooltips, card details and hover buttons,
@@ -11012,10 +11031,10 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   didn't match its fingerprint), with Try again and the raw error behind
   Details.
   Beta holds features that are still early, each off until you turn it
-  on, and every one of them except Terminal shaders is on Staff picks too, with a Beta pill: GBots, Workspaces (it brings workspaces and the team's Slack flow),
+  on, and every one of them except Terminal shaders and Ghostex Flow is on Staff picks too, with a Beta pill: GBots, Workspaces (it brings workspaces and the team's Slack flow),
   Read aloud, Connectors, Default Apps, Floating Capture, Background
   compaction, All Automations, Low memory and disk warnings, Terminal shaders
-  (macOS) and Tool call lines. They replace
+  (macOS), Ghostex Flow (macOS) and Tool call lines. They replace
   the single Enable Experimental Features switch; anyone who had it on keeps
   each of these as it was.
   Built-in holds whole parts of Ghostex you can switch off to keep the app
@@ -11030,7 +11049,7 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   `gbotsEnabled`, `workspacesHidden`, `readAloudHidden`, `connectorsHidden`,
   `osIntegrationHidden`, `ghostexCaptureEnabled`, `backgroundCompactionEnabled`,
   `allAutomationsEnabled`, `computerLoadWarningsEnabled`,
-  `terminalShadersEnabled`, `chatToolCallLines`.
+  `terminalShadersEnabled`, `islandsEnabled`, `chatToolCallLines`.
   **Sidebar extensions** (such as Workbench) put their own content in the
   sidebar, drawn by Ghostex with its own rows and menus. One can add a button to
   the sidebar's top row that shows its panel instead of your projects (press it
@@ -11892,9 +11911,167 @@ With transparency on, popups show the same glass as the main window. Popups
 open again with their tabs at the next launch. Browser tabs stay in the main
 window. A popup shows sessions of the project the main window is on; a session
 of another project shows a card until the main window switches to its project.
+Popups are part of Classic: while the window shows Ghostex Flow there is no
+Popout, and open popups close and come back when you return to Classic.
 
 Hotkey: Session: Popout (`popOutPane`) pops the focused pane's session out, or
 brings it back when it is already in a popup.
+
+## Ghostex Flow (beta, macOS, off by default)
+
+Ghostex Flow is an early version of a new way to work: your chats, terminals and web pages
+sit side by side as islands, in lanes, in the place of the work area. A lane is whatever you are
+working on. Every project is a lane of its own from the start, and you put lanes together
+when several projects are one piece of work. Turn it on in
+Settings > Extensions > Beta. Two buttons then sit at the top of the rail: **Classic**
+is the window you know, and **Flow (beta)** is the new one. Switching between them
+changes nothing in either, and each window remembers what was open in it.
+
+Lanes in the sidebar: Flow lists the lanes of the Space you picked, the same Spaces as in
+Classic, each with its chats under it, pinned ones first. They come in the order Classic has their
+projects until you drag one. A lane's row is its coordinator, with the crown, and a
+click on it goes to the lane and opens the coordinator. A lane without one opens an empty
+chat, and your first message there starts its coordinator. Point at the crown and click the
+arrow to fold a lane; folded, it shows the most urgent state of its chats and the mark of an
+unsent message. When two lanes have the same name, rest the pointer on one to see its folder. A lane with many chats keeps
+the resting ones behind a row at its end, and a chat you park or snooze goes there at once; the row
+says how many older, parked and snoozed chats it holds.
+**Ungrouped** is always last and holds the chats in no lane: **Recent** has the ones that
+run or wait for you and the new ones you have not written in yet, **More chats** all the others,
+then the web pages open in no lane. Point at a lane or at Ungrouped and click **+** for a new chat
+there. The chat with Ghostex AI is not listed: it opens with its button on the rail.
+
+The rail's **Hermes**, **GBots** and **Autopilot** buttons work as in Classic: their list takes the
+place of the lanes, and a chat you click there opens as an island. The same button again, or the
+**Flow (beta)** button, brings the lanes back.
+
+Putting lanes together: drag a lane onto another one and they become one lane with the chats
+of both. Drop it between two lanes to move it, or on a Space's button to put it in that Space.
+Drag a chat onto a lane to put it there, or onto Ungrouped to take it out. Escape cancels a drag,
+and the note after a change has **Undo** (Cmd+Z does the same while it shows). A lane's
+right-click menu has New chat here, Rename, Move to Space, **Split back into projects** for one made
+of several, **Delete lane** for one you made (its chats go back to their projects' lanes) and
+**Hide**, which takes the lane off the list with its chats and closes nothing. **Show Hidden** in
+the sidebar's ☰ menu lists hidden lanes again, faded, and **Unhide** in such a lane's menu
+brings it back. Classic keeps showing its projects. A project you hid in Classic is no lane here;
+Show Hidden lists it too. A chat's menu has Move to lane.
+
+**New lane**, above the lanes, asks what you are working on. As you type it offers the projects and
+chats that fit, ticked; untick what does not belong and press Return.
+
+What a Space's chats use: right-click a Space's button in Flow and choose **Accounts and
+connectors**. Under **Accounts**, tick the saved Claude and Codex accounts its chats use. With none
+ticked they use any account, as always. With some ticked, new chats, chats that wake up and
+automatic switches stay on those, and when none has room the chat asks you: go on once with another
+account, or wait until one has room again. An account you pick for a chat yourself stays, ticked or
+not, and one set to Manual is still only used when you pick it. **Add an account** opens Settings >
+Accounts, and the account you add there is ticked in this Space if it already ticks others of that
+kind. Under **Connectors**, while Connectors is on, tick the connected apps its chats get; the
+others are not offered to them and are refused. **Connect something** connects an app for this Space
+alone: on here, off in your other Spaces. Under **Browser**, choose whose sign-ins its web pages
+open with: the shared ones, its own (you sign in there once, apart from your other Spaces) or one of
+your browser profiles. A chat follows the Space its lane is in, and ungrouped chats follow none. The
+choices are the same on all your computers and count in Classic too, while Ghostex Flow is on in
+Settings. Agents can change them too, and can move a chat to a Space with other accounts or apps, so
+these choices keep things tidy and don't lock an agent out. In a terminal:
+`ghostex lanes holds <space>`.
+
+Lanes and projects: the same project on two computers is one lane. A chat you put in a lane by hand
+stays there whatever happens to its project. Nothing done to a lane changes a project or a group
+in Classic. The lanes are the same on all your computers while Settings > Sync > Sidebar
+organization is on.
+
+Flow, the agent that keeps lanes organized: a chat that belongs to no project goes to the lane it
+clearly belongs to, a moment after it gets its title, and a note beside that lane says so, with
+**Undo**. When Flow is not sure, the chat stays under Ungrouped. It never moves a chat you placed
+yourself, and a chat you move back stays where you put it. While you name a new lane, Flow also
+looks for projects and chats that are about it, beyond the ones that share its words; what it finds
+joins the list, ticked only when it is sure.
+
+Now and then Flow suggests lanes that belong together, in a card under the lanes called **These look
+like they belong together**. Untick what you want apart and click **Merge ticked**: the ticked lanes
+become one, and what you unticked is not suggested again on any of your computers. The × on a row
+(**Keep apart**) says no to that one alone. **Not now** closes the card, and it comes back another
+day. Nothing is merged until you say so.
+
+**Flow**, the row on top of the lanes, opens a chat with it: "put everything about popups in one
+lane", "what did you move today?", "undo that". Its menu has **New chat** and your **Earlier chats**
+with it. This chat is not in Classic, on the phone or in any lane. Flow only changes lanes: it never
+deletes one and never closes, renames or archives a chat, here or on your other computers.
+Everything it moves is in the lanes' history under its name, and can be undone. It uses the
+Background model, and reads the names of your lanes and projects, chat titles and the start of a new
+chat's first message, nothing else. To stop the filing and the suggestions, turn off **Let Flow keep
+lanes organized** in Settings > Background model; its chat and New lane work either way.
+In a terminal: `ghostex lanes history`, `ghostex lanes undo <change>` and
+`ghostex lanes suggestions`.
+
+One lane fills the window. Pinch two fingers together, or press Cmd+Option+O, for the
+overview, which shows every lane that has something open, small. There, **New lane**
+makes one, a click on a lane's name renames it, and you drag islands from lane to lane or
+onto New lane. Click an island, spread two
+fingers or press Escape to go back in; the arrow keys and Return work there too. An
+island's right-click menu moves it as well, under Move to lane. To go from
+lane to lane, swipe up or down with two fingers between or around the islands, or
+press Cmd+Option+1 to 9, which count the lanes as the sidebar lists them. With a Space picked,
+all of this stays inside that Space.
+After a click on the empty ground nothing has the keyboard,
+and swiping up or down goes from lane to lane from anywhere; just type, or click an
+island, to go on writing.
+
+Click a chat or a terminal in the sidebar to go to it, or to open it in its lane beside what is
+open there. One from Ungrouped opens by itself, full size. A new chat or terminal opens in the
+lane you are in, beside the island you are using.
+
+Web pages: a link in a chat or a terminal opens its page beside it, and **Browser** in the
+sidebar's ☰ menu opens a new one beside the island you are using. The page's bar has back,
+forward, reload and the address: click it, or press Cmd+L, to type another one. Cmd+F finds
+something in the page, and Cmd and plus, minus or 0 change its size. Right-click the bar for
+**History** (Cmd+Y), **Copy address**, **Open in default browser** and **Open in Classic**. The
+pages are the tabs of the project's Browser in Classic, with the same sign-ins and the same
+history, so closing one closes it there too. A page that has been out of view for its Browser
+sleeps after time sleeps, as in Classic, and loads again when you come back to it. A
+page goes along when the chat it was opened from moves to another lane, unless you moved the page
+yourself. Swiping sideways over a page that can scroll that way scrolls it first; at its edge the
+lane moves. Flow always draws pages inside its window, whatever Settings > Browser > Pages > Draw
+web pages in the window says, which is for Classic. A page that can't be drawn says so and offers
+to open in Classic.
+
+An agent opens in the view you chose in Settings > Agents, and its island's right-click
+menu has **Terminal View** and **Chat View** to change over. A terminal in an island works
+as it does in Classic: two fingers up or down scroll its history, and sideways they move
+the lane. The same terminal can be open in Classic too; the window you use sets its size.
+
+Inside a lane, swipe sideways with two fingers to move along it; click a slice at the
+edge to bring that island in. Drag an island by its bar to move it, above or below
+another one too, or onto another one to join them as tabs. Drag the gap between two
+islands to share the room differently, or double-click it to even them out. The buttons
+on an island's bar fill the window with it or close it. Closing an island never closes its
+chat. A terminal without a chat ends with its island, as with a tab in Classic, and
+`confirmSessionClose` decides whether Ghostex asks first. When you close a chat itself and take
+that back with **Undo** (Cmd+Z), its island comes back where it was, as a tab again if it was one.
+With Animations (Settings > Window & Layout > Panels) set to Off, islands go straight to their place.
+
+Keys: the Focus Left, Right, Up and Down hotkeys move between islands, and up and down
+between lanes at a lane's edge; Shift with them moves the island
+(Cmd+Option+Shift+arrows), Cmd+Option+Return fills the window, Cmd+Option+M joins the
+island as a tab with the one above or before it, and Close Tab closes it.
+
+Lanes from a terminal, or by asking any agent: `ghostex lanes` lists the lanes with their
+chats, `ghostex lanes merge "Site" --into "Shop"` puts one in another, and `new`,
+`rename`, `split`, `delete`, `move`, `add`, `remove`, `coordinator`, `hide` and `unhide` do the rest
+(`ghostex lanes --help`). Every change says how to take it back: `ghostex lanes undo`
+undoes the last one, and `ghostex lanes history` shows who made which change, you, Flow or
+another agent, and when. The list of lanes also says who put a chat where it is.
+
+The Inbox works in Flow too: its row under **New chat** opens it in the strip's place, and a
+click on one of its rows opens that chat as an island. **Catch up** goes from island to island.
+
+The views, browser tabs, the Commands pane, Claude cloud sessions and Cloud Boxes still
+open in Classic, and opening a view from the rail or a link switches back to it.
+Popout is not in Flow yet either; popups you have open come back with Classic.
+
+Related settings: `islandsEnabled`, `preferredAgentInterface`, `confirmSessionClose`,
+`panelAnimationSpeed`.
 
 ## Updates (Settings > Updates)
 
@@ -12523,7 +12700,7 @@ app lifecycle, server requests, session links, extension panels and a few more) 
 warnings, errors, and crashes are always captured. Both rows are Power User Flags: they show
 on Experience > Advanced, or while one of them is changed; otherwise the page says how to see
 them. Use agent hooks (`useAgentHooks`) moved from this page to Settings > Agents > Power User
-Flags, under Read live status (see Agent Hooks).
+Flags (see Agent Hooks).
 Open the page with `ghostex settings open --tab debugging`.
 Settings that depend on a setting above them have an indented ↳ before their
 name. They appear when the parent setting enables them.

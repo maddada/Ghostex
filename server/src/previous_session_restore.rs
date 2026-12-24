@@ -31,6 +31,9 @@ const RESTORED_RUNTIME_KEYS: &[&str] = &[
     "accountSlot",
     "accountProvider",
     "accountPolicyOverride",
+    crate::accounts::space_pool::PICK_KEY,
+    crate::flow_lanes::MADE_IN_KEY,
+    crate::flow_agent::FLOW_CHAT_KEY,
     "agentModelPin",
     "agentName",
     "agentSessionPath",
@@ -245,6 +248,11 @@ pub fn restore_previous_session_with_db(
             (project_id, session_id),
             (&restored_project, &restored_id),
         );
+        crate::session_chat_draft_versions::carry_unsent(
+            db,
+            (project_id, session_id),
+            (&restored_project, &restored_id),
+        )?;
         crate::coordinators::carry_role_addresses_on_restore(
             db,
             repository.server_id.as_str(),

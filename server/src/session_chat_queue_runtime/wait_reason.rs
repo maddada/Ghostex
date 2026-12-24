@@ -124,14 +124,14 @@ impl WaitReason {
             Self::Starting => "Waiting for the agent to start.",
             Self::Compacting => "Waiting for the agent to finish compacting the conversation.",
             Self::Working => "Delivers when the current reply ends.",
-            Self::TerminalDraft => "Sends when you finish typing and the terminal input is empty.",
+            Self::TerminalDraft => "There is unsent text in Terminal view. This sends once that is sent or cleared.",
             Self::Answer => "Waiting for you to answer the agent's question.",
             Self::Settling => "Delivers once the current reply finishes.",
             Self::InputBox(InputBoxStep::Reading) => {
                 "Waiting: the agent's input box can't be read yet, trying again."
             }
             Self::InputBox(InputBoxStep::Repainting) => {
-                "Waiting: the agent's input box can't be read yet, asking it to redraw its screen."
+                "Getting the agent ready. Your message sends in a moment."
             }
             Self::InputBox(InputBoxStep::SendingAnyway) | Self::Retrying => {
                 "Waiting: the agent's input box can't be read yet, trying to send anyway."

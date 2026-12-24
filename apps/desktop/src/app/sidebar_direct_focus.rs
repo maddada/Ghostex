@@ -22,6 +22,11 @@ impl GhostexGpuiApp {
         sidebar_session_id: &str,
         cx: &mut gpui::Context<Self>,
     ) -> NativeSidebarClickReaction {
+        // Islands opens the session where the store's focus of this click ends (islands/open.rs).
+        #[cfg(not(ghostex_web))]
+        if self.islands_on() {
+            return NativeSidebarClickReaction::NotApplied;
+        }
         let switched_project =
             self.swap_native_sidebar_click_workspace_project(sidebar_session_id, cx);
         let keep_view = switched_project && self.native_sidebar_click_keeps_remembered_view();

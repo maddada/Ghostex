@@ -58,6 +58,7 @@ mod usage_summary;
 #[cfg(unix)]
 pub(crate) use process_login::process_arguments;
 pub(crate) use process_login::process_launch;
+pub(crate) use space_pool::{describe_for_space, rows_for_space};
 pub(crate) mod autopilot_reset;
 pub(crate) mod queued_switch;
 pub(crate) mod quota_wait;
@@ -74,6 +75,8 @@ pub(crate) mod runtime;
 pub(crate) mod session_identity;
 pub(crate) mod setup;
 pub(crate) mod setup_terminal;
+pub(crate) mod space_hold;
+pub(crate) mod space_pool;
 pub(crate) mod store;
 pub(crate) mod switch_progress;
 pub(crate) mod test_server_home;

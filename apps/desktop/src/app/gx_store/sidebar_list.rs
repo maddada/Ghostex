@@ -487,6 +487,10 @@ impl GhostexGpuiApp {
             self.gx_store.sidebar_list.counters.idle += 1;
             return;
         }
+        #[cfg(not(ghostex_web))]
+        if self.gx_store_flow_holds_update(cx) {
+            return;
+        }
         self.gx_store.sidebar_list.last_focus = Some(self.gx_store.core.focus().clone());
         // Before the generation is read: pruning is a change to the sidebar's own state and the
         // inputs have to carry it.
@@ -908,7 +912,9 @@ impl GhostexGpuiApp {
             .sidebar_list
             .last_inputs
             .settings
-            .unified_sidebar;
+            .unified_sidebar
+            // Ghostex Flow draws the rail's lists itself, never the Unified one.
+            && !self.islands_on();
         let show_relative_time = self.gx_store.sidebar_list.show_relative_time();
         let label_deadline = (!unified_sidebar && self.gx_store_sidebar_list_ready())
             .then(|| {

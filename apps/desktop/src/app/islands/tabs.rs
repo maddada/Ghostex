@@ -1,0 +1,178 @@
+//! The tabs in the bar of an island that holds several: how wide each of them is, and whether there
+//! is room for its title or only for its icon.
+
+use ghostex_islands_core::{Action, DragSource, Tile};
+use gpui::{
+    AnyElement, Context, InteractiveElement as _, IntoElement as _, MouseButton, MouseDownEvent,
+    ParentElement as _, Role, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px,
+};
+
+use super::bar::{DOT, RADIUS, TEXT, button, dot, face_icon, text_width, title};
+use super::stage::{CloseAsked, IslandsStage};
+use crate::app::helpers::*;
+
+const HEIGHT: f32 = 26.0;
+const MOST: f32 = 180.0;
+const PAD: f32 = 9.0;
+const ICON: f32 = 13.0;
+const GAP: f32 = 6.0;
+const CLOSE: f32 = 16.0;
+/// Narrower, a tab has its icon only.
+const WITH_DOT: f32 = ICON + GAP + DOT;
+/// Between two tabs.
+pub(super) const BETWEEN: f32 = 2.0;
+/// About three letters and the "…". A title that is longer and has less room than this is left out.
+const LETTERS: f32 = 34.0;
+
+/// Whether a title of this width is worth showing in this room.
+pub(super) fn readable(title: f32, room: f32) -> bool {
+    room >= title.min(LETTERS)
+}
+
+/// A tab without its title.
+fn bare(dot: bool) -> f32 {
+    2.0 * PAD + ICON + if dot { GAP + DOT } else { 0.0 }
+}
+
+/// How much of `room` each tab's title gets, `None` for one that has to go without. Each tab is the
+/// width of its title and whether it has a dot. While there is not enough for all, the active one
+/// comes first, and long titles give way before short ones.
+fn titles(tabs: &[(f32, bool)], active: usize, room: f32) -> Vec<Option<f32>> {
+    let between = BETWEEN * tabs.len().saturating_sub(1) as f32;
+    let bare_ones: f32 = tabs.iter().map(|(_, dot)| bare(*dot)).sum();
+    let mut left = room - between - bare_ones;
+    let whole = |i: usize| {
+        let (title, dot) = tabs[i];
+        title.min(MOST - bare(dot) - GAP)
+    };
+    let others = (0..tabs.len()).filter(|i| *i != active);
+    let mut shown = Vec::new();
+    for i in std::iter::once(active).chain(others) {
+        let least = GAP + whole(i).min(LETTERS);
+        if i < tabs.len() && least <= left {
+            left -= least;
+            shown.push(i);
+        }
+    }
+    // What is left goes to the titles that are still cut, the shortest first, so none gets more
+    // than it can use.
+    let mut out = vec![None; tabs.len()];
+    left += shown.iter().map(|i| whole(*i).min(LETTERS)).sum::<f32>();
+    shown.sort_by(|a, b| whole(*a).total_cmp(&whole(*b)));
+    for (n, i) in shown.iter().enumerate() {
+        let title = whole(*i).min(left / (shown.len() - n) as f32);
+        left -= title;
+        out[*i] = Some(title);
+    }
+    out
+}
+
+impl IslandsStage {
+    /// The tabs of `tile`, in `room` points.
+    pub(super) fn tabs(
+        &self,
+        tile: &Tile,
+        room: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let wants = tile.tabs.iter().map(|tab| {
+            let face = self.face(tab.content.id);
+            face.map_or((0.0, false), |face| {
+                (text_width(&face.title, TEXT, window), face.dot.is_some())
+            })
+        });
+        let wants = wants.collect::<Vec<_>>();
+        // Too many even for their icons: they share what there is.
+        let share = (room / tile.tabs.len().max(1) as f32 - BETWEEN).max(0.0);
+        let titles = titles(&wants, tile.active, room);
+        let tabs = titles.into_iter().zip(wants).enumerate();
+        tabs.filter_map(|(i, (title, (whole, _)))| self.tab(tile, i, (title, whole), share, cx))
+            .collect()
+    }
+
+    /// `title` is the room for it, if there is any, and how wide all of it would be.
+    fn tab(
+        &self,
+        tile: &Tile,
+        i: usize,
+        (room, whole): (Option<f32>, f32),
+        most: f32,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let (island, tab) = (tile.id, tile.tabs.get(i)?);
+        let (id, active) = (tab.id, i == tile.active);
+        let face = self.face(tab.content.id)?;
+        let tip = face.title.clone();
+        let dotted = face.dot.is_some();
+        let width = room.map_or(bare(dotted).min(most), |room| bare(dotted) + GAP + room);
+        // Only an icon wide, it has no place for the button beside what selects it.
+        let over = self.hovered_tab == Some(id) && !self.scene.away_from_lane();
+        let closes = over && room.is_some();
+        // The button takes the dot's place, and the rest of what it needs from the title.
+        let end = CLOSE - if dotted { DOT } else { -GAP };
+        let room = room.map(|room| if closes { room - end } else { room });
+        let room = room.filter(|room| readable(whole, *room));
+        let tab = div()
+            .id(("tab", id.0))
+            .role(Role::Tab)
+            .aria_label(face.title.clone())
+            .aria_selected(active)
+            .flex_none()
+            .w(px(width))
+            .h(px(HEIGHT))
+            .overflow_hidden()
+            .flex()
+            .items_center()
+            .gap(px(GAP))
+            .rounded(px(RADIUS))
+            .map(|tab| match room.is_some() || closes {
+                true => tab.px(px(PAD)),
+                false => tab.justify_center(),
+            })
+            .map(|tab| {
+                if active {
+                    tab.bg(titlebar_active_segment_color())
+                } else {
+                    tab.opacity(0.68)
+                        .hover(|tab| tab.opacity(1.0).bg(titlebar_button_hover_color()))
+                }
+            })
+            .on_hover(cx.listener(move |stage, over: &bool, _, cx| {
+                if *over || stage.hovered_tab == Some(id) {
+                    stage.hovered_tab = over.then_some(id);
+                    cx.notify();
+                }
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |stage, event, window, cx| {
+                    cx.stop_propagation();
+                    stage.grab(DragSource::Tab(island, i), event, window, cx);
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |stage, event: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    stage.show_menu(DragSource::Tab(island, i), event.position, window, cx);
+                }),
+            )
+            .tooltip(move |window, cx| titlebar_tooltip(tip.clone(), window, cx))
+            .children(face_icon(face, ICON))
+            .children(room.map(|_| title(face, TEXT).flex_1()))
+            .when(room.is_none() && closes, |tab| tab.child(div().flex_1()))
+            .children(face.dot.filter(|_| !closes && width >= WITH_DOT).map(dot))
+            .when(closes, |tab| {
+                tab.child(
+                    button("tab-close", "titlebar/x.svg", 11.0, CLOSE, "Close tab", "").on_click(
+                        cx.listener(move |_, _, _, cx| {
+                            cx.emit(CloseAsked(Action::CloseTab(island, i)));
+                        }),
+                    ),
+                )
+            });
+        Some(tab.into_any_element())
+    }
+}

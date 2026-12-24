@@ -1,6 +1,6 @@
 //! How often Chromium paints a windowless page: driven in lockstep with GPUI's display link
 //! (`external_begin_frame_enabled = 1`, `SendExternalBeginFrame`) whenever Windowless web views is
-//! on, so pages animate and scroll at the display's full refresh rate (120Hz on ProMotion Macs and
+//! on or the page is an island's, so pages animate and scroll at the display's full refresh rate (120Hz on ProMotion Macs and
 //! high-refresh Linux/Windows displays) without being downgraded to 60Hz by Chromium's Viz
 //! `FrameIntervalDecider`.
 //!
@@ -64,15 +64,9 @@ const PAINT_TAIL: Duration = Duration::from_millis(250);
 /// Chromium actually paints a new frame.
 pub(crate) const EXTERNAL_BEGIN_FRAME_IDLE_PROBE: Duration = Duration::from_millis(125);
 
-/// Whether windowless pages use GPUI's display link (`external_begin_frame_enabled = 1` +
-/// `SendExternalBeginFrame`) rather than Chromium's internal offscreen timer.
-///
-/// Active whenever Windowless web views is on (macOS, Linux, Windows). Set
-/// `GHOSTEX_CEF_EXTERNAL_BEGIN_FRAME=0` to revert to Chromium's internal timer for diagnostics.
-pub(crate) fn external_begin_frame() -> bool {
-    if !crate::cef::windowless_pages() {
-        return false;
-    }
+/// `GHOSTEX_CEF_EXTERNAL_BEGIN_FRAME=0` leaves every page to Chromium's internal timer, for
+/// diagnostics.
+fn external_begin_frame_allowed() -> bool {
     static DISABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     !*DISABLED.get_or_init(|| {
         std::env::var("GHOSTEX_CEF_EXTERNAL_BEGIN_FRAME").is_ok_and(|value| {
@@ -112,12 +106,9 @@ fn raw_display_hz(refresh: Option<Duration>) -> c_int {
     (hertz as c_int).clamp(MIN_DISPLAY_FRAME_RATE, MAX_DISPLAY_FRAME_RATE)
 }
 
-/// The frame rate a windowless page targets on a display that refreshes every `refresh`; `gpu` is
+/// The frame rate a driven page targets on a display that refreshes every `refresh`; `gpu` is
 /// whether its frames arrive as shared textures.
-pub(crate) fn display_frame_rate(refresh: Option<Duration>, gpu: bool) -> c_int {
-    if !crate::cef::windowless_pages() {
-        return OFFSCREEN_FRAME_RATE;
-    }
+fn driven_frame_rate(refresh: Option<Duration>, gpu: bool) -> c_int {
     let display_hz = raw_display_hz(refresh);
     if gpu {
         return display_hz;
@@ -146,6 +137,10 @@ struct ExternalBeginFrameState {
 
 /// One page's frame rate as last told to Chromium, external BeginFrame pacing, and trace counters.
 pub struct PageFrameRate {
+    /// The page is drawn in step with the display, with frames that stay on the GPU. Every page is
+    /// while Windowless web views is on, and a page in an island always; otherwise a chat extension
+    /// slot, which runs on Chromium's own timer at 60 with CPU frames.
+    driven: bool,
     asked: AtomicI32,
     cef_paints: AtomicU32,
     gpu_paints: AtomicU32,
@@ -155,9 +150,10 @@ pub struct PageFrameRate {
     external: Mutex<ExternalBeginFrameState>,
 }
 
-impl Default for PageFrameRate {
-    fn default() -> Self {
+impl PageFrameRate {
+    pub(super) fn new(driven: bool) -> Self {
         Self {
+            driven,
             asked: AtomicI32::new(OFFSCREEN_FRAME_RATE),
             cef_paints: AtomicU32::new(0),
             gpu_paints: AtomicU32::new(0),
@@ -170,6 +166,25 @@ impl Default for PageFrameRate {
 }
 
 impl PageFrameRate {
+    pub(crate) fn driven(&self) -> bool {
+        self.driven
+    }
+
+    /// Whether GPUI's display link starts the page's frames (`external_begin_frame_enabled = 1` +
+    /// `SendExternalBeginFrame`) rather than Chromium's internal offscreen timer.
+    pub(crate) fn external_begin_frame(&self) -> bool {
+        self.driven && external_begin_frame_allowed()
+    }
+
+    /// The frame rate the page targets on a display that refreshes every `refresh`.
+    pub(crate) fn display_frame_rate(&self, refresh: Option<Duration>, gpu: bool) -> c_int {
+        if self.driven {
+            driven_frame_rate(refresh, gpu)
+        } else {
+            OFFSCREEN_FRAME_RATE
+        }
+    }
+
     fn min_interval_for_rate(rate: c_int, display_hz: c_int) -> Duration {
         let hz = (rate.max(1)) as f64;
         if rate < display_hz {
@@ -197,12 +212,23 @@ impl PageFrameRate {
         }
     }
 
+    /// Chromium was asked for a frame in the last `time`.
+    pub(crate) fn asked_within(&self, time: Duration) -> bool {
+        let state = self
+            .external
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        state
+            .last_begin_frame
+            .is_some_and(|last| last.elapsed() < time)
+    }
+
     /// Extends full display-rate BeginFrame pacing for `duration`. BeginFrames themselves are
     /// sent only on GPUI's display-link paint (`tick_external_begin_frame`) or the idle probe,
     /// never out-of-phase from input handlers, so Chromium never sees overlapping
     /// `IssueExternalBeginFrame` calls.
     fn note_activity(&self, duration: Duration) {
-        if !external_begin_frame() {
+        if !self.external_begin_frame() {
             return;
         }
         let deadline = Instant::now() + duration;
@@ -240,7 +266,7 @@ impl PageFrameRate {
         awaiting_frame: bool,
     ) -> bool {
         let display_hz = raw_display_hz(refresh);
-        let rate = display_frame_rate(refresh, gpu || awaiting_frame);
+        let rate = self.display_frame_rate(refresh, gpu || awaiting_frame);
         let prev = self.asked.swap(rate, Ordering::Relaxed);
         if prev != rate {
             // Even with external_begin_frame_enabled, CEF's CefVideoConsumerOSR still sets
@@ -285,7 +311,7 @@ impl PageFrameRate {
     /// if a caret blinked or an animation/video started, Chromium paints and wakes GPUI back to
     /// full display rate.
     pub(crate) fn idle_probe(&self, browser: &cef::Browser) {
-        if !external_begin_frame() {
+        if !self.external_begin_frame() {
             return;
         }
         let now = Instant::now();
@@ -321,7 +347,7 @@ impl PageFrameRate {
 
     /// Counts a frame Chromium painted (`gpu` for a shared texture).
     pub(crate) fn note_cef_paint(&self, gpu: bool) {
-        if external_begin_frame() {
+        if self.external_begin_frame() {
             let mut state = self
                 .external
                 .lock()
@@ -355,7 +381,7 @@ impl PageFrameRate {
         *start = Some(now);
         let seconds = elapsed.as_secs_f64();
         let per_second = |counter: &AtomicU32| counter.swap(0, Ordering::Relaxed) as f64 / seconds;
-        if external_begin_frame() {
+        if self.external_begin_frame() {
             eprintln!(
                 "ghostex-frame-rate: page {page} external BF {:.1}/s (target {} fps); Chromium painted {:.1}/s ({:.1}/s GPU); GPUI drew the page {:.1}/s",
                 per_second(&self.begin_frames),

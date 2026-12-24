@@ -19,9 +19,17 @@ impl GhostexGpuiApp {
             self.open_custom_link_page_externally();
             return;
         }
-        let Some(tab) = self.browser_tabs.active_tab_for_pane(pane_id) else {
+        let Some(tab) = self.browser_tabs.active_tab_for_pane(pane_id).cloned() else {
             return;
         };
+        self.open_browser_page_externally(&tab, cx);
+    }
+
+    pub(crate) fn open_browser_page_externally(
+        &mut self,
+        tab: &BrowserTab,
+        cx: &mut gpui::Context<Self>,
+    ) {
         match self.browser_tab_system_browser_url(&tab.url, tab.remote_machine_id.as_deref()) {
             Ok(url) => {
                 let _ = gpui_open_external_http_url(&url);
