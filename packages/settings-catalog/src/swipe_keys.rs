@@ -7,7 +7,7 @@
 
 use crate::json::J;
 use crate::rows::{option, row, section, Section, SettingOption};
-use crate::{hotkey_label, Platform};
+use crate::{hotkey_words, Platform};
 
 /// Moving around Flow: a swipe in any direction, or a mouse wheel from lane to lane.
 pub const FLOW_KEY: &str = "flowSwipeKeys";
@@ -141,29 +141,10 @@ pub fn options(platform: Platform) -> Vec<SettingOption> {
         .collect()
 }
 
-/// `⌥ Option` for one key on a Mac, where the sign alone is easy to miss; `⌥⇧` for several, and
-/// `Alt+Shift` elsewhere.
+/// The keys in words: `Option` or `Option+Shift` on a Mac, `Alt+Shift` elsewhere. Settings draws
+/// their icons in front.
 pub fn keys_label(value: &str, platform: Platform) -> String {
-    if platform != Platform::MacOs {
-        // Not `hotkey_label`: it reads Ctrl beside Command as Alt, and there is no Command here.
-        return value
-            .split('+')
-            .map(|key| match key {
-                "ctrl" => "Ctrl",
-                "alt" => "Alt",
-                _ => "Shift",
-            })
-            .collect::<Vec<_>>()
-            .join("+");
-    }
-    let name = match value {
-        "cmd" => " Command",
-        "ctrl" => " Control",
-        "alt" => " Option",
-        "shift" => " Shift",
-        _ => "",
-    };
-    format!("{}{name}", hotkey_label(value, platform))
+    hotkey_words(value, platform)
 }
 
 /// The group with its rows, each with its options, in the order of [`SETTING_KEYS`].

@@ -239,3 +239,15 @@ impl GhostexGpuiApp {
             .into_any_element()
     }
 }
+
+/// What a list without a row says in Ghostex Flow, whose New lane and New chat are above it.
+pub(super) fn nothing_here_row(appearance: &SidebarAppearance) -> AnyElement {
+    let scale = appearance.scale;
+    h_flex()
+        .h(px(super::session_list::SESSION_HEIGHT * scale))
+        .px(px((super::session_list::SESSION_INSET_X + 5.0) * scale))
+        .text_size(px(super::appearance::SIDEBAR_NOTE_TEXT_SIZE * scale))
+        .text_color(appearance.muted)
+        .child(ghostex_i18n::tr("Nothing here yet"))
+        .into_any_element()
+}

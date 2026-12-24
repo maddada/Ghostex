@@ -18,14 +18,21 @@ close it; it stays open as you move the pointer across other rows. Long menus
 scroll vertically to keep every action reachable, without a horizontal
 scrollbar.
 
-In a right-click or ⋯ menu the common actions have one letter underlined. Press
-it while the menu is open to do that action, or to open its submenu, where the
-letters work too. In English that is S for Snooze, D for Dismiss, R for Rename
-and C for Copy, unless another action in the same menu has that letter: the
-underline always shows the right one. A letter never skips a confirmation: when
+In a right-click or ⋯ menu the common actions show one gray letter at the right.
+Press it while the menu is open to do that action, or to open its submenu, where
+the letters work too. In English that is S for Snooze, D for Dismiss, R for
+Rename and C for Copy, unless another action in the same menu has that letter:
+the menu always shows the right one. An action with a hotkey of its own shows
+that hotkey instead, and the letter still works while the menu is open. A letter never skips a confirmation: when
 the row asks "Are you sure?", press Enter or click it. The arrow keys, Enter and
 Escape work as before, and menus with a search box still take what you type as a
 search. The letters are fixed and need no setup.
+
+Hotkeys are drawn as small key icons side by side everywhere in the app. On
+Windows and Linux, Ctrl is an outlined key with a C, Alt an outlined key with an A, and
+the Windows or Super key four panes; a spark is Ctrl, Alt, Shift and Super held
+together. On a Mac they are the usual Mac symbols. Settings > Hotkeys writes each
+hotkey in words beside its icons, and searching it for "ctrl" or "alt" works.
 
 ## Views (tabs in the view panel)
 
@@ -1301,6 +1308,16 @@ Sleep Inactive and Close Inactive leave sessions with unanswered question cards
 awake, for every agent, as well as sessions that are working, waiting for
 approval or running a background shell. A session's More > Sleep Below
 also skips unanswered question cards, approvals and background shells.
+**Dragging a chat to another project** changes only where it stands in the list:
+drop it on the project's header or its rows. It keeps working in its own project,
+whose name stands beside it in grey, and an agent that is working carries on.
+Drop it between two projects, at the edge of one or in the empty space under the
+list, and it stands on a line of its own, with the threads it started. Coordinators
+and threads can go too. The notice after it has Undo, and a drop on the chat's own
+project, or **Back to** with that project's name in its right-click menu, puts it
+back. The same menu has **Show under project**, a list of your projects and No project
+to put the chat with, and **Its own line**. To make a chat work in another project, use
+**Move to project** in that menu.
 Click a project header (or the chevron beside it) or a group header to expand
 or collapse it; rename a group from its right-click menu.
 Sessions groups gather some of a project's sessions under a header of their
@@ -1321,10 +1338,8 @@ reads "Are you sure?" after the first click and closes the group's sessions too
 on the second. Dragging a session onto another of its project's groups,
 or onto the project's list, does the same (its header, its rows, or a heading
 such as the project's Sessions heading, even while that heading is collapsed;
-a pinned session stays pinned), and dropping it in the empty space
-at the bottom of the sidebar puts it in the last session group when that group
-belongs to the session's project; the group that would take it lights up while
-you drag. A session stays within its own project's groups. A project's session
+a pinned session stays pinned); the group that would take it lights up while
+you drag. A project's session
 groups sit indented under it with a guide line and hide while the project is
 collapsed; the collapsed project still shows when one of their agents is
 working or needs you. Collapse All in the ☰ menu folds the projects and
@@ -1603,6 +1618,11 @@ To jump straight to a Space, press Ctrl+1 to 9 on a Mac (Cmd+Option+Shift+1 to 9
 still works there too) or Ctrl+Alt+1 to 9 on Windows and Linux, for the
 first to ninth Space in the order the Space row shows them; rebind them under
 Go to Space 1-9 in Settings > Hotkeys.
+**Home** is always the first Space, with a house as its icon, and can't be removed.
+Ghostex AI is there, with a row for each computer, and so is No project with the
+chats that belong to no project. It takes no projects of yours: they stay in your
+other Spaces, whose places and hotkeys don't change. With Spaces turned off,
+Ghostex AI and No project are at the top of the list.
 **Active projects** is the star at the start of the Space row, before your
 Spaces. Click it to see, in one list, the projects you are working on from
 every Space and every connected computer: any project with a session working,
@@ -2952,7 +2972,7 @@ the ids).
 A long message you sent (more than 20 lines or 2,000 characters, such as a
 pasted log) shows its first lines with Show more under them; Show less folds it
 again. Copy still copies the whole message.
-Unsend: every message you send from a chat box waits 3 seconds before the agent gets
+Unsend: every message you send from a chat box waits 5 seconds before the agent gets
 it. It shows in the chat right away, with an arrow, a countdown and three dots beside it.
 Click the arrow (tap it on the phone), or press Esc or Ctrl+Z (Cmd+Z on a Mac), to get it
 back in the chat box with its pictures, files and tags, after anything you typed since. Ctrl+Z does this only while the chat box is empty, since it undoes typing
@@ -2964,7 +2984,7 @@ their order, and a waiting message still goes if you close the window or quit. A
 to an agent's question, side chats, Send now, and messages from agents or the
 `ghostex` command go right away. To turn it off, choose Turn off Unsend under the three
 dots, or use Settings > Chat > Unsend (`chatUnsend`, on by default); type how long
-messages wait in Unsend for (`chatUnsendSeconds`, 3 by default, 1 to 60). Both sync
+messages wait in Unsend for (`chatUnsendSeconds`, 5 by default, 1 to 60). Both sync
 across your computers and phone. The keys are Unsend (`unsendMessage`) and Send now, skip
 the wait (`sendWaitingNow`) in Settings > Hotkeys; Esc always unsends. With an approval
 card up, the first Esc takes the waiting message back and the next one denies the approval.
@@ -6989,7 +7009,7 @@ drawn with its computer icon, this computer first.
   project's **New Chat**, a coordinator from the sidebar's menu (New > Coordinator,
   then No project in the draft's project choice), and a terminal in the home
   folder with `ghostex create-session --no-project` (`ghostex create-agent
-  --no-project` starts a chat). It sits at the top of the Space it is in, or of every Space with
+  --no-project` starts a chat). It is at the top of Home, the first Space, or of every Space with
   **Show Ghostex AI on all Spaces** (Settings > Agents > Home folder, a Power User Flag).
 - **First open**: before Ghostex AI runs, its row says "Start here". Click it
   and Ghostex AI starts on your default agent (Settings > Agents, the one setup
@@ -7099,7 +7119,7 @@ session id where it can (`S90:P5nmc:G0ns9`). The old ref keeps working: a
 coordinator's threads, linked work items, Grok Bot relays and anyone messaging
 it by the old ref still reach it, and `ghostex` commands find it by either ref.
 
-**Move to project**: a chat in No project can move into one of your projects
+**Move to project**: a chat can move into another of your projects
 on the same computer: right-click it in the sidebar (on the phone, long press)
 and pick **Move to project**, then the project. It moves at once and opens in that
 project's folder under a new session ref, as the same chat: a line says it moved, and
@@ -11984,7 +12004,8 @@ changes nothing in either, and each window remembers what was open in it. The fi
 Flow opens with the chat you had open in Classic.
 
 Lanes in the sidebar: Flow lists the lanes of the Space you picked, the same Spaces as in
-Classic, each with its chats under it. They come in the order Classic has their
+Classic, each with its chats under it. Projects you put in a Group are one lane, and dropping a
+project on another in Classic makes them one. They come in the order Classic has their
 projects until you drag one. A lane's row is its coordinator, with the crown, and a
 click on it goes to the lane and opens the coordinator. A lane without one opens an empty
 chat, and your first message there starts its coordinator. Point at the crown and click the
@@ -11993,13 +12014,22 @@ unsent message. When two lanes have the same name, rest the pointer on one to se
 An open lane has its pinned chats under **Pinned** and the others under **Chats**. The threads its
 coordinator started are under **Threads** on top, folded until you click it, with how many work or
 wait for you; the older ones are behind a row at its end, as in Classic. A lane with nothing pinned
-and no threads lists its chats without headings. A lane with many chats keeps
-the resting ones behind a row at the end of Chats, and a chat you park or snooze goes there at once; the row
-says how many older, parked and snoozed chats it holds.
-**Ungrouped** is always last and holds the chats in no lane: **Recent** has the ones that
-run or wait for you and the new ones you have not written in yet, **More chats** all the others,
-then the web pages open in no lane. Point at a lane or at Ungrouped and click **+** for a new chat
-there. The chat with Ghostex AI is not listed: it opens with its button on the rail.
+and no threads lists its chats without headings. All its chats are listed, however old, and the ones
+you park or snooze have headings of their own, as in Classic.
+
+The rest of the list works as in Classic too. Drag a chat to change its place in its lane, or onto
+Pinned to pin it. **Sort & Filter** in the sidebar's ☰ menu has Session order, Pinned order and the
+tags, and, with other computers connected, **Show only computers** to list the chats of some
+computers alone. **Collapse All**, below it, folds every lane. Cmd-click or Shift-click chats to
+select several, then right-click one for what to do with all of them. A lane's name stays in view
+while you scroll through its chats, its arrow beside the new chat button picks what to start in the
+lane, and its right-click menu has **Sleep Inactive** and **Close Inactive**.
+
+**Home**, the first Space (see Spaces), holds what is in no lane: Flow's own row, **Ghostex AI** with
+a row for each computer, and under **No project** the chats without a lane: **Recent** has the ones
+that run or wait for you and the new ones you have not written in yet, **More chats** all the others,
+and **Web pages** the pages open in no lane. Point at a lane or at No project and click **+** for a new
+chat there. **New chat** in another Space starts one in the project you are in.
 
 The rail's **Hermes**, **GBots** and **Autopilot** buttons work as in Classic: their list takes the
 place of the lanes, and a chat you click there opens as an island. The same button again, or the
@@ -12007,14 +12037,19 @@ place of the lanes, and a chat you click there opens as an island. The same butt
 
 Putting lanes together: drag a lane onto another one and they become one lane with the chats
 of both. Drop it between two lanes to move it, or on a Space's button to put it in that Space.
-Drag a chat onto a lane to put it there, or onto Ungrouped to take it out. Escape cancels a drag,
+Drag a chat onto a lane to put it there. That changes only its place: it keeps working in its own
+project, whose name stands beside it in grey. Drop it between two lanes, at the edge of one or in the
+empty space under the list, and it gets **a lane of its own**, which is that chat's one row; the
+threads it started go along, later ones too. To drop it in another Space, hold it over that Space's
+button until it opens. To put it back, drop it on its project or right-click it and choose
+**Back to** with the project's name. Escape cancels a drag,
 and the note after a change has **Undo** (Cmd+Z does the same while it shows). A lane's
 right-click menu has New chat here, Rename, Move to Space, **Split back into projects** for one made
 of several, **Delete lane** for one you made (its chats go back to their projects' lanes) and
 **Hide**, which takes the lane off the list with its chats and closes nothing. **Show Hidden** in
 the sidebar's ☰ menu lists hidden lanes again, faded, and **Unhide** in such a lane's menu
 brings it back. Classic keeps showing its projects. A project you hid in Classic is no lane here;
-Show Hidden lists it too. A chat's menu has Move to lane.
+Show Hidden lists it too. A chat's menu has **Move to lane**, with **Its own lane** and **New lane**.
 
 **New lane**, above the lanes, asks what you are working on. As you type it offers the projects and
 chats that fit, ticked; untick what does not belong and press Return.
@@ -12030,7 +12065,7 @@ kind. Under **Connectors**, while Connectors is on, tick the connected apps its 
 others are not offered to them and are refused. **Connect something** connects an app for this Space
 alone: on here, off in your other Spaces. Under **Browser**, choose whose sign-ins its web pages
 open with: the shared ones, its own (you sign in there once, apart from your other Spaces) or one of
-your browser profiles. A chat follows the Space its lane is in, and ungrouped chats follow none. The
+your browser profiles. A chat follows the Space its lane is in, and one in no lane follows Home. The
 choices are the same on all your computers and count in Classic too, while Ghostex Flow is on in
 Settings. Agents can change them too, and can move a chat to a Space with other accounts or apps, so
 these choices keep things tidy and don't lock an agent out. In a terminal:
@@ -12043,7 +12078,7 @@ organization is on.
 
 Flow, the agent that keeps lanes organized: a chat that belongs to no project goes to the lane it
 clearly belongs to, a moment after it gets its title, and a note beside that lane says so, with
-**Undo**. When Flow is not sure, the chat stays under Ungrouped. It never moves a chat you placed
+**Undo**. When Flow is not sure, the chat stays at Home, under No project. It never moves a chat you placed
 yourself, and a chat you move back stays where you put it. While you name a new lane, Flow also
 looks for projects and chats that are about it, beyond the ones that share its words; what it finds
 joins the list, ticked only when it is sure.
@@ -12086,7 +12121,7 @@ and swiping up or down goes from lane to lane from anywhere; just type, or click
 island, to go on writing.
 
 Click a chat or a terminal in the sidebar to go to it, or to open it in its lane beside what is
-open there. One from Ungrouped opens by itself, full size. A new chat or terminal opens in the
+open there. One without a lane opens by itself, full size. A new chat or terminal opens in the
 lane you are in, beside the island you are using.
 
 Web pages: a link in a chat or a terminal opens its page beside it, and **Browser** in the

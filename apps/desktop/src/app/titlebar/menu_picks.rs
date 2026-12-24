@@ -1,4 +1,4 @@
-//! Picking a row of a dropdown or right-click menu with its underlined letter
+//! Picking a row of a dropdown or right-click menu with its letter
 //! (gx-core `menu_letters`), for the menus drawn with GPUI Kit's `PopupMenu`.
 //!
 //! CDXC:ContextMenus 2026-12-24 WHY: these menus read their letters with a keystroke interceptor,

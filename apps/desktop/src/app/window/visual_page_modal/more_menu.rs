@@ -103,6 +103,8 @@ pub(super) struct OpenMoreMenu {
     pub(super) frame: Bounds<Pixels>,
     pub(super) parent: gpui::AnyWindowHandle,
     pub(super) snooze: bool,
+    /// The page had the keyboard when the menu opened, so it gets it back after Escape.
+    pub(super) page_had_keys: bool,
 }
 
 impl GpuiVisualPageModalWindow {
@@ -216,13 +218,17 @@ impl GpuiVisualPageModalWindow {
     /// The ⋯ button: opens the menu under it, or closes it when it is open.
     pub(super) fn toggle_more_menu(&mut self, window: &Window, cx: &mut Context<Self>) {
         if self.more_menu.is_some() {
-            self.close_more_menu(cx);
+            self.dismiss_more_menu(cx);
             return;
         }
         let Some(button) = self.more_button.get() else {
             return;
         };
         // The page may hold the keyboard (a text box in it), and the menu's letters are read here.
+        let page_had_keys = self
+            .surface
+            .as_ref()
+            .is_some_and(|surface| surface.read(cx).has_keyboard());
         if let Ok(root) = crate::app::helpers::cef_parent_native_view(window) {
             crate::cef::focus_gpui_root_view(root);
         }
@@ -236,6 +242,7 @@ impl GpuiVisualPageModalWindow {
             frame,
             parent: window.window_handle(),
             snooze: false,
+            page_had_keys,
         });
         self.show_more_menu(cx);
         self.read_page_theme(cx);
@@ -348,7 +355,7 @@ impl GpuiVisualPageModalWindow {
         }
     }
 
-    /// An underlined letter pressed while the menu is up: the row it is in, in the Snooze lengths
+    /// A row's letter pressed while the menu is up: the row it is in, in the Snooze lengths
     /// when they show.
     pub(super) fn pick_more_letter(&mut self, letter: char, cx: &mut Context<Self>) {
         let Some(menu) = self.more_menu else {
@@ -384,6 +391,16 @@ impl GpuiVisualPageModalWindow {
         }
     }
 
+    /// [`Self::close_more_menu`] when the reader is still on the page: a text box they were typing
+    /// in gets the keyboard back.
+    pub(super) fn dismiss_more_menu(&mut self, cx: &mut Context<Self>) {
+        let page_had_keys = self.more_menu.is_some_and(|menu| menu.page_had_keys);
+        self.close_more_menu(cx);
+        if page_had_keys && let Some(surface) = &self.surface {
+            surface.update(cx, |surface, _| surface.focus());
+        }
+    }
+
     fn run_more_action(&mut self, action: MoreAction, cx: &mut Context<Self>) {
         if let MoreAction::Snooze = action {
             // The Snooze row opens its lengths on a press, and a press again folds them (no chat
@@ -394,7 +411,12 @@ impl GpuiVisualPageModalWindow {
             self.show_more_menu(cx);
             return;
         }
-        self.close_more_menu(cx);
+        match action {
+            MoreAction::Star | MoreAction::CopyReference | MoreAction::Theme(_) => {
+                self.dismiss_more_menu(cx)
+            }
+            _ => self.close_more_menu(cx),
+        }
         match action {
             MoreAction::ShareLink => {
                 if let Some(page_id) = self.page_id.clone() {

@@ -616,7 +616,9 @@ impl NativeChatView {
                         .flex_shrink_0()
                         .text_color(p.card_muted.opacity(0.85)),
                 )
-                .child(hint[key].as_str().unwrap_or_default().to_string())
+                .child(crate::hotkey_label::text_with_key_icons(
+                    &hint[key].as_str().unwrap_or_default().replace(" + ", "+"),
+                ))
                 .into_any_element(),
         )
     }

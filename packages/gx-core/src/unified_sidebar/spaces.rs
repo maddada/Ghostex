@@ -102,6 +102,8 @@ pub(crate) fn picked_space_scope(
     let space_id = selection.space_id().to_string();
     let label = if selection.is_active_projects() {
         crate::sidebar_view::ACTIVE_SPACE_LABEL.to_string()
+    } else if selection.is_home() {
+        crate::sidebar_view::HOME_SPACE_LABEL.to_string()
     } else {
         spaces
             .spaces
@@ -130,11 +132,8 @@ pub(crate) fn space_row_spaces(
     list_inputs: &SidebarInputs,
     machine: &MachineId,
 ) -> Option<SpacesState> {
-    let spaces = unified_machine_spaces(store, list_inputs, machine)?;
-    Some(
-        match list_inputs.host.merge_machines && machine.is_local() {
-            true => crate::sidebar_view::merged::union_spaces_of(store, list_inputs, spaces),
-            false => spaces,
-        },
-    )
+    if !crate::sidebar_view::machine_spaces::spaces_enabled_on(store, list_inputs, machine) {
+        return None;
+    }
+    crate::sidebar_view::home_space::row_spaces(store, list_inputs, machine)
 }

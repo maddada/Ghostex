@@ -45,6 +45,16 @@ pub enum FlowEdit {
     Split {
         lane: String,
     },
+    /// A lane of its own for a chat, with its threads (`own_lanes.rs`), under the lane it came from
+    /// until a `Place` says where. One that has its own lane keeps that. `lane` is as in `New`.
+    Own {
+        chat: String,
+        #[serde(default)]
+        lane: Option<String>,
+        /// The Space it goes in, when that is not the one of the lane it came from.
+        #[serde(default)]
+        space: Option<FlowSpaceRef>,
+    },
     /// `order` is the lane's Space from the top as it should be drawn, `lane` included
     /// ([`super::FlowList::place_lane`] works it out from a drop).
     Place {
@@ -125,7 +135,7 @@ impl FlowEdit {
     /// The Space it names, to give it its name.
     pub fn space_mut(&mut self) -> Option<&mut FlowSpaceRef> {
         match self {
-            Self::New { space, .. } => space.as_mut(),
+            Self::New { space, .. } | Self::Own { space, .. } => space.as_mut(),
             Self::Space { space, .. }
             | Self::SpaceAccount { space, .. }
             | Self::SpaceConnector { space, .. }
