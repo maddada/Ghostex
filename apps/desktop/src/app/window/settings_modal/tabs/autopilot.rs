@@ -474,7 +474,7 @@ impl AutopilotTab {
             p,
             "autopilotUseLimitResets",
             RowSpec::new("Use a limit reset when an account hits its limit").description(
-                "When a session Autopilot covers waits on its Claude account's usage limit and no other account has room, Autopilot uses one of that account's limit resets: the soonest-expiring one that clears the limit, once Anthropic confirms the account is at that limit. It waits if the limit lifts on its own within 30 minutes. Each use is in the security log and the bell. Off by default; only you can turn it on.",
+                "When a session Autopilot covers waits on its Claude account's usage limit and no other account has room, Autopilot uses one of that account's limit resets: the soonest-expiring one that clears the limit, once Anthropic confirms the account is at that limit. It waits if the limit lifts on its own within 30 minutes. Each use is in the Activity log and the bell. Off by default; only you can turn it on.",
             ),
             config["useLimitResets"].as_bool() == Some(true),
             None,
@@ -616,7 +616,7 @@ impl AutopilotTab {
             // User, on the old "It hasn't been needed yet" line: "why has this never been
             // needed??" It wakes only for what the rules can't settle, so the line says which.
             None => format!(
-                "Not started yet. It wakes only for what Autopilot's rules can't settle: a session still frozen after an interrupt and a reload, or (with Answer questions on) a question with no recommended choice (when it answers questions). Until then the rules handle everything. Once started, its chat shows under Autopilot in Ghostex AI.{}",
+                "Not started yet. It wakes only for what Autopilot's rules can't settle: a session still frozen after an interrupt and a reload, or (with Answer questions on) a question with no recommended choice (when it answers questions). Until then the rules handle everything. Once started, Open supervisor here opens its chat.{}",
                 if question_choice(&config) == "wait" {
                     " Questions wait for you, so they stay with you."
                 } else {
@@ -634,9 +634,8 @@ impl AutopilotTab {
                     .unwrap_or_else(|| {
                         if agent == "codex" { "Codex" } else { "Claude" }.to_string()
                     });
-                let comma = if label.contains(',') { "," } else { "" };
                 format!(
-                    "Runs on {label}{comma} under Autopilot in Ghostex AI. Woken {} time{}{}{}.",
+                    "Runs on {label}. Woken {} time{}{}{}.",
                     wakes,
                     if wakes == 1 { "" } else { "s" },
                     supervisor["lastWakeAt"]
