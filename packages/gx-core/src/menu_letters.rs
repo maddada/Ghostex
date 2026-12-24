@@ -131,7 +131,8 @@ const COMMON_ACTIONS: &[(&[&str], &str)] = &[
     (&["work"], "w"),
     (&["session details"], "d"),
     (&["share"], "s"),
-    (&["popout"], "p"),
+    (&["popout"], "po"),
+    (&["add to favorites", "remove from favorites"], "fv"),
     (&["start"], "t"),
     (&["voice call"], "v"),
     (&["bottom panel"], "b"),
@@ -176,6 +177,7 @@ const COMMON_ACTIONS: &[(&[&str], &str)] = &[
     (&["push"], "p"),
     (&["pull"], "l"),
     (&["commit & push"], "m"),
+    (&["create pr", "view pr", "create mr", "view mr"], "r"),
     (&["sync with main"], "s"),
     // Snooze's lengths.
     (&["1 hour"], "h"),
