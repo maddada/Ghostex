@@ -25,6 +25,7 @@ mod focus;
 mod focus_tests;
 mod gbot_call;
 mod hex_waiting;
+mod hey_ghostex;
 mod http;
 mod interrupted;
 mod keys;
@@ -58,6 +59,7 @@ mod when;
 
 pub(crate) use clip::{handle_voice_agent_clip_http, handle_voice_agent_text_http};
 pub(crate) use gbot_call::voice_choices as gbot_voice_choices;
+pub(crate) use hey_ghostex::handle_hey_ghostex_http;
 pub(crate) use http::{
     handle_forget_voice_agent_memory_http, handle_read_voice_agent_http,
     handle_set_voice_agent_key_http,

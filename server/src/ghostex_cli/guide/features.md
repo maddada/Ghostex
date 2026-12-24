@@ -2869,6 +2869,34 @@ your recording is safe with Try again (or Open settings); the microphone is
 greyed while that computer's engine can't transcribe, and a long press on it
 offers Transcribe previous.
 Settings: `dictateHotkeyMode`, `dictateMicrophone`, `dictateInsertSpacing` (this computer's own); Dictate's engine and language are saved by each computer's gxserver and changed in Settings > Dictation (`ghostex settings open --tab dictation`). Hotkey: Dictate (`toggleDictation`).
+Hey Ghostex lets you talk to a coordinator from any app, without opening Ghostex. It
+is off until you turn it on in Settings > Dictation > Hey Ghostex (Listen for “Hey
+Ghostex”), on macOS, Windows and Linux. It needs Hex, which writes down what you say
+on this computer. Turning it on asks you to say the name three times, so it learns
+your voice, and on a Mac it asks for Screen Recording, so you can circle things. Then
+say "Hey Ghostex" and keep talking. A card at the bottom of the screen shows your
+words, and you can draw on the screen right away: circle something and it becomes a
+numbered picture, placed in the sentence where you were. Press the arrow on the card
+to use the mouse in your apps again, and the pen to draw again. End with "over": it
+goes out after three quiet seconds, and "over" in the middle of a sentence changes
+nothing. Say "cancel" or press ✕ to stop. If the name was heard by mistake, the card
+goes away by itself after a few seconds and nothing is sent. Your words and the
+pictures go to a coordinator: the one you name, the main coordinator of the project
+you name, or the one Ghostex's Background model picks from your words and the app on
+your screen. When it could be several, the card asks "Which project is this for?";
+click one or say its name. After "Sent to …" you have ten seconds to press Undo; Open
+shows that coordinator. If there is no coordinator yet, start one first. A small tab
+at the edge of the screen shows that it listens: click it to pause or listen again,
+and drag it to another height, the other edge or another screen. While it is on, the
+microphone stays open, and only this computer listens: the sound is kept in memory
+for a few seconds and thrown away until you say the name. It stays quiet while you
+dictate, talk with the voice agent or have the computer locked. It uses Dictation's
+Microphone; with none picked it prefers the computer's own over a Bluetooth headset,
+whose sound gets worse while its microphone is open. If it often misses you, press
+Say it again under Your voice. What you said is kept in Past recordings, except when
+the name was heard by mistake. It is set for each computer, and there is no phone
+version.
+Setting: `heyGhostexEnabled` (only the user turns it on, in the Settings window).
 Read aloud speaks the agent's replies, so you can follow a session while you
 drive or walk. It is in beta and off by default: switch on Read aloud in
 Settings > Extensions > Staff picks (or the Beta tab). On the computer, point at an
@@ -5826,6 +5854,17 @@ folders left inside skills folders are moved to the same backup folder. The same
 `ghostex agent-sync status`, `ghostex agent-sync plan [--agent <id>] [--seed-main-from <agent|path>] [--pointer-policy <replace|prepend|leave-alone>]`, and
 `ghostex agent-sync apply --yes [--agent <id>] [--group <group>...]
 [--prune-lock] [--seed-main-from <agent|path>] [--pointer-policy <replace|prepend|leave-alone>]`; `ghostex agent-sync agents` lists the ids.
+
+A session that another agent opens is a subworker: it is listed under the chat that opened it
+(coordinator, then worker, then subworker), folded until you open that chat's row, on the
+desktop, the web and the phone, and in that chat's Workers list. Finished subworkers wait behind
+an "N finished subworkers" row and close by themselves once the chat that opened them is done,
+never while one works, waits for you or holds changes that are not merged. Closed ones stay
+out of History and search, and open again from the Workers list. One that needs you turns
+its coordinator's dot red and puts its card in the coordinator's chat. A subworker on another
+computer is listed under its worker too, not in that computer's own list. To keep one, right-click it (long-press on the phone) and pick
+Keep as a Normal Session. When you ask an agent to open a chat for you to use, it adds
+`--standalone` (`ghostex agents create`, `ghostex create-agent`), and that chat stays an ordinary one.
 
 Use `ghostex agents --help` to create, message, and close other agent sessions.
 `ghostex agents whoami --json` identifies the caller; `agents types` lists
