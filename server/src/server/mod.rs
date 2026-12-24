@@ -169,6 +169,7 @@ pub(crate) use flagged_card_gate::native_answer_refusal;
 pub(crate) mod delete_check;
 mod foreground;
 mod fork_bring_back_http;
+mod helper_keep_open;
 pub(crate) mod helper_runtime;
 mod http_dispatch;
 pub mod http_endpoints;

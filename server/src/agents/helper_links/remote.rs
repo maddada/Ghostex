@@ -124,6 +124,10 @@ pub(crate) fn mark_relayed_create(
     Some((serde_json::to_vec(&body).ok()?, opener))
 }
 
+/// How long an ask to close stands. The opener's computer repeats it every 8 seconds while it holds,
+/// so a lost link takes it back before a helper picked up again could close on it.
+const ASK_STANDS: Duration = Duration::from_secs(40);
+
 /// Helpers here their opener's computer asked to close, and until when that stands.
 fn close_asks() -> &'static Mutex<HashMap<SessionKey, Instant>> {
     static ASKS: OnceLock<Mutex<HashMap<SessionKey, Instant>>> = OnceLock::new();
@@ -193,7 +197,7 @@ pub(crate) fn handle_helper_sessions(
             close_asks()
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .insert(key.clone(), Instant::now() + Duration::from_secs(120));
+                .insert(key.clone(), Instant::now() + ASK_STANDS);
         }
         if !asked.contains(&key) && !openers.contains(&opener.reference.as_str()) {
             continue;

@@ -17,7 +17,6 @@ use crate::coordinators::{
 };
 use crate::ids::create_global_session_ref;
 use crate::presentation::effective_lifecycle_state;
-use crate::session_git_status::{run_git_probe_command, run_git_probe_command_with_status};
 
 const TICK: Duration = Duration::from_secs(4);
 const REMOTE_TICK: Duration = Duration::from_secs(8);
@@ -153,29 +152,52 @@ struct Opener {
     done: bool,
 }
 
+/// A read that fails leaves the opener open and not done: nothing closes or moves on a guess.
 fn opener_of(
     db: &rusqlite::Connection,
     repository: &DomainRepository<'_>,
     key: &SessionKey,
 ) -> Opener {
-    let open = repository
-        .get_session(&key.0, &key.1)
-        .ok()
-        .flatten()
-        .is_some_and(|session| is_open(&session));
-    let resolved = crate::coordinators::read_thread(db, &key.0, &key.1)
-        .ok()
-        .flatten()
-        .is_some_and(|thread| thread.is_resolved());
-    // A helper that moved up to its coordinator lost its worker, so its own end is the end.
-    let coordinator = crate::coordinators::read_coordinator(db, &key.0, &key.1)
-        .ok()
-        .flatten()
-        .is_some();
-    Opener {
-        open,
-        done: !open || resolved || coordinator,
+    const UNKNOWN: Opener = Opener {
+        open: true,
+        done: false,
+    };
+    let session = match repository.get_session(&key.0, &key.1) {
+        Err(_) => return UNKNOWN,
+        Ok(session) => session.filter(|session| !is_closed(session)),
+    };
+    let Some(session) = session else {
+        return Opener {
+            open: false,
+            done: true,
+        };
+    };
+    if !is_open(&session) {
+        return UNKNOWN;
     }
+    let (Ok(thread), Ok(coordinator)) = (
+        crate::coordinators::read_thread(db, &key.0, &key.1),
+        crate::coordinators::read_coordinator(db, &key.0, &key.1),
+    ) else {
+        return UNKNOWN;
+    };
+    // Marked done, and not picked up again since.
+    let resolved = thread.is_some_and(|thread| thread.is_resolved())
+        && !matches!(
+            helper_state(&session, &crate::presentation::now_iso()),
+            ThreadState::Working | ThreadState::Waiting
+        );
+    Opener {
+        open: true,
+        // A coordinator opens no helpers of its own: one under it moved up when its worker closed,
+        // so its own end is the end.
+        done: resolved || coordinator.is_some(),
+    }
+}
+
+/// Closed for certain, not merely unreadable.
+fn is_closed(session: &Value) -> bool {
+    effective_lifecycle_state(session) == "stopped"
 }
 
 fn is_open(session: &Value) -> bool {
@@ -257,7 +279,10 @@ fn tick_local(state: &AppState, memory: &mut Memory) -> Vec<Question> {
         .filter(|link| !link.is_remote())
     {
         let key = link.key();
-        let session = repository.get_session(&key.0, &key.1).ok().flatten();
+        let Ok(session) = repository.get_session(&key.0, &key.1) else {
+            known.insert(helper_key(&link));
+            continue;
+        };
         let adopted = crate::coordinators::read_thread(&db, &key.0, &key.1)
             .ok()
             .flatten()
@@ -276,7 +301,7 @@ fn tick_local(state: &AppState, memory: &mut Memory) -> Vec<Question> {
             publish(state, &db, &repository, &[key, link.opener_key()]);
             continue;
         }
-        let Some(session) = session.filter(is_open) else {
+        let Some(session) = session.filter(|session| !is_closed(session)) else {
             if link.state != "closed" {
                 let _ = set_helper_state(&db, &link, "closed", "");
                 publish(state, &db, &repository, &[key, link.opener_key()]);
@@ -284,6 +309,11 @@ fn tick_local(state: &AppState, memory: &mut Memory) -> Vec<Question> {
             continue;
         };
         known.insert(helper_key(&link));
+        // Neither running, asleep nor closed: wait until it can be read.
+        if !is_open(&session) {
+            memory.may_close(&helper_key(&link), false);
+            continue;
+        }
         let seen = helper_state(&session, &now);
         if link.state != seen.as_str() {
             let title = session["title"].as_str().unwrap_or_default();
@@ -315,7 +345,8 @@ fn tick_local(state: &AppState, memory: &mut Memory) -> Vec<Question> {
         }
         let closable = opener.done && link.closed_at.is_none() && is_finished(seen.as_str());
         let memory_key = helper_key(&link);
-        if memory.may_close(&memory_key, closable) && !close_if_safe(state, &db, &session, &link) {
+        if memory.may_close(&memory_key, closable) && !close_if_safe(state, &db, &repository, &link)
+        {
             memory.retry_at.insert(memory_key, now_ms() + RETRY_MS);
         }
     }
@@ -336,7 +367,7 @@ fn tick_local(state: &AppState, memory: &mut Memory) -> Vec<Question> {
             .map(|opener| opener.reference)
             .unwrap_or_default();
         if memory.may_close(&memory_key, closable)
-            && !close_session_if_safe(state, &db, &session, &key, &opener_ref)
+            && !close_session_if_safe(state, &db, &repository, &key, &opener_ref, None)
         {
             memory.retry_at.insert(memory_key, now_ms() + RETRY_MS);
         }
@@ -349,34 +380,37 @@ fn tick_local(state: &AppState, memory: &mut Memory) -> Vec<Question> {
 fn close_if_safe(
     state: &AppState,
     db: &rusqlite::Connection,
-    session: &Value,
+    repository: &DomainRepository<'_>,
     link: &HelperLink,
 ) -> bool {
-    let opener = create_global_session_ref(
-        state.metadata.server_id.as_str(),
-        &link.opener_project_id,
-        &link.opener_session_id,
-    );
-    close_session_if_safe(state, db, session, &link.key(), &opener)
+    let opener = link.opener_key();
+    let folder = repository
+        .get_session(&opener.0, &opener.1)
+        .ok()
+        .flatten()
+        .and_then(|session| session["cwd"].as_str().map(str::to_string));
+    let opener = create_global_session_ref(state.metadata.server_id.as_str(), &opener.0, &opener.1);
+    close_session_if_safe(
+        state,
+        db,
+        repository,
+        &link.key(),
+        &opener,
+        folder.as_deref(),
+    )
 }
 
-/// Closes a finished helper as a session's own Close does, unless a message still waits for it or
-/// its worktree holds changes that are not merged. Whether it closed.
+/// Closes a finished helper as a session's own Close does, unless anything speaks for keeping it
+/// (helper_keep_open.rs). Whether it closed.
 fn close_session_if_safe(
     state: &AppState,
     db: &rusqlite::Connection,
-    session: &Value,
+    repository: &DomainRepository<'_>,
     key: &SessionKey,
     opener_ref: &str,
+    shared_folder: Option<&str>,
 ) -> bool {
-    let queued: i64 = db
-        .query_row(
-            "SELECT COUNT(*) FROM session_chat_queued_prompts WHERE projectId = ?1 AND sessionId = ?2",
-            [&key.0, &key.1],
-            |row| row.get(0),
-        )
-        .unwrap_or(1);
-    if queued > 0 || !worktree_is_merged(session) {
+    if super::helper_keep_open::keep_open_reason(db, repository, key, shared_folder).is_some() {
         return false;
     }
     let mut params = Map::new();
@@ -399,32 +433,6 @@ fn close_session_if_safe(
     .response
     .status()
     .is_success()
-}
-
-/// Whether the worktree made for the session holds nothing that is not on the default branch.
-/// `true` for a session with no worktree of its own; `false` when git cannot say.
-fn worktree_is_merged(session: &Value) -> bool {
-    let Some(marker) = crate::worktree_sessions::read_worktree_session_marker(session) else {
-        return true;
-    };
-    if !std::path::Path::new(&marker.path).is_dir() {
-        return true;
-    }
-    run_git_probe_command(
-        &marker.path,
-        &["status", "--porcelain", "--untracked-files=all"],
-    )
-    .is_some_and(|status| status.trim().is_empty())
-        && run_git_probe_command_with_status(
-            &marker.path,
-            &[
-                "merge-base",
-                "--is-ancestor",
-                "HEAD",
-                "refs/remotes/origin/HEAD",
-            ],
-        )
-        .is_some_and(|(code, _)| code == 0)
 }
 
 fn tick_remote(state: &AppState, memory: &mut Memory) -> Vec<Question> {
