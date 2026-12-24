@@ -508,6 +508,7 @@ pub(crate) fn session_row(
         machine_name: None,
         machine_short_name: None,
         thread_project: None,
+        is_out_of_reach: None,
         worktree: None,
         agentbox: session
             .agentbox

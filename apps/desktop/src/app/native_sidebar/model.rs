@@ -85,9 +85,10 @@ impl NativeSidebarSnapshot {
 
 impl NativeSidebarGroup {
     /// Whether the computer `session` runs on is out of reach. The chats of a lane can be on more
-    /// than one (gx_store/lane_list.rs).
+    /// than one (gx_store/lane_list.rs), and so can those of a project the user put a chat with.
     pub(crate) fn is_out_of_reach(&self, session: &NativeSidebarSession) -> bool {
-        self.is_stale || session.details.get("stale").and_then(Value::as_bool) == Some(true)
+        let own = session.details.get("stale").and_then(Value::as_bool);
+        own.unwrap_or(self.is_stale)
     }
 }
 
