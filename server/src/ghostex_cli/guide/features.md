@@ -2032,6 +2032,17 @@ where they are while you open, change and close views.
   card, Session details and its row in Settings > Devices. A computer that is
   offline or can't be reached doesn't count, and with one computer nothing is
   marked; the phone marks nothing.
+- **Letters on a computer's icon**: give a computer up to two characters, such as
+  14 and 16 for two Macs, and they sit on its icon wherever that icon shows, on
+  every device, like the letters on an account's icon. Set them in Settings >
+  Devices, in the Letters row beside Icon: under the row titled with the
+  computer's name for the one you're on, in a saved computer's dialog for the
+  others (it must be connected). On the phone, tap the computer and open its
+  name page (Name and Sessions tab, or Name, address and password). They are
+  empty until you set them; when two
+  computers have the same icon, Ghostex suggests letters there with a Use
+  button. A computer with an older Ghostex can't keep them, so they show only on
+  the device that set them until that computer is updated.
 - Every computer has an icon. While more than one computer is in the
   sidebar, every session row ends with its computer's icon, this computer's
   sessions included (a Unified card shows it after the branch), and a
@@ -10185,7 +10196,7 @@ covered, and nothing is sent while Ghostex waits for the network to come back or
 for something on the agent's screen to let a retry through.
 The bell also covers your remote computers: its count includes unread
 notifications from every connected remote computer. With a remote computer in
-the sidebar, every row shows its computer's icon right after the title, as a
+the sidebar, every row shows its computer's icon (with its letters) right after the title, as a
 sidebar row does; clicking a remote row opens that session on its computer, and
 reading, dismissing or clearing it updates that computer's own list. Mark all
 read and Clear all act on every computer shown. While a remote computer is offline its notifications are hidden and left out of the count, and

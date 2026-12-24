@@ -32,6 +32,7 @@ pub(crate) fn machine_with_easy_connect_code(
 mod advanced;
 mod app_update;
 mod computer_icon;
+mod computer_letters;
 mod computer_menu;
 mod current_machine;
 mod easy_connect;

@@ -10,6 +10,7 @@
 
 use super::{appearance::ChatAppearance, option_menu, reply_popover, state::NativeChatView};
 use crate::app::native_chat::cursor::ChatCursor as _;
+use crate::app::window::native_modal_kit::ComputerGlyph;
 use ghostex_gx_core::unified_sidebar::{
     ProjectPickerRow, UnifiedChoiceWorktree, UnifiedProjectChoice, add_listed_worktrees,
     project_picker_row_of, project_picker_rows,
@@ -651,14 +652,21 @@ impl NativeChatView {
     /// whether there is another to change to). In normal mode it shows while the project is on
     /// more than one computer or on a remote computer; in "No project" mode it always stays
     /// visible alongside the "No project" pill.
-    pub(super) fn draft_machine_part(&self, cx: &Context<Self>) -> Option<(String, bool, bool)> {
+    pub(super) fn draft_machine_part(
+        &self,
+        cx: &Context<Self>,
+    ) -> Option<(String, ComputerGlyph, bool)> {
         let choice = self.draft_choice(cx)?;
         let machine = choice.selected_machine()?.clone();
         let local = machine.machine_id == ghostex_gx_core::LOCAL_MACHINE_ID;
         if !self.draft_is_no_project(cx) && choice.machines.len() < 2 && local {
             return None;
         }
-        Some((machine.label, local, choice.machines.len() > 1))
+        Some((
+            machine.label,
+            crate::app::gx_chat::session_directory::place_icon(&machine.machine_id),
+            choice.machines.len() > 1,
+        ))
     }
 
     /// A press on a chip while a card is open closes it (also when the press that started this
@@ -1379,15 +1387,8 @@ impl ProjectPickerCard {
                     })
                     .when(on, |row| row.bg(wash))
                     .child(
-                        svg()
-                            .path(if machine.machine_id == ghostex_gx_core::LOCAL_MACHINE_ID {
-                                "titlebar/device-desktop.svg"
-                            } else {
-                                "titlebar/server.svg"
-                            })
-                            .size(px(13.0 * s))
-                            .flex_shrink_0()
-                            .text_color(p.muted),
+                        crate::app::gx_chat::session_directory::place_icon(&machine.machine_id)
+                            .element_in(13.0 * s, s, p.muted, super::fonts::CHAT_MONO),
                     )
                     .child(
                         div()

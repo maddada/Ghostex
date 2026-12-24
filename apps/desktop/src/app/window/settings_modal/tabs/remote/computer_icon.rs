@@ -42,9 +42,16 @@ pub(crate) struct ComputerIcons {
     dropdown: DropdownState,
     dropdown_machine: Option<String>,
     subscriptions: Vec<Subscription>,
+    pub(super) letters: super::computer_letters::ComputerLetters,
 }
 
 impl ComputerIcons {
+    /// Whether what a computer keeps of its look can be changed now: this one's always, a saved
+    /// one's while it is connected.
+    pub(super) fn can_change(&self, machine_id: &str) -> bool {
+        machine_id == ghostex_gx_core::LOCAL_MACHINE_ID || self.connected.contains(machine_id)
+    }
+
     /// The icon the app last said was picked for that computer.
     pub(super) fn picked(&self, machine_id: &str) -> Option<&str> {
         self.picked.get(machine_id)?.as_deref()
@@ -116,6 +123,7 @@ impl RemoteTab {
                 .unwrap_or_default();
             icons.default_short_names = text_map("defaultShortNames");
         }
+        icons.letters.receive(message);
         icons.connected = message
             .get("connected")
             .and_then(Value::as_array)

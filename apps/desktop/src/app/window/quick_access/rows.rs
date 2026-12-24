@@ -5,6 +5,7 @@
 //! search matched by its chat words adds a second line with those words. Rows carry no
 //! buttons of their own; what a row can do lives in its actions menu (right-click, or the footer's
 //! Actions panel), which the controller builds (packages/gx-core/src/quick_access/).
+use super::super::native_modal_kit::{LETTERED_MARK_SIZE, MODAL_MONO_FONT, lettered_mark};
 use super::chrome::{
     asset_icon_path, quick_access_icon, quick_access_keycap, quick_access_tooltip,
 };
@@ -227,6 +228,7 @@ fn row_text_marked(
     title: &str,
     subtitle: &str,
     subtitle_icon: &QuickAccessIcon,
+    subtitle_letters: &str,
     title_highlights: &[[usize; 2]],
 ) -> gpui::Div {
     let marked = !matches!(subtitle_icon, QuickAccessIcon::None);
@@ -269,7 +271,20 @@ fn row_text_marked(
                 .gap(px(4.0))
                 .items_center()
                 .self_center()
-                .child(quick_access_icon(subtitle_icon, 12.0, p.muted))
+                .child(if subtitle_letters.is_empty() {
+                    quick_access_icon(subtitle_icon, 12.0, p.muted)
+                } else {
+                    // The computer's letters on its icon, taking no more height than the icon.
+                    lettered_mark(
+                        quick_access_icon(subtitle_icon, LETTERED_MARK_SIZE, p.muted),
+                        subtitle_letters.to_string(),
+                        hsla(p.muted),
+                        MODAL_MONO_FONT,
+                        1.0,
+                    )
+                    .my(px((12.0 - LETTERED_MARK_SIZE) / 2.0))
+                    .into_any_element()
+                })
                 .child(text)
         }))
 }
@@ -422,6 +437,7 @@ pub(crate) fn quick_access_row<V: 'static>(
             icon,
             project_label,
             computer_icon,
+            computer_letters,
             file_size,
             file_size_loading,
             time,
@@ -445,7 +461,14 @@ pub(crate) fn quick_access_row<V: 'static>(
         .when(chat_match.is_some(), |this| this.h_auto().py(px(6.0)))
         .child(glyph_tile(p, icon))
         .child({
-            let line = row_text_marked(p, title, project_label, computer_icon, title_highlights);
+            let line = row_text_marked(
+                p,
+                title,
+                project_label,
+                computer_icon,
+                computer_letters,
+                title_highlights,
+            );
             match chat_match {
                 Some(found) => gpui_component::v_flex()
                     .flex_1()

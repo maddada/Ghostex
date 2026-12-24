@@ -393,7 +393,7 @@ impl GhostexGpuiApp {
         let tooltip_span = self.native_sidebar_tooltip_span(scale);
         let machine_icon = self
             .sidebar_machine_icon_asset(&home.machine_id)
-            .unwrap_or("titlebar/device-desktop.svg");
+            .unwrap_or(crate::app::window::native_modal_kit::ComputerGlyph::PLAIN);
         Some(
             gpui_component::h_flex()
                 .id(format!(
@@ -413,11 +413,7 @@ impl GhostexGpuiApp {
                 .rounded(px(super::appearance::SIDEBAR_ROW_RADIUS * scale))
                 .cursor_pointer()
                 .hover(|row| row.bg(appearance.session_hover))
-                .child(titlebar_svg_icon(
-                    machine_icon,
-                    13.0 * scale,
-                    appearance.muted,
-                ))
+                .child(machine_icon.element(13.0 * scale, scale, appearance.muted))
                 .child(
                     div()
                         .id(format!(

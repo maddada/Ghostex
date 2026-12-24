@@ -395,6 +395,28 @@ impl GhostexGpuiApp {
                             row.text_color(chrome_color(0xff7b72, 0xd32f2f))
                         })
                         .when_some(icon, |row, icon| {
+                            // A computer's icon with its letters, on the other icons' column.
+                            if let Some(letters) = item["iconLetters"]
+                                .as_str()
+                                .filter(|letters| !letters.is_empty())
+                            {
+                                use crate::app::window::native_modal_kit::{
+                                    LETTERED_MARK_SIZE, MODAL_MONO_FONT, lettered_mark,
+                                };
+                                return row.child(
+                                    lettered_mark(
+                                        gpui::svg()
+                                            .path(icon)
+                                            .text_color(icon_color)
+                                            .size(px(LETTERED_MARK_SIZE * scale)),
+                                        letters.to_string(),
+                                        icon_color,
+                                        MODAL_MONO_FONT,
+                                        scale,
+                                    )
+                                    .m(px((16.0 - LETTERED_MARK_SIZE) / 2.0 * scale)),
+                                );
+                            }
                             row.child(
                                 gpui::svg()
                                     .path(icon)

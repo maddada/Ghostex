@@ -829,8 +829,8 @@ impl GpuiTitlebarReadingPanel {
                                     .whitespace_nowrap()
                                     .child(item.kind.label()),
                             )
-                            .when_some(item.computer_icon, |this, asset| {
-                                this.child(Self::render_notification_computer_icon(asset))
+                            .when_some(item.computer_icon, |this, icon| {
+                                this.child(Self::render_notification_computer_icon(icon))
                             })
                             .child(div().flex_1())
                             .child(time_slot),
@@ -1026,14 +1026,16 @@ impl GpuiTitlebarReadingPanel {
 
     /// The row's computer, as its icon right after the title: the mark a sidebar row draws for it
     /// (native_sidebar/computer_mark.rs), in the row's muted ink.
-    fn render_notification_computer_icon(asset: &'static str) -> AnyElement {
+    fn render_notification_computer_icon(
+        icon: super::native_modal_kit::ComputerGlyph,
+    ) -> AnyElement {
         div()
             .flex_shrink_0()
             .flex()
             .items_center()
-            .child(titlebar_svg_icon(
-                asset,
+            .child(icon.element(
                 NOTIFICATION_COMPUTER_ICON_SIZE,
+                1.0,
                 chrome_ink().opacity(0.55).into(),
             ))
             .into_any_element()

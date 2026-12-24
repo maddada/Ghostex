@@ -871,18 +871,13 @@ fn machine_tile(
                 .on_click(cx.listener(move |tab, _: &ClickEvent, window, cx| {
                     tab.open_machine_dialog(Some(&open_machine), window, cx);
                 }))
-                // Its icon as last read on that computer, else its system's logo (gx-core
-                // computer_icons.rs).
-                .child(tile_icon(
-                    t,
-                    tab.computer_icons
-                        .picked(&id)
-                        .or_else(|| machine.get("icon").and_then(Value::as_str))
-                        .and_then(ghostex_gx_core::computer_icons::computer_icon)
-                        .map(|icon| icon.asset)
-                        .or_else(|| tab.computer_icons.default_asset(&id))
-                        .unwrap_or(ICON_DEVICE_DESKTOP),
-                ))
+                // Its icon and letters as last read on that computer, else its system's logo
+                // (gx-core computer_icons.rs).
+                .child(tile_frame(t).child(tab.computer_glyph(&id, cx).element(
+                    18.0,
+                    1.0,
+                    hsla(css_mix(t.muted, 0.70, t.foreground)),
+                )))
                 .child(tile_text_with_dot(
                     t,
                     if editable && !on {
@@ -1205,7 +1200,15 @@ fn computer_pairing_panel(t: &RemoteTokens, pairing: &ComputerPairing) -> AnyEle
 // The tile menu and icon picker save independently of an open Edit draft.
 fn keep_independent_settings(machine: &mut Value, saved: &Value) {
     if let Some(fields) = machine.as_object_mut() {
-        for key in ["icon", "iconKeptHere", "logo", "agentAccess"] {
+        for key in [
+            "icon",
+            "iconKeptHere",
+            "logo",
+            "computerShortName",
+            "computerLetters",
+            "lettersKeptHere",
+            "agentAccess",
+        ] {
             match saved.get(key) {
                 Some(value) => {
                     fields.insert(key.to_string(), value.clone());

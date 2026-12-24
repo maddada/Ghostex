@@ -74,8 +74,8 @@ pub(crate) mod gx_chat {
     }
 
     pub(crate) mod session_directory {
-        pub(crate) fn machine_icon(_machine_id: &str) -> &'static str {
-            "titlebar/device-desktop.svg"
+        pub(crate) fn machine_icon(_machine_id: &str) -> crate::native_modal_kit::ComputerGlyph {
+            crate::native_modal_kit::ComputerGlyph::PLAIN
         }
     }
 }

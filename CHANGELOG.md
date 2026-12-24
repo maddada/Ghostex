@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Put two letters on a computer's icon.** With two Macs, set 14 on one and 16 on the other in Settings > Devices, and you can tell them apart everywhere the icon shows, on the computer and the phone, like the letters on your accounts. Ghostex suggests letters when two computers have the same icon.
+- **Every row in a coordinator's Workers list shows its computer's icon,** the computer you're on too, once you have more than one. Point at the icon for the computer's name.
 - **Unsend a message.** Every message you send now waits 3 seconds before the agent gets it. Click the arrow beside it, or press Esc or Ctrl+Z (Cmd+Z on a Mac), to get it back in the chat box with its pictures and files. Click the countdown, or press Cmd+Enter (Ctrl+Enter on Windows and Linux) in the empty chat box, to send it right away. Interrupt & Send waits too, so unsending leaves the agent working. Change the seconds under Settings > Chat > Unsend, or choose Turn off Unsend under the three dots beside the message. Answers to an agent's question still go right away. It works the same on the phone.
 - **Back to composer is now called Unsend,** on messages the agent has queued but not read yet.
 - **Ghostex Flow (beta, macOS): a second window beside the one you know.** Turn it on in Settings > Extensions, under Beta. Two buttons at the top of the rail switch between Classic, today's window, and Flow. In Flow your chats, terminals and web pages stand side by side in lanes: swipe sideways through a lane, up and down between lanes, and pinch out to see them all. Everything stays running when you switch.

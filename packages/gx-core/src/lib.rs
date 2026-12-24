@@ -25,6 +25,7 @@ mod change;
 mod claude_cloud;
 pub mod cloud_boxes;
 pub mod computer_icons;
+pub mod computer_letters;
 pub mod computer_short_names;
 pub mod confirm_in_place;
 mod connection;

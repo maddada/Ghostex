@@ -16264,6 +16264,17 @@
       "agentWritable": false
     },
     {
+      "key": "computerLetters",
+      "title": "Letters",
+      "subtitle": "Up to two characters on a computer's icon, everywhere the icon shows, such as 14 and 16 for two Macs; kept on the computer, so your phone and other computers show them too. Empty, there are none.",
+      "tab": "remote",
+      "tabTitle": "Devices",
+      "section": "currentMachine",
+      "sectionTitle": "The computer you're on",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
       "key": "sshAccess",
       "title": "SSH access",
       "subtitle": "Lets your phone and other computers sign in to this machine; Easy Connect and Tailscale need it. Ghostex can turn it on with one admin prompt.",

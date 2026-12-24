@@ -84,6 +84,25 @@ pub fn normalize_remote_machine_settings(candidate: Option<&Value>) -> Vec<Value
         {
             machine.insert("logo".to_string(), Value::String(logo.id.to_string()));
         }
+        // The letters on that computer's icon (`computer_letters.rs`), kept like the icon.
+        let letters =
+            crate::computer_letters::clean_computer_letters(&loose(item.get("computerLetters")));
+        if !letters.is_empty() {
+            machine.insert("computerLetters".to_string(), Value::String(letters));
+            if item.get("lettersKeptHere") == Some(&Value::Bool(true)) {
+                machine.insert("lettersKeptHere".to_string(), Value::Bool(true));
+            }
+        }
+        // The short name last read there (`computer_short_names.rs`), for the same reason.
+        let computer_short_name = crate::computer_short_names::clean_computer_short_name(&loose(
+            item.get("computerShortName"),
+        ));
+        if !computer_short_name.is_empty() {
+            machine.insert(
+                "computerShortName".to_string(),
+                Value::String(computer_short_name),
+            );
+        }
         machine.insert("sshHost".to_string(), Value::String(ssh_host));
         if item.get("sshPasswordSaved") == Some(&Value::Bool(true)) {
             machine.insert("sshPasswordSaved".to_string(), Value::Bool(true));

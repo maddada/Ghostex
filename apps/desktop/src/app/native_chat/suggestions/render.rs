@@ -414,12 +414,12 @@ impl Render for SuggestionPanel {
                                         .build(window, cx)
                                 })
                             })
-                            .child(
-                                gpui::svg()
-                                    .path(icon)
-                                    .size(px(spec.icon_px * s))
-                                    .text_color(p.muted),
-                            ),
+                            .child(icon.element_in(
+                                spec.icon_px * s,
+                                s,
+                                p.muted,
+                                crate::app::native_chat::fonts::CHAT_MONO,
+                            )),
                     )
                 })
                 .on_mouse_move(cx.listener(move |this, _, _, cx| {
