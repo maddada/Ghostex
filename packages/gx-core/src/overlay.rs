@@ -4,6 +4,7 @@
 //! never written into the server rows and never renumber the revision: inventing `revision + 1`
 //! for a local edit made the next real delta look stale and dropped it.
 
+use crate::row_work::RowWork;
 use std::collections::{BTreeMap, BTreeSet};
 
 use ghostex_gx_protocol::{
@@ -506,6 +507,8 @@ pub(crate) struct Overlays {
     /// Names the user just gave projects, until their computer publishes them.
     pub(crate) project_renames: BTreeMap<String, ProjectRename>,
     pub(crate) session_patches: ProjectSessionMap<StoredPatch>,
+    /// What is being done to a session, said on its row.
+    pub(crate) row_work: ProjectSessionMap<RowWork>,
     /// Sessions created locally before the daemon's response and delta arrive.
     pub(crate) pending_sessions: ProjectSessionMap<PendingSession>,
 }
@@ -541,6 +544,7 @@ impl Overlays {
         self.project_renames.remove(project_id);
         self.hidden_sessions.remove_project(project_id);
         self.session_patches.remove_project(project_id);
+        self.row_work.remove_project(project_id);
         self.pending_sessions.remove_project(project_id);
     }
 }

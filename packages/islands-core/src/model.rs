@@ -39,6 +39,7 @@ pub enum ContentKind {
     Chat,
     Terminal,
     Page,
+    View,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,6 +88,17 @@ impl Tile {
 
     pub fn content(&self) -> Content {
         self.tabs[self.active.min(self.tabs.len() - 1)].content
+    }
+
+    /// Adds a tab at the end of this island and makes it active.
+    pub(crate) fn push(&mut self, content: Content) -> usize {
+        self.tabs.push(Tab {
+            id: TabId(fresh()),
+            content,
+        });
+        let index = self.tabs.len() - 1;
+        self.active = index;
+        index
     }
 }
 
