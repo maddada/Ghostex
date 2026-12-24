@@ -20,6 +20,15 @@ close it; it stays open as you move the pointer across other rows. Long menus
 scroll vertically to keep every action reachable, without a horizontal
 scrollbar.
 
+In a right-click or ⋯ menu the common actions have one letter underlined. Press
+it while the menu is open to do that action, or to open its submenu, where the
+letters work too. In English that is S for Snooze, D for Dismiss, R for Rename
+and C for Copy, unless another action in the same menu has that letter: the
+underline always shows the right one. A letter never skips a confirmation: when
+the row asks "Are you sure?", press Enter or click it. The arrow keys, Enter and
+Escape work as before, and menus with a search box still take what you type as a
+search. The letters are fixed and need no setup.
+
 ## Views (tabs in the view panel)
 
 Views open beside your sessions, in a panel with its own tab strip, and a
@@ -8436,6 +8445,14 @@ when Allow Drive is on in Settings > Extensions > Freefall). Before it sends, de
 something it asks first (on Linux and Windows the question shows in the panel
 with Allow and Don't allow). On Windows it types one character at a time and
 pauses if you use the keyboard or mouse or another window comes to the front. Stop ends what it is doing; the X turns it off.
+
+If this computer has the Cua driver (the tool your agents use to control apps
+and browsers) and it is out of date, Freefall says so once in its panel, in
+Settings > Extensions > Freefall and on your phone. Update gets the new version
+from its official source and checks the download; it interrupts agents that are
+using the driver at that moment. Not now puts the notice away for at least two
+weeks, until a newer version is out. Without a Cua driver, or with a current
+one, nothing shows.
 
 Settings > Extensions > Freefall picks how it starts (Live or Ask), the live voice model, the
 model that works out the steps (or your own with Custom), the quick checks
