@@ -1,6 +1,6 @@
 # Submodule repair: code-server and zmx stranded at their old top-level path
 
-Referenced from `AGENTS.md` ("Repository layout"). Moved here verbatim on 2026-09-18 to keep `AGENTS.md` inside the agent context budget.
+Referenced from `ai/repository-map.md` ("Repository layout"). Moved here verbatim on 2026-09-18 to keep `AGENTS.md` inside the agent context budget.
 
 The restructure also moved the `code-server` and `zmx` **submodule** gitlinks into `.dependencies/`. Git cannot move a submodule's working tree as part of a gitlink rename, so a checkout that had any of them initialized before 2026-08-22 keeps the real tree at the old top-level path (now untracked) and gets an empty directory at the new one. A fresh clone is unaffected. `prepare-macos-runtime.sh` now hard-fails on this signature instead of packaging an app with a dead Code tab.
 
@@ -32,4 +32,4 @@ echo 'gitdir: ../../.git/modules/zmx' > .dependencies/zmx/.git
 git config -f .git/modules/zmx/config core.worktree ../../../.dependencies/zmx
 ```
 
-Verify: `git -C .dependencies/code-server rev-parse HEAD` prints `390f119a145e…`, and `git submodule status .dependencies/code-server` shows a leading space (not `-` or `+`).
+Verify: `git -C .dependencies/code-server rev-parse HEAD` prints the commit `git ls-tree HEAD .dependencies/code-server` names, and `git submodule status .dependencies/code-server` shows a leading space (not `-` or `+`).
