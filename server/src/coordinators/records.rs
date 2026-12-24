@@ -678,6 +678,7 @@ pub fn set_thread_resolved(
         .map_err(sql_error)?;
     if changed > 0 {
         note_coordinator_threads_written();
+        super::finished_by_itself::forget_finished_by_itself(db, project_id, session_id);
     }
     Ok(changed > 0)
 }
