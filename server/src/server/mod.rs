@@ -146,6 +146,7 @@ pub(crate) mod chat_frame_dedupe;
 mod chat_import_http;
 mod close_after_done_runtime;
 pub mod commit_message_generation;
+mod coordinator_active_sends;
 mod coordinator_close;
 mod coordinator_compaction;
 mod coordinator_copy;
