@@ -57,9 +57,13 @@ impl PullRequestPlan {
         ) {
             return Ok(());
         }
+        eprintln!(
+            "PR #{}: could not fetch {refspec} from origin in {project_path}",
+            self.number
+        );
         Err(DomainStateError::bad_request(format!(
-            "Could not fetch PR #{}'s branch {} from origin. Check that git can reach origin, then try again.",
-            self.number, self.branch
+            "Couldn't download the branch of PR #{}. Check your internet connection and that Git is signed in to GitHub, then try again.",
+            self.number
         )))
     }
 }
