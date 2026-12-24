@@ -11,6 +11,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use ghostex_gx_core::menu_letters::MenuLetter;
 use gpui::AnyElement;
 use gpui::Bounds;
 use gpui::InteractiveElement as _;
@@ -120,6 +121,16 @@ impl HeaderPinsState {
     fn anchor(&self) -> Option<Bounds<Pixels>> {
         self.more_anchor.get()
     }
+}
+
+/// The letters of the ⋯ menu's rows, in order across its groups.
+fn header_more_letters(sections: &[Vec<HeaderMoreRow>]) -> Vec<Option<MenuLetter>> {
+    let labels: Vec<_> = sections
+        .iter()
+        .flatten()
+        .map(|row| row.slot.label())
+        .collect();
+    crate::app::titlebar::menu_picks::label_letters(&labels)
 }
 
 /// The slot whose button opens `kind`'s menu.
@@ -382,6 +393,7 @@ impl GhostexGpuiApp {
             )
             .check_side(Side::Right);
         let sections = self.header_pins.more_rows.borrow().clone();
+        let mut letters = header_more_letters(&sections).into_iter();
         for (index, rows) in sections.into_iter().enumerate() {
             if index > 0 {
                 menu = menu.separator();
@@ -390,14 +402,31 @@ impl GhostexGpuiApp {
                 let action = RunWorkareaHeaderSlot {
                     slot: row.slot.key().to_string(),
                 };
-                menu =
-                    menu.menu_element(Box::new(action), move |_, _| header_more_row(row.clone()));
+                let letter = letters.next().flatten();
+                menu = menu.menu_element(Box::new(action), move |_, _| {
+                    header_more_row(row.clone(), letter)
+                });
             }
         }
         menu.separator()
             .menu_element(Box::new(CustomizeWorkareaHeaderButtons), |_, _| {
                 header_more_customize_row()
             })
+    }
+
+    /// The ⋯ menu's rows with the letter each is picked with (titlebar/menu_picks.rs).
+    pub(crate) fn header_more_picks(&self) -> Vec<(Option<MenuLetter>, Box<dyn gpui::Action>)> {
+        let sections = self.header_pins.more_rows.borrow();
+        header_more_letters(&sections)
+            .into_iter()
+            .zip(sections.iter().flatten())
+            .map(|(letter, row)| {
+                let action = RunWorkareaHeaderSlot {
+                    slot: row.slot.key().to_string(),
+                };
+                (letter, Box::new(action) as Box<dyn gpui::Action>)
+            })
+            .collect()
     }
 
     /// Re-reads the open ⋯ menu after a pin, or closes it once nothing is left in it. Called
