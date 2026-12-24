@@ -723,7 +723,14 @@ impl SidebarMenuPanel {
         let margin = gpui::px(12.0 * scale);
         let launcher = self.is_agent_launcher();
         let fitted_width = gpui::px(self.fitted_width(nested) * scale);
-        let width = fitted_width.min((sidebar.size.width - margin * 2.0).max(gpui::px(0.0)));
+        // A menu wider than the sidebar's inner width may come closer to its sides than `margin`,
+        // so a label keeps its last letters beside its row's key.
+        let side = if launcher {
+            margin
+        } else {
+            gpui::px(4.0 * scale)
+        };
+        let width = fitted_width.min((sidebar.size.width - side * 2.0).max(gpui::px(0.0)));
         let estimate = if launcher {
             super::agent_launcher_menu::estimated_height(&self.items, width, scale)
         } else {
