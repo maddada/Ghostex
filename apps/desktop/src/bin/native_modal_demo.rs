@@ -143,6 +143,10 @@ mod ghostex_way_demo;
 mod ghostex_way_modal;
 #[path = "native_modal_demo/header_more.rs"]
 mod header_more_demo;
+#[path = "native_modal_demo/hex_setup.rs"]
+mod hex_setup_demo;
+#[path = "../app/window/hex_setup_modal.rs"]
+mod hex_setup_modal;
 #[path = "native_modal_demo/missing_project_folder.rs"]
 mod missing_project_folder_demo;
 #[path = "../app/window/missing_project_folder_modal.rs"]
@@ -623,14 +627,18 @@ fn snapshot_after_wait(window: WindowHandle<Root>, path: String, cx: &mut App) {
                 .timer(std::time::Duration::from_millis(1000))
                 .await;
         }
-        // The window is off every screen, so macOS gives it no frames: draw the last one here.
-        let _ = cx.update_window(window.into(), |_, window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
-        });
-        cx.background_executor()
-            .timer(std::time::Duration::from_millis(300))
-            .await;
+        // The window is off every screen, so macOS gives it no frames: draw the last one here. The
+        // headless window doesn't report a resize either, so a dialog that fitted itself reads its
+        // new size first, and once more for a fit that this draw asked for.
+        for _ in 0..2 {
+            let _ = cx.update_window(window.into(), |_, window, cx| {
+                window.bounds_changed(cx);
+                window.draw(cx).clear(cx);
+            });
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(300))
+                .await;
+        }
         let _ = window.update(cx, |_, window, _| match window.render_to_image() {
             Ok(image) => match image.save(&path) {
                 Ok(()) => eprintln!("wrote {path}"),
@@ -1057,6 +1065,7 @@ fn open_demo(demo: &DemoEnv, cx: &mut App) -> bool {
         "new-gbot" => new_gbot_demo::open(&demo, cx),
         "new-bot" => new_bot_demo::open(&demo, cx),
         "native-mode-intro" => native_mode_intro_demo::open(&demo, cx),
+        "hex-setup" => hex_setup_demo::open(&demo, cx),
         "ghostex-way" => ghostex_way_demo::open(&demo, cx),
         "close-buttons" => close_buttons_demo::open(&demo, cx),
         "browser-route-icon" => browser_route_icon_demo::open(&demo, cx),

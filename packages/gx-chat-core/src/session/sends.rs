@@ -161,6 +161,23 @@ pub fn update_attaching_send(state: &mut ChatState, pending_id: &str, text: &str
     state.messages.new_composition_identity();
 }
 
+/// The bubble of a message waiting out its Unsend (`crate::composer::unsend`): it has not left, so
+/// it is no transcript row's echo and no message of the agent's queue.
+pub fn hold_send(state: &mut ChatState, pending_id: &str) {
+    if let Some(entry) = state
+        .pending
+        .sends
+        .iter_mut()
+        .find(|entry| entry.id == pending_id)
+    {
+        entry.awaiting_attachments = true;
+        entry.sent_while_working = false;
+        entry.matching_occurrence = None;
+        entry.matching_after_timestamp = None;
+    }
+    state.messages.new_composition_identity();
+}
+
 /// Drops every echo that became a queue row, for a queue row the user deleted.
 pub fn drop_queued_send(state: &mut ChatState, queued_prompt_id: &str) {
     state

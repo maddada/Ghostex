@@ -113,6 +113,23 @@ pub struct ParsedArgs {
     pub rest: Vec<String>,
 }
 
+/// `-h` or `--help` anywhere before a `--`.
+pub(crate) fn asks_for_help(args: &[String]) -> bool {
+    args.iter()
+        .take_while(|arg| *arg != "--")
+        .any(|arg| matches!(arg.as_str(), "-h" | "--help"))
+}
+
+/// `-h` written out as `--help`, so [`parse_args`] never reads it as the value of the flag before
+/// it (`agent-hooks install --all -h` installed the hooks).
+pub(crate) fn spell_out_help(args: &mut [String]) {
+    for arg in args.iter_mut().take_while(|arg| *arg != "--") {
+        if arg == "-h" {
+            *arg = "--help".to_string();
+        }
+    }
+}
+
 pub fn parse_args(args: &[String]) -> ParsedArgs {
     let mut flags = Flags::default();
     let mut rest: Vec<String> = Vec::new();
@@ -314,6 +331,15 @@ mod tests {
         assert_eq!(parsed.flags.string_value("title"), Some("My Title"));
         assert!(parsed.flags.truthy("a"));
         assert!(parsed.flags.truthy("b"));
+    }
+
+    #[test]
+    fn a_short_help_flag_is_never_a_value() {
+        let mut words = args(&["install", "--all", "-h", "--", "-h"]);
+        spell_out_help(&mut words);
+        let parsed = parse_args(&words);
+        assert!(parsed.flags.truthy("all") && parsed.flags.truthy("help"));
+        assert_eq!(parsed.rest, vec!["install", "-h"]);
     }
 
     #[test]

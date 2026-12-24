@@ -1436,7 +1436,7 @@ pub fn show(state: &mut ChatState, context: &ChatContext, id: &str) -> Vec<Effec
     }
     vec![Effect::Toast {
         level: "info".to_string(),
-        message: "That question isn't in this chat any more.".to_string(),
+        message: "That isn't in this chat any more.".to_string(),
     }]
 }
 

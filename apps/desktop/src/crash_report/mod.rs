@@ -46,7 +46,7 @@ pub(crate) use context::{
 };
 pub(crate) use record::{CrashRecord, SentCrash};
 pub(crate) use report::{CrashReport, build_report, summary_line};
-pub(crate) use system::{SystemFacts, read_system_facts};
+pub(crate) use system::{APP_VERSION, SystemFacts, os_description, read_system_facts};
 
 /// The feedback service gets 170 s from gxserver; a crash report has no images, so this is
 /// generous.

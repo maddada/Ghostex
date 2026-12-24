@@ -122,6 +122,9 @@ pub(crate) fn prune_old_pages(
                     remove_file(&path, &metadata, &mut tally);
                     if extension == "json" {
                         invalidate_record_cache(&path);
+                        // The chats that list the page read their lists again.
+                        PAGE_RECORDS_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Release);
+                        crate::session_chat_resources::invalidate_page(&id);
                     }
                 }
             }
@@ -260,6 +263,10 @@ pub(super) fn replace_page_html(
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut record = read_record(gxserver_state_dir, id).ok_or(StoreAnswersError::NotFound)?;
     let path = visual_pages_dir(gxserver_state_dir).join(format!("{id}.html"));
+    let html = &super::question_numbers::keep_question_numbers(
+        &fs::read_to_string(&path).unwrap_or_default(),
+        html,
+    );
     let temporary = path.with_extension("html.tmp");
     fs::write(&temporary, html)
         .and_then(|()| fs::rename(&temporary, &path))
@@ -409,6 +416,20 @@ fn store_record_cache(path: &Path, record: Arc<serde_json::Value>) {
             },
         );
     }
+}
+
+/// Whether the page `id` has no file or no record any more (deleted with its age or its
+/// retirement, `prune_old_pages`), so its address only says it is gone. One that cannot be read
+/// right now is not gone, nor is one whose whole folder is missing.
+pub(crate) fn is_page_gone(gxserver_state_dir: &Path, id: &str) -> bool {
+    let dir = visual_pages_dir(gxserver_state_dir);
+    let missing = |extension: &str| {
+        matches!(
+            dir.join(format!("{id}.{extension}")).try_exists(),
+            Ok(false)
+        )
+    };
+    is_page_id(id) && (missing("html") || missing("json")) && dir.is_dir()
 }
 
 pub(super) enum RecordRead {

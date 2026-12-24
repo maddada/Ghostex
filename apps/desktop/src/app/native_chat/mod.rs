@@ -154,6 +154,7 @@ mod tool_card;
 mod tool_run;
 mod tray_hotkeys;
 mod tray_layout;
+pub(crate) mod unsend;
 mod user_message_look;
 mod where_pill;
 mod work_actions;

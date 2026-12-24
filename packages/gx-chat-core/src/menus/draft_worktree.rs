@@ -132,6 +132,12 @@ fn has_sent(state: &ChatState) -> bool {
             .is_some_and(|prompts| !prompts.is_empty())
 }
 
+/// Its first message waits out its Unsend: the tray is gone, and back if the message is. Not while
+/// one leaves, which asks the tray where it goes.
+fn waits_to_leave(state: &ChatState) -> bool {
+    state.composer.unsend.leaving.is_none() && !state.composer.unsend.waiting.is_empty()
+}
+
 /// The gxserver calls that carry a message to the agent.
 fn carries_a_message(method: &ChatRpcMethod) -> bool {
     matches!(
@@ -679,7 +685,9 @@ pub fn tray(state: &ChatState) -> Option<Value> {
     let tray = &state.menus.draft_worktree;
     let answer = tray.answer.as_ref()?;
     let moving = moving(state);
-    if !moving && (!is_draft(state) || box_picked(state) || has_sent(state)) {
+    if !moving
+        && (!is_draft(state) || box_picked(state) || has_sent(state) || waits_to_leave(state))
+    {
         return None;
     }
     let available = answer.get("available").and_then(Value::as_bool) == Some(true);

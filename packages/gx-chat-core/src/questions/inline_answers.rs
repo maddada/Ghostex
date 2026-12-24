@@ -10,7 +10,7 @@
 //! A change follows the SessionChat 2026-11-05 DECISION in transcript/inline_answers.rs (Q1247 B):
 //!   * answers still in Ghostex's queue are rewritten there (`updateSessionChatQueuedPrompt`);
 //!   * answers the agent holds in its own queue are taken back out of it
-//!     (`takeBackSessionChatQueuedMessage`, the queued bubble's Back to composer) and the new pick
+//!     (`takeBackSessionChatQueuedMessage`, the queued bubble's Unsend) and the new pick
 //!     goes in their place;
 //!   * answers the agent already read stay, and the new pick goes after them with a note saying
 //!     what it replaces (`"Q901 (note)": "Changed from Yes"`).

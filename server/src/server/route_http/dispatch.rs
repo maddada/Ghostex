@@ -159,6 +159,7 @@ async fn route_http_unboxed(
             .and_then(|value| value.to_str().ok())
             .map(str::to_string);
         let query = parts.uri.query().map(str::to_string);
+        crate::visual_pages::number_opened_page(&state, &path).await;
         return crate::visual_pages::serve(
             state.paths.clone(),
             state.metadata.server_id.as_str().to_string(),
