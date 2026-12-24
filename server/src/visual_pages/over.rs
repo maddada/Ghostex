@@ -20,9 +20,9 @@ pub(crate) struct PageAsks {
     pub(crate) questions: Arc<Vec<PageQuestion>>,
 }
 
-/// Page `id` as it asks, with when it was made (epoch ms). `None` for a page that asks nothing or
+/// Page `id` as it asks, with when it was made (epoch ms) and its revision. `None` for a page that asks nothing or
 /// is settled, one whose question was over before, and one with answers not sent yet.
-pub(crate) fn page_asks(gxserver_state_dir: &Path, id: &str) -> Option<(PageAsks, i64)> {
+pub(crate) fn page_asks(gxserver_state_dir: &Path, id: &str) -> Option<(PageAsks, i64, String)> {
     let record = read_record_shared(gxserver_state_dir, id)?;
     if !may_end(gxserver_state_dir, id, &record) {
         return None;
@@ -35,7 +35,48 @@ pub(crate) fn page_asks(gxserver_state_dir: &Path, id: &str) -> Option<(PageAsks
     Some((
         PageAsks { title, questions },
         record_created_at(&record)?.timestamp_millis(),
+        revision_of(&record),
     ))
+}
+
+/// When the page's content last changed in place (`/api/refreshVisualPage`), empty when never.
+fn revision_of(record: &Value) -> String {
+    record
+        .get("refreshedAt")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// Whether page `id`, taken out of Pings by itself, waits again: the reader picked or typed
+/// something on it since, or its agent changed it.
+pub(crate) fn over_page_waits(gxserver_state_dir: &Path, id: &str) -> bool {
+    let Some(record) = read_record_shared(gxserver_state_dir, id) else {
+        return false;
+    };
+    record.get("overBecause").is_some_and(Value::is_string)
+        && !answered_in(&record)
+        && record.get("retiredAt").is_none_or(Value::is_null)
+        && (record_has_unsent_edits(gxserver_state_dir, id, &record)
+            || record.get("overRevision").and_then(Value::as_str)
+                != Some(revision_of(&record).as_str()))
+}
+
+/// Forgets why page `id` was over, when it is back in Pings. It stays marked (`overAt`), so it is
+/// left alone from now on, unless its agent changed it since: then it asks something new.
+pub(crate) fn forget_over_reason(gxserver_state_dir: &Path, id: &str) {
+    edit_record(gxserver_state_dir, id, |record| {
+        let changed = record.get("overRevision").and_then(Value::as_str)
+            != Some(revision_of(record).as_str());
+        let Some(fields) = record.as_object_mut() else {
+            return false;
+        };
+        let had = fields.remove("overBecause").is_some();
+        if had && changed {
+            fields.remove("overAt");
+        }
+        had
+    });
 }
 
 /// The page's markup as the reader sees it, without its scripts.
@@ -54,13 +95,19 @@ fn may_end(gxserver_state_dir: &Path, id: &str, record: &Value) -> bool {
         && !record_has_unsent_edits(gxserver_state_dir, id, record)
 }
 
-/// Marks page `id` over, with why. `false` when it no longer may be: answered, taken back, or
-/// holding answers picked in the meantime.
-pub(crate) fn note_page_over(gxserver_state_dir: &Path, id: &str, because: &str) -> bool {
+/// Marks page `id` over, with why. `false` when it no longer may be: answered, taken back, changed
+/// since `revision`, or holding answers picked in the meantime.
+pub(crate) fn note_page_over(
+    gxserver_state_dir: &Path,
+    id: &str,
+    revision: &str,
+    because: &str,
+) -> bool {
     edit_record(gxserver_state_dir, id, |record| {
-        if !may_end(gxserver_state_dir, id, record) {
+        if !may_end(gxserver_state_dir, id, record) || revision_of(record) != revision {
             return false;
         }
+        record["overRevision"] = json!(revision);
         record["overAt"] =
             json!(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
         record["overBecause"] = json!(because);

@@ -299,9 +299,29 @@ async fn a_page_leaves_pings_when_its_pull_request_merged() {
     crate::visual_pages::hydrate_page_resource_entry(&state.paths.root_dir, &mut entry);
     assert_eq!(entry.over_because.as_deref(), Some("Merged"));
     assert_eq!(entry.status, "waiting", "it can still be answered");
+    // A pick saved on it after it left puts it back by itself.
+    let left = state
+        .paths
+        .root_dir
+        .join("visual-pages")
+        .join(format!("{}.json", ids[0]));
+    let saved = std::fs::read(&left).expect("record");
+    let mut late: Value = serde_json::from_slice(&saved).expect("json");
+    late["draft"] = json!({ "picks": { "merge": "no" }, "fields": { "merge": "no" } });
+    std::fs::write(&left, late.to_string()).expect("write");
+    crate::session_chat_finished_pages::pass(&state, &merged);
+    assert_eq!(waiting(), both, "a late pick brings the page back");
+    std::fs::write(&left, &saved).expect("write");
+    crate::session_chat_open_questions::set_removed(&state, project_id, session_id, &ids[0])
+        .expect("remove");
     // Mark as unread in Recent: it waits again, for good.
     crate::session_chat_open_questions::unset_removed(&state, project_id, session_id, &ids[0])
         .expect("restore");
     crate::session_chat_finished_pages::pass(&state, &merged);
     assert_eq!(waiting(), both);
+    let kept: Value = serde_json::from_slice(&std::fs::read(&left).expect("record")).expect("json");
+    assert!(
+        kept.get("overBecause").is_none(),
+        "dismissed later, it says Dismissed"
+    );
 }
