@@ -37,7 +37,6 @@ impl GhostexGpuiApp {
         self.close_web_hub_pages();
         self.inbox_open = true;
         self.gx_store_join_inbox(cx);
-        cx.notify();
     }
 
     pub(crate) fn inbox_tour_chat(
