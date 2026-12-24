@@ -573,9 +573,9 @@ while any other exit `0` means only that a job changed state.
 - **Android**: `ghostex-android.apk` on the GitHub release, built from the
   `apps/mobile/app` submodule at the dispatched commit.
 - **Phone runtimes**: when the release ships a new iPhone or Android runtime
-  (`ota-runtime-version.js`, below), update the table at the top of
-  `ai/phone-apps.md` and add a line to its history. Every phone change is
-  checked against that table before it lands.
+  (`ota-runtime-version.js`, below), replace the row in the table at the
+  top of `ai/phone-apps.md`. Every phone change is checked against that table
+  before it lands.
 - **Google Play: only when the Android native side changed** (user decision
   2026-12-17: "we shouldn't release all apk versions to play store, only when
   we have a change on the native side that needs new release on play store

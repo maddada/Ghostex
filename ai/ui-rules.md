@@ -28,7 +28,7 @@ Before adding any `hitTest` override, NSWindow pre-dispatch mouse routing, synth
 
 ## Shared UI controls: one component per control kind
 
-Some controls are deliberately owned by a single shared component so every surface renders the same thing. Use them instead of hand-rolling a lookalike out of buttons, and change the shared component when the look must change (the React originals, `packages/components/ui/segmented-control.tsx` and `switch.tsx`, were deleted on 2026-10-01 with the React modal host):
+Some controls are deliberately owned by a single shared component so every surface renders the same thing. Use them instead of hand-rolling a lookalike out of buttons, and change the shared component when the look must change:
 
 - **Segmented single-select** ("pick exactly one of N": Sidebar version, Preset, Add Worktree mode, Automate schedule/execution): `modal_segmented_control` / `modal_bordered_segmented_control` in `apps/desktop/src/app/window/native_modal_kit/segmented_and_rail.rs`, the stock shadcn ButtonGroup shape with a highlighted fill on the selected segment.
 - **Toggle switch**: `modal_switch` in `apps/desktop/src/app/window/native_modal_kit/controls.rs`, one shape app-wide. Don't reintroduce per-surface pill overrides.
