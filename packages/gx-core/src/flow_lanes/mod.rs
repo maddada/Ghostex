@@ -60,8 +60,8 @@ pub use groups::{
 pub use history::{FlowApplied, FlowChange, FlowEditContext, FlowEditRecord, FlowEditor};
 pub use holds::{FlowBrowser, FlowHeld, FlowHolds};
 pub use keys::{
-    flow_chat_ref, flow_project_key, flow_repo_keys, made_lane_id, project_lane_id,
-    FlowProjectIdentity, FLOW_UNGROUPED,
+    flow_chat_ref, flow_project_key, flow_repo_keys, is_project_lane_id, made_lane_id,
+    project_lane_id, FlowProjectIdentity, FLOW_UNGROUPED,
 };
 pub use lane_tooltip::flow_lane_tooltip;
 pub use list::{

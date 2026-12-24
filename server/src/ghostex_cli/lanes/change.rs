@@ -1,7 +1,7 @@
 //! The verbs that change the lanes. Each sends one request, so it is listed and undone as one
 //! change, and prints gxserver's sentence for it.
 
-use ghostex_gx_core::flow_lanes::{FlowEdit, FlowSpaceRef};
+use ghostex_gx_core::flow_lanes::{is_project_lane_id, FlowEdit, FlowSpaceRef};
 use serde_json::{json, Value};
 
 use crate::ghostex_cli::args::{multi_value_flag, Flags, ParsedArgs};
@@ -175,8 +175,15 @@ pub(super) fn add(parsed: &ParsedArgs) -> CliResult<()> {
     let wanted = argument(parsed, 0, "a lane")?;
     argument(parsed, 1, "a project or a chat")?;
     let loaded = load()?;
-    let lane = loaded.lane(wanted)?.id.clone();
+    let found = loaded.lane(wanted).map(|lane| lane.id.clone());
     let (projects, chats) = items(&loaded, &parsed.rest[1..])?;
+    // A project in a Group is in the Group's lane, but Ghostex Classic and the phone list a chat with
+    // the very project it was put with, so for chats the project's own lane id is kept as it is.
+    let is_project = is_project_lane_id(wanted) && projects.is_empty();
+    let lane = found.or_else(|error| match is_project {
+        true => Ok(wanted.to_string()),
+        false => Err(error),
+    })?;
     let mut edits = Vec::new();
     if !projects.is_empty() {
         edits.push(FlowEdit::PutProjects {

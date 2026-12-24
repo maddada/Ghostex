@@ -1311,8 +1311,8 @@ and threads can go too. The notice after it has Undo, and a drop on the chat's o
 project, or **Back to** with that project's name in its right-click menu, puts it
 back. The menu has **Its own line** as well. To make a chat work in another project,
 use **Move to project** in that menu.
-The phone's list has every chat in the same place. Long-press a chat there for **Back to**
-and **Its own line**, with Undo; dragging a chat to another project is on the computer.
+The phone's list has every chat in the same place. Long-press a chat there for **Show under
+project**, which lists the projects to put it with, **Back to** and **Its own line**, with Undo.
 Click a project header (or the chevron beside it) or a group header to expand
 or collapse it; rename a group from its right-click menu.
 Sessions groups gather some of a project's sessions under a header of their
