@@ -10251,11 +10251,11 @@ Ghostex tells you when an agent needs you: a completion sound when a session
 finishes, an attention state on the session card, system notifications
 (macOS banners, Windows toasts, and Linux desktop notifications; clicking one on
 macOS or Windows opens the session), the tray icon with the number of agents
-working (see Tray icon below), and terminal bell detection. On iPhone and
-Android, paired computers can also send push notifications through the Expo Push
-Service while Ghostex is in the background or closed (see the phone notification
-settings below); on Android an ongoing notification also lists your sessions
-while the app runs.
+working (see Tray icon below), and terminal bell detection. On iPhone, paired
+computers can also send push notifications through the Expo Push Service while
+Ghostex is in the background or closed (see the phone notification settings
+below); on Android, push notifications are not available yet, and an ongoing
+notification lists your sessions while the app runs.
 Claude progress updates do not trigger completion notifications while Claude
 reports background work still running. Completion notifications arrive when
 Claude finishes after that work completes; requests for your input or permission
@@ -10384,7 +10384,7 @@ back, and a line names that computer. iPhone and Android show the same list. On
 Android the ongoing notification lists your sessions that need you first, then
 done and failed, then working ones, and tapping a row there opens the session.
 
-The phone's **Settings > Notifications** has a master Notifications switch
+The iPhone's **Settings > Notifications** has a master Notifications switch
 and, under **What notifies you**, a choice of **Sound**, **Silent** (shown
 without a sound) or **Off** for each kind:
 
@@ -10423,18 +10423,16 @@ An agent starting or working never notifies, and the session you are looking at
 makes no alert or attention sound in the running app; it still shows in the bell
 while it needs you. The notices of one session stack together, and several close
 together play one sound (a notice within 30 seconds of the last one comes
-without it). For quiet hours, use an iOS Focus (iOS Settings > Focus) or, on
-Android, Do Not Disturb. **Send a
+without it). For quiet hours, use an iOS Focus (iOS Settings > Focus). **Send a
 test notification** shows a notice 5 seconds later, so you can leave Ghostex or
 lock the phone to see and hear it. Settings from before 11.4.0 keep a kind you
 had switched off as Off and take the defaults for the rest. Once a computer is
-paired, the phone asks one time whether to turn notifications on; allowing the
+paired, the iPhone asks one time whether to turn notifications on; allowing the
 system's prompt turns them on, and **Not now** or a denial leaves them off. After
-a denial, **Open iOS Settings** (**Open Android Settings**) leads to the system
-controls.
+a denial, **Open iOS Settings** leads to the system controls.
 **Attention notification sound** and **Alert me for** stay under Sound.
 An alert names the session, or with **Show session names** off (Settings > Live
-Activity on iPhone, Settings > Notifications on Android) the agent and project, such as **Codex · My project**, with
+Activity) the agent and project, such as **Codex · My project**, with
 **Finished**, **Waiting for approval**, **Waiting for you**, **Has a question**, **Ended with an error** or
 **Reported to its coordinator** under it, never prompt or reply text. Stopping
 an agent yourself does not send an error alert. Alerts and the attention sound
@@ -10445,9 +10443,9 @@ what failed, without a burst of old alerts. Under Sound, **Agent finished sound*
 and **Agent needs you sound** can differ. **Hide project names in notifications**
 leaves folder and project names out of alerts and the Live Activity.
 
-A computer that supports push and has accepted this phone can also notify
-while Ghostex is closed or paused, through the Expo Push Service. The phone's
-system decides when to deliver a push, so it can be late or missing. With Ghostex 11.4.0 on the
+A computer that supports push and has accepted this iPhone can also notify
+while Ghostex is closed or paused, through the Expo Push Service. iOS decides
+when to deliver a push, so it can be late or missing. With Ghostex 11.4.0 on the
 computer the same choices apply to pushes: a kind that is Off is not sent, a
 Silent one comes without a sound, and Workers notices come only if you chose
 them, but a computer without the three choices pushes approvals, questions and
@@ -10456,14 +10454,8 @@ Finished, Waiting for you and Ended with an error as before. An unreachable
 computer keeps your previous choices until it accepts them on a later
 connection, for example when you open Ghostex again. Tap an
 alert to open its session; a question goes to its question card when Chat is
-available. Removing the computer from the phone stops its alerts.
-
-Alerts on Android need Google Play services, and work without them only while
-Ghostex runs. Each session has one alert, which the next one replaces. Android's
-own settings for Ghostex list them as **Agent finished**, **Agent needs you** and
-**Silent alerts**; a computer whose Ghostex is older sends all of its alerts as
-**Alerts from an older Ghostex**, with Android's standard sound, also for a kind
-set to Silent.
+available. Removing the computer from the iPhone stops its alerts.
+Notifications on Android are not available yet.
 
 The iPhone's **Settings > Live Activity > Show Live Activity** controls one
 card on the Lock Screen and the counts in the Dynamic Island. It starts with
