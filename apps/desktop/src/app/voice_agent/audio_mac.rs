@@ -50,6 +50,7 @@ mod ffi {
         pub(super) fn GhostexVoiceAudioSetRate(handle: *mut c_void, rate: f32);
         pub(super) fn GhostexVoiceAudioStop(handle: *mut c_void);
         pub(super) fn GhostexVoiceInputDevices(buffer: *mut c_char, length: usize) -> usize;
+        pub(super) fn GhostexVoiceListeningInput(buffer: *mut c_char, length: usize) -> usize;
         pub(super) fn GhostexVoiceMicrophoneStatus() -> i32;
         pub(super) fn GhostexVoiceMicrophoneAsk() -> i32;
     }
@@ -218,6 +219,17 @@ pub(crate) fn input_names() -> (Vec<String>, Option<String>) {
     }
     let text = unsafe { std::ffi::CStr::from_ptr(buffer.as_ptr()) }.to_string_lossy();
     parse_input_devices(&text)
+}
+
+/// The microphone to keep open all day (`GhostexVoiceListeningInput`).
+pub(crate) fn listening_input() -> Option<String> {
+    let mut buffer = [0 as std::ffi::c_char; 1024];
+    let written = unsafe { ffi::GhostexVoiceListeningInput(buffer.as_mut_ptr(), buffer.len()) };
+    (written > 0).then(|| {
+        unsafe { std::ffi::CStr::from_ptr(buffer.as_ptr()) }
+            .to_string_lossy()
+            .into_owned()
+    })
 }
 
 /// `GhostexVoiceInputDevices`' lines: `D\t<name>` for the default input, `-\t<name>` for the others.

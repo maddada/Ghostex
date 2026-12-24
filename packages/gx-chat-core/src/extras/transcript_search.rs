@@ -250,15 +250,22 @@ fn message_segments(
     if message["suppressed"].is_object() {
         // Status and inline rows are one-line cards; the rest fold their text away.
         let kind = message["suppressed"]["kind"].as_str().unwrap_or_default();
-        // An automatic compaction's row says what happened and why, so its words are found.
-        let compaction = &message["suppressed"]["compaction"];
-        if compaction.is_object() {
+        // An automatic compaction's row says what happened and why, and so does a model the agent
+        // changed by itself (`transcript/model_change.rs`), so their words are found.
+        let suppressed = &message["suppressed"];
+        let compaction = &suppressed["compaction"];
+        let noted = if compaction.is_object() {
+            compaction
+        } else {
+            suppressed
+        };
+        if compaction.is_object() || suppressed["note"].is_string() {
             out.push(Segment {
-                text: str_of(&message["suppressed"], "label"),
+                text: str_of(suppressed, "label"),
                 label: Some(format!("compaction:{id}")),
             });
             out.push(Segment {
-                text: str_of(compaction, "note"),
+                text: str_of(noted, "note"),
                 label: Some(format!("compaction-note:{id}")),
             });
             return;

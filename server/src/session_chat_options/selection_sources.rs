@@ -232,12 +232,20 @@ fn detect_claude_transcript_selection(text: &str) -> Option<SessionChatDetectedS
         match transcript_text(record.get("type")) {
             Some("assistant") if !assistant_seen => {
                 let message = record.get("message").and_then(Value::as_object);
-                selection.model = message
-                    .and_then(|message| transcript_text(message.get("model")))
-                    .and_then(claude_transcript_model_choice);
+                if selection.model.is_none() {
+                    selection.model = message
+                        .and_then(|message| transcript_text(message.get("model")))
+                        .and_then(claude_transcript_model_choice);
+                }
                 selection.effort =
                     transcript_text(record.get("effort")).and_then(transcript_effort_choice);
                 assistant_seen = true;
+            }
+            // Claude left the last reply's model after a refusal; the next reply names the new one.
+            Some("system") if !assistant_seen && selection.model.is_none() => {
+                selection.model =
+                    crate::session_chat_claude_model_change::claude_model_change(&record)
+                        .and_then(|change| claude_transcript_model_choice(&change.to));
             }
             Some("permission-mode") | Some("user") if selection.mode.is_none() => {
                 selection.mode = transcript_text(record.get("permissionMode"))

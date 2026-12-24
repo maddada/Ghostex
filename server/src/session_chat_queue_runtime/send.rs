@@ -1156,7 +1156,15 @@ async fn send_session_chat_message_to_agent(
     // with_next.rs, CDXC:Coordinators 2026-11-20 at `send_ghostex_notes`).
     // Under a typed skill's note (coordinators/skill_to_thread.rs) they all go before the message,
     // so one that opens with `/` is read as a message and never run as a command.
-    let riders: Vec<&str> = riders.iter().map(String::as_str).collect();
+    let mut riders: Vec<&str> = riders.iter().map(String::as_str).collect();
+    // First, where the chat looks for it. A message under a typed skill's note is the user's own.
+    let mark = leading_note
+        .is_none()
+        .then(|| super::ghostex_mark::note(&expanded, source, own_words))
+        .flatten();
+    if let Some(mark) = &mark {
+        riders.insert(0, mark);
+    }
     let expanded = match leading_note {
         Some(note) => {
             let notes: Vec<&str> = riders.into_iter().chain([note]).collect();

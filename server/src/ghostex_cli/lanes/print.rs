@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use chrono::{Local, TimeZone};
 use ghostex_gx_core::flow_lanes::{
-    FlowChat, FlowDocument, FlowEditRecord, FlowEditor, FlowLane, FlowList,
+    FlowChat, FlowDocument, FlowEditRecord, FlowEditor, FlowLane, FlowList, FlowSpaceRef,
 };
 use ghostex_gx_core::unified_sidebar::UnifiedStatus;
 use serde_json::{json, Value};
@@ -46,6 +46,7 @@ pub(super) fn list(parsed: &ParsedArgs, only: Option<&str>) -> CliResult<()> {
         };
         loaded.list.spaces.iter().filter(wanted)
     };
+    let at_home = space.as_ref().is_none_or(FlowSpaceRef::is_home);
     if json {
         let spaces: Vec<Value> = spaces()
             .map(|space| {
@@ -61,12 +62,16 @@ pub(super) fn list(parsed: &ParsedArgs, only: Option<&str>) -> CliResult<()> {
             "computers": loaded.computers,
             "missingComputers": loaded.missing,
             "spaces": spaces,
+            "ghostexAi": printed.chats_json(&loaded.list.ghostex_ai),
             "ungrouped": {
                 "recent": printed.chats_json(&loaded.list.recent),
                 "more": printed.chats_json(&loaded.list.more),
             },
         }));
         return Ok(());
+    }
+    if at_home {
+        printed.home(&loaded.list);
     }
     for space in spaces() {
         let name = match space.space.id.is_empty() {
@@ -90,9 +95,6 @@ pub(super) fn list(parsed: &ParsedArgs, only: Option<&str>) -> CliResult<()> {
         }
         println!();
     }
-    if space.is_none() {
-        printed.ungrouped(&loaded.list);
-    }
     for computer in &loaded.missing {
         println!("Not listed: the chats of {computer}.");
     }
@@ -107,12 +109,14 @@ struct Printed {
 }
 
 impl Printed {
-    fn ungrouped(&self, list: &FlowList) {
+    fn home(&self, list: &FlowList) {
+        println!("# {}", FlowSpaceRef::home().name);
         for (title, chats) in [
-            ("Ungrouped, recent", &list.recent),
-            ("Ungrouped, more chats", &list.more),
+            ("Ghostex AI", &list.ghostex_ai),
+            ("No project, recent", &list.recent),
+            ("No project, more chats", &list.more),
         ] {
-            println!("# {title} ({})", chats.len());
+            println!("{title} ({})", chats.len());
             self.chats(chats, 1);
             println!();
         }

@@ -221,35 +221,12 @@ pub(crate) const KEYS: [(&str, &str); 3] = [
     ("createAgentSession", "New chat"),
 ];
 
-/// A formatted accelerator (`⇧⌘P`, `Ctrl+Shift+P`) as one keycap per key.
+/// A hotkey as plain key icons, large.
 fn keycaps(p: &super::super::native_modal_kit::ModalPalette, label: &str) -> AnyElement {
-    let keys: Vec<String> = if label.contains('+') && label.chars().count() > 1 {
-        label
-            .split('+')
-            .filter(|part| !part.is_empty())
-            .map(str::to_string)
-            .collect()
-    } else {
-        label.chars().map(|key| key.to_string()).collect()
-    };
     div()
-        .flex()
-        .gap(px(4.0))
-        .children(keys.into_iter().map(|key| {
-            div()
-                .min_w(px(26.0))
-                .h(px(26.0))
-                .px(px(7.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(6.0))
-                .border_1()
-                .border_color(hsla(p.hairline))
-                .bg(hsla(p.raised))
-                .text_size(px(13.0))
-                .font_weight(FontWeight::MEDIUM)
-                .child(key)
-        }))
+        .text_size(px(18.0))
+        .line_height(px(26.0))
+        .text_color(hsla(p.foreground))
+        .child(label.to_string())
         .into_any_element()
 }

@@ -11,6 +11,10 @@ export interface GxserverAgentSettings {
 export interface GxserverReadAgentSettingsResult {
   isPersisted: boolean;
   settings: GxserverAgentSettings;
+  /** When any of the settings was last written; absent from gxserver before 2026-12-24. */
+  updatedAt?: string;
+  /** When `agentAcceptAllEnabled` was last given; absent until it is given again. */
+  agentAcceptAllSetAt?: string;
 }
 
 export interface GxserverUpdateAgentSettingsParams {

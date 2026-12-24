@@ -903,11 +903,10 @@ impl EditorView {
                 icon_button(
                     "ghostex-capture-undo",
                     "titlebar/arrow-back-up.svg",
-                    if cfg!(target_os = "macos") {
-                        "Undo (⌘Z)".to_string()
-                    } else {
-                        "Undo (Ctrl+Z)".to_string()
-                    },
+                    format!(
+                        "Undo ({})",
+                        crate::hotkey_label::terminal_overlay_hotkey_chord_label("cmd+z")
+                    ),
                     false,
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -919,11 +918,10 @@ impl EditorView {
                 icon_button(
                     "ghostex-capture-copy",
                     "titlebar/copy.svg",
-                    if cfg!(target_os = "macos") {
-                        "Copy the picture (⌘C)".to_string()
-                    } else {
-                        "Copy the picture (Ctrl+C)".to_string()
-                    },
+                    format!(
+                        "Copy the picture ({})",
+                        crate::hotkey_label::terminal_overlay_hotkey_chord_label("cmd+c")
+                    ),
                     false,
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.copy(cx))),
@@ -1249,11 +1247,15 @@ impl Render for EditorView {
                 Some("Drag the edges to resize · Enter crops · Esc removes the box")
             }
             (Tool::Text, _) if self.doc.editing_text.is_some() => {
-                Some("Type the label · Enter to finish · Shift+Enter for a new line")
+                Some("Type the label · Enter to finish · {newline} for a new line")
             }
             _ => None,
         };
         if let Some(hint) = hint {
+            let hint = hint.replace(
+                "{newline}",
+                &crate::hotkey_label::terminal_overlay_hotkey_chord_label("shift+enter"),
+            );
             root = root.child(
                 div()
                     .absolute()

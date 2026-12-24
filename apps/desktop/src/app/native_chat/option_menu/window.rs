@@ -178,6 +178,11 @@ impl ChatOptionMenu {
         self.outside_pane
     }
 
+    /// Whether the menu's trigger is drawn in `window`.
+    pub(in crate::app::native_chat) fn opened_from(&self, window: gpui::AnyWindowHandle) -> bool {
+        self.source == window
+    }
+
     pub(in crate::app::native_chat) fn set_pill(&mut self, trigger: &'static str) {
         self.pill = Some(trigger);
     }
@@ -639,6 +644,7 @@ impl ChatOptionMenu {
         let scale = self.appearance.scale;
         let available = self.source_bounds;
         let metrics = self.metrics();
+        let width = width + super::geometry::letters_width(&rows);
         let width = if self.compact {
             super::geometry::fit_width(&rows, width, &self.appearance, cx)
         } else {

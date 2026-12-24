@@ -119,6 +119,7 @@ impl GhostexGpuiApp {
         };
         use gpui::AppContext as _;
         let kind = GpuiAppModalKind::Settings;
+        request.drawn_by_app = true;
         request.gxserver_rpc_available = read_gpui_gxserver_auth_token().is_ok();
         let state = self.gpui_app_modal_sidebar_state_message_for_open(kind, cx);
         let palette = SettingsPalette::resolve(&self.gpui_native_panel_palette());
@@ -160,27 +161,11 @@ impl GhostexGpuiApp {
         // A new Settings window starts Devices fresh: its graph reloads when it shows.
         self.close_device_checks(cx);
         if request.preview_state.is_none()
-            && (request.initial_tab
-                == Some(crate::app::window::settings_modal::model::SettingsTabId::Remote)
-                || request.initial_remote_section.is_some()
-                || request.initial_remote_machine_id.is_some()
-                || (request.initial_tab.is_none()
-                    && request.initial_section.as_deref().is_some_and(|section| {
-                        matches!(
-                            section,
-                            "remoteMachines"
-                                | "easyConnect"
-                                | "currentMachine"
-                                | "remoteAdvanced"
-                                | "remoteScreen"
-                                | "tailscale"
-                        )
-                    })))
+            && let Some(page) = request.devices_page()
         {
-            // Settings opens on Devices, whose page the app draws on what was asked.
+            // Settings opens on a Devices page, which the app draws on what was asked.
             self.prepare_devices(request.clone(), cx);
-            request.initial_tab =
-                Some(crate::app::window::settings_modal::model::SettingsTabId::Remote);
+            request.initial_tab = Some(page);
         }
         request.account_launch_group = self.local_account_launch_group();
         if let Some(id) = self.focused_agents_or_companion_shell_session_id()

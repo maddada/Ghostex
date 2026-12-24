@@ -30,9 +30,13 @@
 //! it here with [`install_table`]. Until then, and for any line the file lacks, the words stay in
 //! English. The readable sources stay in `locales/<code>.json` (English to translation) for the
 //! translators; tooling/i18n/build-language-files.mjs turns them into the published files.
+mod sent;
+
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{PoisonError, RwLock};
+
+pub use sent::tr_sent;
 
 /// The settings key the language is saved under (a code from [`Language::code`]).
 pub const SETTING_KEY: &str = "language";

@@ -61,6 +61,7 @@ mod autopilot;
 mod burst;
 mod capture_targets;
 mod chat_move;
+pub(crate) mod chat_places;
 mod client_document;
 pub(crate) mod client_presence;
 mod client_storage_init;
@@ -69,7 +70,7 @@ mod collection_menu;
 mod computer_icons;
 #[cfg(all(target_os = "windows", not(ghostex_web)))]
 pub(crate) mod computer_input_report;
-mod computer_presence;
+pub(crate) mod computer_presence;
 mod coordinator_actions;
 mod create;
 mod custom_tags_sync;
@@ -95,6 +96,8 @@ mod host;
 mod hud;
 mod inbox;
 mod indicators;
+#[cfg(not(ghostex_web))]
+mod lane_list;
 /// The current Language's file and its download (CDXC:Languages 2026-12-03).
 pub(crate) mod language_files;
 mod layout_persist;

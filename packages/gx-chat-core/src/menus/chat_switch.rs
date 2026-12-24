@@ -8,8 +8,10 @@
 //! picker ui", and (Q2392) "when working": picking another agent's model switches an idle chat with
 //! that one click, and asks first ("Stop and switch" or Cancel) only while the agent is working.
 //! Supersedes the Handoff dialog a pick opened (2026-09-21) and the handoff mark on other agents'
-//! tabs (2026-09-24). A chat that keeps its agent (`chatAgents` empty: a coordinator and its
-//! threads, a GBot, a chat in a box) lists its own agent's models.
+//! tabs (2026-09-24). Since 2026-12-24 coordinators and their threads, GBots' chats and Ghostex AI
+//! change their agent this way too (user: "implement this too please", server/src/joined_chat/role.rs).
+//! A chat that keeps its agent (`chatAgents` empty: a chat in a box that shows no messages here)
+//! lists its own agent's models.
 //!
 //! CDXC:SessionChat 2026-12-24 WHY:
 //! A computer on 14.1.0 or older sends no `chatAgents` at all. The phone's over-the-air updates

@@ -50,8 +50,9 @@ impl GhostexGpuiApp {
         appearance: &SidebarAppearance,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        let snapshot = self.native_sidebar.snapshot.clone();
+        let snapshot = self.native_sidebar.listed().cloned();
         let group_id = group.group_id.clone();
+        let hint_rows = self.native_sidebar.hint_rows.clone();
         let appearance = appearance.clone();
         let scale = appearance.scale;
         let sessions: Rc<[Arc<NativeSidebarSession>]> = sessions.into();
@@ -139,7 +140,7 @@ impl GhostexGpuiApp {
                                 scale,
                                 tops: tops.clone(),
                                 heights: card_heights.clone(),
-                                rows: super::focus_order::SpanRows::Sessions(sessions.clone()),
+                                sessions: sessions.clone(),
                                 built: built.clone(),
                                 kept,
                             },
@@ -171,6 +172,13 @@ impl GhostexGpuiApp {
                     })
                 };
                 let inset = px(SESSION_INSET_X * scale);
+                for (index, _) in &rows {
+                    let place = Bounds::new(
+                        bounds.origin + point(inset, top_of(*index)),
+                        size(bounds.size.width - inset * 2.0, card_of(*index)),
+                    );
+                    hint_rows.note(&sessions[*index].session_id, place);
+                }
                 let hover = SessionHoverProbes::insert(
                     sessions,
                     rows.iter().map(|(index, _)| {

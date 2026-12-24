@@ -307,6 +307,7 @@ impl GpuiDocsWindow {
                     glyph,
                     self.group.as_deref() == Some(group.id.as_str()),
                     None,
+                    false,
                     bind_press(cx, move |this: &mut Self, window, cx| {
                         this.group = Some(id.clone());
                         if let Some(route) = first.clone() {

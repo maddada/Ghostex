@@ -190,6 +190,37 @@ pub(super) fn add(parsed: &ParsedArgs) -> CliResult<()> {
     send(&loaded, edits, &parsed.flags)
 }
 
+/// Gives a chat a lane of its own, or moves the one it has.
+pub(super) fn own(parsed: &ParsedArgs) -> CliResult<()> {
+    let wanted = argument(parsed, 0, "a chat")?;
+    let flags = &parsed.flags;
+    let loaded = load()?;
+    let chat = loaded.chat(wanted)?;
+    let target = match (flags.string_value("above"), flags.string_value("below")) {
+        (Some(lane), _) => Some((loaded.lane(lane)?.id.as_str(), false)),
+        (_, Some(lane)) => Some((loaded.lane(lane)?.id.as_str(), true)),
+        _ => None,
+    };
+    let to_space = flags.string_value("space");
+    let to_space = to_space.map(|space| loaded.space(space)).transpose()?;
+    let token = uuid::Uuid::new_v4().simple().to_string();
+    let lane = ghostex_gx_core::flow_lanes::made_lane_id(&token);
+    let edits = loaded.list.own_lane(&chat, lane, target).ok_or_else(|| {
+        CliError::Other(
+            "That chat is not in the lanes right now, so it can't get one of its own.".to_string(),
+        )
+    })?;
+    let edits = edits.into_iter().map(|edit| match edit {
+        FlowEdit::Own { chat, lane, space } => FlowEdit::Own {
+            chat,
+            lane,
+            space: to_space.clone().or(space),
+        },
+        edit => edit,
+    });
+    send(&loaded, edits.collect(), flags)
+}
+
 pub(super) fn remove(parsed: &ParsedArgs) -> CliResult<()> {
     let swallowed = parsed.flags.string_value("to-project").map(str::to_string);
     let wanted: Vec<String> = swallowed.into_iter().chain(parsed.rest.clone()).collect();

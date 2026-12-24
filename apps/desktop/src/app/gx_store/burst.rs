@@ -220,6 +220,7 @@ impl GhostexGpuiApp {
                 crate::app::native_sidebar::model::NativeSidebarRevealRequest {
                     session_id: row_id,
                     request_id: 0,
+                    follows: false,
                 },
             );
         }
