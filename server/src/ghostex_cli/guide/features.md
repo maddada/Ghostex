@@ -11193,7 +11193,8 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   as a system notification; click it to open that account's usage dropdown,
   or Settings > Accounts when the account has no usage button. Turn the
   system notification off with Warn before a banked usage reset expires in
-  Settings > Notifications; the bell row stays. Each provider on Settings >
+  Settings > Notifications; the bell row stays, and the question then waits in
+  the Inbox without a notification. Each provider on Settings >
   Accounts has Auto-redeem expiring resets (off by default): Ghostex then
   automatically uses a banked reset 5 minutes before it expires, so it
   isn't lost, as long as Ghostex is running then (a Claude reset that only works at a limit is used then only at

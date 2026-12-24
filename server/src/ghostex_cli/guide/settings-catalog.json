@@ -3027,7 +3027,7 @@
     {
       "key": "resetExpirySystemNotifications",
       "title": "Warn before a banked usage reset expires",
-      "subtitle": "Show a system notification when a banked Claude or Codex usage reset expires within 3 days and again within 24 hours. The red notification in the bell stays either way.",
+      "subtitle": "Get a notification when a banked Claude or Codex usage reset expires within 3 days and again within 24 hours. When off, Ghostex AI's question about it still waits in the Inbox. If you never opened Ghostex AI, the red notification in the bell stays.",
       "tab": "notifications",
       "tabTitle": "Notifications",
       "section": "sounds",

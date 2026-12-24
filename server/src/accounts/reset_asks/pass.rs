@@ -30,6 +30,8 @@ const KEEP_AFTER: Span = Span::days(1);
 /// Another computer's answer outlives any reset it can be about.
 const KEEP_PEER_ANSWER: Span = Span::days(7);
 
+const WARN_SETTING: &str = "resetExpirySystemNotifications";
+
 /// What the questions allow, by `reset_key`.
 #[derive(Default)]
 pub(in crate::accounts) struct Verdicts {
@@ -237,6 +239,13 @@ impl Chat<'_> {
     /// The bell, the sound and the phone's push for the question, in place of its last ones.
     fn alert(&self, ask: &mut Ask, shown: &[Shown]) {
         self.quiet(ask);
+        // "Warn before a banked usage reset expires" is off: the question waits in the Inbox alone.
+        let wants_alerts = crate::session_lifecycle::read_sidebar_settings(&self.state.paths)
+            .and_then(|settings| settings.get(WARN_SETTING)?.as_bool())
+            != Some(false);
+        if !wants_alerts {
+            return;
+        }
         ask.notification_id = crate::notification_feed::notify_ghostex_question(
             self.state,
             self.db,
