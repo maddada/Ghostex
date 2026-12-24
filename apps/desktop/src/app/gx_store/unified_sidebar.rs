@@ -205,9 +205,6 @@ pub(crate) struct UnifiedSidebarHost {
     repo_icons: HashMap<String, Arc<gpui::Image>>,
     /// The group the picker's launch goes to, set from the picker's pick as it launches.
     pub(crate) picker_target: Option<String>,
-    /// Where the next New thread picker starts: a "+" sets it; `None` starts where
-    /// `gx_store_new_session_start` says.
-    pub(crate) picker_start: Option<ghostex_gx_core::unified_sidebar::UnifiedNewSessionTarget>,
     /// A draft moving to another project, taken by the launch it asked for.
     pub(crate) pending_draft_move: Option<super::unified_new_session::PendingDraftMove>,
     /// The project a draft was in before "No project" moved it to Main Hub, so toggling "No
