@@ -461,7 +461,12 @@ impl ChatClient {
     fn act(&mut self, action: Value) -> Vec<ghostex_gx_chat_core::Effect> {
         let action: ghostex_gx_chat_core::UserAction =
             serde_json::from_value(action).expect("the action parses");
-        self.drive(ghostex_gx_chat_core::Event::Action(Box::new(action)))
+        // A second later than now: a press right on the card's arrival answers nothing.
+        let at = chrono::Utc::now().timestamp_millis() as f64 + 1_000.0;
+        self.core.handle(
+            ghostex_gx_chat_core::Event::Action(Box::new(action)),
+            ghostex_gx_chat_core::ChatContext::at(at),
+        )
     }
 
     /// Closes the approval card the way a person can: the pick they made is refused (OMP's box

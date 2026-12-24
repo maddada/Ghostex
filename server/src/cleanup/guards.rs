@@ -9,7 +9,7 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::Duration;
 
 use rusqlite::{params, Connection, OptionalExtension};
@@ -284,6 +284,7 @@ pub(crate) fn inspect_session_protection(
     }
     if crate::session_approval::session_awaits_approval(session, now_iso)
         || crate::session_approval::session_holds_approval_card(session, now_iso)
+        || crate::session_approval::session_agent_waits_on_user(session)
         || crate::session_approval::session_awaits_answer(session)
         || crate::session_approval::session_has_question(session)
         || crate::connectors::waiting_connector_card(session).is_some()
@@ -557,10 +558,8 @@ fn has_icloud_stub_file(root: &Path, max_entries: usize) -> bool {
 }
 
 fn run_git_readonly(cwd: &Path, args: &[&str]) -> Option<String> {
-    let output = Command::new("git")
-        .args(["--no-optional-locks", "-c", "core.fsmonitor=false"])
-        .args(args)
-        .current_dir(cwd)
+    let output = crate::platform::git_program::git_command(cwd, args)
+        .env("GIT_OPTIONAL_LOCKS", "0")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -575,12 +574,11 @@ fn run_git_readonly(cwd: &Path, args: &[&str]) -> Option<String> {
 // Compare the complete before/after blob IDs and modes. Whitespace-insensitive
 // patch IDs alone cannot prove that a squash preserved the exact changes.
 fn raw_changes(cwd: &Path, from: &str, to: &str) -> Option<Vec<u8>> {
-    let out = Command::new("git")
-        .args([
+    let out = crate::platform::git_program::git_command(
+        cwd,
+        &[
             "--no-optional-locks",
             "diff",
-            "--no-ext-diff",
-            "--no-textconv",
             "--raw",
             "--no-abbrev",
             "--no-renames",
@@ -588,12 +586,12 @@ fn raw_changes(cwd: &Path, from: &str, to: &str) -> Option<Vec<u8>> {
             from,
             to,
             "--",
-        ])
-        .current_dir(cwd)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
+        ],
+    )
+    .stdin(Stdio::null())
+    .stderr(Stdio::null())
+    .output()
+    .ok()?;
     (out.status.success() && !out.stdout.is_empty()).then_some(out.stdout)
 }
 

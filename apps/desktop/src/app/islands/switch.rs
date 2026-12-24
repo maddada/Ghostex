@@ -376,9 +376,7 @@ impl GhostexGpuiApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let notch = self.work_area_card_notch();
-        // The inbox starts past the window's lights, and an island steps around them.
-        let past_lights = left + notch.map_or(0.0, |notch| notch.width);
-        if let Some(inbox) = self.render_islands_inbox(past_lights, window, cx) {
+        if let Some(inbox) = self.render_islands_inbox(left, notch, window, cx) {
             let space = self.render_flow_space_panel_over_islands(window, cx);
             let place = div().relative().size_full();
             return place.child(inbox).children(space).into_any_element();

@@ -550,9 +550,14 @@ impl Render for GhostexGpuiApp {
                 let (horizontal_padding, vertical_padding, width) =
                     crate::shared_settings::shared_sidebar_settings_snapshot()
                         .terminal_pane_layout(true);
+                let notice = self.render_web_terminal_notice(session, window, cx);
                 self.terminals.get(session).map(|view| {
                     crate::app::render::terminal_content_layout::terminal_content_frame(
-                        div().size_full().child(view.clone()),
+                        div()
+                            .relative()
+                            .size_full()
+                            .child(view.clone())
+                            .children(notice),
                         horizontal_padding,
                         vertical_padding,
                         width,

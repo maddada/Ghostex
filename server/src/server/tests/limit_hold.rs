@@ -33,7 +33,7 @@ impl Chat {
         self.limit(&chrono::Utc::now().to_rfc3339());
     }
 
-    fn set(&self, field: &str, value: Value) {
+    pub(super) fn set(&self, field: &str, value: Value) {
         let db = open_gxserver_database(&self.state.paths).unwrap();
         let repo = DomainRepository::new(&db, self.state.metadata.server_id.as_str());
         let row = self.stored();
@@ -42,7 +42,7 @@ impl Chat {
         crate::accounts::endpoint::update_session_members(&repo, &row, &runtime, &[field]).unwrap();
     }
 
-    fn works(&self) {
+    pub(super) fn works(&self) {
         let started = (chrono::Utc::now() + chrono::Duration::seconds(1)).to_rfc3339();
         self.set(
             "agentActivity",
@@ -62,7 +62,7 @@ impl Chat {
     }
 
     /// The user writes in the chat box.
-    async fn write(&self, text: &str) -> Value {
+    pub(super) async fn write(&self, text: &str) -> Value {
         crate::session_chat_send::sender_mark::note_user_send(
             &self.state.paths,
             &self.project,
@@ -95,7 +95,7 @@ impl Chat {
         assert_eq!(answer["queuedReason"], "waitingForAccount", "{answer}");
     }
 
-    fn waiting(&self) -> Vec<crate::session_chat_queue::SessionChatQueuedPrompt> {
+    pub(super) fn waiting(&self) -> Vec<crate::session_chat_queue::SessionChatQueuedPrompt> {
         let db = open_gxserver_database(&self.state.paths).unwrap();
         crate::session_chat_queue::read_session_chat_queue_snapshot_with(
             &db,
@@ -117,7 +117,7 @@ impl Chat {
     }
 
     /// The queue as the server runs it.
-    fn runs_queue(&self) -> tokio::sync::broadcast::Sender<()> {
+    pub(super) fn runs_queue(&self) -> tokio::sync::broadcast::Sender<()> {
         let (stop, stopped) = tokio::sync::broadcast::channel(1);
         queue::SessionChatQueueRuntime::new(
             self.state.paths.clone(),
@@ -138,8 +138,9 @@ impl Chat {
     }
 }
 
-async fn all_taken(host: &Host, expected: &[&str]) {
-    for _ in 0..200 {
+pub(super) async fn all_taken(host: &Host, expected: &[&str]) {
+    // Each message takes about eight seconds, longer on a busy computer.
+    for _ in 0..600 {
         if host.taken().len() >= expected.len() {
             break;
         }
@@ -150,7 +151,7 @@ async fn all_taken(host: &Host, expected: &[&str]) {
     assert_eq!(host.taken(), expected);
 }
 
-async fn nothing_taken(host: &Host) {
+pub(super) async fn nothing_taken(host: &Host) {
     tokio::time::sleep(SETTLED).await;
     assert!(host.taken().is_empty(), "{:?}", host.taken());
 }

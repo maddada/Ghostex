@@ -110,3 +110,46 @@ async fn settings_sync_puts_back_the_status_entries_an_older_writer_dropped() {
     assert_eq!(repaired["value"], held, "{answer}");
     assert_eq!(repaired["origin"], json!("S7a"), "{answer}");
 }
+
+/// #760: the repair ran twice in one sync, the second time as an edit newer than the other
+/// computer's, so what the user had just changed there was undone.
+#[tokio::test]
+async fn settings_sync_repairs_an_older_list_without_undoing_a_newer_edit() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let settings = |list: Value| json!({ "syncSpaces": true, "syncAppearance": false, "sidebarSessionTagListItems": list });
+    let list = |first: &[Value]| {
+        let statuses = [
+            "needs-you",
+            "question",
+            "error",
+            "working",
+            "finished",
+            "idle",
+        ]
+        .map(|name| status(&format!("status-{name}")));
+        Value::from([first, &statuses, &[tag("bug"), untagged()]].concat())
+    };
+    let laptop = computer(&temp, "S7a", settings(list(&[])));
+    exchange(&laptop, "S8b", json!([])).await;
+    // An older app saves the list here without the status entries, and the user arranges it on the
+    // other computer a moment later.
+    fs::write(
+        laptop
+            .paths
+            .app_config_dir
+            .join("native-sidebar-settings.json"),
+        settings(json!([tag("bug"), untagged()])).to_string(),
+    )
+    .expect("settings file");
+    let arranged = list(&[tag("urgent")]);
+    let edited_at = chrono::Utc::now().timestamp_millis() + 1_000;
+    let answer = exchange(
+        &laptop,
+        "S8b",
+        json!([{ "key": LIST_KEY, "value": arranged, "origin": "S8b",
+            "hlc": format!("{edited_at:013}-000000-S8b") }]),
+    )
+    .await;
+    assert_eq!(sent_list(&answer)["value"], arranged, "{answer}");
+    assert_eq!(sent_list(&answer)["origin"], json!("S8b"), "{answer}");
+}

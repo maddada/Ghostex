@@ -22,6 +22,8 @@ mod render;
 mod rows;
 mod run;
 
+#[cfg(not(ghostex_web))]
+pub(crate) use page::InFlow;
 pub(crate) use page::InboxPage;
 
 #[cfg(not(ghostex_web))]

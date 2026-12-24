@@ -118,13 +118,20 @@ impl InboxPage {
         self.page_width() >= NO_LIST
     }
 
-    /// The whole page's background while a run is on, first in the page.
+    /// The whole page's background while a run is on, first in the page, as far as it is `shown`.
+    /// Where Flow's page steps around the window's lights it starts under the top row: the step's
+    /// own tab is see-through.
     pub(in crate::app::native_inbox) fn run_backdrop(
         &self,
         shown: f32,
         p: &ModalPalette,
     ) -> AnyElement {
-        self.catch_up_backed(div().absolute().inset_0(), 0.0, &deck_colors(p), shown)
+        let steps = self.in_flow.is_some_and(|flow| flow.past_lights > 0.0);
+        let whole = div()
+            .absolute()
+            .inset_0()
+            .when(steps, |whole| whole.top(self.top_height()));
+        self.catch_up_backed(whole, 0.0, &deck_colors(p), shown)
             .into_any_element()
     }
 }
