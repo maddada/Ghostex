@@ -24,6 +24,11 @@ pub const REFUSAL_API_ERROR_CODE: &str = "refusal";
 
 const REFUSAL_KIND: &str = "refusal";
 
+/// The card's words, which gxserver also gives a Native chat's notice.
+pub const REFUSAL_TITLE: &str = "A safety check stopped the reply";
+pub const REFUSAL_BODY: &str =
+    "Change your message and send it again. If it is stopped again, start a new chat.";
+
 /// The quick tries gxserver makes before it falls back to its slow schedule; the card counts them.
 const QUICK_TRIES: u64 = 5;
 
@@ -81,9 +86,7 @@ fn kind_body(kind: &str) -> &'static str {
         "lost" => "The connection dropped before the reply finished.",
         "stalled" => "The reply stopped arriving.",
         "overloaded" => "The service is busy right now.",
-        REFUSAL_KIND => {
-            "Change your message and send it again. If it is stopped again, start a new chat."
-        }
+        REFUSAL_KIND => REFUSAL_BODY,
         _ => "The service had a problem on its side.",
     }
 }
@@ -126,7 +129,7 @@ fn is_refusal(message: &ChatMessage) -> bool {
 /// A failed row's `(kind, title)`, or `None` for every other row.
 fn failure_of(message: &ChatMessage) -> Option<(&'static str, &'static str)> {
     if is_refusal(message) {
-        Some((REFUSAL_KIND, "A safety check stopped the reply"))
+        Some((REFUSAL_KIND, REFUSAL_TITLE))
     } else {
         is_transient(message).then(|| classify_api_error(&message_text(message)))
     }
@@ -270,21 +273,9 @@ pub fn card_covers_stream_notice(state: &ChatState) -> bool {
         })
 }
 
-/// The same for the notice gxserver keeps about a reply a safety check stopped: `apiRefusal` in a terminal chat, and in a Native chat the general `agentError` with the stopped reply's own text.
-pub fn card_covers_refusal_notice(state: &ChatState, kind: &str) -> bool {
-    match kind {
-        "apiRefusal" => unanswered(state, is_refusal),
-        "agentError" => {
-            let details = state.session.terminal_notice.as_ref();
-            let details = details.and_then(|notice| notice["details"].as_str());
-            details.is_some_and(|details| {
-                unanswered(state, |message| {
-                    is_refusal(message) && message_text(message) == details.trim()
-                })
-            })
-        }
-        _ => false,
-    }
+/// The same for the notice gxserver keeps about a reply a safety check stopped.
+pub fn card_covers_refusal_notice(state: &ChatState) -> bool {
+    unanswered(state, is_refusal)
 }
 
 /// Whether the agent has not replied since the last row `failed` picks.

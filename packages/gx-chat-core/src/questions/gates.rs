@@ -48,7 +48,9 @@ pub fn notice_visible(state: &ChatState) -> bool {
     {
         return false;
     }
-    if crate::transcript::api_errors::card_covers_refusal_notice(state, &notice.kind) {
+    if notice.kind == "apiRefusal"
+        && crate::transcript::api_errors::card_covers_refusal_notice(state)
+    {
         return false;
     }
     // CDXC:SessionChat 2026-10-17 WHY: a question an agent asks through a tool reaches the chat twice, as its question card and as the live terminal card of the menu that tool draws (Pi's `cursor_ask_question` showed "Pi is waiting for a choice" above "Needs your answer"; agent flow tests, 2026-10-17). The question card answers that same menu, so the live terminal card steps aside while it stands.
