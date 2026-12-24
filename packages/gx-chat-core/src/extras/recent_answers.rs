@@ -18,7 +18,7 @@
 //! that can come back carries `markUnread` (`markInboxUnread`): the computer's ⋯ and right-click
 //! menu and the phone's long press show Mark as unread, which puts it back where it was, unread,
 //! on every client through gxserver: a status under Statuses (a page un-seen and un-opened, a
-//! to-do style status unseen), a to-do (answered, done or not needed, which now also waits in
+//! to-do style status unseen), a to-do (answered, done or dismissed, which now also waits in
 //! Recent) open again under Pings or Blocked. An answered question, form, work item ask or
 //! approval has already reached the agent and a finished work item is done, so they carry none.
 

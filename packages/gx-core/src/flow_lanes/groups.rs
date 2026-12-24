@@ -1,13 +1,14 @@
 //! The lanes the sidebar lists as groups of the one sidebar list (`sidebar_view/lanes.rs`), which
 //! orders, folds and draws their chats as it does a project's sessions.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use crate::sidebar_view::{LaneGroup, LaneGroups, LanePage, LanePlan, SessionRow};
 use crate::sidebar_view::{CHIEF_TITLE, LOCAL_MACHINE_ID};
 
 use super::keys::label_of_project_key;
+use super::lane_tile::{lane_tiles, LaneTile};
 use super::list::{FlowChat, FlowLane, FlowList};
 use super::sidebar::{chat_is_active, FlowMark, FlowScope};
 use super::{FlowFold, FlowSidebarState};
@@ -75,22 +76,25 @@ pub fn flow_groups(
         }
     };
     if is_listed || scope.has_home() && !pages.is_empty() {
-        let recent = list.recent.iter().filter_map(row_id).collect();
         groups.push(LaneGroup {
             group_id: FLOW_UNGROUPED_GROUP.to_string(),
             title: NO_PROJECT_TITLE.to_string(),
             rows: rows(loose()),
             plan: LanePlan {
-                recent: Some(recent),
+                no_lane: true,
                 pages,
                 ..LanePlan::default()
             },
             open: state.is_open(&FlowFold::Ungrouped),
         });
     }
+    let spaces = list.spaces.iter();
+    let mut tiles: BTreeMap<&str, LaneTile> =
+        spaces.flat_map(|space| lane_tiles(&space.lanes)).collect();
     let lanes = scope.lanes(list, now_ms);
     groups.extend(lanes.map(|lane| {
         let mut group = lane_group(lane, state);
+        group.plan.tile = tiles.remove(lane.id.as_str());
         name_projects(&mut group.rows, lane, list);
         let joins = lane.joins.as_deref().and_then(|into| list.lane(into));
         group.plan.joins = joins.map(|into| into.name.clone());
@@ -100,7 +104,7 @@ pub fn flow_groups(
         for group in &mut groups {
             only_computers(group, &state.computers);
         }
-        groups.retain(|group| !group.rows.is_empty() || group.plan.recent.is_some());
+        groups.retain(|group| !group.rows.is_empty() || group.plan.no_lane);
     }
     let of_row = |id: &str| {
         let mut groups = groups.iter();

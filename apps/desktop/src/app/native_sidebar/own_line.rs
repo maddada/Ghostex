@@ -1,6 +1,6 @@
 //! The header of a chat that stands on a line of its own among Ghostex Classic's projects (gx-core
 //! `sidebar_view/placed_chats.rs`), and the mark it shares with the header of a lane of Ghostex Flow
-//! (flow/lane_header.rs).
+//! (flow/lane_header.rs), which has a tile where that has a crown.
 
 use std::rc::Rc;
 
@@ -11,6 +11,7 @@ use gpui::{
 use serde_json::json;
 
 use ghostex_gx_core::ProjectTooltip;
+use ghostex_gx_core::flow_lanes::LaneTile;
 
 use super::appearance::SidebarAppearance;
 use super::model::NativeSidebarGroup;
@@ -80,9 +81,9 @@ impl GhostexGpuiApp {
         self.reveal_floating_sessions(cx);
     }
 
-    /// The crown in the chevron's place (`is_chat`: the icon of a chat), which is the fold's button
-    /// too, since a click on the header opens the coordinator: on hover it turns into the chevron,
-    /// as a coordinator's does among the chats.
+    /// The crown in the chevron's place (`is_chat`: the icon of a chat; a lane of Ghostex Flow: its
+    /// tile), which is the fold's button too, since a click on the header opens the coordinator: on
+    /// hover it turns into the chevron, as a coordinator's does among the chats.
     pub(super) fn lane_mark(
         &self,
         group: &NativeSidebarGroup,
@@ -98,10 +99,12 @@ impl GhostexGpuiApp {
         let lead = view.and_then(|view| view.lead.as_ref());
         let plain =
             |icon| titlebar_svg_icon(icon, 15.0 * scale, appearance.muted).into_any_element();
-        let icon = if view.is_some_and(|view| view.holds_focus) && !hovered {
-            threads::contains_active_marker(appearance)
-        } else if hovered && folds {
+        let icon = if hovered && folds {
             threads::coordinator_fold_chevron(group.collapsed, appearance)
+        } else if let Some(tile) = view.and_then(|view| view.plan.tile.as_ref()) {
+            lane_tile(tile, scale)
+        } else if view.is_some_and(|view| view.holds_focus) && !hovered {
+            threads::contains_active_marker(appearance)
         } else if is_chat {
             plain("titlebar/message.svg")
         } else if let Some(lead) = lead {
@@ -109,7 +112,15 @@ impl GhostexGpuiApp {
         } else {
             plain(threads::COORDINATOR_ROW_ICON)
         };
-        let slot = lane_mark_slot(&group.group_id, scale).child(icon);
+        let slot = lane_mark_slot(&group.group_id, scale);
+        let slot = match view.is_some_and(|view| view.plan.tile.is_some()) {
+            true => slot
+                .left(px(LANE_TILE_LEFT * scale))
+                .top(px(5.0 * scale))
+                .size(px(LANE_TILE * scale)),
+            false => slot,
+        };
+        let slot = slot.child(icon);
         if !folds {
             return slot.into_any_element();
         }
@@ -127,6 +138,31 @@ impl GhostexGpuiApp {
             }))
             .into_any_element()
     }
+}
+
+/// Where a lane's tile starts in its row.
+pub(super) const LANE_TILE_LEFT: f32 = 4.0;
+/// The side of a lane's tile and the size of its letters, which is the smallest text there is.
+pub(super) const LANE_TILE: f32 = 20.0;
+const LANE_TILE_TEXT: f32 = 11.0;
+
+/// Two letters of a lane's name on its colour (CDXC:Islands 2026-12-24 in gx-core
+/// `flow_lanes/lane_tile.rs`).
+pub(super) fn lane_tile(tile: &LaneTile, scale: f32) -> AnyElement {
+    div()
+        .size(px(LANE_TILE * scale))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(5.0 * scale))
+        .bg(gpui::rgb(tile.color))
+        .text_color(gpui::rgb(0xffffff))
+        .text_size(px(LANE_TILE_TEXT * scale))
+        .line_height(px(LANE_TILE * scale))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .child(crate::app::screenshot_mode::masked_string(&tile.letters))
+        .into_any_element()
 }
 
 pub(super) fn lane_mark_slot(group_id: &str, scale: f32) -> gpui::Stateful<gpui::Div> {

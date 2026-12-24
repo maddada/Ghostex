@@ -190,7 +190,7 @@ impl GhostexGpuiApp {
         let Some(stage) = self.islands.stage.clone() else {
             return;
         };
-        let (open, terminals, pages, shown, focused) = {
+        let (open, terminals, pages, views, shown, focused) = {
             let stage = stage.read(cx);
             let lanes = &stage.scene.lanes;
             let open = lanes
@@ -204,12 +204,16 @@ impl GhostexGpuiApp {
                     .map(|content| content.id)
                     .collect::<BTreeSet<_>>()
             };
-            let (terminals, pages) = (of(ContentKind::Terminal), of(ContentKind::Page));
+            let (terminals, pages, views) = (
+                of(ContentKind::Terminal),
+                of(ContentKind::Page),
+                of(ContentKind::View),
+            );
             let focused = stage.scene.focused().map(|tile| tile.content().id);
             // Behind the Inbox nothing is on screen, and no island has the keyboard.
             match self.islands_inbox() {
-                Some(_) => (open, terminals, pages, BTreeSet::new(), None),
-                None => (open, terminals, pages, stage.on_screen(), focused),
+                Some(_) => (open, terminals, pages, views, BTreeSet::new(), None),
+                None => (open, terminals, pages, views, stage.on_screen(), focused),
             }
         };
         self.islands.unseen.retain(|id| !pages.contains(id));
@@ -228,6 +232,7 @@ impl GhostexGpuiApp {
         // Before its session is forgotten: letting go of a terminal asks for it.
         self.keep_island_terminals(&terminals, cx);
         self.keep_island_pages(&kept, cx);
+        self.keep_island_views(&views);
         self.islands.contents.keep(&open);
         let (kept, closed): (HashMap<_, _>, HashMap<_, _>) =
             std::mem::take(&mut self.islands.chats)
@@ -243,8 +248,10 @@ impl GhostexGpuiApp {
             shown.extend(&popped);
             let (terminals, shown): (_, BTreeSet<_>) =
                 shown.into_iter().partition(|id| terminals.contains(id));
-            let (pages, chats): (BTreeSet<_>, BTreeSet<_>) =
+            let (pages, shown): (BTreeSet<_>, BTreeSet<_>) =
                 shown.into_iter().partition(|id| pages.contains(id));
+            let (views, chats): (BTreeSet<_>, BTreeSet<_>) =
+                shown.into_iter().partition(|id| views.contains(id));
             let nearest = popped.into_iter().chain(stage.read(cx).nearest_first());
             let first = nearest.filter(|id| chats.contains(id));
             self.ensure_island_chats(first, zoomed, cx);
@@ -253,6 +260,7 @@ impl GhostexGpuiApp {
             }
             self.show_island_terminals(&terminals, cx);
             self.show_island_pages(&pages, focused, zoomed, cx);
+            self.show_island_views(&views, cx);
             self.run_unseen_island_pages(cx);
             if self.islands.focused != focused {
                 self.islands.focused = focused;
@@ -544,6 +552,9 @@ impl GhostexGpuiApp {
                 }
                 continue;
             }
+            if self.islands.contents.view(id).is_some() {
+                continue;
+            }
             let store = self.gx_store.core.presentation();
             let Some(key) = self.islands.contents.key(id).cloned() else {
                 continue;
@@ -617,6 +628,9 @@ impl GhostexGpuiApp {
                 if let Some(page) = self.islands.contents.page(id) {
                     return Some((id, self.island_page_face(id, page)));
                 }
+                if let Some(view) = self.islands.contents.view(id) {
+                    return Some((id, self.island_view_face(id, view)));
+                }
                 let key = self.islands.contents.key(id)?;
                 let chat = self.islands.chats.get(&id);
                 let chat = chat.map(|chat| Body::Chat(chat.view.clone()));
@@ -647,6 +661,7 @@ impl GhostexGpuiApp {
             return Face {
                 title: SharedString::default(),
                 icon: None,
+                view_icon: None,
                 terminal: false,
                 page: None,
                 dot: None,
@@ -672,6 +687,7 @@ impl GhostexGpuiApp {
         Face {
             title: self.island_title(key).into(),
             icon: gpui_sidebar_agent_icon(row.agent_icon.as_deref().or(row.agent_id.as_deref())),
+            view_icon: None,
             terminal: matches!(body, Some(Body::Terminal(_))),
             page: None,
             dot,

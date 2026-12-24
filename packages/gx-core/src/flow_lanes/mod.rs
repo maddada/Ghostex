@@ -31,6 +31,7 @@ mod groups;
 mod history;
 mod holds;
 mod keys;
+mod lane_tile;
 mod lane_tooltip;
 mod list;
 mod machines;
@@ -64,6 +65,7 @@ pub use keys::{
     flow_chat_ref, flow_project_key, flow_repo_keys, made_lane_id, made_lane_token,
     project_lane_id, FlowProjectIdentity, FLOW_UNGROUPED,
 };
+pub use lane_tile::LaneTile;
 pub use lane_tooltip::flow_lane_tooltip;
 pub use list::{
     FlowChat, FlowChatInput, FlowCopy, FlowInput, FlowLane, FlowLaneCounts, FlowLaneProject,
