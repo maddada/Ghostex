@@ -114,6 +114,11 @@ impl SendBar {
         }
     }
 
+    /// Whether the page's bar has an Ask for changes button.
+    pub(super) fn has_ask(&self) -> bool {
+        self.items.iter().any(|item| item.id == "ask")
+    }
+
     /// Whether the ⋯ menu has to offer Ask for changes, which the row has no room for.
     pub(super) fn ask_folded(&self) -> bool {
         self.fold >= 2 && self.can_press("ask")

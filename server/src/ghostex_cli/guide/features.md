@@ -3127,8 +3127,8 @@ form shows in its popup); search finds them by the page's or form's title.
 Questions, work items and Live pages have the same two rows, **Copy reference**
 and **Reference in chat**: in the ⋯ and right-click menus of the rows above the
 chat box and of Needs you, on a card in the Work panel, on a question in a form
-(its ⋯ on the computer, a tap on its tag on the phone) and in a Live
-page's ⋯ menu (on a page card on the phone). The pill shows the title, cut to 25
+(its ⋯ on the computer, a tap on its tag on the phone) and in the ⋯ menu of a Live
+page's card (an open page's own ⋯ menu has Copy reference only). The pill shows the title, cut to 25
 characters, with the kind's icon (a question's pink, a page's blue, a work
 item's as before); hover it for its tag. Copy reference of a question keeps the
 chat's ID in the link (`question:G9jt7.Q12`), so it works from any chat. Point at
@@ -3659,6 +3659,10 @@ counting the cards you touched yourself and the suggested picks you kept above
 them, and turns green once you have answered every question; the page's Inbox row
 counts the same), along with **Ask for changes**.
 In a narrow window, what does not fit moves into the ⋯ menu.
+The window's ⋯ menu is sorted like an Inbox row's: Off my list (Snooze, Dismiss), Use elsewhere
+(Copy reference, Share link…, Open in browser), then **More** with Star page, Export page, Import
+answers and a Light theme switch. The phone's open page has the same rows, with Ask for changes and
+without Open in browser. Versions before this one listed them all in one long menu.
 You can also pick **Ask for changes…** (to send a note with your picks so far so the
 agent publishes a replacement in its place; the page closes as soon as you send it and
 the note goes out in the background, and if it can't be sent the page is back in your
@@ -3814,14 +3818,14 @@ stays in the chat, for when you ask). When a coordinator or its thread ends a lo
 Ghostex builds the same kind of page from the reply itself, and shows it only
 when it passes the same checks as `ghostex show` (its text shows, nothing
 overflows, and its title says what happened rather than the session's name).
-The reader switches a page between Dark
-and Light in the ⋯ menu of the floating page window, of the Files view's page
-header, and of the phone's page sheet (in a browser, the switch stays beside
-the page's title).
+The reader switches a page between dark
+and light with **More > Light theme** in the ⋯ menu of the floating page window and of the
+phone's open page, or in the ⋯ menu of the Files view's page header (in a browser, the switch stays
+beside the page's title).
 
 **Exported pages.** Any Live page can go to someone who doesn't use Ghostex.
 Choose Export page in the ⋯ menu at the top right of the page's card in the chat,
-or in the ⋯ menu at the top of the floating page window, and pick where to save it: one
+or under More in the ⋯ menu at the top of the floating page window, and pick where to save it: one
 HTML file with the page, its mockups and its questions, in the same look (light
 and dark), that opens in any browser and needs nothing else. Attach it to an
 email, a chat or an issue. The person answers it there (choices, Pick buttons,
@@ -3829,13 +3833,13 @@ notes and "Anything else?" all work, and what they pick is kept if they close an
 reopen the file), and the Send button reads Export answers: it shows their
 answers as JSON, with Copy and Download .json, for them to send back to you.
 To give those answers to the agent, drop the .json file on the chat box,
-paste its text there and press Enter, or pick it with Import answers in the
+paste its text there and press Enter, or pick it with More > Import answers in the
 page window's ⋯ menu: the agent gets them the same way as answers
 sent from the page itself, and the page's card reads Answered. The answers go to
 the chat that published the page, even if you drop them in another chat, and
 answers from several people each reach the agent; answers to a page from another
 computer go to the chat you drop them in, under the page's title. Pictures can't
-be pasted into an exported page. On the phone, Export page and Import answers are in the ⋯ menu
+be pasted into an exported page. On the phone, Export page and Import answers are under More in the ⋯ menu
 of the page's card and of the open page: Export shares the file
 on an iPhone and saves it in a folder you pick on Android, and pasting the
 answers into the chat box and sending works there too. The floating page
@@ -10348,7 +10352,7 @@ Unanswered always shows in full. Earlier shows its newest 30 rows at first with
 "Show all N" under them, which loads the rest.
 Star a page to find it again: on the computer, Star page in the ⋯ menu at the right end
 of its card's window bar, the star on its row in Chat Resources (shown while the
-pointer is on the row), or Star page in its window's ⋯ menu; on the phone, Star in
+pointer is on the row), or More > Star page in its window's ⋯ menu; on the phone, More > Star in
 the ⋯ menu of its card or of the open page. A starred page's card and row show a yellow
 star and the dropdown gets Starred, which lists only starred pages. Stars belong to
 the chat they were set in, are kept by Ghostex across restarts and devices, and are
