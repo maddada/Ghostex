@@ -1,7 +1,7 @@
 //! A send made while a picture is still on its way into the chat box.
 //!
 //! CDXC:Clipboard 2026-11-09 DECISION:
-//! User, on the "Sends once the image is attached" line: "issue is i dont like it showed for a split second. also it wasn't styled at all ... maybe we need to just do optimistic ui here. we show it as sent instantly but then show a spinner next to it and also allow the user to take the message back if he wants until it's actually sent", then (picking option A on the paste-send page, Q2071/Q2072): "the error u showed there looks ugly tho we have card for this. also for taking back we need to use the same arrows we already have next to messages that are sent but didn't arrive at the agent". Enter (and every other send from the chat box) while a pasted, dropped or picked file is still being saved sends at once: the message leaves the chat box and its bubble is drawn in the transcript, with a picture tile still loading for each file on its way. If the save takes longer than `ATTACHING_STATUS_MS`, the bubble gets the spinner and the Back to composer arrow every client already draws beside a message that has not reached the agent; the arrow (or Up in an empty chat box) puts the text back in the chat box, and the pictures follow it there as they land. The message goes to the agent the moment its last picture is in, with the references where the caret was. A save that fails ends the send the way a refused send ends: the chat box's error card says why and the text (with the pictures that did land) is back in the box. Take back lasts only until the send leaves for the agent; after that the arrow is gone, and one that arrives too late says the agent has it.
+//! User, on the "Sends once the image is attached" line: "issue is i dont like it showed for a split second. also it wasn't styled at all ... maybe we need to just do optimistic ui here. we show it as sent instantly but then show a spinner next to it and also allow the user to take the message back if he wants until it's actually sent", then (picking option A on the paste-send page, Q2071/Q2072): "the error u showed there looks ugly tho we have card for this. also for taking back we need to use the same arrows we already have next to messages that are sent but didn't arrive at the agent". Enter (and every other send from the chat box) while a pasted, dropped or picked file is still being saved sends at once: the message leaves the chat box and its bubble is drawn in the transcript, with a picture tile still loading for each file on its way. If the save takes longer than `ATTACHING_STATUS_MS`, the bubble gets the spinner and the Unsend arrow every client already draws beside a message that has not reached the agent; the arrow (or Up in an empty chat box) puts the text back in the chat box, and the pictures follow it there as they land. The message goes to the agent the moment its last picture is in, with the references where the caret was. A save that fails ends the send the way a refused send ends: the chat box's error card says why and the text (with the pictures that did land) is back in the box. Take back lasts only until the send leaves for the agent; after that the arrow is gone, and one that arrives too late says the agent has it.
 //!
 //! CDXC:Clipboard 2026-11-09 WHY:
 //! The echo of a message waiting for its pictures never matches a transcript row
@@ -58,7 +58,7 @@ pub struct AttachingMessage {
     pub id: String,
     /// Loading tiles to draw in the bubble, one per picture still on its way.
     pub pictures: usize,
-    /// The spinner and Back to composer beside the bubble, once the wait has lasted
+    /// The spinner and Unsend beside the bubble, once the wait has lasted
     /// [`ATTACHING_STATUS_MS`].
     pub status: bool,
 }
@@ -193,6 +193,9 @@ pub fn landed(
     error: Option<&str>,
 ) -> Option<Vec<Effect>> {
     let hold_id = slot.hold?;
+    if let Some(effects) = crate::composer::unsend::landed(state, context, slot, paths, error) {
+        return Some(effects);
+    }
     state.core.request_publish();
     if let Some(error) = error {
         return Some(crate::composer::send::fail_attaching(
@@ -232,7 +235,7 @@ pub fn landed(
     })
 }
 
-/// Back to composer on a message still waiting for its pictures: it never left, so it comes back
+/// Unsend on a message still waiting for its pictures: it never left, so it comes back
 /// here and now. `None` when `message_id` is not such a message.
 pub fn take_back(
     state: &mut ChatState,
@@ -284,6 +287,7 @@ pub fn take_back(
 /// The messages in the transcript waiting for their pictures, oldest first.
 pub fn attaching_messages(state: &ChatState, context: &ChatContext) -> Vec<AttachingMessage> {
     let now = context.now_millis();
+    let waiting = crate::composer::unsend::attaching_messages(state);
     state
         .composer
         .submitting
@@ -298,10 +302,11 @@ pub fn attaching_messages(state: &ChatState, context: &ChatContext) -> Vec<Attac
                 status: now - hold.since_ms >= ATTACHING_STATUS_MS,
             })
         })
+        .chain(waiting)
         .collect()
 }
 
-/// The ids Back to composer is offered on for messages still waiting for their pictures.
+/// The ids Unsend is offered on for messages still waiting for their pictures.
 pub fn takeable_ids(state: &ChatState) -> Vec<String> {
     state
         .composer

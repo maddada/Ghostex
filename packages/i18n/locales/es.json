@@ -6189,5 +6189,16 @@
  "It needs the “Read your chats” permission to read this chat.": "Necesita el permiso «Leer tus chats» para leer este chat.",
  "This extension stopped.": "Esta extensión se detuvo.",
  "This extension took too long, so it was stopped.": "Esta extensión tardó demasiado y se detuvo.",
- "{extension} didn't finish": "{extension} no terminó"
+ "{extension} didn't finish": "{extension} no terminó",
+ "Unsend": "Anular envío",
+ "Unsend for": "Anular envío durante",
+ "Send now": "Enviar ahora",
+ "Send now, skip the wait": "Enviar ahora, sin esperar",
+ "Send the messages that still wait for Unsend right away, while you are in the chat box and it is empty.": "Envía de inmediato los mensajes que aún esperan, mientras estás en el cuadro de chat y está vacío.",
+ "Turn off Unsend": "Desactivar Anular envío",
+ "More actions": "Más acciones",
+ "seconds": "segundos",
+ "Every message you send waits a few seconds before the agent gets it, so you can unsend it. Press Esc or Ctrl+Z (Cmd+Z on a Mac), or the arrow beside the message, to get it back in the chat box. Answers to an agent's question go right away. Your phone follows this switch.": "Cada mensaje que envías espera unos segundos antes de llegar al agente, para que puedas anular el envío. Pulsa Esc o Ctrl+Z (Cmd+Z en un Mac), o la flecha junto al mensaje, para recuperarlo en el cuadro de chat. Las respuestas a una pregunta del agente salen al momento. Tu teléfono sigue este ajuste.",
+ "How many seconds a message waits before the agent gets it, from 1 to 60.": "Cuántos segundos espera un mensaje antes de llegar al agente, de 1 a 60.",
+ "Get the message you just sent back in the chat box, while it still waits and the box is empty. Esc does it too.": "Devuelve al cuadro de chat el mensaje que acabas de enviar, mientras aún espera y el cuadro está vacío. Esc también lo hace."
 }

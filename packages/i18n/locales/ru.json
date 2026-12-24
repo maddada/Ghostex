@@ -6230,5 +6230,16 @@
  "It needs the “Read your chats” permission to read this chat.": "Нужно разрешение «Читать ваши чаты», чтобы прочитать этот чат.",
  "This extension stopped.": "Это расширение остановилось.",
  "This extension took too long, so it was stopped.": "Это расширение работало слишком долго и было остановлено.",
- "{extension} didn't finish": "{extension}: не удалось завершить"
+ "{extension} didn't finish": "{extension}: не удалось завершить",
+ "Unsend": "Отменить отправку",
+ "Unsend for": "Отменить отправку в течение",
+ "Send now": "Отправить сейчас",
+ "Send now, skip the wait": "Отправить сейчас, без ожидания",
+ "Send the messages that still wait for Unsend right away, while you are in the chat box and it is empty.": "Сразу отправляет сообщения, которые ещё ждут, пока курсор в поле чата и оно пустое.",
+ "Turn off Unsend": "Выключить «Отменить отправку»",
+ "More actions": "Другие действия",
+ "seconds": "с",
+ "Every message you send waits a few seconds before the agent gets it, so you can unsend it. Press Esc or Ctrl+Z (Cmd+Z on a Mac), or the arrow beside the message, to get it back in the chat box. Answers to an agent's question go right away. Your phone follows this switch.": "Каждое отправленное сообщение ждёт несколько секунд, прежде чем его получит агент, и вы можете отменить отправку. Нажмите Esc или Ctrl+Z (Cmd+Z на Mac) либо стрелку рядом с сообщением, чтобы вернуть его в поле чата. Ответы на вопросы агента уходят сразу. Телефон следует этой настройке.",
+ "How many seconds a message waits before the agent gets it, from 1 to 60.": "Сколько секунд сообщение ждёт, прежде чем его получит агент, от 1 до 60.",
+ "Get the message you just sent back in the chat box, while it still waits and the box is empty. Esc does it too.": "Возвращает только что отправленное сообщение в поле чата, пока оно ждёт, а поле пустое. Esc делает то же самое."
 }

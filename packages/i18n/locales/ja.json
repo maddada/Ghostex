@@ -6249,5 +6249,16 @@
  "It needs the “Read your chats” permission to read this chat.": "「チャットを読む」の許可がないため、このチャットを読めません。",
  "This extension stopped.": "この拡張機能は停止しました。",
  "This extension took too long, so it was stopped.": "この拡張機能は時間がかかりすぎたため停止しました。",
- "{extension} didn't finish": "{extension} は完了しませんでした"
+ "{extension} didn't finish": "{extension} は完了しませんでした",
+ "Unsend": "送信取り消し",
+ "Unsend for": "送信取り消しの時間",
+ "Send now": "今すぐ送信",
+ "Send now, skip the wait": "待たずに今すぐ送信",
+ "Send the messages that still wait for Unsend right away, while you are in the chat box and it is empty.": "チャットボックスにカーソルがあり空の間、まだ待機中のメッセージをすぐに送信します。",
+ "Turn off Unsend": "送信取り消しをオフにする",
+ "More actions": "その他の操作",
+ "seconds": "秒",
+ "Every message you send waits a few seconds before the agent gets it, so you can unsend it. Press Esc or Ctrl+Z (Cmd+Z on a Mac), or the arrow beside the message, to get it back in the chat box. Answers to an agent's question go right away. Your phone follows this switch.": "送信したメッセージは、エージェントに届く前に数秒待つので、送信取り消しができます。Esc か Ctrl+Z（Mac では Cmd+Z）、またはメッセージの横の矢印で、チャットボックスに戻せます。エージェントの質問への回答はすぐに送信されます。スマートフォンもこの設定に従います。",
+ "How many seconds a message waits before the agent gets it, from 1 to 60.": "メッセージがエージェントに届く前に待つ秒数（1〜60）。",
+ "Get the message you just sent back in the chat box, while it still waits and the box is empty. Esc does it too.": "送信したばかりのメッセージを、まだ待機中でチャットボックスが空の間、チャットボックスに戻します。Esc でもできます。"
 }

@@ -6227,5 +6227,16 @@
  "It needs the “Read your chats” permission to read this chat.": "Bu sohbeti okumak için “Sohbetlerini oku” izni gerekiyor.",
  "This extension stopped.": "Bu eklenti durdu.",
  "This extension took too long, so it was stopped.": "Bu eklenti çok uzun sürdüğü için durduruldu.",
- "{extension} didn't finish": "{extension} tamamlanmadı"
+ "{extension} didn't finish": "{extension} tamamlanmadı",
+ "Unsend": "Göndermeyi geri al",
+ "Unsend for": "Göndermeyi geri alma süresi",
+ "Send now": "Şimdi gönder",
+ "Send now, skip the wait": "Beklemeden şimdi gönder",
+ "Send the messages that still wait for Unsend right away, while you are in the chat box and it is empty.": "Sohbet kutusundayken ve kutu boşken, hâlâ bekleyen mesajları hemen gönderir.",
+ "Turn off Unsend": "Göndermeyi geri al'ı kapat",
+ "More actions": "Diğer işlemler",
+ "seconds": "saniye",
+ "Every message you send waits a few seconds before the agent gets it, so you can unsend it. Press Esc or Ctrl+Z (Cmd+Z on a Mac), or the arrow beside the message, to get it back in the chat box. Answers to an agent's question go right away. Your phone follows this switch.": "Gönderdiğiniz her mesaj, ajana ulaşmadan önce birkaç saniye bekler; böylece göndermeyi geri alabilirsiniz. Mesajı sohbet kutusuna geri getirmek için Esc veya Ctrl+Z'ye (Mac'te Cmd+Z) ya da mesajın yanındaki oka basın. Ajanın sorularına verilen yanıtlar hemen gider. Telefonunuz da bu ayarı kullanır.",
+ "How many seconds a message waits before the agent gets it, from 1 to 60.": "Bir mesajın ajana ulaşmadan önce kaç saniye bekleyeceği, 1 ile 60 arası.",
+ "Get the message you just sent back in the chat box, while it still waits and the box is empty. Esc does it too.": "Az önce gönderdiğiniz mesajı, hâlâ beklerken ve sohbet kutusu boşken kutuya geri getirir. Esc de aynısını yapar."
 }

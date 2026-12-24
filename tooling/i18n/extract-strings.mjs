@@ -15,6 +15,7 @@ import { join, relative } from 'node:path';
 
 const root = new URL('../..', import.meta.url).pathname;
 const SOURCES = [
+  'apps/desktop/src/app/native_chat/unsend.rs',
   'apps/desktop/src/app/islands',
   'apps/desktop/src/app/sidebar_rail/window_modes.rs',
   'apps/desktop/src/app/window',
@@ -29,6 +30,8 @@ const SOURCES = [
 ];
 /** Folders under the sources that hold no drawn words (the Help's Markdown generator). */
 const SKIP = ['packages/settings-catalog/src/help'];
+/** Drawn words that look like an identifier: the unit after a number box. */
+const LOWER_CASE_WORDS = ['seconds'];
 /** Each language's own name is never translated (the Language row lists them as they are). */
 const NATIVE_NAMES = new Set([
   'English',
@@ -77,7 +80,7 @@ function* rustFiles(path) {
 }
 
 function extract() {
-  const found = new Set();
+  const found = new Set(LOWER_CASE_WORDS);
   for (const source of SOURCES) {
     for (const file of rustFiles(source)) {
       let text = readFileSync(join(root, file), 'utf8');

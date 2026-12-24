@@ -6206,5 +6206,16 @@
  "It needs the “Read your chats” permission to read this chat.": "Potrzebuje uprawnienia „Odczyt czatów”, aby przeczytać ten czat.",
  "This extension stopped.": "To rozszerzenie zostało zatrzymane.",
  "This extension took too long, so it was stopped.": "To rozszerzenie działało zbyt długo i zostało zatrzymane.",
- "{extension} didn't finish": "Rozszerzenie {extension} nie dokończyło działania"
+ "{extension} didn't finish": "Rozszerzenie {extension} nie dokończyło działania",
+ "Unsend": "Cofnij wysłanie",
+ "Unsend for": "Cofnij wysłanie przez",
+ "Send now": "Wyślij teraz",
+ "Send now, skip the wait": "Wyślij teraz, bez czekania",
+ "Send the messages that still wait for Unsend right away, while you are in the chat box and it is empty.": "Od razu wysyła wiadomości, które jeszcze czekają, gdy kursor jest w polu czatu, a pole jest puste.",
+ "Turn off Unsend": "Wyłącz Cofnij wysłanie",
+ "More actions": "Więcej działań",
+ "seconds": "s",
+ "Every message you send waits a few seconds before the agent gets it, so you can unsend it. Press Esc or Ctrl+Z (Cmd+Z on a Mac), or the arrow beside the message, to get it back in the chat box. Answers to an agent's question go right away. Your phone follows this switch.": "Każda wysłana wiadomość czeka kilka sekund, zanim dostanie ją agent, więc możesz cofnąć wysłanie. Naciśnij Esc lub Ctrl+Z (Cmd+Z na Macu) albo strzałkę obok wiadomości, aby wróciła do pola czatu. Odpowiedzi na pytania agenta są wysyłane od razu. Telefon korzysta z tego samego ustawienia.",
+ "How many seconds a message waits before the agent gets it, from 1 to 60.": "Ile sekund wiadomość czeka, zanim dostanie ją agent, od 1 do 60.",
+ "Get the message you just sent back in the chat box, while it still waits and the box is empty. Esc does it too.": "Przywraca do pola czatu wiadomość, którą właśnie wysłano, dopóki czeka, a pole jest puste. Esc też to robi."
 }

@@ -6128,5 +6128,16 @@
  "It needs the “Read your chats” permission to read this chat.": "Es fehlt die Berechtigung „Ihre Chats lesen“, um diesen Chat zu lesen.",
  "This extension stopped.": "Diese Erweiterung wurde angehalten.",
  "This extension took too long, so it was stopped.": "Diese Erweiterung hat zu lange gebraucht und wurde angehalten.",
- "{extension} didn't finish": "{extension} wurde nicht fertig"
+ "{extension} didn't finish": "{extension} wurde nicht fertig",
+ "Unsend": "Zurückholen",
+ "Unsend for": "Zurückholen für",
+ "Send now": "Jetzt senden",
+ "Send now, skip the wait": "Jetzt senden, ohne Wartezeit",
+ "Send the messages that still wait for Unsend right away, while you are in the chat box and it is empty.": "Sendet die noch wartenden Nachrichten sofort, solange du im Chatfeld bist und es leer ist.",
+ "Turn off Unsend": "Zurückholen ausschalten",
+ "More actions": "Weitere Aktionen",
+ "seconds": "Sekunden",
+ "Every message you send waits a few seconds before the agent gets it, so you can unsend it. Press Esc or Ctrl+Z (Cmd+Z on a Mac), or the arrow beside the message, to get it back in the chat box. Answers to an agent's question go right away. Your phone follows this switch.": "Jede gesendete Nachricht wartet ein paar Sekunden, bevor der Agent sie bekommt, damit du sie zurückholen kannst. Drücke Esc oder Strg+Z (Cmd+Z auf einem Mac) oder den Pfeil neben der Nachricht, um sie wieder ins Chatfeld zu holen. Antworten auf Fragen eines Agenten gehen sofort raus. Dein Smartphone übernimmt diesen Schalter.",
+ "How many seconds a message waits before the agent gets it, from 1 to 60.": "Wie viele Sekunden eine Nachricht wartet, bevor der Agent sie bekommt, von 1 bis 60.",
+ "Get the message you just sent back in the chat box, while it still waits and the box is empty. Esc does it too.": "Holt die gerade gesendete Nachricht zurück ins Chatfeld, solange sie noch wartet und das Feld leer ist. Esc macht das auch."
 }

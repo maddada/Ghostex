@@ -6134,5 +6134,16 @@
  "It needs the “Read your chats” permission to read this chat.": "Perlu izin “Baca chat Anda” untuk membaca chat ini.",
  "This extension stopped.": "Ekstensi ini berhenti.",
  "This extension took too long, so it was stopped.": "Ekstensi ini terlalu lama, jadi dihentikan.",
- "{extension} didn't finish": "{extension} tidak selesai"
+ "{extension} didn't finish": "{extension} tidak selesai",
+ "Unsend": "Batal kirim",
+ "Unsend for": "Batal kirim selama",
+ "Send now": "Kirim sekarang",
+ "Send now, skip the wait": "Kirim sekarang, tanpa menunggu",
+ "Send the messages that still wait for Unsend right away, while you are in the chat box and it is empty.": "Langsung mengirim pesan yang masih menunggu, selama Anda berada di kotak chat dan kotaknya kosong.",
+ "Turn off Unsend": "Matikan Batal kirim",
+ "More actions": "Tindakan lainnya",
+ "seconds": "detik",
+ "Every message you send waits a few seconds before the agent gets it, so you can unsend it. Press Esc or Ctrl+Z (Cmd+Z on a Mac), or the arrow beside the message, to get it back in the chat box. Answers to an agent's question go right away. Your phone follows this switch.": "Setiap pesan yang Anda kirim menunggu beberapa detik sebelum diterima agen, sehingga Anda bisa batal kirim. Tekan Esc atau Ctrl+Z (Cmd+Z di Mac), atau panah di samping pesan, untuk mengembalikannya ke kotak chat. Jawaban atas pertanyaan agen langsung terkirim. Ponsel Anda mengikuti sakelar ini.",
+ "How many seconds a message waits before the agent gets it, from 1 to 60.": "Berapa detik pesan menunggu sebelum diterima agen, dari 1 sampai 60.",
+ "Get the message you just sent back in the chat box, while it still waits and the box is empty. Esc does it too.": "Mengembalikan pesan yang baru Anda kirim ke kotak chat, selama pesan masih menunggu dan kotaknya kosong. Esc juga bisa."
 }

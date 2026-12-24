@@ -172,7 +172,8 @@ impl NativeChatView {
     ) {
         let is_held = self.composer_held_key.as_deref() == Some(key);
         self.composer_held_key = Some(key.to_owned());
-        self.composer_key_down(
+        let let_go = std::mem::take(&mut self.composer_chord_let_go);
+        self.composer_key_down_as(
             &gpui::KeyDownEvent {
                 keystroke: gpui::Keystroke {
                     key: key.to_owned(),
@@ -182,6 +183,7 @@ impl NativeChatView {
                 is_held,
                 prefer_character_input: false,
             },
+            is_held && !let_go,
             window,
             cx,
         );
@@ -189,6 +191,17 @@ impl NativeChatView {
     pub(crate) fn composer_key_down(
         &mut self,
         event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.composer_key_down_as(event, event.is_held, window, cx);
+    }
+
+    /// `chord_held` is `is_held` that also ends when a modifier is let go (`composer_chord_let_go`).
+    fn composer_key_down_as(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        chord_held: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -478,10 +491,20 @@ impl NativeChatView {
             the composer even when only the chat background is focused. The shared rules decide what
             counts as typing intent; everything else keeps its own keyboard ownership here.
             */
+            // Enter and Space press a focused Unsend control instead of going to the composer.
+            if super::unsend::presses_control(key, window) {
+                return;
+            }
             if this.side_question_key(key, cx) || this.composer_background_key(key, window, cx) {
                 cx.stop_propagation();
                 window.prevent_default();
             }
+            return;
+        }
+        // A message still waits and the box is empty: the key sends it now (unsend.rs).
+        if this.send_waiting_on_key(key, chord_held, cx) {
+            cx.stop_propagation();
+            window.prevent_default();
             return;
         }
         let terminal_chord = match key.key.as_str() {
@@ -675,7 +698,7 @@ impl NativeChatView {
         // packages/gx-chat-core/src/composer/history.rs): only in an empty box, or while an
         // unedited recalled message shows (`historyActive`; any edit clears it), so Up/Down keep
         // stepping once started. It never takes a queued message back; that is the queued
-        // bubble's Back to composer button.
+        // bubble's Unsend button.
         // CDXC:SessionChat 2026-11-14 DECISION: User: "when i have new text that i wrote inside
         // the composer, then pressing up while im at the top of the text shouldn't start showing
         // me older stuff". A typed or edited draft keeps Up and Down as plain caret movement (Up
@@ -718,6 +741,12 @@ impl NativeChatView {
             window.prevent_default();
         } else if key.key == "escape" && !key.modifiers.shift && this.cancel_dictation(cx) {
             // Escape cancels Dictate's recording or transcription first (the recording is kept).
+            cx.stop_propagation();
+            window.prevent_default();
+        } else if (key.key == "escape" && !key.modifiers.shift && this.unsend_on_escape(cx))
+            || this.unsend_on_key(key, cx)
+        {
+            // A message still waiting out its Unsend comes back; the agent keeps working (unsend.rs).
             cx.stop_propagation();
             window.prevent_default();
         } else if (key.key == "tab" || key.key == "escape")

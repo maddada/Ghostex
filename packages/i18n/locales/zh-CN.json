@@ -6246,5 +6246,16 @@
  "It needs the “Read your chats” permission to read this chat.": "需要“读取你的聊天”权限才能读取此聊天。",
  "This extension stopped.": "此扩展已停止。",
  "This extension took too long, so it was stopped.": "此扩展耗时过长，已被停止。",
- "{extension} didn't finish": "{extension} 未完成"
+ "{extension} didn't finish": "{extension} 未完成",
+ "Unsend": "撤回",
+ "Unsend for": "撤回时限",
+ "Send now": "立即发送",
+ "Send now, skip the wait": "立即发送，不再等待",
+ "Send the messages that still wait for Unsend right away, while you are in the chat box and it is empty.": "当光标在聊天框内且聊天框为空时，立即发送仍在等待的消息。",
+ "Turn off Unsend": "关闭撤回",
+ "More actions": "更多操作",
+ "seconds": "秒",
+ "Every message you send waits a few seconds before the agent gets it, so you can unsend it. Press Esc or Ctrl+Z (Cmd+Z on a Mac), or the arrow beside the message, to get it back in the chat box. Answers to an agent's question go right away. Your phone follows this switch.": "你发送的每条消息都会先等几秒再交给智能体，这样你可以撤回它。按 Esc 或 Ctrl+Z（Mac 上为 Cmd+Z），或点击消息旁的箭头，即可让它回到聊天框。对智能体提问的回答会立即发送。手机也遵循此开关。",
+ "How many seconds a message waits before the agent gets it, from 1 to 60.": "消息在交给智能体之前等待多少秒，范围 1 到 60。",
+ "Get the message you just sent back in the chat box, while it still waits and the box is empty. Esc does it too.": "在消息仍在等待且聊天框为空时，让刚发送的消息回到聊天框。按 Esc 也可以。"
 }

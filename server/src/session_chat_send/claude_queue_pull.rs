@@ -396,7 +396,7 @@ fn take_back_failure(
 /// turn back out of that queue and answers with its text, for the chat composer.
 ///
 /// CDXC:SessionChat 2026-10-11 WHY:
-/// Back to composer (the user's decision is in packages/gx-chat-core/src/composer/queue_take_back.rs) must leave the agent with nothing queued for the message and an empty input box before the text is handed back. Claude gives back its whole queue at once, so the other messages are typed into its queue again, oldest first, and any that cannot be are handed back too: nothing is sent twice or lost. When the agent already took the message, `takenBack` is false and nothing is handed back for it. Grok Build deletes just the one message from its queue (grok_queue_pull.rs), and the chat's own text for it is handed back.
+/// Unsend (the user's decision is in packages/gx-chat-core/src/composer/queue_take_back.rs) must leave the agent with nothing queued for the message and an empty input box before the text is handed back. Claude gives back its whole queue at once, so the other messages are typed into its queue again, oldest first, and any that cannot be are handed back too: nothing is sent twice or lost. When the agent already took the message, `takenBack` is false and nothing is handed back for it. Grok Build deletes just the one message from its queue (grok_queue_pull.rs), and the chat's own text for it is handed back.
 pub(crate) async fn handle_take_back_session_chat_queued_message_http(
     state: &AppState,
     endpoint_path: String,
@@ -428,7 +428,7 @@ pub(crate) async fn handle_take_back_session_chat_queued_message_http(
             DomainStateError::bad_request("takeBackSessionChatQueuedMessage requires text."),
         );
     }
-    // CDXC:SessionChat 2026-12-12 WHY: A Native chat's mid-turn message is already in the agent's input stream and its pane shows no terminal input box, so the terminal take-back below can only fail there. Older chat cores still offer Back to composer on Native chats; they read this answer as "The agent already took this message, so it stays sent."
+    // CDXC:SessionChat 2026-12-12 WHY: A Native chat's mid-turn message is already in the agent's input stream and its pane shows no terminal input box, so the terminal take-back below can only fail there. Older chat cores still offer Unsend on Native chats; they read this answer as "The agent already took this message, so it stays sent."
     if crate::acp::session_is_acp(&target.session)
         || crate::acp::channel::live(&target.project_id, &target.session_id, "send").is_some()
     {
