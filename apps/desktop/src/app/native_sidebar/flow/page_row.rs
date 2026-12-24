@@ -86,6 +86,10 @@ impl GhostexGpuiApp {
         let row = h_flex()
             .id(gpui::SharedString::from(row_id.clone()))
             .on_prepaint(menus::record_menu_owner(&owner))
+            .on_prepaint({
+                let (hint_rows, id) = (self.native_sidebar.hint_rows.clone(), row_id.clone());
+                move |bounds, _, _| hint_rows.note(&id, bounds)
+            })
             .role(gpui::Role::TreeItem)
             .aria_label(title.clone())
             .aria_description("web page")

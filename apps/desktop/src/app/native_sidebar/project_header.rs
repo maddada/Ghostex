@@ -454,7 +454,11 @@ impl GhostexGpuiApp {
             })
             .on_prepaint({
                 let header_bounds = header_bounds.clone();
-                move |bounds, _, _| header_bounds.set(Some(bounds))
+                let (hint_rows, id) = (self.native_sidebar.hint_rows.clone(), id.clone());
+                move |bounds, _, _| {
+                    header_bounds.set(Some(bounds));
+                    hint_rows.note(&id, bounds);
+                }
             })
             // Resting on Main Hub's header opens its card beside the sidebar (chief.rs).
             .when(home.is_some(), |row| {
@@ -809,22 +813,6 @@ impl GhostexGpuiApp {
         let (view, group_id) = (cx.weak_entity(), group_id.to_string());
         move |bounds, window, cx| {
             crate::app::window::toast::note_sidebar_row(window, &group_id, bounds);
-            let _ = view.update(cx, |app, cx| {
-                // One that a scroll or a jump to another lane took away would leave its tooltip
-                // there: that only sees the pointer leave the place it was shown for
-                // (gpui-component's `request_hide_for`).
-                let pointed = &mut app.native_sidebar.pointed_lane;
-                let known = pointed.as_ref().filter(|(id, _)| *id == group_id);
-                let moved = known.is_some_and(|(_, place)| *place != bounds);
-                if bounds.contains(&window.mouse_position()) {
-                    *pointed = Some((group_id.clone(), bounds));
-                } else if known.is_some() {
-                    *pointed = None;
-                }
-                if moved {
-                    gpui_component::Root::hide_tooltip(window, cx);
-                }
-            });
             let Some(lead) = &lead else {
                 return;
             };
