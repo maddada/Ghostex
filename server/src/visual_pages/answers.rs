@@ -289,6 +289,11 @@ async fn submit_inner(
     let wait_for_idle =
         crate::session_chat_catch_up::chat_setting_enabled(&state.paths, "chatAnswersWaitForIdle");
     delivery::start(state.clone(), id.clone(), delivery::OWNER.to_string());
+    // A change request that was not sent is let go with the page: its notice asks for nothing now.
+    if record.get("changeUnsent").is_some() {
+        let (worker, page) = (state.clone(), id.clone());
+        tokio::task::spawn_blocking(move || super::change_send::forget_unsent(&worker, &page));
+    }
     refresh_after_answers(state, record, answers, id);
     // Existing clients use ok/answeredAt to close the page. deliveryPending describes where
     // "delivered" is an acceptance acknowledgement for those clients.

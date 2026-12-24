@@ -139,7 +139,14 @@ pub(crate) mod consts {
 #[path = "../../app/helpers/indicator_animation.rs"]
 mod indicator_animation;
 
+/// A menu label with its letter underlined, as the app draws it.
+#[allow(dead_code)]
+#[path = "../../app/helpers/menu_letters.rs"]
+pub(crate) mod menu_letters;
+
 pub(crate) mod helpers {
+    pub(crate) use super::menu_letters;
+
     /// The app's read also logs a slow one (helpers/clipboard_read.rs).
     pub(crate) fn gpui_read_clipboard(
         cx: &gpui::App,

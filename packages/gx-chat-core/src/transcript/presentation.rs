@@ -142,6 +142,18 @@ fn image_blocks(
     images
 }
 
+/// The first `byteOffset` of a joined chat's saved history: gxserver's cursor base and that history's
+/// own hop (`encode_stitched_cursor(JOINED_HISTORY_HOP, 0)`, server/src/session_chat_fork_stitch.rs).
+const JOINED_HISTORY_START: u64 = (1 << 50) + (100 << 42);
+
+/// A message from before the chat's agent, project or computer last changed: it is read from the
+/// saved history, and the agent that has the chat now cannot go back to it.
+pub(crate) fn from_before_the_change(message: &ChatMessage) -> bool {
+    message
+        .byte_offset
+        .is_some_and(|at| at >= JOINED_HISTORY_START)
+}
+
 /// CDXC:SessionChat 2026-09-02:
 /// A rewind target is a prompt the agent has actually taken: the same "genuine user prompt" test the
 /// transcript already uses for its turn boundaries (a suppressed harness turn is not one, a `queued`
@@ -154,6 +166,7 @@ pub fn message_can_rewind(message: &ChatMessage, copy_text: &str, suppressed: &V
         && !message.queued
         && message.startup_delivery.is_none()
         && !is_pending_message_id(&message.id)
+        && !from_before_the_change(message)
 }
 
 /// Agents whose own rewind flow Ghostex drives; anything else never offers the action.
@@ -1642,7 +1655,6 @@ pub fn build_scope(
         &[],
         scope.live_side_question.as_deref(),
         scope.grouped_work && !scope.summary,
-        scope.coordinator,
     );
     let summary = scope.summary;
     let worked_turn = latest_worked_turn(&projection.items, scope.working);
@@ -1674,7 +1686,7 @@ pub fn build_scope(
         latest_reply,
     );
 
-    drop_hidden_rows(&mut items, &projection, scope.coordinator);
+    drop_hidden_rows(&mut items, &projection);
     let text_asks = resolve_recipients(
         &mut items,
         scope.agent_fleet,
@@ -2243,20 +2255,24 @@ fn turn_items(
 }
 
 /// Takes the rows that keep their place in the turns but draw nothing out of the list: redone
-/// forms and, in a coordinator's chat, the prompts Ghostex typed for it (`internal_wake.rs`). Such
-/// a prompt still opens its turn, so the reply before it stays a reply of its own and the work
-/// gxserver holds under it still loads.
-pub(crate) fn drop_hidden_rows(
-    items: &mut Vec<TranscriptItem>,
-    projection: &TranscriptProjection,
-    coordinator: bool,
-) {
-    let prompts: std::collections::HashSet<&str> = projection
-        .normalized
-        .iter()
-        .filter(|row| coordinator && crate::transcript::internal_wake::is_system_prompt(row))
-        .map(|row| row.id.as_str())
-        .collect();
+/// forms and the prompts Ghostex typed for the agent (`internal_wake.rs`). Such a prompt still
+/// opens its turn, so the reply before it stays a reply of its own and the work gxserver holds
+/// under it still loads.
+pub(crate) fn drop_hidden_rows(items: &mut Vec<TranscriptItem>, projection: &TranscriptProjection) {
+    use crate::transcript::internal_wake::{is_opening_prompt, is_system_prompt};
+    let mut openings: std::collections::HashSet<&str> = Default::default();
+    let mut prompts: std::collections::HashSet<&str> = Default::default();
+    for row in &projection.normalized {
+        if is_system_prompt(row) {
+            prompts.insert(row.id.as_str());
+            if is_opening_prompt(row) {
+                openings.insert(row.id.as_str());
+            }
+        }
+    }
+    if !openings.is_empty() {
+        unfold_opening_turns(items, &openings);
+    }
     let mut hidden = prompts.clone();
     hidden.extend(projection.hidden_rows.iter().map(String::as_str));
     if hidden.is_empty() {
@@ -2292,7 +2308,11 @@ pub(crate) fn drop_hidden_rows(
                         "copyText": "",
                         "suppressed": {
                             "kind": "inline",
-                            "label": "Ghostex checked in",
+                            "label": if openings.contains(user["id"].as_str().unwrap_or_default()) {
+                                "Ghostex started this chat"
+                            } else {
+                                "Ghostex checked in"
+                            },
                             "text": "",
                         },
                     }));
@@ -2317,6 +2337,52 @@ pub(crate) fn drop_hidden_rows(
             _ => {}
         }
     }
+}
+
+/// A role's first instructions ask the agent to read its playbook. With nothing above it, a
+/// "Worked for 1m 30s" line for that reading would answer a message nobody sees, so the turn
+/// shows only what it leaves in view: its reply and cards. A turn that did more than read (it
+/// changed files, asked, or sent messages) keeps its line.
+fn unfold_opening_turns(
+    items: &mut Vec<TranscriptItem>,
+    openings: &std::collections::HashSet<&str>,
+) {
+    if !items.iter().any(|item| {
+        matches!(item, TranscriptItem::CompletedWork { id, .. } if openings.contains(id.as_str()))
+    }) {
+        return;
+    }
+    *items = std::mem::take(items)
+        .into_iter()
+        .flat_map(|item| match item {
+            TranscriptItem::CompletedWork {
+                id,
+                files,
+                questions,
+                sent_messages,
+                gbot_cards,
+                workflows,
+                plans,
+                artifacts,
+                final_message,
+                ..
+            } if openings.contains(id.as_str())
+                && files.is_empty()
+                && questions.is_empty()
+                && sent_messages.is_empty()
+                && gbot_cards.is_empty()
+                && workflows.is_empty()
+                && plans.is_empty() =>
+            {
+                artifacts
+                    .into_iter()
+                    .chain(final_message)
+                    .map(|message| TranscriptItem::Message { message })
+                    .collect()
+            }
+            other => vec![other],
+        })
+        .collect();
 }
 
 /// What an open row shows, read from the message the row was projected from: a tool's arguments and

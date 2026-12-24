@@ -245,6 +245,11 @@ pub struct ChatMessage {
     /// takes the block out of the row, and draws "2 held notes went in with this message".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub held_notes: Option<Vec<String>>,
+    /// On a user row whose words are ones Ghostex sends too: the user wrote them, so they show.
+    /// Never on the wire: the chat core fills it as it takes gxserver's mark out of the row
+    /// (gx-chat-core `transcript/ghostex_words.rs`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub user_wrote: bool,
     /// Token counts an agent recorded on a compaction record (Claude's `compact_boundary`,
     /// Copilot's `session.compaction_complete`, Pi/OMP's `compaction`). Absent on every other row,
     /// when the agent recorded no counts, and from an older gxserver; ignored by older clients.
@@ -773,6 +778,10 @@ pub struct ChatSnapshotFrame {
     pub available_agents: Tri<Value>,
     #[serde(default, skip_serializing_if = "Tri::is_absent")]
     pub switchable_agents: Tri<Value>,
+    /// [`ReadSessionChatResult::chat_agents`] on a snapshot a host made from a read; absent leaves
+    /// what the core knows.
+    #[serde(default, skip_serializing_if = "Tri::is_absent")]
+    pub chat_agents: Tri<Value>,
     /// Absent on a snapshot or replaced frame means cleared.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lifecycle: Option<TurnLifecycle>,
@@ -894,6 +903,12 @@ pub struct ReadSessionChatResult {
     pub available_agents: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub switchable_agents: Option<Value>,
+    /// The agents a chat with a conversation can go on with in the same chat, in the shape
+    /// `available_agents` has; empty when this chat keeps its agent, absent from an older gxserver.
+    /// Its own field because phones that predate it switch an `available_agents` chat as an empty
+    /// draft.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_agents: Option<Value>,
     /// Whether the session runs on its own login and offers no account; reads alone carry it,
     /// and `None` (an older daemon, or a frame) leaves what the core already knows.
     #[serde(default, skip_serializing_if = "Option::is_none")]

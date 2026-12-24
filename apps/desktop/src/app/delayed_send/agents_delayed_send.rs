@@ -249,14 +249,7 @@ impl GhostexGpuiApp {
         let Some(key) = self.local_workspace_key_for_shell_session(session_id) else {
             return;
         };
-        let response = gpui_gxserver_rpc_result(
-            "/api/cancelDelayedSend",
-            &serde_json::json!({
-                "projectId": key.project_id,
-                "sessionId": key.session_id,
-            }),
-            Duration::from_secs(5),
-        );
+        // The local timers go first, so none can fire while gxserver is asked in the background.
         let removed_timer = self
             .agents_delayed_send_timers
             .remove(&session_id)
@@ -265,19 +258,42 @@ impl GhostexGpuiApp {
             .agents_send_when_stopped_watchers
             .remove(&session_id)
             .is_some();
-        let changed = response
-            .ok()
-            .and_then(|result| result.get("changed").and_then(serde_json::Value::as_bool))
-            .unwrap_or(false);
-        if changed || removed_timer || removed_watcher {
-            self.sync_gpui_keep_awake_automation_from_current_settings(cx);
-            self.refresh_sidebar_agents_delayed_sends_if_changed(cx);
-            self.persist_shell_layout_state();
-            self.dispatch_gpui_app_modal_toast("info", "Delayed Send canceled", "", cx);
-            cx.notify();
-        } else {
-            self.dispatch_gpui_app_modal_toast("info", "No Delayed Send timer is active", "", cx);
-        }
+        let background = cx.background_executor().clone();
+        cx.spawn(async move |this, cx| {
+            let response = background
+                .spawn(async move {
+                    gpui_gxserver_rpc_result(
+                        "/api/cancelDelayedSend",
+                        &serde_json::json!({
+                            "projectId": key.project_id,
+                            "sessionId": key.session_id,
+                        }),
+                        Duration::from_secs(5),
+                    )
+                })
+                .await;
+            let changed = response
+                .ok()
+                .and_then(|result| result.get("changed").and_then(serde_json::Value::as_bool))
+                .unwrap_or(false);
+            let _ = this.update(cx, |this, cx| {
+                if changed || removed_timer || removed_watcher {
+                    this.sync_gpui_keep_awake_automation_from_current_settings(cx);
+                    this.refresh_sidebar_agents_delayed_sends_if_changed(cx);
+                    this.persist_shell_layout_state();
+                    this.dispatch_gpui_app_modal_toast("info", "Delayed Send canceled", "", cx);
+                    cx.notify();
+                } else {
+                    this.dispatch_gpui_app_modal_toast(
+                        "info",
+                        "No Delayed Send timer is active",
+                        "",
+                        cx,
+                    );
+                }
+            });
+        })
+        .detach();
     }
 
     pub(crate) fn gpui_agents_delayed_send_session_id_from_command(

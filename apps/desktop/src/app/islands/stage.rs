@@ -23,6 +23,7 @@ use super::page_bar::{Address, PageAsked, PageFace};
 use super::page_swipe::Asked;
 use super::picture::Pictures;
 use super::pointer::Hold;
+use crate::app::element::GroundCards;
 use crate::app::model::{BrowserFaviconFetchSource, BrowserFaviconImage};
 use crate::app::panel_motion::panel_motion_duration;
 
@@ -69,6 +70,9 @@ pub(crate) struct CloseAsked(pub(super) Action);
 /// A menu row wants the session shown as its other view.
 pub(crate) struct OtherViewAsked(pub(super) ContentId);
 
+/// A menu row wants the session in a window of its own.
+pub(crate) struct PopOutAsked(pub(super) ContentId);
+
 /// Where the window is among its lanes, as `StageChanged` last said.
 #[derive(Clone, Copy, PartialEq)]
 struct Whereabouts {
@@ -89,6 +93,8 @@ pub(crate) struct IslandsStage {
     /// Where the stage was last drawn in the window.
     pub(super) origin: gpui::Point<Pixels>,
     pub(super) size: gpui::Size<Pixels>,
+    /// Over the whole stage as it was last drawn, above the islands.
+    pub(super) lid: Option<gpui::Hitbox>,
     /// When fingers last pinched, while they are.
     pub(super) pinched: Option<Instant>,
     faces: HashMap<ContentId, Face>,
@@ -116,16 +122,23 @@ pub(crate) struct IslandsStage {
     /// The islands slide or change their size, so a terminal keeps the size it has.
     pub(super) busy: Rc<Cell<bool>>,
     pub(super) pictures: RefCell<Pictures>,
+    /// Where the islands are, for the ground's tint to leave out.
+    pub(super) ground_cards: GroundCards,
 }
 
 /// The islands stopped sliding, so what waited for that can go on.
 pub(crate) struct SlideEnded;
 
+/// Nothing moves any more, and the islands were drawn where they are now.
+pub(crate) struct CameToRest;
+
 impl EventEmitter<SlideEnded> for IslandsStage {}
+impl EventEmitter<CameToRest> for IslandsStage {}
 impl EventEmitter<StageChanged> for IslandsStage {}
 impl EventEmitter<KeyboardLeft> for IslandsStage {}
 impl EventEmitter<CloseAsked> for IslandsStage {}
 impl EventEmitter<OtherViewAsked> for IslandsStage {}
+impl EventEmitter<PopOutAsked> for IslandsStage {}
 impl EventEmitter<PageAsked> for IslandsStage {}
 
 impl IslandsStage {
@@ -138,6 +151,7 @@ impl IslandsStage {
             hovered_tab: None,
             origin: gpui::Point::default(),
             size: gpui::Size::default(),
+            lid: None,
             pinched: None,
             faces: HashMap::new(),
             chat_comes: true,
@@ -154,6 +168,7 @@ impl IslandsStage {
             under_way: false,
             busy: Rc::default(),
             pictures: RefCell::default(),
+            ground_cards: GroundCards::default(),
         }
     }
 
@@ -240,6 +255,7 @@ impl IslandsStage {
         self.scene.set_area(stage, view);
         if self.scene.gliding() {
             self.driver.moving = true;
+            self.driver.drawn_at_rest = false;
         }
         self.announce(cx);
     }

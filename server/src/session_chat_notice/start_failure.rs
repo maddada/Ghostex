@@ -209,7 +209,11 @@ pub fn missing_start_command(error_lines: &str) -> Option<String> {
                 basename
                     .len()
                     .checked_sub(ext.len())
-                    .filter(|&cut| basename[cut..].eq_ignore_ascii_case(ext))
+                    .filter(|&cut| {
+                        basename
+                            .get(cut..)
+                            .is_some_and(|ending| ending.eq_ignore_ascii_case(ext))
+                    })
                     .map(|cut| &basename[..cut])
             })
             .unwrap_or(basename);

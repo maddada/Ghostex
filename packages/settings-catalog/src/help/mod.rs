@@ -166,11 +166,6 @@ pub const VOICE_READ_OUT_SETTINGS: [&str; 6] = [
     "voiceAgentReadLongAnswers",
 ];
 
-/// Antigravity's private profile for Native chats (server/src/acp/antigravity_profile.rs).
-///
-/// CDXC:Security 2026-11-29 WHY: the switch decides which Google keys and which of the user's own Antigravity agents, plugins, hooks and MCP servers reach a Native Antigravity chat, and which Google account it bills (the mockup page's words for it: "It changes what a turn costs and which keys reach Antigravity, so it is your call"). So only the user changes it, in the desktop app's Settings: an agent cannot change, unseen, what the user's next Native Antigravity chats start with. It is a default for those chats, not a wall around an agent, which can still start a Terminal-based Antigravity chat or run `agy` in a shell on the user's own agy (the security review of PR #888). This is the thread's own conservative choice, raised with the user; Q2140 below lets agents change every other setting.
-pub const ANTIGRAVITY_PRIVATE_PROFILE_SETTING: &str = "antigravityPrivateProfile";
-
 /// Claude Code's custom status line command (server/src/agent_hooks/statusline_command.rs).
 ///
 /// CDXC:Security 2026-12-03 WHY: the command runs in every Claude Code session's own process tree
@@ -218,7 +213,6 @@ fn agent_denied_key(key: &str) -> bool {
     if key == "analyticsEnabled"
         || key == AGENT_PAGES_OPEN_WITHOUT_ASKING_SETTING
         || VOICE_READ_OUT_SETTINGS.contains(&key)
-        || key == ANTIGRAVITY_PRIVATE_PROFILE_SETTING
         || key == CHAT_STATUS_LINE_COMMAND_SETTING
         || BROADCAST_USER_ONLY_SETTINGS.contains(&key)
     {
@@ -413,8 +407,7 @@ pub fn catalog() -> Catalog {
     let mut entries: Vec<CatalogEntry> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     let mut push = |entry: CatalogEntry, entries: &mut Vec<CatalogEntry>| {
-        // A row Settings offers nowhere for now (availability.rs `NOT_OFFERED`) is left out.
-        if crate::availability::offered(&entry.key) && seen.insert(entry.key.clone()) {
+        if seen.insert(entry.key.clone()) {
             entries.push(entry);
         }
     };
@@ -513,6 +506,18 @@ pub fn catalog() -> Catalog {
             entry.agent_writable = false;
         }
         push(entry, &mut entries);
+    }
+
+    // The Hotkeys page's Swipe and scroll group, whose choices are worked out, not listed.
+    let swipe_and_scroll = crate::swipe_keys::group(platform);
+    let location = Location {
+        tab: supplemental::HOTKEYS,
+        group: None,
+        section: swipe_and_scroll.id.to_string(),
+        section_title: swipe_and_scroll.title.to_string(),
+    };
+    for row in &swipe_and_scroll.settings {
+        push(catalog_entry(row, &location), &mut entries);
     }
 
     let internal_state = Location {

@@ -532,37 +532,7 @@ pub(crate) fn switch_draft_agent(
     the user just switched.
     */
     let mut runtime_settings = object_field(&session, "runtimeSettings");
-    for key in [
-        "accountId",
-        "accountName",
-        "accountColor",
-        "accountSlot",
-        "accountProvider",
-        "accountBaseCommand",
-        "accountCommand",
-        "accountSwitch",
-        "accountRecovery",
-        "accountRecoverySuppressed",
-        crate::accounts::carry_on::RUNTIME_KEY,
-        "accountPolicyDefault",
-        "accountPolicyOverride",
-        "agentActivity",
-        "agentSessionId",
-        "agentSessionPath",
-        "agentCommand",
-        "launchAgentId",
-        "agentName",
-        crate::session_chat_model_selection_alert::MODEL_SELECTION_FAILURE_KEY,
-        // The old agent's Native host: kept, an Antigravity draft switched to Copilot was still
-        // read as Antigravity for model picks. The new agent's launch writes its own.
-        crate::acp::SESSION_ACP_FAMILY_KEY,
-        crate::acp::SESSION_NON_CLI_IGNORED_COMMAND_KEY,
-        // A draft that leaves a CLIProxyAPI hub no longer waits on that hub at a limit.
-        crate::accounts::hub::launch::RUNTIME_KEY,
-        // The old agent's model: kept, a Claude draft switched to fx without a model started fx
-        // with `--model sonnet`. A model picked for the new agent rides `agentModel` below.
-        crate::agent_model_pins::SESSION_PIN_KEY,
-    ] {
+    for key in DRAFT_AGENT_RUNTIME_KEYS {
         runtime_settings.remove(key);
     }
     // Native mode marks go only when on: a `false` is the person's choice of Terminal-based for
@@ -576,14 +546,7 @@ pub(crate) fn switch_draft_agent(
         }
     }
     let mut launch_settings = object_field(&session, "launchSettings");
-    for key in [
-        "acceptAllMode",
-        "agentCommand",
-        "agentLaunchPlan",
-        "agentResumePlan",
-        "icon",
-        "runtimeRelevant",
-    ] {
+    for key in AGENT_OWNED_LAUNCH_KEYS {
         launch_settings.remove(key);
     }
 
@@ -882,14 +845,7 @@ pub(crate) fn move_draft_session(
         runtime_settings.remove(key);
     }
     let mut launch_settings = object_field(&session, "launchSettings");
-    for key in [
-        "acceptAllMode",
-        "agentCommand",
-        "agentLaunchPlan",
-        "agentResumePlan",
-        "icon",
-        "runtimeRelevant",
-    ] {
+    for key in AGENT_OWNED_LAUNCH_KEYS {
         launch_settings.remove(key);
     }
     let mut create_params = Map::new();
@@ -1275,4 +1231,94 @@ mod first_activity_tests {
         ));
         assert!(!runtime_settings_are_draft(&runtime_settings));
     }
+}
+
+/// The runtime settings a draft's agent owns, gone when the draft gets another agent.
+const DRAFT_AGENT_RUNTIME_KEYS: [&str; 24] = [
+    "accountId",
+    "accountName",
+    "accountColor",
+    "accountSlot",
+    "accountProvider",
+    "accountBaseCommand",
+    "accountCommand",
+    "accountSwitch",
+    "accountRecovery",
+    "accountRecoverySuppressed",
+    crate::accounts::carry_on::RUNTIME_KEY,
+    "accountPolicyDefault",
+    "accountPolicyOverride",
+    "agentActivity",
+    "agentSessionId",
+    "agentSessionPath",
+    "agentCommand",
+    "launchAgentId",
+    "agentName",
+    crate::session_chat_model_selection_alert::MODEL_SELECTION_FAILURE_KEY,
+    // The old agent's Native host: kept, an Antigravity draft switched to Copilot was still
+    // read as Antigravity for model picks. The new agent's launch writes its own.
+    crate::acp::SESSION_ACP_FAMILY_KEY,
+    crate::acp::SESSION_NON_CLI_IGNORED_COMMAND_KEY,
+    // A draft that leaves a CLIProxyAPI hub no longer waits on that hub at a limit.
+    crate::accounts::hub::launch::RUNTIME_KEY,
+    // The old agent's model: kept, a Claude draft switched to fx without a model started fx
+    // with `--model sonnet`. A model picked for the new agent rides `agentModel`.
+    crate::agent_model_pins::SESSION_PIN_KEY,
+];
+
+/// The launch settings an agent owns.
+pub(crate) const AGENT_OWNED_LAUNCH_KEYS: [&str; 6] = [
+    "acceptAllMode",
+    "agentCommand",
+    "agentLaunchPlan",
+    "agentResumePlan",
+    "icon",
+    "runtimeRelevant",
+];
+
+/// What a started conversation adds to a draft's keys: everything on the row that is about the
+/// agent having it, not about the chat. A chat that changes its agent sets these aside
+/// (joined_chat/switch.rs), so a new runtime setting an agent writes about itself belongs here.
+const STARTED_AGENT_RUNTIME_KEYS: [&str; 36] = [
+    "accountSwitchAttempt",
+    "accountSwitchQueued",
+    "accountSuppressedUsageNotice",
+    "accountSuppressedUsageNoticeAt",
+    "quotaLimit",
+    crate::acp::approval::SESSION_ACP_APPROVAL_LEVEL_KEY,
+    crate::acp::approval::SESSION_ACP_APPROVAL_LEVEL_PICKED_KEY,
+    crate::acp::approval::SESSION_ACP_APPROVAL_LEVEL_KEPT_KEY,
+    crate::acp::SESSION_NON_CLI_ACTIVE_KEY,
+    crate::acp::SESSION_ACP_ACTIVE_KEY,
+    "agentResumeRejected",
+    crate::agents::CLAUDE_CONVERSATIONS_SET_ASIDE_AT,
+    "previousAgentSessionIds",
+    "codexRewindProcessId",
+    "sessionChatPendingCodexRewind",
+    "sessionChatClaudeStartedAt",
+    "sessionChatCodexStartedAt",
+    "sessionChatCompactingDetectedAt",
+    "sessionChatFleetDetectedAt",
+    "sessionChatMonitorDetectedAt",
+    "backgroundWorkDetectedAt",
+    crate::agents::idle_compaction::SENT_AT_KEY,
+    crate::agents::idle_compaction::TURN_KEY,
+    "sessionChatBypassRestart",
+    "sessionChatStartInBypass",
+    "sessionChatRefusedModes",
+    "sessionChatSendFailure",
+    "sessionChatHeldOnClosedSession",
+    "sessionChatConnectorsReload",
+    "sessionChatAsyncQuestionIds",
+    "pendingAgentTitleRequestTitle",
+    "pendingAgentTitleRequestRequestedAt",
+    "importedHistoryPath",
+    "importedHandoverPath",
+    "importedReadOnly",
+    "importedFrom",
+];
+
+/// Whether a runtime setting belongs to the agent that has a chat rather than to the chat.
+pub(crate) fn agent_owns_runtime_key(key: &str) -> bool {
+    DRAFT_AGENT_RUNTIME_KEYS.contains(&key) || STARTED_AGENT_RUNTIME_KEYS.contains(&key)
 }

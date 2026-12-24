@@ -42,6 +42,8 @@ pub struct ExtrasState {
     pub session_details: crate::extras::session_details::SessionDetailsState,
     /// The where pill at the left of the pill strip (`extras/where_pill.rs`).
     pub where_pill: crate::extras::where_pill::WherePillState,
+    /// The chat on its way to another project or computer.
+    pub chat_move: crate::extras::chat_move::ChatMoveState,
     /// The Boosts: edited prompts, the one-time hint and the prompt editor (`extras/boosts.rs`).
     pub boosts: crate::extras::boosts::BoostsState,
     /// Script extensions' chat actions and slots, the click in flight and its Undo
@@ -128,6 +130,8 @@ pub struct PanelsState {
     pub being_built: crate::extras::being_built::BeingBuiltState,
     /// What this chat did to the Inbox's Statuses section (`extras::inbox_statuses`).
     pub inbox_statuses: crate::extras::inbox_statuses::StatusesState,
+    /// What this chat did in the Inbox's Review section (`extras::inbox_review`).
+    pub inbox_review: crate::extras::inbox_review::ReviewState,
     /// What this chat did to the Inbox's Pings header (`extras::inbox_pings`).
     pub inbox_pings: crate::extras::inbox_pings::PingsState,
     /// The Inbox's Catch up run, while open (`extras::inbox_catch_up`).
@@ -265,6 +269,7 @@ impl Default for PanelsState {
             board_toggled: Default::default(),
             being_built: Default::default(),
             inbox_statuses: Default::default(),
+            inbox_review: Default::default(),
             inbox_pings: Default::default(),
             inbox_catch_up: Default::default(),
             work_snoozed: Default::default(),
@@ -348,6 +353,11 @@ pub struct PendingPageUpdate {
     pub target_state: String,
     pub computer_name: Option<String>,
     pub requested_at_ms: i64,
+    /// Asked on the open page (`pageChangePending`), which every open chat of its computer hears
+    /// of: it shows only in the chats that have the page.
+    pub from_page: bool,
+    /// Still on its way from the app that took it from the page.
+    pub in_flight: bool,
 }
 
 /// An optimistic Snooze or Unsnooze on a work ask or to-do (no fixed-duration timers).
@@ -372,6 +382,13 @@ pub struct WorkSnoozeEntry {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PendingBoardChange {
     Generic,
+    /// Review's calls (`extras::inbox_review`).
+    Approve,
+    UndoApprove,
+    ReviewOpened,
+    NothingToCheck {
+        id_lower: String,
+    },
     MarkNoteSeen {
         key: String,
         id_lower: String,
@@ -465,6 +482,8 @@ pub struct MarkAllReadUndo {
     pub status_ids: Vec<String>,
     /// Pings marked read (extras/inbox_pings.rs), made unread again by Undo.
     pub ping_keys: Vec<String>,
+    /// The approval this press sent, taken back by Undo (`extras::inbox_review`); "" for none.
+    pub approval: String,
     /// What the toast says ("Marked 2 pages seen").
     pub label: String,
     pub expires_at_ms: i64,

@@ -498,6 +498,11 @@ impl SettingsStore {
         cx.notify();
     }
 
+    /// A page opened a row or got new rows of its own, so its sections have new heights.
+    pub(crate) fn content_resized(&mut self, cx: &mut Context<Self>) {
+        self.notify_content(cx);
+    }
+
     // ---- settings values -------------------------------------------------------------------
 
     /// A cheap snapshot of the draft for a page's render (the store cannot stay borrowed while
@@ -894,28 +899,6 @@ impl SettingsStore {
         else {
             return;
         };
-        // A `partial` payload (the permission rows' quick re-check) updates only its own fields
-        // of the last full answer, and waits for a full one when there is none yet.
-        if payload.get("partial").and_then(Value::as_bool) == Some(true) {
-            let Some(existing) = self
-                .host_payloads
-                .get_mut(&kind)
-                .and_then(Value::as_object_mut)
-            else {
-                return;
-            };
-            if let Some(fields) = payload.as_object() {
-                for (key, value) in fields {
-                    if key != "partial" {
-                        existing.insert(key.clone(), value.clone());
-                    }
-                }
-            }
-            // Its own event kind, so a page waiting for the full answer keeps waiting.
-            cx.emit(SettingsStoreEvent::HostPayload(format!("{kind}:partial")));
-            self.notify_content(cx);
-            return;
-        }
         if kind == "settingsSyncChanged" {
             // Deferred: `refresh_followed_settings` reads this store, which is mid-update here
             // (GitHub #1405, "cannot read SettingsStore while it is already being updated").
@@ -1226,24 +1209,30 @@ impl SettingsStore {
 
     /// The Claude rows this computer has no use for (CDXC:Settings 2026-12-24 DECISION in
     /// server/src/agents/claude_rows_shown.rs): Use a 1-hour prompt cache on a subscription, and
-    /// Read live status while nothing runs Claude Terminal-based. gxserver's answer decides
+    /// Read live status while nothing runs Claude Terminal-based, and Use agent hooks while
+    /// nothing runs Claude, Codex or OpenCode Terminal-based. gxserver's answer decides
     /// ([`refresh_claude_rows`]); one that predates it hides neither. A changed row stays.
     fn hidden_claude_rows(&self) -> Vec<&'static str> {
         let Some(answer) = self.host_payload(CLAUDE_ROWS_PAYLOAD) else {
             return Vec::new();
         };
         let no = |field: &str| answer.get(field).and_then(Value::as_bool) == Some(false);
-        let claude_is_native = super::tabs::agents::model::session_mode_native(
-            &self.value("agentSessionMode"),
-            &self.value("agentAcpMode"),
-            "claude",
-        );
+        let (modes, acp_modes) = (self.value("agentSessionMode"), self.value("agentAcpMode"));
+        let native = |agent: &str| {
+            super::tabs::agents::model::session_mode_native(&modes, &acp_modes, agent)
+        };
         let mut keys = Vec::new();
         if no("paysByToken") && !self.is_modified("claudeOneHourPromptCache") {
             keys.push("claudeOneHourPromptCache");
         }
-        if claude_is_native && no("terminalChatOpen") && !self.is_modified("readAgentLiveStatus") {
+        if native("claude") && no("terminalChatOpen") && !self.is_modified("readAgentLiveStatus") {
             keys.push("readAgentLiveStatus");
+        }
+        if ["claude", "codex", "opencode"].into_iter().all(native)
+            && no("hookFreeTerminalChatOpen")
+            && !self.is_modified("useAgentHooks")
+        {
+            keys.push("useAgentHooks");
         }
         keys
     }

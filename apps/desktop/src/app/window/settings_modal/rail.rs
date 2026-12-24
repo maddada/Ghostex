@@ -93,6 +93,20 @@ pub(crate) fn hotkey_section_searches(
                     "Next Session and Previous Session jump over sleeping sessions in the sidebar.",
                 ));
             }
+            if id == ghostex_settings_catalog::swipe_keys::SECTION_ID {
+                let group = ghostex_settings_catalog::swipe_keys::group(
+                    ghostex_settings_catalog::Platform::current(),
+                );
+                rows.extend(
+                    super::catalog::section_def(&group)
+                        .settings
+                        .into_iter()
+                        .filter(|row| hotkey_shown(&row.key)),
+                );
+                if rows.is_empty() {
+                    return None;
+                }
+            }
             let section_ids = section.get("ids")?.as_array()?;
             for hotkey_id in section_ids {
                 let hotkey_id = hotkey_id.as_str()?;
@@ -184,6 +198,9 @@ pub(crate) fn rail_pages(store: &SettingsStore) -> Vec<RailPage> {
                     // tabs/general/web_runtime.rs).
                     SettingsTabId::BrowserProfiles => {
                         !super::tabs::general::web_runtime::built_in_browser_removed()
+                    }
+                    SettingsTabId::MacPermissions => {
+                        super::tabs::mac_permissions::mac_permissions_listed(store)
                     }
                     _ => true,
                 }
