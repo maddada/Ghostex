@@ -802,7 +802,8 @@ impl GhostexGpuiApp {
 
 impl GhostexGpuiApp {
     /// A lane's header is the row of its `lead`: a notice about that session sits beside it, and
-    /// bringing the session on screen brings the header there.
+    /// bringing the session on screen brings the header there. So does going to a chat that is
+    /// folded away in the lane, which is asked for by the lane's group.
     fn lane_header_probe(
         &self,
         group_id: &str,
@@ -812,15 +813,17 @@ impl GhostexGpuiApp {
     ) -> impl Fn(gpui::Bounds<gpui::Pixels>, &mut gpui::Window, &mut gpui::App) + 'static {
         let (view, group_id) = (cx.weak_entity(), group_id.to_string());
         move |bounds, window, cx| {
-            crate::app::window::toast::note_sidebar_row(window, &group_id, bounds);
-            let Some(lead) = &lead else {
-                return;
-            };
-            crate::app::window::toast::note_sidebar_row(window, lead, bounds);
+            for row in lead.iter().chain([&group_id]) {
+                crate::app::window::toast::note_sidebar_row(window, row, bounds);
+            }
             let _ = view.update(cx, |app, cx| {
-                let known = &mut app.native_sidebar.session_card_bounds;
-                known.insert(lead.clone(), bounds);
-                app.reveal_native_session_bounds(lead, bounds, scale, window, cx);
+                if let Some(lead) = &lead {
+                    let known = &mut app.native_sidebar.session_card_bounds;
+                    known.insert(lead.clone(), bounds);
+                }
+                for row in lead.iter().chain([&group_id]) {
+                    app.reveal_lane_header(row, &group_id, bounds, scale, window, cx);
+                }
             });
         }
     }
