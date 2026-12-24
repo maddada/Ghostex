@@ -212,6 +212,10 @@ pub(crate) struct AlertEvent {
     /// alerts that have no single session behind them; v11.2.1+ phones pass `data.url` to
     /// `handleDeepLink` instead of trying to open `sessionId` as a session).
     pub(crate) url: Option<String>,
+    /// Optional privacy-safe screen target routing metadata: carries only opaque
+    /// window/display IDs, reason, host mode and app name (redacted in broadcast mode).
+    /// Never carries pixels, window titles, prompts or secrets; older phones ignore it.
+    pub(crate) screen_target: Option<crate::notification_feed::screen_target::PushScreenTarget>,
 }
 
 impl AlertEvent {
@@ -335,6 +339,15 @@ pub(crate) fn alert_message(
         // A worker's news, which the phone shows by its Workers choice as it came.
         if event.worker {
             data["worker"] = json!(true);
+        }
+        if let Some(target) = &event.screen_target {
+            let mut sanitized = target.clone();
+            if broadcast {
+                sanitized.app_name = None;
+            }
+            if let Ok(value) = serde_json::to_value(sanitized) {
+                data["screenTarget"] = value;
+            }
         }
         data
     });

@@ -189,6 +189,8 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         ActionKind::SelectOption
         | ActionKind::RestartInMode
         | ActionKind::SetClaudeChrome
+        | ActionKind::SetAutomaticCompaction
+        | ActionKind::SetDraftCoordinator
         | ActionKind::RestartWaitingNow
         | ActionKind::ModelMenuView
         | ActionKind::ModelMenuFavorite
@@ -325,6 +327,12 @@ pub fn dispatch(state: &mut ChatState, action: &UserAction, context: &ChatContex
     // Every `action` call is its own promise, so what it awaits is a chain of its own. A dispatch
     // nested inside another (the controller's own `restoreReturned` effect) hands the outer chain
     // back when it returns.
+    // An answer given in Catch up waits behind its Undo first (extras/inbox_catch_up/held.rs).
+    if state.core.controller_started {
+        if let Some(effects) = crate::extras::inbox_catch_up::intercept(state, action, context) {
+            return effects;
+        }
+    }
     state.core.quiet_action = renders_nothing(&action.kind);
     let outer_chain = state.core.publish_chain;
     state.core.begin_publish_chain();

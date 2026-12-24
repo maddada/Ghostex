@@ -55,17 +55,20 @@ jobs:
           - apps/gpui-web
           - apps/history-cli
           - apps/screen-helper
+          - apps/tray-helper
           - packages/agent-sync
           - packages/client-storage-native
           - packages/editor-client
           - packages/find
           - packages/gx-chat-wasm
           - packages/project-docs
+          - packages/video-convert
           - server
           - server/collab
           - server/storage-scan
           - server/push-relay
           - server/share-relay
+          - tooling/code-grammars
           - tooling/xtask
     env:
       CARGO_DENY_VERSION: '0.22.0'

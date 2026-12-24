@@ -56,6 +56,9 @@ struct Prompt {
     phase: &'static str,
     message: String,
     output: String,
+    /// The version each agent ended on, by agent id, as the popup shows versions. The update is
+    /// planned again when it starts, so it can be newer than the one `passwordPromptOpen` offered.
+    versions: Map<String, Value>,
     ended: Option<Instant>,
 }
 
@@ -66,6 +69,7 @@ impl Prompt {
             "phase": self.phase,
             "message": self.message,
             "output": self.output,
+            "versions": self.versions,
         })
     }
 }
@@ -91,7 +95,7 @@ pub(crate) fn take_password(body: &mut Value) -> Option<Password> {
 
 /// The versions the popup shows, without the distribution's own packaging number (`2.1.355-1` is
 /// 2.1.355), unless only that number changes.
-fn shown_versions(installed: Option<&str>, candidate: &str) -> (Option<String>, String) {
+pub(super) fn shown_versions(installed: Option<&str>, candidate: &str) -> (Option<String>, String) {
     let short = |version: &str| {
         let version = version
             .split_once(':')
@@ -291,6 +295,7 @@ async fn submit(
                 phase: "checking",
                 message: String::new(),
                 output: String::new(),
+                versions: Map::new(),
                 ended: None,
             },
         );
@@ -313,6 +318,13 @@ async fn submit(
 fn set_phase(run: &str, phase: &'static str) {
     if let Some(prompt) = prompts().get_mut(run) {
         prompt.phase = phase;
+    }
+}
+
+fn add_versions(run: &str, answer: &Value) {
+    if let (Some(prompt), Some(versions)) = (prompts().get_mut(run), answer["versions"].as_object())
+    {
+        prompt.versions.extend(versions.clone());
     }
 }
 
@@ -374,6 +386,7 @@ async fn update(
         password_runs::abandon(paths, run);
         return ("failed", failed.to_string());
     }
+    add_versions(run, &started);
     let steps: Vec<Vec<String>> = started["steps"]
         .as_array()
         .into_iter()
@@ -447,6 +460,7 @@ async fn update(
         Ok(ended) => {
             let message = ended.answer["message"].as_str().unwrap_or_default();
             if ended.answer["ok"] == true {
+                add_versions(run, &ended.answer);
                 ("succeeded", message.to_string())
             } else {
                 ("failed", message.to_string())

@@ -126,7 +126,9 @@ pub fn transfer_coordinator_digests(
             added
         }
     };
-    let pages_moved = {
+    let pages_moved = if super::v2_rollout::is_coordinator_v2(db, dest) {
+        0
+    } else {
         let _lock = UNLINKED_PAGES_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());

@@ -162,6 +162,8 @@ const PUBLISHED_LIMIT: usize = 80;
 pub(crate) const UNPASTED_IDLE_GRACE_MS: i64 = 2_000;
 /// Grace period while a session is still marked working before an unpasted page is auto-surfaced.
 const UNPASTED_WORKING_GRACE_MS: i64 = 5 * 60 * 1_000;
+/// How old an unpasted page whose questions have no tags may be and still notify.
+const UNTAGGED_RING_MAX_AGE_MS: i64 = 10 * 60 * 1_000;
 /// Marker stored in `ResourceEntry::linked_from` for a `ghostex show` page surfaced into Needs you
 /// because no reply held its ```visual block. Existing desktop, web and phone clients already lift
 /// `linked_from` entries into Needs you (`resource_index::add_linked_pages`).
@@ -1985,6 +1987,7 @@ fn unpasted_published_pages(
                 from_thread: thread_ref,
                 linked_from: Some(UNPASTED_LINKED_MARKER.to_string()),
                 awaits_seen: summary.awaits_seen,
+                untagged_questions: summary.untagged_questions,
                 requested: summary.requested,
                 ..ResourceEntry::default()
             });
@@ -2010,6 +2013,7 @@ fn unpasted_published_pages(
                 from_thread: thread_ref,
                 linked_from: Some(UNPASTED_LINKED_MARKER.to_string()),
                 awaits_seen: summary.awaits_seen,
+                untagged_questions: summary.untagged_questions,
                 requested: summary.requested,
                 ..ResourceEntry::default()
             });
@@ -2050,7 +2054,8 @@ fn unpasted_published_pages(
                 latest_turn: true,
                 tags: active_tags.clone(),
                 at: summary.created_ms,
-                seen_only: summary.awaits_seen || active_tags.is_empty(),
+                seen_only: summary.awaits_seen
+                    || (active_tags.is_empty() && !summary.untagged_questions),
                 unpasted_published: true,
             });
         }
@@ -2071,6 +2076,7 @@ fn unpasted_published_pages(
             from_thread: thread_ref,
             linked_from: Some(UNPASTED_LINKED_MARKER.to_string()),
             awaits_seen: summary.awaits_seen,
+            untagged_questions: summary.untagged_questions,
             requested: summary.requested,
             ..ResourceEntry::default()
         });
@@ -2250,6 +2256,7 @@ fn linked_pages(
             url,
             linked_from: Some(summary.cover),
             awaits_seen: summary.awaits_seen,
+            untagged_questions: !summary.awaits_seen,
             ..ResourceEntry::default()
         });
     }
@@ -3556,7 +3563,7 @@ fn refresh_with_session(
             retry_needed = true;
         }
     }
-    let (open, newly) = leave_out_removed(open, newly, &opened);
+    let (open, newly) = leave_out_removed(open, newly, &still_opened);
     let raw_later_len = session
         .pointer(&format!("/runtimeSettings/{LATER_KEY}"))
         .and_then(Value::as_array)
@@ -3603,6 +3610,16 @@ fn refresh_with_session(
             }
             notified_ids.push(asker.id.clone());
             notified_changed = true;
+            // Pages that sat among the statuses because their questions had no tags come back to
+            // Pings with an update (`untagged_questions`): none of them rings for that.
+            if asker.tags.is_empty()
+                && asker
+                    .at
+                    .is_some_and(|at| now_ms() - at > UNTAGGED_RING_MAX_AGE_MS)
+            {
+                newly.retain(|known| known.id != asker.id);
+                continue;
+            }
             if !newly.iter().any(|known| known.id == asker.id) {
                 newly.push(asker.clone());
                 sweep_unpasted_notify = true;
@@ -3743,8 +3760,8 @@ fn leave_out_removed(
     )
 }
 
-/// The opened pages whose page still waits (`refresh` forgets the others): one of the session's
-/// own (`open`) or, for a coordinator, one of its threads' pages its Inbox lists (`thread_waiting`,
+/// The opened pages whose page still waits to be seen (`refresh` forgets the others; a page that
+/// asks stays counted however often it is opened): one of the session's own (`open`) or, for a coordinator, one of its threads' pages its Inbox lists (`thread_waiting`,
 /// lower case; session_chat_resources.rs `waiting_thread_page_ids`).
 fn opened_still_open(
     opened: &[String],
@@ -3754,7 +3771,8 @@ fn opened_still_open(
     opened
         .iter()
         .filter(|id| {
-            open.iter().any(|asker| asker.id.eq_ignore_ascii_case(id))
+            open.iter()
+                .any(|asker| asker.seen_only && asker.id.eq_ignore_ascii_case(id))
                 || thread_waiting.contains(&id.to_ascii_lowercase())
         })
         .cloned()
@@ -4425,17 +4443,31 @@ mod tests {
     fn an_opened_page_leaves_the_count() {
         let session = json!({"runtimeSettings": {OPENED_KEY: ["p1", 3]}});
         assert_eq!(opened_ids(&session), vec!["p1".to_string()]);
-        let open = vec![asker("p1", 1), asker("f2", 2)];
-        let (counted, notify) =
-            leave_out_removed(open, vec![asker("p1", 1)], &opened_ids(&session));
+        let status = |id: &str| OpenAsker {
+            seen_only: true,
+            ..asker(id, 1)
+        };
+        let open = vec![status("p1"), asker("f2", 2)];
+        let (counted, notify) = leave_out_removed(open, vec![status("p1")], &opened_ids(&session));
         assert_eq!(counted.iter().map(OpenAsker::count).sum::<usize>(), 2);
         assert!(notify.is_empty());
         // Answered or withdrawn, it is forgotten.
         let opened = vec!["p1".to_string(), "gone".to_string()];
         assert_eq!(
-            opened_still_open(&opened, &[asker("p1", 1)], &HashSet::new()),
+            opened_still_open(&opened, &[status("p1")], &HashSet::new()),
             vec!["p1".to_string()]
         );
+    }
+
+    /// A page that asks keeps counting once opened: its opened mark (left from when it was filed
+    /// as a status, or sent by an older phone) is forgotten.
+    #[test]
+    fn an_opened_page_that_asks_still_counts() {
+        let opened = vec!["p1".to_string()];
+        let still = opened_still_open(&opened, &[asker("p1", 8)], &HashSet::new());
+        assert!(still.is_empty());
+        let (counted, _) = leave_out_removed(vec![asker("p1", 8)], Vec::new(), &still);
+        assert_eq!(counted.iter().map(OpenAsker::count).sum::<usize>(), 8);
     }
 
     #[test]

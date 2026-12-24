@@ -217,7 +217,6 @@ describe('active WSL2 code-server consumer contract', () => {
         'out/node/routes/health.js',
         'lib/vscode/out/server-main.js',
         'lib/vscode/extensions/git/node_modules/@vscode/fs-copyfile/package.json',
-        'lib/vscode/node_modules/@vscode/ripgrep/bin/rg',
       ])
     );
     expect(CODE_SERVER_ARCHIVE_CONTRACT.requiredEntriesByPlatform['linux-x64']).toContain(
@@ -229,9 +228,12 @@ describe('active WSL2 code-server consumer contract', () => {
         'lib/vscode/node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper',
       ])
     );
-    expect(CODE_SERVER_ARCHIVE_CONTRACT.executableEntries).toEqual(
-      expect.arrayContaining(['lib/node', 'lib/vscode/node_modules/@vscode/ripgrep/bin/rg'])
-    );
+    expect(CODE_SERVER_ARCHIVE_CONTRACT.executableEntries).toEqual(expect.arrayContaining(['lib/node']));
+    for (const platform of ['darwin-arm64', 'linux-arm64', 'linux-x64']) {
+      const ripgrep = `lib/vscode/node_modules/@vscode/ripgrep-universal/bin/${platform}/rg`;
+      expect(CODE_SERVER_ARCHIVE_CONTRACT.requiredEntriesByPlatform[platform]).toContain(ripgrep);
+      expect(CODE_SERVER_ARCHIVE_CONTRACT.executableEntriesByPlatform[platform]).toContain(ripgrep);
+    }
     expect(CODE_SERVER_ARCHIVE_CONTRACT.readinessSignal).toBe('promptEditorIpcReady');
     expect(nativeVerifier).toContain('include_str!("../../../../packages/shared/code-server-archive-contract.json")');
     expect(nativeVerifier).toContain('verify_installed_windows_code_server_component');

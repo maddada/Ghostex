@@ -45,7 +45,6 @@ struct Ink {
     gold: Rgba,
     claude: Rgba,
     pink: Rgba,
-    mode: Rgba,
     added: Rgba,
     removed: Rgba,
     send: Rgba,
@@ -68,7 +67,6 @@ impl Ink {
             gold: tone(0xd6a740, 0xa87a12),
             claude: tone(0xd97757, 0xc4623f),
             pink: tone(0xe0679b, 0xc2407a),
-            mode: tone(0xffb6c5, 0x86606a),
             added: tone(0x7fbf7f, 0x2f7d32),
             removed: tone(0xc98585, 0xb44444),
             send: p.foreground,
@@ -789,13 +787,6 @@ fn chat_box(ink: &Ink, state: &PreviewState, short: bool) -> gpui::Div {
                 .child(label("High", 13.5, ink.muted))
                 .child(icon("titlebar/chevron-down.svg", 12.0, ink.muted)),
         )
-        .child(inline_part(
-            state.look(Part::ModePicker),
-            28.0,
-            6.0,
-            ink,
-            icon("titlebar/mode-advance.svg", 16.0, ink.mode),
-        ))
         .child(div().flex_1())
         .child(round_button("titlebar/dots.svg", ink))
         .child(inline_part(

@@ -13,4 +13,4 @@ mod wait_reply;
 pub(super) use command::run;
 pub(super) use delivery::{chat_shows, confirm_coordinator_delivery, TranscriptRows};
 pub(super) use identity::{caller, inventory_flags, resolve_names, summary, text};
-pub(super) use visibility::require_launchable_agent;
+pub(super) use visibility::{require_launchable_agent, require_startable_agent};

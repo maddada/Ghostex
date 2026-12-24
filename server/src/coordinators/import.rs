@@ -385,14 +385,14 @@ pub(crate) fn run_coordinator_import(
     let mut moved_pages: Vec<Value> = Vec::new();
     let mut moved_page_ids: Vec<String> = Vec::new();
     for page in &active_pages {
-        let raw_tags = crate::visual_pages::published_page_summary(
+        let summary = crate::visual_pages::published_page_summary(
             root_dir,
             &page.id,
             &source_key.0,
             &source_key.1,
-        )
-        .map(|s| s.tags)
-        .unwrap_or_else(|| {
+        );
+        let untagged_questions = summary.as_ref().is_some_and(|s| s.untagged_questions);
+        let raw_tags = summary.map(|s| s.tags).unwrap_or_else(|| {
             crate::visual_pages::stored_page(root_dir, &page.id)
                 .and_then(|fp| crate::visual_pages::page_question_tags(&fp.html))
                 .unwrap_or_default()
@@ -419,7 +419,7 @@ pub(crate) fn run_coordinator_import(
                 final_tags.push(trimmed.to_string());
             }
         }
-        let kind = if page.awaits_seen || final_tags.is_empty() {
+        let kind = if page.awaits_seen || (final_tags.is_empty() && !untagged_questions) {
             "status"
         } else {
             "questions"
@@ -564,6 +564,7 @@ pub(crate) fn run_coordinator_import(
             notified: false,
             snoozed_until: None,
             kind: "reminder".to_string(),
+            screen_target: None,
         });
         form_ids_to_clear.push(entry.id.clone());
         moved_forms.push(json!({
@@ -600,6 +601,7 @@ pub(crate) fn run_coordinator_import(
             notified: false,
             snoozed_until: None,
             kind: "reminder".to_string(),
+            screen_target: None,
         });
         moved_forms.push(json!({
             "id": oid,

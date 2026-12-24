@@ -213,6 +213,29 @@ impl NativeChatView {
         true
     }
 
+    /// The Open Catch up hotkey: what the Inbox's ▶ does (inbox_catch_up.rs); with nothing waiting
+    /// the core says so. A run already open stays as it is.
+    pub(crate) fn open_catch_up_from_hotkey(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let dock = &self.snapshot["workDock"];
+        if dock["catchUp"].is_object() {
+            return true;
+        }
+        let button = &dock["catchUpButton"]["command"];
+        let command = if button.is_object() {
+            button.clone()
+        } else {
+            serde_json::json!({ "type": "inboxCatchUp", "op": "start" })
+        };
+        // Its keys reach it only while the chat has the keyboard.
+        self.focus_composer_from_hotkey(window, cx);
+        self.invoke(command, cx);
+        true
+    }
+
     /// The Stash Prompt hotkey: what the More actions row does. Answers false where the chat box
     /// offers no stash, so the chord keeps its ordinary meaning.
     pub(crate) fn stash_prompt_from_hotkey(&mut self, cx: &mut Context<Self>) -> bool {

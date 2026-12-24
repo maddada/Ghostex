@@ -136,6 +136,9 @@ pub const GXSERVER_CAPABILITIES: &[&str] = &[
     "requestOnce",
     // The `noProjectChatsFolder` setting (CDXC:Projects 2026-12-15 in no_project/project.rs).
     "noProjectChatsFolder",
+    // `/api/freefallCommand` and `/api/events?stream=freefall` (CDXC:Freefall 2026-12-21 in
+    // freefall/remote.rs): watch Freefall live and send instructions or confirm steps remotely.
+    crate::freefall::CAPABILITY_FREEFALL_REMOTE,
 ];
 
 pub const GXSERVER_MIGRATION_IDS: &[&str] = &[
@@ -245,4 +248,5 @@ pub const GXSERVER_MIGRATION_IDS: &[&str] = &[
     "0104_project_extra_folders",
     "0105_lead_links_report_marker",
     "0106_session_secret_lines",
+    "0107_chat_compactions",
 ];

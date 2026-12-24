@@ -17,6 +17,9 @@
 //! notifications, chat search and sidebar previews) parses the envelope here so the reader sees
 //! their own words plus a quiet chip or line naming the page.
 //!
+//! Cards sent on their own (`page_card.rs`) are read here too, so every one of those surfaces shows
+//! them the same way.
+//!
 //! CDXC:LivePages 2026-12-22 SEE-ALSO:
 //! The envelope is written by server/src/visual_pages/user_actions.rs; the quiet page chip is
 //! drawn by apps/desktop/src/app/native_chat/transcript.rs (+ user_message_look.rs,
@@ -27,6 +30,7 @@ use serde_json::{json, Value};
 
 use crate::questions::form_links::plain_words;
 use crate::transcript::jsstr::js_trim;
+use crate::transcript::page_card;
 
 const OPEN: &str = "<ghostex-page-change";
 const CLOSE: &str = "</ghostex-page-change>";
@@ -42,9 +46,12 @@ pub struct PageChange {
     pub note: String,
     /// How many draft picks were included under `"picked so far"`.
     pub picked_count: usize,
+    /// Set when this is not a change request but cards of the page sent on their own
+    /// (`page_card.rs`); `note` is then what they say.
+    pub cards: Option<page_card::SentCards>,
 }
 
-fn attribute(head: &str, name: &str) -> Option<String> {
+pub(super) fn attribute(head: &str, name: &str) -> Option<String> {
     let start = head.find(&format!("{name}=\""))? + name.len() + 2;
     let end = head[start..].find('"')? + start;
     Some(
@@ -56,43 +63,72 @@ fn attribute(head: &str, name: &str) -> Option<String> {
     )
 }
 
-fn is_page_id(id: &str) -> bool {
+pub(super) fn is_page_id(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-/// Finds the closing `</ghostex-page-change>` starting from `body_start`, skipping past any
+/// Finds the closing tag (`</ghostex-page-change>`) starting from `body_start`, skipping past any
 /// closing-tag text embedded inside the leading JSON payload so user notes mentioning the tag
 /// cannot end the envelope early.
-fn find_envelope_close(text: &str, body_start: usize) -> Option<usize> {
+fn find_envelope_close(text: &str, body_start: usize, close: &str) -> Option<usize> {
     let tail = &text[body_start..];
     let first_non_ws = tail.trim_start();
     if first_non_ws.starts_with('{') {
         let mut stream = serde_json::Deserializer::from_str(first_non_ws).into_iter::<Value>();
         if let Some(Ok(_)) = stream.next() {
             let offset = text.len() - first_non_ws.len() + stream.byte_offset();
-            if let Some(rel) = text[offset..].find(CLOSE) {
+            if let Some(rel) = text[offset..].find(close) {
                 return Some(offset + rel);
             }
         }
     }
-    tail.find(CLOSE).map(|rel| body_start + rel)
+    tail.find(close).map(|rel| body_start + rel)
 }
 
+/// Whether `text` holds an envelope this module reads.
+fn has_envelope(text: &str) -> bool {
+    text.contains(OPEN) || text.contains(page_card::OPEN)
+}
+
+/// Every envelope in `text` in document order. One inside another's JSON (a note that quotes the
+/// tag) belongs to the outer one.
 fn scan_page_change_spans(text: &str) -> Vec<(usize, usize, PageChange)> {
-    if !text.contains(OPEN) {
-        return Vec::new();
-    }
+    let mut found = scan_spans(text, OPEN, CLOSE, parse_page_change);
+    found.extend(scan_spans(
+        text,
+        page_card::OPEN,
+        page_card::CLOSE,
+        page_card::parse_page_card,
+    ));
+    found.sort_by_key(|(open, ..)| *open);
+    let mut end = 0usize;
+    found.retain(|(open, close, _)| {
+        let outside = *open >= end;
+        if outside {
+            end = *close;
+        }
+        outside
+    });
+    found
+}
+
+fn scan_spans(
+    text: &str,
+    open_tag: &str,
+    close_tag: &str,
+    parse: impl Fn(&str) -> Option<PageChange>,
+) -> Vec<(usize, usize, PageChange)> {
     let mut found = Vec::new();
     let mut scan = 0usize;
-    while let Some(rel_open) = text[scan..].find(OPEN) {
+    while let Some(rel_open) = text[scan..].find(open_tag) {
         let open = scan + rel_open;
-        let after_open = &text[open + OPEN.len()..];
+        let after_open = &text[open + open_tag.len()..];
         if !after_open
             .chars()
             .next()
             .is_some_and(|ch| ch.is_whitespace() || ch == '>')
         {
-            scan = open + OPEN.len();
+            scan = open + open_tag.len();
             continue;
         }
         let Some(head_rel_end) = after_open.find('>') else {
@@ -100,19 +136,19 @@ fn scan_page_change_spans(text: &str) -> Vec<(usize, usize, PageChange)> {
         };
         let head = &after_open[..head_rel_end];
         if head.contains('<') {
-            scan = open + OPEN.len();
+            scan = open + open_tag.len();
             continue;
         }
-        let body_start = open + OPEN.len() + head_rel_end + 1;
-        let Some(close_start) = find_envelope_close(text, body_start) else {
+        let body_start = open + open_tag.len() + head_rel_end + 1;
+        let Some(close_start) = find_envelope_close(text, body_start, close_tag) else {
             break;
         };
-        let close = close_start + CLOSE.len();
-        if let Some(change) = parse_page_change(&text[open..close]) {
+        let close = close_start + close_tag.len();
+        if let Some(change) = parse(&text[open..close]) {
             found.push((open, close, change));
             scan = close;
         } else {
-            scan = open + OPEN.len();
+            scan = open + open_tag.len();
         }
     }
     found
@@ -147,6 +183,7 @@ pub fn parse_page_change(text: &str) -> Option<PageChange> {
         title,
         note,
         picked_count,
+        cards: None,
     })
 }
 
@@ -181,7 +218,7 @@ fn extract_note_and_picks(body: &str) -> (String, usize) {
     (js_trim(&kept.join("\n")).to_string(), 0)
 }
 
-/// All `<ghostex-page-change>` envelopes in `text` (in document order) plus any plain text written
+/// All `<ghostex-page-change>` and `<ghostex-page-card>` envelopes in `text` (in document order) plus any plain text written
 /// around them.
 pub fn split_all_page_changes(text: &str) -> (Vec<PageChange>, String) {
     let spans = scan_page_change_spans(text);
@@ -222,7 +259,32 @@ pub fn combine_user_words(changes: &[PageChange], rest: &str) -> String {
 
 /// Short quiet label naming the page(s) whose changes were requested:
 /// `Changes to “Pricing options”`, or `Changes to a Live page` when unnamed.
+///
+/// Cards sent on their own say so by page instead (`page_card::cards_label`).
 pub fn page_change_label(changes: &[PageChange]) -> String {
+    let (cards, changes): (Vec<&PageChange>, Vec<&PageChange>) =
+        changes.iter().partition(|change| change.cards.is_some());
+    let mut labels: Vec<String> = Vec::new();
+    let mut pages: Vec<&str> = Vec::new();
+    for card in &cards {
+        if pages.contains(&card.page_id.as_str()) {
+            continue;
+        }
+        pages.push(&card.page_id);
+        let sent: Vec<&page_card::SentCards> = cards
+            .iter()
+            .filter(|other| other.page_id == card.page_id)
+            .filter_map(|other| other.cards.as_ref())
+            .collect();
+        labels.push(page_card::cards_label(&card.title, &sent));
+    }
+    if !changes.is_empty() {
+        labels.push(change_requests_label(&changes));
+    }
+    labels.join(" \u{b7} ")
+}
+
+fn change_requests_label(changes: &[&PageChange]) -> String {
     match changes {
         [] => String::new(),
         [only] => {
@@ -274,7 +336,7 @@ pub fn project_page_change(changes: &[PageChange], page_link: Option<Value>) -> 
 /// `text` with every `<ghostex-page-change>` envelope replaced by the user's own words (never the
 /// raw tag, JSON payload, or agent publish command). Text without envelopes is returned unchanged.
 pub fn plain_text(text: &str) -> String {
-    if !text.contains(OPEN) {
+    if !has_envelope(text) {
         return text.to_string();
     }
     let (changes, rest) = split_all_page_changes(text);
@@ -293,7 +355,7 @@ pub fn plain_text(text: &str) -> String {
 /// (`<words> · Changes to “<title>”`) for single-line surfaces: queued prompt preview, delivery
 /// notices, notifications, minimap, chat search, and sidebar previews.
 pub fn preview_line(text: &str) -> String {
-    if !text.contains(OPEN) {
+    if !has_envelope(text) {
         return text.to_string();
     }
     let (changes, rest) = split_all_page_changes(text);

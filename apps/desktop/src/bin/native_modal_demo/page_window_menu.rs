@@ -6,7 +6,7 @@
 //! glass shows the preview's backdrop unblurred. Run it with
 //! `GHOSTEX_NATIVE_MODAL_DEMO=page-window-menu` (`GHOSTEX_NATIVE_MODAL_DEMO_THEME=light` for light;
 //! `GHOSTEX_NATIVE_MODAL_DEMO_STATE=hover` marks Star page as if hovered).
-use super::page_band_geometry::{CONTROL_INSET, CONTROL_SIZE, TOP_BAND_HEIGHT};
+use super::page_band_geometry::{CONTROL_INSET, CONTROL_SIZE, PAGE_BAND_HEIGHT};
 use super::page_window_menu_panel::{
     MENU_RADIUS, MENU_WIDTH, MenuInk, SUBMENU_WIDTH, first_row_top, height, menu_lines, panel,
     snooze_lines,
@@ -121,6 +121,7 @@ impl Render for PageWindowMenuDemo {
             Some(false),
             (true, true),
             true,
+            false,
             true,
             Some(if light { "light" } else { "dark" }),
         );
@@ -153,6 +154,7 @@ impl Render for PageWindowMenuDemo {
                             Some(false),
                             (true, true),
                             true,
+                            false,
                             true,
                             None,
                         )) + 32.0))
@@ -178,7 +180,7 @@ impl Render for PageWindowMenuDemo {
             .child(
                 div()
                     .absolute()
-                    .top(px(TOP_BAND_HEIGHT + 44.0))
+                    .top(px(PAGE_BAND_HEIGHT + 44.0))
                     .left(px(18.0))
                     .right(px(18.0))
                     .bottom(px(-30.0))

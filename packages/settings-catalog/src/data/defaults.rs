@@ -704,7 +704,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("sessionChatDetailedView", J::Bool(false)),
     ("sessionChatFileEditPreviews", J::Bool(false)),
     // CDXC:Experience 2026-11-15 SEE-ALSO: the chat box switches and Chill's Quiet View that Settings > Experience sets (packages/settings-catalog/src/experience.rs, where the user's decisions are). On by default except the calm Quiet View, so nothing moves on update (Q3287).
-    ("chatComposerModePicker", J::Bool(true)),
+    // CDXC:SessionChat 2026-12-23 DECISION: User, on whether the two-row chat box with the mode in the model list should be a setting: "No, change it for everyone". `chatComposerModePicker` (Mode in the chat box) is retired; a saved value is ignored.
     ("chatComposerTerminalButton", J::Bool(true)),
     ("chatComposerContextRing", J::Bool(true)),
     ("chatComposerMaximize", J::Bool(true)),
@@ -1306,6 +1306,10 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:RemoteScreen 2026-12-22: big moves at up to 60 frames a second on a fast connection, else 30 (server/src/remote_screen/gate.rs `Quality`).
     ("remoteScreenQuality", J::Str("balanced")),
     ("remoteScreenFileTransfer", J::Bool(true)),
+    ("remoteScreenClipboard", J::Bool(false)),
+    ("remoteScreenMic", J::Bool(false)),
+    ("remoteScreenLockOnEnd", J::Bool(false)),
+    ("remoteScreenNotificationTarget", J::Str("windowOnly")),
     ("remoteScreenAgentAccess", J::Bool(false)),
     ("commandsPanelDefaultHeightPx", J::Num(200.0)),
     ("commandsPanelSide", J::Str("bottom")),

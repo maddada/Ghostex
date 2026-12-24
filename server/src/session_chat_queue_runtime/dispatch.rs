@@ -447,6 +447,7 @@ impl SessionChatQueueRuntime {
             let wait = words.map(|text| crate::session_chat_queue::QueueWait {
                 text: text.to_string(),
                 label: reason.label().to_string(),
+                send_now: reason.offers_send_now(),
             });
             noted.changed |= crate::session_chat_queue::set_queue_wait_reason(prompt_id, wait);
             return noted;
@@ -470,6 +471,7 @@ impl SessionChatQueueRuntime {
             Some(crate::session_chat_queue::QueueWait {
                 text: text.clone(),
                 label: label.to_string(),
+                send_now: false,
             }),
         );
         if report {

@@ -36,21 +36,21 @@ const ROWS: [IdleCompactionRow; 3] = [
         agent_id: "antigravity",
         key: "antigravityIdleCompaction",
         size_key: "antigravityIdleCompactAbove",
-        description: "Ghostex compacts a long Antigravity chat that has been idle for 25 minutes, so your next message doesn't re-read the whole chat. Only chats at or above its Compact chats above. Auto Sleep waits for it.",
+        description: "A long Antigravity chat that has sat idle for 25 minutes is compacted automatically, before it drops out of the cache, so your next message costs less. The chat says when this happened, and the three dots there turn it off. Only chats at or above its Compact chats above. Auto Sleep waits for it.",
         size_description: "The size at and above which Ghostex compacts an idle Antigravity chat. Inherit follows Compact chats above under Defaults.",
     },
     IdleCompactionRow {
         agent_id: "opencode",
         key: "opencodeIdleCompaction",
         size_key: "opencodeIdleCompactAbove",
-        description: "Ghostex compacts a long OpenCode chat that has been idle for 25 minutes, so your next message doesn't re-read the whole chat. Only chats at or above its Compact chats above. Auto Sleep waits for it.",
+        description: "A long OpenCode chat that has sat idle for 25 minutes is compacted automatically, before it drops out of the cache, so your next message costs less. The chat says when this happened, and the three dots there turn it off. Only chats at or above its Compact chats above. Auto Sleep waits for it.",
         size_description: "The size at and above which Ghostex compacts an idle OpenCode chat. Inherit follows Compact chats above under Defaults.",
     },
     IdleCompactionRow {
         agent_id: "grok",
         key: "grokIdleCompaction",
         size_key: "grokIdleCompactAbove",
-        description: "Ghostex compacts a long Grok Build chat that has been idle for 25 minutes, so your next message doesn't re-read the whole chat. Only chats at or above its Compact chats above. Auto Sleep waits for it.",
+        description: "A long Grok Build chat that has sat idle for 25 minutes is compacted automatically, before it drops out of the cache, so your next message costs less. The chat says when this happened, and the three dots there turn it off. Only chats at or above its Compact chats above. Auto Sleep waits for it.",
         size_description: "The size at and above which Ghostex compacts an idle Grok Build chat. Inherit follows Compact chats above under Defaults.",
     },
 ];
@@ -92,7 +92,7 @@ impl AgentsTab {
             self,
             p,
             row.key,
-            RowSpec::new("Compact idle chats")
+            RowSpec::new("Compact idle chats automatically")
                 .description(row.description)
                 .keyed(&values, row.key),
             on,

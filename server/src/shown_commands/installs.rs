@@ -9,7 +9,7 @@ use serde_json::Value;
 use super::registry::ShownCommand;
 use crate::domain::DomainStateError;
 use crate::managed_tools::{
-    desktop_control,
+    desktop_control, homebrew,
     platform::{self, Os},
     tools::ToolId,
 };
@@ -18,7 +18,7 @@ use crate::server::AppState;
 const TOOL_INSTALL: &str = "toolInstall:";
 const AGENT_CLI: &str = "agentCli:";
 
-/// Hex's own installer as a command line (apps/desktop/src/app/window/settings_modal/tabs/voice_dictate/hex_install_plan.rs shows the same).
+/// Hex's own installer as a command line, for Run in terminal after Ghostex's own install failed.
 const HEX_INSTALL_MAC: &str = "brew install --cask anomalyco/tap/hex";
 const HEX_INSTALL_LINUX: &str = "curl -fsSL https://anoma.ly/hex/install-linux.sh | sh";
 
@@ -28,7 +28,8 @@ fn tool_install_command(tool: ToolId) -> Option<&'static str> {
         (_, Os::Windows) => None,
         (ToolId::Trycua, _) => Some(desktop_control::TRYCUA_INSTALL),
         (ToolId::Spaceo, Os::Mac) => Some(desktop_control::SPACEO_INSTALL),
-        (ToolId::Hex, Os::Mac) => Some(HEX_INSTALL_MAC),
+        // Without Homebrew the command could only fail again.
+        (ToolId::Hex, Os::Mac) => homebrew::installed().then_some(HEX_INSTALL_MAC),
         (ToolId::Hex, Os::Linux) => Some(HEX_INSTALL_LINUX),
         _ => None,
     }

@@ -83,6 +83,16 @@ pub(crate) fn session_chat_queue_notice_reader(
     })
 }
 
+/// The usage limit half of the same view (accounts/limit_hold.rs).
+pub(crate) fn session_chat_queue_limit_reader(
+    state: &Arc<AppState>,
+) -> crate::session_chat_queue_runtime::SessionChatQueueLimitReader {
+    let state = state.clone();
+    Arc::new(move |session: &serde_json::Value, text: &str| {
+        crate::accounts::limit_hold::row_waits_for(&state, session, text)
+    })
+}
+
 /// CDXC:SessionChat 2026-08-26: the composer half of the same
 /// view, under the same no-spawn rule.
 pub(crate) fn session_chat_queue_composer_reader(

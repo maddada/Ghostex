@@ -247,6 +247,9 @@ fn onboarding_continue_footer(lines: &[String]) -> bool {
     })
 }
 
+/// The title of an approval read off the screen without its dialog's own heading.
+pub(crate) const CODEX_APPROVAL_TITLE: &str = "Codex is waiting for approval";
+
 /// Classify a live Codex screen that has replaced the ordinary composer with a
 /// decision surface. `None` means either the composer is live, the selected UI
 /// is stale scrollback, or the structured request_user_input path owns it.
@@ -341,7 +344,7 @@ pub fn detect_codex_blocking_screen(text: &str) -> Option<CodexBlockingScreen> {
             "Would you like to make the following edits",
             "needs your approval.",
         ],
-        "Codex is waiting for approval",
+        CODEX_APPROVAL_TITLE,
         "A command, edit, permission, terminal-input, network, or MCP action is waiting for your decision in the terminal.",
     ) {
         return Some(screen);

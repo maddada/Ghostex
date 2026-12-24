@@ -544,7 +544,8 @@ pub fn tidy_separators<T>(items: Vec<T>, is_separator: impl Fn(&T) -> bool) -> V
 
 /// The project menu a spot shows (CDXC:ContextMenus 2026-11-20, Q4313 A): its tiles, Copy ›,
 /// Organise ›, Hide, More ›, then the two Close rows. The phone has no Rename Project, Add
-/// Worktree, Hide or Close Project of its own, and adds its own rows to More.
+/// Worktree or Hide of its own, and adds its own rows to More. Its Close Project parks the project
+/// in Recent Projects as the desktop's does, so it takes the same last place.
 ///
 /// CDXC:ContextMenus 2026-12-06 DECISION:
 /// User, about the phone's project menu opening on a big New Terminal tile: "Wtf is this very ugly
@@ -598,6 +599,7 @@ pub fn project_menu_layout(spot: ProjectMenuSpot) -> Vec<LayoutNode> {
             ])),
             Separator,
             Row("closeInactive"),
+            Row("closeProject"),
         ],
     }
 }
@@ -904,6 +906,7 @@ mod project_layout_tests {
                 "More › (Details, Move Project Up, Move Project Down, Refresh Sessions, -, Sleep Inactive, Full Reload)",
                 "-",
                 "Close Inactive",
+                "Close Project",
             ]
         );
     }

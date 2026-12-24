@@ -161,6 +161,8 @@ pub(crate) enum EventStreamMode {
     Notifications,
     /// The phone's sessions list, pushed (sessions_list_stream.rs), and the daemon's start and stop.
     SessionsList,
+    /// Freefall live state updates (`freefallStateChanged`) and the daemon's start and stop.
+    Freefall,
 }
 
 impl EventStreamMode {
@@ -169,8 +171,17 @@ impl EventStreamMode {
             Some(ghostex_gx_protocol::GXSERVER_EVENTS_STREAM_SESSION_CHAT) => Self::SessionChat,
             Some(ghostex_gx_protocol::GXSERVER_EVENTS_STREAM_NOTIFICATIONS) => Self::Notifications,
             Some(ghostex_gx_protocol::GXSERVER_EVENTS_STREAM_SESSIONS_LIST) => Self::SessionsList,
+            Some(crate::freefall::EVENTS_STREAM_FREEFALL) => Self::Freefall,
             _ => Self::Full,
         }
+    }
+
+    /// Whether a client on this stream can have a chat on screen, so Auto Sleep reckons with it
+    /// (`GxserverEventHub::viewer_count`). Notification and Freefall sockets carry no chat and no
+    /// list: a phone keeps a notification socket per paired computer just to hear about news, and
+    /// a Freefall socket carries only Freefall state while the voice drawer is open.
+    pub(crate) fn can_show_chats(self) -> bool {
+        !matches!(self, Self::Notifications | Self::Freefall)
     }
 }
 
@@ -183,14 +194,39 @@ fn notification_event_matches(event: &Value) -> bool {
         event.get("type").and_then(Value::as_str),
         Some(
             crate::notification_feed::NOTIFICATION_FEED_CHANGED_EVENT_TYPE
+                // The phone reads the Inbox of every project again.
+                | crate::inbox_list::INBOX_CHANGED_EVENT_TYPE
                 | crate::server::security_http::APPROVALS_CHANGED_EVENT_TYPE
                 | ghostex_gx_protocol::SWITCH_REQUEST_EVENT_TYPE
                 // The phone refreshes visible meters without receiving any login data.
                 | "accountMetersChanged"
+                // Additive: lets Devices/Computer screens follow Remote screen state without
+                // opening the unfiltered hub (`remoteScreenStatePush`); older phones ignore it.
+                | "remoteScreenStateChanged"
                 | "serverStarted"
                 | "serverStopping"
         )
     )
+}
+
+/// Narrows `remoteScreenStateChanged` on `/api/events?stream=notifications` to its type and
+/// standard frame header (`protocolVersion`, `serverId`), matching `notificationFeedChanged` and
+/// `accountMetersChanged`. Notification-feed listeners re-read `/api/remoteScreenStatus` when
+/// interested, so viewer names, allowed devices and window titles never travel on the background
+/// feed socket. Full event sockets still receive the complete status payload.
+fn notification_stream_event(event: crate::events::EventPayload) -> crate::events::EventPayload {
+    if event.get("type").and_then(Value::as_str) != Some("remoteScreenStateChanged") {
+        return event;
+    }
+    let mut minimal = Map::new();
+    minimal.insert("type".to_string(), Value::from("remoteScreenStateChanged"));
+    if let Some(protocol_version) = event.get("protocolVersion").cloned() {
+        minimal.insert("protocolVersion".to_string(), protocol_version);
+    }
+    if let Some(server_id) = event.get("serverId").cloned() {
+        minimal.insert("serverId".to_string(), server_id);
+    }
+    Value::Object(minimal).into()
 }
 
 /// The daemon's start and stop, which every narrow stream passes so a client redials in time.
@@ -198,6 +234,13 @@ fn daemon_lifecycle_event(event: &Value) -> bool {
     matches!(
         event.get("type").and_then(Value::as_str),
         Some("serverStarted" | "serverStopping")
+    )
+}
+
+fn freefall_event_matches(event: &Value) -> bool {
+    matches!(
+        event.get("type").and_then(Value::as_str),
+        Some(crate::freefall::STATE_CHANGED_EVENT_TYPE | "serverStarted" | "serverStopping")
     )
 }
 
@@ -269,6 +312,10 @@ pub(crate) async fn handle_event_socket_scoped(
     let (mut socket_sender, mut socket_receiver) = socket.split();
     let (outbound_tx, mut outbound_rx) = state.event_hub.client_channel();
     let mut broadcast_rx = state.event_hub.subscribe();
+    let _client_socket = state.event_hub.client_socket_opened();
+    let _viewer = mode
+        .can_show_chats()
+        .then(|| state.event_hub.viewer_opened());
     let chat_filter =
         (mode == EventStreamMode::SessionChat).then(|| Arc::new(RwLock::new(HashSet::new())));
     if outbound_tx
@@ -285,7 +332,7 @@ pub(crate) async fn handle_event_socket_scoped(
     // after the first poll succeeds (agent_model_catalog.rs).
     if !matches!(
         mode,
-        EventStreamMode::Notifications | EventStreamMode::SessionsList
+        EventStreamMode::Notifications | EventStreamMode::SessionsList | EventStreamMode::Freefall
     ) {
         if let Some(event) = crate::agent_model_catalog::connect_event(
             &state.metadata.server_id,
@@ -294,6 +341,14 @@ pub(crate) async fn handle_event_socket_scoped(
             if outbound_tx.try_send(event).is_err() {
                 return;
             }
+        }
+    }
+    let _freefall_watcher =
+        (mode == EventStreamMode::Freefall).then(|| state.event_hub.freefall_opened());
+    if mode == EventStreamMode::Freefall {
+        let snapshot = crate::freefall::current_state_frame(&state).await;
+        if outbound_tx.try_send(snapshot).is_err() {
+            return;
         }
     }
     /*
@@ -320,6 +375,14 @@ pub(crate) async fn handle_event_socket_scoped(
             if mode == EventStreamMode::SessionsList && !daemon_lifecycle_event(&event) {
                 return true;
             }
+            if mode == EventStreamMode::Freefall && !freefall_event_matches(&event) {
+                return true;
+            }
+            let event = if mode == EventStreamMode::Notifications {
+                notification_stream_event(event)
+            } else {
+                event
+            };
             broadcast_outbound_tx.try_send(event).is_ok()
         };
         loop {
@@ -493,7 +556,10 @@ pub(crate) async fn handle_event_socket_scoped(
         if matches!(message, Message::Close(_)) {
             phone_closed = true;
         }
-        if mode == EventStreamMode::Notifications {
+        if matches!(
+            mode,
+            EventStreamMode::Notifications | EventStreamMode::Freefall
+        ) {
             continue;
         }
         if let Some(stream) = &sessions_list {
@@ -553,6 +619,8 @@ pub(crate) async fn handle_event_socket_scoped(
     }
     if let Some(client_id) = renderer_client_id {
         state.event_hub.unregister_renderer_client(&client_id).await;
+        let state = state.clone();
+        tokio::spawn(async move { crate::freefall::on_renderer_disconnected(&state).await });
     }
     // A socket that disappears without unsubscribing must release its
     // session-chat follower refcounts, or followers would tail forever.
@@ -630,6 +698,8 @@ pub(crate) async fn handle_event_client_message(
                         .register_renderer_client(client_id, outbound_tx.clone())
                         .await,
                 );
+                let state = state.clone();
+                tokio::spawn(async move { crate::freefall::on_renderer_connected(&state).await });
             }
             crate::server::blocking_section(|| {
                 send_presentation_snapshot_for_subscription(

@@ -5,22 +5,37 @@
     "out/node/entry.js",
     "out/node/routes/health.js",
     "lib/vscode/out/server-main.js",
-    "lib/vscode/extensions/git/node_modules/@vscode/fs-copyfile/package.json",
-    "lib/vscode/node_modules/@vscode/ripgrep/bin/rg"
+    "lib/vscode/extensions/git/node_modules/@vscode/fs-copyfile/package.json"
   ],
   "requiredEntriesByPlatform": {
     "darwin-arm64": [
       "lib/vscode/node_modules/node-pty/prebuilds/darwin-arm64/pty.node",
-      "lib/vscode/node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper"
+      "lib/vscode/node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper",
+      "lib/vscode/node_modules/@vscode/ripgrep-universal/bin/darwin-arm64/rg"
     ],
-    "linux-arm64": ["lib/vscode/node_modules/node-pty/build/Release/pty.node"],
-    "linux-x64": ["lib/vscode/node_modules/node-pty/build/Release/pty.node"]
+    "linux-arm64": [
+      "lib/vscode/node_modules/node-pty/build/Release/pty.node",
+      "lib/vscode/node_modules/@vscode/ripgrep-universal/bin/linux-arm64/rg"
+    ],
+    "linux-x64": [
+      "lib/vscode/node_modules/node-pty/build/Release/pty.node",
+      "lib/vscode/node_modules/@vscode/ripgrep-universal/bin/linux-x64/rg"
+    ]
   },
-  "executableEntries": ["lib/node", "lib/vscode/node_modules/@vscode/ripgrep/bin/rg"],
+  "executableEntries": [
+    "lib/node"
+  ],
   "executableEntriesByPlatform": {
-    "darwin-arm64": ["lib/vscode/node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper"],
-    "linux-arm64": [],
-    "linux-x64": []
+    "darwin-arm64": [
+      "lib/vscode/node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper",
+      "lib/vscode/node_modules/@vscode/ripgrep-universal/bin/darwin-arm64/rg"
+    ],
+    "linux-arm64": [
+      "lib/vscode/node_modules/@vscode/ripgrep-universal/bin/linux-arm64/rg"
+    ],
+    "linux-x64": [
+      "lib/vscode/node_modules/@vscode/ripgrep-universal/bin/linux-x64/rg"
+    ]
   },
   "readinessEntry": "out/node/routes/health.js",
   "readinessSignal": "promptEditorIpcReady"

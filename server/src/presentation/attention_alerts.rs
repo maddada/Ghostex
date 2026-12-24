@@ -279,6 +279,11 @@ pub(crate) fn blocked_state(session: &Value) -> Option<(String, String)> {
     if let Some(blocked) = crate::accounts::quota_wait::blocked_state(session) {
         return Some(blocked);
     }
+    // A chat that moved to another account and did not carry on; ahead of the Stop check, because a
+    // switch that failed turns automatic recovery off too.
+    if let Some(blocked) = crate::accounts::carry_on::blocked_state(session) {
+        return Some(blocked);
+    }
     let runtime = session.get("runtimeSettings")?;
     if runtime["accountRecoverySuppressed"] == true {
         return None;

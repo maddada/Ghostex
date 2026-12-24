@@ -252,9 +252,13 @@ fn is_door_call(path: &str, params: &Value) -> bool {
         | "/api/disconnectComposioApp"
         | "/api/signOutComposio"
         | "/api/signOutConnectorCli" => true,
-        // Remote screen's "Allow screen control?" answer, which gxserver takes from the owner
-        // session only (`may_answer_screen_request` in server/src/remote_screen/endpoint.rs).
-        "/api/remoteScreenApprove" => true,
+        // Remote screen's "Allow screen control?" answer and virtual microphone driver
+        // install/uninstall, which gxserver takes from the owner session only
+        // (`may_answer_screen_request` in server/src/remote_screen/endpoint.rs).
+        "/api/remoteScreenApprove"
+        | "/api/remoteScreenMicInstall"
+        | "/api/remoteScreenMicReload"
+        | "/api/remoteScreenMicUninstall" => true,
         // GBot Settings: another computer or computer use, and an approval level above ask,
         // which gxserver takes from you alone (CDXC:GBots 2026-12-11 at `Asker::of` in
         // server/src/gbots/endpoint.rs).

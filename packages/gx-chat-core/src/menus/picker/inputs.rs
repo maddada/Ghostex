@@ -298,7 +298,7 @@ fn draft_context_without_models(
     }
 }
 
-/// `others`: the visible descriptors without the Mode button's descriptor, each resolved against the
+/// `others`: the visible descriptors without the Mode row's descriptor, each resolved against the
 /// session's option state the way `modelMenuTraits` resolves them one at a time.
 fn resolved_descriptors(
     state: &ChatState,

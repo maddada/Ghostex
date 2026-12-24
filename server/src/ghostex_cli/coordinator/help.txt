@@ -21,7 +21,7 @@ USAGE
   ghostex coordinator suggest "<short idea>" [--detail "<why>"] [--coordinator <ref>] [--json]
   ghostex coordinator thread <ref>      Brief state and latest report headline
   ghostex coordinator panel show [--json] [--coordinator <ref>]
-  ghostex coordinator panel resolve --rule <number|default> --revision <version> [--computer <id|main|default>]
+  ghostex coordinator panel resolve --rule <number|default> --revision <version> [--computer <id|main|default|auto>]
                               [--agent <id> --model <id> --effort <level>] [--work <kind>] [--item Wn]
   ghostex coordinator panel propose --revision <version> --body-file <file|->
   ghostex coordinator start-thread --title <title> (--task <text> | --body-file <path|->)
@@ -29,8 +29,9 @@ USAGE
                               [--agent <agent-id> [--allow-hidden]] [--model <m>] [--effort <e>]
                               [--account <number|email|hub> [--user-named] | --max-weekly <percent|off>]
                               [--worktree [--base-branch <branch>]]
-                              [--project-id <id> | --path <folder>] [--computer <name>]
-                              [--read-only] [--chrome] [--page "<page title>" [--page-ask "<the user's words>"]]
+                              [--project-id <id> | --path <folder>] [--computer <name|auto>]
+                              [--light] [--read-only] [--chrome] [--page "<page title>" [--page-ask "<the user's words>"]]
+                              [--card <page id>#<Q12>]
                               [--coordinator <ref>] [--json]
   ghostex coordinator page add "<page title>" [--ask "<the user's words>"] [--json]
   ghostex coordinator page list [--json]
@@ -96,7 +97,8 @@ USAGE
   ghostex coordinator board done <B7|thread-ref> [--keep-open] [--json]
   ghostex coordinator board drop <B7|thread-ref> [--json]
   ghostex coordinator board restore <B7|thread-ref> [--json]
-  ghostex coordinator remember [--replaces <n[,m]>] <note> [--coordinator <ref>]
+  ghostex coordinator remember [--replaces <n[,m]>] [--until <YYYY-MM-DD|RFC3339>]
+    [--for-release <ver>] <note> [--coordinator <ref>]
   ghostex coordinator forget <number> [--coordinator <ref>]
   ghostex coordinator rule list [--coordinator <ref>] [--json]
   ghostex coordinator rule add [--when always|after-merge|after-done|after-approval|before-done|when-unowned]
@@ -259,7 +261,12 @@ THREADS
   Switch agent moves new threads to the agent they named once every account of
   the usual one is low, Ask me tells the coordinator to ask, Wait for reset
   stays. The receipt says what was picked. --agent, --model and --effort still
-  win when passed. A computer the user turned off there is refused. Without
+  win when passed. The user's rule for each computer there (Always, Only when
+  I'm away, Never) decides whether it takes new work now; a refusal names the
+  computers that are free. --computer auto starts it on the free one with the
+  most room that has the project and the agent; the receipt says which and why,
+  and your report should too. --light says the work only reads and writes (no
+  builds or tests), which a computer the user is using still takes. Without
   --work, an --agent passed alone starts on that agent as before. The agent
   otherwise defaults to the coordinator's own agent; an --agent turned off
   in Settings > Agents is refused unless --allow-hidden is passed. --worktree gives the
@@ -427,6 +434,14 @@ IN PROGRESS
   names. Tell the thread the title, so the shown page matches. If its thread
   ends before the page is done the row says Stopped, with Restart (asks you to
   start it again on the same brief) and Drop; page drop <id> takes one off.
+
+ONE CARD OF A LIVE PAGE
+  On a page with five or more questions the user can send one card before the
+  rest. You get it as <ghostex-page-card>, and the other cards are still open:
+  act on that card only. start-thread --card <page id>#<Q12> starts its thread
+  and shows the card as Working with a link to it; the card says Finished when
+  the thread is marked done, or with
+  ghostex page card <page id> <Q12> finished --link <url>.
 
 WORK ITEMS
   A coordinator tracks each line of work as one work item, named the way the
@@ -646,7 +661,10 @@ BOARD
 MEMORY AND INSTRUCTIONS
   remember saves a one-line note in the coordinator's memory for rules specific
   to this project or this user (local preferences, decisions, pitfalls); the
-  coordinator passes on the ones a thread needs in its brief. Do not use
+  coordinator passes on the ones a thread needs in its brief. Pass --until
+  <YYYY-MM-DD|RFC3339> for temporary notes (such as a timed debug flag) or
+  --for-release <ver> for one-off release pushes so they auto-expire once that
+  date passes or Ghostex runs that version or newer. Do not use
   remember for general rules that should apply to every v2 coordinator: those
   are product fixes that belong in the coordinator playbook (hand them to a
   thread to change the playbook so everyone gets them in an app update). forget

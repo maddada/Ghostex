@@ -605,6 +605,9 @@ pub(crate) struct NativeChatView {
     pub(crate) draft_setup_changed: bool,
     /// True while the draft's setup bar "Coordinator" toggle is turned on.
     pub(crate) draft_coordinator_mode: bool,
+    /// `draft_coordinator_mode` as this session's chat core last heard it, `None` when this view has
+    /// not told it yet: the core can outlive a view (worktree_tray.rs, `sync_draft_coordinator`).
+    pub(super) draft_coordinator_sent: Option<bool>,
     pub(crate) coordinator_control: Option<Value>,
     /// Destination picked via "No project" or the setup bar's project/computer picker before Send.
     /// `None` means the draft stays in `self.config.machine_id` / `self.config.project_id`.
@@ -946,6 +949,7 @@ impl NativeChatView {
             option_menu: None,
             draft_setup_changed: false,
             draft_coordinator_mode: false,
+            draft_coordinator_sent: None,
             coordinator_control: None,
             pending_draft_target: None,
             no_project_return: None,
@@ -1647,6 +1651,7 @@ impl NativeChatView {
         self.runtime = Some(runtime);
         self.reset_announcements();
         self.search_folds_sent = None;
+        self.draft_coordinator_sent = None;
         cx.notify();
     }
 
@@ -2119,6 +2124,7 @@ impl NativeChatView {
             self.prune_kept_replies(&before, cx);
             self.sync_dock_ask_modal(cx);
             self.sync_inbox_catch_up(cx);
+            self.flush_catch_up_stop(cx);
             self.sync_inbox_undo_toast(&before, cx);
             self.sync_chat_extension_undo_toast(cx);
             self.sync_announcement();
@@ -2269,6 +2275,7 @@ impl NativeChatView {
                             _ => "info",
                         };
                         let (title, description) = ghostex_gx_chat_core::session::error_card::toast_title_and_detail(&message);
+                        let (title, description) = super::chat_extensions::translated_notice(title, description);
                         cx.emit(NativeChatEvent::Host(json!({"type": "toast", "level": level, "title": title, "description": description})));
                     }
                 }

@@ -71,6 +71,8 @@ pub struct MenusState {
     pub panel_clock_ms: Option<f64>,
     /// A `switchDraftAgent` in flight: `await composer('flush')`, then the call, then `refresh()`.
     pub draft_agent_switch: Option<DraftAgentSwitch>,
+    /// The Coordinator switch of a new chat (`menus/draft_coordinator.rs`).
+    pub draft_coordinator: crate::menus::draft_coordinator::DraftCoordinator,
     /// The Run on row of a draft (where it will run: this computer or an agentbox box).
     pub run_location: crate::menus::run_location::RunLocationState,
     /// The worktree tray of a draft (This folder, a new worktree or an existing one).
@@ -152,6 +154,7 @@ impl Default for MenusState {
             meter_now_ms: None,
             panel_clock_ms: None,
             draft_agent_switch: None,
+            draft_coordinator: Default::default(),
             run_location: Default::default(),
             draft_worktree: Default::default(),
             options: OptionStore::default(),
