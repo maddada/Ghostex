@@ -380,6 +380,21 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "trackpad gesture",
             "scroll wheel",
         ],
+        "remoteScreenReverseMouseScroll" => &[
+            "remote screen",
+            "invert scrolling",
+            "scroll direction",
+            "natural scrolling",
+            "mouse wheel",
+        ],
+        "remoteScreenReverseTrackpadScroll" => &[
+            "remote screen",
+            "invert scrolling",
+            "scroll direction",
+            "natural scrolling",
+            "touchpad",
+            "magic mouse",
+        ],
         _ => &[],
     }
 }

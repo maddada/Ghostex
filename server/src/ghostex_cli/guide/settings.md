@@ -1075,6 +1075,8 @@ Terminal-based is best if you prefer the terminal. It runs the agent's own CLI w
 - **Opened from a notification** `remoteScreenNotificationTarget` (one of windowOnly | fullDisplayZoom; default windowOnly) [not agent-writable]: What your phone shows when you tap a to-do about one window: only that window, or the whole screen zoomed to it. Option labels: windowOnly = That window, fullDisplayZoom = Whole screen. Only on macOS.
 - **Lock this computer when sharing ends** `remoteScreenLockOnEnd` (boolean, default false) [not agent-writable]: Locks the screen when the last viewer leaves.
 - **Always allowed devices** `remoteScreenApprovedDevices` (Settings UI row without a settings key; use `ghostex settings open`): The devices you answered Always allow. Remove one and it asks again next time.
+- **Reverse mouse scrolling** `remoteScreenReverseMouseScroll` (boolean, default false) [not agent-writable]: Flips the mouse wheel while you view another computer's screen from this one.
+- **Reverse trackpad scrolling** `remoteScreenReverseTrackpadScroll` (boolean, default false) [not agent-writable]: Flips two-finger scrolling while you view another computer's screen from this one. A Magic Mouse counts as a trackpad.
 ### Power User Flags
 
 - **Relay** `easyConnectRelay` (Settings UI row without a settings key; use `ghostex settings open`) [power user flag]: Where phones meet this computer: Ghostex's relay first with Tailscale's public relays as fallback, public relays only, or a relay you run.
