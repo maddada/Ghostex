@@ -112,6 +112,9 @@ impl PresentationStore {
         side.chat_extensions = chat_extensions;
 
         let mut next = LoadedPresentation::from_snapshot(server_id.to_string(), snapshot);
+        for project in &mut next.projects {
+            entry.overlays.rename_arriving_project(project);
+        }
         match &entry.state {
             PresentationState::NotLoaded => summary.machines_reloaded.push(machine.clone()),
             PresentationState::Loaded(previous) => {
@@ -262,11 +265,11 @@ impl PresentationStore {
                 );
             }
             PresentationDelta::ProjectAdded {
-                project,
+                mut project,
                 domain_project,
             }
             | PresentationDelta::ProjectUpdated {
-                project,
+                mut project,
                 domain_project,
             } => {
                 if let Some(domain_project) = domain_project {
@@ -274,6 +277,7 @@ impl PresentationStore {
                         .domain_projects
                         .insert(project.project_id.clone(), domain_project);
                 }
+                entry.overlays.rename_arriving_project(&mut project);
                 upsert_project(machine, loaded, *project, &mut summary);
             }
             PresentationDelta::ProjectRemoved { project_id } => {

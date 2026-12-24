@@ -93,6 +93,16 @@ pub enum Intent {
     UnhideProject {
         project: ProjectKey,
     },
+    /// Show a project's new name until its computer publishes it.
+    RenameProject {
+        project: ProjectKey,
+        title: String,
+    },
+    /// That rename failed.
+    TakeBackProjectRename {
+        project: ProjectKey,
+        title: String,
+    },
     /// Show an optimistic lifecycle or activity value until the daemon reports it, reports
     /// something newer, or the patch expires.
     PatchSession {
@@ -933,6 +943,12 @@ impl Core {
             }
             Intent::UnhideProject { project } => {
                 output.changes = self.presentation.unhide_project(&project);
+            }
+            Intent::RenameProject { project, title } => {
+                output.changes = self.presentation.rename_project(&project, &title);
+            }
+            Intent::TakeBackProjectRename { project, title } => {
+                output.changes = self.presentation.take_back_project_rename(&project, &title);
             }
             Intent::PatchSession { session, patch } => {
                 output.changes = self.presentation.patch_session(&session, patch);

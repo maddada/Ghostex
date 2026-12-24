@@ -53,6 +53,8 @@ pub(crate) struct NativeSidebarState {
     /// rename opens once the group is in the snapshot, and its header is scrolled into view once
     /// it has been drawn (render.rs, `begin_pending_group_rename`).
     pub(crate) pending_group_rename: Option<(String, web_time::Instant)>,
+    /// A project's group and the name its rename could not save, which its next Rename opens with.
+    pub(crate) refused_project_name: Option<(String, String)>,
     pub(crate) pending_group_reveal: Option<String>,
     pub(crate) handled_reveal: Option<u64>,
     pub(crate) scroll_animation: Option<super::scroll::SidebarScrollAnimation>,
