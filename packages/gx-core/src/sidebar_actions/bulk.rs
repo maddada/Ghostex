@@ -259,10 +259,12 @@ pub fn plan_bulk_request(core: &Core, message: &Value) -> Option<BulkRequest> {
             let coordinator =
                 SessionKey::parse_sidebar_session_id(text_field(message, "sessionId")?)?;
             core.presentation().loaded_live(&coordinator.machine)?;
-            let ids = coordinator_thread_keys(core, &coordinator, is_inactive)
-                .iter()
-                .map(SessionKey::to_sidebar_session_id)
-                .collect();
+            let ids = coordinator_thread_keys(core, &coordinator, |row| {
+                is_inactive(row) && !has_busy_threads(core, &coordinator.machine, row)
+            })
+            .iter()
+            .map(SessionKey::to_sidebar_session_id)
+            .collect();
             Some(bulk(
                 BulkAction::Sleep,
                 ids,
@@ -437,7 +439,7 @@ pub(super) fn is_inactive(row: &ghostex_gx_protocol::PresentationSession) -> boo
 /// dot (`blockedSince`). True as well for any chat that stands still itself.
 ///
 /// CDXC:SessionSleep 2026-12-24 WHY: Closing a coordinator closes everything under it, so a quiet one is not inactive while something still runs or waits there, and closing a stopped chat drops the card that continues it. The thread state alone does not tell: it calls a thread quiet while only a background shell runs or its question is a form in the chat, and done once it was marked done, even mid-turn. Of a thread on another computer only that state is known here. Close and Sleep on the row itself still go through.
-/// SEE-ALSO: server/src/server/coordinator_close.rs (what a close takes along), server/src/coordinators/auto_sleep.rs (the automatic sleep's own rule).
+/// SEE-ALSO: server/src/server/coordinator_close.rs (what a close takes along), server/src/coordinators/auto_sleep.rs (the automatic sleep's own rule), server/src/coordinators/sleep_threads.rs (this test's twin for the phone).
 pub(crate) fn has_busy_threads(
     core: &Core,
     machine: &MachineId,
@@ -532,7 +534,7 @@ fn is_thread_of(row: &ghostex_gx_protocol::PresentationSession, coordinator: &Se
 /// `project_rows`). Threads live on the orchestrator's machine but may be in any of its projects.
 ///
 /// CDXC:Coordinators 2026-10-13 DECISION:
-/// User: "right click on orchestrator and sleep", "Should just be sleep inactive not park". An orchestrator row's menu offers Sleep Inactive Threads, which sleeps the orchestrator's own threads that the project menu's Sleep Inactive would sleep (`is_inactive`: awake, not working, not waiting on a question or approval, no background work). The orchestrator itself, its threads' own threads and every other session are left alone, and nothing is parked.
+/// User: "right click on orchestrator and sleep", "Should just be sleep inactive not park". An orchestrator row's menu offers Sleep Inactive Threads, which sleeps the orchestrator's own threads that the project menu's Sleep Inactive would sleep (`is_inactive`: awake, not working, not waiting on a question or approval, no background work; and not `has_busy_threads`: no red dot, nothing left under it). The orchestrator itself, its threads' own threads and every other session are left alone, and nothing is parked.
 /// SEE-ALSO: sidebar_menu/session.rs (the row), sidebar_menu/menus.rs (`coordinators_with_inactive_threads` decides whether it is enabled).
 pub(crate) fn coordinator_thread_keys(
     core: &Core,
@@ -557,7 +559,7 @@ pub(crate) fn coordinator_thread_keys(
 }
 
 /// The orchestrators on a machine that have at least one thread Sleep Inactive Threads would
-/// sleep, so their menu row is enabled. The same `is_inactive` the click resolves with.
+/// sleep, so their menu row is enabled. The same test the click resolves with.
 pub(crate) fn coordinators_with_inactive_threads(
     core: &Core,
     machine: &crate::keys::MachineId,
@@ -567,7 +569,11 @@ pub(crate) fn coordinators_with_inactive_threads(
     };
     loaded
         .server_sessions()
-        .filter(|row| is_inactive(row))
+        .filter(|row| {
+            row.coordinator_session_id.is_some()
+                && is_inactive(row)
+                && !has_busy_threads(core, machine, row)
+        })
         .filter_map(|row| {
             let coordinator = SessionKey {
                 machine: machine.clone(),

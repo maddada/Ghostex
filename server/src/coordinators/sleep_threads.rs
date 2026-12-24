@@ -44,11 +44,81 @@ fn is_thread_of(session: &Value, coordinator: &SessionKey) -> bool {
             && text("sessionId") == Some(coordinator.1.as_str()))
 }
 
+/// Whether `session` stands still with a red dot, or is a coordinator with work left under it: a
+/// thread, also one of a coordinator that is its thread, works, waits on the user, runs a
+/// background shell or stands still with a red dot.
+///
+/// SEE-ALSO: `has_busy_threads` in packages/gx-core/src/sidebar_actions/bulk.rs (the desktop's twin
+/// and why; the two must keep the same test). It stays out of `is_sleep_inactive_session`, which
+/// the cleanup of finished threads reads too (server/src/server/work_cleanup_threads.rs).
+fn has_busy_threads(sessions: &[Value], session: &Value) -> bool {
+    fn text<'a>(row: &'a Value, key: &str) -> Option<&'a str> {
+        row.get(key).and_then(Value::as_str)
+    }
+    let flag = |row: &Value, key: &str| row.get(key).and_then(Value::as_bool) == Some(true);
+    let present = |row: &Value, key: &str| row.get(key).is_some_and(|value| !value.is_null());
+    let active = |state: Option<&str>| matches!(state, Some("working" | "waiting"));
+    let mut rows = vec![session];
+    let mut next = 0;
+    while let Some(row) = rows.get(next).copied() {
+        next += 1;
+        if present(row, "blockedSince") && text(row, "lifecycleState") != Some("stopped") {
+            return true;
+        }
+        if text(row, "coordinatorRole") != Some("coordinator") {
+            continue;
+        }
+        let remote = row.get("coordinatorRemoteThreads").and_then(Value::as_array);
+        if remote
+            .into_iter()
+            .flatten()
+            .any(|thread| active(text(thread, "threadState")))
+        {
+            return true;
+        }
+        let (Some(project_id), Some(session_id)) = (text(row, "projectId"), text(row, "sessionId"))
+        else {
+            continue;
+        };
+        let coordinator = (project_id.to_string(), session_id.to_string());
+        for thread in sessions
+            .iter()
+            .filter(|thread| is_thread_of(thread, &coordinator))
+        {
+            let questions = thread.get("pendingQuestionCount").and_then(Value::as_u64);
+            // Of the sleeping rows only a coordinator's still counts what waits on the user.
+            if ghostex_gx_protocol::session_has_question(
+                questions.unwrap_or(0),
+                flag(thread, "awaitingAnswer"),
+            ) {
+                return true;
+            }
+            if text(thread, "lifecycleState") == Some("running")
+                && (text(thread, "activity") == Some("working")
+                    || flag(thread, "awaitingApproval")
+                    || present(thread, "backgroundWorkDetectedAt")
+                    || active(text(thread, "coordinatorThreadState")))
+            {
+                return true;
+            }
+            if !rows.iter().any(|seen| std::ptr::eq(*seen, thread)) {
+                rows.push(thread);
+            }
+        }
+    }
+    false
+}
+
 /// The orchestrator's threads Sleep Inactive Threads sleeps, in the snapshot's session order.
 pub fn inactive_thread_sessions(sessions: &[Value], coordinator: &SessionKey) -> Vec<SessionKey> {
     sessions
         .iter()
-        .filter(|session| is_thread_of(session, coordinator) && is_sleep_inactive_session(session))
+        .filter(|session| {
+            is_thread_of(session, coordinator)
+                && is_sleep_inactive_session(session)
+                && session.get("awaitingApproval").and_then(Value::as_bool) != Some(true)
+                && !has_busy_threads(sessions, session)
+        })
         .filter_map(|session| {
             Some((
                 session.get("projectId")?.as_str()?.to_string(),
