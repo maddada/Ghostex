@@ -96,6 +96,9 @@ impl GhostexGpuiApp {
         let header_view = view.clone();
         self.native_sidebar.header_hover = Default::default();
         let header_hover = self.native_sidebar.header_hover.clone();
+        let hint_rows = self.native_sidebar.hint_rows.clone();
+        hint_rows.begin_frame();
+        let list_scroll = self.native_sidebar.scroll.clone();
         let (space_offset, space_opacity) = self.native_sidebar.space_gesture.presentation();
         let appearance = SidebarAppearance::from_hud(&snapshot.hud, window);
         let appearance_scale = appearance.scale;
@@ -655,9 +658,10 @@ impl GhostexGpuiApp {
             .child(
                 gpui::canvas(
                     |bounds, window, _| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),
-                    move |bounds, hitbox, window, _| {
+                    move |bounds, hitbox, window, cx| {
                         track_pointer_presence(presence_view, hitbox, window);
                         header_hover.track(header_view, window);
+                        hint_rows.settle(list_scroll.bounds(), window, cx);
                         let view = wheel_view.clone();
                         window.on_mouse_event(
                             move |event: &gpui::ScrollEvent, phase, window, cx| {
