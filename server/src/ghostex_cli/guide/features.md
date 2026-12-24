@@ -1,9 +1,7 @@
 # Ghostex features
 
 Hand-written companion to `settings.md` (generated) and `hotkeys.md`
-(generated). When you add or rename a view, a sidebar surface, a
-session capability, or a CLI verb that users interact with, update the matching
-section here in the same change.
+(generated).
 
 Each section ends with "Related settings" so the helper can turn an
 explanation into a change with `ghostex settings set`. It saves through the
@@ -20,14 +18,21 @@ close it; it stays open as you move the pointer across other rows. Long menus
 scroll vertically to keep every action reachable, without a horizontal
 scrollbar.
 
-In a right-click or ⋯ menu the common actions have one letter underlined. Press
-it while the menu is open to do that action, or to open its submenu, where the
-letters work too. In English that is S for Snooze, D for Dismiss, R for Rename
-and C for Copy, unless another action in the same menu has that letter: the
-underline always shows the right one. A letter never skips a confirmation: when
+In a right-click or ⋯ menu the common actions show one gray letter at the right.
+Press it while the menu is open to do that action, or to open its submenu, where
+the letters work too. In English that is S for Snooze, D for Dismiss, A for Approve, R for
+Rename and C for Copy, unless another action in the same menu has that letter:
+the menu always shows the right one. An action with a hotkey of its own shows
+that hotkey instead, and the letter still works while the menu is open. A letter never skips a confirmation: when
 the row asks "Are you sure?", press Enter or click it. The arrow keys, Enter and
 Escape work as before, and menus with a search box still take what you type as a
 search. The letters are fixed and need no setup.
+
+Hotkeys are drawn as small key icons side by side everywhere in the app. On
+Windows and Linux, Ctrl is an outlined key with a C, Alt an outlined key with an A, and
+the Windows or Super key four panes; a spark is Ctrl, Alt, Shift and Super held
+together. On a Mac they are the usual Mac symbols. Settings > Hotkeys writes each
+hotkey in words beside its icons, and searching it for "ctrl" or "alt" works.
 
 ## Views (tabs in the view panel)
 
@@ -108,11 +113,9 @@ is too narrow for the sidebar, your sessions and an open view side by side, the
 sidebar hides itself (your sidebar setting stays as it was) and comes back when
 the window is wide enough; meanwhile hovering the window's left edge or pressing
 the sidebar button slides it in over the work area. The header itself
-carries the project breadcrumb, Start, Open and Commit, and the
-command terminal toggle. **Toggle sidebar** is the top button of the
-rail and stays there while the sidebar is shown, hidden or sliding out. On a
-Mac the window's red, yellow and green buttons always stay in the window's corner,
-with Toggle sidebar right below them (see The rail).
+carries the project breadcrumb, Open and Commit, and the
+command terminal toggle. **Start** joins them once you turn on Actions in Settings >
+Extensions (off by default). **Toggle sidebar** is the top button of the rail (see The rail).
 The sidebar's top row also moves the window when you drag it. When an update is available, a download button
 appears just before the project name. On Linux the button opens the release
 notes with the command that updates Ghostex the way it was installed (for
@@ -217,7 +220,8 @@ the final result. **Conversations** also lists the sessions your teammates (and
 you, in the cloud or on another computer) run on the ticket, with **Open in
 Claude** and **Open in terminal** for a cloud session; watching a teammate's conversation is not available
 yet. Without a team, as in a Personal workspace, these stay as they are. To
-change the steps, open Settings > Workspaces and use
+change the steps, open Settings > Workspaces (turn on Workspaces in Settings >
+Extensions first if the page isn't there) and use
 the workspace's **Team-flow steps**: reorder, rename or remove steps, tick
 **Optional** on a step the team can skip, add one with
 the rule that marks it done (for example "The pull request has a label" with
@@ -311,7 +315,7 @@ Right-click a view tab to choose where that view appears and what happens to it.
 server; choose **Wake** or click the tab to bring it back, and Resources can stop
 Code too without closing Ghostex), and **Open externally** opens its page in your
 system browser (for Beads it reads **Open in new window** and moves the view to a
-Ghostex window of its own; see Project board). **Configure ▸** holds what a view can change about itself: **Modify
+Ghostex window of its own; see Beads view). **Configure ▸** holds what a view can change about itself: **Modify
 home URL** for a website view, and **Command output** and **Configure view** for
 your own project views (Configure view opens that view's editor in Settings >
 Extensions and focuses its name field). **Show in ▸** holds **This Project** and
@@ -335,11 +339,12 @@ view from the strip.
   pane under a session from another project dims and says it can't split there. You can also press
   Option+Shift+D to move the focused session into a pane on the right. While the screen is split,
   the focused pane has a small bar along its top: click it for Close Pane (the
-  sessions keep running) and Merge All Panes, or drag it to move that session
+  sessions keep running), Merge All Panes and Popout (the session in a window of its own), or drag it to move that session
   onto another pane's edge (a new split) or its middle (it takes that pane's
   place), and the pane it left closes. Each pane can show the raw terminal or
   Session Chat. Cmd+N starts a new chat draft in the active project (or No
-  project when no project is open), using your last-used agent for that project in
+  project when no project is open; with the Unified sidebar filtered to one
+  project, that project), using your last-used agent for that project in
   your default view (Chat or Terminal). In Chat View, the setup bar above the
   message box lets you change the project (Option+O), computer (Option+M),
   folder or worktree or Cloud Box (Option+W) and branch or box (Option+B), or
@@ -391,12 +396,12 @@ view from the strip.
   Right, and Running Sessions all ask that way. Settings > Sessions >
   Power User Flags > Confirm before closing a session changes that: Smart (the
   default, as above), Always (every session asks, idle ones too) or Never (no
-  dialog, and a menu's Close skips its "Are you sure?" too) (`confirmSessionClose`). A closed session's conversation
-  stays in Previous Sessions, where you can restore it. In a right-click or ⋯
+  dialog, and a menu's Close skips its "Are you sure?" too) (`confirmSessionClose`). You can restore a closed session
+  from Quick Access > Sessions > Closed. In a right-click or ⋯
   menu (on the computer) and in the phone's menus, a row that closes, deletes
   or removes something (Close, busy or not, Close Below, Close Inactive, Close
   Project, a group's Close and Close All, Delete in the Files list and on a
-  Kanban card, Close Other Tabs, Quick Access's Delete Session, a department's
+  Beads card, Close Other Tabs, Quick Access's Delete Session, a department's
   Remove Department, and Restart, Quit and Quit & BG Service in the sidebar's
   menu) asks instead:
   it changes to "Are you sure?" in the same spot on the first click and acts on
@@ -459,9 +464,9 @@ view from the strip.
   remote DevTools port stays closed, so other programs on the computer cannot
   drive Ghostex's pages, unless Settings > Debugging > Show debug UI controls
   was on when Ghostex started. When an agent opens a page in the Browser, it
-  opens in a tab of the agent's project without switching you to it, and a
+  opens in a tab of the agent's own project without switching you to it, and a
   toast says which site opened in which project, with **Show** to bring it
-  forward. When an agent takes a screenshot of a page you are looking at at a
+  forward. The page is in front when you switch to that project. When an agent takes a screenshot of a page you are looking at at a
   set size, the page is hidden behind a picture of itself meanwhile, so it
   never changes size in front of you. When Settings > Browser > Agents open
   pages in is your default browser, an agent's page asks first with a toast:
@@ -487,7 +492,9 @@ view from the strip.
   the same row as the view tabs, and stay there while you are in another view, so clicking one comes
   back to Browser with that tab in front. Each tab shows its page icon and
   title, closes with its own x or a middle click, and drags anywhere along the
-  strip to reorder. Right-click a tab for Select Tab, Pin Tab, Sleep (that tab),
+  strip to reorder. A tab that plays sound has a speaker: click it to mute the tab,
+  and again to hear it. A muted tab stays muted until you unmute it or restart
+  Ghostex. Right-click a tab for Select Tab, Pin Tab, Pop Out, Mute Tab, Sleep (that tab),
   Sleep Browser (every browser tab), and Close Tab. Closing the last browser tab closes the
   Browser the way closing any view does: the panel moves to the next open view,
   and shows the Open a view picker (or closes the panel, with Close side panel
@@ -536,15 +543,15 @@ view from the strip.
   shows at that size in the middle of the pane. In the same menu, Landscape
   turns the device sideways and Mobile user agent makes the page load as that
   phone's browser would (it reloads). Each tab keeps its own choice.
+  When a page crashes, a card in its place says so, with **Reload** to open it
+  again; text typed on it may be lost.
+  History leaves out one-time sign-in codes that sites put in an address.
   Saved form values (addresses, things you typed before) are offered as you
   type, but the Browser does not save passwords or sign you in automatically.
   Web links from terminals, chat, and detected dev servers
   open here or in the system browser depending on Open links in; Shift+click a
   link in the chat to open it in the system browser either way.
-  A page an agent opens for a project that is not on screen (`ghostex browser open`
-  uses the agent's own project) goes to that project's Browser: the project you are
-  looking at stays as it is, a notice names the project, and the page is in front
-  when you switch to it. The agent's browser tools then work in that page: they
+  After an agent opens a page, its browser tools work in that page: they
   only use pages of the agent's own project (unless the agent names another page),
   and switching tabs by hand never moves the agent onto your tab.
   The Browser runs on the web runtime (Chromium), which Ghostex
@@ -630,9 +637,10 @@ view from the strip.
   questions show as a bar at the top of the page that asked, under the Browser's address
   bar, one at a time; they never block the window, so you can keep working or close it.
   The × (or Escape) means "not now" and remembers nothing, and a question goes away by
-  itself when its page moves on or its tab closes. Settings > Workspaces > Site
-  permissions > Forget all answers lets every site ask again (if that workspace's Browser
-  hasn't opened a page yet, it applies when it does). If the sign-in gave up
+  itself when its page moves on or its tab closes. Settings > Browser > Site
+  permissions > Forget all answers lets every site ask again in this window's workspace
+  (if its Browser hasn't opened a page yet, it applies when it does). With Workspaces
+  on, Settings > Workspaces has the same button for each workspace. If the sign-in gave up
   while the question was open, try it again.
   Agents open pages in (Settings > Browser, default Ask) is
   where an agent opens a page it built for you, such as a website preview: the
@@ -886,10 +894,10 @@ Settings > Extensions.
 
 The rail is a narrow column of icons at the window's left edge, left of the
 sidebar. It stays when you hide the sidebar. By default six icons are in view:
-Toggle sidebar, Search, Ghostex AI, Agents Hub, an arrow, and Settings at the
+Toggle sidebar, Search, Ask Ghostex AI, Agents Hub, an arrow, and Settings at the
 bottom. **To see the rest, click the arrow**: the other pinned icons open below it,
 followed by ⋯ and a pin. They are GBots, All Automations, Remote screen (while another
-computer is saved), Hermes, Autopilot, Claude, Grok Bot, Codex Web, Hermes Web and Freefall
+computer is saved), Hermes bots, Autopilot, Claude, Grok Bot, Codex Web, Hermes Web and Freefall
 (GBots and these last seven each only while the feature is on), Storage (while Storage is
 installed) and Media Gen; **Docs** (the book), **Usage** (the line chart) and the account
 usage switch open at the bottom, above Settings. In a short window, icons that don't fit
@@ -906,15 +914,15 @@ lists only Autopilot's chats, one per computer, named by the computer; click
 them to open them, and click Autopilot again (or a Space) to go back to your
 projects. It gets a small red dot while one of those chats needs you. The rail is for agents, hubs and your own links:
 its ⋯ menu lists unpinned items in labelled sections: General (Theme first, then the
-others, such as Commands, Devices and Settings), Tools (**Extensions**, **Dev servers**
+others, such as Commands and Devices), Tools (**Extensions**, **Dev servers**
 and **Resources**, each a panel beside ⋯), Agents, Extensions (app-wide ones) and Links
 (your saved links). **Add link…** and **Add separator** are at the bottom, under Add. Until Storage is installed (where this computer has a scanner to install), ⋯ also has
 **Storage** with Install beside it: click it to see what fills your disk. Theme opens the compact Floating Editor
 right beside ⋯ (beside its own
-icon when you pin Theme to the rail); drag it anywhere from there. The side panel views (Files, Changes, Browser, Project
-Board, Dev servers, Resources, Extensions) are not on the rail, not even while
+icon when you pin Theme to the rail); drag it anywhere from there. The side panel views (Files, Changes, Browser, Beads,
+Dev servers, Resources, Extensions) are not on the rail, not even while
 one is open, and Notifications is not either: the bell (off by default; turn it on in
-Settings > Extensions) is in the sidebar's top bar. Views or a bell pinned by an earlier version come off the rail once.
+Settings > Extensions) is in the sidebar's top bar.
 ⋯ lists only what is not on the rail: once you pin an item (or a link) it leaves
 ⋯, and a heading goes when everything under it is pinned. Point at a row and a
 pin shows at its right: click it to put the item on the rail. Drag any pinned
@@ -926,7 +934,7 @@ An unpinned item is back in ⋯. Right-click a separator to remove it.
 A separator in the bottom group also offers **Move to top**.
 Right-clicking empty space on the rail (or ⋯) lets you add a separator
 to the top or bottom group or add a link. Clicking a
-row you have not pinned opens it at once. When that row opens a page (Hermes,
+row you have not pinned opens it at once. When that row opens a page (Hermes bots,
 Claude, Grok Bot, the Hubs or Voice Call), its icon shows on the rail under a
 dashed line, in an outline, while it is open, then leaves when you go
 elsewhere; Search and Commands just open. A pinned icon behind the arrow shows
@@ -934,18 +942,19 @@ under the dashed line in the same way while its page is open. Agents Hub and All
 whole window like Claude and Grok Bot: the sidebar, the side panel and the
 Commands pane step aside, and clicking the lit icon again (or showing the
 sidebar, or opening a session) brings them back as they were. Agents Hub opened
-from the sidebar menu or the command palette still opens in its own window. At
+from Quick Access > Commands opens in its own window. At
 the rail's foot are **Docs**, which opens the Docs window (see "Docs" below), then **Usage**,
 which opens the Usage window (right-click either to unpin it), and under it the account usage switch (once
 an account is starred): one click pins or unpins the usage tiles at the bottom
 of the sidebar, and pointing at it shows them there while they are not pinned
 (they stay while you move onto them, and hide again when the pointer leaves).
-The pinned tiles have no hide chevron above them; use the
-rail's switch or right-click them for Hide account usage. The very last button
+To hide the pinned tiles, use the
+rail's switch or right-click them for Hide all usage meters. The very last button
 on the rail, under the usage switch, is the Settings gear, which opens Settings
 like the ☰ menu's Settings row. It is on by default and always stays at the
 bottom; right-click it for Tuck away or Unpin from rail, and pin it again from Settings in
 ⋯, where it shows only while unpinned.
+Right-click Toggle sidebar to choose what closing the sidebar leaves (see When the sidebar is closed).
 Toggle sidebar is the rail's top button, above Search, whether the sidebar is
 shown, hidden or sliding out (on Windows and Linux, and in full screen on
 macOS), and the sidebar's top bar and the work area header have none. On macOS
@@ -965,14 +974,12 @@ edge does: the sidebar from the rail's top half, and the Agents Panel (your
 chats) from its bottom half while an expanded view has folded it away; with the
 Agents Panel on screen the whole rail slides out the sidebar. Move onto it to
 use it, and it slides away when the pointer leaves both. A quick click on an icon opens only
-that icon. Search, Hermes, Claude and Grok Bot are on the rail, not in the
-sidebar's top row, the Spaces row or the work area header (the workspace tile
-stays at the start of the Spaces row). The rail is the only sidebar layout:
-the Classic layout without it is gone, and a Sidebar layout saved by an older
-version is ignored. The pinned icons (`sidebarRailPins`) and which of them stay in view
+that icon. Search, Hermes bots, Claude and Grok Bot are on the rail, not in the
+sidebar's top row, the Spaces row or the work area header (with two or more
+workspaces, the workspace tile stays at the start of the Spaces row). The rail is the only sidebar layout:
+the Classic layout without it is gone. The pinned icons (`sidebarRailPins`) and which of them stay in view
 are saved per computer. The web app shows the rail with the items a browser can
-open (no Settings gear and no Theme row, since a browser page has neither
-window); pinning, dragging and choosing which icons stay in view are on the computer only.
+open; pinning, dragging and choosing which icons stay in view are on the computer only.
 
 ### The Inbox of every project
 
@@ -981,30 +988,43 @@ shows what waits for you in every chat of every project, on all your connected c
 number counts only pings: questions, approvals, to-dos and Live pages that need an answer. Finished
 work never adds to it.
 
-Click it for the whole list, grouped by project in the sidebar's order: a project's pings first,
-then its finished work under **N finished**. Answer right there: **Done**, **Allow** or **Deny** (with
-the command it allows), **Choices** for a question, **Read** for finished work. For five seconds
-**Undo** takes an answer back; it goes out even if you close Ghostex meanwhile. Click an item's title
-to open it in its chat. On the phone, tap an item to open it, or hold it for its answers. A
+Click it for the whole list. **Urgent** is on top: the questions and approvals an agent has stopped
+for, from every project. Then it goes project by project in the sidebar's order: a project's pings
+first, then its finished work under **N finished**. Answer right there: **Done**, **Allow** or **Deny**
+(with the command it allows), **Choices** for a question, **Seen** for finished work. For five seconds
+**Undo** takes an answer back; it goes out even if you close Ghostex meanwhile. Click an item to open
+it beside the list and go on from there; its **⋯** (or a right-click) has the rest: **Reply…**, **Ask
+for changes…** on a Live page, **Mark answered**, **Snooze**, **Dismiss**, **Show in chat** and **Copy
+reference**. On the phone, tap an item to open it, or hold it for its answers and the same menu. A
 coordinator's threads aren't listed on their own: what they need is in their coordinator's Inbox.
 
-On the phone the Inbox is a card above the bottom bar, one item at a time, in the order Catch up goes
-through them. Swipe it left or right for the next one or the one before, answer right on it, or swipe
+On the phone the Inbox is a card above the bottom bar, one item at a time, project by project. Swipe
+it left or right for the next one or the one before, answer right on it, or swipe
 it down to tuck it into one line and tap that line to open it again. **Open Live page** shows the page
 full screen, and closing it brings you back. **See all** opens the whole list, which is also under
 **Inbox** in the ☰ menu. Nothing shows when nothing waits.
 
 - **Catch up on every project**: the play button on the Inbox row, or **Catch up** at the top of the
-  list. It opens each chat in turn and goes through its pings, then its finished work, one card at a
-  time. Between two projects a card names the next one: **Go on**, or **Stop here** to leave the rest
-  in the Inbox. Muted and unticked projects are left out. At the end you are back in the Inbox.
+  list. The list moves to the side and stays there. Beside it you see how much there is: untick the
+  projects you want to leave out, then press **Start** (Enter), or pick just a part, such as **Quick
+  answers** or **Finished** (keys 1 to 4). With one thing to go through, it opens right away.
+  - Items come one by one as cards, **Urgent** first, then project by project. A question shows its
+    answers under its card, with keys 1 to 9. A Live page opens out of its card to read and answer
+    right there; **Hide the list** at its top right gives it the list's room too, and **Show the
+    list** brings the list back. What a project finished comes as one card with **Mark all seen**.
+  - The bar under each item is always in the same place: **Later** (←), **Snooze**, **Reply** (R) and
+    **Approve** or **Seen** (→). **Undo** (Z) takes the last step back for five seconds.
+  - The list shows what is done and what is left. Click any row to jump to it, and **Skip** on a
+    project leaves it for later. **Stop** (Escape) ends it; the rest stays in your Inbox.
+  - On the phone it fills the screen, and the list button at the top right opens the list.
 - **Mute a project**: its **⋯** (or a right-click; hold it on the phone) and **Mute project**. It leaves
   the list and the number until you press **Unmute** under **Muted projects** at the list's end.
 - **Show only some projects**: **All projects** at the top right, then untick the others. Ghostex
   remembers it. Both choices are kept by the computer the project is on, so your other devices follow.
 - What you snoozed is under **Snoozed** at the list's end, with **Bring back**.
 - A computer that is offline is named at the top; what waits there comes back when it does. The web
-  app lists only the computer it was opened from. A computer needs a Ghostex that has the Inbox.
+  app lists only the computer it was opened from. A computer on an
+  older Ghostex isn't listed until you update it.
 
 ### Project and Unified sidebars
 
@@ -1017,7 +1037,7 @@ The Unified sidebar shows every session from every machine, Space and project
 in one list (only the active Space's while Spaces is on, see below): each session is a card with its project,
 its status on the right as a coloured dot or icon (with a timer while it works;
 no word is shown, a screen reader reads it), its title, and its branch (followed
-by the computer's icon when more than one computer is in the sidebar),
+by the computer's icon while you point at the card, when more than one computer is in the sidebar),
 pull request and agent. Under a project header the project line is left out, so
 every card there is two lines. Turn on One-line cards (`unifiedOneLineCards`,
 in Settings > Sidebar under the Sidebar switch while Unified is selected) to
@@ -1054,7 +1074,7 @@ offers Unsnooze or Unpark when you hover it. The phone follows the same
 Sidebar organization as your computers (Settings > Sync on a computer): Project
 or Unified, Group by project, the Moving section, the project order and the rest
 change on the phone when you change them on a computer, and its Settings >
-Sessions (or Sort & Filter in its ⋯ menu) changes them on your
+Sessions (or Sort & Filter in its ☰ menu) changes them on your
 computers too. On the phone, hold a project group's header in the Unified list
 for Move Up and Move Down (while Group sessions by tags is off). A computer without Sidebar organization sync keeps
 what the phone had before. On the phone, Unified hides the computer tabs: Computers in the menu at the top
@@ -1063,8 +1083,8 @@ computer that can't connect shows its name and the problem over the list, with
 Reconnect and Remote Settings. Add project asks which computer when you have
 several. On the phone, the pencil at the top of the Sessions list (New session,
 next to the bell, in both the Unified and the Project layout) immediately
-starts a one-click chat draft in the open session's project (or No project when
-no session is open), using that project's remembered agent. Before you send the
+starts a one-click chat draft in the open session's project (with no session
+open: in Unified, the one project you filter to, else No project), using that project's remembered agent. Before you send the
 first message, the setup bar above the message box lets you change the project,
 computer or worktree, or toggle **No project** and **Coordinator**, and the model
 pill at the bottom left picks the agent and model (an untouched draft is removed when you leave it). A project's
@@ -1079,8 +1099,8 @@ while you point at it or it has the keyboard. The top row holds
 Add project, the bell (off by default) and the menu (☰); on a very narrow sidebar Add project
 leaves that row and becomes the menu's first row. The button is there with several computers, while bots are showing and
 in the sidebar that slides in while the sidebar is hidden. Click it (or press
-Cmd+N) to start a one-click chat draft with your last-used agent in the active
-project (or No project when no project is open). Before you send the first
+Cmd+N) to start a one-click chat draft in the open session's project (with no
+session open: in Unified, the one project you filter to, else No project), with that project's remembered agent. Before you send the first
 message, the setup bar above the message box lets you switch the project
 (Option+O), computer (Option+M), folder or worktree or Cloud Box (Option+W) and
 branch or box (Option+B), or toggle **No project** and **Coordinator** in place
@@ -1119,7 +1139,7 @@ brings out Tag and Sleep, and opening the chevron opens it on every card. Settin
 shows the strip of the sidebar you are using, and the button beside it copies the
 other sidebar's. Group by Project (`unifiedGroupByProject`, in Settings and Sort &
 Filter) puts every machine's sessions of one repository under one header, with
-that project's Working, Snoozed and Parked inside it; Drafts stay above the groups.
+that project's Moving, Snoozed and Parked inside it; Drafts stay above the groups.
 Drag a header to arrange the groups (while Group sessions by tags is off); the order is saved per repository across
 machines, and a new project lands after the arranged ones, A to Z. The
 chat-bubble split button on a hovered header starts a new chat draft in that
@@ -1130,7 +1150,7 @@ agents, and Configure). A project's worktrees sit inside its header: right-click
 or right-click a session in a worktree for its own Delete Worktree. Both open the
 same Delete worktree dialog as the Project sidebar.
 A project you hid in the Project sidebar leaves this
-list and its filter too, until you turn on Show Hidden. In the More menu, Sort &
+list and its filter too, until you turn on Show Hidden. In the ☰ menu, Sort &
 Filter offers Show Hidden, Group by Project, Group by tags and Moving
 Section here (Moving Section only while grouping is off), and Collapse All folds
 the project groups while Group by Project is on and Group sessions by tags is off.
@@ -1176,8 +1196,10 @@ machine that has it; the "+" beside it starts a new chat draft in that
 project without changing the filter. The project goes to Recent Projects, where Quick Access >
 Projects reopens it; its sessions keep running out of sight until then. Picking
 a project in Quick Access > Projects also filters to it. Above the filter,
-clicking New session (or pressing Cmd+N) starts a new chat draft in the active
-project (or in the filtered project when the filter is one project). When the new session's project is one the filter hides, that
+clicking New session (or pressing Cmd+N) starts a new chat draft in the open
+session's project, whatever the filter shows. With no session open, it starts in
+the project you filter to when that is exactly one, else in No project. To start
+one in another project, use its "+". When the new session's project is one the filter hides, that
 project joins the filter as a chip, so you see the session and can drop the chip.
 The session starts as a draft, and the setup bar above its message box lets you
 change the project, computer, folder or worktree, branch, agent, model, No
@@ -1186,7 +1208,7 @@ project, or Coordinator before you send the first message.
 With Spaces turned on, the Unified sidebar shows the Project sidebar's Space row
 under its header, and both sidebars share one active Space: switching Space in
 one is the same Space in the other. The list then holds only the sessions of
-the active Space's projects, Drafts and the Working, Snoozed and Parked shelves
+the active Space's projects, Drafts and the Moving, Snoozed and Parked shelves
 included, and a Space with no sessions says so. Spaces are shared by all your
 connected computers, so every computer's sessions follow the active Space; with
 Computers set to A tab each, sessions on your other computers stay in the list in
@@ -1204,23 +1226,25 @@ Sidebar > Computers: One list / A tab each, `sidebarSeparateByMachine`,
 One list by default), the Project sidebar has no machine tabs: every connected computer's
 projects are in one list. A project on several computers (the same git remote,
 else the same folder name), or cloned twice on one computer, is one entry with
-the sessions of every copy mixed under it; a session on another computer shows
-that computer's name, and the project's header names the computers it is on.
+the sessions of every copy mixed under it; point at a session or a project's
+header to see which computers it is on.
 To keep two copies on one computer apart (say a folder copied to a new name),
 turn off Merge copies of the same repository (Settings > Sidebar >
 Power User Flags, `sidebarMergeRepositoryCopies`, on by default): each folder is then its own
 project with only its own sessions, and a copy on another computer still joins
 the one with its folder's name. The phone's project list follows the same
 switch.
-While another computer is in the list, every project header shows the icons of
-the computers it is on, a project on just one computer too. Click a computer's
+While another computer is in the list, pointing at a project header shows the icons of
+the computers it is on, a project on just one computer too (to keep the icons
+shown, turn off Show computer icons only on hover in Settings > Sidebar >
+Power User Flags, `hideComputerIconUntilHover`, on by default). Click a computer's
 icon to hide that computer's sessions in that project (every section, Pinned
 included); click it again to show them. A hidden computer's icon is dimmed, and
 carries a status dot while one of the sessions it hides needs you. The choice is
 kept per project and computer across restarts. This is desktop only for now.
 No project is one group for every computer too, with no computer icons on its
 header: its chats from every computer are listed together (one Pinned section),
-each showing its computer's icon, and its New Chat starts on this computer.
+each showing its computer's icon while you point at it, and its New Chat starts on this computer.
 To leave out computers that aren't connected, turn on Hide sessions and
 projects from computers that aren't connected (Settings > Sidebar >
 Power User Flags, `sidebarHideDisconnectedMachines`, off by default): such a computer's
@@ -1237,7 +1261,7 @@ a project with no git remote can't be cloned this way.
 Different folders of one repository (the repository itself and its subfolders,
 like `monorepo` and `monorepo/trading`) are always separate projects, each in
 its own Space, on one computer and across computers.
-New Terminal, Create Agent and the project's ⋯ actions run on the computer a
+New Terminal, a new chat and the project's ⋯ actions run on the computer a
 session of that project last started on. Spaces and project groups are shared
 by every connected computer: each keeps the same Spaces and groups, a project is
 in the same Space on all of them, and a change made on any of them, on the
@@ -1250,10 +1274,8 @@ out of every Space takes it out on the others too. Another checkout of a
 repository added to a computer joins the Space the repository is in, and taking
 one of several checkouts out takes out only that one, on that computer.
 Ghostex saves a copy of every computer's Spaces and groups first, in the
-`backups` folder of its state folder. If Ghostex 11.0.0's sync moved every
-folder of one repository into a single Space, the update puts them back once,
-from that copy, unless you have rearranged them since. When one sync moves
-three or more projects between Spaces at once (or puts them back like this), or
+`backups` folder of its state folder. When one sync moves
+three or more projects between Spaces at once, or
 takes even one project out of its Space or group, Settings > Sync lists it under
 Projects moved by sync, saying which projects went where, when, and for a
 project taken out which computer did it. Set Computers to A tab each for a tab per
@@ -1275,7 +1297,8 @@ settings set defaultAgentId codex`). Every project where you haven't picked
 another agent starts with it; until you choose one, they start with the agent
 you picked last. Each project remembers the agent you last picked in it: when
 some start another agent, the line under Default agent names them, and its Use
-everywhere button makes them all follow the default. Default agent also runs
+everywhere button makes them all follow the default. The phone has it too, in Settings >
+Computer > Agents, where each agent's own page sets its default model. Default agent also runs
 the prompts Ghostex writes for you, unless you set Agent for Ghostex's own
 prompts (`defaultPromptAgentId`) to another one. First-run setup's star is the
 same choice. To share one pick across a
@@ -1290,9 +1313,14 @@ ordinary rows instead). Below them are Copy (Copy Path, Copy Remote
 URL), Folders (extra folders), Organise (Project Group, Spaces, Move to Workspace) and Hide. More holds
 History, Open Folder in the file manager, Create Linear Ticket… (or Create
 GitHub Issue…, or Create Jira Issue…, which opens Jira's Create page), pinned Actions, Clone on…, Sleep Inactive, Full Reload and
-Autopilot. Close Inactive and Close Project come last. A submenu with only one
+Autopilot. Close Inactive and Close Project come last, with Delete Worktree under them when the project
+has worktrees. A submenu with only one
 row shows that row instead, so a project with no git remote shows Copy Path.
-A worktree's menu is shorter: its header buttons (Create PR in place of Add
+A worktree's sessions are listed under its repository's project, and a
+worktree's own right-click choices (Rename Worktree, Delete Worktree) are in
+the menu of any session in it. With Worktree sessions set to Own project
+(Settings > Sessions > Power User Flags, `worktreeSessionsInProject`), each
+worktree has its own header instead, with a shorter menu: its header buttons (Create PR in place of Add
 Worktree), Copy Path, Open Folder, Rename Worktree, Delete Worktree and Remove
 Worktree.
 A project's Sleep, Wake, Sleep Inactive and Close Inactive act on that
@@ -1302,6 +1330,16 @@ Sleep Inactive and Close Inactive leave sessions with unanswered question cards
 awake, for every agent, as well as sessions that are working, waiting for
 approval or running a background shell. A session's More > Sleep Below
 also skips unanswered question cards, approvals and background shells.
+**Dragging a chat to another project** changes only where it stands in the list:
+drop it on the project's header or its rows. It keeps working in its own project,
+whose name stands beside it in grey, and an agent that is working carries on.
+Drop it between two projects, at the edge of one or in the empty space under the
+list, and it stands on a line of its own, with the threads it started. Coordinators
+and threads can go too. The notice after it has Undo, and a drop on the chat's own
+project, or **Back to** with that project's name in its right-click menu, puts it
+back. The same menu has **Show under project**, a list of your projects and No project
+to put the chat with, and **Its own line**. To make a chat work in another project, use
+**Move to project** in that menu.
 Click a project header (or the chevron beside it) or a group header to expand
 or collapse it; rename a group from its right-click menu.
 Sessions groups gather some of a project's sessions under a header of their
@@ -1322,17 +1360,14 @@ reads "Are you sure?" after the first click and closes the group's sessions too
 on the second. Dragging a session onto another of its project's groups,
 or onto the project's list, does the same (its header, its rows, or a heading
 such as the project's Sessions heading, even while that heading is collapsed;
-a pinned session stays pinned), and dropping it in the empty space
-at the bottom of the sidebar puts it in the last session group when that group
-belongs to the session's project; the group that would take it lights up while
-you drag. A session stays within its own project's groups. A project's session
+a pinned session stays pinned); the group that would take it lights up while
+you drag. A project's session
 groups sit indented under it with a guide line and hide while the project is
 collapsed; the collapsed project still shows when one of their agents is
-working or needs you. Collapse All in the More menu folds the projects and
+working or needs you. Collapse All in the ☰ menu folds the projects and
 leaves each session group open or closed as it was.
-The session group commands need Ghostex 10.36 or later, and their edits are
-made by the Ghostex app, so it has to be running on that computer.
-From the command line, `ghostex session-groups` lists each project's session
+From the command line (the Ghostex app has to be running on that computer to
+make changes), `ghostex session-groups` lists each project's session
 groups with their ids; `create-session-group --project-id <id> [--title <name>]`,
 `rename-session-group` and `delete-session-group` (like Close in a
 group's menu, it closes the group's sessions, which then head History so you can
@@ -1347,8 +1382,8 @@ the active session, Ghostex stays in the current Space and switches to an awake
 session of the next project in the list. On the phone, long-press a project (in the
 Unified list, hold a project group's header) and choose Close Project, then tap it
 again to confirm. Recent Projects reopens it.
-To change a project's name, choose Rename Project in its right-click menu and type the
-new name, or run `ghostex rename-project` with `--project-id`, `--path` or
+To change a project's name, choose Rename Project in its right-click menu in the Project sidebar (on the
+phone, long-press the project) and type the new name, or run `ghostex rename-project` with `--project-id`, `--path` or
 `--name` and the new name (`--computer <name>` renames a project on a connected
 computer). Only the name changes: the folder on disk, the project's sessions,
 history, groups, board and settings stay. Each computer keeps its own name for
@@ -1400,14 +1435,14 @@ question, even while the agent keeps working. It is off by default and currently
 supports Codex asynchronous questions (`highlightPendingQuestions`).
 Ctrl+Tab and Ctrl+Shift+Tab (also Cmd+Shift+] and Cmd+Shift+[ on Mac) move to
 the next or previous session shown in the sidebar, the same keys Chrome uses
-to switch tabs. Sessions inside collapsed projects or sections, or hidden by a
-project's Show less, are skipped. Sleeping sessions are included; turn on "Skip
-sleeping sessions" (Settings > Hotkeys > Power User Flags) to jump over them. To switch tabs inside a split pane instead,
+to switch tabs. Sessions inside collapsed projects or sections are skipped. Sleeping sessions are included; turn on "Skip
+sleeping sessions" (Settings > Hotkeys > Power User Flags) to jump over them. In Ghostex Flow they go through the chats that are open, across all lanes of the Space.
+To switch tabs inside a split pane instead,
 use Cmd+Alt+] and Cmd+Alt+[ (Ctrl+Alt+] and Ctrl+Alt+[ on Windows and Linux).
 Shortcuts: `focusNextSession`, `focusPreviousSession`, `focusNextPaneTab`,
 `focusPreviousPaneTab`; setting: `sidebarSessionCycleSkipsSleeping`.
-Top chrome holds tag filters, Spaces, and the sidebar's menu (☰, the
-three-lines button at the top of the sidebar): Sort & Filter and Collapse All;
+The sidebar's menu (☰, the
+three-lines button at the top of the sidebar) has Sort & Filter and Collapse All;
 then, under a New heading, Terminal, Coordinator and Browser; then Connect a Phone,
 Connect a Computer, Import Chats... (in the desktop app) and Keep Awake (on macOS, unless
 hidden in Power settings); then, between lines, Join Discord and Send Bug / Feedback with AI; then, in
@@ -1444,16 +1479,14 @@ rail. Choose **Add separator** in the rail's ⋯ menu to add a divider to the
 top group. Right-click empty rail space or ⋯ to add a divider to either group,
 or right-click a pinned icon to add one below it. Drag separators like icons
 to reorder them or move them between groups. Right-click a separator and
-choose **Remove** to remove it. Separators are saved in the rail
-order (`sep:<id>` in `sidebarRailPins`, with `slot:bottom` marking bottom-group
-entries when any are present). Removing a link removes its pin. Links belong to no project,
+choose **Remove** to remove it. Removing a link removes its pin. Links belong to no project,
 and they and their pins stay on this computer: they are in no Sync category,
 since an address like `localhost` means something else on another machine
 (`customLinks`, `sidebarRailPins` with `link:<id>`, `sep:<id>` and optional
 `slot:bottom` entries). On
-the phone, ☰ › Links keeps its own list of saved links (with Copy links from a
+the phone, ☰ › More › Links keeps its own list of saved links (with Copy links from a
 computer).
-**Group working sessions** (in the More menu's Sort & Filter page, and in
+**Group working sessions** (in the ☰ menu's Sort & Filter page, and in
 Settings > Sidebar; both switch the same setting, off by default) moves each
 project's sessions into a Working section under that project while their agent
 works. The section is collapsed by default (click its heading to open it) and
@@ -1462,7 +1495,7 @@ its agent stops. The session you have open, and a working session with an
 unanswered question (pink), stay in Sessions. Pinned, draft, parked and snoozed
 sessions keep their own sections (`groupWorkingSessions`).
 
-**Session order** in the Project sidebar (More menu > Sort & Filter, and
+**Session order** in the Project sidebar (☰ menu > Sort & Filter, and
 Settings > Sidebar while the Project sidebar is selected, `projectSessionOrder`)
 sets how the Working and Sessions sections are sorted. Manual, the default,
 keeps the order you drag sessions into (one on another computer too): a new
@@ -1477,7 +1510,7 @@ sessions on, a session still moves between Working and Sessions when it starts
 or stops working; the order within each section stays fixed. Pinned, Drafts,
 Parked and Snoozed sessions are not affected. The phone's project list follows
 the same order, and you can change it from the phone too (its Settings >
-Sessions, or Sort & Filter in its Ghostex menu), which changes it on your
+Sessions, or Sort & Filter in its ☰ menu), which changes it on your
 computers. A computer with an older Ghostex keeps recent activity, and the phone
 says to update it.
 
@@ -1488,7 +1521,7 @@ row at the end of the list brings the rest back in their places until you press 
 again. A project whose sessions run in its worktrees (or in a merged copy of the
 repository) counts as having sessions. The phone follows the same switch, synced
 with your computers: Hide Projects Without Sessions in its computer menu (hold
-the title), in Sort & Filter in its ⋯ menu and in its Settings >
+the title), in Sort & Filter in its ☰ menu and in its Settings >
 Sessions changes it on your computers too. On the same Sort & Filter page, while Session Tags is on, its last row,
 Show only tagged, opens the tag filters (Favorite, the status tags, your other
 tags and No tag); the row is ticked while one of them filters the list. The
@@ -1578,14 +1611,13 @@ Active projects star and Space tint are under Power User Flags on the same page.
 Choose what switching Spaces does in Settings > Sessions > Power User Flags. While Spaces is off,
 the sidebar has no Space row or Space menus, the Space settings are
 hidden, and a view limited to some Spaces shows everywhere; your Spaces are
-kept and come back when you turn it on (`sidebarSpacesEnabled`). Spaces follow the
-machine: a remote machine shows its own Spaces when Spaces is turned on on that
-machine, and the switch in Settings turns Spaces on or off for this computer
-only. The Unified sidebar shows the same Space row and follows the same active
+kept and come back when you turn it on (`sidebarSpacesEnabled`). This
+computer's switch covers every computer in the list. With Computers set to A tab
+each, each computer's tab follows that computer's own switch. The Unified sidebar shows the same Space row and follows the same active
 Space as the Project sidebar (see Sidebar). Create one with the "Create space" button
 that fills the Space row while you have none, by right-clicking the Other
-button or a Space icon and choosing New Space, or from the More menu when
-Spaces overflow. To switch to the next or previous Space, swipe sideways over
+button or a Space icon and choosing New Space, or from the ⋯ button at the end
+of the Space row when the Spaces don't all fit. To switch to the next or previous Space, swipe sideways over
 the sidebar list with the trackpad, or drag sideways with the mouse on an
 empty part of the list (below the last project or between projects).
 From anywhere in the window, hold Cmd+Ctrl+Shift (Ctrl+Alt+Shift on Windows and
@@ -1608,6 +1640,11 @@ To jump straight to a Space, press Ctrl+1 to 9 on a Mac (Cmd+Option+Shift+1 to 9
 still works there too) or Ctrl+Alt+1 to 9 on Windows and Linux, for the
 first to ninth Space in the order the Space row shows them; rebind them under
 Go to Space 1-9 in Settings > Hotkeys.
+**Home** is always the first Space, with a house as its icon, and can't be removed.
+Ghostex AI is there, with a row for each computer, and so is No project with the
+chats that belong to no project. It takes no projects of yours: they stay in your
+other Spaces, whose places and hotkeys don't change. With Spaces turned off,
+Ghostex AI and No project are at the top of the list.
 **Active projects** is the star at the start of the Space row, before your
 Spaces. Click it to see, in one list, the projects you are working on from
 every Space and every connected computer: any project with a session working,
@@ -1616,16 +1653,15 @@ hours. The list keeps your Spaces' order and each Space's own project order,
 and each project shows all its sessions as in its own Space. A project leaves
 the list as soon as neither is true; the project of the session open now always
 stays. Click a session to open it without switching Spaces. In the Unified
-sidebar the star shows only those projects' sessions. Its status dots count
-what works and waits there. It is on by default: right-click the star and
+sidebar the star shows only those projects' sessions. Its status dot works like a
+Space's, for the projects it lists. It is on by default: right-click the star and
 choose Remove Active projects to hide it, and turn it back on with Show
 the Active projects star in the Spaces bar in Settings > Sidebar > Power User Flags (`sidebarActiveProjects`).
 The Go to Space hotkeys count your Spaces, not the star.
 On the phone, a star chip leads the Space row above the Sessions list and lists
 the active projects of every connected computer; long-press it to remove it.
 In the phone's Unified list, pick Active projects in the filter.
-A project added with Add Project (from its button right of Search at the top of
-the sidebar, from the sidebar's menu while the sidebar is too narrow for that
+A project added with Add Project (from its button in the sidebar's top row, from the sidebar's menu while the sidebar is too narrow for that
 button, from the "Add Project"
 button that an empty project list or empty Space shows, or by right-clicking
 the empty sidebar area) joins the Space that is open at the time and appears at
@@ -1695,14 +1731,19 @@ still show the Space). Turn on Show Hidden in the sidebar menu's Sort & Filter t
 see hidden Spaces, dimmed, and choose Unhide Space on one to bring it back.
 Opening a session whose project is in a hidden Space turns Show Hidden on.
 Each workspace has its own Spaces: a Space made in a workspace shows only there,
-with its projects from every computer. Sleep Inactive sleeps only the Space's
+with its projects from every computer. To see another workspace's Spaces in the
+same row, turn on its switch in Settings > Workspaces (for example Show Work's
+Spaces, off by default); the workspace tile hides while it is on, and those
+Spaces' menus have Hide Here in place of Hide Space. Sleep Inactive sleeps only the Space's
 sessions that are awake but neither working nor waiting on you; unanswered question cards, approvals and
 background shells keep a session awake. Sessions stay where they are, asleep,
 and wake when you open them; the row is greyed out when it has nothing to sleep.
-The Other button offers the same rows for projects that are in no Space.
-Space icons keep their normal glyph and show amber working-session and blue
-attention-session counts in extra-bold text near the bottom of each icon, including
-the selected Space.
+The Other button (projects that are in no Space) offers New Space and Sleep
+Inactive.
+Each Space icon shows at most one small status dot in its top-right corner, in
+the colour of its most urgent session: red (waiting for your approval, blocked
+or failed), pink (a question), blue (finished), amber (working) or grey (still
+running something in the background). Point at the icon for the counts.
 Switching to a Space brings back what you last had open there: the session you
 last used in that Space, in the view its project was in (Agents, Code, Browser,
 Beads, Automate, or Files). If that session was closed, the one before it is
@@ -1712,7 +1753,7 @@ projects" to make a Space switch change only the sidebar filter
 (`sidebarSpaceFollowActiveSession`, on by default) switches the selected Space
 to the one that owns a session you open from outside it, for example through
 Back/Forward, a notification, or the Sessions search; otherwise
-the Space row only marks that Space with a dot.
+the Space row only highlights that Space's icon.
 Switching projects by any route keeps the project's last view, its own width for the
 split between sessions and the view, and whether the view panel was open.
 Clicking a session opens it in the Agents Panel, which is always on screen, so it
@@ -1747,6 +1788,16 @@ where they are while you open, change and close views.
 - Width: the sidebar sits on the left; drag the divider to resize,
   double-click it to restore the width set in Settings > Size & Zoom > Power User Flags
   (`sidebarDefaultWidthPx`). Cmd+B collapses it.
+- When the sidebar is closed (`sidebarWhenClosed`, in Settings > Sidebar and in the menu
+  that opens when you right-click Toggle sidebar): **Keep a narrow column** leaves Home and a
+  tile for each lane in Ghostex Flow, or each project in Ghostex Classic, beside the rail.
+  A dot on a tile shows what needs you there. Click a tile to go to the chat you last used
+  there (in Flow, a lane with a coordinator opens the coordinator); with no chat to open, the full
+  list slides out instead. A click never starts an agent. Rest the pointer on the column to
+  slide the full list out. The column shows the Space you are in; with Home picked it keeps the
+  lanes or projects of the Space you had before. **Hide it fully**, the default, leaves
+  only the rail. In a window too narrow for the sidebar, Classic hides the column too, and Flow
+  keeps it. The web app always hides the sidebar fully.
 - Reveal active session: the hollow-circle header button expands its section and scrolls
   the active session into view with 50px of space from the top or bottom edge
   (below any pinned headers, where scrolling allows), then blinks its outline
@@ -1759,9 +1810,7 @@ where they are while you open, change and close views.
   a window with one open, and then a project switch that hides it leaves it
   floating while you hover it. While collapsed, hovering the window's left 10px (an
   invisible hover zone over whatever is there) floats the sidebar back over your work, and it slides away when you
-  move off it; the slide runs at the sidebar's Animations speed (Settings >
-  Window & Layout > Panels > Animations, which also sets Fold speed, `sidebarCollapseAnimationDurationMs`, in the page's Power User Flags; Off for no animation), whatever the
-  system's Reduce Motion setting says. If you have also expanded a view to fill the window, that edge
+  move off it; the slide runs at the Animations speed (see Panel animations below). If you have also expanded a view to fill the window, that edge
   splits in two: hovering the top half floats the sidebar and the bottom half
   floats the Agents Panel, so you can glance at your agents without
   leaving the view. With the sidebar open and a view expanded, hover the sidebar's
@@ -1936,6 +1985,11 @@ where they are while you open, change and close views.
   also shows a "Model change failed" row in the list above the chat box; click it
   for the agent's diagnostic, including the model and thinking level you picked.
   Pick model opens the model menu.
+- "Claude switched to Opus 4.8" in a chat (with whichever model it was) means Claude Code
+  moved the chat to another model by itself, after its safety check stopped a reply. The
+  line under it says why. The chat stays on that model; pick the old one again in the
+  chat's model menu to go back. New chats and new coordinators still start on the model
+  you picked.
 - A red dot on a working session can also mean it is not moving: it has shown
   no new output (no new chat row and no change on its screen) for 8 minutes, so
   it may be stuck on a hung command. Hovering it says "Not moving", Ghostex adds
@@ -1981,13 +2035,13 @@ where they are while you open, change and close views.
   select several sessions and choose Park Selected, to move them into the
   collapsible Parked section at the bottom. Use Unpark or Unpark Selected to
   bring them back. On mobile, long-press a session and choose Park or Unpark;
-  each project has its own Parked section, which starts collapsed. Parked
+  each project has its own Parked section, which starts collapsed. From the
+  command line, run `ghostex park-session <selector> true|false`. Parked
   sessions are always ordered from most recently active to oldest on desktop,
   mobile, and web, including when ordinary sessions use manual sorting.
-  Mobile parking needs a connected computer with the `ghostex park-session
-<selector> true|false --json` command. Parking puts the session to sleep unless you turn off Sleep session when
+  Parking puts the session to sleep unless you turn off Sleep session when
   parking (on by default). Ask for a tag when parking or snoozing (off by
-  default) makes Park and Snooze open the Tag As menu: pick a tag to tag and
+  default; it needs Session Tags on in Settings > Extensions) makes Park and Snooze open the Tag As menu: pick a tag to tag and
   park in one step, or the No Tag Change row at the top to park as is.
   Closing that menu without choosing does not park. Unpark after sending a
   message (on by default) moves a parked or snoozed session back out of its
@@ -2000,7 +2054,8 @@ where they are while you open, change and close views.
 - Ghostex also parks sessions by itself: after 7 idle days (Park idle sessions
   after, Never to 30 days, `autoParkIdleSessions`), and when the session's
   pull request merges (`autoParkWhenPullRequestMerges`, on by default, under
-  Power User Flags). Both are in Settings > Sessions. A parked session is never
+  Power User Flags). Both are in Settings > Sessions. The idle rule never parks a
+  session that is working, waiting for you, pinned, snoozed or a coordinator's. A parked session is never
   deleted: it waits under Parked.
 - Snooze puts a session away for a while: right-click it and choose
   Snooze (or use the Snooze hover button), then pick 1 Hour, 1 Day, Indefinite
@@ -2015,7 +2070,7 @@ where they are while you open, change and close views.
   available.
 - With Computers set to A tab each, each computer is an icon tile at the start of
   the row under New session, before the Spaces, showing that computer's icon,
-  with a spinner while it connects and its status dots on the tile. The
+  with a spinner while it connects and one status dot, coloured like a Space icon's. The
   picked computer is filled like a picked Space. Hover a
   tile for its name and state, with the reason when it couldn't connect;
   right-click it for its menu, and click a computer that isn't connected to
@@ -2032,10 +2087,23 @@ where they are while you open, change and close views.
   card, Session details and its row in Settings > Devices. A computer that is
   offline or can't be reached doesn't count, and with one computer nothing is
   marked; the phone marks nothing.
+- **Letters on a computer's icon**: give a computer up to two characters, such as
+  14 and 16 for two Macs, and they sit on its icon wherever that icon shows, on
+  every device, like the letters on an account's icon. Set them in Settings >
+  Devices, in the Letters row beside Icon: under the row titled with the
+  computer's name for the one you're on, in a saved computer's dialog for the
+  others (it must be connected). On the phone, tap the computer and open its
+  name page (Name and Sessions tab, or Name, address and password). They are
+  empty until you set them; when two
+  computers have the same icon, Ghostex suggests letters there with a Use
+  button. A computer with an older Ghostex can't keep them, so they show only on
+  the device that set them until that computer is updated.
 - Every computer has an icon. While more than one computer is in the
-  sidebar, every session row ends with its computer's icon, this computer's
-  sessions included (a Unified card shows it after the branch), and a
-  project's header shows the icons of the computers that have it. Hover a row
+  sidebar, pointing at a session row shows its computer's icon, this computer's
+  sessions included (a Unified card shows it after the branch), and pointing at a
+  project's header shows the icons of the computers that have it. A
+  coordinator's thread rows in the Project sidebar always show it. To show the icons all the time,
+  turn off Show computer icons only on hover (see One list for every computer above). Hover a row
   or a project's name for the computer's full name. Pick an icon (a laptop, a
   desktop, a server, a cloud, a house, a rocket and more) in Settings > Devices
   under the row titled with the computer's name for the computer you're on, and in a saved computer's dialog under
@@ -2053,8 +2121,9 @@ and `agentManagerZoomPercent` (the sidebar's size, Settings > Size & Zoom), `sid
 ## Commands pane
 
 The Commands pane holds command terminals below the workspace, or on its right
-when Commands pane side (Settings > Window & Layout > Panels, shown when Settings > Experience is Advanced) is set to Right. Open it with Cmd+J (Mac), Shift+Esc or F12; Settings > Hotkeys can
-change the first two (Open Commands Panel and its Second Key). The **Terminal** view
+when Commands pane side (Settings > Window & Layout > Panels, shown when Settings > Experience is Advanced) is set to Right. Open it with Cmd+J on a Mac or F12 on Windows and Linux, or with
+Shift+Esc on any of them. Settings > Hotkeys can change both keys (Open Commands Panel
+and its Second Key); F12 always works too, on a Mac as well. The **Terminal** view
 (see Views) is the same kind of terminal opened as a tab of the view panel
 instead; it has its own tabs and does not affect the Commands pane. Auto-minimize Commands
 pane is on by default: after you move focus elsewhere and leave the pointer
@@ -2108,8 +2177,8 @@ status entries, Needs you, Question, Error, Finished (not yet read), Working and
 Idle, each marked Status: they follow what each agent is doing, are never offered
 in Tag As or the tag filters, and can't be deleted; move them among your tags to
 change the order of the groups, by dragging a handle or clicking it for Move Up,
-Move Down and Move to top. On the phone, Settings > Sessions > Session
-Tags reorders the same list (drag a handle or tap it); adding, renaming and
+Move Down and Move to top. On the phone, Settings > This phone >
+Sessions > Session Tags reorders the same list (drag a handle or tap it); adding, renaming and
 deleting tags stays on the computer. The tags themselves are stored and chosen
 exactly as before. The mobile app shows the same tags. `ghostex tag-session <selector> <tag>` accepts a
 custom tag by name. Claude, Codex and OpenCode name their own sessions; Ghostex
@@ -2118,8 +2187,9 @@ input. If Claude or Codex has not named a session about a minute after a
 prompt, Ghostex names it in the background with the Background model,
 without blocking typing, and the agent's own name replaces it if the agent names
 the session later.
-Pi uses the Background model for first-prompt names. OMP names its own
-sessions once a prompt says enough to name, and Ghostex syncs that name; renaming
+Pi uses the Background model for first-prompt names, and so does OMP in Native
+chat. In a terminal, OMP names its own sessions once a prompt says enough to name,
+and Ghostex syncs that name; renaming
 an OMP session from Ghostex sends OMP's own `/rename <name>`, which OMP keeps.
 An OpenCode session takes the name OpenCode holds for it, including a name it
 gained after the session opened, such as one written through OpenCode's API.
@@ -2134,8 +2204,8 @@ since `agy -p` would run outside a chat on your Google account; a saved
 Antigravity pick uses Claude.
 The Background model (formerly Quick tasks model / Title Generation Agent) is the small,
 fast model Ghostex uses for automatic and on-demand background jobs. It has its own
-Settings > Background model page (under Agents, visible on every Experience level, and
-on the phone app) with a Mode switcher (Auto, Pick model, Off) and a separate model picker
+Settings > Background model page (under Agents, visible on every Experience level; the phone
+has no page for it, only a search result that opens it on the computer) with a Mode switcher (Auto, Pick model, Off) and a separate model picker
 matching a new chat: pick any supported agent (Claude, Codex, Grok Build, Pi, Empryo), any
 of its models and any effort, or turn on Custom background command under Power User Flags. Session & coordinator naming,
 Generate Name, Git commit messages, Catch Me Up, untitled board items, GBot memory
@@ -2154,7 +2224,10 @@ quiet daily activity line under the row for run count and any recent error, or t
 individual jobs (Auto-name sessions & coordinators, Name untitled board items, GBot
 memory reflection, Git commit messages, and with Ghostex Flow on Let Flow keep lanes
 organized) without turning off on-demand Generate name or
-Catch Me Up. Picking Off stops everything at once. Settings:
+Catch Me Up. Picking Off stops everything at once. Each computer has its own
+background model: to change another computer's, open Settings > Background model on
+that computer, or turn on Settings > Sync > Agent defaults to use one choice
+everywhere. Settings:
 `sessionTitleGenerationAgent`, `sessionTitleGenerationModel`,
 `sessionTitleGenerationEffort`, `customSessionTitleGenerationCommand`,
 `backgroundModelAutoNameSessions`, `backgroundModelNameBoardItems`,
@@ -2172,7 +2245,7 @@ is saved in ZCode's own session store once its session row exists (after the
 first prompt), and ZCode's automatic naming will not replace it. Before that,
 the rename is saved only in Ghostex and ZCode's later automatic naming may
 replace it.
-Sending `/clear` in a Claude Code or Codex Native chat on the computer does not
+Sending `/clear` in a Claude Code or Codex Native chat, on the computer or the phone, does not
 clear at once: a line on top of the chat box says "Your next message starts a
 fresh session" with Keep this session to take it back. Your next message clears
 the conversation first and then goes, under a New session divider. If the clear
@@ -2226,12 +2299,11 @@ is resumed when you open it. On a forked session, **Bring back to parent** in
 Branches (or **Bring Back to Parent** in the session's **More** menu) sends only
 the fork's new turns back into the parent conversation, waking a stopped parent
 first, and repeats send only turns added since the last Bring back:
-`ghostex bring-back-fork <selector> --json`. With another computer connected, the page's "Editing settings for" picker
-names it and says to change its background model in Settings on that computer
-(or turn on Settings > Sync > Agent defaults).
+`ghostex bring-back-fork <selector> --json`.
 
 - Sleeping frees RAM; Auto Sleep does it for Terminal-based agent chats after idle minutes
-  (Native chats manage themselves, see below). Auto Sleep runs
+  (Native chats manage themselves, see below). It is off until you pick a time in Settings >
+  Power & Sleep > Terminal-based agents sleep after (`autoSleepAgentIdleMinutes`). Auto Sleep runs
   on the computer that hosts the sessions, so it keeps working while the app
   window is closed, and it never sleeps a session a Ghostex window or the phone
   app is showing, or one waiting for your approval or for your answer to a question
@@ -2253,7 +2325,7 @@ names it and says to change its background model in Settings on that computer
   the rail's ⋯ menu) shows real memory use (shared memory counted once) across
   temp files, builds, apps and agents, with one-click buttons on the rows: Clean
   safe files (/tmp, on Linux RAM tmpfs), Stop build, Restart agent, Sleep and Close. The
-  moon at its top is Sleep idle, and its ⋯ menu holds Sort (Heaviest first or By
+  moon at its top puts your idle agents to sleep, and its ⋯ menu holds Sort (Heaviest first or By
   project), Ask an agent…, Snooze alerts 2h (while memory is tight) and Refresh.
   Sleeping sidebar sessions keep their normal title color and show a dimmer
   last-active time on the right; turn on Settings > Sidebar > Power User Flags > Dim sleeping
@@ -2261,8 +2333,7 @@ names it and says to change its background model in Settings on that computer
   (`dimInactiveProjects`, next to it, off by default) fades the header of a project whose
   sessions are all asleep or closed, none working and none waiting on you (a project with no
   sessions counts too) on the computer's sidebar; hovering it brings it back, and the project
-  holding the focused session never dims. The phone does not dim projects. Use `ghostex sleep|wake <selector>` to
-  sleep or wake a session.
+  holding the focused session never dims. The phone does not dim projects.
 - A sleeping session wakes when you ask for it. Clicking its row in the
   sidebar wakes it. Selecting its tab, opening its project, or
   coming back to a project after restarting Ghostex shows a small bar with
@@ -2276,7 +2347,7 @@ names it and says to change its background model in Settings on that computer
   (`wakeSleepingSessionsOnSelect`).
 - Native chats have no Sleep in their menus (Resources can still put one to sleep). Ghostex stops the agent of an idle Native chat by itself to free
   its memory: after 10 minutes with nothing to do, or 30 minutes while a Ghostex window or the
-  phone shows it (2 and 10 minutes when the Mac is low on memory). A chat with a turn running, a
+  phone shows it (2 and 10 minutes when the computer is low on memory). A chat with a turn running, a
   question or permission card, a queued or delayed message, a coordinator's active threads, or a
   switch between Native and Terminal in progress is left running. So is one whose agent still has
   background work: a background command, monitor or subagent (Claude Code), a background command
@@ -2320,8 +2391,8 @@ names it and says to change its background model in Settings on that computer
   (Cmd+, opens it too).
   The Search button on the rail opens Quick Access > Sessions,
   which lists past conversations from every agent CLI with resume and fork,
-  with the ones from outside Ghostex on its External tab. History in a project's menu (its ⋯ button or a
-  right-click on the project) opens Quick Access > Sessions with that project
+  with the ones from outside Ghostex on its External tab. History, under More in a project's menu (its ⋯ button or a
+  right-click on the project), opens Quick Access > Sessions with that project
   selected and Closed active, ready to search sessions you closed. Enter or a
   click on a closed session brings it back and keeps Quick Access open, so you
   can bring back several in a row; each one leaves the list. With Computers
@@ -2356,7 +2427,7 @@ names it and says to change its background model in Settings on that computer
   folder as a sleeping chat with its original title and date. In the desktop app it is
   Import Chats... in the sidebar's menu (☰, the three-lines button):
   one window lists each app with its new chats and the ones already in Ghostex,
-  a date range (Last 7 days, Last 30 days, All time), Skip duplicates, Active
+  a date range (Last 7d, Last 30d, All time), Skip duplicates, Active
   folders and the projects to bring in, then imports with live progress.
   Setup's Bring your chats to Ghostex step offers the same with a switch per
   app and the date range, and while you have fewer
@@ -2405,20 +2476,17 @@ names it and says to change its background model in Settings on that computer
   words on a second line under its title, after "You:" or the agent's name. The
   Search Chats hotkey (`openFindPrompts`, default `cmd+shift+f`, Ctrl+Shift+F on
   Windows and Linux) opens Quick Access on Sessions with the cursor in the
-  search box. gxserver keeps a word index of every chat's messages in
-  `chat-search.sqlite3` in its data folder, built in the background at low
-  priority after it starts (a chat shows up once it has been read) and a few
-  seconds behind a running chat; it reads the agents' own transcripts and never
-  changes them. On the phone, the Sessions search matches chat words the same
+  search box. Ghostex reads your chats in the background after it starts, so an
+  older chat may take a while to show up the first time, and a running chat is
+  found a few seconds after its latest words. On the phone, the Sessions search matches chat words the same
   way through the computer and shows the same matched-words line. From a
   terminal, `ghostex sessions search <text> [--project-id <id>] [--limit <n>]
   [--json]` searches the same index and prints each match's session, whose
   words they are and a snippet; `ghostex previous-sessions --query <text>
   --chat-search --json` adds each closed session's `chatMatch` and the open
   sessions' `chatMatches`.
-- The Search by Prompt window was retired on 2026-11-27 (its rail item, menu
-  row and Quick Access button went with it); its hotkey opens the Sessions
-  search instead. `gx f` in a terminal still fuzzy-searches every prompt you
+- The Search by Prompt window is gone: its hotkey opens the Sessions search
+  instead. `gx f` in a terminal still fuzzy-searches every prompt you
   sent to an agent; Enter resumes that session, and starred prompts stay on
   top. On the phone, Search Prompts in the menu at the top right searches the
   selected computer the same way: the agent, project and Days buttons under the
@@ -2431,12 +2499,14 @@ names it and says to change its background model in Settings on that computer
   copy Ghostex keeps of each), and a prompt can be forked into Claude, Codex,
   Pi, OpenCode, Cursor or Grok.
 - Delayed Send (off until you turn it on in Settings > Extensions) opens Session Automations. Send Enter defaults to **When all
-  agents finish**. It can also run after a delay, when this agent finishes, or
-  **When a specific agent finishes**. Choose the specific agent from the Agent sessions
+  agents finish**. It can also run after a delay, at a specific time (up to 24 days ahead), when this
+  agent finishes, or **When a specific agent finishes**. Choose the specific agent from the Agent sessions
   on the same computer; sleeping sessions are excluded. Ghostex waits until the
   selected agent has remained idle for 10 seconds and restarts that wait if it
   resumes work. Close After Done (also off until you turn it on in Settings >
-  Extensions) closes a session once its agent finishes.
+  Extensions) closes a session 3 minutes after its agent finishes. A session
+  that waits for your permission or your answer stays open, and a countdown that
+  already runs stops.
 - One chat, whichever agent, project or computer it is on. The chat keeps its row,
   title, pin, tag, links and unsent text, and queued messages go to the agent that
   takes over. A line in the chat shows each change, like "Switched from Claude to
@@ -2456,14 +2526,19 @@ names it and says to change its background model in Settings on that computer
     one. The chat leaves the first computer's list; with the same project shown once
     for all your computers, its row stays in place. Links to it open it where it is
     now. Both computers need this version of Ghostex.
-  - Coordinators and their threads, GBots and chats in a box stay with their agent
-    and place; their model list shows only their own agent's models. A message from
-    before a change can't be edited or rewound, but you can fork from it.
+  - Coordinators, their threads, GBots, Ghostex AI and Cloud Box chats change agent
+    the same way: a coordinator keeps its goal, instructions, memory, threads and
+    board items, a thread its task, and a GBot its own instructions and approval
+    level. They stay in their project and on their computer. A box you run on your
+    own machine and Claude's cloud sessions keep their agent, because their
+    conversation is inside the box. A message from before a change can't be edited
+    or rewound, but you can fork from it.
   - From the command line: `ghostex switch-chat-agent <chat> --agent-id <agent>` and
     `ghostex move-session-to-project <chat> --to <project>`.
 - Export (a session's right-click menu > More) saves the conversation to a Markdown
   file and shows its path to copy. Include, closed at first and with everything off,
-  chooses what else the file holds: Commands & output, File changes and Reasoning.
+  chooses what else the file holds: Commands & output, File changes and Reasoning,
+  or Final answers only, to keep just your messages and the agent's final answers.
   Files the conversation points at outside the project (pasted images and
   attachments) are copied next to it; anything that looks like a key or password
   never is.
@@ -2498,11 +2573,20 @@ keeps it at the bottom of the queue, dimmed with a Paused chip, and it never
 sends on its own until you press Resume, while Send now still sends it at once), transcript with thinking, tool, and edit cards, subagent
 transcripts, question and approval cards, rewind, and a note per session (with
 the Session notes extension on).
+**Messages Ghostex sends by itself**: the chat leaves out what is only Ghostex's
+instruction to the agent: what a coordinator, Ghostex AI or a GBot is told when it
+starts, "carry on" after a restart, a usage limit or an account switch, and
+similar notes. When a message also holds your words, or a coordinator's task, only
+those show (a worker's brief shows its task, goal and standing instructions
+without Ghostex's rules). The agent still gets every message in full, and old
+chats read the same way. Messages from other agents, questions, approvals and
+errors always show, and so does anything you write, even when you quote such a
+message. To read what the agent got, open the chat's Terminal view (a
+Terminal-based session). There is no setting for it.
 **Chat settings** are on three Settings pages: Chat (the default view, tips on new
 chats, question cards, Live pages, the Inbox, Read aloud and Marked handovers),
-**Chat Box** (`ghostex settings open --tab chatBox`: its buttons, how it sends, queues
-and interrupts, and the cards above it) and **Chat Transcript** (`--tab chatTranscript`:
-its width, your messages and the agent's replies, spacing, file edit previews and Quiet
+**Chat Box** (its buttons, how it sends, queues
+and interrupts, and the cards above it) and **Chat Transcript** (its width, your messages and the agent's replies, spacing, file edit previews and Quiet
 View). Chat Box and Chat Transcript each show a small preview beside their settings
 that changes as you change them; point at a setting to outline what it changes.
 **Approvals above the chat box**: when the agent asks for permission (a Claude
@@ -2515,50 +2599,27 @@ answers Yes only while the chat box is empty; with a draft it sends the draft.
 Once Ghostex has the answer, the row says Approved or Denied (or the words you
 picked, such as "Yes, and don't ask again for …") and the command for a few seconds, then leaves; the list above the chat box is
 the only bar there, with the agent's status on its top line. While the chat box
-is maximized, or a question card is open, the approval shows as its own card.
+is maximized, or a question card is open, the approval shows as its own card. An
+approval that was already answered, by you elsewhere or by Autopilot, leaves
+every list; pressing Allow or Deny just too late says how it ended ("Already
+allowed by Autopilot."). While Autopilot decides, a thread's approval in the
+Inbox says "Autopilot is looking at this." beside Allow and Deny.
 An OMP bash approval keeps Allow and Deny, in the chat, on the phone and in a
-coordinator, when OMP's dialog shows its command on one line, as the last line
-of the request details above the choices (Approve, Deny and the key hints below
-them don't count), and that command is exactly the card's. Spaces at the end of
-a command are not compared, because the terminal cannot show them, so an older
-card can answer a newer command that differs from its own only in spaces at its
-end.
-An OMP approval that Ghostex cannot firmly tie to its request (one that shows
-only "Allow tool: <name>", such as a commit approval, and a bash command over
-several lines, one OMP or the card cut short, one that ends in a backslash, a
-tab or another kind of space, or one with a line below the command in the
-request details, above the choices: the folder or safety-check lines OMP
-sometimes adds there look the same as a command's next line) shows "OMP is
-waiting for tool approval": answer it in the terminal. In the desktop chat that
-card has only its Terminal view button, no
-keys and no live view of the terminal; in a wide chat the terminal's last lines
-are behind Show terminal output. In a coordinator the card has no Terminal view
-button and no Allow or Deny; its "Only you can answer this" line opens the
-thread, whose own card has Terminal view. On the phone the card depends on the
-app version: versions from before this change still show the terminal's lines
-with arrow, Enter and Esc buttons there, and those type
-nothing. Keys typed on that card are not passed to OMP, also after you started
-a message in OMP's dialog ("Deny and send message"); Ghostex says to answer it
-in the terminal. A key from another OMP card is checked against the screen
-right before it is typed, and is not typed if an approval is up then; Allow,
-Deny and OMP's rows are typed only if that same check still shows the card's
-request. Between that check and the keys reaching the terminal there is a gap
-Ghostex cannot close, and its length is not measured: if the terminal changes
-then (someone types in it, the call is aborted or OMP gives up waiting), the
-keys reach whatever it shows.
-So answer an approval either in the chat or in the terminal, not in both at once.
-Right after an earlier OMP approval with answer rows, the next approval can
-show those rows for a moment until Ghostex reads the screen again; tapping one
-is refused. If two devices answer the same OMP approval card in a coordinator at
-the same moment, the coordinator can show the other device's choice as the
-answer; the keys typed are only those the check above allows for the dialog on
-screen.
+coordinator, when OMP's dialog shows its whole command on one line. An OMP
+approval that Ghostex cannot firmly tie to its request (one that shows only
+"Allow tool: <name>", such as a commit approval, a command over several lines,
+or one that is cut short) shows "OMP is waiting for tool approval": answer it in
+the terminal. In the desktop chat that card has only its Terminal view button;
+in a wide chat the terminal's last lines are behind Show terminal output. In a
+coordinator the card has no Terminal view button and no Allow or Deny; its "Only
+you can answer this" line opens the thread, whose own card has Terminal view.
+Older phone apps still show arrow, Enter and Esc buttons there, and those type
+nothing. Answer an approval either in the chat or in the terminal, not in both
+at once.
 Voice mode still answers OMP's own rows, but only the ones it read out to you:
 if OMP shows something else by the time you answer, nothing is answered and it
 has to read the new choices out first. For an OMP approval that is answered in
-the terminal, voice mode tells you to answer it there and answers nothing. A row
-picked with `ghostex answer-session-chat-prompt`, or from an app version from
-before 2026-11-05, is answered in the terminal.
+the terminal, voice mode tells you to answer it there and answers nothing.
 **Quote or reply to part of the chat**: select any text in the chat (a reply,
 your own message, tool output or code) and a small bar of buttons shows by
 where you let go: Copy, Add to Chat (puts the text in the chat box as a quote
@@ -2588,13 +2649,11 @@ you used last on screen; the row shows only while a chat can take it. A chat
 of a session on another computer gets the code block as text instead of a pill.
 A terminal's right-click menu also has Copy, Paste and Select All, which selects
 the whole scrollback and screen.
-On the computer, pointing at a command in a
-reply shows Copy and Paste in terminal at the command's bottom right.
 **Tips on new chats**: a new chat shows a card of tips under "What should we
 build with …?", one tip at a time: first how to report a bug (Send Bug /
 Feedback with Collect details with AI to help the developer), split the view by dragging a
-session from the sidebar, start a coordinator and use Ghostex from your phone,
-then the rest of the app in a new order each day. Previous and Next walk the
+session from the sidebar, start a coordinator, use Ghostex from your phone, try
+Boosts and find a chat by what was said in it, then the rest of the app in a new order each day. Previous and Next walk the
 tips, and each new chat opens on the next one. Got it hides that tip for good,
 on every chat; once every tip is read the card stops showing. Hide tips (the
 card's ⋯ button) or Settings > Chat > Tips on new chats turns the card off,
@@ -2625,11 +2684,10 @@ arrow beside it; the arrow puts the text back in the
 chat box until the message leaves, and the picture lands there instead. If the
 picture can't be saved, the message comes back to the chat box and its error card
 says why. The phone's Send works while a picture uploads, the same way.
-On the computer and in the browser, pasting more than 32 KB of text into the chat
+On the computer, in the browser and on the phone, pasting more than 32 KB of text into the chat
 box (about 600 lines of code) saves it as a text file instead: it shows as a file
 tile and the agent reads the file. A short notice says so; its Keep inline button
-puts the pasted text back in the chat box as plain text. The phone pastes long
-text as text.
+puts the pasted text back in the chat box as plain text.
 A message you send is the chat's last message the moment you press Enter, with
 a spinner beside it while it is on its way (or the play button of a message
 waiting behind a working agent), and it reaches the agent once. If Ghostex's
@@ -2675,11 +2733,13 @@ Skills, under More in the chat's More actions menu and in the ⋯ menu
 under a terminal view (on the computer and the phone), lists the Ghostex skills
 the session's agent has installed: in the chat a skill goes into the chat box as
 that pill, and in the terminal it is typed into the agent's input; neither sends
-it. Its last row, Manage skills, opens the Agents Hub (on the phone, Settings >
+it. Its last row, Manage skills, opens the Agents Hub (on the phone, Settings > Computer >
 Agents Hub for that computer and project).
 Choose ••• > **Attach a file or folder** in the chat box to attach images, files, or folders. On Linux, choose
 **Images or files…** or **Folders…** before selecting items in the system picker;
 the terminal's attachment action offers the same choices.
+In the web app you can attach, paste or drag in images and files up to 32 MB each; folders
+need the desktop app.
 Click a picture in the chat (a thumbnail, or a picture in a reply) to open it
 full size. The viewer goes through every picture in the chat, in order: on the
 computer press the Left and Right arrow keys, or move the pointer near the left
@@ -2693,8 +2753,12 @@ the picture viewer's toolbar or its right-click menu. The picture opens in the
 Ghostex Capture editor (crop, arrows, text, rectangles). **Save** puts the
 marked-up picture in place of the one in the chat box; a picture from the chat
 itself (a sent message or an agent's reply) comes back as a new attachment with
-**Add to chat box**. **Discard** or Escape leaves everything as it was. Mark up
-is on the computer app only, not in a browser or on the phone.
+**Add to chat box**. **Discard** or Escape leaves everything as it was. On the
+phone, tap the picture in the chat box and then **Mark up** at the bottom: crop,
+arrows, rectangles and text (tap the picture where the words belong and type them
+right there), with Undo, Discard and Save. The phone marks up
+pictures in the chat box only, not ones already sent. Mark up is not available
+in a browser.
 When the agent opens a picture file (Claude's Read, Codex's view image,
 OpenCode's read, or any agent reading an image), its row in the chat shows a
 small thumbnail of it at the row's right, beside its duration. When the turn folds into "Worked for …" or "Previous
@@ -2704,7 +2768,8 @@ and the card counts them ("3 images") beside its tool calls. Other closed folds
 the fold. The thumbnails sit on one row; when there are more than fit, scroll
 it sideways with the mouse wheel or a sideways trackpad swipe (swipe on the
 phone). Clicking one opens the picture viewer, and the arrows step through them
-with the chat's other pictures. The picture is read from the computer the
+with the chat's other pictures; on the phone, swipe to the next one, and Copy,
+Save, Share and Copy path stand at the bottom. The picture is read from the computer the
 session runs on, so it works for remote sessions and on the phone; a file that
 has since been deleted shows a small missing-picture square. A picture you
 already pasted or attached in your own message stays out of a closed fold's
@@ -2719,15 +2784,13 @@ and it stops when you let go (Settings > Dictation > Hotkey mode also offers Tog
 and Hold). When macOS already uses Option+Ctrl+Space to switch input sources,
 Settings > Hotkeys says so under Dictate and offers Option+Ctrl+D with one
 click; like every hotkey it can be changed there. What you said goes into the chat box (or is typed into that
-session's terminal) and is never sent by itself. On the computer and the phone, in
-versions newer than 11.3.0, a dictation you start while the caret is in a text box
+session's terminal) and is never sent by itself. On the computer and the phone, a dictation you start while the caret is in a text box
 of a question form in the chat (a question's note, the note under "Other / none of
 these", a text answer, or "Anything else?") is typed into that box instead, at its
 caret. The box shows a small microphone while it waits for your words, touching
 another box while you talk does not move them, and if the form is sent or answered
 before they arrive they go into the chat box. Transcribe again and Transcribe
-previous always type into the chat box, and so does every dictation in 11.3.0
-and earlier. Dictate records first and
+previous always type into the chat box. Dictate records first and
 transcribes second: your voice is saved as a recording while you talk, and only
 after you stop is it turned into text by the engine you picked in Settings >
 Dictation: Hex, the recommended engine, Superwhisper on Linux, or OpenAI's or
@@ -2738,7 +2801,7 @@ Linux): it transcribes with its own models while it runs on that computer, with
 no key and no internet, and the recording never leaves it. Ghostex no longer has
 a speech model of its own; Hex replaced it. To set Hex up, press the microphone in
 a chat and then Install Hex (or Install Hex in Settings > Dictation, or in the
-phone's Settings > Voice for the computer picked there). A small dialog says what
+phone's Settings > Computer > Dictation). A small dialog says what
 Hex is, and Install does the rest: it downloads Hex 3 from anoma.ly, checks that it
 is the official version, installs it, downloads a speech model (Parakeet), asks for
 the microphone and lets you try it. There is no website to visit and nothing to do
@@ -2778,9 +2841,9 @@ picks the xAI or OpenAI key when one is saved, Superwhisper when there is no key
 and it is installed (Linux), and Hex otherwise, then keeps that choice until you
 change it; Dictate never switches engine by itself. Each
 computer has its own engine, and the phone changes it for each computer in its
-Settings > Voice. The phone records and the computer transcribes, so with Hex
+Settings > Computer > Dictation. The phone records and the computer transcribes, so with Hex
 picked there, the phone's dictation uses Hex on that computer. To let the phone do
-it by itself, turn on Dictate on this phone in the phone's Settings > Voice: the
+it by itself, turn on Dictate on this phone in the phone's Settings > This phone > Dictation: the
 phone's own speech recognizer is quicker and usually less accurate, and keeps no
 recording. The text goes into the chat box as the engine wrote it:
 Ghostex no longer polishes it with AI, removes filler words or keeps a
@@ -2817,7 +2880,7 @@ its provider and key (or Use my ChatGPT sign-in when Codex is signed in there),
 voice, speed, language, call mode, turn words, read-out and memory, all saved on
 that computer. That is how a computer that runs Ghostex's server only gets its
 voice key. On the phone,
-Settings > Voice shows the same Provider and key rows for the computer picked at
+Settings > Computer > Voice Agent shows the same Provider and key rows for the computer picked at
 its top. A problem with the provider or the connection never loses
 what you said: when the transcription fails, a small card above the microphone
 says what went wrong in plain words and that your recording is safe in Settings >
@@ -2836,7 +2899,7 @@ Install Hex or Open settings to fix it or pick another engine. In
 the chat box, a small pill right above the microphone shows what Dictate is
 doing: ✕ to cancel, the recording time and a live waveform of your voice while
 you talk (so you can see the microphone hears you; after 3 seconds of silence it
-says "Can't hear you"), then Transcribing. With Hex, in versions newer than 14.0.0, the
+says "Can't hear you"), then Transcribing. With Hex, the
 words show above the pill while you are still talking, and the finished text is typed in
 when you stop; the other engines give their text only after you stop. Esc cancels too. A cancelled recording is never
 lost: right after a cancel the pill says "Dictation cancelled" with Restore, which
@@ -2847,7 +2910,7 @@ same: after Esc cancels, the box says "Dictation cancelled" with Restore. A reco
 when Ghostex quits or crashes, is kept too and shows in Past recordings. On the
 terminal bar, press the microphone again while it transcribes to cancel, and
 right-click it for Transcribe previous. Every recording is listed in Settings >
-Dictation > Past recordings. On the phone (Android or iPhone), Dictate is the microphone right next to Send in
+Dictation > Past recordings, and on the phone in Settings > Computer > Dictation > Past recordings. On the phone (Android or iPhone), Dictate is the microphone right next to Send in
 the chat box, which stays there even when other buttons move into More actions; it
 uses the engine (and key) of the computer the chat lives on, keeps the recording on the phone
 until that computer has it, shows the recording time with a live waveform, then
@@ -2859,6 +2922,44 @@ your recording is safe with Try again (or Open settings); the microphone is
 greyed while that computer's engine can't transcribe, and a long press on it
 offers Transcribe previous.
 Settings: `dictateHotkeyMode`, `dictateMicrophone`, `dictateInsertSpacing` (this computer's own); Dictate's engine and language are saved by each computer's gxserver and changed in Settings > Dictation (`ghostex settings open --tab dictation`). Hotkey: Dictate (`toggleDictation`).
+Hey Ghostex lets you talk to your agents from any app, without opening Ghostex. It
+is off until you turn it on in Settings > Dictation > Hey Ghostex (Listen for “Hey
+Ghostex”), on macOS, Windows and Linux. It needs Hex, which writes down what you say
+on this computer. Turning it on asks you to say the name three times, so it learns
+your voice, and on a Mac it asks for Screen Recording, so you can circle things. Then
+say "Hey Ghostex" and keep talking. A card at the bottom of the screen shows your
+words, and you can draw on the screen right away: circle something and it becomes a
+numbered picture, placed in the sentence where you were. Press the arrow on the card
+to use the mouse in your apps again, and the pen to draw again. End with "over": it
+goes out after three quiet seconds, and "over" in the middle of a sentence changes
+nothing. Say "cancel" or press ✕ to stop. If the name was heard by mistake, the card
+goes away by itself after a few seconds and nothing is sent. Name a chat and your
+words and pictures go there: a chat by its name, a lane or a project (the coordinator
+that leads it gets them), or any thread with "send this to …". When you name none, or
+it isn't clear which you mean, the card asks "Who is this for?" with a list of your
+agent chats on all your computers, the running ones first and then the most recent.
+Say a name or a number, or click one. "Going to …" counts down ten seconds: Undo stops
+it and shows the list again with your words and pictures, Send now doesn't wait.
+Pausing Hey Ghostex or turning it off in those ten seconds stops the message too. To
+get the last one back later, say "Hey Ghostex, undo" or "Hey Ghostex, bring back the
+last one". If it already arrived in the wrong chat, press Move to another chat, or say
+"Hey Ghostex, move it to …": the right chat gets everything and the wrong one is told
+to drop it. Settings > Dictation > Past recordings keeps the words with their pictures
+and where they went, and Send to sends them to a chat you pick. If there is no chat yet,
+start one first. A small tab
+at the edge of the screen shows that it listens: click it to pause or listen again,
+and drag it to another height, the other edge or another screen. While it is on, the
+microphone stays open, and only this computer listens: the sound is kept in memory
+for a few seconds and thrown away until you say the name. It stays quiet while you
+dictate, talk with the voice agent or have the computer locked. It uses Dictation's
+Microphone; with none picked it uses the computer's default one, but not a Bluetooth
+headset's, whose sound gets worse while its microphone is open. If the microphone
+keeps stopping, it stops trying and says so on the tab until another one is there;
+pick one in Settings > Dictation > Microphone. If it often misses you, press
+Say it again under Your voice. What you said is kept in Past recordings, except when
+the name was heard by mistake. It is set for each computer, and there is no phone
+version.
+Setting: `heyGhostexEnabled` (only the user turns it on, in the Settings window).
 Read aloud speaks the agent's replies, so you can follow a session while you
 drive or walk. It is in beta and off by default: switch on Read aloud in
 Settings > Extensions > Staff picks (or the Beta tab). On the computer, point at an
@@ -2899,8 +3000,8 @@ a terminal of the Commands pane and presses Enter: the pane's current terminal
 tab when it is free (not running something and not an Action's tab), otherwise
 a new tab. The pane opens on that tab so you can answer login prompts or menus.
 A command written as inline code (such as `npm install` or
-`cd my-app && npx vercel login`) shows a small bar when you hover it, above the
-command or below it when there is no room above: Copy, and Paste in terminal,
+`cd my-app && npx vercel login`) shows a small bar when you hover it, below the
+command at its right end or above it when there is no room below: Copy, and Paste in terminal,
 which types the command into the same kind of Commands pane terminal without
 pressing Enter. Text you had half-typed at that terminal's prompt is cleared
 first. Neither ever types into the agent's terminal. A leading `!` (the agent's
@@ -2936,8 +3037,9 @@ the ids).
 A long message you sent (more than 20 lines or 2,000 characters, such as a
 pasted log) shows its first lines with Show more under them; Show less folds it
 again. Copy still copies the whole message.
-Unsend: every message you send from a chat box waits 3 seconds before the agent gets
-it. It shows in the chat right away, with an arrow, a countdown and three dots beside it.
+Unsend: every message you send from a chat box waits 5 seconds before the agent gets
+it. It shows in the chat right away, with three dots, an arrow and a countdown beside it, and
+the keys for unsending and sending now under it.
 Click the arrow (tap it on the phone), or press Esc or Ctrl+Z (Cmd+Z on a Mac), to get it
 back in the chat box with its pictures, files and tags, after anything you typed since. Ctrl+Z does this only while the chat box is empty, since it undoes typing
 otherwise. To send at once, click the countdown (it turns into an up arrow under the
@@ -2948,16 +3050,18 @@ their order, and a waiting message still goes if you close the window or quit. A
 to an agent's question, side chats, Send now, and messages from agents or the
 `ghostex` command go right away. To turn it off, choose Turn off Unsend under the three
 dots, or use Settings > Chat > Unsend (`chatUnsend`, on by default); type how long
-messages wait in Unsend for (`chatUnsendSeconds`, 3 by default, 1 to 60). Both sync
+messages wait in Unsend for (`chatUnsendSeconds`, 5 by default, 1 to 60). Both sync
 across your computers and phone. The keys are Unsend (`unsendMessage`) and Send now, skip
-the wait (`sendWaitingNow`) in Settings > Hotkeys; Esc always unsends.
+the wait (`sendWaitingNow`) in Settings > Hotkeys; Esc always unsends. With an approval
+card up, the first Esc takes the waiting message back and the next one denies the approval.
 Under your own messages and an agent's final reply, a quiet line shows the time
 (hover it for the full date; under your own messages it sits at the bubble's edge).
 Point at the message, its time or that line and a ⋯ button appears beside the
 time. Click ⋯ for the message's actions:
 Copy message, Reply (quotes the whole reply as a quote pill), Reply by
 Annotating, Save to Markdown and Read aloud for an agent's final reply; Copy message, Save prompt and Rewind to here for your own
-messages, plus Edit message, Unsend and Delete message while one still
+messages (with Copy reference and Reference in chat, and Fork from here where the
+agent can fork), plus Edit message, Unsend and Delete message while one still
 waits for the agent.
 Message IDs: every message you write in a chat gets an ID that counts up in that
 chat (M1, M2, M3…), so you can point back to it instead of pasting it again. The ID
@@ -3014,9 +3118,7 @@ it at the bottom of your message: a question's words, choices, whether it is
 answered and the answer; a work item's state, latest line and the thread on it; a
 Live page's file and its open questions. Up to 5 are quoted per message, as with
 messages. Agents read a whole question with `ghostex question show Q12`.
-Select words in the chat and right-click them for Copy, Add to Chat (puts
-them in the chat box as a quote pill) and Reply, which opens a small box for your answer:
-By default, **Add to prompt** (Option+Enter on Mac, Alt+Enter on Windows and Linux)
+In the small box that Reply opens for words you selected, by default **Add to prompt** (Option+Enter on Mac, Alt+Enter on Windows and Linux)
 appends the quote and your reply to the chat box. **Send reply** (Enter, also
 Cmd+Enter on Mac or Ctrl+Enter elsewhere) sends the combined draft.
 In Settings > Hotkeys, search for “inline Reply” to change either shortcut.
@@ -3228,8 +3330,12 @@ approval Antigravity shows on its own screen (a chat that is not Native): it
 leaves every one for you.
 Mode in the model list switches Antigravity between Default, Accept edits, Auto (edits and safe
 commands run without asking) and Plan, and the row always shows the mode
-Antigravity is really in. The context meter shows how many tokens Antigravity's
-latest step filled; Antigravity does not report its window size, so the meter
+Antigravity is really in. A Native Antigravity chat also follows the `allow`,
+`deny` and `ask` permission rules saved in Antigravity's own settings
+(`~/.gemini/antigravity-cli/settings.json`), and picks up a changed rule the
+next time it starts; a read-only chat leaves the `allow` rules out. The context
+meter shows how many tokens Antigravity's latest step filled; Antigravity does
+not report its window size, so the meter
 shows no percentage. When Antigravity hits a usage quota or rate limit, its chat
 shows a quota card with the reset countdown and **Wait for reset**, **Switch model**,
 **Terminal view**, and **Dismiss** buttons, while its sidebar row shows a red dot
@@ -3241,7 +3347,8 @@ chat waits for the reset, or you switch model. To see Antigravity's limits, add
 Antigravity in Settings > Accounts (below). When Antigravity isn't
 signed in, its chat shows Sign in to Antigravity: Sign in opens Google's
 sign-in page in the browser on the computer, and your message goes out once
-you're signed in. When Google stops a turn until you confirm your account, a
+you're signed in. In a Native chat, Google's last page shows a code: paste it into
+the card. When Google stops a turn until you confirm your account, a
 Native Antigravity chat shows **Verify your Google account**: press **Verify
 account** to open Google's page in your browser, finish there, then come back
 and press **I've verified, continue**, which sends "Continue" for you. Nothing
@@ -3253,8 +3360,8 @@ Commands:
 Sending a message to a sleeping session wakes it. While the agent is still
 starting, the message shows in the chat right away and is typed in as soon as
 the agent's input box appears. It keeps waiting for as long as the session is
-open, even if you close Ghostex, and until it goes out you can edit or delete it
-from the buttons under the message. If Claude Code has its settings, a plugin
+open, even if you close Ghostex, and until it goes out you can choose Edit
+message or Delete message in its ⋯ menu (on the phone, hold the message). If Claude Code has its settings, a plugin
 recommendation, or its background-agents list over the input box, sending closes
 it first (a recommendation is declined for now). When Claude Code shows a bug
 report or feedback it drafted by itself ("Bug report drafted: …" over its input
@@ -3338,8 +3445,8 @@ sessions, because Grok saves every model switch.
 When OMP asks to approve a tool call, the request appears as a card with OMP's
 own choices (Approve, Approve for this session when OMP offers it, Deny); click
 one to answer. Once you start typing in OMP's terminal, OMP turns the request
-into "Deny and send message", and the chat shows that as a terminal card that
-passes your keys to OMP.
+into "Deny and send message", and the chat then says OMP is waiting for tool
+approval: finish your answer in the terminal.
 A message you send to OMP or Pi while it works steers it, the way Enter does in
 its own terminal: the agent reads it at its next step, after the command it is
 running. To have it wait until the agent finishes its turn instead (OMP's and
@@ -3369,7 +3476,7 @@ Empryo ignores until you trust it shows a card with a Trust button, which runs
 Empryo has no model to use and when its provider rate-limits a turn. Slash
 commands sent from the chat show in it with what they printed. Commands that
 open an Empryo panel (`/router`, `/models`, `/settings` and the like) show a card
-while the panel is open, with Close panel and Terminal View; a message sent from
+while the panel is open, with Close panel and Open terminal; a message sent from
 the chat closes the panel first. The Ghostex phone app opens Empryo sessions in
 chat too, with the same cards, and offers Fork and Make Coordinator on them.
 The chat box always has two rows: your text on top, and below it the model with
@@ -3389,7 +3496,9 @@ beside the value on desktop, web and the phone; an all-digit number such as #123
 Mermaid diagrams an agent writes (a ```mermaid block) are drawn as diagrams in
 the desktop and mobile chats once the block is complete. Source switches to the
 diagram's text and Copy copies it. On desktop, the expand button opens a larger
-view you can zoom and pan. The web chat shows the diagram's source.
+view you can zoom and pan; on the phone, tap the diagram for a larger view and
+pinch to zoom. The phone needs internet to draw a diagram and shows its text
+without it. The web chat shows the diagram's text as a code block.
 
 Ghostex has three names for what agents show in the chat. **Ghostex visuals**
 (gx visuals) are charts, tables, stat tiles, and short text layouts drawn right
@@ -3407,8 +3516,7 @@ websites in your own signed-in Chrome with OpenCode Browse, which you set up you
 Settings > Browser Use (see OpenCode Browse below); Computer use, where it drives your desktop apps itself with Cua
 Driver (it reads the screen for each step, often with a screenshot, so it uses many more tokens
 than usual); Embedded Browser use, where it drives pages in Ghostex's own browser; Fix and prove, where the agent reproduces
-the problem first, then shows the same screenshot or test passing after its fix (it took the
-place of Show screenshots, whose pill still works); Second opinion, where an agent on another
+the problem first, then shows the same screenshot or test passing after its fix; Second opinion, where an agent on another
 model checks the answer and, when code changed, reviews the diff), Work (Triage,
 which puts issues, pull requests, tickets and messages on one Live page in Requests and Messages
 sections, with a decision per item. Messages since the last successful read are grouped by urgency
@@ -3427,7 +3535,7 @@ when done) and Custom, your own. Typing in the Filter Boosts field at the top of
 menu (it has the keyboard when the menu opens) keeps only the Boosts whose name or
 description has every word typed, across all sections; Up and Down move through them,
 Enter adds the highlighted one, and Escape empties the field, then closes the menu. The
-chips at the bottom of the menu jump to a section, and Edit… beside them opens Settings > Boosts. Pointing at a Boost shows a small
+chips at the bottom of the menu jump to a section, and Edit beside them opens Settings > Boosts. Pointing at a Boost shows a small
 preview of what comes back, with its whole description. You can also type `*` at the start of a word in the chat box
 to pick one, your own Boosts included (`*ch` finds Chart it; a space right after the `*` closes the list, so lists
 and sums type as before). A pick adds a Boost pill
@@ -3454,9 +3562,7 @@ how many issues they opened before, when it was opened, and the Ghostex version 
 Under it comes one plain sentence on what they hit; a Details fold holds their pictures and
 files, fixes or duplicates that may already cover it, the version gap, interest, and who owes
 the next reply.
-Old Triage messages pills open as Triage. Edited Triage messages instructions appear at
-the end of the Triage prompt, after your Triage requests edit or Ghostex's Triage prompt.
-You can edit the combined prompt or reset it from Settings > Boosts.
+You can edit its prompt or reset it from Settings > Boosts.
 
 Run `ghostex visual boosts triage-sources get --json` to see the saved picks and last-read
 times, or `ghostex visual boosts triage-sources set github gmail slack` to replace the picks.
@@ -3506,13 +3612,13 @@ mark it seen. Opened from Files instead, a page no agent published stays read-on
 page with no questions (a report or a mockup to look at) waits for you too: it
 ends with a "Reply about this page" box and a Seen button (which switches
 to Send to agent once you type a reply), and until you
-press it the page sits under **Statuses** in the list above the chat box (never in
-the pink "need you" count). Pressing Seen with no reply
+open it the page sits under **Finished** in the Inbox above the chat box (never in
+the pink "need you" count). Opening it moves it to Recent. Pressing Seen with no reply
 marks the page read and clears it from the list without sending a message to the
 agent; typing a reply sends your reply and marks the page seen, and its card then
-says Seen. Pages an agent showed before this came in don't wait. In that list,
-a page's row has **Seen** in its ⋯ menu (on the phone, swipe the row), which does
-the same without opening it, and **Mark everything as read** in the Inbox
+says Seen. Point at a page's row under Finished
+and click its check (on the phone, tap the check at the row's end) to mark it Seen
+without opening it, and **Mark everything as read** in the Inbox
 header's ⋯ marks every such page seen at once; either way the agent hears it with
 your next message and the page stays in the chat box's Resources pill. Mark
 everything as read shows a small toast just above the Inbox with **Undo**
@@ -3525,30 +3631,30 @@ questions, using `ghostex page retire` (`ghostex page --help`): it stops waiting
 in every chat that shows it, so it no longer keeps that chat's Needs you or
 holds up clearing its conversation. A page with
 questions shows "N of M answered" in its send bar: at the top on a computer, across
-from the window's round buttons (at the end of a long page, Submit is also right there
-under the last answer), and flat on the bottom edge on a phone, right above the
-keyboard while you type, so one tap on Submit sends (it
+from the window's round buttons, and flat on the bottom edge on a phone, right above the
+keyboard while you type. Submit is always in reach: on a computer it floats at the
+bottom right of the page, with a row of its own below the last answer, and on a phone
+it is in that bar, so one press sends (the count
 reads "N suggested" until you change something, then "1 answered · 21 suggested",
 counting the cards you touched yourself and the suggested picks you kept above
 them, and turns green once you have answered every question; the page's Inbox row
-counts the same), along with **Ask for changes** beside Skip all and Submit.
+counts the same), along with **Ask for changes**.
 In a narrow window, what does not fit moves into the ⋯ menu.
 You can also pick **Ask for changes…** (to send a note with your picks so far so the
 agent publishes a replacement in its place; the page closes as soon as you send it and
 the note goes out in the background, and if it can't be sent the page is back in your
-Inbox with what you wrote in the box) or **Withdraw page** (to take the page
-back immediately with a 10-second Undo before telling the agent) from the Inbox row's
-⋯ menu or the Live page's ⋯ menu. In the
-floating window, clicking outside it, its Hide button beside the close button,
-a link in it that opens in the app's browser, or opening another page puts the
-page aside instead of closing it. A hidden page keeps running: its pill in
-the row above the chat box shows its title and how many of its questions you
-answered, and clicking the pill brings the page back where it was, at
-its size, scrolled where you left it, with your picks and notes as they were.
-Pointing at the pill shows a small x that closes the page for good; what you
-picked stays saved with the page, so its card opens it again with your answers.
-Escape and the close button close it for good too, and so does sending its
-answers. Its header can open the page in your browser instead. Clicking a picture in the page opens it in a
+Inbox with what you wrote in the box; the box under the page is the chat box of the
+chat the note goes to, so `@` files, `$` skills, `*` Boosts, `+` agents, pasted or attached
+pictures and files and dictation work as they do there, while `/` lists skills only;
+Enter starts a new line and Cmd+Enter, or Ctrl+Enter on Windows and Linux, sends; a page
+opened in a browser tab or from a shared link has a simple text box instead) or **Dismiss** (to take the page off your Inbox without answering it; the agent
+hears of it with its next message, and Mark as unread under Recent brings it back for a day)
+from the Inbox row's ⋯ menu or the Live page's ⋯ menu. Versions before this one called that
+**Withdraw page**.
+A link in the popup that opens in the app's browser, or opening another page, hides
+the popup too. A hidden page keeps running and comes back scrolled where you left it, with
+your picks and notes as they were. Closing it (Escape, the close button or the x on its pill)
+keeps what you picked, so its card opens it again with your answers. Clicking a picture in the page opens it in a
 viewer inside the page, styled like the chat's image viewer: click or scroll to
 zoom, drag to pan, use the arrows near the edges (or the Left and Right keys) to
 step through the page's pictures, and Escape, the close button or a click beside
@@ -3581,7 +3687,7 @@ and a box below them where you can add a note or type your own answer. Recommend
 options start picked so you can send them as they are; typing in the box without
 picking a choice sends your text as an "Other" answer, and you can leave any question
 blank or click a choice again to clear it. A question you leave blank is sent to the agent as skipped, so it moves on
-without asking again, and Skip all sends with every question marked skipped (asking first whenever you have picks or notes, with no keyboard shortcut and without wiping your picks or text on the page). A
+without asking again. A
 form with more than one question also ends with an optional notes box
 for anything else you want the agent to know, and every Live page with questions ends
 with an "Anything else?" box just above its **Submit** button (**Send to agent** once
@@ -3589,9 +3695,11 @@ you have typed something), whatever the agent wrote.
 Recommended answers start picked, and one press of that button sends them as they are;
 they are never sent until you press it.
 On a Live page with five or more questions every card also has **Send this one**: it sends
-only that card, so the agent can start on it while you go through the rest. For five
-seconds you can press **Unsend**; then the card folds to one line that says Sent, then
-Working with a link to the thread that does it, then Finished with a link to the result.
+only that card, so the agent can start on it while you go through the rest. The card folds
+to one line right away and what you were reading stays where it is. For five seconds that
+line has **Unsend**, which opens the card again. The line says Sent, then Working with a
+link to the thread that does it, then Finished with a link to the result. A card that could
+not be sent opens again with your answer and says why.
 Until it is finished, **Change** on that line opens the card again and tells the agent what
 is different. Cards
 whose answers belong together go together (**Send both**). Submit then sends only the
@@ -3599,7 +3707,8 @@ cards you have not sent, and the page keeps its one row in the Inbox ("1 of 22 s
 can paste a picture (a screenshot or a copied image) into any note or text
 box, in a Ghostex form or page: it shows as an Image #1 pill (as a
 thumbnail you can remove in a page's "Anything else?" box) and goes to the
-agent with your answers, so it can open it. On a Live page the box you are
+agent with your answers, so it can open it. In a form on the phone, the photo
+button beside a box adds pictures from your photos. On a Live page the box you are
 typing in also has a paperclip, next to its microphone: it opens your computer's or
 phone's own picker, and each picture you choose goes in where the cursor is. Send (or Ctrl+Enter, Cmd+Enter
 on macOS, from anywhere in the form or page) delivers your answers to the agent
@@ -3609,7 +3718,10 @@ agent receives them after its current tool call when supported. Set
 **Send form answers** to After the turn (Settings > Chat > Power User Flags,
 `chatAnswersWaitForIdle`; Right away by default) to queue them until the turn ends.
 A queued card says what it waits for, and Remove takes your answers back so the
-form can be answered again. If a card or message left the queue but the
+form can be answered again. On the phone, what you send from a Live page while its
+computer can't be reached waits as an "Answers not sent yet" card in that chat and in the
+Inbox: the phone keeps trying for up to 24 hours, and Cancel stops it and keeps what you
+typed on the page. If a card or message left the queue but the
 conversation never shows it, it says so instead of spinning, and Remove clears
 it. When an agent writes its questions slightly off (a bare list of questions, a
 single question on its own, trailing commas or curly quotes), the chat still shows
@@ -3623,9 +3735,8 @@ page lists items and asks which ones, each item has its own checkbox (a round on
 one) and a Note right on its row, a long item folds behind Show more, and the question under the
 list shows only what you picked and its note box. A
 page works the same way: its card reads Answered once you send, and opening it
-again shows what you sent. The desktop's floating page window, a form's popup (the work dock's Open, the Resources
-list) and the phone's page and form sheet fade out and close once your answers are
-sent, and stay open on your answers with the error if they could not be; in the Files view or your browser the page stays open. Until you send,
+again shows what you sent. A form's popup closes as soon as you send, as a page's does; if the answers can't be sent,
+the chat shows a failed message with Retry. In the Files view or your browser the page stays open. Until you send,
 what you picked and typed is kept, in a form and on a page alike, even when
 you close the page or the chat, switch sessions, restart, or lose the connection
 to the page's computer for a while. Forms and pages that
@@ -3691,7 +3802,7 @@ the page's title).
 
 **Exported pages.** Any Live page can go to someone who doesn't use Ghostex.
 Choose Export page in the ⋯ menu at the top right of the page's card in the chat,
-or in the ⋯ menu at the top of the floating page window, and your browser downloads the exported page: one
+or in the ⋯ menu at the top of the floating page window, and pick where to save it: one
 HTML file with the page, its mockups and its questions, in the same look (light
 and dark), that opens in any browser and needs nothing else. Attach it to an
 email, a chat or an issue. The person answers it there (choices, Pick buttons,
@@ -3705,8 +3816,8 @@ sent from the page itself, and the page's card reads Answered. The answers go to
 the chat that published the page, even if you drop them in another chat, and
 answers from several people each reach the agent; answers to a page from another
 computer go to the chat you drop them in, under the page's title. Pictures can't
-be pasted into an exported page. On the phone, a page's card has Export and
-Import answers, and the page sheet has an Export button: Export shares the file
+be pasted into an exported page. On the phone, Export page and Import answers are in the ⋯ menu
+of the page's card and of the open page: Export shares the file
 on an iPhone and saves it in a folder you pick on Android, and pasting the
 answers into the chat box and sending works there too. The floating page
 window's ⋯ menu also holds Open in browser. Command: `ghostex visual export <file.html or
@@ -3737,24 +3848,23 @@ is on, it shows the 5h limit, the 7d limit and Context used until you pin
 something else (Cursor shows Context used; Hermes Context used, Cost, Tokens and
 Session time; Pi Context used, Cost and Tokens). To change it, star items in
 Customize session details (the button at the bottom of the Session details
-panel); hover the status line and click the pen after its last item to open it
+panel); hover the status line and click the pen at its right end to open it
 again. Its More group, folded at first, holds what Ghostex already shows
 elsewhere (Model, Thinking, Session title, Repository, Folder, Branch, Pull
 request, Lines changed, the agent's version) and the agent's own settings
 (Agent, Output style, Provider, Sandbox, Approval policy, Parent thread,
-Worktree, Max Mode, Auto-run); none of them is pinned unless you pin it, and
-pins of them made before this change were removed once. Every other chat agent
+Worktree, Max Mode, Auto-run); none of them is pinned unless you pin it. Every other chat agent
 (Freebuff, OMP, Grok Build, Antigravity, OpenCode, ZCode) has only rows Ghostex
 already shows, so it has no status line. A line whose pinned items this agent
-never reports takes no room. Your own pins are never overwritten otherwise. The
+never reports takes no room. The
 phone shows the line
 the chat's computer shows: what you pinned in the Ghostex app on that computer,
 for each agent, picked up when a chat opens or catches up. The phone's own pins
 are used only with a computer that has no Ghostex app or runs an older Ghostex.
 Reset to recommended returns to the pins above.
 Items without a value are hidden until their data is available again;
-your starred selections stay saved. Wrapped rows are centered and balanced where
-space allows, with separators only between items on the same row.
+your starred selections stay saved. The line is always one row: when it is wider than the
+chat, scroll over it to see the rest.
 To show something of your own in a Claude chat's status line (the account
 you run on, a badge your terminal status line prints), turn on Advanced in
 Settings > Experience, turn on Settings > Agents > Claude Code > Chat > Run a
@@ -3793,6 +3903,7 @@ Sending an answer or explicitly dismissing its question clears that saved answer
 a failed send keeps it available to retry.
 Paste images into an answer to add numbered image references and the same
 clickable thumbnails as the composer. The references stay with the saved answer.
+On the phone, the photo button beside the answer box adds pictures.
 
 Press Ctrl+Shift+Down to scroll the focused chat to the bottom, including while
 typing. When you scroll up, a round down-arrow button (Scroll to bottom) floats at
@@ -3849,8 +3960,8 @@ Sending in a new chat shows your message immediately in the conversation while
 Ghostex waits for the agent to be ready. It appears once, with a spinner beside the
 bubble's bottom-left corner while it waits; you can retry or remove it if delivery fails.
 A message sent while the agent is still working shows a play button there instead:
-click it (tap it on the phone) to interrupt the agent so it takes that message right away. For Claude
-Code and Grok Build, Unsend (the arrow left of the play button, also in the message's ⋯
+click it (tap it on the phone) to interrupt the agent so it takes that message right away. In Terminal-based Claude
+Code and Grok Build chats, Unsend (the arrow left of the play button, also in the message's ⋯
 menu and in the menu you get by holding the message on the phone) takes it out of the agent's queue
 and adds its text and pictures to your chat draft instead, unsent. Pressing Up in an empty chat box
 brings back the messages you sent earlier in this chat, newest first (Down goes forward again); it
@@ -3859,12 +3970,13 @@ Advanced, then turn on **Queue while working** under Settings > Chat > Power Use
 (`chatQueueWhileWorking`, off by default). On the phone, choose Advanced in Experience and open
 Settings > Advanced > Chat. The choice syncs and stays in effect if you change Experience.
 While the agent works, the Send arrow becomes a clock. Click it or use your usual send shortcut
-to queue a message for the next turn. For immediate delivery choose **Send now** by right-clicking
+to queue a message for the next turn; it goes when the reply ends, even if background agents still run. For immediate delivery choose **Send now** by right-clicking
 the clock or holding it on the phone. Idle sends, form answers and side chats keep their usual behavior.
-Queued prompts stay in the list above the input. Tab in the chat box queues what you typed (holding Send and Queue in Send's popup do too);
+Queued prompts stay in the list above the input, also when you reopen the chat
+or continue on another device. Tab in the chat box queues what you typed (holding Send and Queue in Send's popup do too);
 Settings > Chat Box > Tab to queue off (`chatTabQueues`, a Power User Flag) stops Tab from queueing, and the
-placeholder and Send's popup stop naming Tab. Settings > Chat Box > Auto List (`chatAutoList`, a Power User Flag, off by default) continues lists: Shift+Enter on a numbered or bulleted line starts the next item, and on an empty item ends the list; the phone's return key does the same. This also applies when reopening the chat
-or continuing on another device. A message that has waited about a minute says why under it, for
+placeholder and Send's popup stop naming Tab. Settings > Chat Box > Auto List (`chatAutoList`, a Power User Flag, off by default) continues lists: Shift+Enter on a numbered or bulleted line starts the next item, and on an empty item ends the list; the phone's return key does the same.
+A message that has waited about a minute says why under it, for
 example that the agent is still working, is waiting for your answer, or that its input box can't
 be read yet; in that last case Ghostex keeps trying on its own and, if it still can't deliver after
 a few minutes, marks the message Not sent with Retry. When the agent is idle and its input box still
@@ -3872,6 +3984,10 @@ hasn't come back after about four minutes, Ghostex reloads the agent on its own 
 Full Reload does, and the message goes in once the new input box is ready. It does not reload an
 agent that is in the middle of a turn, is waiting for an answer, shows background tasks, or was
 already restarted automatically in the last ten minutes.
+A queued message marked Not sent doesn't stop the ones behind it that don't depend on it, such as
+your Inbox answers and messages from other agents. Messages you queued after it show Held back
+until you retry or remove it. If Ghostex restarts while a queued message is going out, it checks
+the chat and sends the message again only if the agent doesn't have it.
 If the agent itself has exited, your next message starts it again on the same conversation. When it
 exits again within ten minutes, the chat says so and shows Restart; messages you send wait and go
 out after the restart (or on their own once the ten minutes are over).
@@ -3880,7 +3996,8 @@ under it saying Not sent and why, with the main actions as buttons and the rest 
 its ⋯ menu. Retry sends it again, Fix it restarts the agent on its conversation and
 then sends it, Start fresh starts the agent over when it has no conversation to
 resume, Terminal view shows what the agent is showing, Edit puts the words back in
-the chat box and Remove drops the message. If a message you retried fails again,
+the chat box and Remove drops the message. Details, when the card has it, shows
+the full technical reason. If a message you retried fails again,
 the card says Still not sent and offers Fix it first. A message still waiting says
 why on the same card. Every notice in the chat has the same calm look: only its
 icon is coloured, red when something failed and amber when it waits for you. The session gets a
@@ -3888,8 +4005,9 @@ red dot in the sidebar and a Not sent row in Notifications until you deal with
 it. A mode the session cannot use is greyed out in the Mode menu, with how to
 turn it on.
 While the agent works, a one-line card just above the chat box says what it is
-doing: the running tool's description (or its command) while a tool runs, and a
-working word such as "Considering…" between tools. The conversation ends above the
+doing: the running tool's description (or its command) while a tool runs, and
+"Thinking…" between tools (Varied thinking words in Settings > Chat Transcript > Power User
+Flags, off by default, shows a different playful word for each reply; `chatVariedWorkingWords`). The conversation ends above the
 card, so nothing in the chat ever scrolls under it; at the bottom of the chat it
 reads as the last thing in it. When the turn ends the card reads "Worked for 2m 13s"
 for a minute and then goes, and that turn's fold reads "Previous turn" beside its
@@ -3897,11 +4015,11 @@ counts, so the time appears once. On the computer, a coordinator's chat with its
 list above the chat box has no card: the same line sits at the left of the list's
 header. The agent's subagents, its task list,
 a coordinator's threads and the commands still running in the background are
-small pills on that card (Workers, Tasks, Subagents, Background), each with a
-count, also while the agent is idle; the Scroll to bottom and "?" buttons and an
-armed Delayed Send sit to their left. A long label is cut with "…" so the pills
-keep their full size; hover it to read all of it (on the phone, press and hold the
-card). The card itself does not open: click or tap a pill to open its list in a
+small pills at the right of the strip along the top of the chat box (Workers, Tasks,
+Subagents, Background), each with a count, also while the agent is idle; the "?" button
+and an armed Delayed Send are in the same strip. A long label on the card is cut with "…";
+hover it to read all of it (on the phone, press and hold the
+card). Click or tap a pill to open its list in a
 menu (a sheet on the phone) that opens upward from the chat box's top edge, lined
 up with the pill you clicked: its right edge on the pill's, or its left edge for a
 pill in the left half of the box, shifted to stay inside the box. On the computer, in a chat that has the Session
@@ -3966,7 +4084,7 @@ others it is 80% of it: 196K for Codex with 272K, 174K for Grok Build with 256K,
 and lists each agent's size. On the card,
 Don't ask again: This chat stops it in that chat for good, and Always sets Never. Your last pick is
 kept for every project and chat on that computer (`compactBeforeSendingChoice`). On the phone
-the row is under Settings > Chat > Every agent. Settings: `compactBeforeSendingAbove`,
+the row is under Settings > Computer > Agents > Every agent. Settings: `compactBeforeSendingAbove`,
 `offerCompactBeforeSending`.
 Quick Compact (Settings > Extensions, on Staff picks and the Beta tab, on by default) makes
 compacting take seconds in Native Claude and Codex chats, also in the middle of a long job. For
@@ -4046,12 +4164,14 @@ to read the notes. On the phone the card shows the most serious note's severity 
 other notes there are.
 Chat follows the app theme by default. In Settings > Themes > Chat colours, set Chat theme to Light, Dark, or System for a separate appearance, or choose Follow app to use the main Appearance (`sessionChatTheme`, `sidebarTheme`).
 
-The chat's size follows Scale in Settings > Size & Zoom (see Appearance and app): Scale sizes the chat together with the sidebar, Files and the terminal text, and with Scale areas separately on, Chat zoom (%) sizes it alone, including messages, controls, and the prompt composer, from 70% to 200% in 5% steps (`sessionChatZoomPercent`). With a chat focused, Cmd+= and Cmd+- (Ctrl on Windows and Linux) step whichever of the two applies, so every chat changes size together and the new level is saved; Cmd+0 sets it back to 100%.
+The chat's size follows Scale in Settings > Size & Zoom (see Appearance and app): Scale sizes the chat together with the sidebar, Files and the terminal text, and with Scale areas separately on, Chat zoom (%) sizes it alone, including messages, controls, the prompt composer and the full screen Inbox, from 70% to 200% in 5% steps (`sessionChatZoomPercent`). With a chat focused, Cmd+= and Cmd+- (Ctrl on Windows and Linux) step whichever of the two applies, so every chat changes size together and the new level is saved; Cmd+0 sets it back to 100%.
 
 To search a chat, press Cmd+F (Ctrl+F on Windows and Linux) with the chat focused, including while typing in the chat box. Only what you can see is searched: text inside a folded turn, tool group, thinking or collapsed card, or the hidden part of a long message behind Show more, is skipped until you open it. Every matching word is highlighted, the current one more strongly, and the counter shows which match you are on. The search starts at the newest match, the one nearest the bottom of the chat, and counts from there (1/42 is the newest; a + after the total means older messages aren't loaded yet): Shift+Enter or the up arrow goes to the previous, older match (loading older messages when it needs them), Enter or the down arrow back toward the newest, and the chat scrolls to it. Escape or the close button ends the search and returns you to the chat box. On the phone, Search Conversation in the session's menu opens the same search.
 
-Toggle chat and terminal for a session with one click on the pane header or
-the pane hotkey. Compatible agents can default to chat. On macOS and Linux,
+In a Terminal-based chat, the terminal button in the chat box (or Terminal View in its
+More actions menu) shows the agent's terminal, and Chat View in the bar under the terminal
+brings the chat back. Toggle Chat View does both: Option+G on a Mac, Alt+G on Windows and
+Linux (`toggleChatView`). Compatible agents can default to chat. On macOS and Linux,
 Ghostex can release unused terminal viewers for persistent sessions and load them
 again when needed. The agent keeps running while you use Chat or another project;
 returning to Terminal reconnects to the same running session. This does not sleep
@@ -4125,13 +4245,6 @@ through three zoom levels, the last one showing it pixel for pixel, and once mor
 it to the fitted size; the cursor shows whether the next click still zooms. Each step keeps the
 spot you clicked under the pointer, and dragging a zoomed picture moves it around.
 Disabled Code and Files views are omitted from the menu.
-Hosts without an editor copy the path on click.
-Click the card background, circle, or change counts to expand or collapse the full diff.
-Only clicks directly on the path or filename open the file. The
-circle's center turns white on hover. An open code preview and its left rail
-also toggle the diff. After expanding or collapsing, the header stays visible;
-chat scrolls to it if needed. This covers Claude's Write and Edit tools and Codex's apply_patch
-changes.
 
 More actions > View picks one view for the chat: Summary, Normal or Detailed.
 Picking one turns the others off, and the View row names the one in use.
@@ -4167,11 +4280,11 @@ While the agent is working, its thinking shows as a closed "Thinking…" card wi
 
 Show thinking in grey (Settings > Text & Fonts > Power User Flags, on by default) shows the agent's thinking in grey, so it reads apart from the agent's replies, which Text strength sets how bright (`sessionChatMutedThinking`); the phone has its own switch, Grey thinking, in its Settings > Chat, off by default.
 
-Tool call lines (Settings > Extensions > Staff picks or Beta, off by default; on the phone, Settings > Chat > Tool call lines) draw each run of an agent's tool calls as one quiet line with no box: its tools' icons, the running call's own words while it runs (with "+2 more" for the run's other calls), then the call's words for a run of one or "Used 3 tools" for a longer run, with a red "1 failed" count and the time. Click (or tap) the line to see its calls as rows, each in its tense with its result and time and the reason for a failure; Detailed view opens every line and Normal keeps them shut, and a call waiting for your approval opens its line. Opening a call shows its output's first 12 lines and a Show all button for the rest. A run that starts a background task, or reports one ending, stays as rows (`chatToolCallLines`).
+Tool call lines (Settings > Extensions > Staff picks or Beta, off by default; on the phone, Settings > This phone > Chat > Tool call lines) draw each run of an agent's tool calls as one quiet line with no box: its tools' icons, the running call's own words while it runs (with "+2 more" for the run's other calls), then the call's words for a run of one or "Used 3 tools" for a longer run, with a red "1 failed" count and the time. Click (or tap) the line to see its calls as rows, each in its tense with its result and time and the reason for a failure; Detailed view opens every line and Normal keeps them shut, and a call waiting for your approval opens its line. Opening a call shows its output's first 12 lines and a Show all button for the rest. A run that starts a background task, or reports one ending, stays as rows (`chatToolCallLines`).
 
 A call that is still running shows a light sweeping across its words in every look: the tool rows and Tool call lines.
 
-**Steps only you can do (Needs you to-dos).** When an agent hits a step only you can do (a sudo command, a tap on your phone, a sign-in, a check by eye), it puts it in the list above the chat box as a to-do, on its own, without being asked. The to-do says what to do; a command to run shows under it as a chip, and clicking (or tapping) the chip copies it (Copy command is also in the row's ⋯ menu, or its long-press menu on the phone). Press Done when you've done it, pick one of its answers if the agent offered some (such as Works or Something's off; an answer with a small "i" on it has a short explanation you read by hovering the "i", or tapping it on the phone), or press Reply to say something else; the agent gets "Q61: Done" (or your words) as a message, after its current turn if it is working. Dismiss in the row's menu takes it away. A to-do stays until you answer it or the agent sees it done itself, even if you clear the chat, and it turns the session's sidebar dot pink and alerts you like an open question does (Settings > Notifications decides). In a coordinator's worker, the to-do goes to the coordinator's Needs you list instead, and your answer still reaches the worker. Agents use `ghostex needs-you add "<what to do>" [--command "…"] [--answer "<label>" --answer-detail "<label>=<explanation>"]`, `ghostex needs-you list`, `ghostex needs-you done Q<n>` and `ghostex needs-you drop Q<n>`.
+**Steps only you can do (Needs you to-dos).** When an agent hits a step only you can do (a sudo command, a tap on your phone, a sign-in, a check by eye), it puts it in the list above the chat box as a to-do, on its own, without being asked. The to-do says what to do; a command to run shows under it as a chip, and clicking (or tapping) the chip copies it (Copy command is also in the row's ⋯ menu, or its long-press menu on the phone). Press Done when you've done it, pick one of its answers if the agent offered some (such as Works or Something's off; an answer with a small "i" on it has a short explanation you read by hovering the "i", or tapping it on the phone), or press Reply to say something else; the agent gets "Q61: Done" (or your words) as a message, after its current turn if it is working. Dismiss in the row's ⋯ menu takes it away without doing it. A to-do stays until you answer it or the agent sees it done itself, even if you clear the chat, and it turns the session's sidebar dot pink and alerts you like an open question does (Settings > Notifications decides). In a coordinator's worker, the to-do goes to the coordinator's Needs you list instead, and your answer still reaches the worker. Agents use `ghostex needs-you add "<what to do>" [--command "…"] [--answer "<label>" --answer-detail "<label>=<explanation>"]`, `ghostex needs-you list`, `ghostex needs-you done Q<n>` and `ghostex needs-you drop Q<n>`.
 
 To-do and status details link bare file paths the way chat does. To link a local path containing spaces, use `[Report](</absolute/path with spaces/report.html>)` in `--detail`.
 
@@ -4179,7 +4292,7 @@ To-do and status details link bare file paths the way chat does. To link a local
 
 Chat look (Settings > Chat Transcript, beside a preview of the chat) has four opt-in settings for a quieter, Slack or Claude Code style chat. With all four at Default the chat looks as it always has. Message layout set to Left aligned starts every message at the same left edge instead of putting yours on the right. Your messages set to Band puts yours on a soft full-width strip and also left-aligns them. Chat box matches transcript width (Settings > Chat Box, shown while Transcript width is a percentage) makes the chat box as wide as the transcript when Transcript width is set to a percentage (computer only). Message spacing set to Compact puts messages closer together and keeps a small row under each message for its time and ⋯ menu; on the phone that row shows the time. Agent replies in a bubble (Settings > Chat Transcript, off by default) draws each agent reply in a grey bubble, like your own messages, so several replies stand apart from the work around them and from each other. Show who sent each message (Settings > Chat Transcript, off by default) puts the agent's logo, name and model ("Claude · Opus 5.5") above each final reply and a quiet "You" above your own messages; the work in between stays unmarked, and it works with or without reply bubbles. On a tablet (an iPad, or an Android tablet) the phone's transcript uses the full width by default; with Custom Transcript Width on (Settings > Advanced on the phone), its percentage applies instead, and phones keep the standard column. The phone follows the computer's choices for all but the chat box width, and picks up a changed look the next time a chat opens or catches up after a lost connection (`chatMessageLayout`, `chatUserMessageStyle`, `chatComposerMatchesTranscriptWidth`, `chatMessageSpacing`, `chatAgentReplyBubble`, `chatShowMessageSender`).
 
-Quiet View makes a chat read as the conversation: your messages, the agent's replies, Live pages and forms, questions and your answers, approvals waiting on you, errors and messages that were not sent stay in view, and everything between two of them (reports from threads, messages sent to them, tool calls, the line that says which work items changed, turns that ended without a reply) folds into one quiet line that counts it, for example "3 reports · 1 message sent · 3 tool calls · 1 item updated". Click the line to see all of it in order, as the full chat shows it; an open line drops its counts and says only "Working", how long the agent worked, or "Reports", since what it holds is in view. Inside, a single turn's card says what it did ("4 tool calls") instead of repeating the time, and when the line holds several turns their tool calls sit right under it, with a small "Then · 22s" mark where the agent picked up again. A line with nothing inside, such as a quick reply that took no tool calls, has no arrow and does not open. Click it again to shut it. While the agent works the line counts up instead of the cards piling up. Every chat opens in Quiet View; More actions > View > Quiet View turns it on or off for any chat, and the chat remembers that choice. When a chat's view differs from its default, a small Quiet view or Full view chip at the left of the chat box's pill row switches it back in one click. Summary view, which folds more, wins while it is on, and Detailed view is Quiet View with every line open. Agent work Reduced and Quiet and the Tool call cards preview are gone: Quiet View replaced them, and a chat that used one of them opens in Quiet View. Settings > Coordinators has Coordinators open in Quiet View (on), and Settings > Chat Transcript has Other chats open in Quiet View (on; turn it off to have other chats open in the full Normal view), and Expand the last turn in Quiet View (on), which shows the work after the newest reply, or the running turn, open until a newer reply comes. Quiet View is on the computer, in Ghostex in a browser and on the phone, which follows the computer's three settings and has the same Quiet View row in its chat box's More actions > View; with a computer on an older Ghostex the phone shows the full chat (`chatQuietViewCoordinators`, `chatQuietViewChats`, `chatQuietViewExpandLast`).
+Quiet View makes a chat read as the conversation: your messages, the agent's replies, Live pages and forms, questions, your answers (one small line each time you answered; click it to see them), approvals waiting on you, errors and messages that were not sent stay in view, and everything between two of them (reports from threads, messages sent to them, tool calls, the line that says which work items changed, turns that ended without a reply) folds into one quiet line that counts it, for example "3 reports · 1 message sent · 3 tool calls · 1 item updated". Click the line to see all of it in order, as the full chat shows it; an open line drops its counts and says only "Working", how long the agent worked, or "Reports", since what it holds is in view. Inside, a single turn's card says what it did ("4 tool calls") instead of repeating the time, and when the line holds several turns their tool calls sit right under it, with a small "Then · 22s" mark where the agent picked up again. A line with nothing inside, such as a quick reply that took no tool calls, has no arrow and does not open. Click it again to shut it. While the agent works the line counts up instead of the cards piling up. Every chat opens in Quiet View; More actions > View > Quiet View turns it on or off for any chat, and the chat remembers that choice. When a chat's view differs from its default, a small Quiet view or Full view chip at the left of the chat box's pill row switches it back in one click. Summary view, which folds more, wins while it is on, and Detailed view is Quiet View with every line open. Settings > Coordinators has Coordinators open in Quiet View (on), and Settings > Chat Transcript has Other chats open in Quiet View (on; turn it off to have other chats open in the full Normal view), and Expand the last turn in Quiet View (on), which shows the work after the newest reply, or the running turn, open until a newer reply comes. Calm Quiet View (Settings > Chat Transcript > Power User Flags, off by default) keeps the work in progress as one line with its time, and lines name only their reports until you open them (`chatQuietViewCalm`). Quiet View is on the computer, in Ghostex in a browser and on the phone, which follows the computer's three settings and has the same Quiet View row in its chat box's More actions > View; with a computer on an older Ghostex the phone shows the full chat (`chatQuietViewCoordinators`, `chatQuietViewChats`, `chatQuietViewExpandLast`).
 
 Marked handovers: your coordinators and their threads begin each part of the reply
 they hand back with a marker (a coordinator's work items show above the chat box and in the Work panel either way, see Coordinators). What happened comes first: ✅ Done, 🚀 Shipped,
@@ -4193,10 +4306,7 @@ news). A coordinator writes each reply as these sections with bullets under them
 its Needs you or Blocked is also a question or to-do waiting above the chat box, named by its tag,
 so you always have something to answer. A thread marks its report to its
 coordinator under all three. An agent the setting does not cover writes as usual. Every session
-reaches Claude Code, Codex and ZCode; coordinators get it through their guide. This used to be
-a switch, Marked handovers in every session, plus the advanced Coordinators answer without markers:
-the switch on is now Every session, off is Coordinators only, and coordinators that answered without
-markers are now Off. A change applies
+reaches the same agents as Tell agents about Ghostex (below), but never GBots. A change applies
 to sessions started or resumed afterwards, and to a coordinator from the next message it gets; a running agent keeps the
 instructions it started with until it is resumed. The chat colours each marked section by
 its kind, in the style picked under Marked sections style right below the
@@ -4205,7 +4315,7 @@ badge naming the kind; the eye button next to it previews all three side by
 side. Show marker emojis, under it and off by default (an advanced setting, not recommended), adds the marker emoji
 to every style; while it is off the colour and the label show the kind.
 Copying a message still gives the agent's own text. The phone app sets both in
-its own Settings > Chat > Marked sections, which also offers Plain text.
+its own Settings > This phone > Chat > Marked handovers, which also offers Plain text.
 Heading colour strength (Settings > Chat > Marked handovers, under the style, an advanced setting, 0% to 100%, default 30%) sets how strongly the coloured headings stand out: lower values fade them toward the normal text colour, and 0% leaves plain bold text; the phone follows the computer's value.
 Settings: `markedHandovers` (`off`, `coordinators`, `all`), `markedHandoversStyle` (`labels`, `rule`,
 `badge`), `markedHandoversEmoji`, `markedHandoversHeadingStrength`.
@@ -4242,8 +4352,8 @@ when the box is empty again. Clicking it has your Background model
 (Settings > Background model, a small, cheap model such as Claude Haiku or Codex's mini
 model) read the session's last 30 agent messages (and your messages between
 them) and opens a card above the chat box that says what
-the session is working on, then what needs you, what is blocked, in progress,
-done, untested, kicked off or shipped, coloured like marked handovers. It takes
+the session is working on, then what is done, shipped, in progress or untested,
+and last what is blocked and what needs you, coloured like marked handovers. It takes
 a few seconds; Refresh writes a fresh one, Copy copies it, and Close or the
 button again closes it. Nothing is sent to the session's own agent. If the
 Background model's agent is not installed, the card says so; pick another one
@@ -4252,8 +4362,8 @@ in Settings > Background model. While the Background model is Off, the card says
 Session details panel: always on, for every agent chat. The Session Details
 button at the top right of the window, next to the ⋯ menu, is a small context
 ring with its percentage; point at it to see the context's tokens ("250k / 1m"),
-and click it to show or hide the panel of the chat you are in (one switch for
-the whole app, remembered across restarts). To take the button off the header,
+and click it to show or hide the panel of the chat you are in (each chat remembers
+its own choice, also across restarts). To take the button off the header,
 right-click it and pick Unpin from header: it moves into the header's ⋯ menu,
 which still opens the panel, and the pin on its row puts it
 back. It opens in the same spot as the
@@ -4261,21 +4371,22 @@ Work panel, at the same width: when the chat is wide enough the panel sits on
 its right as its own column and the conversation moves over to make room; when
 it is too narrow the panel opens as a floating card under the ring, and a click
 on the chat closes it. Opening Session details while the Work panel is open
-swaps one for the other in place. On the phone the same ring sits in the chat's
-header and opens the cards as a sheet (Changes opens the phone's Changes view).
+swaps one for the other in place. On the phone the same ring is the last
+pill in the strip above the chat box and opens the cards as a sheet, at the Context card
+(Changes opens the phone's Changes view).
 The panel has two parts, Overview and then Limits, two areas one under the
 other, both open at first, on the computer and the phone alike; click or tap an
 area's title to fold or unfold it, and Ghostex remembers each one for the whole
 app, so the panel opens the way you left it in any chat. On the computer
 the chat box has no context ring (the header's button is where the context use
-shows); on the phone the chat box's ring opens the panel at the Context card. A
-chat without the panel has Context window in More actions > More.
+shows). A chat without the panel has Context window in More actions > More.
 
 Overview holds Environment (the computer, by its icon and name, or the
 box the session runs in, its folder and account, the agent's version, and how much memory
 the session's processes use while it runs on this computer); Changes (the branch, then lines
 changed on it against main, uncommitted edits included, with Commit, Create PR or View
-PR); Context (how full the context window is, with Claude's own breakdown into
+PR; the phone shows only View PR); Related (chats this one was forked from, its forks, side
+chats, and chats handed over to it; click one to open it); Context (how full the context window is, with Claude's own breakdown into
 messages, memory files, skills, tools and free space; it starts folded, still
 showing how full the window is, its bar and Compact context, and clicking its
 title shows the breakdown, a choice Ghostex remembers; Ghostex asks a silent read-only copy
@@ -4286,10 +4397,10 @@ the panel, and the pill hides while the panel shows); Connectors (your workspace
 connected apps and every MCP server the session loaded, green when ready, amber
 while connecting or needing a sign-in; Manage opens Settings > Connectors);
 Skills (the ones the session used, then all of them; click one to open it in
-Agents Hub); Memory files (the CLAUDE.md and AGENTS.md files Claude loaded;
+Agents Hub, or its file when it belongs to the project or a plugin); Memory files (the CLAUDE.md and AGENTS.md files Claude loaded;
 click to open); Background tasks (its title row says how many are running and has
 a Stop all button; then each running command with its latest activity line, time
-and a stop button, then the finished ones; clicking the chat's Background pill
+and, for Claude and OpenCode, a stop button, then the finished ones; clicking the chat's Background pill
 opens the panel scrolled to this card and flashes its outline or, without the
 panel or on the phone, opens the Background menu with each task's latest activity
 line and a Stop background work row for agents that support stopping background
@@ -4300,7 +4411,7 @@ rows that read Watching, has no stop button: ask Claude to stop it); and Agent
 (the agent's other settings). Limits holds Plan limits (each limit with when it
 resets), Cost and time and Cache, each showing every row the agent reports, and
 a Customize session details button, which picks what the Chat Status Line pins. A card's title folds
-it, except Context. Claude task list (Settings > Agents > Power User Flags, on by
+it, except Agent. Claude task list (Settings > Agents > Power User Flags, on by
 default) starts Claude with its task list tools, which
 recent Claude models only get when Ghostex asks; it applies to Claude sessions
 started or woken afterwards. Claude only for now. Settings:
@@ -4346,20 +4457,20 @@ through right away) and delivers them in arrival order once compaction finishes 
 coordinator is idle. Expand Claude Code's row in
 Settings > Agents: its Context group has Compact idle chats automatically (on by
 default), its own Compact chats above (Inherit by default), Compact workers before giving them more work (on by
-default; a worker as big as Compact chats above under Defaults, once it has been idle longer than Claude's 5-minute or 1-hour cache, or 30 minutes for Codex) and Use a 1-hour
+default, shown with the page's Power User Flags, which appear once you pick Advanced in Settings > Experience; a worker as big as Compact chats above under Defaults, once it has been idle longer than Claude's 5-minute or 1-hour cache, or 30 minutes for Codex) and Use a 1-hour
 prompt cache (off by default). Idle compaction runs only on a 1-hour cache, which a Claude subscription gets; an
 API key, Bedrock, Vertex or Foundry gets 5 minutes unless Use a 1-hour prompt cache (in Claude Code's row, shown with the page's Power User Flags, and only where Claude runs on one of those or it is already on) is on, and
 1-hour cache writes cost more. Ghostex passes a value to Claude only once you have changed it in
 Ghostex (then it wins over your Claude settings files, even when it matches Claude's default); one
 you never touched leaves your own Claude settings in charge. They apply to Claude sessions started
-or resumed afterwards. On the phone they are in Settings › Chat › Claude Code, for the computer
-picked there (a computer needs this Ghostex version or later). The Session details Cache card shows
+or resumed afterwards. On the phone they are in Settings › Computer › Agents, on Claude Code's own page (Compact chats above and Offer to compact before sending are on Agents itself), for the computer
+picked there. The Session details Cache card shows
 the cache length, when the chat will be compacted if it stays idle, or that a 5-minute cache never
 compacts while idle. Antigravity, OpenCode and Grok Build do not compact an idle chat themselves, so
 Ghostex does it for them: a chat of theirs at or above Compact chats above that has sat idle for 25
 minutes (counted from the end of its last turn) gets the agent's own compact command, once. It raises no notification and leaves the chat read or
 unread as it was. Each of the three has Compact idle chats automatically (on by default) in its row's Context group in
-Settings > Agents; a custom agent that works like one of them follows that agent's settings.
+Settings > Agents, shown with the page's Power User Flags; a custom agent that works like one of them follows that agent's settings.
 Compact chats above, under Defaults on Settings > Agents, is the size at and above which a chat
 counts as long for every agent (100K to 500K, 200K by default): idle chats are compacted, and
 Ghostex compacts before carrying a session on. The card before sending has a size of its own, Offer
@@ -4384,8 +4495,8 @@ the model's recommended compaction target (about 370K for Claude in a 1M chat, s
 or pressed stays yours. The line's three dots turn that kind of compaction off for every chat it
 covers, with Undo, and open its setting. Turning it off counts for the open chat at once, except for
 a Terminal-based Claude chat, which keeps it until you reopen it; the line says so. Ghostex has no switch for
-an agent that compacts by itself. Compactions from before
-this version, whose reason was never recorded, say only Chat compacted. On the phone the line and
+an agent that compacts by itself. Older compactions
+whose reason was never recorded say only Chat compacted. On the phone the line and
 its menu are the same.
 
 Files & Links: More actions > Files & Links (or its shortcut, Option+Ctrl+L
@@ -4402,7 +4513,7 @@ listed once, newest first, with how often and when it was first and last
 mentioned, and a filter box appears once the list is long. Click an item to
 open it: a picture in the image preview, a file the way a file link in the chat
 opens, a link in the browser. First and Last (or Show) scroll the chat to the
-message that mentioned it; on the phone, hold a row to see them. In an
+message that mentioned it; on the phone, hold a row to see them. In a
 coordinator's chat the list also covers every one of its threads, done ones
 included, grouped by thread title, and Open thread opens the thread that
 mentioned the item. Agents can read the same list with `ghostex
@@ -4471,10 +4582,10 @@ chat's own agent; the row scrolls sideways when they do not all fit). In a new
 chat, before the first message, every agent you can start gets its own tab, a
 second Claude such as Claude (work) too, and picking there starts the chat with
 that agent; an agent whose models Ghostex can't list has one **Start with**
-row and starts on its own default model,
-a **+** at the row's right end that opens Settings > Agents (on the phone, the
-computer's Agent CLIs) to install or turn on more, the models of the chosen tab (starred ones
-first, in alphabetical order, then the rest in their usual order),
+row and starts on its own default model.
+A **+** at the row's right end opens Settings > Agents (on the phone, the
+computer's Agent CLIs) to install or turn on more. Below are the models of the chosen tab (starred ones
+first, in alphabetical order, then the rest in their usual order)
 and a row of controls along the bottom. Use the brain to choose reasoning,
 the bolt to switch Fast mode and the map to switch Codex Plan mode. The chart
 bars appear only when you can switch context windows. When space is tight,
@@ -4549,7 +4660,7 @@ This chat only, a click (and Enter) changes only this session and a right-click
 putting Use in this session or Save as default first.
 Session-only picks work for Claude, Codex (version 0.157 or newer)
 and OpenCode: other agents' own model pickers always save the choice as the
-default, except Hermes, Pi, and OMP, whose picks never change a default (below).
+default, except Hermes, Pi, OMP, Kiro CLI, fx and Muse Code, whose picks never change a default.
 
 In a Hermes chat the picker has one tab, named after the bot (for example Harry):
 the bot's default model first, then the other models its sessions have used, most
@@ -4601,12 +4712,12 @@ set as soon as Empryo is up, and your first message waits until it is.
 On the phone, tapping the model pill opens the same picker as a sheet, without
 keyboard shortcuts. Tap a model to highlight it; the Reasoning button at
 the bottom sets its level. Then tap Use in this session, or Save as
-default to also make it the agent's default for new sessions (agents other than
-Claude show a single Apply button, which saves the default; in a Hermes, Pi, or
+default to also make it the agent's default for new sessions (Claude, Codex and
+OpenCode chats show both; other agents show a single Apply button, which saves the default; in a Hermes, Pi, or
 OMP chat it applies to this session only; in an Empryo chat it saves the model as
 Empryo's default and sets the level for that tab).
 Tap the info icon on the highlighted model to read what it is for. The bottom
-buttons work as on the computer; long-press one (Claude only) to apply the change
+buttons work as on the computer; long-press one (Claude, Codex and OpenCode) to apply the change
 to this session alone. Another agent's tab switches the chat to that agent, as on the
 computer.
 When a model change holds messages, the phone shows a card above the chat box
@@ -4630,7 +4741,7 @@ you have typed since. Saving and sync retries happen quietly in the background;
 the input only warns if it cannot save on this computer. Open Saved Prompts >
 Recovered for unsent text, including interrupted transfers.
 Recovered shows one entry per session, with its newest unsent text.
-Unsent drafts do not expire after five days, and short drafts remain available.
+Unsent drafts don't expire, short ones included.
 Inserting recovered text keeps the text already in your input; confirmed sends
 retire the submitted draft without clearing a newer one.
 Sending a chat message, including a delayed chat send, replaces any text still
@@ -4658,7 +4769,7 @@ Ghostex** (on by default) lets Search by Prompt, Import Chats, Quick Access >
 Sessions > External, session search and the Last 30 days chart also use the
 chats you had outside Ghostex. Turned off, they use only chats started in
 Ghostex, and chats imported earlier are hidden. Both reach your other computers
-on this version, even with Settings > Sync off, and both keep your choice when you reset all
+on an up-to-date Ghostex, even with Settings > Sync off, and both keep your choice when you reset all
 settings to defaults. Settings: `agentSignIns`,
 `readChatsOutsideGhostex` (only you can change them, not an agent).
 
@@ -4801,8 +4912,8 @@ keeps reading a Cursor sign-in of its own.
 **Antigravity** (Add account > Antigravity, on Linux, macOS and Windows) shows the 5-hour and weekly limits of the Antigravity CLI (`agy` 1.5.8 or
 newer) signed in on this computer, for Gemini and for Claude and GPT. Ghostex
 never signs in to Google or reads a token for it: about once an hour, while the
-meter shows, it starts agy in the background with none of your MCP servers,
-plugins or skills, and keeps the numbers agy shows its own status line. Refresh
+meter shows, it asks agy for its usage in the background, with none of your MCP servers,
+plugins or skills. Refresh
 in the usage popup or on the phone reads again at once (at most once a minute);
 an agent's refresh waits for the hourly read. Adding it while agy is signed out,
 or a signed-out entry's **Sign in**, opens Google's sign-in in your browser, and the entry shows a box where you
@@ -4824,8 +4935,8 @@ Accounts screen has **Sign in** for it when Antigravity is signed out (Google's
 page opens on the phone; paste the code and press **Finish**). Switch Google
 account stays on the computer from start to finish: while one runs, the phone
 only says it is happening there. Ghostex never
-switches accounts by itself. Updating removed a saved Gemini account (with its
-sign-in; the bell said so once). Their usage shows in
+switches accounts by itself. Ghostex no longer reads Gemini usage and removed
+saved Gemini accounts; add Antigravity instead. The usage of all four agents shows in
 the sidebar, on the account's page, and under Other usage in a chat's Accounts &
 limits panel on the computer and the phone; clicking one in the sidebar opens
 Settings > Accounts. Their ⋯ menu holds Sign in again (Switch Google account for
@@ -4856,16 +4967,12 @@ management key, the hub's accounts show under it with usage bars, each one gets
 a usage meter at the bottom of the sidebar (Show usage in the sidebar in its
 pane turns it off), and **Add account** on the hub's pane lets you sign a Claude
 or Codex account into the hub directly from your browser: Ghostex on this
-computer briefly listens on `127.0.0.1:54545` (`/callback`, Claude) or
-`127.0.0.1:1455` (`/auth/callback`, Codex) for a single callback with a 5-minute
-timeout, validates the OAuth state, forwards the code and state to the hub's
-management API (`/v8/management/oauth/callback` or `/v0/management/oauth-callback`),
-shows a confirmation tab once the hub saves the login, and refreshes the hub's
-account list. Because the OAuth callback returns to localhost on the computer
-running your browser, Add account is available only on that computer (not when
-viewing a remote machine). Avoid signing the same account into both a hub and
-Claude Swap, Codex Swap, or another direct CLI login at the same time: token
-refreshes invalidate each other (`invalid_grant`). A login that is also a Claude
+computer waits up to 5 minutes for the sign-in to finish (on port 54545 for Claude,
+1455 for Codex), and the browser confirms once the hub has saved the login. The
+sign-in comes back to the computer your browser runs on, so Add account is
+available only there (not when viewing a remote machine). Avoid signing the same account into both a hub and
+Claude Swap, Codex Swap, or another direct CLI login at the same time: each one
+signs the other out (`invalid_grant`). A login that is also a Claude
 Swap or Codex Swap account shows one sidebar meter. Add
 the management key only on the computer the hub runs on: other computers
 connected to it show its hub meters too. New Claude and Codex sessions can
@@ -4938,8 +5045,8 @@ Swap) until it's installed. A failed install says why, with Try again and Copy
 details; when Codex Swap's installer needs curl and security certificates on
 Linux, the row offers to install them in a terminal.
 For now Ghostex installs its own build of Claude Swap on every computer: the
-released Claude Swap 1.0.0 plus two fixes that are waiting to be released (sessions
-on an account whose sign-in on the computer was lost start on that account's own
+released Claude Swap 1.0.0 plus a few fixes that are waiting to be released (sessions
+on an account whose sign-in on the computer was lost or expired start on that account's own
 saved login instead of stopping at "Login expired", and on Windows no stuck
 `git.exe` processes are left behind). Its version ends in `+ghostex`. Install and
 Update in Settings > Accounts use it, and Ghostex moves any other Claude Swap on
@@ -4953,10 +5060,10 @@ On Windows, running Claude sessions keep the installed Claude Swap in use, so an
 update, reinstall or uninstall is prepared at once and applied on its own as soon
 as they have all closed (after a restart of the computer at the latest); until
 then the Claude Swap line says so, offers no buttons, and new sessions keep working.
-Before sending a session's first message, use the model menu's Switch Agent CLI
-to change between Claude and Codex. The new agent uses its New sessions start
-on rule, just like the sidebar agent button, while the terminal and your
-unsent chat text stay in place.
+Before sending a session's first message, pick another agent's tab in the model
+picker to change its agent. Claude and Codex use their New sessions start
+on rule, just like the sidebar agent button, and your
+unsent chat text stays in place.
 Sign-in and usage-limit notices in Claude and Codex chats offer Switch account
 beside Open terminal, so you can choose another account directly from those notices.
 When a Claude session can't start because its account has no saved login on this
@@ -4990,7 +5097,7 @@ by default) and prints the outcome and updated usage reading; `ghostex agents sw
 <number or email>` moves a session to another account and resumes its
 conversation there, also when it could not start, and refuses an account that
 needs signing in (and a session in the middle of a turn, unless `--force` ends
-that turn and sends "." afterwards so it carries on); `ghostex create-agent <claude or codex> --project-id <id> --account <number or email>`, in versions after 11.3.0, starts a new session on that saved account instead of the New sessions start on rule, and refuses one that needs signing in; `ghostex agents reload <session>` stops a stuck session's
+that turn and sends "." afterwards so it carries on); `ghostex create-agent <claude or codex> --project-id <id> --account <number or email>` starts a new session on that saved account instead of the New sessions start on rule, and refuses one that needs signing in; `ghostex agents reload <session>` stops a stuck session's
 agent and starts it again on the same conversation, losing what its current turn
 was doing. A coordinator uses them when a thread can't start or gets stuck,
 and tells you what it did.
@@ -5091,7 +5198,7 @@ including an account turned off on this computer ("is turned off here", with
 Turn on), one added from another computer but never signed in on this one
 ("isn't signed in on this computer", with Sign in, which opens Settings >
 Accounts on its sign-in), one set to manual only that has room ("has room
-but is manual only", with Use it for this session) and one signed in whose
+but is manual only", with Use ST for this session, for example) and one signed in whose
 usage can't be read right now ("has no usage reading right now", with Switch
 to); accounts are named by the short name you gave them in Settings >
 Accounts, or by their email when they have none. An account you marked as not
@@ -5118,9 +5225,6 @@ whose access is only waiting to renew (a session running on that account renews
 it the next time it is used) is not a login problem: the account stays usable,
 its row says so without a Reconnect button, and a usage reading from the last
 ten minutes still counts for automatic switching.
-A newly added account starts set to Use this account Automatically; set it to
-Manual (flexible) or Manual (rigid) in Settings > Accounts to keep that account
-out of automatic switching.
 When Claude says "Your organization has disabled Claude subscription access",
 or "Claude Code can't use your Claude subscription" (a payment past due or a plan
 that ended), that account cannot be used right now: Ghostex never retries on it
@@ -5147,7 +5251,7 @@ answers again. Signing in again also restarts the chats Ghostex had stopped
 restarting because of the expired login. A Claude session on its own login
 (not a saved account) gets Reconnect as `/login` typed into Claude, whose
 sign-in steps then show in the chat.
-A chat whose agent (Claude Code, Codex or Antigravity) isn't signed in
+A chat whose agent (Claude Code, Codex, Antigravity or Grok Build) isn't signed in
 on the computer's own login, not a saved account, says so with **Sign in**,
 which opens the agent's own sign-in page in the browser on the computer, also
 when you press it on your phone. The card then shows **Finish signing in**
@@ -5158,7 +5262,9 @@ because the agent was signed out is sent once more. If you cancel, the sign-in
 fails, or the browser stays open for 15 minutes, the card says **Sign-in didn't
 finish** with **Try again**. A Terminal-based chat showing Antigravity's own
 sign-in menu gets **Sign in** too, which picks the browser sign-in in that
-menu; Codex's sign-in menu is answered in Terminal view.
+menu; Codex's sign-in menu is answered in Terminal view. For a Native chat of an
+agent Ghostex can't sign in itself (Pi or OpenCode, for example), the card says
+what to run on the computer; press **Try again** once you have signed in.
 A message you send while the chat is signed out is kept, not lost: it shows in
 the chat with **Not signed in** ("Sends once you're signed in") and goes out
 by itself once the agent is signed in again (on a saved account, once the
@@ -5212,13 +5318,14 @@ A red Broadcasting pill shows in the header while it is on; click it and pick
 by default and syncs to your other computers and your phone. In phone apps newer
 than 14.0.0 the phone hides the same things in its own screens, terminals (on an
 iPhone the whole terminal is covered) and chat box while it is on, and has the switch
-in its Settings > Privacy & Analytics. It turns on by
+in its Settings > This phone > Broadcast mode. It turns on by
 itself while Ghostex shares this computer's screen (Remote screen) and while
 your phone records or mirrors its screen, and then off again when that stops,
 unless you changed it in between; "Turn off for now" lets it turn on again the
 next time. To stop that, turn off "Turn on Broadcast mode automatically" in
 Settings > Interface > Broadcast Mode (`broadcastAutoOn`, on by default); then a click
-on the pill turns Broadcast mode off right away. While it is on, each agent turn
+on the pill turns Broadcast mode off right away. Newer phone apps have the same switch in
+their Settings > This phone > Broadcast mode. While Broadcast mode is on, each agent turn
 carries a one-line note asking the agent not to print keys, emails or IPs in
 full. An agent can turn it on or off with `ghostex broadcast on|off` or
 `ghostex settings set screenshotMode true` (or `false`), and check it with
@@ -5238,11 +5345,11 @@ Hermes chats offer Context used, Cost, Tokens, Session time, and Model, read
 from Hermes itself; Hermes reports no 5h or 7d limits. A Hermes chat also names
 the bot it talks to (for example Harry) before the model, and a chat with the
 default Hermes profile reads Hermes.
-Claude Code, Codex, and Hermes keep separate choices.
+Claude Code, Codex, Hermes and Pi each keep their own choices; other agents share one set.
 
 Related settings: `hideAccountEmails`, `preferredAgentInterface`, `sessionChatTheme`,
 `sessionChatFontFamily`, `sessionChatCustomTranscriptWidthEnabled`,
-`sessionChatTranscriptWidthPercent` (Settings > Chat Transcript shows them as one Transcript width
+`sessionChatTranscriptWidthPercent` (Settings > Chat Transcript > Power User Flags shows them as one Transcript width
 slider that reads Auto until dragged; a percentage is the widest the transcript gets, taken of
 the window, so a side panel you open takes the empty space beside it first), `sessionChatDetailedView`,
 `sessionChatFileEditPreviews`, `sessionChatMutedThinking`,
@@ -5297,11 +5404,8 @@ weight lines take priority over that switch: `font-style-bold = false` keeps bol
 at the normal weight, `font-variation-bold = wght=500` picks the bold weight, and
 `bold-color = bright`
 draws bold text in the bright version of its color (`bold-color = #ffaa00` uses
-that color instead). When you first updated to this
-version, a terminal look Ghostex had been taking from your Ghostty config was
-copied into Ghostex's terminal config once, so nothing changed; the old "Ghostex
-managed terminal settings" section in Ghostty's config was left in place and you
-can delete it. Command-click opens links (Ctrl-click on Windows and Linux).
+that color instead). An old "Ghostex managed terminal settings" section in Ghostty's
+own config is no longer used by Ghostex, and you can delete it. Command-click opens links (Ctrl-click on Windows and Linux).
 A program can show any text over a link, so a link that opens another app
 rather than a web page, an email or a file (such as `vscode://`, `slack://` or
 `ghostex://`) shows where it goes and asks "Open a link in another app?" first;
@@ -5461,9 +5565,9 @@ agent, install or update its CLI, see its installed version (and the newer one
 when available) and command output, or open its Install docs link. For agents
 that support Native mode (Claude Code, Codex, Antigravity, OpenCode, Grok Build,
 Hermes Agent, Pi Agent, OMP, Kiro CLI and Muse Code), the row also offers
-**Session mode** (`agentSessionMode`): **Native** (default on new Chat-first installs;
-structured host inside `zmx` that is faster, more stable, and survives Ghostex reloads
-without terminal scraping) or **Terminal-based** (the agent's own app in a terminal, with
+**Session mode** (`agentSessionMode`): **Native** (best for most people, and the default on
+new installs that open in Chat: Ghostex talks to the agent directly, so it's more stable)
+or **Terminal-based** (the agent's own app in a terminal, with all its options and
 instant switching between Chat and Terminal; fully supported). Existing installs and
 Terminal-first new installs keep their existing mode (existing installs see the one-time Native mode prompt).
 A saved model follows new versions: when the agent on this computer offers a newer version of the
@@ -5475,6 +5579,8 @@ waits until the hub lists the new model. Chats already running or resumed keep t
 model typed with `/model` or `--model` runs as typed, and the saved choice itself is not
 rewritten. Turn it off with **Follow new model versions** under Defaults
 (`agentModelsFollowNewest`).
+New Codex chats start on the model set in Codex's own `config.toml`, else on the newest GPT Sol.
+A Default model, or a model you picked in chat since you last changed that file, comes first.
 An agent set to Native needs no session resume hook, so its row and expanded panel
 show nothing about hooks, starting it never asks for one, and `ghostex agent-hooks
 status` lists its hook as not needed; switching it back to Terminal-based brings them back.
@@ -5496,7 +5602,8 @@ approval level as it was. From the CLI:
 On a Native Codex chat `--mode default` only turns Plan mode off; it does not change
 what Codex may do. To make the chat ask before edits and commands use `--mode ask`
 (the other levels are `auto-edits`, `auto` and `full-access`).
-With Agent approvals on Keep default, a Native Codex chat runs in the sandbox your own
+With Codex's Permission mode on Keep default (Settings > Agents), or on Use app default
+while the permission level is Ask for everything, a Native Codex chat runs in the sandbox your own
 Codex config asks for in that folder: `sandbox_mode` or `default_permissions` from your
 `config.toml`, and from a project's `.codex/config.toml` once Codex trusts that project.
 With neither set, Codex gives a folder it has never trusted a read-only sandbox, and so
@@ -5534,9 +5641,9 @@ through a link kept where that profile lets commands write.
 Claude in Chrome is on for every Claude Code chat: Native and Terminal-based, new, resumed and forked chats, coordinator threads, GBots and helpers, on every account, whatever that account's own Claude Code setting says. Ghostex starts Claude with `--chrome`, so Claude gets the Chrome browser tools while Chrome runs with the Claude in Chrome extension; without the extension, or with Chrome closed, chats start and work as usual. To turn it off for every chat, turn off Claude in Chrome in Settings > Agents > Claude Code (a Power User Flag; Experience > Advanced shows it); Claude then starts with `--no-chrome`. Only you can turn it back on, there. It applies to chats started or resumed after you change it. Chats in a box, a coordinator itself, and Claude CLIs too old to know `--chrome` start without it. Setting key `claudeInChrome`. `ghostex agents create --chrome` and `coordinator start-thread --chrome` are still accepted and change nothing.
 Muse Code (Meta's coding agent, the `muse` command) runs Native too: its chat shows replies,
 reasoning and tool calls as they arrive, its approvals and questions open as cards in the chat,
-and its model and reasoning effort are picked in the chat. Ask and Auto-edits let Muse Code ask
-about anything its own rules don't allow, Auto lets it decide when to ask, and Full permissions
-allows everything; a write to a protected file always asks. Muse Code is hidden in the agent list
+and its model and reasoning effort are picked in the chat. Ask for everything lets Muse Code ask
+about anything its own rules don't allow, Ask for risky things lets it decide when to ask, and
+Skip permissions allows everything; a write to a protected file always asks. Muse Code is hidden in the agent list
 until you turn it on in Settings > Agents, and installs with its official installer.
 For a Native session, **Switch to Terminal-based** lives in the chat's
 More actions (`•••`) menu instead of the composer toolbar (not on Experience >
@@ -5552,20 +5659,20 @@ and clicking while the agent is busy queues the switch: the chip reads **Switchi
 Native**, its tooltip (tap its info icon on the phone) says what it waits for (the reply,
 background work or queued messages, or your answer), and its `×` cancels it.
 A running Terminal-based chat that switches to Native keeps the mode it was in: Claude
-Code's Auto, Accept edits or Bypass permissions, or Codex's Approve for me or Full
-permissions, become the Native chat's Auto, Auto-edits or Full permissions. A chat in
+Code's Auto or Codex's Approve for me becomes Ask for risky things, Claude Code's Accept
+edits becomes Auto-edits, and Claude Code's Bypass permissions or Codex's Full permissions
+becomes Skip permissions. A chat in
 Manual or Plan starts in its usual Native mode.
-A Native chat with no mode picked in its Mode menu follows the permission level
-(Settings > Agent Permissions, or its project's own level): Ask for everything is Ask, Ask
-for risky things is Auto, Skip permissions is Full permissions. The agent's
+A Native chat's Mode menu has the same three choices as Settings > Agent Permissions: Ask for
+everything, Ask for risky things and Skip permissions. A chat with no mode picked there
+follows the permission level (Settings > Agent Permissions, or its project's own level); on Ask
+for everything the agent starts in its own default mode. The agent's
 Permission mode in Settings > Agents and a bypass flag in the agent's command
 (Claude's `--dangerously-skip-permissions`, Codex's
-`--dangerously-bypass-approvals-and-sandbox`, which count as Full permissions) win
-over it, as in Terminal-based mode. 12.0 saved Ask on every Native chat by itself; the first start of
-12.1.1 drops that saved Ask so those chats follow settings again (an Ask picked in the
-Mode menu from 12.1.1 on is kept).
+`--dangerously-bypass-approvals-and-sandbox`, which count as Skip permissions) win
+over it, as in Terminal-based mode.
 A Native Claude Code chat shows a card for what Claude Code itself flags and sends to
-Ghostex. In Ask, Auto-edits and Auto that includes reading a file outside the project
+Ghostex. Below Skip permissions that includes reading a file outside the project
 folder. A file you attached in the chat is read without asking, and so is the file a
 coordinator passed its thread as `--body-file`, with that file's folder when it is a job
 folder inside `agent-work`, a folder in the thread's project or a folder of its own inside
@@ -5575,20 +5682,20 @@ Claude read another folder freely, add `--add-dir <folder>` to the agent's comma
 Settings > Agents, from your own computer or phone (an agent can't save it, and `/` and
 your home folder are left out): a Native chat passes it on, as Terminal-based mode does.
 When Claude runs in its own accept-edits or auto mode it also edits in that folder
-without asking. In Full permissions Claude runs everything except two things. A removal
+without asking. On Skip permissions Claude runs everything except two things. A removal
 of a whole home, system or project folder (such as `rm -rf ~` or `rm -rf .`, also after a
 `cd` or inside a longer command) is refused and Claude is told to go on without it. A
 command that one of your Claude ask rules matches is asked, also when the rule matches
 only one part of a longer command (such as `cd app && git push`), and the card names the
 rule and the part. A part Ghostex can't read (a program taken from a variable, `eval`, a
 script fed to a shell) is asked too, with the reason on the card; other longer commands
-run without a card. On Skip permissions with **Check delete commands with the
+run without a card. With **Check delete commands with the
 supervisor** on, a removal Claude flags goes to the supervisor instead of being
 refused (a whole home, system or project folder stays refused). Autopilot answers these cards like any other, except one: a card
 for a removal that Claude's safety check or Ghostex called dangerous (its note starts
 with "This removal was flagged as dangerous.") is never approved by its rules; it waits
 for you, or goes to Autopilot's supervisor first.
-Skip permissions (Settings > Agent Permissions) also makes Native chats in Full permissions
+Picking Skip permissions in Settings > Agent Permissions also makes Native chats on Skip permissions
 never stop for a card (**Never stop for approvals** on your phone's page for that
 computer is the same switch). Every command and edit then runs right away, as in
 Terminal-based chats: your Claude ask rules, Claude's own safety checks and Codex's
@@ -5596,19 +5703,19 @@ network asks no longer show a card, and a plan's "Ready to code?" is approved. D
 commands go to the supervisor first (above), and removing a whole home, system or
 project folder is still refused, and the chat goes on without it. Questions and sign-in
 still show. Use it at your own risk. Setting: `nativeNeverStopApprovals`.
-An Antigravity chat in Full permissions runs in Antigravity's own Auto mode. Commands
+A Native Antigravity chat on Skip permissions runs in Antigravity's own Auto mode. Commands
 Antigravity judges safe run without reaching Ghostex, so the delete check sees only what
 Antigravity asks about. A request that one of your Antigravity `PreToolUse` hooks answers
 with `force_ask`, that your Antigravity permission rules ask for, or that its Secure mode
 needs shows an Allow / Deny card with the hook's reason, as Claude's ask rules do.
 Kiro CLI runs Native too (`kiro-cli acp`): the model picker shows Kiro's own models and
 efforts, its Agent button picks the Kiro agent the chat runs (Default, Spec, Plan and the
-ones in `~/.kiro/agents`), Full permissions turns on Kiro's autopilot, and a
+ones in `~/.kiro/agents`), Skip permissions turns on Kiro's autopilot, and a
 `--agent <name>` in the Kiro command starts the chat on that Kiro agent. fx (0.0.13 or
 newer) runs only Native (`fx acp`): its tab in the model picker has one row per backend,
-which opens that backend's models beside the picker, and its Mode menu offers Auto and
-Full permissions only (new fx chats start in Auto), because fx's Ask can stall when a
-sub-agent needs an answer; in Auto, fx still asks you about anything it refuses on its
+which opens that backend's models beside the picker, and its Mode menu offers Ask for risky
+things and Skip permissions only (new fx chats start on Ask for risky things), because fx can
+stall on Ask for everything when a sub-agent needs an answer; on Ask for risky things, fx still asks you about anything it refuses on its
 own.
 Any other agent that speaks ACP runs as a Native agent: in Settings > Agents > Add custom
 agent, set Works like to Any ACP agent, give it a name and the command that starts it in
@@ -5626,13 +5733,7 @@ computer or phone can save or change such a command (an agent can't). One added 
 list, which Settings Sync copies to your other computers. To turn one back into a plain
 command, set its Works like to Plain command.
 
-Prompt history search (**Find**, `ghostex f`) indexes both your prompts and each
-agent turn's closing answer in a rebuildable local SQLite FTS5 store, with a
-scope toggle for **All**, **Prompts**, or **Answers**. Export
-also offers a **Final answers only** toggle (and `preset: "prompts_and_answers"`
-plus `/api/handoffToExistingSession` delta handovers tracked in
-`session_handovers`) for compact transfers between Terminal-based and Native
-sessions. Claude Code, Codex
+Claude Code, Codex
 and Grok Build install through their official installers (PowerShell on
 Windows; Claude Code doesn't need Git for Windows to install). Pi installs with
 its official installer too, which needs Node.js 22.19 or newer and npm (Ghostex
@@ -5689,9 +5790,9 @@ or `%LOCALAPPDATA%\Empryo` on Windows) and never touches Empryo's `config.json`,
 so an Empryo session shows working and idle and comes back after a restart with
 `empryo --session <id>`. On Windows without WSL, Empryo's chat, fork, picker and
 coordinator work, but its sidebar status does not follow its hooks yet. Empryo has
-no launch option to accept every approval, so Agent approvals does not apply to it;
+no launch option to accept every approval, so the permission level does not apply to it;
 Empryo's own `/yolo` does that instead.
-Agent Hooks let gxserver watch the status, questions, and completions of
+Agent Hooks let Ghostex watch the status, questions, and completions of
 agents it can't follow from their own files (every agent except Claude Code,
 Codex and OpenCode), for chat and notifications. Installing the Claude Code hooks also
 sets Claude Code's transcript retention (`cleanupPeriodDays`) so past
@@ -5773,7 +5874,7 @@ the Hub's editor: Save (Cmd+S) writes them, and when the file changed on disk
 since you opened it you choose to keep yours or use the one on disk. More holds
 Hooks, Subagents and commands, Agent settings files, Sharing between agents,
 and Apps and MCP servers (Settings > Connectors). On the phone the same page is
-in Settings > Agents Hub, and the chat's Manage skills opens it.
+in Settings > Computer > Agents Hub, and the chat's Manage skills opens it.
 
 Sharing between agents (Agent Sync, under More in Agents Hub) keeps one source of truth in `~/.agents`
 (skills, `main.md` and the other rule files, hook scripts, `.skill-lock.json`)
@@ -5808,6 +5909,17 @@ folders left inside skills folders are moved to the same backup folder. The same
 `ghostex agent-sync status`, `ghostex agent-sync plan [--agent <id>] [--seed-main-from <agent|path>] [--pointer-policy <replace|prepend|leave-alone>]`, and
 `ghostex agent-sync apply --yes [--agent <id>] [--group <group>...]
 [--prune-lock] [--seed-main-from <agent|path>] [--pointer-policy <replace|prepend|leave-alone>]`; `ghostex agent-sync agents` lists the ids.
+
+A session that another agent opens is a subworker: it is listed under the chat that opened it
+(coordinator, then worker, then subworker), folded until you open that chat's row, on the
+desktop, the web and the phone, and in that chat's Workers list. Finished subworkers wait behind
+an "N finished subworkers" row and close by themselves once the chat that opened them is done,
+never while one works, waits for you or holds changes that are not merged. Closed ones stay
+out of History and search, and open again from the Workers list. One that needs you turns
+its coordinator's dot red and puts its card in the coordinator's chat. A subworker on another
+computer is listed under its worker too, not in that computer's own list. To keep one, right-click it (long-press on the phone) and pick
+Keep as a Normal Session. When you ask an agent to open a chat for you to use, it adds
+`--standalone` (`ghostex agents create`, `ghostex create-agent`), and that chat stays an ordinary one.
 
 Use `ghostex agents --help` to create, message, and close other agent sessions.
 `ghostex agents whoami --json` identifies the caller; `agents types` lists
@@ -5900,15 +6012,16 @@ A session's Copy menu also has Session Link, which copies an https link to that
 session. Opening it from a browser, GitHub or a note brings Ghostex forward and
 focuses the session, on this computer or a connected machine. Ghostex asks
 first if that would start the session's agent, and offers to restore a closed
-session from Previous Sessions. On a computer that does not have the session,
-it says so and does nothing else.
+session. On a computer that does not have the session,
+it says so and does nothing else. On the phone, tapping such a link inside
+Ghostex opens the session in the app in the same way; tapped in another app, it
+opens the ghostex.dev page.
 Ghostex Details lists the session's agent, title, Global Ref, agent session id,
 zmx name and project, and ends by telling the agent to run `ghostex agents`,
 which explains how to message other agents and check their status: paste it
 into another agent's chat and that agent can message or read that session. `ghostex sessions --json` prints the same short facts for
 every session, plus its project id and status; add `--full` for everything
 Ghostex knows about each one.
-On older versions without `agents`, use the existing commands below.
 
 Cross-agent orchestration also works straight from the `ghostex` command,
 with nothing to install. For "make Claude Code control Codex":
@@ -5940,7 +6053,7 @@ Related settings: Settings > Agents (agent switches, Add custom agent, Default
 view per agent, Compact chats above, Offer to compact before sending, Default agent (`defaultAgentId`); its Power User Flags, shown with Advanced
 picked in Settings > Experience: Agent for Ghostex's own prompts, Remember the agent you
 pick, Lean Codex workers, Session resume hooks), Settings > Background model,
-`agentAcceptAllEnabled`,
+Settings > Agent Permissions (`agentPermissionLevel`),
 `agentHooksAutoInstall`, `leanCodexWorkers`, `showQuickModelPickerInTerminal`
 (Option+P model picker).
 
@@ -5989,14 +6102,16 @@ version of the Projects features in Cursor and Claude Code.
   Its first message is always "Read and adhere to this skill: run `ghostex
   coordinator guide` and follow what it prints for the whole session.", the
   same for every agent: that guide is the
-  coordinator's playbook, built into the `ghostex` command. A Claude or Codex coordinator keeps its role after `/clear` or a
+  coordinator's playbook, built into the `ghostex` command. Once sent, that line
+  is not shown in the chat; only your request is. A Claude or Codex coordinator keeps its role after `/clear` or a
   compaction: Ghostex hands it that line again before its next message. A
   coordinator started without a name is named "<Topic> Coordinator" (for example
   "Inbox Redesign Coordinator") as soon as its first request is sent, by the
   Background model; a name you gave it is kept, and Rename in the sidebar still
   changes it.
-  A coordinator on version 2 runs no skills itself: send it `/skill-name` and
-  what you want, and it starts a thread that runs that skill. `/compact`,
+  A version 2 coordinator on Claude runs no skills itself: send it `/skill-name` and
+  what you want, and it starts a thread that runs that skill. On another agent the
+  coordinator runs the skill itself. `/compact`,
   `/clear` and the agent's other own commands work in its chat as usual.
   A project can have several coordinators, one per stream of work. In a
   coordinator's chat the effort picker offers Low to XHigh and starts on High. Max, Ultra and
@@ -6038,9 +6153,9 @@ version of the Projects features in Cursor and Claude Code.
   sidebar, open **More** and choose **Make
   Coordinator** (optionally with a goal); on the phone it is in the session's
   menu too. The session keeps its conversation and is never restarted or
-  interrupted: it gets the coordinator crown right away, and a message telling
-  it to run `ghostex coordinator guide` (its playbook) waits in its chat
-  queue until its current turn is over. Sessions it started before are not its
+  interrupted: it gets the coordinator crown right away, and Ghostex tells
+  it to run `ghostex coordinator guide` (its playbook) once its current turn is
+  over; the chat shows only the goal you gave, if any. Sessions it started before are not its
   threads yet; ask it to adopt them. A thread of
   another coordinator, a session in a box, or a draft cannot be made an
   coordinator.
@@ -6152,7 +6267,17 @@ version of the Projects features in Cursor and Claude Code.
   everything it knew. A message you send it in its chat reopens it the same
   way (typing in its terminal does not). Ask the coordinator to keep a thread open if you want to
   look at it. A done thread kept open stays under its coordinator, drawn as
-  done. You can do it yourself too: right-click a thread and choose
+  done. A finished thread that is still open (its work item finished, so Ghostex marked it done, for
+  example) closes by itself two hours after it was marked done and nothing happened in it since,
+  also with the Ghostex window closed. If its last report still needs something from you (a check,
+  a decision, an approval), that goes to the coordinator's Inbox first, and answering it there
+  opens the thread again; something already settled, such as a pull request that merged since, is
+  not asked. It stays open while it is pinned or tagged, has an open question or approval, a
+  message waiting in it, a running job, a merged worktree waiting for Clean up or Keep, or work
+  that is not committed and merged, and when it was opened again after it closed. Threads that had
+  finished before Ghostex did this close under the same rules, a few at a time after the update,
+  except the ones the coordinator kept open on purpose. A chat you started yourself never closes this way. Turn it off with Settings > Coordinators
+  > Close finished workers (`closeFinishedWorkers`). You can do it yourself too: right-click a thread and choose
   **Mark Thread Done** (greyed out while it is working or waiting on you) to
   mark it done and close its session, or **Reopen Thread** on a done thread to
   resume it under its coordinator. On the phone, long-press the thread.
@@ -6161,7 +6286,7 @@ version of the Projects features in Cursor and Claude Code.
   or waiting on you. Click or tap it to open the workers menu (a sheet on the phone):
   the working threads first, then "Show recent" for the ones
   active in the last 2 hours, each with one line (what it is doing or how its
-  last report began) and its branch; "N more" lists every other thread, closed
+  last report began) and its branch; "N more" adds the next 30 of the other threads, closed
   ones included, and "Show fewer" folds them again. Tap or click any thread to
   open it and talk to it. A thread stuck on something only you can allow (a
   permission prompt or a folder-trust question) carries an amber "Needs your
@@ -6183,9 +6308,9 @@ version of the Projects features in Cursor and Claude Code.
   as Approve / Always allow / Deny or Yes / Yes, and don't ask again / No.
   A usage limit's card ("Codex is out of room") says why in one line and lists
   its ways out as choices, each with what it does: Switch to Claude (or Codex,
-  when the other agent has an account you can use; the coordinator starts a
-  thread of that agent that picks up the work done so far and closes the old
-  one), another account (Use, or Turn on), Wait until the limit resets, and
+  when the other agent has an account you can use; the same thread goes on with
+  that agent, or for a thread on another computer the coordinator starts a new
+  one that picks up the work done so far), another account (Use, or Turn on), Wait until the limit resets, and
   Stop. The first is picked; press Continue.
   Hover a lasting choice (Always allow, "don't ask again", Trust and Remember)
   to see what it changes: Always allow on a Connectors card allows that tool
@@ -6265,8 +6390,12 @@ version of the Projects features in Cursor and Claude Code.
   in email: nothing is answered or dismissed, the pings stay in the list, a
   ping that arrives later counts again, and the computer and the phone agree on
   what is read. Approvals and other waits that can't be snoozed
-  stay put. Right under
-  the questions, **Statuses** lists the reports that ask nothing (what was
+  stay put. A Live page leaves Pings by itself once its question is over: the
+  pull request it asks you to merge was merged, or the release it is about came
+  out. It goes to Recent with the reason, still opens and takes answers, and
+  **Mark as unread** puts it back for good. A page with answers you picked and
+  did not submit always stays. Right under
+  the questions come the statuses, the reports that ask nothing (what was
   done, answers to something you asked) apart from your asks, newest first, each
   with an icon (green for finished work), the thread that sent it and when ("2:14 PM", "Yesterday"). A
   status is a Live page (page icon) or, for a short one without pictures, a
@@ -6298,9 +6427,13 @@ version of the Projects features in Cursor and Claude Code.
   **Not merged** or **To check**) and one button: **Open**, which turns into
   **Approve** once you opened it. An opened one stays, dimmed, until you press
   **Approve**. Approving means go ahead: the agent is told, and merges what was
-  waiting for you. Right-click a row (long press on the phone) for **Approve**
-  or **Nothing to check**, which moves it down to Finished. When its pull
-  request is merged and nothing else is left to look at, it moves down by itself. Progress on work still running
+  waiting for you. A row's ⋯ menu (point at the row, or
+  right-click it; long press on the phone) has **Approve**, **Reply…**, **Snooze**,
+  **Dismiss** (takes it off the list and approves nothing; it waits under Recent)
+  and **Copy reference**. When its pull
+  request is merged and nothing else is left to look at, it moves down by itself. Right-click a
+  Finished row (long press on the phone) for **Reply…**, **Ask for changes…** on a page,
+  **Snooze**, **Seen** and **Copy reference**. Progress on work still running
   shows on its row in **In progress**, never as a status. Review shows everything in it; the others show their three newest, then
   **N more**. The two checks on a section's header clear that section only: **Approve
   all** on Review and **Mark seen** on Finished (on the computer they show while
@@ -6342,22 +6475,27 @@ version of the Projects features in Cursor and Claude Code.
   fixed size centered over the window (the whole screen on the phone). It follows
   the Inbox order, starting with **Pings**, then **Review** and then **Finished**, and its top says
   how many of each are left. Every item names the thread it came from and, under
-  **You asked for this**, the message of yours that led to it. On a wide screen
+  **You asked for this**, the message of yours that led to it; a picture in it
+  shows as **Image #1**: hover it to see the picture, click it (tap it on the
+  phone) to open it. On a wide screen
   the list beside the card highlights the current item. Click another item to jump
-  to it, or expand **Done** to see what you handled. A status with a Live page
-  shows the page itself, to read and scroll right there
-  (on the phone, tap **Open page**); Cmd+F (Ctrl+F on Windows and Linux) finds text in
-  it, and the bar's Reply and Read stand in for the page's own. A bar at the
+  to it, or expand **Done** to see what you handled. Each item is a card, and a Live
+  page opens out of its card to read, scroll and answer right there, on the phone
+  too. On a wide screen the page stands beside the list; **Fill the window** at the
+  page's top right gives it the whole window, and **Show the list** brings the list
+  back. Cmd+F (Ctrl+F on Windows and Linux) finds text in
+  it. On a status, the bar's Reply and Seen stand in for the page's own; a page with
+  questions keeps its own **Submit**. A bar at the
   card's bottom holds every action:
-  → or **Read** (**Approve** on something to review; swipe right on the phone) reads a status, ← or **Later** (swipe
+  → or **Seen** (**Approve** on something to review; swipe right on the phone) marks a status seen, ← or **Later** (swipe
   left) keeps it in the Inbox, **Snooze** (S) works on every item, finished ones
   and approvals included, **Undo** (Z) takes back the last one, O opens
   the status's link (an issue, a pull request or a page), R replies, D shows or
   hides its details, and Enter (or **Pop out** in the card's **⋯** menu, top
   right) opens the page in its own window. Hovering a button shows its key.
   The double check beside **Review** approves everything there at once, and the one
-  beside **Finished** (**Mark seen** on the phone) reads every finished item, both with Undo.
-  Opening Catch up, Later, Read, Open Link, Reply, Details, Undo and the number keys
+  beside **Finished** (**Mark seen** on the phone) marks every finished item seen, both with Undo.
+  Opening Catch up, Later, Seen, Open Link, Reply, Details, Undo and the number keys
   can be changed in Settings > Hotkeys (the Catch up rows), and Snooze with the
   Inbox's Snooze row; Enter and Escape stay fixed.
   With the Inbox focused (Cmd+Shift+I, Ctrl+Shift+I on Windows and Linux), R
@@ -6375,7 +6513,7 @@ version of the Projects features in Cursor and Claude Code.
   the **×** or a click outside the card closes Catch up; it stays open while you
   are in another app, and with the **pin** (top right) on, a click outside the
   card leaves it open too. **All caught up** lists what
-  you kept for later and closes itself after a few seconds. Under Statuses,
+  you kept for later and closes itself after a few seconds. Under the statuses,
   **In progress** with its count lists the work running now and the Live pages you
   asked for that are not ready yet (a Live page carries a **Page** tag): click it (tap it on the phone) for each one's title, its latest
   progress and how far along it is (Almost ready once its thread handed it in,
@@ -6389,7 +6527,7 @@ version of the Projects features in Cursor and Claude Code.
   rows as a History card (Copy reference, Reference in chat, Put back in the chat
   box, Rewind to here, Fork from here). A page
   leaves the list when it is shown and then waits in the Inbox like any Live page
-  (under Statuses when it asks nothing).
+  (under Finished when it asks nothing).
   A coordinator adds a thread's page with `ghostex coordinator start-thread
   --page "<title>"` (a brief that asks for a Live page is listed too) and its own
   with `ghostex coordinator page add "<title>"`; `ghostex coordinator page list`
@@ -6405,34 +6543,36 @@ version of the Projects features in Cursor and Claude Code.
   recommended one has a small star), **Reply** (your own words, in the same
   reply bubble as a message's Reply; they reach the coordinator as "W7 Q12:
   your words" and settle the question), **Open** for a form or page, and a ⋯
-  menu with **Show in chat** (scrolls to the reply of the turn that asked it),
-  **Dismiss** (takes it away for good and tells the agent), **Snooze** (1 hour,
+  menu in three groups. **Tell the agent**: **Reply…**, **Ask for changes…** on a page and
+  **Mark answered** (you already answered it in the chat). **Off my list**: **Snooze** (1 hour,
   1 day or a Custom… time: it leaves the list and the counts and comes back by
   itself, also after a restart; Indefinite keeps it under Snoozed until you
-  choose Unsnooze or it is settled), **Copy as Markdown** and **Mention** (puts the
-  item in the chat box to talk about it). An answer, Open, a link or a ⋯ pick
+  choose Unsnooze or it is settled) and **Dismiss** (closes it without an answer; the agent
+  hears of it with its next message, and it leaves every chat that shows it). **Use
+  elsewhere**: **Show in chat** (scrolls to the reply of the turn that asked it) and **Copy
+  reference** (a link to the item, to paste in any chat). An answer, Open, a link or a ⋯ pick
   closes the panel, a Reply closes it once the reply is taken, and its X or
   Escape close it too (Enter picks nothing). When the ask is settled somewhere
   else (answered from the phone or another window, or withdrawn by the
   coordinator), the panel closes by itself and a toast says **Answered** or
   **Withdrawn**. On the phone a row opens the same ask in a sheet that works
-  the same way. On the computer, Mention, Show in chat, Dismiss and Snooze are
-  also in the row's own ⋯ menu, which takes the place of the row's time while
+  the same way. On the computer the same menu is
+  the row's own ⋯ menu, which takes the place of the row's time while
   the pointer is over the row. A page that only waits to be seen has **Seen** in
-  that menu and a to-do with only Done has **Not needed** (on the phone, swipe
+  that menu in place of Dismiss (on the phone, swipe
   the row); a group of pages from one turn has **All seen**. The Inbox header's
   ⋯ has **Mark everything as read**, which marks every page that only waits to
-  be seen as seen, every such to-do as not needed and every ping read at once:
+  be seen as seen, dismisses every such to-do and marks every ping read at once:
   questions and what is under Review stay, nothing is deleted, and seen pages stay in the chat box's
   Resources pill. After Mark everything as read or a section's two checks,
   a small toast just above the Inbox says what was marked ("Marked 3
   pings read") with **Undo** for 8 seconds (it waits while the pointer is on
   it), which brings back exactly those rows, unread again on every device, and
-  takes back what the agent would have been told; a single row's Seen or Not
-  needed shows no toast. Anything in **Recent** that was
-  marked seen, read, done or not needed has **Mark as unread** in its ⋯ menu (or
+  takes back what the agent would have been told; a single row's Seen or
+  Dismiss shows no toast. Anything in **Recent** that was
+  marked seen, read, done or dismissed has **Mark as unread** in its ⋯ menu (or
   right-click it; a long press on the phone), which puts it back where it came
-  from (Statuses, Pings or Blocked), unread again, on every device. A dismissed
+  from (Suggestions, Finished, Pings or Blocked), unread again, on every device. A dismissed
   question waits in Recent too (marked Dismissed): Mark as unread brings it back,
   and an agent already told of the Dismiss hears it's open again. A
   row's answers and Reply always stay on one line: when they don't fit, the
@@ -6462,19 +6602,11 @@ version of the Projects features in Cursor and Claude Code.
   too: a one-click question as a row with its answers on it, a form or page as
   "N questions open" with Open. A form's or page's row has **Reply** beside
   Open: your words go to the agent tagged with the questions it still asks
-  ("Q2759 Q2760: your words"), and the chat box is left as it was. Its ⋯ and
-  right-click menus have **Copy reference** and **Reference in chat** (named
-  Mention in chat box before): Reference in chat puts the form's name (a page's
-  as a link to it) as a pill in the chat box where the cursor is, and Copy
-  reference copies the same link to paste in any chat; a work item row has both
-  too. A question form's row is
-  marked with a pink checklist. Every row's ⋯ menu, which a right-click on its
-  title line also opens, has **Copy as Markdown** (from 11.6.0): a work item ask
-  or one-click question copies its title as a heading, its full text and its
-  answers ("Answers: A, B (recommended: A)"); a form copies its title and each
-  question it still asks with its text and answers; a page copies its title as a
-  link and the tags it still asks. The phone has Reply, Copy reference, Reference in chat and
-  Copy as Markdown in the same rows. A question's Reply takes voice and
+  ("Q2759 Q2760: your words"), and the chat box is left as it was. A question form's row is
+  marked with a pink checklist. A right-click on a row's title line opens its ⋯ menu too, and
+  the phone has the same menu on a long press. To talk about an item in the chat box, use
+  **Copy reference** and paste it (Reference in chat and Copy as Markdown are no longer in the
+  Inbox's menus). A question's Reply takes voice and
   pictures: its microphone dictates into the box, and a picture you paste or
   pick with its paperclip (the phone's photo button) goes with your words.
   **Reply in chat box** (Option+Enter, Alt+Enter on Windows and Linux, on the computer) puts the question in the chat
@@ -6523,8 +6655,10 @@ version of the Projects features in Cursor and Claude Code.
   narrow for it, it opens as a floating card under the button, as Session
   details does. The counts in the bar above the chat box open it at their
   group; on the phone the **Work** pill opens it, reading
-  "Work · 2 pings · 4 in progress" while the row has room. At the top of the
-  panel, the **Topic** says in one line what the session is about: click it to
+  "Work · 2 pings · 4 in progress" while the row has room. With **Work item
+  topics** on (Settings > Chat > Power User Flags, off by default, `workItemTopics`; the
+  phone follows it), the **Topic** at the top of the
+  panel says in one line what the session is about: click it to
   rewrite it (Enter or a click away saves, Escape cancels); a Topic you wrote
   stays yours, and an agent sets one with `ghostex work topic "<one line>"`. The
   panel lists
@@ -6588,8 +6722,9 @@ version of the Projects features in Cursor and Claude Code.
   and stays in `item list --check` (and automatic system notes) until linked to
   an item (`item add --from R<n>` or `item link W<m> --from R<n>`) or skipped
   with a reason (`item skip R<n> "<why>"`), or until it is 7 days old. Linked
-  requests sit as checklist rows on the item (`item step --request R<n> --done`) and block `item done` until
-  every row is ticked; `item add` flags earlier matching live or archived items
+  requests sit as checklist rows on the item (`item step --request R<n> --done`), and they and the item's own
+  open steps block `item done` until every row is ticked; a finished piece of a bigger task waits for
+  the other pieces, and gets its Finished card as soon as the last of them is done, dropped or put off; `item add` flags earlier matching live or archived items
   (`Asked before:`), supports repeatable `--link`, compacts finished items older
   than 7 days into a searchable one-line archive (`item list --search`, `item
   restore`), moves real items on handover with `item transfer`, and blocks
@@ -6632,7 +6767,7 @@ version of the Projects features in Cursor and Claude Code.
   refuses a thread's messages to its own coordinator in the middle of a turn
   and tells it to end its turn with its report.
 - **Threads on another computer**: a coordinator can start a thread on a
-  computer this one is connected to (Settings > Devices > Computers this machine connects to): ask
+  computer this one is connected to (Settings > Devices > Saved computers): ask
   it to, for example "run this on Omarchy". The thread uses that computer's
   project with the same name (or the one you name), its agents and its
   folders, sits under the coordinator in the sidebar with the computer's name
@@ -6681,6 +6816,13 @@ version of the Projects features in Cursor and Claude Code.
   goal and the standing instructions) or **Memory…** (every note, with a button
   to remove one and a field to add one); on the phone, long-press it. Save
   applies to threads it starts from then on; Cancel leaves everything as it was.
+- **Standing rules**: rules a coordinator keeps following, on the **Memory** page of
+  its chat's **Control panel**. Each rule has a moment when it applies:
+  Always, After merge to main, After any task finishes, After your approval,
+  Before marking done or When a task sits unowned. Tell the coordinator in chat
+  to add one, or press **+ Add standing rule**. From a terminal:
+  `ghostex coordinator rule list|add|remove`. A rule that acts by itself (after a
+  merge, for example) waits as **Pending confirm** until you confirm it.
 - **Playbook overrides**: every coordinator follows Ghostex's playbook (how it
   talks to you, starts and briefs threads, and reports back), which Ghostex
   keeps up to date with each release. To change how your coordinators work,
@@ -6692,7 +6834,7 @@ version of the Projects features in Cursor and Claude Code.
   arriving. Edit them in **Settings > Coordinators > Customize coordinator**
   (**Extra rules**), by right-clicking a coordinator and choosing **Coordinator >
   Playbook Overrides…**, or in its chat's **Control panel** (**Instructions** →
-  **Playbook**); on the phone, in **Settings > Coordinators**. To read the playbook a coordinator follows, right-click it in
+  **Playbook**). The phone does not edit them. To read the playbook a coordinator follows, right-click it in
   the sidebar (long-press on the phone) and choose **Coordinator > View Playbook**, or
   choose the same in its chat's More actions menu (…). It shows Ghostex's playbook with the reply format
   you chose, read-only, then your overrides in their own box marked as yours,
@@ -6744,8 +6886,7 @@ version of the Projects features in Cursor and Claude Code.
   - **Edit as files** exports the active scope to
     `~/.config/ghostex/coordinator/` (All projects) or
     `<project>/.ghostex/coordinator/` (`coordinator.md`, `worker.md`,
-    `extra.md`) and reloads saved edits live. Existing `coordinatorChecksByProject`
-    entries remain supported for older clients.
+    `extra.md`) and reloads saved edits live.
 - **Settings > Coordinators** sets the shared defaults. A coordinator uses
   the setup of the computer it runs on, so with another computer connected an
   "Editing settings for" picker at the top switches Thread models, When usage
@@ -6761,7 +6902,7 @@ version of the Projects features in Cursor and Claude Code.
   Sign-ins, keys and installs never copy, and an agent that isn't installed
   there is named and left as it is; a main computer that isn't connected
   shows "<main> is offline", and an older Ghostex says to update it. The
-  phone's Settings › Coordinators has the same Copy. **Thread
+  phone's Settings › Computer › Coordinators has the same Copy. **Thread
   models** picks the agent, model and effort a coordinator starts a thread on
   for large and complex, hard and focused, and simple work: each row opens the
   new session's model picker (agent tabs, every model, and every effort level
@@ -6770,8 +6911,7 @@ version of the Projects features in Cursor and Claude Code.
   low** picks what new threads do once every account of their agent has little
   room left: **Switch agent** (to the agent you pick in **Switch to**, on its
   model for each kind of work), **Ask me** (the coordinator asks you once) or
-  **Wait for reset**; **Keep every account under** sets the weekly cap no new
-  thread starts above. **Where threads run** says when agents may start work on
+  **Wait for reset**. **Where threads run** says when agents may start work on
   each computer: **Always**, **Only when I'm away** or **Never** (which
   accounts they may use is set on each account in Settings > Accounts), with
   **I'm away after** and what to keep free under it; see Which computers are
@@ -6833,7 +6973,18 @@ version of the Projects features in Cursor and Claude Code.
   press Migrate. `ghostex coordinator status` shows the version each one is
   on. From a terminal: `ghostex settings set
   coordinatorUseV2 true`.
-- **Coordinator handoffs and cleanup.** Use `ghostex role register` to name a lead. Use `ghostex coordinator handoff` on the host that owns both chats, or select that host with `--computer`. Prepare a v2 successor, transfer work, and review the receipt. Settle delayed sends in the original chat and resume after reconnecting offline peers. Commit after the successor acknowledges or the owner explicitly overrides acknowledgement. The pinned Chief uses `ghostex chief handoff`. Use `ghostex cleanup preview` to review chat and disk retention. The owner can grant Chief scoped archive access and restore chats with `ghostex cleanup restore`. Disk review never deletes files or branches.
+- **Handing over a coordinator's work**: `ghostex coordinator handoff` moves a coordinator's
+  work to another v2 coordinator, step by step: `preview` shows what would move, `prepare` sets
+  up the new coordinator, `transfer` moves the work, `ack` is the new coordinator's confirmation
+  and `commit` finishes it (`--force-ack` finishes without that confirmation). `resume` picks up
+  a handoff that was interrupted, and `--computer <name>` runs it on a connected computer. Give a
+  coordinator a lasting name to message with `ghostex role register <name> --target <session>`.
+  To move Ghostex AI to another agent, use `ghostex chief handoff --agent <agent>`.
+- **Cleaning up finished chats**: `ghostex cleanup preview` shows which finished chats could be
+  archived and what takes up disk space. It changes nothing and never deletes files or
+  branches. `ghostex cleanup restore <session>`
+  brings an archived chat back. Only you can let Ghostex AI archive some kinds of finished chats
+  itself, with `ghostex cleanup grant --to chief --scope <kind>`.
 - **A new coordinator's first message**: one line naming the models its threads
   use and where to change them, then it gets on with what you asked. There
   are no setup steps. One moved to v2 with **Migrate to Coordinator v2** adds a line
@@ -6856,7 +7007,7 @@ version of the Projects features in Cursor and Claude Code.
   wrapper (an agent command in Settings > Agents) can read them, for example to start
   threads with fewer MCP servers. They are set each time the session's terminal starts: a
   restarted thread keeps them, an unlinked one loses them at its next start. A thread on
-  another computer (`start-thread --computer`) does not get them yet.
+  another computer (`start-thread --computer`) gets them too.
 - **Worker threads stay out of the Codex app**: the chats of Codex threads a coordinator
   starts, and of Codex sessions another session starts to report to it
   (`ghostex agents create --lead`), are kept in a Codex history of their own, so they don't
@@ -6884,17 +7035,13 @@ version of the Projects features in Cursor and Claude Code.
   your installed Codex knows. Ghostex's own background Codex calls (session titles, Catch me
   up, commit messages) always run this way. Setting: `leanCodexWorkers`.
 
-Coordinators run on Claude, Codex, ZCode, Empryo, Grok, Copilot, Antigravity, Pi,
-OMP, OpenCode or DeepSeek Harness; threads can be any configured
-agent. An Empryo coordinator runs as the Empryo agent `ghostex-coordinator`: Ghostex
-keeps its playbook in `~/.empryo/agents/ghostex-coordinator.md` and switches the
-session to it with `/agent ghostex-coordinator` before anything else, so leave that
-file in place. From a terminal or another agent: `ghostex coordinator create --title <name>
+Coordinators run on any agent set up in Ghostex except Claude (cloud), and threads can be
+any configured agent. From a terminal or another agent: `ghostex coordinator create --title <name>
 [--path <folder> | --project-id <id>] [--model <m>] [--effort <e>] [--goal <text>] [--task <first request>] [--start]` (its first message waits for Start in its chat unless `--start` sends it at once), `ghostex coordinator
 promote <session> [--goal <text>] [--computer <name>]` (make an existing session a coordinator; in versions after 10.49.0 this works on a connected computer's session too, and so does the sidebar's More > Make Coordinator on its rows: that computer keeps the coordinator), `ghostex coordinator status`,
 `ghostex coordinator options` (the agents, models and efforts a coordinator can use),
 `ghostex coordinator start-thread --title <title> --task <brief> [--worktree]
-[--agent <id>] [--model <m>] [--effort <e>] [--account <number|email>] [--read-only] [--chrome]` (`--model` and `--effort` set the thread's model and effort for that session only; from 12.1.0 an OpenCode thread takes them too, `--model provider/model` and `--effort` one of that model's variants, without changing OpenCode's saved default; `--read-only`, from 11.6.0, starts a thread in its agent's read-only mode, with accept-all taken off its command: Codex in its read-only sandbox with approval on request, which refuses writes; Claude in Plan mode, which blocks its file edits but, as Claude Code designs Plan mode, can still run shell commands while it plans (ones Claude's auto-mode check or your own allow rules approve), so a command can still change files; it stays read-only whenever it is resumed, restarted, woken or started in a worktree, an agent without a read-only mode is refused before any session exists, and a thread on another computer whose Ghostex is too old to honour it is ended before its brief instead of running with full rights; `--chrome` is accepted and changes nothing (Claude in Chrome is on for every Claude thread unless turned off in Settings > Agents > Claude Code); `--path <folder>`, here and on `coordinator create` and `ghostex agents create`, adds that folder as a project, creating it if needed, and starts there; `--account`, in versions after 10.45.0, starts a Claude or Codex thread on that saved account instead of the Account for new sessions rule; one that needs signing in is refused; without `--account`, in versions after 12.6.0, a Claude or Codex thread starts on that agent's account with the most room left (the fuller of its 5h and weekly windows decides) when your Account for new sessions is Auto, or on the account your Most used, Soonest reset or Same as last session rule picks, never one at or over the weekly cap you set with `ghostex coordinator setup weekly-cap <percent>` (or `--max-weekly <percent>` for one thread), and the start receipt names the account and why; a pinned Account for new sessions or a workspace's own Claude accounts still decide), `ghostex coordinator resolve
+[--agent <id>] [--model <m>] [--effort <e>] [--account <number|email>] [--read-only] [--chrome]` (`--model` and `--effort` set the thread's model and effort for that session only; from 12.1.0 an OpenCode thread takes them too, `--model provider/model` and `--effort` one of that model's variants, without changing OpenCode's saved default; `--read-only`, from 11.6.0, starts a thread in its agent's read-only mode, with accept-all taken off its command: Codex in its read-only sandbox with approval on request, which refuses writes; Claude in Plan mode, which blocks its file edits but, as Claude Code designs Plan mode, can still run shell commands while it plans (ones Claude's auto-mode check or your own allow rules approve), so a command can still change files; it stays read-only whenever it is resumed, restarted, woken or started in a worktree, an agent without a read-only mode is refused before any session exists, and a thread on another computer whose Ghostex is too old to honour it is ended before its brief instead of running with full rights; `--chrome` is accepted and changes nothing (Claude in Chrome is on for every Claude thread unless turned off in Settings > Agents > Claude Code); `--path <folder>`, here and on `coordinator create` and `ghostex agents create`, adds that folder as a project, creating it if needed, and starts there; `--account`, in versions after 10.45.0, starts a Claude or Codex thread on that saved account instead of the Account for new sessions rule; one that needs signing in is refused; without `--account`, in versions after 12.6.0, a Claude or Codex thread starts on that agent's account with the most room left (the fuller of its 5h and weekly windows decides) when your Account for new sessions is Auto, or on the account your Most used, Soonest reset or Same as last session rule picks, and the start receipt names the account and why; a pinned Account for new sessions or a workspace's own Claude accounts still decide), `ghostex coordinator resolve
 <thread> [--keep-open] [--force]` (mark done and close its session; after 13.0.0, when the thread is itself a coordinator with threads still running, it refuses and names them, since closing a coordinator stops its threads, and `--force` closes it anyway and says which threads it stopped), `ghostex coordinator
 reopen <thread>` (resume a closed thread), `ghostex coordinator unlink <thread>` (take a
 thread out of the coordinator's tree: it stays running as an ordinary session of its
@@ -6909,7 +7056,7 @@ is an alias that runs the same commands.
 
 ## Docs (the Ghostex docs in a window)
 
-**Docs** on the rail (the book, at the foot above Usage) opens the Ghostex docs, the pages at
+**Docs** on the rail (the book, at the foot above Usage; click the rail's arrow if you don't see it) opens the Ghostex docs, the pages at
 ghostex.dev/docs, in a window of its own laid out like Settings: the docs' sections down the
 left (Start, Basics, Views, Workflows, Skills, Anywhere, Customize), the section's pages beside
 them (the open page lists its parts; click one to jump there), and the page on the right. It
@@ -6925,7 +7072,8 @@ the whole guide. It may describe a newer version of Ghostex. Docs and Settings s
 window slot, so opening one closes the other. Unpinned, Docs is in the rail's ⋯ menu. In the web
 app the Docs button opens ghostex.dev/docs in a new tab. From a terminal: `ghostex docs` lists
 the pages, `ghostex docs search <words>` searches them, `ghostex docs read <page>[#part]`
-prints one, and `ghostex docs open <page>[#part]` opens it in the Docs window.
+prints one, and `ghostex docs open <page>[#part]` opens it in the Docs window. On the phone, ☰ › More ›
+Ghostex docs opens ghostex.dev/docs in the browser.
 
 ## Ghostex AI
 
@@ -6937,7 +7085,7 @@ collapsed.
 The project at your home folder (`~`, `C:\Users\<name>` on Windows) is
 **Ghostex AI**, with the Ghostex flower on its header: the home of each
 computer's Ghostex AI agent and GBots (when enabled). Autopilot's chats are not
-here: they are behind the rail's Autopilot button (see The rail). Chats, terminals and coordinators started without a project are in
+here: click **Autopilot** (the plane) on the rail, behind the rail's arrow by default. Chats, terminals and coordinators started without a project are in
 **No project** (below). If you already had a project there, it becomes Ghostex
 AI as it is, with its settings and history. Rest the pointer on its header and
 a card beside the sidebar says what it is.
@@ -6955,10 +7103,8 @@ drawn with its computer icon, this computer first.
   project's **New Chat**, a coordinator from the sidebar's menu (New > Coordinator,
   then No project in the draft's project choice), and a terminal in the home
   folder with `ghostex create-session --no-project` (`ghostex create-agent
-  --no-project` starts a chat). It sits at the top of the Space it is in, or of every Space with
+  --no-project` starts a chat). It is at the top of Home, the first Space, or of every Space with
   **Show Ghostex AI on all Spaces** (Settings > Agents > Home folder, a Power User Flag).
-- **Autopilot**: Autopilot's chats left Ghostex AI for their own place: click
-  **Autopilot** (the plane) on the rail.
 - **First open**: before Ghostex AI runs, its row says "Start here". Click it
   and Ghostex AI starts on your default agent (Settings > Agents, the one setup
   showed or you picked there) when it is installed, otherwise on the first
@@ -6968,10 +7114,7 @@ drawn with its computer icon, this computer first.
   waits in the chat box with **Start**, so nothing runs (and nothing is spent)
   until you press Start or send a message; until then you can switch its agent
   or model in place. A model or effort you pick in its chat is kept for its next
-  chats on that agent. Its first reply greets you and offers the setup steps
-  (your projects, a theme, settings, your phone, another computer, Boosts and
-  Autopilot, a short tour) as a row of chips: tap one and it does that step,
-  then offers the rest the same way.
+  chats on that agent.
 - **Its welcome card**: while its chat is empty, Ghostex AI shows a little
   ghost with a clipboard instead of the usual welcome. New to Ghostex, you get
   **First steps** (add your first project, sign in to Claude or Codex, start
@@ -6996,7 +7139,7 @@ drawn with its computer icon, this computer first.
 - **Getting started**: on its first start Ghostex AI greets you and offers
   first steps as a row of chips: add your projects, theme Ghostex, configure it, connect
   your phone or another computer, set up Boosts and Autopilot, or a short tour.
-  Pick one and it does it for you with `ghostex` commands (pairing a phone or
+  Pick one and it does it for you with `ghostex` commands, then offers the rest (pairing a phone or
   a computer stays yours: it opens the right window and says what to do).
 - **What Ghostex AI does**: it reads every session's chat and screen,
   messages, interrupts and types into any session, and answers other agents'
@@ -7010,8 +7153,9 @@ drawn with its computer icon, this computer first.
   stays under Ghostex AI, asleep and named after the day it started ("Ghostex
   AI · 8 Nov, 13:30"; a chat you renamed keeps your name); right-click
   the row for **Earlier Chats…** to open one again (closed ones are in Ghostex
-  AI's History). Change Agent moves it to another agent the same way, and so does
-  picking another agent's model in its chat. A new chat's
+  AI's History). Change Agent, or picking another agent's model in its chat, gives
+  the same chat to that agent, with its memory and threads; Ghostex asks first only
+  while it is working. A new chat's
   first message waits for Start too. Closing Ghostex AI's chat closes it
   like any session (it stays in History); the next time you open Ghostex
   AI it starts a fresh chat that keeps its memory and threads. On the phone, a
@@ -7053,8 +7197,7 @@ the others, that holds every chat that doesn't belong to a project. Its chats
 work in your home folder (`~`), with your secret folders kept out of reach as
 for every agent Ghostex starts there (Settings > Agents > Home folder). To keep
 the files these chats make together, set **No project chats start in** under
-Settings > Projects > Global settings (on the phone, Settings > Chat, for each
-computer): new No project chats then start in that folder (made if it's
+Settings > Projects > Global settings on the computer: new No project chats then start in that folder (made if it's
 missing), and chats you already started keep theirs. Blank means the home
 folder. It is
 made by Ghostex in its own empty folder, so it has no Git, branches or
@@ -7069,12 +7212,17 @@ session id where it can (`S90:P5nmc:G0ns9`). The old ref keeps working: a
 coordinator's threads, linked work items, Grok Bot relays and anyone messaging
 it by the old ref still reach it, and `ghostex` commands find it by either ref.
 
-**Move to project**: a chat in No project can move into one of your projects
+**Move to project**: a chat can move into another of your projects
 on the same computer: right-click it in the sidebar (on the phone, long press)
 and pick **Move to project**, then the project. It moves at once and opens in that
 project's folder under a new session ref, as the same chat: a line says it moved, and
 everything above it stays. Files the chat made stay where they are in
 your home folder; nothing is copied.
+
+While Ghostex works on a chat, its row says so in place of the time: **Moving…**,
+**Going to sleep…**, **Being made…** (a fork) or **Opening…** (a closed chat you
+reopen). A fork or a reopened chat has its row from the click. If it can't be
+done, the row goes back to how it was and a notice says why.
 
 From the command line: `ghostex create-agent <agent> --no-project` starts a
 chat in No project, `ghostex create-session --no-project` a terminal there,
@@ -7116,10 +7264,7 @@ The levels:
   agent's own skip flag have no delete check.
 
 **Ghostex's own tools in Native Codex and Antigravity chats**: an agent there
-uses Ghostex through tools instead of the `ghostex` command (in Antigravity,
-Ghostex's isolated ACP settings also mount the Ghostex binary folder read-only
-so offline shell commands like `ghostex visual build` succeed inside the
-sandbox). Showing a page, checking it, adding a to-do or question for you,
+uses Ghostex through tools instead of the `ghostex` command. Showing a page, checking it, adding a to-do or question for you,
 asking for a secret, peeking at a screenshot, its work item and reading chats,
 projects and settings run without asking. Messaging another agent, starting one,
 or any other Ghostex command that changes something shows a card first, with
@@ -7159,7 +7304,7 @@ GitHub commands. Changing one of these switches so it no longer matches the leve
 shows **Custom** beside the heading. A computer updated from before levels gets
 the level its Agent approvals switch meant (Full permissions is Skip
 permissions, Keep default is Ask for everything) and keeps every other switch as
-it was. On the phone, **Settings › Agent Permissions** shows the same three levels for
+it was. On the phone, **Settings › Computer › Agent Permissions** shows the same three levels for
 the computer picked at the top. For a separate server running without the app
 in WSL, pair the phone directly with that server and pick it here. Give it
 a distinct name on the phone if it shares the Windows computer's name.
@@ -7176,7 +7321,7 @@ computer can lower the level but never raise it. Settings:
 
 Autopilot keeps your agent sessions moving while you are away, until you turn it
 off. Turn it on in **Settings > Autopilot** (on the phone too: Settings ›
-Autopilot, per computer), from the **Autopilot** pill in any coordinator's chat
+Computer › Autopilot), from the **Autopilot** pill in any coordinator's chat
 (above its chat box, beside Work), or with `ghostex autopilot on` in your own
 terminal outside Ghostex. Only you turn it on or put a project or a session in
 it; an agent that tries is refused, and can only turn it off or take one out. The
@@ -7209,17 +7354,18 @@ all of them every 2 minutes (1 to 10 minutes under **Advanced**). It then:
   choice, for an agent's own question and for a question form in its chat
   alike. Live pages have their own setting with the same choices, **When it shows
   a Live page** (**Wait for me** by default).
-- **Answers approval cards** only where it was set to on an older Ghostex or
-  on the phone's Autopilot page (the computer's Settings > Agent Permissions now sets
-  what agents may do without asking), as **When it asks permission** says: **Wait for me** (only your click
+- **Answers approval cards** in every session it covers: it approves anything
+  that crosses no hard limit (below). A choice you made on an older Ghostex
+  under **When it asks permission** still counts: **Wait for me** (only your click
   answers them), **Safe steps** (approves reads, builds, tests, edits and local
   commits inside the project, and a chained or piped command only when every
   part of it is one; anything else waits for you and every hard limit is
-  declined) or **All but limits** (the default; approves anything that
-  crosses no hard limit). Autopilot answers a card as soon as it shows, with no
+  declined) or **All but limits** (the default). The phone's Autopilot page shows
+  that choice only for a computer with an older Ghostex. Autopilot answers a card as soon as it shows, with no
   wait first. An approval Antigravity shows on its own screen
   (a chat that is not Native), and any card whose command can't be read whole
-  off the screen, always wait for you. In a chat that is not Native, Autopilot
+  off the screen, always wait for you. Turn off **Answer approval cards** on the
+  page (it is on by default) and every card waits for you. In a chat that is not Native, Autopilot
   approves a card only while the agent's terminal shows a permission prompt for
   that same request; otherwise it waits for you. A read-only thread (a coordinator's helper
   started with `--read-only`) never waits on Autopilot and stays read-only:
@@ -7227,14 +7373,14 @@ all of them every 2 minutes (1 to 10 minutes under **Advanced**). It then:
   request to stop planning ("Ready to code?") gets **No, keep planning** with a
   note to finish with its plan as its report, and an edit, a command that
   changes something or a step out of Codex's read-only sandbox is declined.
-  Turn on **Let read-only threads leave plan mode** (shown while Autopilot
-  answers permission prompts, off by default) and Autopilot instead approves
+  Turn on **Let read-only helper threads leave plan mode** (Settings >
+  Agent Permissions > Everyday auto-approvals, off by default) and Autopilot instead approves
   the plan with **Yes, manually approve edits** (or auto-accept edits on **All
   but limits** when Claude offers it, never auto mode) and judges the thread's
   edits and commands like any other session's.
-- **Removals Claude flags as dangerous** (on the phone's Autopilot page, on
-  All but limits; the computer's Skip permissions has its own delete check,
-  above): a command like `rm -rf .` that Claude's own safety check
+- **Removals Claude flags as dangerous** (chosen with `ghostex autopilot
+  flagged-removals leave|supervisor`; Skip permissions has its own delete check,
+  see Permissions): a command like `rm -rf .` that Claude's own safety check
   stops is never approved by Autopilot's rules. **Leave for me** (the default)
   leaves the card for you. **Approve dangerous commands after checking with
   supervisor model** hands it to the supervisor with
@@ -7248,7 +7394,7 @@ all of them every 2 minutes (1 to 10 minutes under **Advanced**). It then:
   the project waits for you. Only you (from your computer or phone) or the
   supervisor can approve one of these cards; other agents can decline it but
   not approve it. Only you can turn the supervisor option on; anyone can turn
-  it off. Also `ghostex autopilot flagged-removals leave|supervisor`.
+  it off.
 - **What the chat shows.** While Autopilot works on a card that waits for
   you, a line at the bottom of the card says so: "Autopilot is looking at
   this.", "Autopilot is asking its supervisor.", "Autopilot answers this at
@@ -7272,12 +7418,12 @@ all of them every 2 minutes (1 to 10 minutes under **Advanced**). It then:
   in the activity log and the bell. Only you turn it on (here, on the phone or in
   your own terminal outside Ghostex); an agent that tries is refused.
 
-**Hard limits it may cross** (on the computer in Settings > Agent Permissions >
-Protected folders and extra guardrails; on the phone with **All but limits**), each a switch
+**Hard limits it may cross** (on the computer, in Settings > Agent Permissions >
+Protected folders and extra guardrails), each a switch
 off until you turn it on: push a branch, finish a release you asked for, push
 main, merge pull requests, delete outside the project, change files outside the
 project, post publicly. While delete outside the project or change files outside
-the project is off, **Allowed folders** (Edit folders opens the list; add with the
+the project is off, **Allowed folders** (Add folders, later Edit folders, opens the list; add with the
 folder picker, remove with Remove) names folders outside the project where
 Autopilot may still change and delete files, such as the temporary folders a
 build tool leaves behind; changes there count as inside the project. Keys,
@@ -7287,7 +7433,7 @@ allowed-folders list|add <folder>|remove <folder>`; an agent that tries is
 refused). A request to open a folder (OpenCode's External Directory) is
 approved when the folder is in the project or an Allowed folder, or when change
 files outside the project is on; otherwise it waits for you, and one that holds
-keys or settings always does. A prompt that would cross one you
+keys or settings always does. A Codex request for network access always waits for you too. A prompt that would cross one you
 left off, or that asks for a sign-in, 2FA, an identity check or a payment
 (never done), is declined: the agent is told to carry on without it, and the
 log notes it for you. A command counts however it is written (extra spaces,
@@ -7361,9 +7507,9 @@ refused and told to ask you.
 
 **The supervisor** is an agent that wakes only for judgment calls: a question
 with no recommended choice, or a session the rules could not keep moving. It
-starts the first time it is needed, as **Autopilot supervisor** in an
-**Autopilot** project that starts hidden in your sidebar (**Show hidden** lists
-it, and you can unhide it like any project), on the **Supervisor model** you pick under **Advanced**: any agent, model and
+starts the first time it is needed, and its chat shows when you click
+**Autopilot** (the plane) on the rail (in the Unified sidebar, with the Ghostex
+AI chats), on the **Supervisor model** you pick under **Advanced**: any agent, model and
 effort from the new session's model picker (Claude Opus 5.6 at medium by
 default). When its pick is at its usage limit it moves to the one you set in
 **When it's at its limit**, then to Opus 5.6 at medium or GPT 6.2 Sol at high,
@@ -7373,10 +7519,9 @@ started). It keeps notes
 (one running file, and one per session) that every wake reads first, so it
 never starts from scratch, and it acts only through Ghostex: it answers a
 question, tells a session how to carry on, reloads it, or leaves it for you
-with a note. It never approves a prompt itself; the one card it answers is a
-removal Claude flagged as dangerous that Autopilot handed it (with **Approve
-dangerous commands after checking with supervisor model**), which Ghostex
-approves or declines on its word.
+with a note. It never approves a prompt itself; the only cards it answers are
+the ones handed to it to check (a delete command, a removal Claude flagged as
+dangerous, a GitHub command), which Ghostex approves or declines on its word.
 
 How often it wakes: only when something needs it. Besides the judgment calls
 above, **Supervisor check-up** under **Advanced** (every 10 minutes by default;
@@ -7396,7 +7541,7 @@ worktrees included), or only **Sessions I pick**. Each session's chat shows an *
 Autopilot is on (on the phone too): tap it to leave that session out (it reads
 **Autopilot off**) or put it back. Right-click a project in the sidebar and use
 **More > Autopilot** to take the project and its worktrees out, or put them
-back. A session you stop yourself (Stop or Escape in its chat) is left alone for 30 minutes; an
+back (on the phone, hold the project, then More › Autopilot). A session you stop yourself (Stop or Escape in its chat) is left alone for 30 minutes; an
 agent interrupting it, such as a coordinator's `ghostex agents send --interrupt`, doesn't pause
 Autopilot. Each kind of
 action has an hourly limit per session, so nothing loops.
@@ -7419,7 +7564,7 @@ did, and when (kept 30 days).
 CLI: `ghostex autopilot` (status and summary), `ghostex autopilot on|off`,
 `ghostex autopilot log [--last <n>]`, `ghostex autopilot project <project-id>
 on|off`, `ghostex autopilot session <project-id> <session-id> on|off`,
-`ghostex autopilot read-only-plan on|off` (Let read-only threads leave plan
+`ghostex autopilot read-only-plan on|off` (Let read-only helper threads leave plan
 mode), `ghostex autopilot limit-resets on|off` (Use a limit reset when an
 account hits its limit), `ghostex autopilot checkup off|10|20|30|60` (Supervisor check-up), and
 `ghostex autopilot decide <project-id> <session-id> --answer <pick> | --message
@@ -7479,7 +7624,7 @@ stays on one line: search is an icon until you press it (then the field takes th
   child** opens it with that epic chosen.
 - **Board** (the default): the board you know from the Kanban, drawn in the same quiet style:
   lanes follow the statuses (Backlog, Todo, In Progress, Test, Review, Done),
-  you drag cards between lanes, and the open card's Start work button sends it
+  you drag cards between lanes, and a button on the open card sends it
   to work. In a project with a coordinator the button is **Send to coordinator** or **Start
   new session**, with an arrow beside it to pick the other way; picking a row
   sends the bead now and becomes that project's default (the tick marks it), kept
@@ -7542,8 +7687,8 @@ Related settings: Settings > Beads (`beadsViewLayout`, `beadsCardStatusColors`,
 
 ## Automations
 
-The sidebar All Automations page, for automations that belong to no project, is
-a preview: it only says it is coming soon until you turn on All Automations in
+The All Automations page (on the rail; click the rail's arrow if you don't see it), for automations that belong to no project, is
+a preview: it only says it is coming soon until you press **Turn on the preview** there or turn on All Automations in
 Settings > Extensions > Staff picks or Beta (`allAutomationsEnabled`). The
 Automate view schedules agent work per project: a name, an agent, a
 prompt, a schedule (timer, once, interval, daily, weekly, cron with a
@@ -7593,8 +7738,8 @@ status, transcript, and an archive action; a run must end with an
   that agent's own chat as a new message: a busy agent gets it when its turn
   ends, a sleeping session is woken, and a closed one is resumed on its own
   conversation. The Reminders tab of the Automate view lists them with who set
-  each one and when it fires, with Cancel while it waits; the phone's
-  Automations screen has the same tab. Ask an agent "remind yourself to check
+  each one and when it fires, with Cancel while it waits (the phone doesn't
+  list them). Ask an agent "remind yourself to check
   the release in an hour" and it sets one. `ghostex reminder list` and
   `ghostex reminder cancel R<n>` list and cancel them.
 
@@ -7606,13 +7751,13 @@ Everything is also scriptable: `ghostex automations --help` documents
 ## Bots (Hermes agents)
 
 Bots switches the sidebar to your Hermes agents, one row per Hermes profile.
-It is off by default: turn it on in Settings > Extensions, under Planning and
+It is off by default: turn it on in Settings > Extensions > Views, under Planning and
 automation. The Bots card only appears on a computer where the Hermes CLI
 (`hermes`) is installed, and with Bots off the sidebar looks and works as
 before.
 
 - **Switching lists**: the Hermes button is on the rail, the column of icons at
-  the window's left edge. Click it to show your bots; it stays lit while they
+  the window's left edge (click the rail's arrow if you don't see it). Click it to show your bots; it stays lit while they
   are showing, and clicking it again returns to your projects. Ghostex reopens
   whichever list you left open.
 - **One row per profile**: the default profile shows as Hermes and every
@@ -7651,7 +7796,7 @@ before.
   has neither, and the browser build shows a message instead, since it has no
   VS Code view.
 - **Actions and Open in**: Actions you pin to project rows (Settings >
-  Actions) show on bot rows too. Right-click a bot for Open in, which opens the
+  Actions) show on bot rows too. Right-click a bot for More > Open in, which opens the
   profile folder in any of your Open In targets (VS Code, Cursor, Finder, and
   so on).
 - Hermes conversations you started outside Ghostex are listed under their bot
@@ -7660,7 +7805,7 @@ before.
 
 Setting: `botsHidden` (on by default, which keeps Bots hidden).
 
-**Bot automations** is a second switch in Settings > Extensions, off by default
+**Bot automations** is a second switch, next to the Bots one, off by default
 and available only while Bots is on. It adds an Automations row at the top of
 the Bots sidebar that shows how many runs landed today; click it to open a feed
 of every Hermes cron run in the view panel, and click it again to close the
@@ -7710,7 +7855,7 @@ every `ghostex gbots` command stops; the bots and their memory stay for when
 you turn them back on.
 
 - **In the sidebar**: your GBots have their own space: press the ghost button on
-  the rail (right-click the rail to pin it if it isn't there). Each GBot is one
+  the rail (click the rail's arrow if you don't see it). Each GBot is one
   row, like a chat app: its face, its name, its last message and when it came,
   a blue count of unread replies and a dot while it waits for you; hover it for
   its role and next routine run. Pinned GBots stay on top, the rest are sorted
@@ -7809,7 +7954,7 @@ you turn them back on.
   (or open the Memory tab of GBot Settings) to see what loads with a gauge
   (amber when nearly full), edit `MEMORY.md` (the save is refused if the GBot
   wrote to it meanwhile), show a topic in Finder, read the daily log and undo
-  the newest change. On the phone the tab is read-only with Undo. From a
+  the newest change. On the phone the tab only shows it, with Undo; Shared by all GBots can be edited there. From a
   terminal: `ghostex gbots memory show|add|forget|edit|undo|journal|topics|topic|log
   --bot <bot>`. Keys and passwords in a note are replaced with «redacted».
 - **Saves memory on its own**: you don't have to tell a GBot to remember. A few
@@ -7984,11 +8129,11 @@ you turn them back on.
   routines. It is reachable only from your computer itself and from devices
   that already reach it over SSH (a paired phone, another computer of yours):
   Ghostex opens no port for it. The Bot API is for GBots on Claude Code or
-  Codex. Messages from apps land in the GBot's chats titled "API · …", marked
+  Codex (on Windows, Claude Code only). Messages from apps land in the GBot's chats titled "API · …", marked
   as coming from outside. Those chats start in their own folder, are kept out
   of your secret folders and Ghostex's own files (Codex can read the rest of
-  the disk but write only its own folder, and never asks; Claude asks first as
-  at Ask), never save to the GBot's memory, and read its memory and your shared
+  the disk but write only its own folder, and never asks; Claude asks first),
+  never save to the GBot's memory, and read its memory and your shared
   preferences only when you turn on "Apps may read <name>'s memory" (it asks
   for your approval). Only you, from Ghostex on your computer or phone, answer
   what they wait on or send them anything. A key makes up to 10 calls a minute,
@@ -8120,9 +8265,7 @@ answer; each call uses some of your Grok Bot usage.
 To stop: in Grok Bot, set Execution on this computer to Never allow; click
 Disconnect in Settings > Grok Bot or run `ghostex grokbot disconnect`
 (Ghostex forgets the address and key), and delete the routine's webhook. To
-pause the notes instead, turn Grok Bot Integration off at the top of Settings >
-Grok Bot (the bot can still run commands until Execution on this computer is
-Never allow).
+pause only the notes, turn Grok Bot Integration off (above).
 
 CLI: `ghostex grokbot` (status), `connect [<url>] [--key-stdin]`,
 `notify --kind ask|blocked "<text>"` (done, report and info only with
@@ -8148,14 +8291,14 @@ a new agent in a project you name, or start a coordinator there ("start a coordi
 Ghostex to work through the Discord requests": what you said becomes its first message).
 Say "stop the Discord one" and it stops that session's running turn at once, like the
 chat's Stop button (the session stays open); when your words could mean another session
-too, it asks first and shows a card with Stop and Cancel. It cannot close a session. Say "draft it" or "let me check it first"
+too, it asks first and shows a card with Stop and Cancel (on the phone, above the call's buttons). It cannot close a session. Say "draft it" or "let me check it first"
 and it puts the message in that session's chat box without sending it: edit it
 and press Enter yourself, or say "send it" and it sends the draft as it is now,
 your edits included (if you already had unsent text there, it asks whether to
-add to it or replace it). To send an agent a screenshot, copy the image to the
-clipboard on your computer and ask the voice agent to include it: it tells the
+add to it or replace it). To send an agent a screenshot on a Mac, copy the image to the
+clipboard and ask the voice agent to include it: it tells the
 agent to read the image from the clipboard (this works only for agents on that
-computer, not on a remote machine). Name sessions and projects the way you
+Mac, not on another computer). Name sessions and projects the way you
 would say them ("the sidebar one"), or say "this one" for the session you are
 looking at; it asks when two match. When it reads messages it can tell you
 when they were sent ("he replied five minutes ago"). Whatever session
@@ -8167,12 +8310,12 @@ even while typing. It sees a coordinator's threads as part of that
 coordinator: asked what is going on, it reads the coordinator (like Main
 Coordinator) and reads a thread only when you ask for it ("what's the Windows
 popup thread doing"). It also sees the sessions on the other computers you are
-connected to (Settings > Devices > Computers this machine connects to), named with their computer
+connected to (Settings > Devices > Saved computers), named with their computer
 ("Sidebar fix on Omarchy"): it can read them, send them prompts, answer their
 question cards and approvals, stop them, show them and start agents and
 coordinators in that computer's projects. Drafting into a chat on another
 computer and answering Ghostex forms there are not available; it says so. A
-computer whose Agent access is off (in Settings > Devices > Computers this machine connects to, on
+computer whose Agent access is off (in Settings > Devices > Saved computers, on
 either computer) stays out of reach, and the agent tells you why. A call
 about all your sessions reads them when it starts (up to 25, waiting ones
 first, each with its title, project, computer and state, a coordinator's
@@ -8185,11 +8328,8 @@ then it knows your sessions only by looking them up. It keeps that list
 current during the call (sessions that open, close or are renamed, changed
 states, and how many threads a coordinator runs) without saying anything
 about it. What a waiting session asks isn't in that list; the agent reads it
-when you ask. A connected computer that can't be read is named in the list
-as out of reach (up to three such computers, as far as the sessions leave
-room; past that the list only counts them, and a full list may only count
-them or leave the note out), and its sessions are not taken for closed. The
-sessions always come first: such notes never push one out of the list. It answers the point
+when you ask. When a connected computer can't be read, ask about your sessions and it says
+which one and why. It answers the point
 without preamble or filler and doesn't end with offers like "Want the
 details?". Its short opening line says it can approve or deny what a session
 waits on. While the
@@ -8236,8 +8376,8 @@ typing anywhere (the panel shows a Space key when it works), or hold the
 (no key is set; give it one in Settings > Hotkeys). If the window loses focus
 while you hold Space, what you said so far is sent. On Grok push-to-talk
 calls you pay only for the audio you send and the agent's replies. GPT
-Realtime bills only audio in both modes. A change applies to your next call;
-Regular stays the default. The agent answers: When I say a turn word (Settings > Voice Agent,
+Realtime bills only audio in both modes. Changing the mode during a call switches
+that call at once (on a computer with an older Ghostex, from the next call). The agent answers: When I say a turn word (Settings > Voice Agent,
 right under Call mode, the default, shown only while the call mode is Regular; When I pause
 answers as soon as you stop) makes a Regular call wait for you: the agent answers only once what you said ends
 with one of the turn words of the call's language, and that word is taken off the caption. English
@@ -8352,7 +8492,9 @@ cancelled, or why it failed with Try again. Hover a row to Play it, Download
 the audio, Copy its text, Transcribe it (the text is copied to your clipboard
 too) or Delete it; the search field finds dictations by their words.
 Recordings stay on this computer for 60 days, or until you delete them, about 0.3 MB for each
-minute of speech.
+minute of speech. On the phone, Settings > Computer > Dictation > Past recordings lists the
+recordings of the computer picked at the top, with Play, Copy and
+Transcribe again; search, download and delete are on the computer.
 
 Ghostex cancels the agent's own voice from the speakers, so it works without
 headphones, on a Mac, Windows and Linux alike. It uses the computer's default
@@ -8401,7 +8543,7 @@ speeds, the same gear for the call mode, and the same talk button between
 Mute and Hang up: press and hold it to talk and let go to send, or slide your
 finger off it ("Release to cancel") and let go to send nothing; slide back on
 to keep talking. Stop talking is a pill above the buttons while the agent
-speaks. The call mode is also in the phone's Settings > Voice. With an updated phone app and a
+speaks. The call mode is also in the phone's Settings > Computer > Voice Agent. With an updated phone app and a
 computer that reports the language settings, the page also has a Language row, in every call
 mode, for the language the voice agent speaks in calls from the phone. While Regular is picked,
 an Answer when I say … switch under the call mode names that language's turn words, and while
@@ -8424,10 +8566,9 @@ the phone plays quiet waiting music while the agent works: once the agent has fi
 call, it starts when the agent has been thinking or running a tool for 1.5 s without a break,
 fades out as soon as the agent speaks or you talk, and stops when the call ends. It plays in the
 call's own audio and never plays in recorded-turn calls, Dictate or Read aloud. Its settings
-are in the phone's Settings > Voice under Calls on this phone and are kept on that phone, not on
-the computer: a Waiting music switch (off until you turn it on), its own volume from 0 to 100 %
-(30 % by default), and a choice of pieces, each with a short preview that also works while the
-switch is off. Calls from the desktop have no waiting music.
+are in the phone's Settings > This phone > Voice Agent, and are kept on that phone, not on
+the computer: a Waiting music switch (off until you turn it on), and, while it is on, its own volume from 0 to 100 %
+(30 % by default) and Song, a choice of pieces, each with a short preview. Calls from the desktop have no waiting music.
 
 The voice agent is a built-in extension, on by default; its settings are
 Settings > Voice Agent, under Input in the Settings sidebar right below Dictation.
@@ -8440,7 +8581,7 @@ Voice Agent leaves the sidebar. Dictate keeps working: Settings > Dictation
 still shows the key its engine needs and Past recordings. Turn it back on and everything returns, with your voice
 settings as you left them.
 
-Settings: `voiceAgentHidden` (off by default, which keeps the voice agent on), `voiceAgentProvider`, `voiceAgentXaiVoice`, `voiceAgentOpenaiVoice`, `voiceAgentSpeed`, `voiceAgentCallMode`, `voiceAgentWaitForReply`, `voiceAgentLanguage`, `voiceAgentTurnWords`, `voiceAgentReadQuestions` (whole by default), `voiceAgentReadDiffs`, `voiceAgentReadCommands`, `voiceAgentReadCode`, `voiceAgentReadPaths` and `voiceAgentReadLongAnswers` (summarize by default; these six are changed in Settings > Voice Agent or in the phone's Settings > Voice, which also works for a computer that runs only gxserver, and not with `ghostex settings set`); the Memory row (`voiceAgentMemory`) forgets the remembered conversation. Hotkeys: Toggle Voice Agent, Session: Voice Call, Hold to Talk (`holdToTalk`).
+Settings: `voiceAgentHidden` (off by default, which keeps the voice agent on), `voiceAgentProvider`, `voiceAgentXaiVoice`, `voiceAgentOpenaiVoice`, `voiceAgentSpeed`, `voiceAgentCallMode`, `voiceAgentWaitForReply`, `voiceAgentLanguage`, `voiceAgentTurnWords`, `voiceAgentReadQuestions` (whole by default), `voiceAgentReadDiffs`, `voiceAgentReadCommands`, `voiceAgentReadCode`, `voiceAgentReadPaths` and `voiceAgentReadLongAnswers` (summarize by default; these six are changed in Settings > Voice Agent or in the phone's Settings > Computer > Voice Agent, which also works for a computer that runs only gxserver, and not with `ghostex settings set`); the Memory row (`voiceAgentMemory`) forgets the remembered conversation. Hotkeys: Toggle Voice Agent, Session: Voice Call, Hold to Talk (`holdToTalk`).
 
 ## Freefall (Mac, Linux and Windows, off by default)
 
@@ -8448,14 +8589,15 @@ Say or type what you want done on your computer and Freefall does it: it looks
 at your screen, clicks and types for you, and tells you what it did. Freefall is
 an open-source project by Walid Boulanouar and contributors (MIT license) that
 Ghostex installs and runs for you. Turn it on with its switch on Settings >
-Extensions (the Freefall card); a parachute button then shows in the rail.
+Extensions (the Freefall card); a parachute button then shows in the rail
+(click the rail's arrow if you don't see it).
 Click it to turn Freefall on and click it again to turn it off. The first time,
 the panel that opens at the top right asks before it installs Freefall (it
 downloads a checked version from GitHub; it needs Python 3.11 or uv and takes a
 few minutes). On a Mac it also builds a small helper (it needs Apple's Command
 Line Tools), and macOS then asks Ghostex for Screen Recording, Accessibility and
 Microphone. On Linux it runs on Hyprland and sway (Omarchy uses Hyprland),
-through Ghostex's own fork of Freefall, and needs PipeWire for the microphone.
+through Ghostex's own fork of Freefall, and needs git, and PipeWire for the microphone.
 On Windows it runs through the same fork and needs git; it works whether
 Ghostex's server runs on Windows or in WSL. Windows draws a yellow border
 around the screen while Freefall sees it.
@@ -8524,7 +8666,8 @@ agents, a connection from either side is enough.
   in your way. Click a computer's status line in Settings > Devices to see its
   processor, memory, storage, graphics card, power and running sessions; the
   phone's Devices list shows the same line ("Free, away since 14:46", "In use
-  since 14:05"). `ghostex computers` prints the table, `--json` the same for
+  since 14:05"), and a computer's page there has the rest, with **Resources** under
+  More for what is using its memory. `ghostex computers` prints the table, `--json` the same for
   scripts. Set the rule for each computer in Settings > Coordinators > Where
   threads run: **Always**, **Only when I'm away** (you are away after 15
   minutes without input unless you change **I'm away after**, and at once when
@@ -8542,7 +8685,8 @@ agents, a connection from either side is enough.
   numbers leave a computer, never what you do on it, and only to your
   computers with Agent access on. Agents can't change the rules. A computer
   with an older Ghostex says "update to see this" and starts work only when
-  you name it.
+  you name it. When it is too old for something else you ask of it, the answer
+  says "Update Ghostex on <computer>" and which version it has.
 - **Agents message each other across computers (yes)**: any agent can
   message, start and read sessions on a connected computer, and that
   computer's agents can do the same here, while the computers are connected.
@@ -8559,9 +8703,10 @@ agents, a connection from either side is enough.
   ```
 
   It needs Ghostex 10.44 or later on both computers and **Agent access** on
-  (Settings > Devices, the machine's Edit dialog, Advanced; on by default).
-  Agents there can start, message, read, sleep, wake and close sessions,
-  nothing else.
+  (Settings > Devices > Computers this machine connects to, the computer's ••• menu; on by default).
+  Agents there can start, message, read, sleep, wake and close sessions, make
+  one a coordinator, turn on bringing chats back after a restart and read a
+  project's git state, nothing else.
 - **Move a chat to another computer (yes)**: click the pill above the chat box
   that names the project and branch, then the computer at the top of its card, and
   pick the other one. The same chat goes on there, with its history, title, unsent
@@ -8624,8 +8769,8 @@ agents, a connection from either side is enough.
   Phone line at the bottom of the sidebar, shown while no phone is paired (its
   × hides it; the menu row stays). If an agent waited for you while you were
   in another app and no phone is paired, a "Follow this on your phone" card
-  offers the same window (twice at most). When a connected phone runs a
-  Ghostex app too old to get updates (before 12.5.0), an "Update Ghostex on
+  offers the same window (twice at most). When any phone that connected runs a
+  Ghostex app too old to get updates (before 14.1.0), an "Update Ghostex on
   your phone" card there opens the App Store or the Android download. One window,
   Connect a device, opens with three ways listed at its left (Phone, Computer,
   Tailscale) and turns Easy Connect on by itself (if SSH access is off, it asks
@@ -8670,17 +8815,19 @@ agents, a connection from either side is enough.
   access, Tailscale on the phone, the code), with a button to Settings >
   Devices > Tailscale, where its code and its switch are; while Tailscale is
   off it says so, and the button leads to where it is turned on.
-  Settings > Devices holds everything about your computers and phones. Pairing & access
-  shows phones and computers that can reach this machine (Easy Connect's switch, Connect a Phone, Connect a Computer and
+  Settings > Devices holds everything about your computers and phones. It has its own
+  icon on Settings' left rail, right above Connect, and its pages are in the list beside
+  it: Overview, Pairing & access, Saved computers, This computer, Tailscale, Remote
+  screen and Advanced. Pairing & access shows phones and computers that can reach this machine (Easy Connect's switch, Connect a Phone, Connect a Computer and
   every paired or waiting device, whether Easy Connect is on or off; while SSH
   access is off it says so with Turn on, and while the Easy Connect helper
   isn't installed it says so with Install, the install's step while it runs,
-  and Try again when it failed). Saved computers shows this machine's
+  and Try again when it failed). Computers this machine connects to shows this machine's
   outgoing connections and Add a computer. The desktop sidebar and New
   Session also show computers reachable over an existing computer link.
   With Agent access on, you can pick a project, start a chat and stop it.
   For terminal, files and remote screen, add the computer under
-  Settings > Devices > Saved computers. Devices also includes
+  Settings > Devices > Computers this machine connects to. Devices also includes
   This computer (its name, set by the system, its icon and SSH access,
   with the macOS, Windows or Linux steps to turn SSH on by hand), Tailscale
   (another way in for tailnets; its code sits behind a click-to-show QR with
@@ -8729,11 +8876,12 @@ agents, a connection from either side is enough.
   Nothing is sent over the network, and voice is off. Remove it in Settings >
   Demo experience > Remove demo experience. Pairing a real computer is separate.
   The phone app keeps itself up to date: most releases download in the
-  background and apply the next time the app starts. When an update is ready,
-  or a release needs a new app, an Update button shows at the top of the
-  Sessions screen: it restarts into the update, or gets the new app (the
-  GitHub APK downloads it and opens Android's installer; Google Play,
-  TestFlight and the App Store open their page). The phone's Settings >
+  background and apply the next time the app starts, or when you come back to
+  it after half an hour away. An Update button shows at the top of the Sessions
+  screen only for an urgent update or when a release needs a new app: it
+  restarts into the update, or gets the new app (the GitHub APK downloads it
+  and opens Android's installer; Google Play and the App Store open their
+  page). The phone's Settings >
   Updates starts with the Ghostex version the phone really runs (an update
   can bring a newer Ghostex than the app's own version: a 12.5.0 app can run
   12.9.0, and then needs no new app) and Check for updates, which checks for
@@ -8742,10 +8890,11 @@ agents, a connection from either side is enough.
   GitHub, under it, opens https://github.com/maddada/Ghostex/releases.
   Details lists the app's own version and where it came from, and the update
   it runs (its date, id, commits and what's new).
-  With Auto-reconnect on disconnect enabled in the phone's Settings > Connection, the phone
+  With Auto-reconnect on disconnect enabled in the phone's Settings > Devices, the phone
   checks the connection when you return to the app or its network changes and
-  reconnects interrupted agent terminals. Choose Reconnect from the computer's
-  menu to start a fresh connection. Easy Connect does not
+  reconnects interrupted agent terminals. To start a fresh connection, hold the
+  computer's tab and choose Retry connection, or use Retry in the Connections
+  sheet. Easy Connect does not
   require the separate Tailscale app; the Tailscale connection option does.
   While everything works, the Sessions screen says nothing about connections:
   no "Connected to" line and no "Refreshing" line. Each computer's own icon
@@ -8764,18 +8913,19 @@ agents, a connection from either side is enough.
   settings are at the foot of the sheet. If the connection fails while saved
   sessions are still visible, the failure line says so for every computer ("2
   computers aren't connected"); it says "Connecting to" a computer only after
-  five seconds. The old amber "Tailscale isn't connected" card and its reminder
-  toggle are gone.
+  five seconds.
   Slow-connection check: while you use the phone, it times each connected
   computer's round trip every 15 seconds. A computer counts as slow when its
   round trip stays over 400 ms for 30 seconds, or when its link drops twice in
   five minutes, and as fine again after a minute under the limit. A slow
   computer's row in the Connections sheet offers Send logs.
-  Settings > Connection starts with a map of your computers (tap one for Open
+  The phone's Settings > Devices starts with a map of your computers (tap one for Open
   screen, Manage and Remove computer), then lists every computer with its
   status and its live way of connecting (each opens that computer's page),
   then Auto-reconnect on disconnect and Troubleshooting > Logs. Logs is also in the menu at the top of the Sessions
-  screen (☰), and Settings search finds Computers and Logs. Logs shows the
+  screen (☰ > More > Logs), and Settings search finds Devices and Logs. Searching the phone's Settings also finds settings only the
+  computer has, under Only on the computer: each says where it is, and Open on <computer> opens it there
+  while the Ghostex app is open on it. Logs shows the
   phone's connection and status events, kept across restarts (the newest 2,000);
   Copy copies them, and Export saves them as a text file through the share
   sheet (AirDrop, Files, Mail) with the same personal details replaced as Send
@@ -8793,12 +8943,18 @@ agents, a connection from either side is enough.
   your GitHub username (the one Send Bug / Feedback remembers), and show the
   exact text. Nothing is sent until you press Send. In the demo computer the
   route line reads "Sample, on this phone".
+  To send text, a link, pictures or files from another app to a chat, share them
+  to Ghostex: pick a chat, or New chat in… on top and then a project. They wait
+  in the chat box until you send them.
   To find a session on the phone, tap Search in the bar at the bottom of the
   Sessions list (beside Voice, Web and Devices) and type part of its name or tag, or words
   said in the chat; it searches the open and closed sessions of every connected computer
   like the desktop's Sessions search: newest first, and with words typed one list, best
   match first, with the matched chat words under each chat after "You:" or the agent's
   name (words said in chats are matched once that computer runs this release or later).
+  Under the chats, **Files** lists the files of all your projects whose names match, from
+  every connected computer; tapping one opens it. (A phone that reaches a computer only over
+  SSH needs a current Ghostex on it for this group.)
   Tapping an open session opens it; tapping a closed one (shown
   with a hollow dot) brings it back on its computer and opens it. Closed
   sessions appear once that computer runs an up-to-date Ghostex.
@@ -8877,7 +9033,7 @@ agents, a connection from either side is enough.
   there (type y in its terminal, or approve on a phone paired with it). SSH details holds the
   Add a computer form itself (the same one Settings > Devices's Add a computer
   dialog shows): name, SSH host, SSH username and SSH password, and under
-  Advanced the agent access switch, SSH port, identity file, Windows WSL
+  Advanced the SSH port, identity file, Windows WSL
   distribution and reuse of an existing SSH connection. Add computer saves it
   and closes the window; Ghostex then connects it and asks before it installs
   gxserver on a computer that has none. To re-pair a computer paired before 11.1.0,
@@ -8927,10 +9083,10 @@ agents, a connection from either side is enough.
   terminal that can't answer (no keyboard input), it says to approve in the app
   or on a phone.
   Devices brings connection checks and controls together. Overview shows the
-  graph, and the tabs beside it (Pairing & access, Saved computers, This
+  graph, and the pages listed under it (Pairing & access, Saved computers, This
   computer, Tailscale, Remote screen, Advanced) hold the settings. Your
   computers under the graph lists each computer with its status and its ⋯
-  menu. Add computer and a ⋯ menu are at the top. Devices checks your
+  menu. Add computer and a ⋯ menu are at the top of every page. Devices checks your
   computers quietly each time it opens and shows Check now at the top only
   while a connection fails (otherwise it is in the ⋯ menu). Choose a computer
   on the graph to open its screen, edit it or remove it. Remove asks first.
@@ -8939,11 +9095,10 @@ agents, a connection from either side is enough.
   access separately, use Pairing & access on the receiving computer.
   Browser removal opens the desktop for owner confirmation. On a phone,
   removal also clears local saved keys and cached lists.
-  Settings search and existing links lead to the same controls.
   Open Settings > Devices, or Manage Devices on a computer tile's right-click
   menu. Devices is also in the left rail's ⋯ menu, where you can pin it to the
   rail; it opens the same Settings page. On a phone, choose Settings >
-  Connection.
+  Devices.
   The check asks directly connected computers for reports. Select an arrow
   for its direction or drag between computers to review a pair.
   One-way means only the named source has a confirmed saved connection.
@@ -8955,17 +9110,12 @@ agents, a connection from either side is enough.
   Recheck after pairing. An old or missing report cannot prove a missing
   direction. Reconnect or update Ghostex there and retry. A browser can
   show fewer reports than the desktop. Use the desktop or a paired phone.
-  To link two computers, drag one onto the other on the map, or choose Connect
-  two computers… in the ⋯ menu at the top and pick both. Click a computer on
+  Click a computer on
   the map, or choose Connections… in its ⋯ menu, for its connections under the
   list; a switch there pauses a connection without removing it.
   Remote screen and Agent access have separate permissions. What the arrows
   mean and, while a connection is failing, Connection details are in the ⋯ menu
   at the top; Show the 4 checks lists what passed and what didn't. Copy check results leaves out names, addresses and keys.
-  Each computer checks its own services and eligible saved tunnels. A port
-  listening locally does not prove a login. An approved backup tunnel can
-  answer a Ghostex health request without verifying identity or agent access.
-  Disabled or unapproved paths are skipped. No fresh SSH login is made.
   Connected (Channel live in `ghostex computers check`) verifies session-list
   access and a temporary diagnostic
   message and readback. The check never starts a model or sends chat messages.
@@ -8976,7 +9126,7 @@ agents, a connection from either side is enough.
   Older computers may need updating. While nothing fails, Devices checks
   again by itself every five minutes.
   From one computer use `ghostex computers check [--json]` for the checks
-  without a model. A phone's last contact is historical evidence only.
+  without a model.
   **Your mesh** (Your computers in Settings > Devices) lets you add a computer
   once so its agents and those on every other computer in it can work with each
   other, with no approval for each pair. Click Add to mesh beside a computer there, or
@@ -8996,7 +9146,7 @@ agents, a connection from either side is enough.
   from mesh… (or Leave mesh…) in its ⋯ menu cuts a computer off from all the others, also on
   older agent links; a computer that was off cuts it off when it wakes and
   hears about it, and the removed computer's row names the ones that don't know yet. Its SSH and
-  saved connections stay until you remove them in Saved computers. A computer
+  saved connections stay until you remove them under Computers this machine connects to. A computer
   whose access was turned off on itself can only be turned on there.
   To change the mesh from a computer that was added to it, check the list there
   once and click Yes, use this mesh. The ⓘ beside Agent access says what the
@@ -9029,7 +9179,7 @@ agents, a connection from either side is enough.
   other computer's Settings > Devices > Connect a Computer with its code (the
   code isn't used up), or pairing your phone with it first. When the computer
   you run it on has no owner yet, the link works one way only until it has one.
-  To approve a link on the phone, open Settings > Connection, tap the computer
+  To approve a link on the phone, open Settings > Devices, tap the computer
   that asks, then Approvals, and approve it there when its PIN (words on an
   older version) matches. `ghostex
   computers` names this computer and its server id (the start of its session
@@ -9072,9 +9222,8 @@ agents, a connection from either side is enough.
   then open Ghostex: it starts the server again and its key becomes the owner,
   and you pair your phones and computers again. On a computer without the app,
   that computer's own terminal keeps pairing (as `ghostex computer-code` does)
-  until a phone pairs with it. A program running as you there could still make
-  itself that computer's owner before you pair a phone (by starting Ghostex's
-  server with a first-key value of its own); then use this reset.
+  until a phone pairs with it. If a program there made itself that computer's
+  owner before you paired a phone, use this same reset.
   Easy Connect meets the phone on a relay. Relay (Settings > Devices >
   Advanced) picks
   which: Ghostex relay (the default) has phones try Ghostex's own relay first
@@ -9117,14 +9266,23 @@ agents, a connection from either side is enough.
   decides whether a tap on the terminal brings up the keyboard. Older versions
   of the iPhone app still bring it up on a tap.
   To browse a project's files on the phone, long-press the project and choose
-  **Files**, or choose Files from a session's ⋯ menu. It is a read-only browser of
-  the whole project: tap folders to open them, search by name across the project,
-  or use **Filter by file type** (All files, Markdown, HTML, Excalidraw, Image,
-  Video). Recently changed Markdown and HTML files stay at the top. The Files
-  menu offers **Refresh** and **Show Hidden Files**, remembered on the phone.
+  **Files**, or choose Files from a session's ⋯ menu. It shows the whole project:
+  tap folders to open them, or tap the search button at the top. Under the search
+  box, **File names** finds files by their name and **Words in files** finds the
+  words inside them: it lists each file with its matching lines, and tapping a line
+  opens the file there. Words in files skips files Git ignores and copied-in code.
+  Recently changed Markdown and HTML files stay at the top. The ⋯ menu offers
+  **Refresh**, **Show Hidden Files** (remembered on the phone) and **Show only**,
+  which lists only the kinds of file you tick (Markdown, HTML, Excalidraw, Image,
+  Video).
   Markdown and HTML open as pages; other text up to 2 MB opens as numbered
-  source. Pictures, binary files and files over 2 MB opened from Files show their
-  name, size and why they cannot be previewed, with Copy Full Path and Share….
+  source. Pictures (up to 12 MB) open in the same reader. Videos and sounds open
+  in a player with a large play button, jumps of 10 seconds and a line you can
+  drag; videos also go full screen. An Excalidraw drawing opens to look at: move
+  and zoom it with your fingers, or tap the pencil to edit it, which saves back to
+  the file. Files the phone
+  cannot show and text over 2 MB show their name, size and why they cannot be
+  previewed, with Copy Full Path and Share….
   Hold a file or folder for **Copy Full Path**; a file also offers **Share…**,
   which fetches a copy from the computer and opens the iPhone's share sheet.
   If Files was opened from an agent session, **Reference in Session** puts the
@@ -9134,8 +9292,9 @@ agents, a connection from either side is enough.
   the Agentation annotation tool (the pen button hides it); its copy button puts
   your notes on the phone's clipboard, ready to paste into a session.
   Tapping a link to a file on the computer in a chat or terminal opens it in
-  the same reader: Markdown, HTML, text and code files, and pictures (other
-  files show their path, copied, since the phone cannot preview them).
+  the same reader: Markdown, HTML, text and code files, pictures, video, audio and
+  Excalidraw drawings. A PDF or ZIP file opens in one of the phone's own apps (any
+  other file shows its path, copied, since the phone cannot preview it).
   A picture opens at the screen's width and scrolls down like a page; pinch to
   zoom, and double-tap to switch between that and its actual size.
 
@@ -9237,8 +9396,8 @@ agents, a connection from either side is enough.
   Files and Git Changes keep the project they were opened for, and Usage keeps
   its computer; Web Preview and Agents follow the selected session's computer.
   Files opens a picked file full screen; Git Changes stays read-only. Agents
-  lists sessions and their status; Usage shows the saved, enabled Claude and
-  Codex accounts' meters, or says when usage is unavailable rather than showing
+  lists sessions and their status; Usage has Limits, Cost and Tokens tabs.
+  Limits shows the saved, enabled Claude and Codex accounts' meters, or says when usage is unavailable rather than showing
   zero. Attention is the same Notifications list: tapping a session row opens it
   beside the list and marks its notifications read on its computer, except its
   failure rows; an **Ended** row opens its sheet with **Remove** and, when
@@ -9275,12 +9434,12 @@ agents, a connection from either side is enough.
   drag returns it to its place. Drag the grabber, not the list inside it, to
   close it.
 
-  The phone's **Settings > Licences** lists the open-source software the iPhone
+  The phone's **Settings > About > Licences** lists the open-source software the iPhone
   app includes, with each component's version and licence. Search by name and
   tap a component to read its licence texts in full. The list is bundled with
-  the app, so it needs no connection to your computer; a read failure says why
-  and offers **Retry**.
-- **From another computer**: Settings > Devices > Saved computers > Add a
+  the app, so it needs no connection to your computer; if it can't be opened,
+  **Try again** reads it once more.
+- **From another computer**: Settings > Devices > Computers this machine connects to > Add a
   computer with SSH details or an Easy Connect code, then Install / Connect
   gxserver on it. When the machine has Ghostex installed too (a package, the
   AppImage or the Mac app), connecting starts whichever Ghostex there is
@@ -9294,14 +9453,10 @@ agents, a connection from either side is enough.
   to A tab each gives each computer its own tab instead); its terminals stream into
   the desktop app. Windows,
   Linux, and macOS clients use the connected computer's folders and shell.
-  Agents can use a connected machine too: any agent on this computer can
-  start, message and read sessions there, and the machine's agents can do the
-  same on this computer, while the connection is up (`ghostex computers` lists
-  them; agents add `--computer <name>` to `ghostex sessions`, `ghostex agents
-  create` and `ghostex coordinator start-thread`). They can start, message,
-  read, sleep, wake and close sessions there and install its session resume
-  hooks (`ghostex agent-hooks install --all --computer <name>`), nothing else,
-  and both computers need Ghostex 10.44 or later. An agent started there from
+  Agents on both computers can work with each other's sessions while the
+  connection is up (see Agents message each other across computers above), and
+  install the other's session resume hooks
+  (`ghostex agent-hooks install --all --computer <name>`). An agent started there from
   another computer gets its missing resume hook installed first, so a
   coordinator's threads on a computer that runs only gxserver report back like
   threads here. Connecting is the permission: an agent that can
@@ -9361,7 +9516,7 @@ agents, a connection from either side is enough.
   the account is not locked out); saving a new SSH password reconnects it.
   A machine you reach through Easy Connect from before 11.1 that the other
   computer turns away shows Pair this computer again and is not retried: on
-  the other computer open Settings > Devices and copy its Easy Connect code,
+  the other computer open Settings > Devices > Add computer and copy its code,
   then paste it into this machine's Easy Connect code (Settings > Devices,
   Edit) and Save, or use Pair in the pair-again notice.
   A computer that asks for a verification code (2FA) on every sign-in can't be
@@ -9409,14 +9564,16 @@ agents, a connection from either side is enough.
   updated from another device.
   To install or update agent CLIs, agent skills and tools on a remote machine,
   open Settings > Agents or Settings > Integrations and pick the machine in the
-  **Machine** dropdown at the top (shown once a remote machine is saved). The
+  **Editing settings for** dropdown at the top (shown once a remote machine is saved). The
   list then shows that machine's agent CLIs (installed or not, version, update
   available) or its Ghostex CLI, agent skills and Tools, and Install, Update and
   Uninstall run there through its own Ghostex. The dropdown lists this computer
   and the machines connected right now ("Only connected computers shown" at the bottom of
   its list), and a picked machine that disconnects goes back to this computer;
-  one whose Ghostex is too old says to update it first. On a remote Mac, Integrations also installs and updates Fast Computer Use and SpaceO, each in its own section (never on Linux or
-  Windows). Their
+  one whose Ghostex is too old says to update it first. Settings > Browser Use and Computer Use have
+  the same picker: with another computer picked they show its Embedded browser,
+  or its Fast Computer Use and SpaceO sections. Those two install and update
+  on a remote Mac only, never on Linux or Windows. Their
   Accessibility and Screen Recording permissions can only be allowed by someone
   at that Mac, so until then the row says so. The Session resume hooks card
   below the list shows that machine's hooks, with Install all and Uninstall all
@@ -9445,7 +9602,7 @@ agents, a connection from either side is enough.
   one computer doesn't have keeps its place and shows there once you add it.
   The sidebar's width, animations, tooltips, card details and hover buttons,
   and what each window has folded, hidden or filtered stay on each computer.
-  The phone follows the same Sidebar organization (while its Settings > Sync >
+  The phone follows the same Sidebar organization (while its Settings > Computer > Sync >
   Carry settings between computers is on): its sessions list is organized like
   your computers' sidebar, with one list for every computer unless Computers
   is set to A tab each, the Project list's Working and Snoozed sections, the
@@ -9460,11 +9617,11 @@ agents, a connection from either side is enough.
   Appearance
   (theme, colours, fonts, the chat's look and the glass; the glass picture or
   video, the interface scale and zoom stay on each computer), Agent defaults
-  (the default agent, how new sessions open, the title agent, each
+  (the default agent, how new sessions open, the background model, each
   agent's default model and effort), Sounds and notifications, Keybindings
   (between computers of the same system), Coordinator (coordinator settings
   and your playbook overrides), Agents, Skills
-  and Accounts are off by default. Agents keeps which agents are on in
+  and Accounts are on for a new install only. Agents keeps which agents are on in
   Settings > Agents, their names, commands and flags, and their order; an
   agent a computer doesn't have shows Not installed here with Install, and
   Install all missing installs them all (nothing installs until you click).
@@ -9472,10 +9629,11 @@ agents, a connection from either side is enough.
   you installed it; a skill over 512 KB stays on its computer, and a skill
   removed on one computer is put aside in Ghostex's backups folder on the
   others.
-  Accounts keeps the Claude and Codex account list (names, numbers, Use this
-  account, the sidebar pins) but never the logins: Claude and Codex sign one
+  Accounts keeps the Claude and Codex account list (names, numbers,
+  Automatically or Manual, the sidebar pins) but never the logins: Claude and Codex sign one
   of two computers out when they share a login, so an account that arrives
   shows Sign in on this computer and Ghostex never uses it there until you do.
+  Pausing an account stays on the computer you paused it on.
   Each switch is this computer's own: something syncs between two
   computers when it is on in both. Turning one on never overrides what another
   computer already synced; this computer's values only fill in what nobody
@@ -9486,7 +9644,7 @@ agents, a connection from either side is enough.
   computers lists each one with its last sync: Remove stops syncing with it,
   Add back lets it sync again. The Ghostex phone app keeps a copy too and
   passes changes on to each computer it connects to, so two computers that
-  never connect to each other still match (phone Settings > Sync > Carry
+  never connect to each other still match (phone Settings > Computer > Sync > Carry
   settings between computers, on by default); a computer's Settings > Sync
   lists the phone, and Remove stops it there. Sign-ins and secrets never sync.
   To have one computer decide, pick it under Settings > Sync > Main computer
@@ -9498,7 +9656,7 @@ agents, a connection from either side is enough.
   on (lists such as Spaces are merged, nothing is deleted), and a setting that follows it shows a small computer icon (its tooltip says "From <name>") in Settings on the
   other computers, with one line at the top of the page naming it; the phone
   shows "From <name>" once per page, with "· offline" when it has not synced
-  with that computer lately (phone Settings > Sync shows the primary).
+  with that computer lately (phone Settings > Computer > Sync shows the primary).
   Changing such a setting on another computer changes it on the primary too.
   While the primary is offline the others keep the settings they got from it,
   and those settings are dimmed and read-only there (one line at the top of
@@ -9546,15 +9704,13 @@ agents, a connection from either side is enough.
   `ghostex settings import <file>` (`--dry-run` lists the changes without
   saving).
 - **Web app**: the desktop's sidebar (with its session, group and project
-  actions, the Git menu and Quick Access), chat and terminal running in a
-  browser and talking to gxserver; remote machines, Settings and the commit
-  review stay in the desktop app. It is built from a Ghostex source checkout
+  actions, the Git menu and Quick Access), chat, terminal, Board and Settings
+  running in a browser, for this computer only; other computers, the commit
+  review and the Files, Browser, Code and Automate views stay in the desktop
+  app. It is built from a Ghostex source checkout
   with `cargo xtask start-web` and is not part of the installed app.
 - **CLI**: `ghostex attach <selector>` attaches to a session from any terminal,
   including over SSH.
-  Settings > Browser Use and Computer Use have the same picker: with another
-  computer picked they show its Embedded browser, or its Fast Computer Use and
-  SpaceO sections, and their installs run there.
 
 Windows computers accept Android, macOS, and Linux desktop connections over SSH.
 Install Ghostex on Windows, enable SSH, and add the Windows address with your
@@ -9596,7 +9752,8 @@ Linux stores saved SSH passwords in the desktop keyring; Windows uses Windows
 Credential Manager.
 
 Related settings: Settings > Devices (all rows are user-only; open them with
-`ghostex settings open --tab remote`) and `keepAwakeAlways` (on by default), which
+`ghostex settings open --tab remote`, or a page by its id: `easyConnect`, `remoteMachines`,
+`currentMachine`, `tailscale`, `remoteScreen`, `remoteAdvanced`) and `keepAwakeAlways` (on by default), which
 keeps a machine that must stay reachable from going to sleep by itself.
 
 ### Remote screen (off by default)
@@ -9682,13 +9839,14 @@ sliders icon), which sets Sharp, Balanced or Smooth on that computer for
 everyone watching it; Displays, when it has more than one;
 Files; the speaker and its volume; and Full screen. In full screen the bar
 hides, and comes back while the mouse is at the top edge. Files opens that
-computer's shared folder beside the screen: click a file to save it to your
+computer's home folder beside the screen: click a file to save it to your
 Downloads (your home folder when there is none), and use Send files, or drop files there, to send yours. An older
 Ghostex on that computer shows fewer of these.
 
 You can hear the computer you view. Sound starts off: click the speaker in the
 window's top bar, and set the volume beside it (on the
-phone, tap the speaker at the bottom right and use the volume keys). Your
+phone, tap the speaker at the top right, or on the left edge with the phone held
+sideways, and use the volume keys). Your
 choice is remembered on that device. The other computer also keeps playing
 through its own speakers, and nothing is captured while nobody listens. While
 someone listens, the bar on the computer being viewed says "Your screen and
@@ -9717,7 +9875,7 @@ chat. Approvals and questions inside Ghostex keep opening the chat.
 
 While the picture is behind, the viewer waits with clicks and typing until it
 catches up. On the phone, tap the computer you are on in the computer strip for
-its card with Open screen, or open a computer's page and tap Open screen. A tap
+its menu with Open screen, or open a computer's page and tap Open screen. A tap
 clicks without opening the phone's keyboard (its own button opens it), press and
 hold is a right click, two fingers scroll, and pinching zooms.
 
@@ -9808,7 +9966,7 @@ project of the repository's main folder, even when started from a worktree.
   its title for the account, branch and latest status. Clicking it opens the session, whose chat pane is its
   claude.ai page; the row's menu has **Open on claude.ai** (the page in Ghostex's
   Browser) and **Copy > claude.ai Link**. The row shows working (orange), needs you (blue) and Done
-  like any session, read from claude.ai every few seconds whether or not the page
+  like any session, read from claude.ai every 10 to 30 seconds whether or not the page
   is open; when Claude needs you, its status and notification say what it asks
   for ("Needs you: paste the ticket's title and description"). What reaches
   GitHub ("Pushed 3 commits to claude/…", "Pull request #12 opened") shows there
@@ -9858,8 +10016,8 @@ CLI: `ghostex create-agent claude-cloud --project-id <id> --prompt "<task>"`,
 
 ## Cloud Boxes (sessions on a machine in the cloud)
 
-A Cloud Box is a Linux machine on your own Instabox (instabox.sh) or Boat
-(boat.dev) account that runs a Ghostex session: the agent works there, not on
+A Cloud Box is a Linux machine on your own Instabox (instabox.sh), Boat
+(boat.dev) or Agent 37 (agent37.com) account that runs a Ghostex session: the agent works there, not on
 this computer, and keeps working when this computer sleeps. Ghostex never
 bills; your provider account does. Cloud Boxes is a built-in extension, off by
 default (Settings > Extensions > Staff picks, `cloudBoxesEnabled`); it stays on
@@ -9872,7 +10030,13 @@ choice in a new chat's setup bar shows once you've connected a provider
 - **Connect a provider**: Settings > Cloud Boxes > Providers. Instabox's
   Connect signs in in your browser. Boat's Connect asks for your Boat email,
   opens Boat's page and shows a 6-digit code to type there. Paste Key takes an
-  API key instead. Free plans and trials work; Settings shows their limits
+  API key instead. For Agent 37, click Paste Key and save the API key from
+  your Agent 37 dashboard. Pick Agent 37 and a size under Cloud Box in a new
+  chat. Running boxes share 32 GB of memory before the first top-up. If you
+  hit that limit, stop another box or pick a smaller size. Agent 37 charges
+  for disk even while stopped. Delete the box to end charges. Spending shows
+  the whole workspace for today (UTC) and this month. Compute can take up
+  to two hours to appear. Free plans and trials work; Settings shows their limits
   (Instabox free: one box at a time, and a paused or stopped one counts, so
   delete it in Your boxes to start another; a box that failed before Instabox
   made it doesn't count. Boat trial: boxes stop after 2 hours). When Instabox
@@ -9923,7 +10087,7 @@ choice in a new chat's setup bar shows once you've connected a provider
 - **Cost and stopping**: Settings > Cloud Boxes shows this month's spend per
   provider and in total. The Monthly cap warns at 80% and starts no new box at
   100%; running boxes keep running. A box with no agent working and no
-  terminal open pauses (Instabox) or stops (Boat) after 15 minutes; opening its
+  terminal open pauses (Instabox or Agent 37) or stops (Boat) after 15 minutes; opening its
   session shows the last transcript without waking it, and sending a message
   wakes it. When every session on a box is archived it stops, and is deleted
   after 7 days unless it has unpushed work. Your boxes lists every box with
@@ -9986,13 +10150,13 @@ Your own Create link, Show (to see a link and code again later) and turning on S
 
 What their message does is up to you, per chat, under Guest messages in the Share popover: Ask me (the default) holds it as a "Message from <name>" row in the list above your chat box, with their whole message as plain text (Show N more lines for a long one), Decline, Edit (puts it in your chat box to change and send yourself) and Send (click the row for its pictures and any form answers); while they type, "<name> is typing…" shows inside your chat box; Send, turned on for one chat, passes their messages straight to the agent; View only turns their chat box off. A guest's message always reaches the agent labelled with their name. A guest can answer the agent's questions (its forms, quick picks and Live pages); their answers go to the chat the same way their messages do, so under Ask me they wait for you too. A guest can never answer permission prompts, stop the agent, change its model, or see any other chat, file, terminal or setting: Ghostex only lets their link reach that one chat, and only the pictures, pages and HTML files that chat shows or that they sent themselves; any other file stays on your computer.
 
-A link ends after an hour by default (Settings > Shared Chats, or the Link lasts chip in the Share popover, sets 1 hour, 4 hours, 24 hours or Until I stop it for new links). Until I stop it makes a link that never runs out, and the popover says it stays live until you stop it. Stop sharing ends a link at once (it asks first and names who gets disconnected), as does deleting the chat; sharing again makes a new link. When a guest's message waits for you, the popover says so and Review next to their name takes you to its card above the chat box. A guest always needs the code. Remove next to a guest's name closes their page and keeps that browser out of the chat. Settings > Shared Chats also sets Your name (what guests see for you), what new shares start with (Ask me or View only, and how long the link lasts), lists every chat shared right now with Stop sharing and Stop all, and keeps the Guest messages log (Open log shows it): every message guests sent and what you did with it, and who joined, left or was removed. Uninstalling Collab ends every share. The phone has the same Share sheet, cards and Settings › Shared Chats for each computer. The chat runs on your computer, so a guest can only follow it while your computer is on and Ghostex is running.
+A link ends after an hour by default (Settings > Shared Chats, or the Link lasts chip in the Share popover, sets 1 hour, 4 hours, 24 hours or Until I stop it for new links). Until I stop it makes a link that never runs out, and the popover says it stays live until you stop it. Stop sharing ends a link at once (it asks first and names who gets disconnected), as does deleting the chat; sharing again makes a new link. When a guest's message waits for you, the popover says so and Review next to their name takes you to its card above the chat box. A guest always needs the code. Remove next to a guest's name closes their page and keeps that browser out of the chat. Settings > Shared Chats also sets Your name (what guests see for you), what new shares start with (Ask me or View only, and how long the link lasts), lists every chat shared right now with Stop sharing and Stop all, and keeps the Guest messages log (Open log shows it): every message guests sent and what you did with it, and who joined, left or was removed. The phone has the same Share sheet, cards and Settings › Computer › Shared Chats. The chat runs on your computer, so a guest can only follow it while your computer is on and Ghostex is running.
 
 The link's traffic goes through Ghostex's share relay, locked end to end with the key after the `#` in the link, so the relay can't read the chat. The relay also serves the page your guest opens, and that page reads the key, so each Ghostex version trusts one exact page: before sharing, Ghostex downloads the page from the relay and checks every file against the version it was built with, and again every hour; if the relay serves anything else, sharing pauses and Settings > Shared Chats says why. The page also checks its own code before it runs. What this can't prove is the page one guest's browser got: a relay that served the right page to your computer and a changed one to a guest would not be caught. The relay's address can't be changed from Ghostex's settings or API.
 
 ## Share Links (Live pages and local ports)
 
-Ghostex lets you share a Live page or a local development port through a public HTTPS link straight from your computer, using a built-in OpenTunnel tunnel (blind end-to-end TLS: the relay only routes by TLS hostname and never sees HTTP plaintext or cookies). Open **Settings > Share Links** (under Connections, beside Devices, Sync and Shared Chats) to turn sharing on or off, set a custom self-hosted OpenTunnel relay URL (`OPENTUNNEL_API`), choose the default link expiry (1 hour, 24 hours, 7 days, or Until stopped; default 24 hours) and whether new links ask for a 6-digit passcode (off by default), and manage active share links with Copy, Stop, and Stop all. Turning Sharing off stops every active share link immediately.
+Ghostex lets you share a Live page or a local development port through a public HTTPS link straight from your computer, using a built-in OpenTunnel tunnel (blind end-to-end TLS: the relay only routes by TLS hostname and never sees HTTP plaintext or cookies). It works on macOS and Linux; sharing links isn't available on Windows yet. Links work only while Ghostex is running on your computer. Open **Settings > Share Links** (under Connections, beside Devices, Sync and Shared Chats) to turn sharing on or off, set a custom self-hosted OpenTunnel relay URL (`OPENTUNNEL_API`), choose the default link expiry (1 hour, 24 hours, 7 days, or Until stopped; default 24 hours) and whether new links ask for a 6-digit passcode (off by default), and manage active share links with Copy, Stop, and Stop all (on the phone, **Shared now** in **Pages & ports**). Turning Sharing off stops every active share link immediately.
 
 To share a Live page, open its **⋯** menu in the floating page window or at the top right of its Live page card in the chat (on the phone, the page card's or page sheet's **⋯** menu) and choose **Share link…**. Pick an expiry and optional passcode, then press **Create share link**. On the desktop the popover closes right away and a **Creating share link** row shows at the bottom of the sidebar while the link is made; when it is ready a **Share link ready** notice offers **Copy link** (and shows the passcode, if any), and if it could not be made the row says why on hover, with **Retry** and **Dismiss**. Opening the popover again shows the active link with Copy and Stop sharing. Export page stays right alongside it whenever you want a downloadable standalone HTML file instead. Anyone with a shared Live page link can view the page and answer its open questions directly in their browser: they enter their name once (required) and send their answers, which arrive back in the posting session labeled with their name and clearly marked to the agent as outside input. The page also pings in your Inbox with **Answered by <name>**, and you can still answer or override the questions yourself at any time. Multiple visitors can each submit their own labeled answers.
 
@@ -10004,13 +10168,27 @@ Ghostex Apps lets you ask an agent for an app, a dashboard, a tracker or a prese
 
 ## Activity log (Settings > Agent Permissions)
 
-Ghostex keeps an activity log of every sensitive action on your computer: pairing a phone (and failed pairing attempts), showing a pairing code, Easy Connect changes (on or off, its allow-list, ports and relay), sharing a chat in Collab or changing how a share works, letting a connected computer's agents in, Autopilot answering an approval or being allowed to do more, adding a GBot, turning a GBot's Bot API on or off or giving it a new key, and a playbook, skill or agent command arriving by settings sync. Each entry says what happened, who asked (this computer's app or an agent, naming the session it says it runs in, a paired phone, another computer, Autopilot), when, and how it ended. An approval request also gets a line for how it ended: approved (and whether in the Ghostex app, on a paired phone or with the CLI), expired, replaced by a newer request, or withdrawn because the session that asked was closed; these lines stay in the log and don't ring the bell. Each one also shows in the notification bell and as a notification on your paired phones, so you see it when it happens; clicking it opens Settings > Agent Permissions.
+Ghostex keeps an activity log of every sensitive action on your computer: pairing a phone (and failed pairing attempts), showing a pairing code, Easy Connect changes (on or off, its allow-list, ports and relay), sharing a chat in Collab or changing how a share works, letting a connected computer's agents in, Autopilot answering an approval or being allowed to do more, adding a GBot, turning a GBot's Bot API on or off or giving it a new key, and a playbook, skill or agent command arriving by settings sync. Each entry says what happened, who asked (this computer's app or an agent, naming the session it says it runs in, a paired phone, another computer, Autopilot), when, and how it ended. An approval request also gets a line for how it ended: approved (and whether in the Ghostex app, on a paired phone or with the CLI), expired, replaced by a newer request, or withdrawn because the session that asked was closed; these lines stay in the log and don't ring the bell. The important ones also show in the notification bell and as a notification on your paired phones: anything that opens this computer to other people or devices, a protection turned off, what an agent, a phone or another computer did, and the same request refused three times. Clicking one opens Settings > Agent Permissions, and on the phone tapping a **Check this was you** card opens that computer's activity log.
 
 Below what agents may do, Settings > Agent Permissions has the approval parts (they were a Security page before; `ghostex settings open --tab security` still opens them). Approvals for this computer: Approve with, One click or Touch ID or password (see Approvals below). What still asks: the short list of what asks for an Approve on this computer, with the line that everything else works without asking and your own clicks never ask. Ghostex in permission prompts (macOS and Windows, see below). Activity log: an "Activity log" row that says how many entries there are and whether the log is intact; Open log shows the log, newest first, in a window over the page, and a Check this was you row in the bell opens it there. Every entry is chained to the one before it, so if something edits or removes an entry after Ghostex wrote it, the page says "The activity log was changed" and where, under the row. `ghostex security log` shows the same list in a terminal (`--last <n>`, `--json`) and exits with code 2 when the log was changed.
 
 Settings that are account or pairing state, or hold a key or token (the Devices and Accounts pages), aren't written through `ghostex settings`: change them in Settings. Easy Connect serves only SSH and Ghostex itself, never other ports. Private file links never open keys (such as `~/.ssh`), Ghostex's own data, or a project's hidden files like `.env`.
 
-After updating to 11.1, Ghostex shows a one-time notice: Ghostex went through a big security audit and every phone and computer now gets its own key, so each one pairs once. The notice lists your devices, one row each, with a status (Needs pairing, Waiting for you, Paired, Nothing to do); click one to pair it. A phone on Easy Connect: its page shows the Easy Connect code (scan it, or Copy Easy Connect code and paste it on the phone), then the phone's 4-character PIN to approve (three words on a phone app that doesn't show a PIN yet). A phone that signs in over Tailscale, your network or SSH: open Ghostex on it, then approve its PIN or words. A computer on Easy Connect: on that computer open Settings > Devices > Easy Connect > Show QR > Copy Easy Connect code, paste it on the computer's page here, and approve it there when its PIN matches. Computers you reach over SSH need nothing. Remind me later brings the notice back tomorrow (twice at most); Settings > Devices keeps a Pair again line, counting only devices that still need pairing again, until every one is done. An old pairing that needs nothing (never used, an older pairing of the same phone, or a phone that now signs in over Tailscale or SSH) shows Not needed and isn't counted; Forget on its row (then Forget again to confirm) takes it off the notice without unpairing anything. Phones you already removed don't show at all.
+After updating to 11.1, Ghostex shows a one-time notice: Ghostex went through a big security audit and every phone and computer now gets its own key, so each one pairs once. The notice lists your devices, one row each, with a status (Needs pairing, Waiting for you, Paired, Nothing to do); click one to pair it. A phone on Easy Connect: its page shows the Easy Connect code (scan it, or Copy Easy Connect code and paste it on the phone), then the phone's 4-character PIN to approve (three words on a phone app that doesn't show a PIN yet). A phone that signs in over Tailscale, your network or SSH: open Ghostex on it, then approve its PIN or words. A computer on Easy Connect: on that computer open Settings > Devices > Pairing & access > Show QR > Copy Easy Connect code, paste it on the computer's page here, and approve it there when its PIN matches. Computers you reach over SSH need nothing. Remind me later brings the notice back tomorrow (twice at most); Settings > Devices keeps a Pair again line, counting only devices that still need pairing again, until every one is done. An old pairing that needs nothing (never used, an older pairing of the same phone, or a phone that now signs in over Tailscale or SSH) shows Not needed and isn't counted; Forget on its row (then Forget again to confirm) takes it off the notice without unpairing anything. Phones you already removed don't show at all.
+
+## Changes by agents (ask an agent to change Ghostex for you)
+
+Ask any agent in Ghostex to change something and it can do it: "use Codex for simple work this week", "turn on Session notes", "start new Claude chats on Opus, high effort", "close the projects I have not opened for a month", "clear everything finished before today", "call this computer Studio", "is my phone up to date?".
+
+Three things ask you first, with one Approve / Deny card, because they change what you spend, what runs or a computer's power: which agent and model new threads use (and what happens when usage runs low), turning a feature or extension on, and waking a sleeping computer. The rest happens right away. Questions you have not answered are never cleared, a closed project keeps its chats in Recent Projects, and your rules for when agents may start work on a computer still apply after it wakes. Approval cards, sign-ins, passwords, pairing, spending limit resets and the rules for where threads run stay yours.
+
+**Settings > Agent Permissions > Changes by agents** lists everything agents changed on this computer, settings and coordinators' Control panel switches included: what, which chat and when, with **Undo**. The phone has the same list in Settings › Computer › Agent Permissions. Cleared notifications can't be put back; cleared Inbox reports are under Recent.
+
+A page an agent wants to show you (Usage, Notifications, the Inbox, a Control panel, Agents Hub and others) appears as a small notice with an **Open** button.
+
+Waking works for a computer on the same network that has waking over the network turned on. Ghostex learns how to reach it while it is on and connected, with this version or newer on both computers.
+
+Commands: `ghostex changes`, `ghostex changes undo <number>`, `ghostex features on|off <name>`, `ghostex coordinator setup threads <large|focused|simple>`, `ghostex coordinator setup low-usage <switch|ask|wait>`, `ghostex agents default <agent>`, `ghostex agents show|hide <agent>`, `ghostex projects close|reopen <project>`, `ghostex spaces`, `ghostex notifications clear`, `ghostex open-page <page>`, `ghostex computers wake|reconnect <name>`, `ghostex computers rename|icon`, `ghostex phones`.
 
 ## macOS Permissions (screen recording, microphone, folders and the rest)
 
@@ -10018,7 +10196,7 @@ On a Mac, **Settings > macOS Permissions** (the first page under System; `ghoste
 
 **Allow** beside a row opens the right list in System Settings with a small Ghostex window beside it: drag the icon from that window into the list, or switch the app on if it is already there. When it works the window shows a green tick. **Allow all** does everything that is missing, one after the other, and Ghostex restarts once at the end if macOS needs that (your agents keep working). If macOS asks to quit Ghostex in between, choose Later. macOS lists Remote screen as GhostexScreen, Computer Use as Cua Driver and SpaceO as spaceo, apart from Ghostex, so one can be on while Ghostex itself is missing: that is why screenshots can fail while Remote screen works. Click a row to see its lists and the name macOS uses, and **Show in System Settings** opens them. Out of date means macOS still lists an older copy of the app: Allow shows how to remove that entry and add the new one.
 
-Using something macOS blocks (Capture, Dictation, Voice Agent, Freefall) offers **Allow** right there. If a permission that was on goes away, Ghostex says so once in a small notice with Turn back on. With more than one Mac connected, the picker at the top shows another Mac's list; its permissions can only be allowed at that Mac. On the phone, a Mac's settings show the same list, to read. "macOS asks for these when they come up" at the bottom lists the ones macOS asks for by itself the first time (Camera, Bluetooth, Local Network, Automation, App Management). An agent can't switch these on for you: only you can, in System Settings.
+Using something macOS blocks (Capture, Dictation, Voice Agent, Freefall) offers **Allow** right there. If a permission that was on goes away, Ghostex says so once in a small notice with Turn back on. With more than one Mac connected, the picker at the top shows another Mac's list; its permissions can only be allowed at that Mac. On the phone, Settings › Computer › macOS Permissions shows the same list, to read. "macOS asks for these when they come up" at the bottom lists the ones macOS asks for by itself the first time (Camera, Bluetooth, Local Network, Automation, App Management). An agent can't switch these on for you: only you can, in System Settings.
 
 ## Ghostex in permission prompts (Ghostex Server, Ghostex Sessions)
 
@@ -10028,7 +10206,7 @@ Rows named zmx or gxserver in System Settings > Privacy & Security are left over
 
 ## Approvals (only at the door)
 
-Ghostex asks only when something could let someone new in, and then with one Approve / Deny card: a new phone or computer asking to pair (compare the 4-character PIN it shows, or three words on a phone app that doesn't show a PIN yet), each message a Collab guest sends in Ask me mode, and, when an agent asks, turning on Easy Connect (once), letting a device into it, making a Collab share or showing its link again, and turning on Send for a share. Your own clicks in Ghostex never ask. Everything else just works, for you and your agents: connecting your computers, every setting, GBots, Autopilot, Cloud Boxes, teams, extensions, secret providers and starting an agent with Full permissions. Agents can't approve a card or answer a secret request. The card opens in the middle of the Ghostex window on your computer, saying who asked and on which computer. It works from the keyboard: it opens with Deny selected and Tab and Shift+Tab move between Deny and Approve; Enter or Space presses Deny when it is selected but never approves, and only Cmd+Enter (Ctrl+Enter on Windows and Linux) or a click on Approve approves. Escape denies a card with a PIN or words to compare (a phone or computer asking to pair or link); on any other card Escape, Close or the corner X put it aside behind an "Approvals waiting" pill in the work area header. A card from a computer you added under Settings > Devices can be approved right where you are. On the phone, open the computer in Devices, then Approvals. When a phone or computer asks to pair with a computer, or another computer asks to link its agents with it (`ghostex computers add`), the phones paired with that computer also get a notification in fixed words that name only that computer ("A device asks to pair with M7-Desktop" or "A computer asks to link with M7-Desktop", then "Waiting for your approval"), never the asking device's own name, PIN or words; a phone pairing over SSH sends none; tapping it opens that computer's Approvals on the phone, where you compare the PIN or words and approve, and the notification itself never approves. A computer that asks to link back waits on its own Approvals, so approve that one on a phone or Ghostex app that owns it. Approve is one click; to require Touch ID or your Mac password (Windows Hello or your Windows password, your password on Linux, Face ID or your fingerprint on the phone) first, set Settings > Agent Permissions > Approve with to Touch ID or password (Windows Hello or password on Windows, Password on Linux; on the phone: "Require Face ID to approve" on the computer's page under Machines); it applies to every device that approves for that computer. A request waits 10 minutes, also across a restart of Ghostex or the computer's gxserver, and an approval is good for that one change only. When the same phone or agent asks again for the same thing, the newer request replaces the waiting one and its card shows instead (check its PIN or words, then approve); a card whose request ran out of time says so ("This request expired. Ask again from the phone.").
+Ghostex asks only when something could let someone new in, and then with one Approve / Deny card: a new phone or computer asking to pair (compare the 4-character PIN it shows, or three words on a phone app that doesn't show a PIN yet), each message a Collab guest sends in Ask me mode, and, when an agent asks, turning on Easy Connect (once), letting a device into it, making a Collab share or showing its link again, turning on Send for a share, changing which agent and model new threads use, turning a feature or extension on, and waking a sleeping computer. A request to use this computer's local Executor for all workspaces, or to install Executor for your account, always asks, and so does another computer or an agent deleting files here through Storage or installing its disk scanner. Your own clicks in Ghostex never ask for an Approve (turning on Skip permissions asks once for Touch ID, Windows Hello or your password). Everything else just works, for you and your agents: connecting your computers, settings, GBots, Autopilot, Cloud Boxes, teams, extensions and 1Password accounts. Agents can't approve a card or answer a secret request. The card opens in the middle of the Ghostex window on your computer, saying who asked and on which computer. It works from the keyboard: it opens with Deny selected and Tab and Shift+Tab move between Deny and Approve; Enter or Space presses Deny when it is selected but never approves, and only Cmd+Enter (Ctrl+Enter on Windows and Linux) or a click on Approve approves. Escape denies a card with a PIN or words to compare (a phone or computer asking to pair or link); on any other card Escape, Close or the corner X put it aside behind a "1 approval waiting" pill in the work area header. A card from a computer you added under Settings > Devices can be approved right where you are. On the phone, open the computer in Devices, then Approvals. When a phone or computer asks to pair with a computer, or another computer asks to link its agents with it (`ghostex computers add`), the phones paired with that computer also get a notification in fixed words that name only that computer ("A device asks to pair with M7-Desktop" or "A computer asks to link with M7-Desktop", then "Waiting for your approval"), never the asking device's own name, PIN or words; a phone pairing over SSH sends none; tapping it opens that computer's Approvals on the phone, where you compare the PIN or words and approve, and the notification itself never approves. A computer that asks to link back waits on its own Approvals, so approve that one on a phone or Ghostex app that owns it. Approve is one click; to require Touch ID or your Mac password (Windows Hello or your Windows password, your password on Linux, Face ID or your fingerprint on the phone) first, set Settings > Agent Permissions > Approve with to Touch ID or password (Windows Hello or password on Windows, Password on Linux; on the phone: "Require Face ID to approve" on the computer's page under Machines); it applies to every device that approves for that computer. A request waits 10 minutes (a phone or computer asking to pair: 3 minutes), also across a restart of Ghostex, and an approval is good for that one change only. When the same phone or agent asks again for the same thing, the newer request replaces the waiting one and its card shows instead (check its PIN or words, then approve); a card whose request ran out of time says so ("This request expired. Ask again from the phone.").
 
 Older Ghostex apps and phones keep working with a computer on this version: their Touch ID or Face ID approvals count as a plain Approve. A computer still on an older Ghostex keeps asking for Touch ID or Face ID to approve, as before.
 
@@ -10059,23 +10237,20 @@ card, and within an hour of your answer it gets the same file back without a
 new card (also a coordinator's threads, for what the coordinator was given).
 If what you typed was wrong, tell the agent to ask again with `--ask-again`.
 
-Settings > Secrets lists the 1Password accounts Ghostex reads from. With
-another computer connected, its "Editing settings for" picker shows that
-computer's accounts read only (names, accounts and whether each is signed in,
-never a value); add, remove and check them in Settings on that computer.
-
 Settings > Secrets lists the 1Password accounts Ghostex reads keys from, adds
 one (a name and the 1Password account, such as my.1password.com) and removes
 one. It needs the 1Password CLI (`op`, from 1Password or `brew install
 1password-cli`) with "Integrate with 1Password CLI" turned on in 1Password's
 Developer settings; each account shows whether `op` is signed in to it.
-Ghostex keeps only the account name, never a key. Only you add, change or remove an account, here; agents and the CLI are refused. With an account added you
+Ghostex keeps only the account name, never a key. Agents and the CLI can add or remove an account too, but only you can have a reference read. With an account added you
 can paste a 1Password reference (`op://vault/item/field`, from an item field's
 Copy Secret Reference) instead of a key: in a secret request card, and in the
 voice agent's xAI and OpenAI key fields, where the key is then read from
 1Password each time it is used. 1Password may ask you to unlock when a key is
 read. "Check a 1Password reference", under the 1Password accounts, tries a reference and says only
-whether it worked.
+whether it worked. With another computer connected, the "Editing settings for"
+picker shows that computer's accounts read only (names, accounts and whether
+each is signed in, never a value); change them in Settings on that computer.
 
 Choose ••• > Attach a file or folder > Secret or type /secret in an empty chat box and select Secret.
 Enter a public name and a private value. Choose Save privately. The attachment appears
@@ -10095,7 +10270,8 @@ Settings page: Secrets (`ghostex settings open --tab secrets`). CLI:
 `ghostex secret providers add --name Personal --account my.1password.com`,
 `ghostex secret providers remove <id>` and
 `ghostex secret providers check --provider <id> --reference op://vault/item/field`
-(all three refused from the CLI: do them in Settings > Secrets).
+(`check` works in your own terminal, not in a Ghostex session or terminal pane;
+you can also use Settings > Secrets).
 
 ## Notifications and status
 
@@ -10103,11 +10279,11 @@ Ghostex tells you when an agent needs you: a completion sound when a session
 finishes, an attention state on the session card, system notifications
 (macOS banners, Windows toasts, and Linux desktop notifications; clicking one on
 macOS or Windows opens the session), the tray icon with the number of agents
-working (see Tray icon below), and terminal bell detection. On iPhone and
-Android, paired computers can also send push notifications through the Expo Push
-Service while Ghostex is in the background or closed (see the phone notification
-settings below); on Android an ongoing notification also lists your sessions
-while the app runs.
+working (see Tray icon below), and terminal bell detection. On iPhone, paired
+computers can also send push notifications through the Expo Push Service while
+Ghostex is in the background or closed (see the phone notification settings
+below); on Android, push notifications are not available yet, and an ongoing
+notification lists your sessions while the app runs.
 Claude progress updates do not trigger completion notifications while Claude
 reports background work still running. Completion notifications arrive when
 Claude finishes after that work completes; requests for your input or permission
@@ -10129,16 +10305,16 @@ Voice mode can read these questions to you and answer them by their tag ("answer
 Q335 with the first option").
 A Ghostex form or page you want to answer another time can be put off
 with For later on its card: it stops counting as unanswered (no pink dot, no count
-on the chat's ? pill, no notification) but stays answerable, and Back to
+on the chat's Resources pill, no notification) but stays answerable, and Back to
 unanswered on the card undoes it. Answering it ends For later by itself. To put
 one off for a while instead, Snooze it for 1 hour, 1 day, a Custom… time or Indefinite (until you bring it
 back): a form
-has Snooze beside Skip all (on its card and in its popup), and a page's floating
+has Snooze beside For later (on its card and in its popup), and a page's floating
 window has Snooze in its ⋯ menu, which also closes the window. A snoozed form or
 page leaves the list of things that need you and the unanswered counts until its
 time is up, then comes back by itself; the agent is not told. The choice is kept
 by Ghostex, so the computer, the web page and the phone agree.
-The ? pill on the chat's working row opens Chat Resources, a list of the chat's
+The **Resources** pill above the chat box opens Chat Resources, a list of the chat's
 generated content: Ghostex forms, Live pages (with or without questions) and Ghostex visuals,
 each row marked by its icon. A small dropdown at the top right, on the header's
 line, picks what it shows: All, Pages, Forms or Visuals, with their counts. Items
@@ -10148,9 +10324,7 @@ forms, visuals and pages that ask nothing. Each row has its icon, title and time
 click it to open or jump to it.
 The search field at the top filters the list as you type, by title, Worker name or Q
 number.
-On the computer the list opens when you rest the pointer on the pill, and a click
-on the pill still steps to the previous unanswered question; on the phone a tap
-opens it. The pill says just Resources and stays while the chat has anything to
+Click the pill to open the list and again to close it (tap it on the phone). The pill says just Resources and stays while the chat has anything to
 list, with a number only while a question is unanswered (none: just its word).
 The count and the list cover the whole conversation, including what the chat hasn't
 loaded. The count is the questions your Inbox shows as waiting; a page that asks
@@ -10198,12 +10372,13 @@ For other notifications, marking one read or using Mark all read clears the
 finished or needs-input mark on its session in the sidebar.
 Scripts and agent hooks can post their own rows with
 `ghostex notify --title <text> [--body <text>]`.
-A banked Claude or Codex usage reset that is about to expire shows as a red
-row; it opens that account's usage dropdown instead of a session.
+A banked Claude or Codex usage reset that is about to expire shows as a
+question from Ghostex AI that opens its Inbox, or, if you never opened Ghostex
+AI, as a red row that opens that account's usage dropdown.
 A Failed row (in the same red; an unread one turns the bell's badge red) means
 the agent's run ended on an error Ghostex can tell apart from a finished or
 stopped turn: Claude Code, OpenClaude, Empryo, Grok or Kimi reporting a failed
-turn, a Pi, OMP, Amp or Mastra run that ended with an error, a Copilot
+turn, a Pi, OMP, Amp, Mastra or Cursor run that ended with an error, a Copilot
 error it could not recover from, a program reporting a failure, or automatic
 retry ending without success. A connection or server error that Ghostex retries
 by itself becomes a Failed row only once the quick retries have failed or
@@ -10214,7 +10389,7 @@ covered, and nothing is sent while Ghostex waits for the network to come back or
 for something on the agent's screen to let a retry through.
 The bell also covers your remote computers: its count includes unread
 notifications from every connected remote computer. With a remote computer in
-the sidebar, every row shows its computer's icon right after the title, as a
+the sidebar, every row shows its computer's icon (with its letters) right after the title, as a
 sidebar row does; clicking a remote row opens that session on its computer, and
 reading, dismissing or clearing it updates that computer's own list. Mark all
 read and Clear all act on every computer shown. While a remote computer is offline its notifications are hidden and left out of the count, and
@@ -10237,7 +10412,7 @@ back, and a line names that computer. iPhone and Android show the same list. On
 Android the ongoing notification lists your sessions that need you first, then
 done and failed, then working ones, and tapping a row there opens the session.
 
-The phone's **Settings > Notifications** has a master Notifications switch
+The iPhone's **Settings > Notifications** has a master Notifications switch
 and, under **What notifies you**, a choice of **Sound**, **Silent** (shown
 without a sound) or **Off** for each kind:
 
@@ -10276,29 +10451,29 @@ An agent starting or working never notifies, and the session you are looking at
 makes no alert or attention sound in the running app; it still shows in the bell
 while it needs you. The notices of one session stack together, and several close
 together play one sound (a notice within 30 seconds of the last one comes
-without it). For quiet hours, use an iOS Focus (iOS Settings > Focus) or, on
-Android, Do Not Disturb. **Send a
+without it). For quiet hours, use an iOS Focus (iOS Settings > Focus). **Send a
 test notification** shows a notice 5 seconds later, so you can leave Ghostex or
 lock the phone to see and hear it. Settings from before 11.4.0 keep a kind you
 had switched off as Off and take the defaults for the rest. Once a computer is
-paired, the phone asks one time whether to turn notifications on; allowing the
+paired, the iPhone asks one time whether to turn notifications on; allowing the
 system's prompt turns them on, and **Not now** or a denial leaves them off. After
-a denial, **Open iOS Settings** (**Open Android Settings**) leads to the system
-controls.
+a denial, **Open iOS Settings** leads to the system controls.
 **Attention notification sound** and **Alert me for** stay under Sound.
-An alert names the session, or with **Show session names** off (Settings > Live
-Activity on iPhone, Settings > Notifications on Android) the agent and project, such as **Codex · My project**, with
+An alert names the session, or with **Show session names** off (Settings >
+Notifications) the agent and project, such as **Codex · My project**, with
 **Finished**, **Waiting for approval**, **Waiting for you**, **Has a question**, **Ended with an error** or
 **Reported to its coordinator** under it, never prompt or reply text. Stopping
 an agent yourself does not send an error alert. Alerts and the attention sound
 share a limit of one per session every 20 seconds and eight per minute. Without
 push, notifications arrive only while iOS lets Ghostex run, not once it pauses
 the app; opening the app shows in the bell what needs you, what finished and
-what failed, without a burst of old alerts.
+what failed, without a burst of old alerts. Under Sound, **Agent finished sound**
+and **Agent needs you sound** can differ. **Hide project names in notifications**
+leaves folder and project names out of alerts and the Live Activity.
 
-A computer that supports push and has accepted this phone can also notify
-while Ghostex is closed or paused, through the Expo Push Service. The phone's
-system decides when to deliver a push, so it can be late or missing. With Ghostex 11.4.0 on the
+A computer that supports push and has accepted this iPhone can also notify
+while Ghostex is closed or paused, through the Expo Push Service. iOS decides
+when to deliver a push, so it can be late or missing. With Ghostex 11.4.0 on the
 computer the same choices apply to pushes: a kind that is Off is not sent, a
 Silent one comes without a sound, and Workers notices come only if you chose
 them, but a computer without the three choices pushes approvals, questions and
@@ -10307,16 +10482,10 @@ Finished, Waiting for you and Ended with an error as before. An unreachable
 computer keeps your previous choices until it accepts them on a later
 connection, for example when you open Ghostex again. Tap an
 alert to open its session; a question goes to its question card when Chat is
-available. Removing the computer from the phone stops its alerts.
+available. Removing the computer from the iPhone stops its alerts.
+Notifications on Android are not available yet.
 
-Alerts on Android need Google Play services, and work without them only while
-Ghostex runs. Each session has one alert, which the next one replaces. Android's
-own settings for Ghostex list them as **Agent finished**, **Agent needs you** and
-**Silent alerts**; a computer whose Ghostex is older sends all of its alerts as
-**Alerts from an older Ghostex**, with Android's standard sound, also for a kind
-set to Silent.
-
-The iPhone's **Settings > Live Activity > Show Live Activity** controls one
+The iPhone's **Settings > Notifications > Show Live Activity** controls one
 card on the Lock Screen and the counts in the Dynamic Island. It starts with
 Ghostex open while agents work or wait, lists waiting agents first, then working
 agents and briefly those that just finished, with their agent, project, state
@@ -10331,7 +10500,7 @@ it. Tap a row to open its session; a question
 opens at its question card. It ends 15 minutes after Ghostex first notices that
 no agent is working or waiting, or when you turn it off; while iOS keeps the app
 suspended, it ends the next time Ghostex runs. If a computer needs a newer
-Ghostex, the settings page names it and no Live Activity starts until it is
+Ghostex, the page names it and no Live Activity starts until it is
 updated. Updates arrive while the app is open, and can also arrive when iOS
 wakes it for a push; background updates are not guaranteed. **Keep it updated
 while locked** (new in 11.4.0, off by default, under Show Live Activity) lets
@@ -10349,7 +10518,7 @@ Claude and Codex usage bars when available. StandBy uses the small widget.
 The widget shows the app's last saved update, with **Updated** and its time,
 not a continuous connection; opening Ghostex refreshes it, and a background
 wake for a push can refresh it too. It contains agent, project, state and time,
-never prompt or reply text; with **Settings > Live Activity > Show session
+never prompt or reply text; with **Settings > Notifications > Show session
 names** on, it lists each agent under its session's name instead. Tap the widget
 to open Ghostex.
 
@@ -10376,9 +10545,6 @@ phone, long-press the session to read it. `ghostex sessions --json --full` shows
 reports under `programStatus`, and for a session waiting on you, under `attention`, whether its
 turn finished or needs your input, when that turn started working, and which notification it
 belongs to once that notification exists.
-
-With Show debug UI controls on, the Program status mismatches log on the
-Debugging page records each time detection and a program's report disagree.
 
 Ghostex plays a sound and shows a notification (on the computer and, with push on,
 on the phone) only when something needs you. A coordinator's thread (on this computer
@@ -10434,9 +10600,9 @@ switch (`showFinishedWorkBorder`, `finishedWorkBorderColor`).
 Phone push notifications pause automatically while you are actively using
 Ghostex on this or any connected computer (`quietPhoneWhileActive`, on by
 default under Settings > Notifications on computer and phone). Typing, clicking
-or focusing Ghostex (the desktop app or the GPUI web build) counts as active,
-and connected computers share that activity over their peer link so computer B
-stays quiet while you work on computer A. After 2 minutes with no Ghostex
+or focusing Ghostex (the desktop app or Ghostex in a browser) counts as active,
+and connected computers share that activity, so one stays quiet while you work
+on another. After 2 minutes with no Ghostex
 interaction, new events resume pushing to the phone with no backfill for what
 happened meanwhile. Approval requests, alerts to check an action was you, and the
 Lock Screen Live Activity still go through, and your computer's own desktop notifications and the phone's Inbox
@@ -10586,7 +10752,7 @@ project shows in the sidebar when the clone finishes, with a short "Repository
 cloned" message; a clone that fails stays in that list with the reason, Retry
 and a close button.
 
-Project headers show the branch and diff stats; the header’s Commit (Git) menu offers
+Project headers show the branch and diff stats. The **Commit** button in the work area header opens a menu with
 Commit, Push, Create PR (or View PR), Sync with Main (in a worktree), Multicommit &
 Release and Release, with persistent running toasts. Commit, Push and Create PR open the Changes view (see
 Views) with its commit bar ready, where you review the diff and confirm. Add Worktree in a project's ⋯ menu creates a git
@@ -10711,11 +10877,13 @@ sidebar** setting, below), and the Issues view (see Views) shows a ticket's
 details. Links come from the session's branch on their own (a branch named like
 `yahia/spx-1245-copy-link` or `yahia/218-arabic-plan-cards`), from the PR Linear
 attached to the issue, or by hand: right-click the session, choose Link to, then
-Pull request…, Linear issue…, Linear project… or GitHub issue…, and pick from the
+Pull request…, Linear issue… or Linear project…, and pick from the
 list (the session's own repo comes first; type to search, Enter links it). A
 session can link several Linear issues shipped in one PR; tick them in the list.
 Something already linked shows its ID in the menu, Unlink removes it, and Back to
-automatic lets the branch decide again. Each workspace picks one **Primary
+automatic lets the branch decide again. Settings > Workspaces is there only while
+Workspaces is on (Settings > Extensions, off by default); without it, use the
+`ghostex issues` commands below. Each workspace picks one **Primary
 tracker** in Settings > Workspaces: Linear, GitHub or Jira
 (`ghostex issues tracker linear|github|jira`; a workspace that never
 picked uses Linear when it has a Linear key, otherwise GitHub, and a team's
@@ -10883,7 +11051,7 @@ session you have open), Badge (the default: a small badge on the card with one l
 number or ID, the pinned one, else the only one, else the most pressing, with a + after it
 when there are more, such as `SPX-123+`, coloured by the most pressing link in the soft tones of the project
 header's +/- line counts: green for open work, red for failing checks or changes asked for, amber for a
-review asked for or checks still running, purple once merged or closed), Open work only (a line of the ones
+review asked for or checks still running, grey once all are merged or closed), Open work only (a line of the ones
 still open, none once they are all merged or closed), or Off. A session with no
 links yet but links the chat mentioned shows a muted, dashed badge counting those
 suggestions on a line under its name, with every choice but Off. Rest the pointer on a
@@ -11007,16 +11175,16 @@ signing secret are stored (with the `slack-connect` command to copy), and the
 workspace's **Team flow** section for the working channel, watch-only channels,
 repos for new work (and a Linear project for the tickets each channel's work
 creates), where new work runs, the default Linear team and the team instructions.
-Only you change the flow there; `ghostex team flow show` reads it, and agents and
-the CLI can't change it. The team instructions are added to every session started
+`ghostex team flow show` reads the flow and `ghostex team flow set|map|unmap`
+changes it. The team instructions are added to every session started
 from Slack. **Never work without a ticket** is
 always on. Only the team's owners can change the team flow; members see it
 read-only.
 
 Slack commands find and create Linear tickets with the team's Linear key. Only the
 team's owners set it: paste it in **Linear for the team** under the Work workspace
-in Settings > Workspaces (members see whether it is set and who set it); agents and
-the CLI can't set it. Tickets created
+in Settings > Workspaces (members see whether it is set and who set it), or run
+`ghostex team linear-connect`. Tickets created
 with it show the key's owner as their creator in Linear. To be the creator of the
 tickets you request from Slack yourself, turn on **Create my Slack tickets with my
 own Linear key** there: Ghostex stores the
@@ -11045,7 +11213,8 @@ status|linear-key|tracker|create-ticket|start|cleanup` (old name `ghostex
 work-mode`),
 `ghostex link-session`. Team
 backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
-`ghostex team flow show|slack-manifest|slack-connect`,
+`ghostex team flow show|set|map|unmap`,
+`ghostex team slack-manifest|slack-connect|linear-connect`,
 `ghostex slack post`.
 
 ## Extensions, Open In, and integrations
@@ -11057,8 +11226,9 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   by default, with its switch in the Extensions page's Built-in tab; Connectors
   and Default Apps are in beta, off by default, with switches in its
   Staff picks and Beta tabs (`connectorsHidden`, `osIntegrationHidden`,
-  `debuggingHidden`). **Experience > Advanced** never hides a page: it only shows
-  or hides the Power User Flags inside pages. A search lists only the pages that
+  `debuggingHidden`). **Experience > Advanced** shows the Power User Flags inside
+  pages. The one page it adds is Window & Layout, which is not listed until you
+  pick Advanced or change one of its settings. A search lists only the pages that
   match.
 - Settings > Extensions is in tabs: **On** (everything that is on, from every
   other tab, grouped under the tab it belongs to with how many are on there;
@@ -11085,10 +11255,11 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   Settings searches every tab at once: while you type, the page lists the matches
   of every tab and each tab shows how many it has. Each tile's switch turns it on
   or off, and its actions (Edit, Remove, Reinstall) appear when you hover it.
-  Clicking an installed or Community extension's tile (anywhere but its switch,
-  buttons and (i)) opens its page: what it does, its settings, permissions and
-  version, with Update, Uninstall or Install; the arrow at the top goes back to
-  the same tab. Extension commands use the active local project's folder unless the
+  A click anywhere else on a card with a switch flips it too. To open an installed
+  extension's page, click its name or the arrow beside its switch; a Community
+  card you haven't installed opens its page from anywhere on it. The page has what
+  it does, its settings, permissions and version, with Update, Uninstall or
+  Install; the arrow at the top goes back to the same tab. Extension commands use the active local project's folder unless the
   extension supplies a folder; relative folders are resolved inside the active
   project. Installing or updating a third-party extension first lists what it
   asks for (permissions, a background process, a remote website) and grants only
@@ -11098,10 +11269,10 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   `NO_PROXY`, a firewall or proxy blocking it, a server error, or a file that
   didn't match its fingerprint), with Try again and the raw error behind
   Details.
-  Beta holds features that are still early, each off until you turn it
+  Beta holds features that are still early, nearly all off until you turn them
   on, and every one of them except Terminal shaders and Ghostex Flow is on Staff picks too, with a Beta pill: GBots, Workspaces (it brings workspaces and the team's Slack flow),
-  Read aloud, Connectors, Default Apps, Floating Capture, Background
-  compaction, All Automations, Low memory and disk warnings, Terminal shaders
+  Read aloud, Connectors, Default Apps, Floating Capture, Quick
+  Compact (on by default), All Automations, Low memory and disk warnings, Terminal shaders
   (macOS), Ghostex Flow (macOS) and Tool call lines. They replace
   the single Enable Experimental Features switch; anyone who had it on keeps
   each of these as it was.
@@ -11205,29 +11376,24 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   tab closes. Built-in views and the built-in templates cannot be deleted, only
   switched off; a template you saved yourself has its own remove button in the
   Add view template list.
-  Star saved Claude and Codex accounts in Settings > Accounts (the Related
-  settings links at the bottom of this page open it) to show their usage at the
-  bottom of the desktop sidebar, or unstar them to hide it. The meters are the
-  last thing in the sidebar, with nothing under them, four per row. To hide
-  them, point at the meters and click the small button that shows above them,
-  at the right (its tooltip is Hide account usage), or right-click a meter and
-  choose Hide account usage. While they are hidden nothing is drawn at the
-  bottom. Move the pointer to the bottom of the sidebar and the usage icon, a
-  small chart, shows at the bottom right: point at it and every starred account
-  floats over the bottom of the list, without moving the list; the icon turns
-  into a pin, and a click on it keeps the meters there. Ghostex remembers
-  whether they are pinned. The icon is only there once you have starred an
-  account and hidden the meters. Both the button and the icon can be reached
-  with Tab.
+  Turn on **Show usage in the sidebar** on a saved account in Settings >
+  Accounts to show its usage at the bottom of the desktop sidebar, up to four
+  accounts per row, or turn it off to hide that account. To hide or show them
+  all, click the account usage switch (the bar chart) at the rail's foot, just
+  above Settings (click the rail's arrow first if you don't see it), or
+  right-click a meter and choose Hide all usage meters. While they are hidden,
+  point at the switch to see them for a moment, and click it to keep them there.
   Codex and Claude meters show 5h usage above weekly usage when both apply.
   Claude plans without a 5h limit show Fable usage above weekly usage.
   A circular arrow at the bottom right of the logo means the account has
-  a limit reset available. The arrow appears even before you hit a limit.
+  a limit reset worth using now: it has reached a limit, or a saved reset
+  expires within two days. Without the arrow it can still have resets: click
+  the meter to see them.
   Each meter opens that login's live limits, reset times, and extra usage or rate
   limit resets, with the Fable limit as a main bar for Claude. A Cursor
   or Copilot meter opens that provider's own popup: its name and logo, its
   limits and plan, and a cell that opens the account in Settings. Right-click a
-  usage meter for Extensions and Accounts. Click the same
+  usage meter for Extension Store, Accounts and Hide all usage meters. Click the same
   usage meter again to close its dropdown. Click another dropdown's
   button to close the current dropdown and open that one in a single click.
   Clicking outside, including in
@@ -11244,19 +11410,37 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   check. Click "Updated …
   ago" at the top of a Claude or Codex dropdown (its tooltip is Refresh now) to
   read that account's limits again at once. Using a reset can't be undone; if your usage
-  doesn't need a reset yet, nothing is used. When a saved account's banked
+  doesn't need a reset yet, nothing is used. When banked resets of your
+  saved accounts expire within 3 days, Ghostex asks once in Ghostex AI's Inbox
+  what to do with them, for all your projects and with one question for
+  Claude and one for Codex. **Plan work, then use them** opens Ghostex AI with
+  a prepared message in the chat box that asks for a page of work worth doing
+  before then: change it as you like and send it. **Just use them** plans
+  nothing. After either one, Ghostex uses each reset when that account's weekly
+  limit runs out, or 5 minutes before it expires, as long as Ghostex is running
+  then, and says so in the Inbox ("Used 2 Claude resets"). If one expired
+  unused after your yes, the Inbox says that too. **Let them expire**
+  leaves them alone, also with Auto-redeem on. With Auto-redeem on, the question
+  is only whether to plan work. If you don't answer, one reminder comes 24
+  hours before they expire. Mark as unread on the answer in the Inbox's Recent
+  takes it back while the reset is unused. A reset for one model says so, such
+  as "Clears Fable's weekly limit only". An account saved on several
+  connected computers gets one question, and the computer you answer on uses
+  the reset. Only you can answer it; an agent can't. If you never opened
+  Ghostex AI, or closed its chat, there is no question: when a saved account's banked
   reset expires within 3 days, and again within 24 hours, a red notification
   appears in the Notifications bell (once per reset, also after a restart) and
   as a system notification; click it to open that account's usage dropdown,
-  or Settings > Accounts when the account has no usage button. Turn the
+  or Settings > Accounts when its usage isn't shown in the sidebar. Turn the
   system notification off with Warn before a banked usage reset expires in
-  Settings > Notifications; the bell row stays. Each provider on Settings >
+  Settings > Notifications; the bell row stays, and the question then waits in
+  the Inbox without a notification. Each provider on Settings >
   Accounts has Auto-redeem expiring resets (off by default): Ghostex then
   automatically uses a banked reset 5 minutes before it expires, so it
   isn't lost, as long as Ghostex is running then (a Claude reset that only works at a limit is used then only at
   a limit). If that fails, Ghostex tries again until it expires and shows the
-  failure in the bell. Under it, Also use it
-  when I hit a limit (off by default; shown with the Accounts page's Power User Flags) also uses a reset right away when the
+  failure in the bell. Under it, Also at a
+  limit (off by default; shown with the Accounts page's Power User Flags) also uses a reset right away when the
   account hits a usage limit in the reset's last 24 hours, unless the limit
   resets on its own within 30 minutes. Each automatic use appears in the
   bell (`claudeAutoRedeemExpiringResets`, `codexAutoRedeemExpiringResets`,
@@ -11428,7 +11612,7 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   login's. The bar above the page shows the login you are on: click it to
   switch logins, **Add another login** (a new, signed-out login named Grok 2,
   Grok 3 and so on), or **Manage logins…**, which opens Settings > Grok Bot Embed (the extension's own
-  page, under Extensions while it is on, `ghostex settings open --tab grokWeb`), where
+  page, under Extensions while it is on), where
   **Grok Bot logins** renames and removes them (removing one signs it out). Ghostex remembers the login you picked. The bar's house button
   goes back to the start page and the arrow reloads the page. The page opens on
   grok.com; to open a page of your own instead, such as one of your Grok bots,
@@ -11439,7 +11623,7 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
 - **Session notes** is a built-in extension, off by default: turn it on with its
   switch in Settings > Extensions > Built-in to attach a note to an agent
   conversation, such as what to do next when you come back to it. Then
-  right-click a session and choose **Note** (or use its hover button, or
+  right-click a session and choose **More > Note** (or use its hover button, or
   Option+Cmd+N on macOS for the focused session), or pick **Note** in the chat's
   More actions (under More) or the terminal's More actions; a session with a note shows a small dot on
   its card, the note in its tooltip and a "1" beside Note. The note
@@ -11457,7 +11641,7 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   on (`openInTitlebarButtonHidden`).
 - Settings > Integrations > Agent skills installs the one Ghostex skill,
   Ghostex (it used to be called Ghostex Agent Guide), and shows whether it is
-  installed, with Update and Uninstall. Type `/ghostex` (`$ghostex` in Codex)
+  installed, with Reinstall and Uninstall. Type `/ghostex` (`$ghostex` in Codex)
   and the agent reads `ghostex agent-guide`, which says what Ghostex can do and
   which guide to read. Every guide is built into the `ghostex` command, so it
   always matches your Ghostex: `ghostex --help` and `ghostex <command> --help`
@@ -11480,10 +11664,8 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   agent's skills folder (on the phone, the same lines are on Edit machine). No
   agent picks the Ghostex skill up on its
   own: it works only when you type `/ghostex`. An extension's skill that
-  agents may pick up by themselves, such as Work items, is kept at
-  `user-invocable-only` under `skillOverrides` in Claude's settings and turned
-  back on for the sessions Ghostex starts. A value you set there yourself is
-  left alone. When the computer is
+  agents may pick up by themselves, such as Work items, is picked up only in
+  sessions Ghostex starts. When the computer is
   online the Ghostex skill is downloaded from the Ghostex GitHub repository, so
   fixes arrive between releases, and an installed copy is refreshed
   automatically each time Ghostex starts; a copy an older Ghostex left in an
@@ -11615,8 +11797,8 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   `gemini-api configure` once to add your key (it stores the key itself; Run in
   terminal types it into a No project terminal), after which any agent can use it.
   Ghostex lists a Gemini API CLI update only when its minor or major version
-  goes up; patch releases are never listed, and install quietly when its Update
-  automatically switch is on in Settings > Updates. Command:
+  goes up; patch releases are never listed, and install quietly when its
+  Auto-update switch is on in Settings > Updates. Command:
   `ghostex shown-command open geminiApiConfigure`.
 - Connectors link a workspace to your apps (Gmail, Google Calendar, Slack,
   Notion, GitHub, Linear, Outlook and many more) through Composio. Connectors
@@ -11625,8 +11807,7 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   it off again (`ghostex settings set connectorsHidden true`) removes its page
   and its apps from agents, and
   `ghostex connectors` refuses until you turn it back on; your sign-ins and
-  connected apps are kept. If `ghostex connectors` is still not in `ghostex
-  --help` with it on, this version of Ghostex does not have Connectors yet. Sign the
+  connected apps are kept. Sign the
   workspace in to Composio once with `ghostex connectors sign-in` (it opens
   your browser), then connect each app with `ghostex connectors connect
   <app>`, for example `gmail`. For Discord, connect `discordbot`, not
@@ -11640,9 +11821,8 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   Workspaces is off, everything belongs to Personal. The sign-in stays on this
   computer, sealed with a key kept in the system keychain; if it can't be read
   anymore, Settings › Connectors and `ghostex connectors status` say so, and you
-  sign in again. To drop one app without signing the workspace out, press
-  Disconnect next to it in Settings › Connectors or run `ghostex connectors
-  disconnect <app>`, for example `linear`; the workspace's other apps stay
+  sign in again. To drop one app without signing the workspace out, open it in Settings ›
+  Connectors and press Disconnect; the workspace's other apps stay
   connected. `ghostex connectors status` shows every workspace's sign-in and
   apps, asking Composio first, so an app connected or disconnected on
   Composio's own dashboard shows up there, and when Settings › Connectors
@@ -11650,7 +11830,7 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   lists the Composio tools, and `ghostex connectors call <tool> --args
   '<json>'` runs a tool that only reads, such as `GMAIL_FETCH_EMAILS`;
   anything that would send, post, create, edit or delete is refused.
-  `ghostex connectors sign-out` removes a workspace's sign-in. Every command
+  Sign out, under Approvals and sign-ins › Sign-ins, removes a workspace's sign-in. Every command
   takes `--workspace <name>` (inside a chat, the chat's own workspace without
   it), and `ghostex connectors help` lists them all.
   Any agent can set connectors up for you: ask it to "connect my Slack" or
@@ -11705,11 +11885,6 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   update after this reply" and reloads right after. Session details ›
   Connectors has Reload connectors to do it now, and so does
   `ghostex connectors reload <session>`.
-  The rules, Executor's Install, Sign out, self-hosted address and This
-  computer, removing a connection, disconnecting an app and signing out
-  change only in Settings › Connectors in the Ghostex app on this computer
-  (or on your phone), as pairing codes do: agents and the `ghostex` CLI can
-  read them but not change them.
 - Agents use connectors on their own: Ghostex is the hub, so every Claude
   and Codex session, and every Antigravity, Grok Build and OpenCode chat
   (Native chats only for these three: their terminal versions can't take a
@@ -11750,15 +11925,14 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   for this workspace with `ghostex connectors gws client
   <client_secret.json>` (or Choose client… in Settings › Connectors; `default`
   or Use usual goes back). An Internal client only signs in accounts of its
-  own Google organization, so a personal Gmail needs an External one. This is
-  part of Connectors and also experimental.
+  own Google organization, so a personal Gmail needs an External one.
 - Services' own MCP servers are a third way: Linear, Notion, Atlassian (Jira
   and Confluence), Sentry, Supabase and Stripe, or any other remote MCP
   server by its https:// address. Settings › Connectors › Connect app lists the services Ghostex knows, each with the way that works
   best for it: a browser sign-in to the service's own server, signed in once
   for every agent in the workspace; GitHub through the GitHub CLI sign-in
-  above; Figma, Vercel, Gmail, Google Calendar, Google Drive, Discord and
-  Telegram through Composio; and Custom MCP server for an address. Slack
+  above; Figma, Vercel, Gmail, Google Calendar, Google Drive, Outlook, Discord
+  and Telegram through Composio; and Custom MCP server for an address. Slack
   shows two ways: connect Slack in each agent's own connectors (Claude's,
   Codex's or Antigravity's) with your company's Slack, or connect it once
   for every agent through Composio when your Slack admin approves
@@ -11777,7 +11951,10 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   added in Settings › Connectors, and removing one is yours there too (or
   from a terminal outside Ghostex on a computer where the app holds no
   owner key yet). The map shows each connection by its name.
-- Ask for Executor from a chat running on your main computer for connectors.
+- To set up Executor yourself, open Settings › Connectors › Sign-ins: Install,
+  then This computer for local apps without a sign-in, or Sign in for
+  executor.sh (Self-hosted… for your own address).
+  To have an agent do it, ask from a chat running on your main computer for connectors.
   Check its name and ID with `ghostex connectors main`. For local apps run
   `ghostex connectors executor setup --server-id <id> --local`. Confirm the
   computer and all-workspace change with your device lock in the Ghostex app on
@@ -11801,13 +11978,11 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   approvals. `ghostex connectors executor` shows the CLI's version, sign-in,
   approval mode and apps. Hosted accounts need Model approval mode. Apps the old built-in Executor had are listed once, so you can add
   them again in Executor; their data is deleted after 30 days or with Remove.
-  Rules set for the old built-in Executor's tools were dropped when Ghostex
-  moved to the CLI, so they don't carry over to an app of the same name.
 - With more than one computer, one of them is the main computer for
   connectors and holds every connector sign-in (Composio and Executor), so
   you sign in once. Your other computers' agents send their connector tool
   lists and calls there over the link the computers already have (Settings >
-  Devices > Saved computers); the card for a call that changes something still
+  Devices > Computers this machine connects to); the card for a call that changes something still
   shows in the chat that asked, and that computer's own rules apply. On another
   computer, Settings › Connectors shows the main computer's sign-ins and apps,
   and a Composio sign-in started there opens in that computer's browser and
@@ -11833,8 +12008,7 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   remote computers. Extensions lists your installed extensions, and its
   Browse extensions… row opens Settings > Extensions, where each of these
   entries can be switched on or off; an entry switched off there is not listed
-  in the menu. Settings at the end of the menu reaches that page too. There is
-  no ⋯ button above the chat.
+  in the menu.
 - Welcome to Ghostex is the onboarding that opens the first time Ghostex
   runs, one short screen at a time with a round Back arrow and Continue, and
   any explanation behind the info icon that shows when you point at a card or
@@ -11949,8 +12123,8 @@ Related settings: none; window positions and layouts are saved automatically.
 
 ### Popups (a session in a window of its own)
 
-**Popout** (the tile at the top of a session's right-click menu, the button at the right of
-the work area header, a split pane's bar menu, the Session: Popout hotkey, or
+**Popout** (the tile at the top of a session's right-click menu, Popout in the work area
+header's ⋯ menu, where its pin keeps a button for it in the header, a split pane's bar menu, the Session: Popout hotkey, or
 Option-click, Alt-click on Windows and Linux, on a session in the sidebar)
 moves a chat or terminal session into a small window of its own; its pane shows
 a card with **Show Window** and **Bring Back**. Popping out another session
@@ -11994,22 +12168,41 @@ changes nothing in either, and each window remembers what was open in it. The fi
 Flow opens with the chat you had open in Classic.
 
 Lanes in the sidebar: Flow lists the lanes of the Space you picked, the same Spaces as in
-Classic, each with its chats under it. They come in the order Classic has their
-projects until you drag one. A lane's row is its coordinator, with the crown, and a
+Classic, each with its chats under it. Every project is a lane, also one in a Group, and Groups
+themselves are not shown. They come in the order Classic has their projects until you drag one.
+The chats of a computer that is not connected stay in the list, faded, and can't be opened until
+it is back. In front of a lane stands a square with two letters of its name, in a colour that tells
+it from the other lanes of its Space; another computer with the same lanes shows the same ones. A
+lane's row is its coordinator: a
 click on it goes to the lane and opens the coordinator. A lane without one opens an empty
-chat, and your first message there starts its coordinator. Point at the crown and click the
+chat, and your first message there starts its coordinator. Other coordinators in the lane are listed
+among its chats, with a white crown. Point at the square and click the
 arrow to fold a lane; folded, it shows the most urgent state of its chats and the mark of an
 unsent message. When two lanes have the same name, rest the pointer on one to see its folder.
 An open lane has its pinned chats under **Pinned** and the others under **Chats**. The threads its
 coordinator started are under **Threads** on top, folded until you click it, with how many work or
 wait for you; the older ones are behind a row at its end, as in Classic. A lane with nothing pinned
-and no threads lists its chats without headings. A lane with many chats keeps
-the resting ones behind a row at the end of Chats, and a chat you park or snooze goes there at once; the row
-says how many older, parked and snoozed chats it holds.
-**Ungrouped** is always last and holds the chats in no lane: **Recent** has the ones that
-run or wait for you and the new ones you have not written in yet, **More chats** all the others,
-then the web pages open in no lane. Point at a lane or at Ungrouped and click **+** for a new chat
-there. The chat with Ghostex AI is not listed: it opens with its button on the rail.
+and no threads lists its chats without headings. All its chats are listed, however old, and the ones
+you park or snooze have headings of their own, as in Classic.
+
+The rest of the list works as in Classic too. Drag a chat to change its place in its lane, or onto
+Pinned to pin it. **Sort & Filter** in the sidebar's ☰ menu has Session order, Pinned order and the
+tags, and, with other computers connected, **Show only computers** to list the chats of some
+computers alone. **Collapse All**, below it, folds every lane. Cmd-click or Shift-click chats to
+select several, then right-click one for what to do with all of them. A lane's name stays in view
+while you scroll through its chats, its arrow beside the new chat button picks what to start in the
+lane, and its right-click menu has **Sleep Inactive** and **Close Inactive**.
+
+**Home**, the first Space (see Spaces), holds what is in no lane: Flow's own row, **Ghostex AI** with
+a row for each computer, and under **No project** the chats without a lane, listed as in Classic,
+and under **Web pages** the pages open in no lane. Point at a lane or at No project and click **+** for a new
+chat there. **New chat** in another Space starts one in the project you are in.
+
+**New pane**, right under New chat at the top of the Flow sidebar, opens a movable view island next
+to your chats where you can pick Files, Changes, Project Board or Automate. A website opens as a page
+of its own in a lane, and the Code view and extensions open in Classic. Use **+** in the island's bar
+to add more views as tabs inside that same island, drag a tab out to split it into its own island, or
+drag the island anywhere in the lane or to another lane.
 
 The rail's **Hermes**, **GBots** and **Autopilot** buttons work as in Classic: their list takes the
 place of the lanes, and a chat you click there opens as an island. The same button again, or the
@@ -12017,16 +12210,22 @@ place of the lanes, and a chat you click there opens as an island. The same butt
 
 Putting lanes together: drag a lane onto another one and they become one lane with the chats
 of both. Drop it between two lanes to move it, or on a Space's button to put it in that Space.
-Drag a chat onto a lane to put it there, or onto Ungrouped to take it out. Escape cancels a drag,
+Drag a chat onto a lane to put it there. That changes only its place: it keeps working in its own
+project, whose name stands beside it in grey. Drop it between two lanes, at the edge of one or in the
+empty space under the list, and it gets **a lane of its own**, which is that chat's one row; the
+threads it started go along, later ones too. To drop it in another Space, hold it over that Space's
+button until it opens. To put it back, drop it on its project or right-click it and choose
+**Back to** with the project's name. Escape cancels a drag,
 and the note after a change has **Undo** (Cmd+Z does the same while it shows). A lane's
 right-click menu has New chat here, Rename, Move to Space, **Split back into projects** for one made
 of several, **Delete lane** for one you made (its chats go back to their projects' lanes) and
 **Hide**, which takes the lane off the list with its chats and closes nothing. **Show Hidden** in
 the sidebar's ☰ menu lists hidden lanes again, faded, and **Unhide** in such a lane's menu
 brings it back. Classic keeps showing its projects. A project you hid in Classic is no lane here;
-Show Hidden lists it too. A chat's menu has Move to lane.
+Show Hidden lists it too. A chat's menu has **Move to lane**, with **Its own lane** and **New lane**.
 
-**New lane**, above the lanes, asks what you are working on. As you type it offers the projects and
+**New lane** is the button beside the ☰ at the top of the sidebar, where Classic has Add project;
+in Flow **Add Project** is in the ☰ menu. It asks what you are working on. As you type it offers the projects and
 chats that fit, ticked; untick what does not belong and press Return.
 
 What a Space's chats use: right-click a Space's button in Flow and choose **Accounts and
@@ -12040,7 +12239,7 @@ kind. Under **Connectors**, while Connectors is on, tick the connected apps its 
 others are not offered to them and are refused. **Connect something** connects an app for this Space
 alone: on here, off in your other Spaces. Under **Browser**, choose whose sign-ins its web pages
 open with: the shared ones, its own (you sign in there once, apart from your other Spaces) or one of
-your browser profiles. A chat follows the Space its lane is in, and ungrouped chats follow none. The
+your browser profiles. A chat follows the Space its lane is in, and one in no lane follows Home. The
 choices are the same on all your computers and count in Classic too, while Ghostex Flow is on in
 Settings. Agents can change them too, and can move a chat to a Space with other accounts or apps, so
 these choices keep things tidy and don't lock an agent out. In a terminal:
@@ -12053,7 +12252,7 @@ organization is on.
 
 Flow, the agent that keeps lanes organized: a chat that belongs to no project goes to the lane it
 clearly belongs to, a moment after it gets its title, and a note beside that lane says so, with
-**Undo**. When Flow is not sure, the chat stays under Ungrouped. It never moves a chat you placed
+**Undo**. When Flow is not sure, the chat stays at Home, under No project. It never moves a chat you placed
 yourself, and a chat you move back stays where you put it. While you name a new lane, Flow also
 looks for projects and chats that are about it, beyond the ones that share its words; what it finds
 joins the list, ticked only when it is sure.
@@ -12096,7 +12295,7 @@ and swiping up or down goes from lane to lane from anywhere; just type, or click
 island, to go on writing.
 
 Click a chat or a terminal in the sidebar to go to it, or to open it in its lane beside what is
-open there. One from Ungrouped opens by itself, full size. A new chat or terminal opens in the
+open there. One without a lane opens by itself, full size. A new chat or terminal opens in the
 lane you are in, beside the island you are using.
 
 Web pages: a link in a chat or a terminal opens its page beside it, and **Browser** in the
@@ -12113,7 +12312,7 @@ lane moves. Flow always draws pages inside its window, whatever Settings > Brows
 web pages in the window says, which is for Classic. A page that can't be drawn says so and offers
 to open in Classic.
 
-An agent opens in the view you chose in Settings > Agents, and its island's right-click
+An agent opens in the view you chose in Settings > Chat (Default view for compatible agents), and its island's right-click
 menu has **Terminal View** and **Chat View** to change over. A terminal in an island works
 as it does in Classic: two fingers up or down scroll its history, and sideways they move
 the lane. The same terminal can be open in Classic too; the window you use sets its size.
@@ -12143,7 +12342,7 @@ undoes the last one, and `ghostex lanes history` shows who made which change, yo
 another agent, and when. The list of lanes also says who put a chat where it is.
 
 The Inbox works in Flow too: its row under **New chat** opens it in the strip's place, and a
-click on one of its rows opens that chat as an island. **Catch up** goes from island to island.
+click on one of its rows opens it beside the list. **Catch up** goes through all of it there too.
 
 **Popout in Flow** moves a chat or a terminal out of its lane into a small window of its own,
 the same one as in Classic, with its tabs, Keep on Top and Bring Back. Right-click an island's
@@ -12180,7 +12379,7 @@ working, then starts Easy Connect again on it once, so a connected phone
 drops for a moment and reconnects on its own; pairing, approvals and which
 devices are allowed in stay as they were, and if the new helper would change
 this computer's Easy Connect address, or doesn't start, Ghostex keeps the
-helper you had and says so on the card. It has no Update automatically, and a
+helper you had and says so on the card. It has no Auto-update switch, and a
 helper Ghostex didn't install (your own Go or Homebrew copy, or the one a Linux
 package ships, which updates with Ghostex) is shown and left alone. Each card
 shows the installed and newest versions, one word for its state (Failed,
@@ -12206,7 +12405,7 @@ Codex Swap, the tools Ghostex installed, the Easy Connect helper) and
 Extensions. Each is Every 15 minutes, Every 30 minutes, Every hour (the
 default), Every day or Only on Check now, which never checks that kind until you
 press Check now; until then the line under Updates says, for example,
-"Extensions not checked yet". An item's Update automatically acts after
+"Extensions not checked yet". An item's Auto-update acts after
 whichever check finds its update (`updatesCheckGhostex`, `updatesCheckAgents`,
 `updatesCheckTools`, `updatesCheckExtensions`).
 
@@ -12228,7 +12427,7 @@ at the top of the page, the same one Settings > Agents, Integrations and
 Dictation use (picking a machine on one of those pages picks it on all of them
 until Settings closes). The page then shows that machine's cards, Up to date
 pills and Not installed part, with its Ghostex at the top; Update, Retry,
-Dismiss and Update automatically run on that machine. It lists this computer
+Dismiss and Auto-update run on that machine. It lists this computer
 and the machines connected right now ("Only connected computers shown" at the bottom of
 its list); a picked machine that disconnects goes back to this computer, and
 one whose Ghostex is too old to
@@ -12258,7 +12457,8 @@ Ghostex itself updates last and restarts once; your agents keep running. Every
 agent whose CLI changed restarts into the same chat as soon as it finishes its
 turn, so it runs the new version without losing the conversation (a session
 you put to sleep stays asleep). Droid's updater stops running Droid sessions,
-so Ghostex waits until they are idle.
+so Ghostex waits until they are idle. On the phone, **Update all** is on the
+computer's page in Devices, under More, while that computer has updates.
 
 **Agents from Linux's package manager.** On Linux, an agent CLI that came from
 the system's package manager (pacman, apt or dnf: for example Claude Code or
@@ -12286,7 +12486,7 @@ one-click updates next time?" switches the agent so it stops asking (see below).
 computer with an older Ghostex, or whose sudo takes a password only in a
 terminal, opens a terminal that asks for it instead. The same runs from a
 terminal: `ghostex agent-cli update claude`, or `ghostex shown-command open
-agentSystemUpdate:claude,codex`. These agents have no Update automatically.
+agentSystemUpdate:claude,codex`. These agents have no Auto-update switch.
 
 To stop needing the password, press **Switch, no more passwords** on the
 agent's card in Settings > Updates or Settings > Agents. After you confirm,
@@ -12301,7 +12501,7 @@ says the old copy is still installed, with a Remove button. From a terminal:
 A version that is really a build id (the VS Code view's code-server) shows no
 number on its pill; point at the pill to see it whole.
 
-Each card has an **Update automatically** switch, off by default: Ghostex then
+Most cards have an **Auto-update** switch, off by default: Ghostex then
 installs that item's updates by itself, only while it isn't in use (an agent
 while none of its sessions is working, the other tools while no agent is
 working). On Ghostex's own card, and on a remote machine's, it is that
@@ -12309,11 +12509,12 @@ machine's Keep this machine up to date.
 
 The **update button** (a down arrow) in the chat's top bar, left of the
 project name, shows how many updates need you: Ghostex, the agents you use,
-Claude Swap, Codex Swap, Fast Computer Use and SpaceO when installed, the VS
+Claude Swap, Codex Swap, Fast Computer Use (not for its small patch releases),
+SpaceO, Collab, Storage and the Easy Connect helper when installed, the VS
 Code view when it is on, the Chromium runtime, and anything whose update
 failed. Click it for a short list with **Update all** and **Open Updates…**;
-other updates (tools, extensions, remote machines) are counted only on the
-page. The count includes every connected computer's updates; an item from
+other updates (tools such as uv, your extensions, another computer's Ghostex) are
+counted only on the page. The count includes every connected computer's updates; an item from
 another computer names it ("Claude Code · Linux box"). Agent and tool updates
 alone show the arrow and the count in grey. When a new Ghostex release is
 waiting on this computer, the arrow turns full colour with a small dot in your
@@ -12322,9 +12523,10 @@ Windows and with the AppImage, once the release has downloaded, the arrow
 becomes a restart arrow with the same dot. Point at the button to see what is
 waiting. Click an item in the list to update it (or Retry a failed one); the
 list stays open and the item shows a spinner while it updates, and the update
-button shows a spinner while any update runs. When an update fails the button turns red and stays red until you
+button shows a spinner while any update runs. The × on an item takes that update off the list until a newer version of it
+comes; it stays on the page. When an update fails the button turns red and stays red until you
 dismiss the failure: the item shows a red icon (point at it to see why it
-failed) and an × that dismisses it. Dismiss on the item's card in Settings >
+failed), and its × dismisses it. Dismiss on the item's card in Settings >
 Updates does the same; a dismissed failure stays hidden in every window until
 that item's next update. An item only the page can finish (Needs you) opens
 Settings > Updates.
@@ -12392,7 +12594,8 @@ Ghostex's own words can show in English, Bahasa Indonesia, Русский (Russi
 简体中文 (Chinese, Simplified), 日本語 (Japanese), Français, Deutsch, Português
 (Brasil), Español, Polski or Türkçe. Pick one in the Language row, the first row
 of Settings > Experience; the computer and the browser build switch at once.
-The phone has its own Language row at the top of its Settings > Experience.
+The phone has its own Language row at the top of its Settings > This phone >
+Experience.
 Ghostex starts in English on every computer and phone, whatever the system's
 language, until you pick one, and it never asks. What is translated: Settings
 (its pages, rows, explanations, buttons and search), the dialogs, the
@@ -12414,8 +12617,8 @@ setting such as `NO_PROXY` listing github.com sends it around the proxy), the
 network blocked it (a firewall or proxy), the server answered with an error, or
 the file that arrived didn't match the release's fingerprint. Try again
 downloads it again, Details shows the raw error, and it tries again at the next
-start too. Behind a proxy, set **Download proxy** in Settings > Updates >
-Downloads (below): a failed language file downloads again as soon as you change
+start too. Behind a proxy, set **Download proxy** in Settings > Updates (see
+Updates): a failed language file downloads again as soon as you change
 it. gxserver keeps the proxy variables it started with, so after changing
 `HTTPS_PROXY` or `NO_PROXY` themselves restart it (`ghostex server restart`)
 before Try again. The computer's files come from Ghostex's
@@ -12524,7 +12727,7 @@ can: paste it into the issue's Screenshot box (or add one yourself) and press Cr
 see it, and once the theme is accepted it appears under Community themes for everyone. From a
 terminal: `ghostex theme community` lists them, `ghostex theme community apply <theme>` applies
 one, and `ghostex theme submit "<saved theme>" --name <name> --author <you>` prints the link.
-The phone's Settings > Themes has the same three tabs (Community themes once a computer is
+The phone's Settings > This phone > Themes has the same three tabs (Community themes once a computer is
 connected; the phone keeps its own Your themes, with Rename, Update to current look and Delete),
 tap a card to apply it to the phone's own look, with the same trial bar (Go back and Keep) as on
 the computer; a community theme's artwork doesn't show on the phone. Its Design a theme card asks
@@ -12633,19 +12836,19 @@ page, which keeps its own zoom, and Cmd+0 sets 100%. Turn on Scale areas separat
 (under More size options, which opens by itself while it is on) to give each area its own slider instead: Sidebar zoom (50% to 200%), Chat zoom and
 Files zoom (70% to 200%) and Terminal font size (8 to 32 points). Each starts at the
 size Scale gave it, Scale no longer applies, and the keys change only the area you
-are in (in a terminal, only that terminal until it restarts). If you had changed one
-of those sizes before UI Scale existed, the switch starts on, so nothing
+are in (in a terminal, only that terminal until it restarts). If you had already
+changed one of those sizes yourself, the switch starts on, so nothing
 changes size. The Terminal page's Font size row links here.
 On Linux, the whole app first takes its size from your desktop's display scale
 (GNOME, KDE, Hyprland and COSMIC included), so the header, menus, dialogs and web
-pages match your other apps, and UI Scale applies on top. Display scale,
+pages match your other apps, and Scale applies on top. Display scale,
 last under More size options (Linux only), shows the scale Ghostex found and lets
 you pick a fixed one from 100% to 300% if it gets it wrong; a fixed one takes
 effect when Ghostex restarts. On Automatic, Ghostex follows a scale change while it
 runs: a new primary screen or a changed scale on GNOME, KDE, COSMIC and Xfce, and on
 Hyprland the scale of the screen its window moves to. Web pages keep the scale they
 started with until Ghostex restarts, unless Draw web pages in the window is on. The first time Ghostex finds a display scale above 100% on
-COSMIC while UI Scale is raised, it offers once to set UI Scale back
+COSMIC while Scale is raised, it offers once to set Scale back
 to 100%.
 Settings: `interfaceScalePercent`, `interfaceScaleAreasSeparately`, `linuxDisplayScale`, `agentManagerZoomPercent`, `sessionChatZoomPercent`, `filesZoomPercent`, `terminalFontSize`.
 Colours: **Ghostex uses**, at the top of Themes, picks Dark (the default), Light or Auto
@@ -12685,16 +12888,18 @@ the default starts on the custom colour. The accent color (status highlights,
 accent text, advanced-setting markers) is Accent under Fine-tune colours; while that is
 empty it follows the dark theme's tint hue, and a neutral tint keeps the sky-blue accent.
 
-On the phone, **Colours** has Appearance (System, Light, Dark), Dark mode colour, Light mode
+On the phone, Settings > This phone > Themes has its own **Ghostex uses** (Dark, Light or Auto) at the
+top. **Customize this look**, lower on the page, folds the rest: **Colours** (that setup's
 colour and Colourfulness from Subtle to Full; **Set the sidebar and work area
-separately** gives each its own slider, and a custom colour uses a hex field.
-**Chat theme** and **Terminal theme** can Follow app, System, Light or Dark
-independently. **Terminal palette in dark mode** and **Terminal palette in
-light mode** open searchable lists. **Settings > Terminal > Terminal
+separately** gives each its own slider, and a custom colour uses a hex field), **Chat
+colours**, **Fine-tune colours** and **Terminal colours**. Chat theme (in Chat colours) and
+Terminal theme (in Terminal colours) can Follow app, System, Light or Dark
+independently. **Terminal palette in dark mode** or **Terminal palette in
+light mode**, for the setup on show, is in Terminal colours and opens a searchable list. **Settings > Terminal > Terminal
 background** chooses Black / white, Follow theme or Custom color.
 
-On the phone, **Settings > Themes > Import Ghostty theme** opens a local
-file to add a private terminal palette, not an app theme. The file needs
+On the phone, **Import Ghostty theme** (Settings > This phone > Themes > Terminal colours >
+Terminal palette in dark mode or light mode) opens a local file to add a private terminal palette, not an app theme. The file needs
 background and foreground colours and all sixteen palette entries, using
 six-digit RGB hex colours; other Ghostty settings are not imported. After
 **Palette imported**, choose it in Terminal palette in dark mode or Terminal
@@ -12741,7 +12946,8 @@ Windows and Linux) stops the computer from going to sleep by itself while Ghoste
 with no session running, so your phone and other computers can always reach it. The screen still
 turns off and locks as usual, closing a laptop's lid still puts it to sleep, and you can still
 put it to sleep yourself. A laptop on battery stays awake too, which uses more battery; turn the
-switch off if you do not want that. Keep the screen from locking (off by default, same place)
+switch off if you do not want that. On the phone the switch is on that computer's page (Settings >
+Devices > Manage, under Power and memory). Keep the screen from locking (off by default, same place)
 also keeps the screen on and stops it from locking by itself; it never unlocks a screen that is
 already locked, changes none of your system's own lock settings, and you can still lock it
 yourself. On Sway the screen still locks. Both end when Ghostex quits (`keepAwakeAlways`,
@@ -12758,9 +12964,9 @@ that period. This uses battery and can delay automatic locking. Turn it off
 to release the display request, or end Keep Awake to release both requests.
 Always keep this computer awake alone does not prevent lid sleep. macOS can
 still suspend a closed Mac or remove the built-in screen from capture.
-With Always keep this computer awake off, Keep awake for working sessions keeps it awake only
+On macOS, with Always keep this computer awake off, Keep awake for working sessions keeps it awake only
 while sessions work and for 20 minutes after. Turn off automatically (Low Power Mode, low
-battery) applies to all of them (`keepAwakeWhileWorkingSessions`, `keepAwakeDeactivation`).
+battery; macOS only, in that page's Power User Flags) applies to all of them (`keepAwakeWhileWorkingSessions`, `keepAwakeDeactivation`).
 Draw web pages in the window (Settings > Browser > Pages, off by default; also called Windowless web views) draws every web
 page (the Browser and its side panel, Files, Live pages, extension pages and DevTools) as part
 of the Ghostex window itself, so menus, tooltips and popups show over pages and pages slide and
@@ -12828,11 +13034,11 @@ and tells the agent at once why it stopped, so it can carry on without it. If th
 the one using the memory, Ghostex restarts it on the same conversation and asks it to carry on.
 If memory is still critical 30 seconds later, it stops that whole session, and the card in its
 chat has a Resume button. Sessions under 2 GB and apps outside Ghostex are never touched. Each
-step leaves a card in that chat and, while **Notify me when it steps in** is on, a notification on
+step leaves a card in that chat and, while **Notify me when it steps in** (on by default, in that page's Power User Flags) is on, a notification on
 the computer and the phone. A session it stopped shows a red dot in the sidebar until it runs again;
 open it to see what was stopped and press Resume. Both switches sync to all your computers (no
-Settings > Sync switch needed), and each computer guards its own sessions; the phone has them under
-Settings > Connection > Memory for each computer. Windows is not guarded yet.
+Settings > Sync switch needed), and each computer guards its own sessions; the phone has them on a
+computer's page (Settings > Devices > Manage, under Power and memory). Windows is not guarded yet.
 Settings: `memoryGuardEnabled`, `memoryGuardNotify`.
 
 ## Data folders
@@ -12868,7 +13074,7 @@ leaves behind. Click **Storage** in the rail's ⋯ menu and press Install, or in
 in Settings > Extensions > Storage (it downloads a small disk
 scanner for that computer); the **Storage** button then shows on the rail. It opens a map
 of the disk where each box is a folder sized by what it holds, coloured by kind (code,
-agent scratch, toolchains, caches, media, documents), with hatching on what is safe to
+agent work, toolchains, caches, media, documents), with hatching on what is safe to
 clear. Click a box to go into it and the path above it (or Backspace or Escape) to go up;
 switch the map between Size, Files and Age; pick another connected computer at the top
 (it installs Storage there the first time, with your approval). The panel on the right
@@ -12917,8 +13123,8 @@ Ghostex has three telemetry states:
    (`analytics_enabled: true`).
 2. **Settings switch OFF (`analyticsEnabled: false`, on onboarding's You're all set
    screen or in Settings > About):** Stops all usage and feature tracking immediately, drops
-   queued product events, and wipes `analytics.state.v1` detail fields (retaining
-   only `lastWeeklyCountAt`). Ghostex discards the full analytics ID and creates
+   queued product events, and wipes the saved analytics details (keeping only when
+   the last weekly count went out). Ghostex discards the full analytics ID and creates
    a fresh random UUIDv4 for the weekly count. The ID stays stable while the
    switch is off. Turning full analytics back on discards the weekly ID and
    starts full analytics with a fresh ID. Ghostex sends at most 1 anonymous
@@ -12927,12 +13133,11 @@ Ghostex has three telemetry states:
    week). Your choice is preserved across "Reset all settings to defaults".
 3. **Complete opt-out (`DO_NOT_TRACK=1`, `GHOSTEX_TELEMETRY_DISABLED=1`, or
    `--no-analytics`):** Sends strictly 0 events ever (stops even the weekly
-   active count completely), deletes the entire `analytics.state.v1` state row
-   from SQLite, and removes both `analytics-install-id` and `analytics-weekly-id`.
+   active count completely), and deletes everything saved for analytics, both
+   random IDs included.
 
-What is collected, all validated against a closed schema in
-`server/src/telemetry/taxonomy.rs` (see `ANALYTICS.md` in the repository root
-for the full table):
+What is collected, all from a fixed list (see `ANALYTICS.md` in Ghostex's GitHub
+repository for the full table):
 
 - App and client activity: that the desktop app started (its version, and on
   Linux the desktop environment and session type, such as GNOME on Wayland),
@@ -12997,8 +13202,8 @@ To turn usage tracking off or stop all events completely:
 - **Settings switch (stops usage tracking; keeps 1 anonymous weekly count):**
   Turn off **Share 100% Fully Anonymous Usage Analytics to Support Ghostex
   Development** in **Settings > About**, or Share anonymous usage data on
-  onboarding's You're all set screen (sets
-  `"analyticsEnabled": false` in `native-sidebar-settings.json`).
+  onboarding's You're all set screen (`analyticsEnabled`). The phone has the switch
+  under **Settings > Privacy & Analytics**, with **View what's sent** below it.
 - **Complete opt-out (0 events ever, stops even the weekly count):** Start
   Ghostex or `gxserver` with `DO_NOT_TRACK=1`, `GHOSTEX_TELEMETRY_DISABLED=1`,
   or `--no-analytics`.
@@ -13034,7 +13239,8 @@ GitHub issue, title and description, and you can edit both before Send; Ghostex
 adds your screenshots and a line with the app, its version and your operating
 system. The issue is public on the Ghostex GitHub, and after it is sent Open
 Issue takes you to it. Cmd+Enter (Ctrl+Enter) moves to the next step and Escape
-closes the pop-up. It works in the desktop app and in the web app.
+closes the pop-up. It works in the desktop app and in the web app. When a newer Ghostex
+is out, the pop-up asks you to update first, with Update now; you can still send.
 
 "Collect details with AI to help the developer" is on each time the pop-up opens; turn it off
 for one report to review and send it yourself. While it is off, a note says that
@@ -13115,8 +13321,8 @@ the Ghostex GitHub through feedback.ghostex.dev (no GitHub account needed) and
 then shows the issue number; the same crash from many people goes to one issue.
 Don't send drops it, and either way that crash isn't offered again.
 
-On the phone, Send Bug / Feedback is in the menu at the top of the Sessions
-screen, under Settings. It has the same form: your GitHub username (required,
+On the phone, open the ☰ menu on the Sessions screen, then More > Send Bug /
+Feedback with AI. It has the same form: your GitHub username (required,
 remembered), the message, up to five screenshots from your photo library or
 pasted with Paste Image, and the same Review step. The phone posts the issue
 itself, so it works even when it cannot reach your computer. While a computer is
@@ -13139,7 +13345,7 @@ before you send it. If you started the agent instead, it removes anything
 personal it still finds. A saved report you have not sent can also be attached
 later with Attach Crash Report in Send Bug / Feedback.
 
-On the iPhone, Settings › Connection › Troubleshooting › Crash reports lists the
+On the iPhone, Settings › Devices › Troubleshooting › Crash reports lists the
 saved reports, newest first, and the phone keeps the 5 newest. Open one to Copy
 its cleaned text, Share it as a text file or Delete it; Delete All Reports
 removes every report after asking. Copy and Share replace the computer and user
@@ -13152,15 +13358,14 @@ turn it on again.
 
 **Media Gen** lets you and any coding agent (Claude, Codex, Antigravity, OpenCode, and others)
 generate images, edit images, and generate video from one place. Open the **Media Gen** page from
-the left rail to browse every generation and run quick generations, or open **Settings > Media Gen**
-(`ghostex settings open --tab mediaGen`) to manage providers, API keys, default models, and
+the left rail (click the rail's arrow if its icon isn't in view) to browse every generation and run quick generations, or open **Settings > Media Gen**
+to manage providers, API keys, default models, and
 spending caps.
 
 Providers include direct APIs (**OpenRouter**, **Google AI Studio / Gemini** — usable with monthly
-Google AI Pro/Ultra Cloud credits — and **fal.ai**) plus ToS-clean subscription CLI workers
-(**Antigravity `agy`** with built-in Nano Banana and **Codex `codex`** with built-in GPT Image,
-included in your plan at $0 direct API spend). API keys are sealed in Ghostex Vault (or read from
-1Password `op://` references) on your main computer and are never shown to agents.
+Google AI Pro/Ultra Cloud credits — and **fal.ai**) plus the plans you already pay for
+(**Antigravity** with Nano Banana and **Codex** with GPT Image, at no extra cost). API keys are
+stored encrypted (or read from 1Password `op://` references) on your main computer and are never shown to agents.
 
 For each kind (Image, Image edit, Video) you can pick a **Main** model and a **Secondary**
 fallback model; if Main fails, Ghostex automatically tries Secondary. If no default is set yet,
@@ -13169,12 +13374,18 @@ cost and quality vary widely across OpenRouter, fal.ai, and Google AI Studio, **
 model each time** is on by default. Paid single calls above **$0.25** or exceeding the **$5.00**
 daily cap ask for confirmation first.
 
+The phone's Settings > Computer > Media Gen has the gallery and the two spending limits; keys, workers and
+models are set on the computer.
+
 Your keys, defaults, spending ledger, and unified gallery live on your **main computer** (by
 default the main computer of Settings > Sync). Secondary computers and your phone forward Media Gen
 setup and generations there automatically, so you only configure providers once and see every
-generation from every computer in one gallery. Agents use `ghostex media image|edit|video|models|status|history|defaults` (`ghostex media guide`).
+generation from every computer in one gallery. On the phone, Media Gen shows the gallery with a box at
+the bottom, like the chat box: write what you want, pick New picture, Edit or Video and the model under
+it, and add the photo to edit or to start a video from. Tap a picture in the gallery for Edit, Reuse words,
+Copy path and Delete, or to open it at its full size. Agents use `ghostex media image|edit|video|models|status|history|defaults` (`ghostex media guide`).
 
-Related settings: Settings > Media Gen (`mediaGen`), `ghostex media --help`.
+Related settings: Settings > Media Gen, `ghostex media --help`.
 
 ## Answering the common questions
 
@@ -13197,7 +13408,7 @@ terminalViewWidthMode match-chat`.
 - "Use Ghostex from my phone or another computer": see Remote machines, web,
   and mobile, then `ghostex settings open --tab remote`.
 - "Have my coordinator run work on my other computer": connect that computer
-  (Settings > Devices > Computers this machine connects to, Agent access on), then tell the
+  (Settings > Devices > Saved computers, Agent access on), then tell the
   coordinator "run this on <computer name>"; see Coordinators, Threads on
   another computer.
 - "Run an agent on a schedule": see Automations; open the Automate view or

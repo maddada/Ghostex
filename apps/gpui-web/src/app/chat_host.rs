@@ -149,7 +149,6 @@ impl GhostexGpuiApp {
                     || message["params"]["collectWithAgent"] == true;
                 self.open_gpui_feedback_modal(collect_with_agent, cx);
             }
-            Some("inboxCatchUpNext") => self.go_on_inbox_tour(cx),
             // A row of a coordinator's Threads panel: that thread's chat, on the same machine.
             // gxserver resumed it first when it was closed (`openCoordinatorThread`). An agent
             // message card's session-name pill opens the other session's chat the same way.
@@ -897,11 +896,11 @@ impl GhostexGpuiApp {
                     self.dispatch_gpui_app_modal_toast(level, text, "", cx);
                 }
             }
-            Some("pickAttachments" | "attachPath") => self.web_chat_needs_app_toast(
-                "Attaching files from disk is not available in the browser",
-                "Paste an image into the composer, or attach it in the Ghostex app.",
-                cx,
-            ),
+            Some("pickAttachments" | "attachPath") => {
+                if let Some((_, view)) = self.native_chats.get(session) {
+                    super::web_host::browser_files::pick(view.downgrade(), cx);
+                }
+            }
             Some("promptEditor") => self.web_chat_needs_app_toast(
                 "The prompt editor is not available in the browser",
                 "Open it from the Ghostex app.",

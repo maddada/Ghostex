@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use ghostex_gx_core::FoldedStatus;
 use ghostex_gx_core::flow_lanes::{FlowChat, FlowList};
 
-use super::lane_row::flow_row_button;
+use super::lane_header::flow_row_button;
 use super::menus::{TYPE, page, row};
 use crate::GhostexGpuiApp;
 use crate::app::helpers::*;

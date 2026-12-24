@@ -74,7 +74,6 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::FormText
         | ActionKind::FormNotes
         | ActionKind::FormSend
-        | ActionKind::FormSkipAll
         | ActionKind::FormToggle
         | ActionKind::InsertDictation
         | ActionKind::InlineAnswer
@@ -134,6 +133,7 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::ApplyReturned
         | ActionKind::RestoreSubmission
         | ActionKind::EditUnsent
+        | ActionKind::ToggleDeliveryDetails
         | ActionKind::AttachmentsStarted
         | ActionKind::AttachmentsFinished
         | ActionKind::AttachPaths

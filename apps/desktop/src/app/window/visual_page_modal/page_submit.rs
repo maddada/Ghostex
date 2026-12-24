@@ -1,4 +1,4 @@
-//! A Live page's Send (Send answers, Send to agent, Skip all), Archive and "Ask for changes", taken
+//! A Live page's Send (Send answers, Send to agent), Archive and "Ask for changes", taken
 //! by the window: the page hands its answers or its change request to the app through the page
 //! bridge (`page_submit.js`), the app puts them in its pending actions (app/pending_actions.rs),
 //! which post them to the page's `/answers` or `/request-changes` and show a row in the sidebar
@@ -17,10 +17,39 @@ use serde_json::Value;
 
 use super::GpuiVisualPageModalWindow;
 use crate::app::element::CefSurface;
+use crate::app::page_change_box::{ChangeBoxSlot, ChangeBoxState, ChangePage, PageChangeHost};
 use crate::app::page_dictation::{PAGE_DICTATION_BRIDGE_SCRIPT, PageDictation, PageShown};
 
 /// Added to every document the page window loads, with the page bridge's queue.
 pub(crate) const PAGE_SUBMIT_SCRIPT: &str = include_str!("page_submit.js");
+
+impl PageChangeHost for GpuiVisualPageModalWindow {
+    fn change_box(&mut self) -> &mut ChangeBoxSlot {
+        &mut self.change_box
+    }
+
+    fn tell_page(&mut self, state: ChangeBoxState, cx: &mut Context<Self>) {
+        if let Some(surface) = &self.surface {
+            surface.update(cx, |surface, _| {
+                surface.execute_app_owned_script(&state.script())
+            });
+        }
+    }
+
+    fn close_asked_page(&mut self, cx: &mut Context<Self>) {
+        let Some(page_id) = self.page_id.clone() else {
+            return;
+        };
+        let machine_id = self.remote.as_ref().map(|remote| remote.machine_id.clone());
+        let own_window = self.window_handle;
+        cx.spawn(async move |modal, cx| {
+            crate::app::pending_actions::wait_for_page_hidden_and_painted(page_id, machine_id, cx)
+                .await;
+            super::fade_out_and_close(modal, own_window, cx).await;
+        })
+        .detach();
+    }
+}
 
 impl GpuiVisualPageModalWindow {
     /// Installs the page's one bridge, for Dictate (where the app dictates) and for Send and
@@ -74,6 +103,9 @@ impl GpuiVisualPageModalWindow {
                         }
                     }
                     Some("submit" | "change") => this.hand_off(&message, window, cx),
+                    Some("askChanges" | "askChangesAnswers") => {
+                        this.take_change_box_message(&message, cx)
+                    }
                     Some("sendBar") => this.send_bar_changed(&message["state"], cx),
                     // The Tab key's press on one of the window's own buttons (send_bar.js).
                     Some("windowButton") => match message["id"].as_str() {
@@ -91,6 +123,29 @@ impl GpuiVisualPageModalWindow {
                 }
             }
         }));
+    }
+
+    /// The page's "Ask for changes" (app/page_change_box.rs). A page put aside takes no clicks, so a
+    /// message from it is not the reader's.
+    fn take_change_box_message(&mut self, message: &Value, cx: &mut Context<Self>) {
+        let Some(id) = self.page_id.clone().filter(|_| !self.hidden) else {
+            return;
+        };
+        if message["path"]
+            .as_str()
+            .and_then(super::page::page_id)
+            .is_none_or(|from| from != id)
+        {
+            return;
+        }
+        let page = ChangePage {
+            id,
+            url: self.url.clone(),
+            machine_id: self.remote.as_ref().map(|remote| remote.machine_id.clone()),
+            remote: self.remote.clone(),
+            title: self.title.clone(),
+        };
+        crate::app::page_change_box::take_page_message(self, page, message, cx);
     }
 
     /// The page's Send or Archive, or its request for a change: queue it for its gxserver and close

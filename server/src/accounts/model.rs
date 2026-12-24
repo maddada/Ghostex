@@ -272,6 +272,16 @@ pub(crate) struct UsageWindow {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
 }
+impl UsageWindow {
+    /// A limit that comes back within the day (the 5-hour one), not the week's. Only Codex gives
+    /// its windows' lengths.
+    pub(crate) fn is_short(&self) -> bool {
+        self.id == "fiveHour"
+            || self
+                .limit_window_seconds
+                .is_some_and(|seconds| seconds > 0 && seconds <= 24 * 60 * 60)
+    }
+}
 #[derive(Clone)]
 pub(crate) struct DiscoveredAccount {
     pub provider: Provider,
@@ -292,6 +302,21 @@ pub(crate) struct DiscoveredAccount {
     /// The plan the provider reports for this login, as anonymous analytics names it (`max_20x`,
     /// `team`, `plus`, ...; telemetry/settings_snapshot.rs). Only the daily snapshot reads it.
     pub plan: Option<&'static str>,
+}
+impl DiscoveredAccount {
+    /// The usage windows whose end stops work on this account.
+    ///
+    /// CDXC:AgentProviders 2026-12-24 WHY:
+    /// Extra usage only pays for work past the plan's own windows, so an account whose extra usage is spent still works for as long as those have room. The switch at a limit, the wait for a reset and the early reset check read it as one more window, so an account that had used up its monthly allowance counted as full until the month ended: no chat moved to it, a chat on it never went on after its reset, and any error there read as a usage limit. The picker for new chats already left it out (default_account.rs). An account billed by use alone has no other window, and there it does count.
+    pub(super) fn limits(&self) -> impl Iterator<Item = &UsageWindow> {
+        let has_plan = self
+            .usage
+            .iter()
+            .any(|window| window.id != "spend" && window.model.is_none());
+        self.usage
+            .iter()
+            .filter(move |window| !has_plan || window.id != "spend")
+    }
 }
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -339,4 +364,57 @@ pub(crate) fn color_hex(color: &str) -> Option<&'static str> {
         "sand" => "#d1bd8b",
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::accounts::{recovery::trusted_room, wake_account::at_limit};
+
+    /// An account whose extra usage was spent read as full until the month ended, so no chat moved
+    /// to it and none went on there after its reset.
+    #[test]
+    fn spent_extra_usage_does_not_make_an_account_full() {
+        let account = |windows: &[(&str, f64)]| DiscoveredAccount {
+            provider: Provider::Claude,
+            selector: "1".into(),
+            identity: "a".into(),
+            name: "A".into(),
+            email: String::new(),
+            status: "ready".into(),
+            shared_history: true,
+            usage: windows
+                .iter()
+                .map(|(id, used_percent)| UsageWindow {
+                    id: (*id).into(),
+                    label: (*id).into(),
+                    used_percent: *used_percent,
+                    limit_window_seconds: None,
+                    resets_at: None,
+                    model: None,
+                })
+                .collect(),
+            reset_credits: None,
+            reset_credit_details: None,
+            reset_credits_error: None,
+            usage_updated_at: Some(chrono::Utc::now().to_rfc3339()),
+            usage_error: None,
+            usage_stale: false,
+            plan: None,
+        };
+        for (windows, full) in [
+            (&[("5h", 20.), ("7d", 30.), ("spend", 100.)][..], false),
+            (&[("5h", 100.), ("7d", 30.), ("spend", 10.)], true),
+            // Billed by use alone: there it is the limit.
+            (&[("spend", 100.)], true),
+        ] {
+            let account = account(windows);
+            assert_eq!(trusted_room(&account, ""), !full, "{windows:?}");
+            assert_eq!(
+                at_limit(&account, "", chrono::Utc::now()),
+                full,
+                "{windows:?}"
+            );
+        }
+    }
 }

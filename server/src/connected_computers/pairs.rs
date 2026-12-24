@@ -370,6 +370,21 @@ fn file(paths: &GxserverPaths) -> PathBuf {
 
 pub(super) fn tailnet(ip: IpAddr) -> bool {
     matches!(ip,IpAddr::V4(v) if v.octets()[0]==100 && (64..128).contains(&v.octets()[1]))
+        || (cfg!(test) && ip.is_loopback())
+}
+
+/// The address this computer listens on for its pairs.
+#[cfg(not(test))]
+fn this_tailnet_ip() -> Option<IpAddr> {
+    crate::remote_access::read_tailscale_status()
+        .ip
+        .and_then(|s| s.parse::<IpAddr>().ok())
+}
+/// The tests open real connections between pairs, and a computer without Tailscale (a contributor's,
+/// GitHub's) has no tailnet address to open them on.
+#[cfg(test)]
+fn this_tailnet_ip() -> Option<IpAddr> {
+    Some(IpAddr::V4(std::net::Ipv4Addr::LOCALHOST))
 }
 
 fn validate_distinct_hosts(pair: &Pair, allow_same_ip: bool) -> Result<()> {
@@ -520,9 +535,7 @@ fn start(paths: &GxserverPaths, server: &str) -> Result<()> {
             (data, listener)
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            let ip = crate::remote_access::read_tailscale_status()
-                .ip
-                .and_then(|s| s.parse::<IpAddr>().ok())
+            let ip = this_tailnet_ip()
                 .filter(|ip| tailnet(*ip))
                 .context("Connect your computers to Tailscale first.")?;
             let listener = TcpListener::bind((ip, 0))
@@ -1435,6 +1448,8 @@ pub(super) fn list() -> Vec<registry::ConnectedComputer> {
         .collect()
 }
 
+/// What a link takes. SEE-ALSO: `newest_release_without` in older_link.rs, for a computer that is too
+/// old for one of these.
 pub(super) fn allowed(path: &str) -> bool {
     relay::relay_forwards(path)
         && matches!(
@@ -1459,6 +1474,7 @@ pub(super) fn allowed(path: &str) -> bool {
                 | "/api/readSidebarHud"
                 | "/api/listAgentTypes"
                 | crate::free_computers::READ_ENDPOINT
+                | crate::accounts::reset_asks::READ_ENDPOINT
         )
 }
 
@@ -1774,10 +1790,11 @@ impl Handler for Incoming {
                     &state.data.known_machines,
                 )
         };
-        ensure!(
-            &call.id == id && allowed(&call.path) && permitted,
-            "Request refused."
-        );
+        ensure!(&call.id == id && permitted, "Request refused.");
+        if !allowed(&call.path) {
+            let reply = super::older_link::not_taken(&call.path)?;
+            return super::link_wire::write(&reply, call.bytes, &super::this_computer_name());
+        }
         let port = super::peer_listener::peer_listener_port().context("No peer listener")?;
         let token = format!("gxpeer_pair_{}", hex::encode(rand::random::<[u8; 32]>()));
         tickets().lock().unwrap().insert(
@@ -1876,6 +1893,8 @@ mod tests {
 
     #[test]
     fn p2_only_possible_peer_rows_veto_access_and_name_the_blocker() {
+        // The check reads the process's registered computers, which other tests fill.
+        let _serial = crate::connected_computers::tests::serial();
         let dir = tempfile::tempdir().unwrap();
         let paths = crate::paths::get_gxserver_paths(Some(dir.path().to_owned()));
         let file = crate::shared_settings_file::shared_settings_path(&paths);

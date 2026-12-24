@@ -68,7 +68,43 @@ pub(crate) fn relay_forwards(forwarded: &str) -> bool {
         && forwarded != crate::coordinators::THREAD_NOTE_ENDPOINT
         && forwarded != crate::coordinators::READ_REMOTE_THREAD_WAIT_ENDPOINT
         && forwarded != crate::coordinators::REPOINT_REMOTE_THREAD_ENDPOINT
+        && forwarded != crate::agents::subworker_links::SUBWORKER_SESSIONS_ENDPOINT
+        && forwarded != crate::coordinators::FINISHED_WORKERS_ENDPOINT
         && super::scope::is_peer_allowed(forwarded)
+}
+
+/// Records the subworker another computer just made for an agent here, and republishes its opener.
+fn note_subworker(
+    opener: Option<&(crate::coordinators::SessionKey, crate::paths::GxserverPaths)>,
+    call: &RelayCall,
+    status: u16,
+    body: &[u8],
+) {
+    let (Some((opener, paths)), Some(created)) = (
+        opener,
+        relay_watch::created_session(&call.forwarded, &call.server_id, status, body),
+    ) else {
+        return;
+    };
+    let Ok(db) = crate::storage::open_gxserver_database(paths) else {
+        return;
+    };
+    let _ = crate::agents::subworker_links::add_subworker_link(
+        &db,
+        &call.server_id,
+        &created.key(),
+        opener,
+        "",
+    );
+    let repository =
+        crate::domain::DomainRepository::new(&db, call.state.metadata.server_id.as_str());
+    let _ = crate::server::schedule_presentation_session_delta(
+        &call.state,
+        &db,
+        &repository,
+        &opener.0,
+        &opener.1,
+    );
 }
 
 /// The relay base a CLI sends every request of that computer to.
@@ -189,12 +225,7 @@ impl RelayCall {
             Err(error) => {
                 let timed_out = matches!(error, ureq::Error::Timeout(_));
                 let (outcome, message) = if crate::http_agent::never_connected(error) {
-                    (
-                        "unreachable",
-                        format!(
-                            "{name} didn't answer. Ghostex reconnects it on its own, so try again in a moment."
-                        ),
-                    )
+                    ("unreachable", unreachable_message(name))
                 } else if timed_out {
                     (
                         "computerTimeout",
@@ -331,10 +362,19 @@ pub(crate) async fn relay(
             .is_none_or(|d| d.agent_access && d.waiting.is_none())
         && super::pairs::allowed(forwarded);
     let Some(computer) = (if use_pair { pair } else { direct }) else {
+        // Linked, but off just now: nothing for the user to set up.
+        if let Some(name) = crate::remote_access::server_link_dialer::linked_name(paths, server_id)
+        {
+            return call.refuse(
+                StatusCode::BAD_GATEWAY,
+                "computerUnreachable",
+                unreachable_message(&name),
+            );
+        }
         return call.refuse(
             StatusCode::NOT_FOUND,
             "computerNotConnected",
-            "That computer isn't connected to this one. Open Settings > Devices > Saved computers (`ghostex settings open --tab remote`) so the user can connect it, then try again.".to_string(),
+            "That computer isn't connected to this one. Open Settings > Devices > Saved computers (`ghostex settings open --tab remoteMachines`) so the user can connect it, then try again.".to_string(),
         );
     };
     call.tracked = relay_watch::track(&request_id, caller, server_id, &computer.name, forwarded);
@@ -445,6 +485,28 @@ pub(crate) async fn relay(
     } else {
         bytes
     };
+    // A session an agent here opens there is its subworker (agents/subworker_links/remote.rs).
+    let mut subworker_opener = None;
+    let bytes = {
+        let marked = crate::storage::open_gxserver_database(paths)
+            .ok()
+            .and_then(|db| {
+                crate::agents::subworker_links::mark_relayed_create(
+                    &db,
+                    server_id_here,
+                    forwarded,
+                    caller,
+                    &bytes,
+                )
+            });
+        match marked {
+            Some((marked, opener)) => {
+                subworker_opener = Some((opener, paths.clone()));
+                marked.into()
+            }
+            None => bytes,
+        }
+    };
     // A message to a done thread of a coordinator here reopens it once the other computer took it
     // (coordinators/remote_threads.rs `reopen_messaged_remote_thread`), and a message from a local
     // lead to one of its remote linked workers arms `owedSince` (`agents/lead_links/remote.rs`).
@@ -506,6 +568,9 @@ pub(crate) async fn relay(
                 relay_watch::mark_forwarding(&call.request_id, true);
             }
             let result = send_over_link(&call.server_id, &call.forwarded, &bytes);
+            if let Ok((status, _, body)) = &result {
+                note_subworker(subworker_opener.as_ref(), &call, *status, body);
+            }
             match &result {
                 Ok((status, _, body)) => {
                     let error = relay_watch::remote_error_message(*status, body);
@@ -556,6 +621,14 @@ pub(crate) async fn relay(
             user_header,
             bytes.to_vec(),
         );
+        // A grant the other computer no longer knows (it restarted) or a tunnel that didn't answer:
+        // a server link renews now, not at its next minute.
+        if !matches!(&result, Ok((status, _, _)) if *status != 401) {
+            crate::remote_access::server_link_dialer::renew_early(&call.server_id);
+        }
+        if let Ok((status, _, body)) = &result {
+            note_subworker(subworker_opener.as_ref(), &call, *status, body);
+        }
         let failure = call.finish_forward(&blocking_name, &result);
         if let (Ok((status, _, _)), Some(((sid, pid, sess_id), paths, caller))) =
             (&result, lead_send_note)
@@ -653,6 +726,10 @@ pub(crate) async fn relay(
             )
         }
     }
+}
+
+fn unreachable_message(name: &str) -> String {
+    format!("{name} didn't answer. Ghostex reconnects it on its own, so try again in a moment.")
 }
 
 /// One of [`super::coordinator_calls::ANSWERED_HERE`], answered on this computer.
@@ -786,17 +863,25 @@ pub(crate) fn relayed_user_header(
 }
 
 /// Sends one call over the approved link to `server_id`. One link per call: a call that may have
-/// arrived is never sent again another way.
+/// arrived is never sent again another way (only a read is asked twice, older_link.rs).
 pub(super) fn send_over_link(
     server_id: &str,
     path: &str,
     body: &[u8],
 ) -> anyhow::Result<super::pairs::Reply> {
-    if super::mesh::usable_link(server_id) {
-        super::mesh::send(server_id, path, body)
-    } else {
-        super::pairs::send(server_id, path, body)
-    }
+    let name = || {
+        super::find(server_id).map_or_else(
+            || "the other computer".to_string(),
+            |computer| computer.name,
+        )
+    };
+    super::older_link::send_or_ask_for_update(path, body, name, |path, body| {
+        if super::mesh::usable_link(server_id) {
+            super::mesh::send(server_id, path, body)
+        } else {
+            super::pairs::send(server_id, path, body)
+        }
+    })
 }
 
 // A busy agent can take three five-minute waits to accept a message.

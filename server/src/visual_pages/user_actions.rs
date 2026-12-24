@@ -3,7 +3,8 @@
 //! `<ghostex-page-withdrawn>` to the owning agent or coordinator).
 //!
 //! CDXC:LivePages 2026-12-21 DECISION:
-//! User picks on the options page (W770) and implementation-plan page (`f46273a1`):
+//! Since 2026-12-24 the apps offer Dismiss in place of Withdraw page (`dismissed.rs`); only phones
+//! from before that still call it. User picks on the options page (W770) and implementation-plan page (`f46273a1`):
 //! - Short labels: "Ask for changes…" and "Withdraw page" in both ⋯ menus (Inbox row after
 //!   Snooze; Live page under a new "Ask the agent" section) plus an "Ask for changes" button in
 //!   question pages' send bar (`seen-only-bar: A`, inline drawer `change-box: A`).
@@ -457,6 +458,10 @@ pub(crate) fn hydrate_page_resource_entry(root_dir: &Path, entry: &mut ResourceE
             }
         }
     }
+    entry.over_because = record
+        .get("overBecause")
+        .and_then(Value::as_str)
+        .map(str::to_string);
     if entry.status == "waiting" {
         entry.updating = parse_change_request(&record);
     } else {

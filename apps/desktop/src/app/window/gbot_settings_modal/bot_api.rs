@@ -267,7 +267,7 @@ impl GpuiGbotSettingsModalWindow {
                 ),
             ));
         if let Some(error) = &self.bot_api.error {
-            column = column.child(modal_error(&kit, error.clone()));
+            column = column.child(modal_error(&kit, ghostex_i18n::tr_sent(error)));
         }
         let muted_line = |line: String| {
             div()

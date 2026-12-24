@@ -203,10 +203,12 @@ pub(crate) async fn handle_remote_access_http(
         "/api/pairedDevices" => {
             tokio::task::spawn_blocking(move || {
                 let db = open_gxserver_database(&paths)?;
+                let devices = list_paired_devices_json(&db)?;
+                let phone_apps = super::phone_apps::phone_apps_json(&devices);
                 Ok(json!({
-                    "devices": list_paired_devices_json(&db)?,
+                    "devices": devices,
                     "pending": waiting_devices(&pairing_runtime, &security),
-                    "phoneApps": super::phone_apps::phone_apps_json(),
+                    "phoneApps": phone_apps,
                 }))
             })
             .await

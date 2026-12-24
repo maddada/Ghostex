@@ -36,6 +36,12 @@ pub(crate) fn input_names() -> (Vec<String>, Option<String>) {
     }
 }
 
+/// The microphone to keep open all day: the default one, but not a Bluetooth headset's or a phone's.
+#[cfg(target_os = "macos")]
+pub(crate) fn listening_input() -> Option<String> {
+    super::audio_mac::listening_input()
+}
+
 /// Whether the system lets Ghostex use the microphone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum MicrophoneAccess {

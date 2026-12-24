@@ -508,7 +508,7 @@ fn verdict(config: &AutopilotConfig, class: Class, read_only: bool, reads: bool)
             if limit.is_some_and(Limit::is_gh_choice) {
                 // Held by the user's "GitHub commands" choice, which is no switch.
                 Verdict::Decline(
-                    format!("It asked for {what}, which you chose to hold (Settings > Autopilot, GitHub commands)."),
+                    format!("It asked for {what}, which you chose to hold (Settings > Agent Permissions, GitHub commands)."),
                     format!("{what} is something the user chose to hold"),
                     None,
                 )
@@ -554,7 +554,7 @@ fn approve_why(config: &AutopilotConfig, class: Class, read_only: bool, reads: b
         Class::Safe => {
             "It's a safe step: a read, build, test, edit or local commit inside the project."
         }
-        Class::Limit(_) => "It crosses a hard limit you allowed in Settings > Autopilot.",
+        Class::Limit(_) => "It crosses a hard limit you allowed in Settings > Agent Permissions.",
         _ if config.tier == Tier::Everything => {
             "It crosses none of your hard limits, and Autopilot is set to All but limits."
         }

@@ -38,6 +38,7 @@ impl GhostexGpuiApp {
             self.native_sidebar.drop_command = None;
             self.native_sidebar.drop_memo = None;
             self.native_sidebar.dragging = None;
+            self.native_sidebar.space_hold = None;
             #[cfg(not(ghostex_web))]
             self.native_sidebar.flow.drag_ended();
         }
@@ -58,11 +59,10 @@ impl GhostexGpuiApp {
         }
         // Its row reports itself again as it lays out this frame.
         self.native_sidebar.main_hub_card_row.set(false);
-        // So do the chat rows a toast may sit beside (window/toast/placement.rs).
-        crate::app::window::toast::sidebar_rows_start(window);
         let Some(snapshot) = self.native_sidebar.snapshot.clone() else {
             return div().size_full().into_any_element();
         };
+        let bare = std::mem::take(&mut self.native_sidebar.bare);
         self.native_sidebar.focus_stops.begin_frame();
         let entry_handle = self.native_sidebar.focus_stops.entry_handle(cx);
         // The list keeps showing the outgoing Space while its exit fade runs; the selector row above it already shows the new one.
@@ -70,8 +70,23 @@ impl GhostexGpuiApp {
             .native_sidebar
             .space_gesture
             .exiting_snapshot()
+            .or(self.native_sidebar.listed())
             .cloned()
             .unwrap_or_else(|| snapshot.clone());
+        // In Ghostex Flow the list holds its lanes, under a header of their own (flow/header.rs).
+        #[cfg(not(ghostex_web))]
+        let lanes_listed = self.flow_lanes_listed();
+        #[cfg(ghostex_web)]
+        let lanes_listed = false;
+        let content = match lanes_listed && !content.lists_lanes {
+            // They are still on their way.
+            true => std::sync::Arc::new(super::model::NativeSidebarSnapshot {
+                lists_lanes: true,
+                hud: snapshot.hud.clone(),
+                ..Default::default()
+            }),
+            false => content,
+        };
         let session_groups = super::session_group_tree::SessionGroupTree::new(&content);
         let view = cx.entity().clone();
         let bounds_view = view.clone();
@@ -82,6 +97,9 @@ impl GhostexGpuiApp {
         let header_view = view.clone();
         self.native_sidebar.header_hover = Default::default();
         let header_hover = self.native_sidebar.header_hover.clone();
+        let hint_rows = self.native_sidebar.hint_rows.clone();
+        hint_rows.begin_frame();
+        let list_scroll = self.native_sidebar.scroll.clone();
         let (space_offset, space_opacity) = self.native_sidebar.space_gesture.presentation();
         let appearance = SidebarAppearance::from_hud(&snapshot.hud, window);
         let appearance_scale = appearance.scale;
@@ -91,12 +109,7 @@ impl GhostexGpuiApp {
         // CDXC:Spaces 2026-11-05 DECISION:
         // User: "please implement spaces for the unified sidebar so when that extension is enabled it applies for unified sidebar also not just projecst sidebar". With Spaces on, the Unified header carries the Project sidebar's own Space row (selectors.rs, without the Bots slot), the list takes the same sideways swipe and empty-space drag with the same slide and fade (space_gesture.rs), and the outgoing Space's list stays frozen through the exit fade just as the Project list's does. The scope itself is gx-core's (`unified_space_scope`, `build_unified_sidebar_scoped`).
         let unified = self.native_sidebar.unified.clone();
-        // Ghostex Flow's lanes take both places while the window shows it (native_sidebar/flow/).
-        #[cfg(not(ghostex_web))]
-        let flow = self.render_native_flow(&snapshot, &appearance, window, cx);
-        #[cfg(ghostex_web)]
-        let flow: Option<(AnyElement, AnyElement)> = None;
-        let unified = unified.filter(|_| flow.is_none());
+        let unified = unified.filter(|_| !lanes_listed);
         // A sidebar extension's mode takes the classic list's place, and its sections sit above
         // and below the projects (extension_panel/).
         let extension_view = self.native_extension_sidebar_view();
@@ -136,11 +149,18 @@ impl GhostexGpuiApp {
                 .unwrap_or_else(|| unified.clone());
             self.render_native_unified_list(&shown, &snapshot.hud, &appearance, cx)
         });
-        let classic = unified.is_none() && flow.is_none();
-        let (own_header, own_list) = match flow {
-            Some((header, list)) => (Some(header), Some(list)),
-            None => (unified_header, unified_list),
+        #[cfg(not(ghostex_web))]
+        let own_header = match lanes_listed {
+            true => Some(self.render_native_flow_header(&snapshot, &appearance, window, cx)),
+            false => unified_header,
         };
+        #[cfg(ghostex_web)]
+        let own_header = unified_header;
+        #[cfg(not(ghostex_web))]
+        let new_lane_box = self.render_flow_new_lane_place(&appearance, window, cx);
+        #[cfg(ghostex_web)]
+        let new_lane_box: Option<AnyElement> = None;
+        let classic = unified.is_none();
         let list_insets = native_sidebar_list_insets(
             self.native_sidebar_side_insets(appearance.scale),
             classic,
@@ -149,6 +169,13 @@ impl GhostexGpuiApp {
         let extension_mode = extension_view.active.clone().filter(|_| classic);
         // The classic list's own rows, which an extension's mode replaces.
         let list_classic = classic && extension_mode.is_none();
+        // What stands around the projects and not around lanes: an extension's sections, the card
+        // that brings chats in and what an empty list offers.
+        let lists_projects = list_classic
+            && !content.lists_lanes
+            && !content.bots_mode
+            && !content.autopilot_mode
+            && !content.gbots_mode;
         if let Some(view) = &extension_mode {
             self.note_extension_panel_rendered(
                 &view.extension_id,
@@ -156,11 +183,7 @@ impl GhostexGpuiApp {
                 view.revision,
                 window,
             );
-        } else if list_classic
-            && !content.bots_mode
-            && !content.autopilot_mode
-            && !content.gbots_mode
-        {
+        } else if lists_projects {
             for section in extension_view
                 .sections_top
                 .iter()
@@ -303,15 +326,24 @@ impl GhostexGpuiApp {
             }))
             .size_full()
             .min_h_0()
-            .bg(crate::app::helpers::sidebar_chrome_fill(
-                appearance.glass,
-                180.0,
-            ))
+            .when(!bare, |sidebar| {
+                sidebar.bg(crate::app::helpers::sidebar_chrome_fill(
+                    appearance.glass,
+                    180.0,
+                ))
+            })
             .text_color(appearance.foreground)
             .text_size(px(super::appearance::SIDEBAR_TEXT_SIZE * appearance.scale))
             .font_family(crate::ui_fonts::UI_FONT)
             .font_weight(FontWeight::LIGHT)
-            .child(self.render_native_sidebar_navigation(&appearance, cx))
+            .child(
+                div()
+                    .relative()
+                    .w_full()
+                    .flex_shrink_0()
+                    .child(self.render_native_sidebar_navigation(&appearance, cx))
+                    .children(new_lane_box),
+            )
             .child(v_flex().flex_none().w_full().child(match own_header {
                 Some(header) => header,
                 None => self.render_native_sidebar_selectors(&snapshot, &appearance, window, cx),
@@ -419,7 +451,7 @@ impl GhostexGpuiApp {
                                         .relative()
                                         .left(px(space_offset * appearance.scale))
                                         .opacity(space_opacity)
-                                        .children(own_list)
+                                        .children(unified_list)
                                         .when_some(extension_mode.as_ref(), |column, view| {
                                             column.child(self.render_native_sidebar_extension_mode(
                                                 view,
@@ -427,21 +459,13 @@ impl GhostexGpuiApp {
                                                 cx,
                                             ))
                                         })
-                                        .when(
-                                            list_classic
-                                                && !content.bots_mode
-                                                && !content.autopilot_mode
-                                                && !content.gbots_mode,
-                                            |column| {
-                                                column.children(
-                                                    self.render_native_extension_sections(
-                                                        &extension_view.sections_top,
-                                                        &appearance,
-                                                        cx,
-                                                    ),
-                                                )
-                                            },
-                                        )
+                                        .when(lists_projects, |column| {
+                                            column.children(self.render_native_extension_sections(
+                                                &extension_view.sections_top,
+                                                &appearance,
+                                                cx,
+                                            ))
+                                        })
                                         .when(list_classic && content.automations_row, |column| {
                                             column.child(
                                                 self.render_native_sidebar_automations_row(
@@ -462,6 +486,7 @@ impl GhostexGpuiApp {
                                         })
                                         .when(
                                             classic
+                                                && !content.lists_lanes
                                                 && !content.gbots_mode
                                                 && content.order.is_empty()
                                                 && content.machine_notice.is_none(),
@@ -470,6 +495,17 @@ impl GhostexGpuiApp {
                                                     &content,
                                                     &appearance,
                                                     cx,
+                                                ))
+                                            },
+                                        )
+                                        .when(
+                                            list_classic
+                                                && content.lists_lanes
+                                                && content.order.is_empty()
+                                                && self.native_sidebar.lanes.is_some(),
+                                            |column| {
+                                                column.child(super::empty::nothing_here_row(
+                                                    &appearance,
                                                 ))
                                             },
                                         )
@@ -511,6 +547,7 @@ impl GhostexGpuiApp {
                                                             .mr(px(5.0 * appearance.scale))
                                                             // About 15pt between a project's last row and the next header (sections.rs, 2026-11-21).
                                                             .mb(px(14.0 * appearance.scale))
+                                                            .relative()
                                                             .child(
                                                                 self.render_native_sidebar_group(
                                                                     group,
@@ -521,26 +558,25 @@ impl GhostexGpuiApp {
                                                                     cx,
                                                                 ),
                                                             )
-                                                            .into_any_element()
+                                                            .child(super::drag::block_gap(
+                                                                super::drag::GROUP_GAP,
+                                                                &group.group_id,
+                                                                14.0,
+                                                                appearance.scale,
+                                                                cx,
+                                                            ))
+.into_any_element()
                                                             })
                                                     }
                                                 }),
                                         )
-                                        .when(
-                                            list_classic
-                                                && !content.bots_mode
-                                                && !content.autopilot_mode
-                                                && !content.gbots_mode,
-                                            |column| {
-                                                column.children(
-                                                    self.render_native_extension_sections(
-                                                        &extension_view.sections_bottom,
-                                                        &appearance,
-                                                        cx,
-                                                    ),
-                                                )
-                                            },
-                                        )
+                                        .when(lists_projects, |column| {
+                                            column.children(self.render_native_extension_sections(
+                                                &extension_view.sections_bottom,
+                                                &appearance,
+                                                cx,
+                                            ))
+                                        })
                                         .when(list_classic && content.bots_mode, |column| {
                                             column.child(
                                                 self.render_native_sidebar_new_bot_row(
@@ -564,11 +600,7 @@ impl GhostexGpuiApp {
                                         // A new user's import card under their first projects
                                         // (an empty list has it under Add Project, empty.rs).
                                         .when(
-                                            list_classic
-                                                && !content.bots_mode
-                                                && !content.autopilot_mode
-                                                && !content.gbots_mode
-                                                && !content.order.is_empty(),
+                                            lists_projects && !content.order.is_empty(),
                                             |column| {
                                                 column.children(
                                                     self.render_native_sidebar_import_card(
@@ -592,9 +624,10 @@ impl GhostexGpuiApp {
                                         .child(
                                             div()
                                                 .id("native-sidebar-ungroup-drop")
-                                                .h(px(24.0 * appearance.scale))
+                                                // All of the empty space under a short list.
+                                                .flex_1()
+                                                .min_h(px(24.0 * appearance.scale))
                                                 .w_full()
-                                                .flex_shrink_0()
                                                 .when(classic, |zone| {
                                                     zone.sidebar_drop_target(
                                                         "ungroup",
@@ -639,9 +672,10 @@ impl GhostexGpuiApp {
             .child(
                 gpui::canvas(
                     |bounds, window, _| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),
-                    move |bounds, hitbox, window, _| {
+                    move |bounds, hitbox, window, cx| {
                         track_pointer_presence(presence_view, hitbox, window);
                         header_hover.track(header_view, window);
+                        hint_rows.settle(list_scroll.bounds(), window, cx);
                         let view = wheel_view.clone();
                         window.on_mouse_event(
                             move |event: &gpui::ScrollEvent, phase, window, cx| {

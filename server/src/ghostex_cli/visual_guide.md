@@ -301,9 +301,8 @@ mentions `ghostex-answer:`; older versions show plain links.
   Ghostex versions send a question left blank as `"skipped"` (older ones as
   `null`). Don't add your own "Other" choice.
   A form of two or more questions also ends with a notes box for anything
-  else, so don't add your own "Anything else?" question either. Newer Ghostex
-  versions also have a Skip all button; a question the reader leaves blank
-  arrives as `"skipped"`. Don't add your own Skip choice.
+  else, so don't add your own "Anything else?" question either.
+  A question the reader leaves blank arrives as `"skipped"`. Don't add your own Skip choice.
 - The block is one JSON object whose `"questions"` is a list, even of one
   question: never a bare list of questions, a lone question object, or
   `"questions"` holding one object. Newer Ghostex versions read those
@@ -441,7 +440,7 @@ they exist before using them if the page may open there.
 
 ### A status page is short
 
-A page that asks nothing is a status: it waits under Statuses in the reader's
+A page that asks nothing is a status: it waits under Review in the reader's
 Inbox, and they read it in a few seconds. Build it from a status spec
 (`ghostex visual build --example status`), which has no `sections`. When the
 reader asked for a report or findings on a page, put the whole report there
@@ -465,7 +464,7 @@ decide, ask it as a question, and the page waits among their asks instead.
 A short status without pictures needs no page at all. When the reader asked for
 a status card, or you are a coordinator, send it with
 `ghostex needs-you status "<outcome>" --detail "<markdown>"`. It shows under
-Statuses like a to-do (its row, and its card with the details when opened)
+Finished (or Review, when there is something to check) like a to-do (its row, and its card with the details when opened)
 with a Seen button, and never pings. The detail is Markdown (text, bullets,
 links, ``` blocks), up to 4000 characters, no pictures. Otherwise answer in the
 chat, however long; a Live page is for a reader who asked for one, or for a
@@ -1029,12 +1028,12 @@ and `data-choice` (first bullet below), which gives it a Pick button:
   question, ends the page with
   an "Anything else?" box (the reader can type there and paste or attach images), and adds
   the send bar: a row at the top of the page on a computer, flat on the bottom
-  edge on a phone (above the keyboard while the reader types). It covers nothing, so leave no space for it. Nothing is preselected
+  edge on a phone (above the keyboard while the reader types). On a computer Submit floats at the
+  bottom right and the page ends above it, so leave no space for them and put nothing fixed there. Nothing is preselected
   unless you mark it `recommended` or `picked` (the reader can also click a
   pick again to clear it), and a question left blank arrives as `"skipped"` (`null` in older
   Ghostex versions). Don't write your
-  own form, button, "Other" choice, note box or "Anything else?" question. Newer Ghostex versions also add
-  a Skip all button; a skipped question arrives as `"skipped"`.
+  own form, button, "Other" choice, note box or "Anything else?" question.
 - Once sent, the page is locked; opening it again shows the answers and an
   Answered note.
 - Paste the block exactly as `ghostex show` printed it: for a question page it
@@ -1183,6 +1182,9 @@ argument, `ghostex.submit(answers, onRetry)`, with a message to show each
 time; `ghostex.answered` and `ghostex.answers` tell a reopened page what
 was sent; an element with `data-gx-answered` is where the Answered note goes.
 A page takes one set of answers either way.
+Call it from a button the reader presses. It rejects when they pressed nothing
+in the last few seconds, so a page never answers when it loads, from a timer,
+or because a choice was picked.
 
 What the reader picks and types is kept until they send, also when they close
 and reopen the page: the kit's picks and the value of every named `input`,

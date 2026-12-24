@@ -467,8 +467,8 @@ impl GhostexGpuiApp {
                 GpuiOnboardingWindow::receive_chat_import,
                 cx,
             ),
-            OnboardingCommand::TelemetryStep(step) => {
-                record_gpui_onboarding_step_telemetry(step);
+            OnboardingCommand::TelemetryStep(step, screen) => {
+                record_gpui_onboarding_step_telemetry(step, screen);
             }
         }
     }

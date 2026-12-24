@@ -16,12 +16,13 @@ use super::pages::PageKey;
 use super::stage::{Favicon, IslandsStage, KeyboardLeft};
 use crate::GhostexGpuiApp;
 use crate::app::broadcast_cover::browser_tab_cover;
+use crate::app::browser_tab_sound::tab_sound;
 use crate::app::consts::{
     BROWSER_ICON_CHEVRON_RIGHT, BROWSER_ICON_RELOAD, BROWSER_KEY_CONTEXT,
     TITLEBAR_ICON_CHEVRON_LEFT,
 };
 use crate::app::helpers::*;
-use crate::app::model::{BrowserTab, GpuiFocusedSurfaceZoomCommand};
+use crate::app::model::{BrowserTab, GpuiFocusedSurfaceZoomCommand, TabSound};
 use crate::app::page_find_bar::PageFindCommand;
 use crate::app::titlebar::browser_toolbar_buttons::show_address_field_menu;
 
@@ -51,6 +52,7 @@ pub(super) struct PageFace {
     back: bool,
     forward: bool,
     loading: bool,
+    pub(super) sound: Option<TabSound>,
 }
 
 /// What a page's buttons and its address ask for.
@@ -65,6 +67,7 @@ pub(super) enum PageWish {
     Find(Option<PageFindCommand>),
     Zoom(GpuiFocusedSurfaceZoomCommand),
     History,
+    ToggleMuted,
     CopyAddress,
     OpenOutside,
     OpenInClassic,
@@ -91,7 +94,7 @@ enum FieldMenu {
 }
 
 impl PageFace {
-    pub(super) fn of(tab: &BrowserTab) -> Self {
+    pub(super) fn of(tab: &BrowserTab, runs: bool) -> Self {
         let covered = browser_tab_cover(tab).is_some();
         let address = match covered {
             true => shown_address(tab),
@@ -108,6 +111,7 @@ impl PageFace {
             back: tab.runtime_can_go_back,
             forward: tab.runtime_can_go_forward,
             loading: tab.runtime_is_loading,
+            sound: tab_sound(tab, runs),
         }
     }
 }
@@ -166,7 +170,7 @@ impl IslandsStage {
                 "reload",
                 BROWSER_ICON_RELOAD,
                 "Reload",
-                "⌘R",
+                "cmd+r",
                 PageWish::Reload,
                 true,
             )
@@ -177,12 +181,19 @@ impl IslandsStage {
             .flex()
             .items_center()
             .gap(px(GAP))
-            .child(press("back", back, "Back", "⌘[", PageWish::Back, face.back))
+            .child(press(
+                "back",
+                back,
+                "Back",
+                "cmd+[",
+                PageWish::Back,
+                face.back,
+            ))
             .child(press(
                 "forward",
                 forward,
                 "Forward",
-                "⌘]",
+                "cmd+]",
                 PageWish::Forward,
                 face.forward,
             ))
@@ -406,6 +417,7 @@ impl GhostexGpuiApp {
         match &asked.wish {
             PageWish::Go(url) => self.go_island_page_to(&page, url, cx),
             PageWish::History => self.show_island_page_history(asked.page, cx),
+            PageWish::ToggleMuted => self.toggle_island_page_muted(&page, surface.as_ref(), cx),
             PageWish::CopyAddress => self.copy_island_page_address(&page, cx),
             PageWish::OpenOutside => self.open_island_page_outside(&page, cx),
             PageWish::OpenInClassic => self.open_island_page_in_classic(&page, cx),
@@ -428,6 +440,7 @@ impl GhostexGpuiApp {
             PageWish::Go(url) => surface.load_url(url),
             PageWish::Find(_)
             | PageWish::History
+            | PageWish::ToggleMuted
             | PageWish::CopyAddress
             | PageWish::OpenOutside
             | PageWish::OpenInClassic => {}

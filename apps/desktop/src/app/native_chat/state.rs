@@ -165,6 +165,9 @@ pub(crate) struct NativeChatConfig {
     /// CDXC:Islands 2026-12-23 DECISION:
     /// User: "the concept or folders/git branches doesn't matter. we don't need to display it in the ui honestly. agent should manage it for the user automatically."
     pub(crate) in_flow: bool,
+    /// The Live page this view is the "Ask for changes" box of (page_box.rs): it draws only its chat
+    /// box, whose draft is that page's own.
+    pub(crate) page_box: Option<String>,
 }
 
 #[derive(Clone)]
@@ -185,6 +188,8 @@ pub(crate) enum NativeChatEvent {
     /// The where pill started or stopped showing the project (`where_pill_shows_project`). The app
     /// draws the header, which leaves the project out of its breadcrumb meanwhile.
     WherePillProject,
+    /// Sent by a Live page's "Ask for changes" box only (page_box.rs).
+    PageBox(super::page_box::PageBoxEvent),
 }
 
 pub(crate) struct NativeChatView {
@@ -203,6 +208,10 @@ pub(crate) struct NativeChatView {
     pub(crate) error: Option<String>,
     pub(crate) input: Option<Entity<TextareaState>>,
     input_enter_sends: bool,
+    /// Send was pressed in a page box (page_box.rs), which happens once in its life.
+    pub(super) page_box_sent: bool,
+    /// Words for a page box that came before it was ready to take them.
+    pub(super) page_box_words: Option<String>,
     input_subscription: Option<Subscription>,
     input_observer: Option<Subscription>,
     pub(super) suggestions: super::suggestions::SuggestionWindowState,
@@ -427,6 +436,11 @@ pub(crate) struct NativeChatView {
     /// keep this frame while one slides (`render.rs` `hold_text_width_while_sliding`).
     pub(super) settled_text_width: Option<f32>,
     pub(super) held_text_width: Option<f32>,
+    /// What the pane was yet to get in width after the last frame drawn, or `None` where nobody
+    /// says (`set_shared_width_to_come`).
+    pub(super) width_to_come: Option<f32>,
+    /// The same for the frame being drawn, with the width the panes share in it.
+    pub(super) shared_width_to_come: (f32, f32),
     /// The transcript rows' natural text width (`transcript_text_width`) measured by this frame's
     /// render, before the transcript list lays out. A row reads this instead of measuring: a row is
     /// drawn from inside the list's own layout, which holds the list's state, so a row that asks the
@@ -510,8 +524,6 @@ pub(crate) struct NativeChatView {
     pub(super) composer_above_top: std::rc::Rc<std::cell::Cell<Option<gpui::Pixels>>>,
     /// The note and text boxes of the open question forms, by `<form id>:<question>`.
     pub(super) form_inputs: std::collections::HashMap<String, super::question_form::FormInput>,
-    /// Open question form currently asking the reader to confirm Skip all (`question_form.rs`).
-    pub(super) confirm_skip_all_form: Option<String>,
     /// Transcript search (Cmd+F): the field, and the navigation it last scrolled to.
     pub(super) search_input: Option<Entity<InputState>>,
     pub(super) search_subscription: Option<Subscription>,
@@ -538,7 +550,7 @@ pub(crate) struct NativeChatView {
     /// not yet been told.
     pub(super) resource_modal_pending: bool,
     pub(super) resource_modal_closing: bool,
-    /// The modal's form the reader sent (Send or Skip all) and whether its call was seen in
+    /// The modal's form the reader sent (Send) and whether its call was seen in
     /// flight: the modal fades out and closes once the send settles OK (`resource_modal.rs`).
     pub(super) resource_modal_sent: Option<(String, bool)>,
     /// The Session details panel: wanted, docked or floating (session_details/).
@@ -798,15 +810,16 @@ impl NativeChatView {
             json!({"baseUrl": format!("http://127.0.0.1:{}", target.local_port), "authToken": target.token})
         });
         let runtime = ChatRuntimeWorker::start(
-            json!({"clientId":config.client_id,"machineId":config.machine_id,"projectId":config.project_id,"sessionId":config.session_id,"initialSnapshot":config.initial_snapshot,"initialPresentation":config.initial_presentation,"endpoint":endpoint}),
+            json!({"clientId":config.client_id,"machineId":config.machine_id,"projectId":config.project_id,"sessionId":config.session_id,"initialSnapshot":config.initial_snapshot,"initialPresentation":config.initial_presentation,"endpoint":endpoint,"pageBox":config.page_box}),
             move || {
                 if !wake_pending_send.swap(true, std::sync::atomic::Ordering::AcqRel) {
                     let _ = wake.unbounded_send(());
                 }
             },
         );
+        // A page box shows none of the chat's pages.
         #[cfg(not(ghostex_web))]
-        {
+        if config.page_box.is_none() {
             for action in
                 crate::app::pending_actions::in_flight_page_actions(&config.machine_id, cx)
             {
@@ -832,6 +845,7 @@ impl NativeChatView {
         error: Option<String>,
         cx: &mut Context<Self>,
     ) -> Self {
+        let in_flow = config.in_flow;
         Self::release_chat_images_with_view(cx);
         let list = gpui::ListState::new(0, gpui::ListAlignment::Top, gpui::px(400.0));
         list.set_follow_mode(gpui::FollowMode::Tail);
@@ -936,6 +950,8 @@ impl NativeChatView {
             subagent_items: Arc::default(),
             input: None,
             input_enter_sends: true,
+            page_box_sent: false,
+            page_box_words: None,
             input_subscription: None,
             input_observer: None,
             suggestions: Default::default(),
@@ -1061,6 +1077,9 @@ impl NativeChatView {
             bounds: Default::default(),
             settled_text_width: None,
             held_text_width: None,
+            // Flow lays its islands out for the size they come to rest at.
+            width_to_come: in_flow.then_some(0.0),
+            shared_width_to_come: (0.0, 0.0),
             frame_text_width: 0.0,
             window_width: 0.0,
             scrollbar_track: Default::default(),
@@ -1108,7 +1127,6 @@ impl NativeChatView {
             boost_pill_bounds: Default::default(),
             composer_above_top: Default::default(),
             form_inputs: Default::default(),
-            confirm_skip_all_form: None,
             search_input: None,
             search_subscription: None,
             search_scrolled_revision: -1,
@@ -1260,7 +1278,7 @@ impl NativeChatView {
     }
 
     fn ensure_input_inner(&mut self, in_render: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let enter_sends = super::keyboard::enter_sends();
+        let enter_sends = super::keyboard::enter_sends() && !self.is_page_box();
         let input_created = self.input.is_none();
         if input_created {
             self.composer_painted_focused.set(false);
@@ -1721,13 +1739,6 @@ impl NativeChatView {
         {
             return;
         }
-        if action
-            .get("type")
-            .and_then(Value::as_str)
-            .is_some_and(|kind| kind.starts_with("form"))
-        {
-            self.confirm_skip_all_form = None;
-        }
         self.hold_for_answer(&action, cx);
         self.note_resource_modal_send(&action);
         if action.get("type").and_then(Value::as_str) == Some("removeQueue") {
@@ -2160,7 +2171,6 @@ impl NativeChatView {
             self.prune_kept_replies(&before, cx);
             self.sync_dock_ask_modal(cx);
             self.sync_inbox_catch_up(cx);
-            self.flush_catch_up_stop(cx);
             self.sync_inbox_undo_toast(&before, cx);
             self.sync_chat_extension_undo_toast(cx);
             self.sync_announcement();
@@ -2233,6 +2243,9 @@ impl NativeChatView {
                     for action in std::mem::take(&mut self.staged_pending_actions) {
                         self.invoke(action, cx);
                     }
+                    if let Some(words) = self.page_box_words.take() {
+                        self.page_box_restore(&words, cx);
+                    }
                     cx.emit(NativeChatEvent::DraftState(self.draft.is_empty()));
                     cx.notify();
                 }
@@ -2251,6 +2264,9 @@ impl NativeChatView {
                 Some("submissionFailed") => {
                     self.pending_send = false;
                     self.invoke(json!({"type":"restoreSubmission","text":request["params"]["text"],"current":self.draft}),cx);
+                    if self.page_box_sent {
+                        cx.emit(NativeChatEvent::PageBox(super::page_box::PageBoxEvent::Failed));
+                    }
                 }
                 Some("draftReceived")
                     if request["method"]
@@ -2289,6 +2305,7 @@ impl NativeChatView {
                         });
                     }
                 }
+                Some("host") if self.take_page_box_request(request, cx) => {}
                 // The page card's picture (`page_card.rs`), which the view keeps for itself.
                 Some("host") if request["method"] == "pageThumbnail" => self.receive_page_thumbnail(&request["params"], cx),
                 // A work item Reply that did not go opens again with its words (reply_popover.rs).
@@ -2329,8 +2346,10 @@ impl NativeChatView {
                     let caret_utf16 = request["params"]["caret"]
                         .as_u64()
                         .map(|caret| caret as usize);
+                    let (content, caret_utf16) =
+                        self.page_box_line_after_pick(content, caret_utf16);
                     self.replace_draft(
-                        content,
+                        &content,
                         request["method"] == "history",
                         request["params"]["preserveError"] == true,
                         cx,

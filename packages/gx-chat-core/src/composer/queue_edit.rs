@@ -1,14 +1,16 @@
 //! Edit on a queued row: take it out of the queue and put its text in the composer.
 //!
-//! `editQueuedChatPrompt` in `packages/shared/session-chat-controller/submission.ts`, driven by
-//! the `removeQueue` action with `edit: true` in `native-host.ts`: remove the row, read what the
-//! composer holds right now (`rpc('readNativeComposer')`, which the host answers with the field's
-//! text), queue that text when it is not blank so the edit does not throw it away, then insert the
-//! removed row's text. Three awaits, so three answers; [`advance`] walks them one at a time.
+//! The `removeQueue` action with `edit: true`: remove the row, read what the composer holds right
+//! now (`rpc('readNativeComposer')`, which the host answers with the field's text), then put the
+//! row's text under it. Two answers; [`advance`] walks them one at a time.
+//!
+//! CDXC:SessionChat 2026-12-24 WHY: the edit used to queue whatever the chat box held, so it was not lost. A half-typed message then went out to the agent by itself, though its writer had only pressed Edit on another one. The queued words now join the draft, as Unsend's do (queue_take_back.rs).
 
 use serde_json::{json, Value};
 
-use crate::composer::queue::queue_capabilities;
+use crate::composer::references::renumber_image_references;
+use crate::composer::submission::SubmissionMode;
+use crate::composer::transcript_menu::append_draft_text;
 use crate::effect::Effect;
 use crate::state::ChatState;
 use crate::wire::{ChatRpcMethod, RpcOutcome};
@@ -20,8 +22,6 @@ pub enum QueueEditStage {
     Removing,
     /// `await options.readCurrent()`.
     Reading,
-    /// `await options.queue(current)`.
-    Queueing,
 }
 
 /// An edit in flight: the request it waits on, and the text it will put in the composer.
@@ -43,8 +43,8 @@ pub fn begin(state: &mut ChatState, request_id: u64, original: String) {
     });
 }
 
-/// Moves the edit on when `request_id` is the answer it waits on. The removal and the re-queue are
-/// also queue mutations, whose answers `settle_queue_mutation` has already adopted by now.
+/// Moves the edit on when `request_id` is the answer it waits on. The removal is
+/// also a queue mutation, whose answer `settle_queue_mutation` has already adopted by now.
 pub fn advance(state: &mut ChatState, request_id: u64, outcome: &RpcOutcome) -> Vec<Effect> {
     let Some(edit) = state.composer.queue_edit.take() else {
         return Vec::new();
@@ -53,9 +53,13 @@ pub fn advance(state: &mut ChatState, request_id: u64, outcome: &RpcOutcome) -> 
         state.composer.queue_edit = Some(edit);
         return Vec::new();
     }
-    // A step that throws ends the action; the removal's failure is already on the error bar.
+    // A step that fails ends the action, and its failure is already on the error bar.
     let RpcOutcome::Ok { result } = outcome else {
-        return Vec::new();
+        return match edit.stage {
+            // The row is still in the queue.
+            QueueEditStage::Removing => Vec::new(),
+            QueueEditStage::Reading => vec![give_back(&edit.text)],
+        };
     };
     match edit.stage {
         QueueEditStage::Removing => {
@@ -78,30 +82,22 @@ pub fn advance(state: &mut ChatState, request_id: u64, outcome: &RpcOutcome) -> 
         }
         QueueEditStage::Reading => {
             let current = result.as_str().unwrap_or_default();
-            let can_queue = queue_capabilities(
-                state.session.queue_prompts.is_some(),
-                &state.composer.transport,
-            )
-            .can_queue;
-            if current.trim().is_empty() || !can_queue {
-                // `queuePrompt` returns without a call when the capability is off.
+            if current.trim().is_empty() {
                 return insert(edit.text);
             }
-            let request_id = state.core.allocate_request_id();
-            state.composer.queue_mutation = Some((request_id, None));
-            state.composer.queue_edit = Some(QueueEdit {
-                request_id,
-                stage: QueueEditStage::Queueing,
-                text: edit.text,
-            });
-            vec![Effect::SendRpc {
-                request_id,
-                method: ChatRpcMethod::QueueSessionChatPrompt,
-                params: Box::new(json!({ "text": current })),
-            }]
+            insert(append_draft_text(
+                current,
+                &renumber_image_references(current, &edit.text),
+            ))
         }
-        QueueEditStage::Queueing => insert(edit.text),
     }
+}
+
+/// The removed row's words go into the chat box beside what it holds.
+///
+/// CDXC:SessionChat 2026-12-24 WHY: once the removal answered, this edit holds the only copy of the message. A later step that failed (the chat box could not be read) used to end the edit and drop it: the row was gone from the queue and its words were nowhere. The chat box still holds its own text then, so the words are merged with it, never written over it.
+fn give_back(text: &str) -> Effect {
+    crate::composer::send::submission_failed(SubmissionMode::Queue, text)
 }
 
 /// `requests.push({kind: 'composer', method: 'insert', params: {content}})`.

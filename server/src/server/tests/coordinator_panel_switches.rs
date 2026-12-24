@@ -12,10 +12,14 @@ struct Panel {
     other: String,
     /// A session has one token at a time: a new one ends the last.
     tokens: std::collections::HashMap<String, String>,
+    /// The panel lists the process's connected computers, and one that comes or goes between
+    /// reading and changing it is refused as out of date, so no other test may add one meanwhile.
+    _computers: std::sync::MutexGuard<'static, ()>,
 }
 
 impl Panel {
     fn new() -> Self {
+        let computers = crate::connected_computers::tests::serial();
         let temp = tempfile::tempdir().expect("tempdir");
         let paths = get_gxserver_paths(Some(temp.path().to_path_buf()));
         std::fs::create_dir_all(paths.config_file.parent().expect("config directory"))
@@ -67,6 +71,7 @@ impl Panel {
             coordinator,
             other,
             tokens,
+            _computers: computers,
         }
     }
 
@@ -406,4 +411,65 @@ async fn a_fresh_chat_keeps_what_the_user_turned_back() {
         .await
         .expect_err("still the user's");
     assert!(refused.contains("The user turned"), "{refused}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_the_user_sets_back_themselves_stays_theirs() {
+    let panel = Panel::new();
+    let me = panel.agent(&panel.coordinator);
+    let user = panel.state.auth_token.clone();
+    let setting = "work-items";
+    panel.set(&me, setting, "off").await.expect("set");
+    panel.set(&user, setting, "on").await.expect("the user");
+    let refused = panel
+        .set(&me, setting, "off")
+        .await
+        .expect_err("the user's own on holds");
+    assert!(refused.contains("The user turned"), "{refused}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_history_keeps_the_newest_change() {
+    let panel = Panel::new();
+    let user = panel.state.auth_token.clone();
+    let setting = "work-items";
+    for _ in 0..22 {
+        panel.set(&user, setting, "off").await.expect("set");
+        panel.call(&user, "undo", json!({})).await.expect("undo");
+    }
+    let last = panel.set(&user, setting, "off").await.expect("set")["number"].clone();
+    let next = panel.set(&user, setting, "on").await.expect("set")["number"].clone();
+    assert!(
+        next.as_u64() > last.as_u64(),
+        "a number is never used twice"
+    );
+    panel
+        .call(&user, "undo", json!({ "number": next }))
+        .await
+        .expect("the newest can always be undone");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_proposal_to_follow_the_default_waits_for_just_that() {
+    let panel = Panel::new();
+    let me = panel.agent(&panel.coordinator);
+    let user = panel.state.auth_token.clone();
+    let setting = "work-items";
+    panel.set(&me, setting, "off").await.expect("set");
+    let view = panel.call(&me, "show", json!({})).await.expect("show");
+    panel
+        .call(
+            &me,
+            "propose",
+            json!({"revision": view["revision"], "patch": {"config": {"workItems": null}}}),
+        )
+        .await
+        .expect("propose");
+    let answer = panel.set(&user, setting, "on").await.expect("set");
+    assert_ne!(
+        answer["clearedProposal"], true,
+        "a fixed on is not the default"
+    );
+    let answer = panel.set(&user, setting, "default").await.expect("set");
+    assert_eq!(answer["clearedProposal"], true);
 }

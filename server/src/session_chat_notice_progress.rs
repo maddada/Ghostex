@@ -46,7 +46,7 @@ fn instance(notice: &SessionChatTerminalNotice) -> String {
     format!("{}\n{}", notice.identity(), notice.detected_at)
 }
 
-/// Whether an agent's error message is it reporting a usage limit: Claude's "You've hit your session limit", "You've reached your weekly limit" and "You're out of usage credits", Codex's "hit your usage limit", and a Codex turn that ended on a 429 (the usage-limit screen rule in session_chat_notice/rules.rs says why).
+/// Whether an agent's error message is it reporting a usage limit: Claude's "You've hit your session limit", "You've reached your weekly limit", "You're out of usage credits" and "You're out of extra usage", Codex's "hit your usage limit" and the other three its screen rule knows (spend cap, workspace credits, quota), and a Codex turn that ended on a 429 (the usage-limit screen rule in session_chat_notice/rules.rs says why).
 /// Shared by the transcript scan below and the Native chat's failed-turn notice (session_chat_options/detection.rs), so both paths call the same words a limit.
 pub(crate) fn usage_limit_error_message(message: &str) -> bool {
     let text = message.to_lowercase();
@@ -54,6 +54,10 @@ pub(crate) fn usage_limit_error_message(message: &str) -> bool {
         || text.contains("last status: 429")
         || text.contains("unexpected status 429")
         || text.contains("out of usage credits")
+        || text.contains("out of extra usage")
+        || text.contains("your workspace is out of credits")
+        || text.contains("hit your spend cap")
+        || text.contains("quota exceeded. check your plan")
         || ((text.contains("hit your") || text.contains("reached your")) && text.contains("limit"))
 }
 

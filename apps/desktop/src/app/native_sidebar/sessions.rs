@@ -25,9 +25,6 @@ use crate::app::helpers::*;
 pub(crate) enum SessionRowPlace {
     ProjectList,
     UnifiedThread,
-    /// A chat of Ghostex Flow's list (native_sidebar/flow/), which decides itself where a drop goes.
-    #[cfg_attr(ghostex_web, allow(dead_code))]
-    Flow,
 }
 
 impl GhostexGpuiApp {
@@ -63,13 +60,14 @@ impl GhostexGpuiApp {
         // Every local row drags: a drop on an Agents pane splits it (session_pane_placement.rs),
         // and the reorder drop line still shows only when the sort mode allows a reorder.
         // CDXC:Sidebar 2026-11-13 WHY:
-        // User, of a project whose sessions run on another computer: "I can't drag to move a session between different sections for this project (can't reorder pinned sessions too)". Another machine's session (its project's own group, or a row of a merged project, `machineName`) takes the sidebar drops its own machine can perform: moving between Pinned, Sessions and Parked (pin and park calls go to that machine) and a place among the Pinned rows (`sidebarOrder`, gx-core sidebar_drag/session_drop.rs). Every other drop of it is refused by the store's plan (a remote row is never moved into another group or project, sidebar_drag/session_move.rs and session_handoff.rs), so it draws no line there.
+        // User, of a project whose sessions run on another computer: "I can't drag to move a session between different sections for this project (can't reorder pinned sessions too)". Another machine's session (its project's own group, or a row of a merged project, `machineName`) takes the sidebar drops its own machine can perform: moving between Pinned, Sessions and Parked (pin and park calls go to that machine) and a place among the Pinned rows (`sidebarOrder`, gx-core sidebar_drag/session_drop.rs). Where it stands in the list (with another project, or on a line of its own) is this app's to keep, so it goes there too (session_place.rs). Every other drop of it is refused by the store's plan (a remote row is never moved into another session group, sidebar_drag/session_move.rs and session_handoff.rs), so it draws no line there.
         let unified = place != SessionRowPlace::ProjectList;
+        let out_of_reach = group.is_out_of_reach(session);
         let reorders =
-            place != SessionRowPlace::UnifiedThread && !session.is_browser() && !group.is_stale;
+            place != SessionRowPlace::UnifiedThread && !session.is_browser() && !out_of_reach;
         // CDXC:RemoteMachines 2026-11-09 DECISION:
         // User: "i can't drag sessions from the sidebar onto the main work area to split it if they are remote machine projects pls fix". A session of another machine's project (its own group, as the Separate-by-machine tabs draw it, or a merged project's row) drags onto the Agents panes like a local one, pinned or not, coordinator or plain session; the sidebar still takes no drop of a row that `reorders` refuses, so it moves nowhere in this computer's list.
-        let can_drag = !session.is_browser() && !group.is_stale;
+        let can_drag = !session.is_browser() && !out_of_reach;
         let dragged = SidebarDrag {
             kind: "session",
             preview: super::drag::SidebarDragPreview::Row(super::row_drag::RowDragPreview {
@@ -121,7 +119,6 @@ impl GhostexGpuiApp {
         // tree (plus one level for an unfolded other-computer row under Main Hub's lead row).
         let indent = 5.0
             + (super::threads::thread_depth(session)
-                + super::threads::list_level(session)
                 + if machine_fold_child.is_some() {
                     1.0
                 } else {
@@ -137,12 +134,19 @@ impl GhostexGpuiApp {
                 group.hover_actions_expanded,
                 json!({"type": "toggleHoverActions", "groupId": group.storage_id}),
             ),
-            SessionRowPlace::UnifiedThread | SessionRowPlace::Flow => (
+            SessionRowPlace::UnifiedThread => (
                 self.gx_store.unified_sidebar.saved.strip_expanded,
                 json!({"type": "unifiedHoverExpand"}),
             ),
         };
+        // What is being done to it now, said where its time is, also under the pointer that asked.
+        let work_label = session
+            .details
+            .get("workLabel")
+            .and_then(Value::as_str)
+            .map(str::to_string);
         let buttons_shown = hovered
+            && work_label.is_none()
             && !super::hover_actions::session_hover_items(session, strip_expanded).is_empty();
         // CDXC:Sidebar 2026-09-19 WHY: sidebar clicks and tab selections must show in the same frame (user decision in gx_store/local_focus.rs). The focused and visible fills of a local session row read the Rust store, which a selection changes in the same frame; the snapshot's flags arrive a sidebar projection later. This supersedes the click-only `optimistic_focus` mark and its 1.5 second timeout of earlier the same day.
         let (focused, visible) = self.gx_store_sidebar_row_focus(
@@ -158,7 +162,7 @@ impl GhostexGpuiApp {
             || machine_fold_lead
                 .as_ref()
                 .is_some_and(|(_, _, _, contains_active)| *contains_active);
-        let stale = group.is_stale && !session.is_browser();
+        let stale = out_of_reach && !session.is_browser();
         // A coordinator's thread drawn here from another computer (`computerName`, threads.rs).
         let borrowed_thread = session.details.get("computerName").is_some();
         let sleeping = session.lifecycle_state.as_deref() == Some("sleeping");
@@ -183,15 +187,15 @@ impl GhostexGpuiApp {
             .map(|(_, machine_id)| machine_id.clone())
             .or(chief_machine);
         let icon = if let Some(ref machine_id) = icon_machine {
-            let asset = self
+            let icon = self
                 .sidebar_machine_icon_asset(machine_id)
-                .unwrap_or("titlebar/device-desktop.svg");
+                .unwrap_or(crate::app::window::native_modal_kit::ComputerGlyph::PLAIN);
             let color = if super::computer_mark::computer_offline(session) {
                 gpui::rgb(0xff9494).into()
             } else {
                 appearance.muted
             };
-            titlebar_svg_icon(asset, 13.0 * scale, color).into_any_element()
+            icon.element(13.0 * scale, scale, color)
         } else {
             super::icons::session_icon(session, hud, appearance, buttons_shown, hovered)
         };
@@ -270,16 +274,6 @@ impl GhostexGpuiApp {
         // `SessionRow::is_worker`): its coordinator's row shows what needs the user.
         let hides_status = session.hides_status;
         let worker_working_dot = hides_status && session.worker_working_dot;
-        // Ghostex Flow has no Snoozed or Parked heading over its rows, and a Pinned one only in a
-        // lane, so they say it.
-        let put_away = super::decorations::put_away_mark(session, appearance);
-        let shows_pin = place == SessionRowPlace::Flow
-            && session.is_pinned
-            && !session
-                .details
-                .contains_key(super::decorations::UNDER_PINNED);
-        let pin = (shows_pin && put_away.is_none())
-            .then(|| titlebar_svg_icon("titlebar/pin-filled.svg", 13.0 * scale, appearance.muted));
         let optimistic_pings = super::status::OptimisticSidebarPings::get(&session.session_id, cx);
         let server_pending_questions = session
             .details
@@ -485,14 +479,15 @@ impl GhostexGpuiApp {
             ));
         }
         // CDXC:SessionStatus 2026-09-13 DECISION: User: hide Last Active while the question dot is shown so they do not overlap, including when the session is not working.
-        if !buttons_shown
+        if let Some(work_label) = &work_label {
+            trailing.push(session_time_label(work_label.clone(), false, scale).into_any_element());
+        } else if !buttons_shown
             && folded_dots.is_none()
             && !question
             && !approval
             && !failed
             && !quota_waiting
             && !worker_working_dot
-            && put_away.is_none()
             && (timer.is_some()
                 || (show_time
                     && session.activity != "working"
@@ -519,7 +514,6 @@ impl GhostexGpuiApp {
         }
         // CDXC:Sidebar 2026-11-14 DECISION: User, of a pinned coordinator that kept its folded status dot beside the hover buttons: "we should make hovering on this show same on the right side like we show here" (a project row, whose status dot gives way to "<" and "x"). A folded coordinator's dots give way to the hover strip like the activity dot and the age do; the question and approval dots keep showing, as on every row.
         trailing.extend(folded_dots.filter(|_| !buttons_shown));
-        trailing.extend(put_away.filter(|_| !buttons_shown));
         // What an assistive client or an e2e run reads after the title: the row's state words, which the pixels convey by colour and glyph.
         let a11y_description = [
             session.lifecycle_state.as_deref().unwrap_or(""),
@@ -592,7 +586,6 @@ impl GhostexGpuiApp {
                 .when(!buttons_shown, |row| row.children(super::agentbox::agentbox_badge(session, appearance, tooltip_span, self.native_sidebar.pointer_inside && self.native_sidebar.menu.is_none() && !cx.has_active_drag())))
                 .when(!buttons_shown, |row| row.children(super::cloud_box::cloud_box_badge(session, appearance, tooltip_span, self.native_sidebar.pointer_inside && self.native_sidebar.menu.is_none() && !cx.has_active_drag())))
                 .children(machine_fold_chip)
-                .children(pin.filter(|_| !buttons_shown))
                 .when(buttons_shown, |row| row.child(self.render_native_session_hover_strip(session, strip_expanded, strip_toggle, appearance, cx)))
                 .when(!trailing.is_empty() || has_computer_badge, |row| row.child(h_flex().flex_shrink_0().justify_end().gap(px(6.0 * scale)).when(has_computer_badge, |slot| slot.min_w(px(super::status::TRAILING_SLOT_WIDTH * scale))).children(trailing))))
                 .children(super::threads::worktree_branch_line(session, indent, appearance))

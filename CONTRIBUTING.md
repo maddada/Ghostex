@@ -28,6 +28,26 @@ kache init
 kache doctor
 ```
 
+#### A new Mac
+
+The Command Line Tools (`xcode-select --install`) are enough to build the app, gxserver and zmx.
+Full Xcode with its Metal Toolchain is needed only to build GhosttyKit, the terminal library the app
+links; the start never builds it. Copy `.dependencies/ghostty/macos/GhosttyKit.xcframework` from a
+checkout that has it (its folder is ignored by Git), or build it with the command the start prints.
+
+```sh
+brew install oven-sh/bun/bun node cmake ninja rustup kunobi-ninja/kunobi/kache   # and Zig 0.17: brew install zig
+kache init
+bun install --frozen-lockfile
+cargo xtask start
+```
+
+The start checks all of this first and lists whatever is missing. Optional parts are skipped with a
+note: the remote screen helper (`brew install x264 opus pkg-config`) and the Code editor
+(`git submodule update --init --recursive .dependencies/code-server`). Without an Apple Development
+certificate the build is signed ad hoc, and macOS asks for the app's permissions again after each one.
+To try a build beside an installed Ghostex, use `cargo xtask start --isolated`.
+
 #### A second worktree
 
 A `git worktree add` folder starts without submodules, `node_modules`, the CEF download or a built zmx. Run this once inside it:

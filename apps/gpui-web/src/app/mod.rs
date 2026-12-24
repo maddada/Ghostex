@@ -36,6 +36,8 @@ pub(crate) mod native_storage;
 pub(crate) mod notice_modal_host;
 /// A stand-in: the page has no owner key (`owner_security.rs`).
 pub(crate) mod owner_security;
+/// The chat box under a Live page (the desktop's file).
+pub(crate) mod page_change_box;
 /// The window panels' tween alone (the page has none of the desktop's panels), which the chat's
 /// docked Session details column slides on.
 #[allow(dead_code)]
@@ -94,6 +96,7 @@ pub(crate) mod titlebar;
 pub(crate) mod voice_agent;
 pub(crate) mod web_app;
 pub(crate) mod web_host;
+pub(crate) mod web_page;
 pub(crate) mod window;
 pub(crate) mod window_activation;
 pub(crate) mod workspace_windows;

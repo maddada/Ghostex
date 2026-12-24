@@ -656,7 +656,7 @@ impl GpuiTitlebarReadingPanel {
         let title = if item.title.is_empty() {
             "Session".to_string()
         } else {
-            crate::app::screenshot_mode::masked_string(item.title.clone())
+            crate::app::screenshot_mode::masked_string(ghostex_i18n::tr_sent(&item.title))
         };
         let security = item.kind == crate::notification_feed::GpuiNotificationFeedKind::Security;
         let computer_load =
@@ -683,7 +683,7 @@ impl GpuiTitlebarReadingPanel {
             ))
         };
         let body = (!item.body.is_empty())
-            .then(|| crate::app::screenshot_mode::masked_string(item.body.clone()));
+            .then(|| crate::app::screenshot_mode::masked_string(ghostex_i18n::tr_sent(&item.body)));
         let (title_field, title_layout) = Self::notification_field(title.clone(), 2);
         let (body_field, body_layout) = match body.clone() {
             Some(body) => {
@@ -829,8 +829,8 @@ impl GpuiTitlebarReadingPanel {
                                     .whitespace_nowrap()
                                     .child(item.kind.label()),
                             )
-                            .when_some(item.computer_icon, |this, asset| {
-                                this.child(Self::render_notification_computer_icon(asset))
+                            .when_some(item.computer_icon, |this, icon| {
+                                this.child(Self::render_notification_computer_icon(icon))
                             })
                             .child(div().flex_1())
                             .child(time_slot),
@@ -1026,14 +1026,16 @@ impl GpuiTitlebarReadingPanel {
 
     /// The row's computer, as its icon right after the title: the mark a sidebar row draws for it
     /// (native_sidebar/computer_mark.rs), in the row's muted ink.
-    fn render_notification_computer_icon(asset: &'static str) -> AnyElement {
+    fn render_notification_computer_icon(
+        icon: super::native_modal_kit::ComputerGlyph,
+    ) -> AnyElement {
         div()
             .flex_shrink_0()
             .flex()
             .items_center()
-            .child(titlebar_svg_icon(
-                asset,
+            .child(icon.element(
                 NOTIFICATION_COMPUTER_ICON_SIZE,
+                1.0,
                 chrome_ink().opacity(0.55).into(),
             ))
             .into_any_element()

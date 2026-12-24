@@ -30,7 +30,10 @@ impl ThreadSessions {
                 .unwrap_or_default()
         };
         Self {
-            threads: keys("SELECT projectId, sessionId FROM coordinator_threads"),
+            // Subworkers too (CDXC:SubworkerSessions 2026-12-24 in agents/subworker_links/mod.rs).
+            threads: keys(
+                "SELECT projectId, sessionId FROM coordinator_threads UNION SELECT projectId, sessionId FROM subworker_links WHERE serverId = ''",
+            ),
             coordinators: keys("SELECT projectId, sessionId FROM coordinators"),
         }
     }
@@ -56,6 +59,7 @@ impl ThreadSessions {
             return true;
         }
         started_as_thread(session)
+            || crate::agents::subworker_links::remote_opener_of(session).is_some()
     }
 }
 

@@ -293,13 +293,14 @@ fn tick_remote(state: &AppState, shared: &Mutex<RemoteLeadMemory>) -> Vec<Remote
                     if memory.in_flight.contains(&remote_key) {
                         continue;
                     }
-                    let (prompt_key, summary) =
-                        chat.as_ref().map(waiting_prompt).unwrap_or_else(|| {
-                            (
-                                "remote-waiting".to_string(),
-                                "It is waiting on an answer in its chat.".to_string(),
-                            )
-                        });
+                    // Nothing says what it asks (its chat could not be read): the next pass looks again.
+                    let Some((prompt_key, summary)) = chat
+                        .as_ref()
+                        .and_then(waiting_prompt)
+                        .or_else(|| wait_without_prompt(row, chat.is_some(), None))
+                    else {
+                        continue;
+                    };
                     if link.reported_prompt_key.as_deref() != Some(prompt_key.as_str()) {
                         memory.in_flight.insert(remote_key.clone());
                         deliveries.push(RemoteLeadDelivery {
@@ -372,8 +373,10 @@ fn tick_remote(state: &AppState, shared: &Mutex<RemoteLeadMemory>) -> Vec<Remote
                     if let Some(marker) = link.report_marker.as_deref() {
                         if !starts_with_marker(&message, marker) {
                             let _ = update_remote_lead_link(&db, &remote_key, |entry| {
-                                entry.owed_since = None;
-                                entry.observed_working = false;
+                                if entry.owed_since == link.owed_since {
+                                    entry.owed_since = None;
+                                    entry.observed_working = false;
+                                }
                                 entry.reported_message_id = msg_id.clone();
                                 entry.checked_activity_ms = act_ms;
                                 entry.reported_at = Some(crate::presentation::now_iso());
@@ -390,8 +393,10 @@ fn tick_remote(state: &AppState, shared: &Mutex<RemoteLeadMemory>) -> Vec<Remote
                             .or_default()
                             .push(HeldThreadReport::new(&message, now));
                         let _ = update_remote_lead_link(&db, &remote_key, |entry| {
-                            entry.owed_since = None;
-                            entry.observed_working = false;
+                            if entry.owed_since == link.owed_since {
+                                entry.owed_since = None;
+                                entry.observed_working = false;
+                            }
                             entry.reported_message_id = msg_id.clone();
                             entry.checked_activity_ms = act_ms;
                             entry.reported_at = Some(crate::presentation::now_iso());
@@ -523,6 +528,7 @@ async fn deliver_remote(
         let report = delivery.report;
         let msg_id = delivery.message_id;
         let act_ms = delivery.activity_ms;
+        let owed_at_send = delivery.link.owed_since.clone();
         let _ = tokio::task::spawn_blocking(move || {
             let Ok(db) = open_gxserver_database(&settle_state.paths) else {
                 return;
@@ -539,8 +545,12 @@ async fn deliver_remote(
             }
             let _ = update_remote_lead_link(&db, &remote_key_settle, |entry| match &report {
                 LeadReport::Finished { .. } => {
-                    entry.owed_since = None;
-                    entry.observed_working = false;
+                    // CDXC:LeadLinks 2026-12-24 WHY: a task the Lead sent while this report was on its
+                    // way is still owed one; clearing it here meant its result never came back.
+                    if entry.owed_since == owed_at_send {
+                        entry.owed_since = None;
+                        entry.observed_working = false;
+                    }
                     entry.reported_prompt_key = None;
                     entry.reported_quiet_since = None;
                     entry.reported_message_id = msg_id.clone();

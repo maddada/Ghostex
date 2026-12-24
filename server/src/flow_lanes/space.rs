@@ -5,7 +5,7 @@
 //! The answer is nothing (so nothing changes) while Flow or Spaces is off, while no Space has a
 //! choice, and for a chat outside every Space.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -47,6 +47,8 @@ pub(super) struct Here {
     places: FlowPlaces,
     /// Each project's key in the lanes; a project whose chats are outside every lane has none.
     keys: HashMap<String, String>,
+    /// The projects whose chats are at Home, by id: Ghostex AI's and No project's.
+    at_home: HashSet<String>,
 }
 
 struct Reading {
@@ -87,18 +89,28 @@ pub(super) fn browser_sign_ins(db: &Connection) -> Map<String, Value> {
     let Some(here) = here(db) else {
         return Map::new();
     };
-    let sign_ins = |key: &String| {
-        let line = FlowChatLine {
-            project: Some(key.clone()),
-            ..FlowChatLine::default()
-        };
+    let sign_ins = |line: FlowChatLine| {
         let space = here.document.space_of_chat(&line, &here.places)?;
         let holds = here.document.space_holds(&space, &here.places.spaces);
         super::holds::sign_ins_value(&holds.browser)
     };
-    here.keys
-        .iter()
-        .filter_map(|(project, key)| Some((project.clone(), sign_ins(key)?)))
+    let in_lanes = here.keys.iter().map(|(project, key)| {
+        let line = FlowChatLine {
+            project: Some(key.clone()),
+            ..FlowChatLine::default()
+        };
+        (project, line)
+    });
+    let at_home = here.at_home.iter().map(|project| {
+        let line = FlowChatLine {
+            at_home: true,
+            ..FlowChatLine::default()
+        };
+        (project, line)
+    });
+    in_lanes
+        .chain(at_home)
+        .filter_map(|(project, line)| Some((project.clone(), sign_ins(line)?)))
         .collect()
 }
 
@@ -197,20 +209,25 @@ fn read_here(db: &Connection) -> Option<Here> {
     let collections = crate::sidebar_project_collections::read_sidebar_project_collections(db);
     let collections = collections.ok()?;
     let spaces = spaces_in(&state);
+    let group_of = |project: &str| {
+        let groups = collections["collections"].as_object().into_iter().flatten();
+        let mut groups = groups.filter(|(_, group)| lists(&group["projectIds"], project));
+        groups.next().map(|(id, _)| id.as_str())
+    };
     let space_of = |project: &str| {
-        let grouped = collections["collections"]
-            .as_object()
-            .into_iter()
-            .flatten()
-            .find(|(_, collection)| lists(&collection["projectIds"], project));
+        let grouped = group_of(project);
         let (members, member) = match grouped {
-            Some((collection, _)) => ("memberCollectionIds", collection.as_str()),
+            Some(group) => ("memberCollectionIds", group),
             None => ("memberProjectIds", project),
         };
         let holds = |space: &&FlowSpaceRef| lists(&state["spaces"][&space.id][members], member);
         spaces.iter().find(holds).cloned()
     };
-    let (keys, mut projects) = DomainRepository::new(db, &server_id)
+    let Known {
+        keys,
+        at_home,
+        mut projects,
+    } = DomainRepository::new(db, &server_id)
         .with_project_metadata(|projects| project_places(projects, &server_id, &document, space_of))
         .ok()?;
     // A project only the other computers have still says which Space its lane is in.
@@ -221,12 +238,27 @@ fn read_here(db: &Connection) -> Option<Here> {
             }
         }
     }
-    Some(Here {
+    let mut here = Here {
         server_id,
         document,
-        places: FlowPlaces { spaces, projects },
+        places: FlowPlaces {
+            spaces,
+            projects,
+            own: HashMap::new(),
+        },
         keys,
-    })
+        at_home,
+    };
+    here.places.own = here.own_lanes(db);
+    Some(here)
+}
+
+/// This computer's projects as the lanes know them.
+struct Known {
+    /// Each one's key, by its id.
+    keys: HashMap<String, String>,
+    at_home: HashSet<String>,
+    projects: Vec<(String, FlowSpaceRef)>,
 }
 
 fn lists(list: &Value, id: &str) -> bool {
@@ -256,7 +288,7 @@ fn project_places(
     server_id: &str,
     document: &FlowDocument,
     space_of: impl Fn(&str) -> Option<FlowSpaceRef>,
-) -> (HashMap<String, String>, Vec<(String, FlowSpaceRef)>) {
+) -> Known {
     let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
     let by_id: HashMap<&str, &Value> = projects
         .iter()
@@ -301,25 +333,61 @@ fn project_places(
     let mut places: Vec<(String, FlowSpaceRef)> = Vec::new();
     for (project, identity) in &known {
         let key = flow_project_key(identity, &repos);
-        if crate::presentation::should_include_presentation_project(project)
-            && places.iter().all(|(known, _)| *known != key)
-        {
+        let is_listed = crate::presentation::should_include_presentation_project(project);
+        if is_listed && places.iter().all(|(known, _)| *known != key) {
             places.extend(space_of(&identity.project_id).map(|space| (key.clone(), space)));
         }
         keys.insert(text(&project["projectId"]), key);
     }
-    (keys, places)
+    let at_home = projects.iter().filter(|project| is_at_home(project));
+    let at_home = at_home.map(|project| text(&project["projectId"])).collect();
+    Known {
+        keys,
+        at_home,
+        projects: places,
+    }
 }
 
 /// A project whose chats are outside every lane: Main Hub's, No project's and the bots'.
 fn is_homeless(project: &Value) -> bool {
-    crate::chief::lists_under_main_hub(project)
-        || crate::no_project::is_no_project_project(project)
+    is_at_home(project)
         || crate::bot_projects::bot_profile(project).is_some()
         || crate::gbots::gbots_project_bot_id(project).is_some()
 }
 
+/// Whether the chats of a project are at Home, the Space before the user's own.
+fn is_at_home(project: &Value) -> bool {
+    crate::chief::lists_under_main_hub(project) || crate::no_project::is_no_project_project(project)
+}
+
 impl Here {
+    /// The chats' own lanes that are there, each with the Space of the lane it came from. A chat of
+    /// another computer counts as open, and only its own computer knows that Space.
+    fn own_lanes(&self, db: &Connection) -> HashMap<String, Option<FlowSpaceRef>> {
+        let repository = DomainRepository::new(db, &self.server_id);
+        let mut found = HashMap::new();
+        for (lane, chat) in self.document.own_lanes() {
+            let here = chat
+                .strip_prefix(&self.server_id)
+                .and_then(|chat| chat.strip_prefix(':')?.split_once(':'));
+            let Some((project, id)) = here else {
+                found.insert(lane.to_string(), None);
+                continue;
+            };
+            let session = repository.get_session(project, id).ok().flatten();
+            let is_open = crate::presentation::session_attributes::is_active;
+            let Some(session) = session.filter(is_open) else {
+                continue;
+            };
+            let mut line = self.line(db, &session, None);
+            // Without its own place it is where it came from.
+            line.chats.remove(0);
+            let space = self.document.space_of_chat(&line, &self.places);
+            found.insert(lane.to_string(), space);
+        }
+        found
+    }
+
     fn space_of(
         &self,
         db: &Connection,
@@ -347,6 +415,7 @@ impl Here {
                 made_in.map(str::to_string),
             ));
             line.project = self.keys.get(project).cloned();
+            line.at_home = self.at_home.contains(project);
             let Some(chat) = above
                 .take()
                 .or_else(|| self.above(db, project, id, &session))

@@ -148,7 +148,8 @@ pub(super) async fn route_chat_http(
         | "/api/dismissDictation"
         | "/api/listDictations"
         | "/api/readDictationAudio"
-        | "/api/deleteDictation" => {
+        | "/api/deleteDictation"
+        | "/api/noteDictationRequest" => {
             crate::voice_agent::handle_dictation_recordings_http(
                 &state,
                 endpoint.path,
@@ -164,6 +165,15 @@ pub(super) async fn route_chat_http(
         | "/api/skipDictationPolish" => {
             crate::voice_agent::handle_dictate_http(&state, endpoint.path, request_id, &body_json)
                 .await
+        }
+        "/api/heyGhostexCheck" | "/api/heyGhostexPick" => {
+            crate::voice_agent::handle_hey_ghostex_http(
+                &state,
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
         }
         path if crate::freefall::is_endpoint(path) => {
             crate::freefall::handle_freefall_http(

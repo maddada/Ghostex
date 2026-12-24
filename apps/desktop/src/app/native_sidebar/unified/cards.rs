@@ -344,6 +344,7 @@ impl GhostexGpuiApp {
                 return;
             };
             view.update(app, |this, cx| {
+                this.native_sidebar.hint_rows.note(&bounds_id, bounds);
                 if this.native_sidebar.session_card_bounds.get(&bounds_id) != Some(&bounds) {
                     this.native_sidebar
                         .session_card_bounds
@@ -463,11 +464,17 @@ impl GhostexGpuiApp {
         let project = crate::app::screenshot_mode::masked_string(card.repo_label.clone());
         let one_line = one_line_cards(hud);
         let title_line_only = card.in_group || one_line;
+        // What is being done to the chat now takes the slot, also under the pointer that asked.
+        let work = card.row.work_in_progress;
         // The strip of the Unified sidebar, or the status when the user turned every button off.
-        let strip = hovered
+        let strip = (hovered && work.is_none())
             .then(|| self.render_unified_card_strip(card, appearance, cx))
             .flatten();
-        let right: AnyElement = if let Some(strip) = strip {
+        let right: AnyElement = if let Some(work) = work {
+            crate::app::native_sidebar::sessions::session_time_label(work.label(), false, scale)
+                .flex_shrink_0()
+                .into_any_element()
+        } else if let Some(strip) = strip {
             strip
         } else {
             super::threads::folded_slot(card, appearance)

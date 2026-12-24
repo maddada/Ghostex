@@ -219,6 +219,7 @@ impl GhostexGpuiApp {
                 browser_agent_pages: HashMap::new(),
                 browser_tab_lends: Vec::new(),
                 waiting_parked_browser_pages: HashSet::new(),
+                cpu_frame_tabs: Default::default(),
                 background_page_frame: None,
                 browser_tabs_project_epoch: 0,
                 browser_tabs_runtime_key: 0,
@@ -301,7 +302,6 @@ impl GhostexGpuiApp {
                 agents_hub_takeover: None,
                 usage_takeover: None,
                 inbox_takeover: None,
-                inbox_tour: None,
                 storage_takeover: None,
                 media_gen_takeover: None,
                 sidebar_rail: Default::default(),
@@ -424,6 +424,7 @@ impl GhostexGpuiApp {
                 command_close_after_done_generation: 0,
                 command_close_after_done_countdown_ticker_active: false,
                 gxserver_agent_settings_reconciliation_in_flight: false,
+                gxserver_unsent_level_retrying: false,
                 workspace_drop_feedback: None,
                 command_drop_feedback: None,
                 workspace_tab_drag_active: false,
@@ -580,6 +581,7 @@ impl GhostexGpuiApp {
                 native_beads: None,
                 floating_reveal: Default::default(),
                 ghostex_capture: Default::default(),
+                hey_ghostex: Default::default(),
                 panel_motion: Default::default(),
                 gx_store: Default::default(),
                 quick_access: Default::default(),
@@ -652,6 +654,7 @@ impl GhostexGpuiApp {
             );
             if lead {
                 this.initialize_ghostex_capture(cx);
+                this.initialize_hey_ghostex(cx);
             }
             let startup_activity_changed = this.restore_gpui_command_startup_activity_intents(
                 command_startup_activity_restore_intents,

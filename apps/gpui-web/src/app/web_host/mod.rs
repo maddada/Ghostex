@@ -1,7 +1,9 @@
 //! The browser's answers to the app-level services the desktop's shared executor files call: toasts, app modals, and the workspace a created or focused session opens in. The desktop performs these with native child windows, CEF pages and its pane workspace; here they are the page's own canvas. Per-concern files; this barrel stays thin.
+mod agent_pages;
 mod app_modal_commands;
 mod beads;
 mod bot_feed;
+pub(crate) mod browser_files;
 mod changes;
 mod composer_drop;
 mod coordinator_v2_offer;
@@ -31,7 +33,7 @@ mod toasts;
 mod work_view;
 mod workspace;
 
-pub(crate) use path_links::install_path_links;
+pub(crate) use path_links::{install_path_links, page_app};
 pub(crate) use toasts::WebToasts;
 
 /// What this page holds for those services.
@@ -52,4 +54,6 @@ pub(crate) struct WebHostState {
     pub(crate) links_card_closed_at: Option<web_time::Instant>,
     /// The header's Privacy & Analytics dialog (`privacy.rs`).
     pub(crate) privacy: privacy::WebPrivacyState,
+    /// The sessions being woken for their terminal, so opening one asks once (`web_wake_shown_terminal`).
+    pub(crate) waking_terminals: std::collections::HashSet<ghostex_gx_core::SessionKey>,
 }

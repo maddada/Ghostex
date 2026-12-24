@@ -227,7 +227,7 @@ impl CloudBoxesTab {
         let busy = self.cloud.busy.contains(&row.box_id);
         let mut facts = vec![state_label(&row.state)];
         if let Some(detail) = row.state_detail.as_ref().filter(|text| !text.is_empty()) {
-            facts.push(detail.clone());
+            facts.push(ghostex_i18n::tr_sent(detail));
         }
         if let Some(project) = self.box_project_name(row, cx) {
             facts.push(project);

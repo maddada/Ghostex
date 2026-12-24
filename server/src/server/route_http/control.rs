@@ -150,7 +150,7 @@ pub(super) async fn route_control_http(
             )
         }
         "/api/recordClientEvent" => {
-            handle_record_client_event_http(endpoint.path, request_id, &body_json)
+            handle_record_client_event_http(&caller, endpoint.path, request_id, &body_json)
         }
         super::telemetry_http::TELEMETRY_PREVIEW_ENDPOINT => {
             handle_telemetry_preview_http(&state, &caller, endpoint.path, request_id).await
@@ -415,6 +415,16 @@ pub(super) async fn route_control_http(
                 request_id,
                 &body_json,
             )
+        }
+        crate::agent_controls::AGENT_CONTROLS_ENDPOINT => {
+            crate::agent_controls::handle_agent_controls_http(
+                &state,
+                &caller,
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
         }
         path if crate::computer_icon::COMPUTER_ICON_ENDPOINTS.contains(&path) => {
             crate::computer_icon::handle_computer_icon_http(

@@ -21,6 +21,7 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
+use ghostex_paths::git_safety::AskedBy;
 use rand::RngExt;
 use serde_json::{json, Map, Value};
 
@@ -176,13 +177,11 @@ pub fn is_in_worktrees_folder(candidate: &Path) -> bool {
 pub fn is_existing_worktree_place_of(source_path: &Path, candidate: &Path) -> bool {
     // Bounded (a stalled git must not hold the request) and on the live PATH, as typed git
     // commands are.
-    let mut command = std::process::Command::new("git");
-    command
-        .arg("-C")
-        .arg(source_path)
-        .args(["worktree", "list", "--porcelain"])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null());
+    let mut command = crate::platform::git_program::git_command(
+        source_path,
+        &["worktree", "list", "--porcelain"],
+    );
+    command.stdin(Stdio::null()).stderr(Stdio::null());
     if let Some(path) = crate::typed_operations::values::typed_operation_path() {
         command.env("PATH", path);
     }
@@ -773,10 +772,18 @@ fn run_worktree_git_process(
     if cwd.trim().is_empty() || !Path::new(cwd).is_dir() {
         return None;
     }
-    let mut command = std::process::Command::new(worktree_git_program(args));
+    // The rename pass runs by itself; a fetch or submodule update is part of what the user started.
+    let asked_by = match args {
+        ["branch", "-m", ..] => AskedBy::Ghostex,
+        _ => AskedBy::User,
+    };
+    let mut command = crate::platform::git_program::git_command_with(
+        asked_by,
+        &worktree_git_program(args),
+        Path::new(cwd),
+        args,
+    );
     command
-        .args(args)
-        .current_dir(cwd)
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::null())

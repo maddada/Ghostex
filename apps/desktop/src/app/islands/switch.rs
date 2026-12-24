@@ -20,10 +20,11 @@ use super::pages::IslandPage;
 use super::popouts::PoppedOut;
 use super::saved::{self, Contents};
 use super::stage::{
-    CameToRest, CloseAsked, IslandsStage, KeyboardLeft, OtherViewAsked, Place, PopOutAsked,
-    SlideEnded, StageChanged,
+    AddTabAsked, CameToRest, ChatMenuAsked, CloseAsked, IslandsStage, KeyboardLeft, OtherViewAsked,
+    Place, PopOutAsked, SlideEnded, StageChanged,
 };
 use super::terminals::IslandTerminal;
+use super::view_pane::ViewPane;
 use crate::GhostexGpuiApp;
 use crate::app::helpers::GpuiTerminalRuntimeOscState;
 use crate::app::model::{
@@ -49,6 +50,7 @@ pub(crate) struct Islands {
     pub(super) chats: HashMap<ContentId, IslandChat>,
     pub(super) terminals: HashMap<ContentId, IslandTerminal>,
     pub(super) pages: HashMap<ContentId, IslandPage>,
+    pub(super) views: HashMap<ContentId, Entity<ViewPane>>,
     /// The chats and terminals that are in a popup instead of a lane.
     pub(super) popped: HashMap<ContentId, PoppedOut>,
     /// Pages agents opened, which run in no island until the user asks to see them.
@@ -98,6 +100,7 @@ impl Islands {
             chats: HashMap::new(),
             terminals: HashMap::new(),
             pages: HashMap::new(),
+            views: HashMap::new(),
             popped: HashMap::new(),
             unseen: BTreeSet::new(),
             lone_pages: Vec::new(),
@@ -146,6 +149,12 @@ impl GhostexGpuiApp {
             false => self.gx_store_leave_flow_list(cx),
         }
         self.capture_view_pane_layout();
+        // The Inbox of the layout that goes keeps its place, but not a browser view on screen.
+        for inbox in [self.inbox_takeover.clone(), self.islands.inbox.clone()] {
+            if let Some(inbox) = inbox {
+                inbox.update(cx, |page, cx| page.off_screen(cx));
+            }
+        }
         self.islands.on = on;
         self.navigation_history_layout_changed();
         self.islands_sidebar(cx);
@@ -315,8 +324,19 @@ impl GhostexGpuiApp {
             this.islands_pop_out(asked.0, cx);
         })
         .detach();
+        cx.subscribe(&stage, |this, _, asked: &ChatMenuAsked, cx| {
+            let asked = asked.clone();
+            this.defer_in_main_window(cx, move |app, window, cx| {
+                app.islands_open_chat_menu(&asked, window, cx);
+            });
+        })
+        .detach();
         cx.subscribe(&stage, |this, _, asked: &LaneAsked, cx| {
             this.islands_lane_asked(asked, cx);
+        })
+        .detach();
+        cx.subscribe(&stage, |this, _, asked: &AddTabAsked, cx| {
+            this.islands_add_view_tab(asked.0, cx);
         })
         .detach();
         self.islands.stage = Some(stage.clone());
@@ -351,6 +371,10 @@ impl GhostexGpuiApp {
         })
     }
 
+    pub(crate) fn islands_stage_if_drawn(&self) -> Option<Entity<super::stage::IslandsStage>> {
+        self.islands.stage.clone()
+    }
+
     /// The strip in the work area's place. `left` is where it rests from the sidebar's edge.
     pub(crate) fn render_islands(
         &mut self,
@@ -358,7 +382,8 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if let Some(inbox) = self.render_islands_inbox(left, window, cx) {
+        let notch = self.work_area_card_notch();
+        if let Some(inbox) = self.render_islands_inbox(left, notch, window, cx) {
             let space = self.render_flow_space_panel_over_islands(window, cx);
             let place = div().relative().size_full();
             return place.child(inbox).children(space).into_any_element();
@@ -368,14 +393,26 @@ impl GhostexGpuiApp {
         let place = Place {
             left,
             margin: crate::app::helpers::WORK_AREA_FRAME_MARGIN,
+            to_come: self.work_area_edge_to_come(left),
+            lights: notch.map(|notch| (left + notch.width, notch.height)),
         };
+        let open_menu_trigger = self
+            .native_sidebar
+            .menu
+            .as_ref()
+            .and_then(|menu| menu.trigger.clone());
         // What an island says and shows comes from the app, which is notified when it changed.
-        if first || window.view_was_notified(cx.entity_id()) || stage.read(cx).place != place {
+        if first
+            || window.view_was_notified(cx.entity_id())
+            || stage.read(cx).place != place
+            || stage.read(cx).open_menu_trigger != open_menu_trigger
+        {
             let news = self.islands_news(cx);
             let faces = self.island_faces();
             let chat_comes = self.islands_chat_comes();
             stage.update(cx, |stage, _| {
                 stage.chat_comes = chat_comes;
+                stage.open_menu_trigger = open_menu_trigger;
                 stage.show(faces, place);
             });
             window.render_view_this_frame(stage.entity_id());
@@ -390,6 +427,9 @@ impl GhostexGpuiApp {
                 });
             }
         }
+        // The toasts find the strip's chats through it, also in a frame that reuses it.
+        let drawn =
+            crate::app::window::toast::drawn_marker(stage.entity_id(), gpui::Point::default());
         let stage = gpui::AnyView::from(stage);
         // An island's menu is drawn here, from the stage's own area (`show_menu`).
         let menu = self.render_native_region_menu(window, cx);
@@ -398,6 +438,7 @@ impl GhostexGpuiApp {
             .relative()
             .size_full()
             .child(stage.cached(gpui::StyleRefinement::default().size_full()))
+            .child(drawn)
             .children(menu)
             .children(space)
             .into_any_element()

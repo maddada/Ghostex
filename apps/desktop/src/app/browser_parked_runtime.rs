@@ -203,6 +203,20 @@ impl GhostexGpuiApp {
                     can_go_back,
                     can_go_forward,
                 ) {
+                    self.update_parked_window_page_visibility(cx);
+                    cx.notify();
+                }
+            }
+            cef::BrowserPageMetadataEvent::SoundChanged(sounding) => {
+                let parked_tabs = self.parked_browser_tabs_by_project.get_mut(project_id);
+                if parked_tabs.is_some_and(|tabs| tabs.record_page_sound(tab_id, sounding)) {
+                    cx.notify();
+                }
+            }
+            cef::BrowserPageMetadataEvent::Crashed { out_of_memory } => {
+                let parked_tabs = self.parked_browser_tabs_by_project.get_mut(project_id);
+                if parked_tabs.is_some_and(|tabs| tabs.record_page_crash(tab_id, out_of_memory)) {
+                    self.update_parked_window_page_visibility(cx);
                     cx.notify();
                 }
             }
@@ -485,11 +499,8 @@ impl GhostexGpuiApp {
     /// saved split, left of a right-docked command pane, the window's full height.
     pub(crate) fn background_browser_page_bounds(&self, window: &gpui::Window) -> Bounds<Pixels> {
         let window_size = window.bounds().size;
-        let workspace_width = crate::app::model::command_pane_workspace_width(
-            window,
-            self.sidebar_width,
-            self.sidebar_layout_collapsed(),
-        );
+        let workspace_width =
+            crate::app::model::command_pane_workspace_width(window, self.sidebar_extent_at_rest());
         let (x, width) = background_browser_page_columns(
             window_size.width.as_f32(),
             workspace_width,

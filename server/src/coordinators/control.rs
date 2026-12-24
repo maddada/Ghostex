@@ -169,6 +169,15 @@ impl Draft {
         Ok(d)
     }
 }
+/// Puts coordinator `k`'s own controls over the customization of its project.
+pub(crate) fn apply_controls(
+    db: &Connection,
+    k: &SessionKey,
+    custom: &mut ResolvedCustomization,
+) -> Result<()> {
+    config(db, k)?.customize(custom);
+    Ok(())
+}
 pub(crate) fn config(db: &Connection, k: &SessionKey) -> Result<Config> {
     let row = read_metadata(db, &storage(k))?;
     serde_json::from_value(row.get("config").cloned().unwrap_or(json!({})))
@@ -334,7 +343,9 @@ pub(crate) fn handle(
     if op == "stamp" {
         let row = read_metadata(db, &storage(&k))?;
         let pending = read_metadata(db, &format!("{}/pending", storage(&k)))?;
-        return Ok(json!({"stamp": direct::stamp(&read(db, &k)?, &row, &pending, db, &k)?}));
+        let defaults = super::playbook::panel_defaults(db, repo, &state.paths, &k)?;
+        let stamp = direct::stamp(&read(db, &k)?, &row, &pending, &defaults, db, &k)?;
+        return Ok(json!({ "stamp": stamp }));
     }
     let agents = super::settings::agents_here(repo)?;
     let (setup, stored) = super::settings::shared_setup_as_saved(db, &agents)?;
@@ -423,9 +434,12 @@ pub(crate) fn handle(
                 let applied = apply(db, &k, &current.config, &defaults, params, own)?;
                 if applied.changed {
                     write_config(db, &k, &applied.config, &current.first_request)?;
+                    if op == "set" && !own {
+                        crate::agent_controls::note_panel_switch(state, db, &k, &applied.answer);
+                    }
                 }
                 let mut answer = applied.answer.clone();
-                match direct::settle_pending(&pending, &current, &applied, &defaults, &rev) {
+                match direct::settle_pending(&pending, &current, &applied, &rev) {
                     direct::Pending::Clear => {
                         write_metadata(db, &pending_key, &json!({}))?;
                         answer["clearedProposal"] = json!(true);
@@ -604,7 +618,7 @@ pub(crate) fn handle(
             "changes": direct::changes_view(db, &k, &current.config)?,
         });
         if !k.1.is_empty() {
-            response["stamp"] = json!(direct::stamp(&current, &row, &pending, db, &k)?);
+            response["stamp"] = json!(direct::stamp(&current, &row, &pending, &defaults, db, &k)?);
         }
         if own {
             response["profiles"] = profiles;

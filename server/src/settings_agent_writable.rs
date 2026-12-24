@@ -155,7 +155,7 @@ const EDITED_ON_PAGE: &[(&str, &str, &str)] = &[
 /// What a refused change of the read-out settings answers, on this route and on the voice settings
 /// route (server/security_gates.rs): what was not done and where it is done, and nothing about who
 /// asked, since a check knows a caller only by what the request carries.
-pub(crate) const READ_OUT_NOT_CHANGED: &str = "What the voice agent reads out wasn't changed. Change it in Settings > Voice Agent, or in Settings > Voice on your phone.";
+pub(crate) const READ_OUT_NOT_CHANGED: &str = "What the voice agent reads out wasn't changed. Change it in Settings > Voice Agent, on this computer or your phone.";
 
 /// Added to a refusal when the request carried more than what was refused: a refused request
 /// saves none of it.

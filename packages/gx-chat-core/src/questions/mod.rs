@@ -36,6 +36,7 @@ pub mod page_export;
 pub mod page_import;
 pub mod pending_approval;
 pub mod permission_card;
+pub mod press_guard;
 pub mod recorded_answers;
 pub mod resource_index;
 pub mod resource_modal;

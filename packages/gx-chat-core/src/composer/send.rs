@@ -26,6 +26,7 @@ pub use terminal::*;
 
 use serde_json::{json, Value};
 
+use crate::composer::queue_press::{self, QueueMutation};
 use crate::composer::storage::{
     encode_stored_draft, StoredDraftRecord, DRAFTS_STORE, DRAFT_PARK_STORE, DRAFT_RECEIVE_STORE,
     DRAFT_SUBMITTED_STORE,
@@ -46,6 +47,8 @@ use crate::wire::ChatRpcMethod;
 /// One step of a submission, in the order the TypeScript runs it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SendPhase {
+    /// A page box's text goes to the app instead of the agent (`crate::composer::page_box`).
+    HandOver,
     /// The pictures still on their way into the chat box when Enter was pressed land first, and
     /// their references join the text (`crate::composer::attaching`).
     AwaitAttachments,
@@ -601,6 +604,14 @@ fn run_head(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
     match phase {
         // Answered above.
         SendPhase::AwaitAttachments => Vec::new(),
+        SendPhase::HandOver => {
+            let mut effects = vec![crate::composer::page_box::hand_over(state, submission)];
+            if let Some(submission) = state.composer.submitting.as_mut() {
+                submission.phases.remove(0);
+            }
+            effects.extend(run_head(state, context));
+            effects
+        }
         SendPhase::WriteDraft => {
             // A send that waited behind another can start after the user has typed the next
             // message under a new identity; the stored draft is that message now, not this one.
@@ -1240,23 +1251,34 @@ pub fn settle_queue_mutation(
     request_id: u64,
     outcome: &crate::wire::RpcOutcome,
 ) -> Option<Vec<Effect>> {
-    let (pending, removed) = state.composer.queue_mutation.clone()?;
-    if pending != request_id {
-        return None;
+    let at = state
+        .composer
+        .queue_mutations
+        .iter()
+        .position(|mutation| mutation.request_id == request_id)?;
+    let QueueMutation { removed, press, .. } = state.composer.queue_mutations.remove(at);
+    if let Some(press) = &press {
+        queue_press::answered(state, press);
     }
-    state.composer.queue_mutation = None;
     match outcome {
         crate::wire::RpcOutcome::Ok { result } => {
             if let Some(queue) = result.get("queue").and_then(Value::as_array) {
                 // `setQueuePrompts(result.queue)`: the answer's own array, equal or not.
                 let queue_version = result.get("queueVersion").and_then(Value::as_u64);
-                crate::session::apply::apply_server_queue_versioned(
-                    state,
-                    queue,
-                    queue_version,
-                    true,
-                );
+                // Without a version only the order of the calls says which queue is newer.
+                let late = queue_version.is_none() && request_id < state.composer.queue_answered;
+                let adopted = !late
+                    && crate::session::apply::apply_server_queue_versioned(
+                        state,
+                        queue,
+                        queue_version,
+                        true,
+                    );
+                if !adopted {
+                    queue_press::redraw(state, removed.as_deref());
+                }
             }
+            state.composer.queue_answered = state.composer.queue_answered.max(request_id);
             if let Some(removed) = removed.as_deref() {
                 crate::questions::forms::reopen_after_removed_answers(state, removed);
                 sends::drop_queued_send(state, removed);
@@ -1281,6 +1303,9 @@ pub fn settle_queue_mutation(
             }
             state.core.fail(message.clone(), code.clone());
         }
+    }
+    if let Some(press) = &press {
+        queue_press::settled(state, press);
     }
     Some(Vec::new())
 }

@@ -411,8 +411,8 @@ fn flag_map(keys: &BTreeSet<String>) -> Value {
     )
 }
 
-/// `normalizeProjectSessionSectionCollapseState`: Pinned, Sessions, and Autopilot (when open)
-/// are stored; every other heading takes the default the sidebar starts with. Autopilot is
+/// `normalizeProjectSessionSectionCollapseState`: Pinned, Sessions and Autopilot (when
+/// open) are stored; every other heading takes the default the sidebar starts with. Autopilot is
 /// collapsed unless stored open (Q5289, inputs.rs `SectionCollapse`).
 fn normalize_section_collapse(value: Option<&Value>) -> BTreeMap<String, SectionCollapse> {
     let Some(Value::Object(object)) = value else {

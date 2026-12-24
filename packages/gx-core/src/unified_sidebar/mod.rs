@@ -34,12 +34,13 @@ pub use build::{
 };
 pub(crate) use build::{space_of_group, unified_row_status};
 pub use choices::{
-    add_listed_worktrees, default_machine, filter_project_choices, move_project_choice_machine,
-    new_thread_start_heading, new_thread_start_rows, project_picker_row_of, project_picker_rows,
-    project_query_match, session_activity_ms, unified_new_session_target, unified_project_choices,
-    widen_filter_for_new_session, ActiveProject, NewThreadStartRow, ProjectChoiceInput,
-    ProjectPickerRow, UnifiedChoiceMachine, UnifiedChoiceMachineInput, UnifiedChoiceWorktree,
-    UnifiedNewSessionTarget, UnifiedProjectChoice, NEW_THREAD_START_ROWS_MAX,
+    add_listed_worktrees, default_machine, filter_project_choices, filtered_new_session_target,
+    move_project_choice_machine, new_thread_start_heading, new_thread_start_rows,
+    project_picker_row_of, project_picker_rows, project_query_match, session_activity_ms,
+    unified_new_session_target, unified_project_choices, widen_filter_for_new_session,
+    ActiveProject, NewThreadStartRow, ProjectChoiceInput, ProjectPickerRow, UnifiedChoiceMachine,
+    UnifiedChoiceMachineInput, UnifiedChoiceWorktree, UnifiedNewSessionTarget,
+    UnifiedProjectChoice, NEW_THREAD_START_ROWS_MAX,
 };
 pub use grouping::{group_unified_sidebar, move_unified_project, ordered_repo_keys, UnifiedGroup};
 pub use lanes::{unified_lane_inputs, unified_lane_menu_inputs};
@@ -61,5 +62,4 @@ pub use status_groups::{
     unified_list_settings, unified_tag_entries, GroupingPolicy, UnifiedByTags, UnifiedGroupHead,
     UnifiedTagEntry, UnifiedTagGroup, GROUPING_POLICY,
 };
-pub(crate) use tree::crew_team_status;
 pub use tree::{unified_coordinator_key, UnifiedCrew, UnifiedFolds};

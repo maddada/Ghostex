@@ -42,6 +42,13 @@ pub fn sizes(provider: &CloudProviderId) -> Vec<CloudBoxSize> {
             size(CloudProviderId::Boat, 8, 16, 0.072, false),
             size(CloudProviderId::Boat, 16, 32, 0.200, false),
         ],
+        // Standard shapes with the default disk. Agent 37 bills a month as 730 hours.
+        CloudProviderId::Agent37 => vec![
+            size(CloudProviderId::Agent37, 2, 4, 4.72 / 730.0, true),
+            size(CloudProviderId::Agent37, 4, 8, 9.28 / 730.0, false),
+            size(CloudProviderId::Agent37, 4, 16, 15.36 / 730.0, false),
+            size(CloudProviderId::Agent37, 4, 32, 27.52 / 730.0, false),
+        ],
         CloudProviderId::Other(_) => Vec::new(),
     }
 }

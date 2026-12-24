@@ -125,6 +125,7 @@ fn settle_with_ids(
                 answer.clone(),
                 next_request_id(),
             ) {
+                crate::extras::coordinator_board::draw_answers(state, context);
                 effects.extend(more);
             } else if let Some(more) =
                 crate::extras::autopilot::settle_toggle(state, *request_id, answer.clone())
@@ -197,7 +198,10 @@ fn settle_with_ids(
             } else if crate::extras::secret_requests::settle(state, *request_id, answer.clone()) {
             } else if crate::extras::composer_cards::settle_rpc(state, *request_id, answer.clone())
             {
-            } else if crate::extras::relayed_approvals::settle(state, *request_id, answer.clone()) {
+            } else if let Some(more) =
+                crate::extras::relayed_approvals::settle(state, *request_id, answer.clone())
+            {
+                effects.extend(more);
             } else if let Some(more) =
                 settle_terminal_tail_rpc(state, *request_id, answer, context.now_ms)
             {

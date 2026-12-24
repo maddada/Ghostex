@@ -1,4 +1,4 @@
-//! New lane: the row above the list, and the box it opens under itself, inside the sidebar. One
+//! New lane: the box its button in the sidebar's top row (navigation.rs) opens under that row. One
 //! field for what the user is working on; while they type, what could come along is offered with a
 //! tick (suggestions.rs).
 //!
@@ -23,13 +23,9 @@ use crate::app::helpers::*;
 use crate::app::native_sidebar::appearance::{
     SIDEBAR_NOTE_TEXT_SIZE, SIDEBAR_ROW_RADIUS, SidebarAppearance,
 };
-use crate::app::native_sidebar::focus_order::SidebarStopPlace;
-use crate::app::native_sidebar::menus;
-use crate::app::native_sidebar::session_list::{SESSION_HEIGHT, SESSION_INSET_X};
 use crate::app::window::native_modal_kit::{UI_RADIUS_PANEL, UI_RADIUS_SMALL, UI_TEXT_MIN};
 
-const STOP: &str = "flow-new-lane";
-/// The least width of the box, at 100%: that of its row in a sidebar of the usual width. The sidebar
+/// The least width of the box, at 100%: that of a sidebar of the usual width. The sidebar
 /// doesn't widen with the interface size, so there the box hangs over the islands.
 const BOX_WIDTH: f32 = 226.0;
 /// A box with less room than this leaves out the notes beside what it offers.
@@ -91,7 +87,7 @@ impl From<FlowFind> for Along {
                 FlowOfferOf::Project { chats, .. } => format!("{chats} chats"),
                 FlowOfferOf::Chat { lane, .. } => match lane {
                     Some(lane) => crate::app::screenshot_mode::masked_string(lane),
-                    None => ghostex_i18n::tr("Ungrouped").to_string(),
+                    None => ghostex_i18n::tr("No project").to_string(),
                 },
             },
             title: offer.title,
@@ -181,7 +177,7 @@ impl GhostexGpuiApp {
         let page = open.page.iter().map(|(id, title)| Along {
             id: id.clone(),
             title: title.clone(),
-            note: ghostex_i18n::tr("Ungrouped").to_string(),
+            note: ghostex_i18n::tr("No project").to_string(),
             of: None,
             sure: true,
         });
@@ -281,92 +277,49 @@ impl GhostexGpuiApp {
         cx.notify();
     }
 
-    /// The row, with the open box hanging under it.
-    pub(super) fn render_flow_new_lane_row(
+    /// A press on New lane in the sidebar's top row.
+    pub(in crate::app::native_sidebar) fn toggle_flow_new_lane(
+        &mut self,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        match self.native_sidebar.flow.new_lane.is_some() {
+            true => self.close_flow_new_lane(cx),
+            false => self.open_flow_new_lane(Vec::new(), window, cx),
+        }
+    }
+
+    /// The open box, hanging under the sidebar's top row, over what is there.
+    pub(in crate::app::native_sidebar) fn render_flow_new_lane_place(
         &self,
         appearance: &SidebarAppearance,
         window: &Window,
         cx: &mut gpui::Context<Self>,
-    ) -> AnyElement {
+    ) -> Option<AnyElement> {
+        self.native_sidebar.flow.new_lane.as_ref()?;
         let scale = appearance.scale;
         let insets = self.native_sidebar_side_insets(scale);
-        let open = self.native_sidebar.flow.new_lane.is_some();
-        let owner = menus::MenuOwner::default();
-        let row = h_flex()
-            .id("native-flow-new-lane")
-            .on_prepaint(menus::record_menu_owner(&owner))
-            .role(gpui::Role::Button)
-            .aria_label("New lane")
-            .aria_expanded(open)
-            .h(px(SESSION_HEIGHT * scale))
-            .pl(px(5.0 * scale))
-            .pr(px(6.0 * scale))
-            .gap(px(6.0 * scale))
-            .rounded(px(SIDEBAR_ROW_RADIUS * scale))
-            .font_weight(FontWeight::LIGHT)
-            .text_color(appearance.muted)
-            .hover(|row| row.bg(appearance.session_hover))
-            .when(open, |row| row.bg(appearance.session_hover))
-            .child(
-                div()
-                    .size(px(15.0 * scale))
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(titlebar_svg_icon(
-                        "titlebar/plus.svg",
-                        14.0 * scale,
-                        appearance.muted,
-                    )),
-            )
-            .child(ghostex_i18n::tr("New lane"))
-            .on_click(cx.listener(move |app, _: &ClickEvent, window, cx| {
-                cx.stop_propagation();
-                match open {
-                    true => app.close_flow_new_lane(cx),
-                    false => app.open_flow_new_lane(Vec::new(), window, cx),
-                }
-            }))
-            .map(|row| self.sidebar_focus_stop(row, STOP, SidebarStopPlace::Fixed, appearance, cx));
-        // In line with the rows of the list, whose own inset is `SESSION_INSET_X`.
-        let list =
-            crate::app::native_sidebar::render::native_sidebar_list_insets(insets, false, scale);
         // The floating sidebar ends at its own edge.
         let floats = self.sidebar_layout_collapsed();
         let least = px(BOX_WIDTH * scale).min(window.viewport_size().width * 0.6);
-        div()
-            .relative()
-            .w_full()
-            .flex_shrink_0()
-            .pl(px(list.left + SESSION_INSET_X * scale))
-            .pr(px(list.right + SESSION_INSET_X * scale))
-            .child(row)
-            .when(open, |place| {
-                place.child(
-                    gpui::deferred(
-                        div()
-                            .absolute()
-                            .top(px((SESSION_HEIGHT + 3.0) * scale))
-                            .left(px(list.left + SESSION_INSET_X * scale))
-                            .right(px(list.right + SESSION_INSET_X * scale))
-                            .when(!floats, |place| place.min_w(least))
-                            .child(self.render_flow_new_lane_box(owner, appearance, window, cx)),
-                    )
-                    .with_priority(15),
-                )
-            })
-            .into_any_element()
+        let place = div()
+            .absolute()
+            .top_full()
+            .left(px(insets.left))
+            .right(px(insets.right))
+            .when(!floats, |place| place.min_w(least))
+            .child(self.render_flow_new_lane_box(appearance, window, cx));
+        Some(gpui::deferred(place).with_priority(15).into_any_element())
     }
 
     fn render_flow_new_lane_box(
         &self,
-        row: menus::MenuOwner,
         appearance: &SidebarAppearance,
         window: &Window,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         let scale = appearance.scale;
+        let button = self.native_sidebar.flow.new_lane_button.clone();
         let offered = self.flow_new_lane_offers(cx);
         let Some(open) = &self.native_sidebar.flow.new_lane else {
             return div().into_any_element();
@@ -419,9 +372,9 @@ impl GhostexGpuiApp {
             .on_click(|_, _, cx| cx.stop_propagation())
             .on_mouse_down_out(
                 cx.listener(move |app, event: &gpui::MouseDownEvent, _, cx| {
-                    // A press on the row closes it by itself.
-                    let on_row = |row: Bounds<Pixels>| row.contains(&event.position);
-                    if !row.get().is_some_and(on_row) {
+                    // A press on the button closes it by itself.
+                    let on_button = |button: Bounds<Pixels>| button.contains(&event.position);
+                    if !button.get().is_some_and(on_button) {
                         app.close_flow_new_lane(cx);
                     }
                 }),

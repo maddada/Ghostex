@@ -71,6 +71,8 @@ pub enum SessionSortMode {
 #[serde(rename_all = "camelCase")]
 pub enum SectionId {
     Browser,
+    /// The threads of the chat a lane's header stands for (`lanes.rs`).
+    Threads,
     Pinned,
     /// Autopilot supervisor sessions lifted into Main Hub (`chief.rs`, `merged.rs`).
     Autopilot,
@@ -81,12 +83,15 @@ pub enum SectionId {
     Sessions,
     Parked,
     Snoozed,
+    /// Web pages without a lane.
+    Pages,
 }
 
 impl SectionId {
     /// Render order of the headings.
-    pub const ORDER: [SectionId; 8] = [
+    pub const ORDER: [SectionId; 10] = [
         SectionId::Browser,
+        SectionId::Threads,
         SectionId::Pinned,
         SectionId::Autopilot,
         SectionId::Drafts,
@@ -94,11 +99,13 @@ impl SectionId {
         SectionId::Sessions,
         SectionId::Parked,
         SectionId::Snoozed,
+        SectionId::Pages,
     ];
 
     pub fn as_str(self) -> &'static str {
         match self {
             SectionId::Browser => "browser",
+            SectionId::Threads => "threads",
             SectionId::Pinned => "pinned",
             SectionId::Autopilot => "autopilot",
             SectionId::Drafts => "drafts",
@@ -106,7 +113,15 @@ impl SectionId {
             SectionId::Sessions => "sessions",
             SectionId::Parked => "parked",
             SectionId::Snoozed => "snoozed",
+            SectionId::Pages => "pages",
         }
+    }
+
+    /// The section a renderer's command names.
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ORDER
+            .into_iter()
+            .find(|section| section.as_str() == id)
     }
 }
 
@@ -126,6 +141,10 @@ pub struct SectionCollapse {
     pub sessions: bool,
     pub parked: bool,
     pub snoozed: bool,
+    /// Not stored: the fold of the coordinator whose threads they are
+    /// (`SidebarCollapseState::expanded_coordinators`).
+    pub threads: bool,
+    pub pages: bool,
 }
 
 impl Default for SectionCollapse {
@@ -139,6 +158,8 @@ impl Default for SectionCollapse {
             sessions: false,
             parked: true,
             snoozed: true,
+            threads: true,
+            pages: false,
         }
     }
 }
@@ -154,6 +175,8 @@ impl SectionCollapse {
             SectionId::Sessions => self.sessions,
             SectionId::Parked => self.parked,
             SectionId::Snoozed => self.snoozed,
+            SectionId::Threads => self.threads,
+            SectionId::Pages => self.pages,
         }
     }
 
@@ -167,6 +190,8 @@ impl SectionCollapse {
             SectionId::Sessions => self.sessions = collapsed,
             SectionId::Parked => self.parked = collapsed,
             SectionId::Snoozed => self.snoozed = collapsed,
+            SectionId::Threads => self.threads = collapsed,
+            SectionId::Pages => self.pages = collapsed,
         }
     }
 }
@@ -557,8 +582,7 @@ pub struct SidebarSettings {
     pub unified_project_order: Vec<String>,
     /// The Project sidebar leaves out projects with no sessions (`sidebarHideProjectsWithoutSessions`).
     pub hide_projects_without_sessions: bool,
-    /// The home project (Main Hub's group) shows at the top of every Space
-    /// (`chiefShowOnAllSpaces`); off, only at the top of its own Space.
+    /// Ghostex AI shows at the top of every Space (`chiefShowOnAllSpaces`); off, only at Home.
     pub chief_show_on_all_spaces: bool,
     /// The Spaces row leads with the Active projects star (`sidebarActiveProjects`, on by
     /// default; `active_projects.rs`).
@@ -918,6 +942,9 @@ pub struct SidebarHostInputs {
     pub merge_machines: bool,
     /// This computer's home folder, which the project tooltip writes as `~`.
     pub home_folder: Option<String>,
+    /// Where the user put chats (`placed_chats.rs`), for the list the sidebar draws. A list built
+    /// from this one (`neutral_indicator_inputs`) has every chat with its project.
+    pub chat_places: Option<std::sync::Arc<crate::flow_lanes::FlowDocument>>,
 }
 
 impl SidebarHostInputs {
