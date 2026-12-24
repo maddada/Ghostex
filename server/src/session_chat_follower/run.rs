@@ -278,6 +278,13 @@ pub async fn run_session_chat_follower(
                 .await
                 .ok()
                 .flatten();
+                if let Some(path) = resolved.as_deref() {
+                    crate::joined_chat::registry::note_file(
+                        &config.project_id,
+                        &config.session_id,
+                        path,
+                    );
+                }
                 last_resolved_identity = Some(current_identity_key);
                 next_transcript_resolve_at = if resolved.is_none() {
                     Some(std::time::Instant::now() + resolve_delay)
@@ -384,13 +391,48 @@ pub async fn run_session_chat_follower(
                     )
                     || (detection.attempted && !published_screen_probed)
                     || (detection.captured && detection.agent_gone != published_agent_gone);
+                // A chat whose new agent has written nothing yet already has its earlier part.
+                let joined_history =
+                    crate::joined_chat::registry::history(&config.project_id, &config.session_id);
+                if let Some(history) = joined_history.clone().filter(|_| !emitted_starting) {
+                    let limit = config.limit;
+                    let tail = tokio::task::spawn_blocking(move || {
+                        let mut tail = SessionChatTailFileResult::default();
+                        crate::session_chat_fork_stitch::stitch_session_chat_snapshot(
+                            transcript_agent,
+                            &history,
+                            limit,
+                            &mut tail,
+                        )
+                        .map(|()| tail)
+                    })
+                    .await;
+                    if let Ok(Ok(tail)) = tail {
+                        emit_snapshot_frame(
+                            &emit,
+                            &config,
+                            &stream,
+                            epoch,
+                            "sessionChatSnapshot",
+                            &tail,
+                            None,
+                            live.working,
+                            detection.options.as_ref(),
+                            SessionChatScreenState::default(),
+                        );
+                    }
+                }
                 if !emitted_starting || starting_changed {
                     emit_state_frame(
                         &emit,
                         &config,
                         &stream,
                         epoch,
-                        SessionChatStatus::Starting,
+                        if joined_history.is_some() {
+                            SessionChatStatus::Ready
+                        } else {
+                            SessionChatStatus::Starting
+                        },
                         live.prompt.as_ref(),
                         Some(live.working),
                         detection.options.as_ref(),
@@ -470,6 +512,7 @@ pub async fn run_session_chat_follower(
         }
 
         let path = resolved.clone().expect("resolved transcript path");
+        let joined_path = path.clone();
         let drain_limit = config.limit;
         let drain_want_snapshot = want_snapshot;
         let mut drain_state = std::mem::replace(&mut file_state, FollowerFileState::new());
@@ -532,6 +575,7 @@ pub async fn run_session_chat_follower(
                 );
                 crate::session_chat_history::hide_version_updates(&mut tail.messages);
                 crate::session_chat_history::hide_version_updates(&mut appended);
+                crate::joined_chat::settle_live(&joined_path, &mut appended);
                 let frame_type = if want_snapshot {
                     "sessionChatSnapshot"
                 } else {
@@ -670,6 +714,7 @@ pub async fn run_session_chat_follower(
                     let last_index = batches.len() - 1;
                     for (index, mut batch) in batches.into_iter().enumerate() {
                         crate::session_chat_history::hide_version_updates(&mut batch);
+                        crate::joined_chat::settle_live(&joined_path, &mut batch);
                         transcript_prompt.advance(&batch);
                         let batch_lifecycle = if index == last_index {
                             lifecycle.as_ref()

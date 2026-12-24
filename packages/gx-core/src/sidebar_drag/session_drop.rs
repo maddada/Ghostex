@@ -4,7 +4,7 @@
 //! CDXC:Sidebar 2026-10-01 DECISION:
 //! User: "When I drag a session between sessions into Pinned, it's not added to Pinned at the position I dropped it, and we don't show the drop line for it", and "make sure drop lines work perfectly in the sidebar". A session dropped on a row of another section of its group (`moveSessionToSection`) still takes that section's flags (CDXC:Sidebar 2026-09-24 in native_sidebar/section_move.rs), and a drop into Pinned now also lands at the drop position: before or after the hovered pinned row, or at the end of Pinned when dropped on the heading. The pin carries the `sidebarOrder` the order write gives the row, so gxserver's pin-at-the-bottom rule (CDXC:Sessions 2026-09-29) cannot overtake the order write whichever call lands first. The drop line is drawn from [`SessionDrop::landing`], which lays the group out again with the drop's writes applied, so it shows where the row really lands; a drop that moves nothing draws no line.
 //!
-//! SEE-ALSO: packages/gx-core/src/sidebar_drag/session_handoff.rs (a drop on another project),
+//! SEE-ALSO: packages/gx-core/src/sidebar_drag/session_to_project.rs (a drop on another project),
 //! packages/gx-core/src/sidebar_view/drop_landing.rs,
 //! apps/desktop/src/app/native_sidebar/drag.rs, apps/desktop/src/app/native_sidebar/section_move.rs.
 
@@ -17,8 +17,10 @@ use crate::sidebar_view::{
 };
 
 use super::inventory::{group_by_id, group_of_session};
-use super::session_handoff::{check_session_handoff, SessionHandoffCheck, SessionHandoffDrop};
 use super::session_move::plan_session_move;
+use super::session_to_project::{
+    check_session_to_project, SessionToProject, SessionToProjectCheck,
+};
 
 /// What a session drop does, and where the row ends up.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -31,9 +33,9 @@ pub struct SessionDrop {
     /// The command as planned: a drop on a row of a coordinator's tree aims at the coordinator
     /// (`SidebarViewModel::tree_drop_target`), so this is what the host must perform.
     pub command: Value,
-    /// The drop hands the session over to a new one in another project instead of moving a row:
-    /// no messages and no landing, and the host asks first.
-    pub handoff: Option<SessionHandoffDrop>,
+    /// The drop takes the chat to another project instead of moving a row in its own: no messages
+    /// and no landing, and gxserver does the move.
+    pub to_project: Option<SessionToProject>,
 }
 
 /// Whether this payload is one [`plan_session_drop`] answers.
@@ -54,7 +56,7 @@ pub fn plan_session_drop(
 ) -> Option<SessionDrop> {
     let session_id = command.get("sessionId")?.as_str()?;
     // A pinned row next to another pinned row of the same drawn list, whatever project or machine
-    // each is from (pinned_order.rs); ahead of the handoff check, which refuses a folded worktree
+    // each is from (pinned_order.rs); ahead of the check for another project, which refuses a folded worktree
     // row inside its parent.
     if let Some(drop) = plan_drawn_pinned_move(inputs, model, command) {
         return drop;
@@ -63,27 +65,27 @@ pub fn plan_session_drop(
         return drop;
     }
     // Ahead of every move rule below, which would refuse a row leaving its project.
-    match check_session_handoff(core, inputs, command) {
-        SessionHandoffCheck::Handoff(handoff) => {
+    match check_session_to_project(core, inputs, command) {
+        SessionToProjectCheck::Move(to_project) => {
             return Some(SessionDrop {
                 messages: Vec::new(),
                 landing: None,
                 command: command.clone(),
-                handoff: Some(handoff),
+                to_project: Some(to_project),
             });
         }
-        SessionHandoffCheck::Refused(_) => return None,
-        SessionHandoffCheck::NotAcross => {}
+        SessionToProjectCheck::Refused(_) => return None,
+        SessionToProjectCheck::NotAcross => {}
     }
     let mut command = command.clone();
     // A section heading of another project aims at that project and at nothing else; one of
     // another group of the row's own project takes the row into that group.
-    if command.get("handoffOnly").and_then(Value::as_bool) == Some(true) {
+    if command.get("overHeading").and_then(Value::as_bool) == Some(true) {
         if !heading_takes_row_into_group(core, inputs, &command, session_id) {
             return None;
         }
         if let Some(object) = command.as_object_mut() {
-            object.remove("handoffOnly");
+            object.remove("overHeading");
             object.remove("headingSection");
         }
     }
@@ -117,7 +119,7 @@ pub fn plan_session_drop(
         messages,
         landing,
         command,
-        handoff: None,
+        to_project: None,
     })
 }
 
@@ -247,7 +249,7 @@ fn plan_drawn_pinned_move(
             unchanged: false,
         }),
         command: planned,
-        handoff: None,
+        to_project: None,
     }))
 }
 
@@ -375,7 +377,7 @@ fn plan_drawn_manual_move(
             unchanged: false,
         }),
         command: planned,
-        handoff: None,
+        to_project: None,
     }))
 }
 
