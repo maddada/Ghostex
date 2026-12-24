@@ -48,7 +48,7 @@ const DOT_OPACITY: f32 = 0.55;
 /// can't be reached no longer counts, where before every computer tab in the sidebar did. The
 /// desktop works it out where it rebuilds the machine tabs (gx_store/remote_clients.rs), into
 /// `session_directory::mark_this_computer`, which every place that draws the dot asks.
-pub(crate) fn with_here_dot_at(
+pub(crate) fn with_here_dot(
     icon: impl IntoElement,
     size: f32,
     scale: f32,
@@ -78,17 +78,6 @@ pub(crate) fn with_here_dot_at(
                 .bg(muted.opacity(DOT_OPACITY)),
         )
         .into_any_element()
-}
-
-/// [`with_here_dot_at`] at its usual gap.
-pub(crate) fn with_here_dot(
-    icon: impl IntoElement,
-    size: f32,
-    scale: f32,
-    here: bool,
-    muted: Hsla,
-) -> AnyElement {
-    with_here_dot_at(icon, size, scale, here, muted, DOT_GAP)
 }
 
 /// A computer's icon with its letters (`size` px where it has none, zoomed), and the dot of
@@ -135,7 +124,7 @@ pub(crate) fn computer_icon_in(
     div()
         .flex_shrink_0()
         .my(px((size - width) / 2.0))
-        .child(with_here_dot_at(
+        .child(with_here_dot(
             // The mark's own margins are taken by this box.
             div()
                 .size(px(width))

@@ -704,10 +704,10 @@ impl NativeChatView {
             .is_some_and(|(_, _, others)| others);
         let list = |machines: bool, name: String| {
             let opens = !machines || elsewhere;
-            let path = if machines {
+            let place_icon = if machines {
                 machine_icon(pill)
             } else {
-                icon_path("folder")
+                ComputerGlyph::bare("titlebar/folder.svg")
             };
             div()
                 .id(if machines {
@@ -736,13 +736,7 @@ impl NativeChatView {
                             this.open_place_list(machines, cx);
                         }))
                 })
-                .child(
-                    svg()
-                        .path(path)
-                        .size(px(14.0 * s))
-                        .flex_shrink_0()
-                        .text_color(ink.secondary),
-                )
+                .child(place_icon.element_in(14.0 * s, s, ink.secondary, super::fonts::CHAT_MONO))
                 .child(
                     div()
                         .min_w_0()

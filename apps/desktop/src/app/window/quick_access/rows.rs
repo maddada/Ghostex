@@ -112,7 +112,7 @@ fn glyph_tile(p: &QuickAccessPalette, icon: &QuickAccessIcon) -> AnyElement {
 
 /// Title and muted subtitle on one baseline. The subtitle gives way first.
 fn row_text(p: &QuickAccessPalette, title: &str, subtitle: &str) -> gpui::Div {
-    row_text_marked(p, title, subtitle, &QuickAccessIcon::None, &[])
+    row_text_marked(p, title, subtitle, &QuickAccessIcon::None, "", &[])
 }
 
 /// An armed row's "Are you sure?" (gx-core confirm_in_place.rs): in the destructive red, bold,
