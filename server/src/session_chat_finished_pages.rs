@@ -102,13 +102,21 @@ fn title_version(title: &str) -> Option<String> {
     (!early.is_match(rest)).then(|| found[1].to_string())
 }
 
-/// The pull requests the page names, as addresses: its links, and every other "PR #12", "PR 12" and
-/// "#12" in its text and questions, taken as one of `repo`.
+/// The pull requests the page asks about, as addresses: the ones its questions name when each names
+/// its own (the page may mention issues and other work), else every one on the page, in links and as
+/// "PR #12", "PR 12" and "#12", taken as one of `repo`.
 fn pull_requests(page: &PageAsks, markup: &str, repo: Option<&str>) -> Vec<String> {
     static ANCHOR: OnceLock<Regex> = OnceLock::new();
     static LINK: OnceLock<Regex> = OnceLock::new();
     static TAG: OnceLock<Regex> = OnceLock::new();
-    static NUMBER: OnceLock<Regex> = OnceLock::new();
+    let in_questions: Vec<Vec<String>> = page
+        .questions
+        .iter()
+        .map(|question| numbered(&question.title, repo))
+        .collect();
+    if in_questions.iter().all(|named| !named.is_empty()) {
+        return in_questions.concat();
+    }
     let link = regex(&LINK, r"github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)");
     let mut found: Vec<String> = Vec::new();
     let mut add = |url: String| {
@@ -137,21 +145,27 @@ fn pull_requests(page: &PageAsks, markup: &str, repo: Option<&str>) -> Vec<Strin
             text.push_str(&answer.label);
         }
     }
-    let number = regex(
-        &NUMBER,
-        r"(?i)\b(?:PRs?|pull requests?)\s*#?(\d+)\b|(?:^|[\s(,/])#(\d+)\b",
-    );
-    for number in number.captures_iter(&text) {
-        let Some(number) = number.get(1).or_else(|| number.get(2)) else {
-            continue;
-        };
-        // A number whose repository is not known cannot be looked up, so the page stays.
-        add(match repo {
-            Some(repo) => format!("https://github.com/{repo}/pull/{}", number.as_str()),
-            None => String::new(),
-        });
+    for url in numbered(&text, repo) {
+        add(url);
     }
     found
+}
+
+/// The pull requests `text` names by number, as addresses in `repo`.
+fn numbered(text: &str, repo: Option<&str>) -> Vec<String> {
+    static NUMBER: OnceLock<Regex> = OnceLock::new();
+    regex(
+        &NUMBER,
+        r"(?i)\b(?:PRs?|pull requests?)\s*#?(\d+)\b|(?:^|[\s(,/])#(\d+)\b",
+    )
+    .captures_iter(text)
+    .filter_map(|found| found.get(1).or_else(|| found.get(2)))
+    // A number whose repository is not known cannot be looked up, so the page stays.
+    .map(|number| match repo {
+        Some(repo) => format!("https://github.com/{repo}/pull/{}", number.as_str()),
+        None => String::new(),
+    })
+    .collect()
 }
 
 /// Why the page's question is over, in the words of its Recent row, or `None` while it is not
@@ -402,6 +416,12 @@ mod tests {
         let named = question("What should happen with PR #1756?", &["Merge it", "Wait"]);
         assert_eq!(
             over("Windows popups", &named, &[(1756, 2_000)], &[]).as_deref(),
+            Some("Merged")
+        );
+        // Its question names the one it is about; the issues it mentions do not matter.
+        let issues = format!("Fixes #1739 and #1743.{named}");
+        assert_eq!(
+            over("Windows popups", &issues, &[(1756, 2_000)], &[]).as_deref(),
             Some("Merged")
         );
         let choice = format!(
