@@ -61,9 +61,6 @@ pub(crate) struct GpuiRemoteGxserverCapabilities {
     /// The daemon says it cannot resolve its session host, so no session can start there. An older
     /// answer without the tool list reads as not missing.
     pub(crate) zmx_missing: bool,
-    /// The daemon keeps a handed-off orchestrator's staged draft for its Chat box instead of typing
-    /// it into the terminal while `/ghostex-coordinator` starts (`coordinatorHandoffDraft`).
-    pub(crate) coordinator_handoff_draft: bool,
     /// The daemon has Remote screen's calls (`remoteScreen`); whether it is turned on there is
     /// its `/api/remoteScreenStatus` (app/remote_screen_state.rs).
     pub(crate) remote_screen: bool,
@@ -167,13 +164,6 @@ pub(crate) struct GpuiRemoteGxserverRequestTarget {
     /// This app's own id for the machine (its settings), which names the app's owner key and
     /// owner session there (app/owner_security); never taken from the machine.
     pub(crate) machine_id: String,
-}
-
-impl GpuiRemoteGxserverRequestTarget {
-    /// The daemon can take a handed-off orchestrator's draft (`coordinatorHandoffDraft`).
-    pub(crate) fn stages_coordinator_handoff_draft(&self) -> bool {
-        self.capabilities.coordinator_handoff_draft
-    }
 }
 
 /// CDXC:RemoteMachines 2026-09-25 WHY:

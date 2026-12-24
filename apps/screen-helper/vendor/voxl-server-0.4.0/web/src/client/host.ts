@@ -17,7 +17,11 @@ import type { Clipboard } from './clipboard';
 import type { HostFrame } from './frame';
 import type { KeyboardController } from './keyboard';
 import type { Mic } from './mic';
-import type { PointerController, ScrollStripRect } from './pointer';
+import type {
+	PointerController,
+	ScrollStripRect,
+	WheelDevice,
+} from './pointer';
 import type { Zoom } from './zoom';
 
 interface MenuItem {
@@ -54,6 +58,10 @@ type HostCommand =
 	| { t: 'clipboardGet'; id: string }
 	/** Configure trackpad pointer speed (0.5..2.0) and zoomed-view cursor follow. */
 	| { t: 'pointer'; speed?: number; follow?: boolean }
+	/** Send a mouse wheel's or a trackpad's scrolling the other way around. */
+	| { t: 'scrolling'; reverseMouse: boolean; reverseTrackpad: boolean }
+	/** What the wheel events that follow come from, where the app knows (macOS). */
+	| { t: 'wheelDevice'; device: WheelDevice }
 	/** Position and size the hosted picture viewport (`#gx-frame`), optionally with typing focusZoom. */
 	| {
 			t: 'frame';
@@ -580,6 +588,15 @@ export function createHost(app: App, deps: HostDeps) {
 			}
 			case 'pointer':
 				pointer.setPointer(c.speed, c.follow);
+				break;
+			case 'scrolling':
+				pointer.setReverseScrolling(
+					c.reverseMouse === true,
+					c.reverseTrackpad === true
+				);
+				break;
+			case 'wheelDevice':
+				pointer.setWheelDevice(c.device);
 				break;
 			case 'frame':
 				if (

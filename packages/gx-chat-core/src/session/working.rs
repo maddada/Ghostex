@@ -126,8 +126,17 @@ pub fn merge_status(
 }
 
 fn has_optimistic_send(state: &crate::state::ChatState) -> bool {
+    // A message whose Unsend just ran out is choosing how it goes (send, queue, interrupt): its own
+    // bubble is not a turn that runs.
+    let leaving = state
+        .composer
+        .unsend
+        .leaving
+        .as_ref()
+        .and_then(|leaving| leaving.pending_id.as_deref());
     state.pending.sends.iter().any(|entry| {
         entry.queued_prompt_id.is_none()
+            && leaving != Some(entry.id.as_str())
             && !state.composer.unsend.holds_echo(&entry.id)
             && !super::sends::native_antigravity_follow_up(state, entry)
     })

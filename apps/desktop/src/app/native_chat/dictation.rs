@@ -421,6 +421,8 @@ impl NativeChatView {
                 }
                 cx.notify();
             }
+            // Its card has the Allow button.
+            DictateEvent::MicrophoneNotAllowed => cx.notify(),
         });
         cx.observe(&dictate, |_, _, cx| cx.notify()).detach();
         self.dictation = Some(DictationControl {
@@ -1100,6 +1102,33 @@ impl NativeChatView {
                         _ => cx.emit(NativeChatEvent::Host(open_voice_models())),
                     }))
                     .into_any_element(),
+            );
+        }
+        if cfg!(target_os = "macos") && failure.code == crate::app::voice_agent::MICROPHONE_REFUSED
+        {
+            footer.push(
+                self.tone_button(
+                    "dictation-allow",
+                    "Allow",
+                    None,
+                    ToneButton::Primary,
+                    None,
+                    false,
+                    p,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if let Some(control) = this.dictation.as_ref() {
+                        control
+                            .dictate
+                            .clone()
+                            .update(cx, |dictate, cx| dictate.cancel(cx));
+                    }
+                    cx.emit(NativeChatEvent::Host(json!({
+                        "type": "allowMacPermission",
+                        "id": "microphone",
+                    })));
+                }))
+                .into_any_element(),
             );
         }
         if let Some((label, provider)) = actions.key {

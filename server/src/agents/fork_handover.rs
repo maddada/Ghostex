@@ -3,7 +3,8 @@
 //! (`prompts_and_answers`, last N user messages + agent turn-ending messages), starts a new
 //! session of the same agent in the same folder (and same model where possible) with that
 //! handover draft staged, and links it as a fork of the original session so it appears in the
-//! Branches list and supports Bring back to parent.
+//! Branches list and supports Bring back to parent. A chat that changed its agent
+//! (joined_chat/fork_at.rs) shows the conversation up to that message instead of the draft.
 
 use std::path::PathBuf;
 
@@ -25,6 +26,27 @@ use crate::zmx::{dispatch_zmx_lifecycle_endpoint, ZmxServerContext};
 pub(crate) const FORK_BASE_TURN_COUNT_KEY: &str = "forkBaseTurnCount";
 /// Runtime key pointing at the markdown handover file that seeded a handover-based fork.
 pub(crate) const FORK_SEED_EXPORT_PATH_KEY: &str = "forkSeedExportPath";
+
+/// What the fork starts with.
+struct Seed {
+    /// The message staged in its box.
+    draft: Option<String>,
+    export_path: Option<String>,
+    model: Option<String>,
+    /// The turns it shows that are not its own.
+    base_turns: usize,
+    turns: usize,
+    kept_turns: usize,
+}
+
+impl Seed {
+    fn write_to(&self, runtime: &mut Map<String, Value>) {
+        if let Some(path) = &self.export_path {
+            runtime.insert(FORK_SEED_EXPORT_PATH_KEY.to_string(), json!(path));
+        }
+        runtime.insert(FORK_BASE_TURN_COUNT_KEY.to_string(), json!(self.base_turns));
+    }
+}
 
 /// Starts a handover-seeded fork at `message_id` for any non-Claude agent.
 pub(crate) fn fork_session_at_message_via_handover(
@@ -48,35 +70,64 @@ pub(crate) fn fork_session_at_message_via_handover(
         .unwrap_or_else(|| "Terminal Session".to_string());
     let project_title = read_text_value(project, "name").unwrap_or_default();
 
-    // Reuse the existing handover preset and default turn limit: last N user messages plus the
-    // agent's turn-ending messages up to `message_id`.
-    let selection = SessionTranscriptExportSelection::prompts_and_answers()
-        .with_last_turns(Some(
-            ghostex_gx_core::handoff_prefs::HANDOFF_HISTORY_DEFAULT_TURNS,
-        ))
-        .with_up_to_message_id(Some(message_id.to_string()));
-    let outcome = export_session_transcript(&SessionTranscriptExportRequest {
-        agent: transcript_agent.as_deref(),
-        agent_session_id: agent_session_id.as_deref(),
-        agent_session_path: agent_session_path.as_deref(),
-        session_id: &lifecycle.session_id,
-        session_title: Some(&source_title),
-        exports_dir: &exports_dir,
-        selection: Some(&selection),
-        data_dir: Some(&paths.app_data_dir),
-        project_path: project_path.as_deref(),
-    })
-    .map_err(|error| DomainStateError {
-        code: error.code(),
-        message: error.to_string(),
-    })?;
+    let joined = crate::joined_chat::fork_at::seed(
+        &paths.app_data_dir,
+        source_session,
+        message_id,
+        project_path.as_deref(),
+    )?;
+    let seed = match &joined {
+        Some(seed) => Seed {
+            draft: None,
+            export_path: seed
+                .handover
+                .as_ref()
+                .map(|path| path.to_string_lossy().into_owned()),
+            model: None,
+            base_turns: seed.joined.turns,
+            turns: seed.joined.turns,
+            kept_turns: seed.joined.turns,
+        },
+        None => {
+            // Reuse the existing handover preset and default turn limit: last N user messages plus the
+            // agent's turn-ending messages up to `message_id`.
+            let selection = SessionTranscriptExportSelection::prompts_and_answers()
+                .with_last_turns(Some(
+                    ghostex_gx_core::handoff_prefs::HANDOFF_HISTORY_DEFAULT_TURNS,
+                ))
+                .with_up_to_message_id(Some(message_id.to_string()));
+            let outcome = export_session_transcript(&SessionTranscriptExportRequest {
+                agent: transcript_agent.as_deref(),
+                agent_session_id: agent_session_id.as_deref(),
+                agent_session_path: agent_session_path.as_deref(),
+                session_id: &lifecycle.session_id,
+                session_title: Some(&source_title),
+                exports_dir: &exports_dir,
+                selection: Some(&selection),
+                data_dir: Some(&paths.app_data_dir),
+                project_path: project_path.as_deref(),
+            })
+            .map_err(|error| DomainStateError {
+                code: error.code(),
+                message: error.to_string(),
+            })?;
 
-    let export_path_str = outcome.path.to_string_lossy().to_string();
-    let draft = ghostex_gx_core::session_handoff::handoff_draft(
-        &export_path_str,
-        &source_title,
-        &project_title,
-    );
+            let export_path_str = outcome.path.to_string_lossy().to_string();
+            let draft = ghostex_gx_core::session_handoff::handoff_draft(
+                &export_path_str,
+                &source_title,
+                &project_title,
+            );
+            Seed {
+                draft: Some(draft),
+                export_path: Some(export_path_str),
+                model: outcome.model,
+                base_turns: 0,
+                turns: outcome.turns,
+                kept_turns: outcome.kept_turns,
+            }
+        }
+    };
 
     let resume_plan = build_agent_resume_plan(project, source_session, settings);
     let agent_id = read_text_value(source_session, "agentId")
@@ -101,7 +152,7 @@ pub(crate) fn fork_session_at_message_via_handover(
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(str::to_string)
-        .or_else(|| outcome.model.clone());
+        .or_else(|| seed.model.clone());
     let effort = resume_plan
         .get("acpEffort")
         .and_then(Value::as_str)
@@ -117,8 +168,7 @@ pub(crate) fn fork_session_at_message_via_handover(
         cwd.as_deref(),
         &source_title,
         message_id,
-        &export_path_str,
-        &draft,
+        &seed,
         source_runtime,
         is_acp_source,
     );
@@ -161,11 +211,10 @@ pub(crate) fn fork_session_at_message_via_handover(
             json!(lifecycle.session_id),
         );
         runtime.insert("forkedAtMessageId".to_string(), json!(message_id));
-        runtime.insert(
-            FORK_SEED_EXPORT_PATH_KEY.to_string(),
-            json!(export_path_str),
-        );
-        runtime.insert(FORK_BASE_TURN_COUNT_KEY.to_string(), json!(0));
+        seed.write_to(runtime);
+        if let Some(joined) = &joined {
+            joined.joined.write_to(runtime);
+        }
         runtime.insert("titleSource".to_string(), json!("placeholder"));
         runtime.insert(
             "gxserverForkInitialRenameStatus".to_string(),
@@ -191,9 +240,9 @@ pub(crate) fn fork_session_at_message_via_handover(
             to_agent: agent_label,
             mode: "fork_at_message",
             preset: "prompts_and_answers",
-            from_turn_count: outcome.turns,
-            exported_turns: outcome.kept_turns,
-            export_path: Some(&export_path_str),
+            from_turn_count: seed.turns,
+            exported_turns: seed.kept_turns,
+            export_path: seed.export_path.as_deref(),
         },
     );
 
@@ -226,7 +275,7 @@ pub(crate) fn fork_session_at_message_via_handover(
                 "provider": provider.result,
                 "session": session,
                 "sourceSession": source_session,
-                "handoverPath": export_path_str,
+                "handoverPath": seed.export_path,
             }
         }),
     })
@@ -241,20 +290,17 @@ fn build_handover_fork_create_params(
     cwd: Option<&str>,
     source_title: &str,
     message_id: &str,
-    export_path_str: &str,
-    draft: &str,
+    seed: &Seed,
     source_runtime: Option<&Map<String, Value>>,
     is_acp_source: bool,
 ) -> Map<String, Value> {
     let mut runtime = Map::new();
-    runtime.insert(FIRST_USER_INPUT_DRAFT_KEY.to_string(), json!(draft));
+    if let Some(draft) = &seed.draft {
+        runtime.insert(FIRST_USER_INPUT_DRAFT_KEY.to_string(), json!(draft));
+    }
     runtime.insert("forkedFromSessionId".to_string(), json!(source_session_id));
     runtime.insert("forkedAtMessageId".to_string(), json!(message_id));
-    runtime.insert(
-        FORK_SEED_EXPORT_PATH_KEY.to_string(),
-        json!(export_path_str),
-    );
-    runtime.insert(FORK_BASE_TURN_COUNT_KEY.to_string(), json!(0));
+    seed.write_to(&mut runtime);
     runtime.insert("forkFirstPromptAutoTitlePending".to_string(), json!(true));
     runtime.insert("titleSource".to_string(), json!("placeholder"));
     if let Some(source_rt) = source_runtime {

@@ -34,7 +34,7 @@ and a lot of bugs … i dont know why we want to ban agents from doing everythin
 3. **Everything else just works** for you, your devices and your agents: settings, connected
    computers, GBots, Autopilot, Cloud Boxes, teams, extensions, secret providers, full access and
    steering other sessions never ask and are never refused because the caller is an agent.
-4. **One switch, off by default:** Settings > Permissions, "Require Touch ID or your password to
+4. **One switch, off by default:** Settings > Agent Permissions, "Require Touch ID or your password to
    approve" (`approvalsRequirePresence`, per platform; the phone's "Require Face ID to approve" on
    the computer's page under Machines). It is a check the approving device makes itself before it
    sends the same plain approval; gxserver keeps it per computer and reports it as
@@ -519,7 +519,7 @@ test key in `GHOSTEX_COMPONENT_SIGNING_PUBLIC_KEY`) to test against a local copy
 
 - The macOS approver key is a Keychain key behind Touch ID, not a Secure Enclave key (user
   decision 1A of the follow-up: revisit with a `keychain-access-groups` entitlement later).
-- Settings > Permissions lists the security log, not the approver keys or pending requests; pending
+- Settings > Agent Permissions lists the security log, not the approver keys or pending requests; pending
   requests show as cards on the desktop and in the phone's Approvals screen.
 - `/api/terminal` still opens for the token file, so a token-file caller can attach to any
   session's terminal and type there without the approval `/api/sendSessionText` asks for. This is

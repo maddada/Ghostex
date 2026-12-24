@@ -50,7 +50,13 @@ impl FlowLayout {
         let mut starts = Vec::with_capacity(view.rows.len() + 1);
         let mut y = 0.0;
         for (index, row) in view.rows.iter().enumerate() {
-            let (above, height, below) = measure(row, view.extra_lines(index));
+            let (mut above, height, below) = measure(row, view.extra_lines(index));
+            // The first heading of a lane stands right under the lane's own row.
+            let on_top = index.checked_sub(1).map(|above| &view.rows[above]);
+            if matches!((on_top, row), (Some(FlowRow::Lane(_)), FlowRow::Heading(heading)) if heading.fold != FlowFold::Ungrouped)
+            {
+                above = 0.0;
+            }
             starts.push(y);
             tops.push(y + above);
             heights.push(height);

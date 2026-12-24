@@ -191,6 +191,9 @@ pub(crate) fn composer_draft_dot(indent: f32, scale: f32) -> gpui::Div {
 /// Flow's list have it (flow/state.rs): Ghostex Classic has a heading over such rows instead.
 pub(super) const PUT_AWAY: &str = "putAway";
 
+/// A row right under the Pinned heading of a lane in Ghostex Flow, so it shows no pin.
+pub(super) const UNDER_PINNED: &str = "underPinned";
+
 /// What stands at the end of a row for a chat the user put away: when it wakes, as in the Unified
 /// sidebar's Snoozed shelf, or the icon of Park.
 pub(super) fn put_away_mark(
