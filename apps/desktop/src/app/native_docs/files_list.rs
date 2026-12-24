@@ -201,6 +201,25 @@ impl GhostexGpuiApp {
                 .chain([tree])
                 .collect()
         };
+        let radius = px(crate::app::floating_reveal::model::FLOATING_PANEL_CORNER_RADIUS);
+        // The floating list has a window of its own, so under an art theme it paints the frosted
+        // artwork itself, in line with the main window's (helpers/floating_glass.rs). Without it
+        // the list was a pale wash over whatever lay behind the window.
+        let art = (floating && p.glass)
+            .then(|| {
+                let origin = self.native_docs_drawer_origin();
+                crate::app::helpers::floating_glass_backdrop_over(
+                    Some(gpui::Bounds::new(
+                        gpui::point(-origin.x, -origin.y),
+                        self.main_window_bounds.size,
+                    )),
+                    gpui::Corners::all(radius),
+                    p.floating,
+                    p.light,
+                )
+            })
+            .flatten();
+        let tinted = floating && p.glass && art.is_none();
         div()
             .id("native-docs-files")
             .relative()
@@ -210,30 +229,20 @@ impl GhostexGpuiApp {
             .w(px(SIDEBAR_WIDTH))
             .h_full()
             .min_h_0()
-            .when(floating, |this| {
-                this.border_1().rounded(px(
-                    crate::app::floating_reveal::model::FLOATING_PANEL_CORNER_RADIUS,
-                ))
-            })
+            .when(floating, |this| this.border_1().rounded(radius))
             .when(!floating, |this| this.border_l_1())
             .border_color(if floating { p.border } else { p.divider })
             .bg(match (floating, p.glass) {
                 // The floating list's window shows the glass picture; like the floating sessions
                 // sidebar it lays the sidebar's own tint over it, then the list's wash.
-                (true, true) => crate::app::helpers::sidebar_glass_tint(),
+                (true, true) if tinted => crate::app::helpers::sidebar_glass_tint(),
+                (true, true) => gpui::transparent_black(),
                 (true, false) => p.floating,
                 (false, _) => p.chrome,
             })
-            .when(floating && p.glass, |this| {
-                this.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .rounded(px(
-                            crate::app::floating_reveal::model::FLOATING_PANEL_CORNER_RADIUS,
-                        ))
-                        .bg(p.chrome),
-                )
+            .children(art)
+            .when(tinted, |this| {
+                this.child(div().absolute().inset_0().rounded(radius).bg(p.chrome))
             })
             .children(body)
             .into_any_element()
