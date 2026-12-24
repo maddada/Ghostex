@@ -8,7 +8,7 @@ function sendOne(questions,host){
   if(!api||api.exported||api.shared)return null;
   var known=api.sentCards||{},cards=known,going=[],earlier={},place=host.place;
   if(!Object.keys(cards).length&&(questions.length<ONE_MIN||window.__gxReadOnly||api.answered||api.withdrawn))return null;
-  /* `reopened`: sent cards the reader opened for a change, kept in the draft. `until`: when a held card goes, on this device's clock. `told`: the same as Ghostex put it, to notice when a card sent on another device starts the wait again. `missed` counts the presses that failed. `asked` counts the presses, so an answer to an older look never undoes what a press just did. */
+  /* `reopened`: sent cards the reader opened for a change, kept in the draft. `until`: when a held card goes, on this device's clock. `told`: the same as Ghostex put it, to notice when a card sent on another device starts the wait again. `asked` counts the presses, so an answer to an older look never undoes what a press just did. */
   var reopened={},until={},told={},locked={},closed=false,previewing=false,asked=0,pressedAt=-1000,looking=false,timer=0,ticker=0,wait=0,queue=Promise.resolve(),units=[],folds=[];
   questions.forEach(function(q){
     /* Questions with the same `together="<word>"` go in one press. */
@@ -302,8 +302,7 @@ function sendOne(questions,host){
       settle(true,{still:true});if(Object.keys(cards).length)look();
     },
     preview:function(on){previewing=on;place.keep(draw,{still:true});if(!on)plan();},
-    /* A press Ghostex has not answered yet: Submit and Skip all wait for it, or they would send that card a second time. Promises whether every one of them went through. */
-    /* Submit sends what is left. A card open for a change goes first, or its edit would be lost: the rest leaves it out. */
+    /* Submit sends what is left, once Ghostex answered every press, or it would send that card a second time. A card open for a change goes first, or its edit would be lost: the rest leaves it out. */
     changes:function(){
       var self=this;
       if(going.length)return function(){return idle().then(function(){var more=self.changes();return more?more():null;});};
