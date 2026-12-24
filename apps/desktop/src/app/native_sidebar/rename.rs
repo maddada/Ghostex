@@ -1,4 +1,5 @@
 use crate::GhostexGpuiApp;
+use ghostex_gx_core::Intent;
 use gpui::{AppContext, Entity, Focusable, Subscription, Window};
 use gpui_component::input::{InputEvent, InputState};
 use serde_json::json;
@@ -68,7 +69,12 @@ impl GhostexGpuiApp {
                     .map(|item| item.title.clone())
             }
         });
-        let Some(title) = title else {
+        // The name a refused rename could not save, for the next try.
+        let refused = self
+            .native_sidebar
+            .refused_project_name
+            .take_if(|(refused, _)| kind == "project" && refused == id);
+        let Some(title) = refused.map(|(_, name)| name).or(title) else {
             return;
         };
         let input = cx.new(|cx| InputState::new(window, cx).default_value(title.clone()));
@@ -208,6 +214,17 @@ impl GhostexGpuiApp {
         }
         let params = json!({ "projectId": scope.project_id(), "newName": title });
         let remote = scope.remote.clone();
+        // The new name shows at once (CDXC:Projects 2026-12-24 in gx_store/create/projects.rs).
+        let project = scope.key.clone();
+        self.native_sidebar.refused_project_name = None;
+        self.gx_store_run_project_intent(
+            Intent::RenameProject {
+                project: project.clone(),
+                title: title.clone(),
+            },
+            cx,
+        );
+        let group_id = group_id.to_owned();
         cx.spawn(async move |this, cx| {
             let result = crate::app::gx_store::git::calls::call(
                 remote,
@@ -222,8 +239,19 @@ impl GhostexGpuiApp {
                     let description = if error.message.contains("/api/renameProject") {
                         "That computer's Ghostex is too old to rename projects. Update it, then try again.".to_string()
                     } else {
-                        error.message
+                        format!(
+                            "{} Choose Rename Project again to retry with the same name.",
+                            error.message
+                        )
                     };
+                    this.gx_store_run_project_intent(
+                        Intent::TakeBackProjectRename {
+                            project,
+                            title: title.clone(),
+                        },
+                        cx,
+                    );
+                    this.native_sidebar.refused_project_name = Some((group_id, title));
                     this.gx_store_create_toast(
                         "error",
                         "Could not rename project",

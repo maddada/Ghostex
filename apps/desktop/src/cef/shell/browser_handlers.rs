@@ -56,6 +56,7 @@ fn show_browser_dev_tools_window(
         None,
         StdRc::new(Cell::new(false)),
         None,
+        None,
     ));
     host.show_dev_tools(
         Some(&window_info),

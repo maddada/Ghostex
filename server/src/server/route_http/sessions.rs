@@ -1061,6 +1061,30 @@ pub(super) async fn route_sessions_http(
                 },
             ).await
         }
+        crate::coordinators::FINISHED_WORKERS_ENDPOINT => {
+            let (worker_state, caller) = (state.clone(), caller.clone());
+            match tokio::task::spawn_blocking(move || {
+                super::super::finished_worker_runtime::answer_computer(
+                    &worker_state,
+                    &caller,
+                    &body_json,
+                )
+            })
+            .await
+            {
+                Ok(Ok(result)) => routed_json(
+                    Some(endpoint.path),
+                    StatusCode::OK,
+                    rpc_success(request_id, result),
+                ),
+                Ok(Err(error)) => domain_error_response(endpoint.path, request_id, error),
+                Err(error) => domain_error_response(
+                    endpoint.path,
+                    request_id,
+                    DomainStateError::corrupt_state(format!("Reading the worker failed: {error}")),
+                ),
+            }
+        }
         crate::agents::subworker_links::SUBWORKER_SESSIONS_ENDPOINT => {
             let caller = caller.clone();
             handle_domain_http(

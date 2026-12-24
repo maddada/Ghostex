@@ -643,7 +643,7 @@ pub(crate) fn zmx_error_response(
 }
 
 pub(crate) async fn handle_renderer_command_http(
-    state: &AppState,
+    state: &std::sync::Arc<AppState>,
     caller: &crate::security::Principal,
     endpoint_path: String,
     request_id: String,
@@ -899,6 +899,11 @@ pub(crate) async fn handle_renderer_command_http(
         }
     }
     let background_toast_action = background_open.then(|| action.clone());
+    let settings_before = if action == "updateSettingsPatch" {
+        crate::agent_controls::settings_before(state, caller, payload.get("patch")).await
+    } else {
+        None
+    };
     let answer = if action == "updateSettingsPatch" {
         save_settings_patch(state, payload, timeout_ms).await
     } else {
@@ -912,6 +917,9 @@ pub(crate) async fn handle_renderer_command_http(
                 message: error.message,
             })
     };
+    if let (Some(before), Ok(_)) = (settings_before, &answer) {
+        before.saved(state).await;
+    }
     if let Some((kind, url)) = &logged_open {
         crate::browser_agent_limits::record_agent_open(
             *kind,

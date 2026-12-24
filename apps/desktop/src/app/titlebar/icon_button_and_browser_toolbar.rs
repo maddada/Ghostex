@@ -178,12 +178,11 @@ impl GhostexGpuiApp {
                         .flex_shrink_0()
                         .px(px(9.0))
                         .items_center()
-                        .child(
-                            svg()
-                                .path(mark.asset)
-                                .size(px(14.0))
-                                .text_color(chrome_color(0xb7b7b7, 0x525252)),
-                        ),
+                        .child(mark.icon.element(
+                            14.0,
+                            1.0,
+                            chrome_color(0xb7b7b7, 0x525252).into(),
+                        )),
                 )
             })
             .child(

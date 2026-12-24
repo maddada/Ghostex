@@ -1,5 +1,4 @@
-//! Pin, unpin, park, unpark and tag: one call, one shared planner, and an optimistic value that
-//! is applied only after the daemon has taken it.
+//! Pin, unpin, park, unpark and tag: one call, one shared planner.
 //!
 //! CDXC:Sessions 2026-09-20 WHY:
 //! Four sidebar commands are the same call with different fields (`setSessionPinned`,
@@ -20,11 +19,7 @@
 //! owns. The action carries the tag id the chosen row was built with and passes it through
 //! untouched, so there is no catalog choice left to get wrong at this point.
 //!
-//! **Nothing local happens before the call.** Checked rather than assumed: the four commands above
-//! and `setSessionParked` are every caller, and the only local-first session writes in the
-//! codebase (`setSessionSleepingLocally`, `hideSessionLocally`, `hideSessionsLocally`) are the
-//! React sidebar's own and are never reached from the native path. A call that fails leaves the
-//! row exactly as the daemon has it, and shows nothing.
+//! The press shows the new value at once and a refused call takes it back (`press.rs`).
 //!
 //! Ported from `updateSessionFlags` and `setSessionParked` in the deleted
 //! `gxserver-runtime/sessions-and-focus.ts` (see git history).
@@ -90,8 +85,8 @@ impl SessionFlags {
         Value::Object(params)
     }
 
-    /// The optimistic patch these flags predict, once the daemon has taken them.
-    fn to_patch(&self, now_ms: u64) -> SessionPatch {
+    /// What the row shows from the press until the daemon says it.
+    pub(super) fn to_patch(&self, now_ms: u64) -> SessionPatch {
         let mut patch = SessionPatch::empty(now_ms.saturating_add(LIFECYCLE_PATCH_TTL_MS));
         if let Some(is_pinned) = self.is_pinned {
             patch = patch.with_pinned(is_pinned);
@@ -127,39 +122,6 @@ impl FlagsRequest {
             "rpc": { "path": self.rpc_path, "params": self.rpc_params },
             "thenSleep": self.then_sleep,
         })
-    }
-}
-
-/// What the host does once the call has come back. Empty when it did not.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum FlagsFollowUp {
-    Patch {
-        session: SessionKey,
-        patch: SessionPatch,
-    },
-    /// Run the ordinary sleep, which has its own call, its own answer and its own guard.
-    Sleep { session: SessionKey },
-}
-
-impl FlagsFollowUp {
-    pub fn to_json(&self) -> Value {
-        match self {
-            Self::Patch { session, patch } => json!({
-                "follow": "patch",
-                "session": session.to_sidebar_session_id(),
-                "isPinned": patch.is_pinned,
-                "isParked": patch.is_parked,
-                "isFavorite": patch.is_favorite,
-                // Three states on the wire too: absent, a tag, or an explicit clear.
-                "sessionTag": patch.session_tag.as_ref().map(|tag| {
-                    tag.as_ref().map_or(Value::Null, |tag| Value::String(tag.clone()))
-                }),
-            }),
-            Self::Sleep { session } => json!({
-                "follow": "sleep",
-                "session": session.to_sidebar_session_id(),
-            }),
-        }
     }
 }
 
@@ -240,29 +202,6 @@ pub(super) fn session_flags_of(
         _ => return None,
     };
     Some((flags, then_sleep))
-}
-
-/// What to do with the answer. A call that did not come back changes nothing at all, which is what
-/// `await this.updateSessionFlags(...)` does when its promise rejects: the patch below never runs
-/// and no toast is shown.
-pub fn apply_flags_answer(
-    request: &FlagsRequest,
-    accepted: bool,
-    now_ms: u64,
-) -> Vec<FlagsFollowUp> {
-    if !accepted {
-        return Vec::new();
-    }
-    let mut follow_ups = vec![FlagsFollowUp::Patch {
-        session: request.session.clone(),
-        patch: request.flags.to_patch(now_ms),
-    }];
-    if request.then_sleep {
-        follow_ups.push(FlagsFollowUp::Sleep {
-            session: request.session.clone(),
-        });
-    }
-    follow_ups
 }
 
 /// Whether this payload is one this file answers.
