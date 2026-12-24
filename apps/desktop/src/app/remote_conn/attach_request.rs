@@ -255,6 +255,12 @@ impl GhostexGpuiApp {
                                     "gpui.remoteAttach.planFailed",
                                     serde_json::json!({ "machineId": key.remote_machine_id }),
                                 );
+                                if !super::chat_from_row::failed_open_needs_notice(
+                                    this.remote_chat_is_open(&key),
+                                    &message,
+                                ) {
+                                    return;
+                                }
                                 this.dispatch_gpui_app_modal_toast(
                                     "warning",
                                     REMOTE_OPEN_FAILED_TITLE,

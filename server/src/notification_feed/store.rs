@@ -598,6 +598,42 @@ pub(crate) fn clear_notification_feed(db: &Connection) -> DomainResult<usize> {
     Ok(removed)
 }
 
+/// Clears the finished rows from before `before`. Everything else stays: a question (a thread's ask
+/// is a finished row under its own prefix), a Live page, a message not sent, an error, a security
+/// notice and an approval still waiting.
+pub(crate) fn clear_finished_before(db: &Connection, before: &str) -> DomainResult<usize> {
+    let mut statement = db
+        .prepare("SELECT id, projectId, sessionId FROM notification_feed WHERE createdAt < ?1 AND kind = ?2 AND COALESCE(attentionEventId, '') NOT LIKE ?3 AND COALESCE(attentionEventId, '') NOT LIKE 'live-page-delivery:%'")
+        .map_err(sql_error)?;
+    let rows = statement
+        .query_map(
+            params![
+                before,
+                NOTIFICATION_FEED_KIND_FINISHED,
+                format!("{WORKER_ASK_NOTIFICATION_PREFIX}%")
+            ],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            },
+        )
+        .map_err(sql_error)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(sql_error)?;
+    let mut removed = 0;
+    for (id, project, session) in rows {
+        if !approval_row_waits(db, &id, &project, &session)? {
+            removed += db
+                .execute("DELETE FROM notification_feed WHERE id = ?1", params![id])
+                .map_err(sql_error)?;
+        }
+    }
+    Ok(removed)
+}
+
 /// The approval the agent reported (a hook's card) or a coordinator's screen detector saw; a
 /// screen-only approval of any other session leaves the bell as it was (CDXC:SessionStatus
 /// 2026-11-21 on `session_awaits_reported_approval`).

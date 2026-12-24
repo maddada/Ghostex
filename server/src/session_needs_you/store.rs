@@ -49,6 +49,10 @@ pub(crate) struct NeedsYouItem {
     /// as an `item ask`'s is. Additive: older clients ignore it.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub(crate) recommended: String,
+    /// Which of `answers` go on in the chat (Ghostex's own questions only): the all-projects Inbox
+    /// opens the chat on them. Additive: older clients ignore it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) opens_chat: Vec<String>,
     /// A short description per answer (`--answer-detail`), keyed by its label; every Inbox shows
     /// it behind an "i" on that answer's button (answer_details.rs). Additive: older clients
     /// ignore it.
@@ -127,6 +131,8 @@ pub(crate) struct SettledItem {
     pub(crate) answers: Vec<String>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub(crate) recommended: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) opens_chat: Vec<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) answer_details: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -496,6 +502,7 @@ impl NeedsYouRecord {
             command: item.command.clone(),
             answers: item.answers.clone(),
             recommended: item.recommended.clone(),
+            opens_chat: item.opens_chat.clone(),
             answer_details: item.answer_details.clone(),
             asked_at: item.asked_at.clone(),
             screen_target: item.screen_target.clone(),
@@ -543,6 +550,7 @@ impl NeedsYouRecord {
             command: settled.command,
             answers: settled.answers,
             recommended: settled.recommended,
+            opens_chat: settled.opens_chat,
             answer_details: settled.answer_details,
             asked_at: if settled.asked_at.is_empty() {
                 settled.at
@@ -818,6 +826,7 @@ pub(crate) fn add(
         command: new.command,
         answers: new.answers,
         answer_details,
+        opens_chat: Vec::new(),
         recommended: new.recommended,
         asked_at: at.to_string(),
         notified: false,
@@ -948,6 +957,9 @@ pub(crate) fn frame_value(record: &NeedsYouRecord) -> Value {
             }
             if !item.answer_details.is_empty() {
                 value["answerDetails"] = json!(item.answer_details);
+            }
+            if !item.opens_chat.is_empty() {
+                value["opensChat"] = json!(item.opens_chat);
             }
             if is_snooze_active(item.snoozed_until.as_deref()) {
                 if let Some(until) = &item.snoozed_until {

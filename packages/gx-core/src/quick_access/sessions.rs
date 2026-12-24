@@ -83,6 +83,8 @@ pub(crate) struct SessionProjectCopy {
     pub(crate) computer: String,
     /// Its computer's icon, a bundled `titlebar/<name>.svg` name; empty when the host has none.
     pub(crate) icon: String,
+    /// The letters on that icon (`computer_letters.rs`), empty when none.
+    pub(crate) letters: String,
 }
 
 /// `SessionsTabState`.
@@ -190,7 +192,7 @@ impl SessionsTabState {
 }
 
 /// The copies a History open names (`initialProjectCopies`, gx-core `sidebar_actions/open.rs`):
-/// `[{ projectId, machineId, computer, icon }]`. Rows without a project id are left out.
+/// `[{ projectId, machineId, computer, icon, letters }]`. Rows without a project id are left out.
 pub(crate) fn project_copies_from_value(value: &Value) -> Vec<SessionProjectCopy> {
     let text = |copy: &Value, key: &str| copy[key].as_str().unwrap_or("").trim().to_string();
     value
@@ -202,6 +204,7 @@ pub(crate) fn project_copies_from_value(value: &Value) -> Vec<SessionProjectCopy
             machine_id: text(copy, "machineId"),
             computer: text(copy, "computer"),
             icon: text(copy, "icon"),
+            letters: text(copy, "letters"),
         })
         .filter(|copy| !copy.project_id.is_empty())
         .collect()
@@ -1164,6 +1167,7 @@ pub(crate) fn session_groups(
             icon: session_icon(session, &catalog, session_tags_enabled(data)),
             project_label,
             computer_icon,
+            computer_letters: copy.map_or_else(String::new, |copy| copy.letters.clone()),
             file_size: match size {
                 None => "…".to_string(),
                 Some(None) => "-".to_string(),
