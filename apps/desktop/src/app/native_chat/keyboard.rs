@@ -595,6 +595,16 @@ impl NativeChatView {
             && !key.modifiers.alt
             && !key.modifiers.platform
             && !key.modifiers.control;
+        // CDXC:SessionChat 2026-12-24 DECISION:
+        // User (Q2568), on Esc with an approval card up while a sent message still waits: "Take the message back first". The next press answers the card. The repeats of a held Esc do nothing while a card is up: they would go on to the interrupt below, whose Escape in the agent's terminal denies the approval too.
+        let card_up = this.snapshot["noticeVisible"] == true
+            || (this.snapshot["questionCard"]["visible"] == true
+                && this.snapshot["prompt"]["kind"] == "approval");
+        if secondary && card_up && (event.is_held || this.unsend_on_escape(cx)) {
+            cx.stop_propagation();
+            window.prevent_default();
+            return;
+        }
         // CDXC:SessionChat 2026-11-20 WHY:
         // Cmd+Enter (Ctrl+Enter on Windows and Linux) also sends a typed message now, so with a draft in the box it sends the draft and never answers the notice: an urgent "stop" must not approve a command (security review of the dock approval rows).
         let draft_typed = this

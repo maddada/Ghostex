@@ -2960,7 +2960,8 @@ to an agent's question, side chats, Send now, and messages from agents or the
 dots, or use Settings > Chat > Unsend (`chatUnsend`, on by default); type how long
 messages wait in Unsend for (`chatUnsendSeconds`, 3 by default, 1 to 60). Both sync
 across your computers and phone. The keys are Unsend (`unsendMessage`) and Send now, skip
-the wait (`sendWaitingNow`) in Settings > Hotkeys; Esc always unsends.
+the wait (`sendWaitingNow`) in Settings > Hotkeys; Esc always unsends. With an approval
+card up, the first Esc takes the waiting message back and the next one denies the approval.
 Under your own messages and an agent's final reply, a quiet line shows the time
 (hover it for the full date; under your own messages it sits at the bubble's edge).
 Point at the message, its time or that line and a ⋯ button appears beside the
