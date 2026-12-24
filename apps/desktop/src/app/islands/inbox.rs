@@ -11,6 +11,7 @@ use gpui::{
 
 use super::chats::shell_id;
 use crate::GhostexGpuiApp;
+use crate::app::element::{GroundCards, work_area_ground_card};
 use crate::app::helpers::{
     WORK_AREA_FRAME_MARGIN, work_area_frame_border_color, workspace_column_background,
 };
@@ -58,21 +59,39 @@ impl GhostexGpuiApp {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         self.islands_inbox()?;
+        let ground = self.islands.inbox_ground.clone();
+        ground.borrow_mut().clear();
         let page = self.render_inbox_page(window, cx);
-        let card = div()
+        let place = || {
+            div()
+                .absolute()
+                .top_0()
+                .left(px(left))
+                .right(px(WORK_AREA_FRAME_MARGIN))
+                .bottom(px(WORK_AREA_FRAME_MARGIN))
+        };
+        let card = place()
             .id("islands-inbox")
-            .absolute()
-            .top_0()
-            .left(px(left))
-            .right(px(WORK_AREA_FRAME_MARGIN))
-            .bottom(px(WORK_AREA_FRAME_MARGIN))
             .rounded(px(RADIUS))
             .overflow_hidden()
             .bg(workspace_column_background())
             .border_1()
             .border_color(work_area_frame_border_color())
             .child(page);
-        Some(card.into_any_element())
+        let both = div()
+            .absolute()
+            .size_full()
+            .child(place().child(work_area_ground_card(ground, px(RADIUS))))
+            .child(card);
+        Some(both.into_any_element())
+    }
+
+    /// What lies on the ground in Flow, for its tint to leave out: the Inbox or the islands.
+    pub(crate) fn islands_ground_cards(&self, cx: &gpui::App) -> GroundCards {
+        match (self.islands_inbox(), &self.islands.stage) {
+            (None, Some(stage)) => stage.read(cx).ground_cards.clone(),
+            _ => self.islands.inbox_ground.clone(),
+        }
     }
 
     /// The chats on screen in the strip, by the ids their views carry.

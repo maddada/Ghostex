@@ -19,6 +19,7 @@ use ghostex_gx_core::{
 };
 use serde_json::Value;
 
+use super::sidebar_lifecycle::FailedStep;
 use crate::GhostexGpuiApp;
 
 impl GhostexGpuiApp {
@@ -83,8 +84,13 @@ impl GhostexGpuiApp {
                     break;
                 };
                 if !reload_continues_after(task.await) {
-                    let _ = this.update(cx, |this, _| {
+                    let _ = this.update(cx, |this, cx| {
                         this.gx_store.sidebar_lifecycle.reloads_stopped += 1;
+                        this.gx_store_show_lifecycle_failure(
+                            FailedStep::Reload,
+                            Some(&session),
+                            cx,
+                        );
                     });
                     completed = false;
                     break;

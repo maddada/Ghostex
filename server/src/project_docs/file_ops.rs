@@ -43,7 +43,9 @@ pub(super) fn project_file_preview_with_baseline(
     let target = existing_path(&path)?;
     validate_accessible_path(&path, context)?;
     let metadata = fs::metadata(&target).map_err(|_| "Select a file to preview.".to_string())?;
-    if metadata.is_dir() {
+    // Not only folders: reading a named pipe waits for a writer that may never come, and four such
+    // reads held every Files request (`SLOTS`, server/project_docs_http.rs).
+    if !metadata.is_file() {
         return Err("Select a file to preview.".to_string());
     }
     let name = target
@@ -147,6 +149,9 @@ fn unsupported_preview(
     })
 }
 
+/// The save of a link that leads out of the project, or to a file that is gone.
+const LINK_NOT_SAVED: &str = "This file is a link to a place outside the project, or to a file that is gone. Change the real file instead, or replace the link.";
+
 pub(super) fn save_project_file(
     context: DocsContext<'_>,
     path: Option<&str>,
@@ -165,12 +170,23 @@ pub(super) fn save_project_file(
     if fs::metadata(&target).is_ok_and(|metadata| metadata.is_dir()) {
         return Err("Select a file to save.".to_string());
     }
+    // Saving replaces the file, so a linked one (CLAUDE.md pointing at AGENTS.md) is saved where it
+    // points; replacing the link would leave the real file unchanged and split the two.
+    let target = if fs::symlink_metadata(&target).is_ok_and(|file| file.file_type().is_symlink()) {
+        existing_path(&path).map_err(|_| LINK_NOT_SAVED.to_string())?
+    } else {
+        target
+    };
     let parent = target
         .parent()
         .ok_or_else(|| "Select a file to save.".to_string())?;
     fs::create_dir_all(parent).map_err(|_| "Could not save project file.".to_string())?;
     let temp = parent.join(format!(".ghostex-docs-save-{}.tmp", Uuid::new_v4()));
     fs::write(&temp, content).map_err(|_| "Could not save project file.".to_string())?;
+    if let Ok(metadata) = fs::metadata(&target) {
+        // Keeps a script runnable: the new file starts with plain permissions.
+        let _ = fs::set_permissions(&temp, metadata.permissions());
+    }
     fs::rename(&temp, &target).map_err(|_| "Could not save project file.".to_string())?;
     project_file_preview_with_baseline(context, Some(&path.outer), false)
 }

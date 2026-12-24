@@ -88,7 +88,7 @@ fn unescape_attr(value: &str) -> String {
 /// Extracts a short single-line preview (at most `max_chars` characters) from a message body.
 pub fn short_first_line(body: &str, max_chars: usize) -> String {
     let stripped = crate::transcript::page_change::preview_line(
-        &crate::session::appended_notes::without_notes(body),
+        &crate::session::appended_notes::without_added_notes(body),
     );
     let first = stripped
         .lines()
@@ -106,6 +106,15 @@ pub fn short_first_line(body: &str, max_chars: usize) -> String {
         let keep = max_chars.saturating_sub(1);
         format!("{}\u{2026}", trimmed.chars().take(keep).collect::<String>())
     }
+}
+
+/// The preview as the notice's card shows it: references as their labels. The notice itself keeps
+/// their addresses, which the agent reads.
+fn shown_preview(excerpt: &str) -> String {
+    short_first_line(
+        &crate::transcript::reference_words::reference_words(excerpt),
+        DELIVERY_NOTICE_PREVIEW_MAX_CHARS,
+    )
 }
 
 /// Normalizes a raw gxserver delivery failure reason into a short, plain-English phrase.
@@ -279,7 +288,7 @@ fn parse_tagged_delivery_notice(text: &str) -> Option<DeliveryNotice> {
     let preview = body
         .lines()
         .find_map(|line| line.trim().strip_prefix("First line:"))
-        .map(|line| short_first_line(line.trim(), DELIVERY_NOTICE_PREVIEW_MAX_CHARS))
+        .map(|line| shown_preview(line.trim()))
         .unwrap_or_default();
     let (project_id, session_id) = split_target_ref(&target);
     Some(DeliveryNotice {
@@ -310,7 +319,7 @@ fn parse_legacy_queue_notice(text: &str) -> Option<DeliveryNotice> {
     let reason = short_delivery_reason(reason_line);
     let preview = tail
         .split_once("\n\nYour message began:\n")
-        .map(|(_, excerpt)| short_first_line(excerpt, DELIVERY_NOTICE_PREVIEW_MAX_CHARS))
+        .map(|(_, excerpt)| shown_preview(excerpt))
         .unwrap_or_default();
     let (project_id, session_id) = split_target_ref(&target);
     Some(DeliveryNotice {
@@ -356,7 +365,7 @@ fn parse_legacy_with_next_notice(text: &str) -> Option<DeliveryNotice> {
                 .trim()
                 .trim_start_matches(['\u{201c}', '"'])
                 .trim_end_matches(['\u{201d}', '"']);
-            short_first_line(clean, DELIVERY_NOTICE_PREVIEW_MAX_CHARS)
+            shown_preview(clean)
         })
         .unwrap_or_default();
     let (project_id, session_id) = split_target_ref(&target);

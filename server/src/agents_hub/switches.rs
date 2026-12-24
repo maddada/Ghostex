@@ -10,6 +10,7 @@ use serde_json::{Map, Value};
 use toml_edit::{ArrayOfTables, DocumentMut, Item, Table};
 
 use crate::agent_skills_session::claude_user_settings_files;
+use crate::platform::kept_file::read_text_to_change;
 
 const CLAUDE_KEY: &str = "skillOverrides";
 
@@ -132,7 +133,8 @@ fn codex_rules(config: &DocumentMut) -> Vec<(CodexSelector, bool)> {
 }
 
 /// Sets Claude's override for `name` in every Claude settings file (`Some("off")`, or `None` to
-/// remove an `off` or `user-invocable-only` entry). A file that isn't a JSON object is left alone.
+/// remove an `off` or `user-invocable-only` entry). A file that isn't a JSON object is left alone,
+/// and named in the error when the skill should have been turned off there.
 pub(crate) fn set_claude_override(
     home: &Path,
     name: &str,
@@ -142,14 +144,17 @@ pub(crate) fn set_claude_override(
     if files.is_empty() {
         files.push(claude_default_settings(home));
     }
+    let mut left_alone = None;
     for file in files {
-        let mut settings = match fs::read(&file) {
-            Ok(bytes) => match serde_json::from_slice::<Value>(&bytes) {
-                Ok(Value::Object(settings)) => settings,
-                _ => continue,
-            },
-            Err(_) if value.is_some() => Map::new(),
-            Err(_) => continue,
+        let text = read_text_to_change(&file)?;
+        let mut settings = match text.as_deref().map(serde_json::from_str::<Value>) {
+            Some(Ok(Value::Object(settings))) => settings,
+            Some(_) => {
+                left_alone = Some(file);
+                continue;
+            }
+            None if value.is_some() => Map::new(),
+            None => continue,
         };
         let overrides = settings
             .entry(CLAUDE_KEY)
@@ -181,13 +186,19 @@ pub(crate) fn set_claude_override(
             fs::write(&file, format!("{text}\n")).map_err(|error| error.to_string())?;
         }
     }
-    Ok(())
+    match left_alone {
+        Some(file) if value.is_some() => Err(format!(
+            "{} is damaged, so the skill is still on for Claude. Repair or remove the file, then try again.",
+            file.display()
+        )),
+        _ => Ok(()),
+    }
 }
 
 /// Turns `name` off in Codex (`enabled = false`) or drops the name rules that turned it off.
 pub(crate) fn set_codex_off(home: &Path, name: &str, off: bool) -> Result<(), String> {
     let path = codex_config_path(home);
-    let text = fs::read_to_string(&path).unwrap_or_default();
+    let text = read_text_to_change(&path)?.unwrap_or_default();
     let mut config = text
         .parse::<DocumentMut>()
         .map_err(|_| "Codex's config.toml can't be read, so Ghostex left it alone.".to_string())?;
