@@ -5558,6 +5558,8 @@ outside the sandbox, once Codex trusts the project.
 When an MCP server fails to start, one of your hooks stops a reply, or Auto mode's
 reviewer denies a command, a Native Codex chat shows a card that says so, with the
 server's error, the hook's reason or the reviewer's words under Details.
+"Codex used another model" means Codex itself had another model write that reply, because a
+safety check flagged your message; the card goes when you send the next one.
 When Codex cannot report its sandbox settings for one of these chats, the chat starts
 read-only and a card says so; Mode in the model list changes it. The same happens when a
 permission profile of your own has a writable folder that Ghostex cannot keep in place
