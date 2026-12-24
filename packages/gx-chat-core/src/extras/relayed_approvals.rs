@@ -1029,6 +1029,12 @@ fn choice_hint(card: &Value, choice: &Choice) -> String {
     };
     let label = choice.label.to_lowercase();
     match choice.answer["kind"].as_str().unwrap_or_default() {
+        // A thread on another computer goes on in a new one there.
+        "switchAgent"
+            if card["switchAgent"]["inPlace"] == true && text(card, "serverId").is_empty() =>
+        {
+            "Same thread, with everything said so far".to_string()
+        }
         "switchAgent" => format!(
             "A new {} thread picks up the work done so far",
             card["switchAgent"]["label"].as_str().unwrap_or("agent")

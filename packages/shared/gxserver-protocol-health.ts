@@ -42,7 +42,7 @@ export type GxserverTailcatStateUpdate =
 /*
 CDXC:RemotePairing 2026-09-03:
 Remote access status (SSH access + Tailscale + this computer's identity) and
-the pairing codes shown in Settings → Remote. The structured pairing payloads
+the pairing codes shown in Settings → Devices. The structured pairing payloads
 come from `/api/remotePairingCode`, never from the raw sidecar token, so the
 QR can carry the user, ports, and the one-time pairing secret.
 */

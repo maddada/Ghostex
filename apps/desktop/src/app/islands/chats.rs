@@ -401,6 +401,7 @@ impl GhostexGpuiApp {
             initial_presentation: self
                 .initial_session_chat_presentation(Some(&workspace_key(session))),
             in_flow: true,
+            page_box: None,
         }
     }
 
@@ -434,7 +435,9 @@ impl GhostexGpuiApp {
                             stage.update(cx, |stage, cx| stage.focus_content(id, cx));
                         }
                     }
-                    NativeChatEvent::DraftState(_) | NativeChatEvent::WherePillProject => {}
+                    NativeChatEvent::DraftState(_)
+                    | NativeChatEvent::WherePillProject
+                    | NativeChatEvent::PageBox(_) => {}
                     NativeChatEvent::SessionDetailsRing | NativeChatEvent::WorkButton => {
                         cx.notify()
                     }

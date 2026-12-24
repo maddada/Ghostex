@@ -996,7 +996,8 @@ fn setting_status_label(message: &ChatMessage, text: &str) -> Option<String> {
 pub fn is_setting_status(message: &ChatMessage) -> bool {
     message.role == ChatRole::System
         && message.source == ChatSource::Transcript
-        && setting_status_label(message, js_trim(&joined_text(&message.blocks))).is_some()
+        && (crate::transcript::model_change::model_change_label(message).is_some()
+            || setting_status_label(message, js_trim(&joined_text(&message.blocks))).is_some())
 }
 
 /// A row after a turn's reply that belongs between turns rather than in the turn's work: a
@@ -1051,6 +1052,12 @@ pub fn classify_suppressed_turn(message: &ChatMessage) -> Option<SuppressedTurn>
         return Some(SuppressedTurn::Status {
             label: text,
             tone: Some(tone),
+        });
+    }
+    if let Some(label) = crate::transcript::model_change::model_change_label(message) {
+        return Some(SuppressedTurn::Status {
+            label,
+            tone: Some("neutral"),
         });
     }
     if message.role == ChatRole::System && message.source == ChatSource::Client {
@@ -1351,6 +1358,9 @@ pub fn suppressed_turn_presentation(message: &ChatMessage) -> Value {
             "text": label,
             "tone": tone,
         });
+    }
+    if let Some(row) = crate::transcript::model_change::presentation(message) {
+        return row;
     }
     if kind == "collapsed" && label == INTERRUPTED_LABEL {
         return interrupted_marker();

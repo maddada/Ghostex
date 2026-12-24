@@ -290,7 +290,16 @@ fn settings_select_shared<V: SelectOwner>(
     let key_options: Vec<String> = options.iter().map(|option| option.value.clone()).collect();
     let key_labels: Vec<String> = options
         .iter()
-        .map(|option| option.label.to_lowercase())
+        .map(|option| {
+            // A hotkey's icons come before its words (the Spaces swipe keys).
+            option
+                .label
+                .trim_start_matches(|character: char| {
+                    ghostex_settings_catalog::key_icons::is_key_icon(character)
+                        || character.is_whitespace()
+                })
+                .to_lowercase()
+        })
         .collect();
     let key_change = on_change.clone();
     let key_unavailable = unavailable.clone();

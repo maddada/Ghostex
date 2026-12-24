@@ -252,8 +252,7 @@ impl GhostexGpuiApp {
                         level: GpuiAppToastLevel::Warning,
                         title: "Ghostex prompt editor unavailable".to_string(),
                         description: Some(
-                            "The Ghostex Editor helper is missing from this build, so Ctrl+G opens the machine editor instead. Set GHOSTEX_EDITOR_APP or reinstall Ghostex."
-                                .to_string(),
+                            crate::hotkey_label::text_with_key_icons("The Ghostex Editor helper is missing from this build, so Ctrl+G opens the machine editor instead. Set GHOSTEX_EDITOR_APP or reinstall Ghostex."),
                         ),
                         loading: false,
                         persistent: false,
