@@ -48,6 +48,8 @@ pub(super) fn space_tile_selected_colors(
 /// The room between two rows at the top of the sidebar, and between the last of them and the list,
 /// before the zoom (CDXC:Sidebar 2026-11-11 DECISION in navigation.rs: even spacing).
 pub(crate) const SIDEBAR_TOP_ROW_GAP: f32 = 8.0;
+/// The gap between the New session row and the Inbox row, which read as one pair.
+pub(crate) const SIDEBAR_INBOX_ROW_GAP: f32 = 4.0;
 pub(crate) const SIDEBAR_TOP_LIST_GAP: f32 = 10.0;
 /// How narrow a computer tile or a Space tile may get while the two share the row, before the zoom.
 pub(crate) const SHARED_ROW_TILE_MIN: f32 = 24.0;
@@ -86,9 +88,12 @@ impl GhostexGpuiApp {
             .when(
                 super::new_session_row::new_session_button_shown(&snapshot.hud),
                 |column| {
-                    column.child(self.render_native_sidebar_new_session_row(appearance, window, cx))
+                    column
+                        .child(self.render_native_sidebar_new_session_row(appearance, window, cx))
+                        .child(gap(SIDEBAR_INBOX_ROW_GAP))
                 },
             )
+            .child(self.render_native_sidebar_inbox_row(appearance, cx))
             .children(
                 switch_row
                     .into_iter()
@@ -298,6 +303,28 @@ impl GhostexGpuiApp {
         )
     }
 
+    /// What a tile's dot counts, and whether the open session is in it: of the Space's sessions,
+    /// or of its lanes while the window shows Ghostex Flow.
+    fn native_space_tile_state(
+        &self,
+        space: &NativeSidebarSpace,
+    ) -> (super::status::TileCounts, bool) {
+        #[cfg(not(ghostex_web))]
+        {
+            let flow = self.native_sidebar.flow.view.as_ref();
+            if let Some((counts, holds)) = flow.and_then(|view| view.space_tile(&space.id)) {
+                // Its chats are on screen (CDXC:Spaces 2026-10-21 in gx-core assemble.rs).
+                let counts = if space.selected {
+                    Default::default()
+                } else {
+                    counts
+                };
+                return (counts, holds);
+            }
+        }
+        (space.tile_counts(), space.contains_active_session)
+    }
+
     fn render_native_sidebar_space(
         &self,
         space: &NativeSidebarSpace,
@@ -331,6 +358,7 @@ impl GhostexGpuiApp {
                 .map(gpui::Hsla::from)
                 .unwrap_or(appearance.foreground)
         };
+        let (tile_counts, holds_active_session) = self.native_space_tile_state(space);
         let (selected_background, selected_outline) = space_tile_selected_colors(appearance);
         // The selected Space's tile takes its colour with the rest of the app (helpers/space_tint.rs).
         let selected_background = crate::app::helpers::space_tinted(
@@ -343,7 +371,7 @@ impl GhostexGpuiApp {
             appearance,
             if space.selected {
                 Some(selected_background)
-            } else if space.contains_active_session {
+            } else if holds_active_session {
                 Some(appearance.selected)
             } else {
                 None
@@ -356,6 +384,7 @@ impl GhostexGpuiApp {
             title: space.name.clone(),
             scale,
             refused: Default::default(),
+            hint: Default::default(),
             panes_only: false,
             preview: super::drag::SidebarDragPreview::Space(super::space_drag::SpaceDragPreview {
                 visible_ids: visible_ids.to_vec(),
@@ -366,14 +395,14 @@ impl GhostexGpuiApp {
                 color,
                 background: if space.selected {
                     selected_background
-                } else if space.contains_active_session {
+                } else if holds_active_session {
                     appearance.selected
                 } else {
                     appearance.foreground.opacity(0.08)
                 },
                 outline: if space.selected {
                     selected_outline
-                } else if space.contains_active_session {
+                } else if holds_active_session {
                     appearance.selected_outline
                 } else {
                     appearance.foreground.opacity(0.08)
@@ -382,7 +411,6 @@ impl GhostexGpuiApp {
             }),
         };
         let drop_position = self.native_sidebar_drop_position("targetSpaceId", &id);
-        let tile_counts = space.tile_counts();
         let has_status = tile_counts.has_status();
         let icon = super::space_drag::space_tile_mark(
             &space.icon,
@@ -425,7 +453,7 @@ impl GhostexGpuiApp {
             .when(self.native_sidebar.is_dragging("space", &id), |row| {
                 row.opacity(0.3)
             })
-            .when(space.contains_active_session && !space.selected, |row| {
+            .when(holds_active_session && !space.selected, |row| {
                 row.bg(appearance.selected)
             })
             .when(space.selected, |row| {
@@ -515,6 +543,10 @@ impl GhostexGpuiApp {
         items.push(json!({"label": "Manage", "heading": true}));
         if space_id != "other" {
             items.push(json!({"label": "Edit Space", "icon": "pencil", "command": {"type": "editSpace", "spaceId": space_id}}));
+        }
+        #[cfg(not(ghostex_web))]
+        if self.flow_space_has_panel(space_id) {
+            items.push(json!({"label": "Accounts and connectors", "icon": "key", "command": {"type": "flowMenu", "do": "holds", "space": space_id}}));
         }
         items.push(json!({"label": "New Space", "icon": "plus", "command": {"type": "editSpace"}}));
         // Another workspace's Space shown here hides from this row alone: Hide Here, or Unhide

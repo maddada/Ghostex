@@ -708,6 +708,18 @@ impl NativeChatView {
             cx.propagate();
             return;
         };
+        // Nothing typed since the last message, which still waits: the same keys unsend it.
+        if self.failed_upload_undo.is_empty()
+            && let Ok(key) = gpui::Keystroke::parse(if cfg!(target_os = "macos") {
+                "cmd-z"
+            } else {
+                "ctrl-z"
+            })
+            && self.unsend_on_key(&key, cx)
+        {
+            cx.stop_propagation();
+            return;
+        }
         if let Some(removed) = self.failed_upload_undo.pop_undo_if_top() {
             cx.stop_propagation();
             let key = removed.failed.key;

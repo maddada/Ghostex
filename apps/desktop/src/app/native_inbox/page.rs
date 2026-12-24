@@ -1,0 +1,201 @@
+//! The page's own state: what is folded, what is unfolded, and when its rows last moved.
+
+use std::collections::HashSet;
+use std::rc::Rc;
+
+use ghostex_gx_core::{InboxList, InboxProject, SessionKey, project_sidebar_icon_data_url};
+use gpui::{
+    AnyElement, Context, FocusHandle, IntoElement as _, KeyDownEvent, ScrollHandle, Styled as _,
+    WeakEntity, Window, img, px,
+};
+use serde_json::Value;
+use web_time::{Duration, Instant};
+
+use super::parts::letter_tile;
+use crate::GhostexGpuiApp;
+use crate::app::gx_store::InboxItemRef;
+use crate::app::native_sidebar::images::sidebar_image;
+use crate::app::window::native_modal_kit::ModalPalette;
+
+/// How long answers stay still after the rows moved, so a click meant for one row never lands on
+/// the row that took its place.
+const SETTLE: Duration = Duration::from_millis(400);
+/// How often the ages are drawn again.
+const AGES: Duration = Duration::from_secs(30);
+
+pub(crate) struct InboxPage {
+    pub(super) app: WeakEntity<GhostexGpuiApp>,
+    pub(crate) focus: FocusHandle,
+    pub(super) scroll: ScrollHandle,
+    /// The projects whose rows are folded away, by `InboxProject::key`.
+    pub(super) folded: HashSet<String>,
+    /// The projects whose finished work is unfolded.
+    pub(super) finished: HashSet<String>,
+    /// The rows whose whole command or details show, by [`row_key`].
+    pub(super) whole: HashSet<String>,
+    pub(super) snoozed_open: bool,
+    pub(super) muted_open: bool,
+    /// The rows as last drawn, and when they last moved.
+    drawn: Vec<String>,
+    moved: Instant,
+    /// Where the Projects button and each project's ⋯ were last painted.
+    pub(super) projects_button: crate::app::native_sidebar::menus::MenuOwner,
+    pub(super) page_bounds: crate::app::native_sidebar::menus::MenuOwner,
+}
+
+/// A row's name in the page's own state.
+pub(super) fn row_key(project: &InboxProject, row: &Value) -> String {
+    format!(
+        "{}:{}:{}",
+        project.key(),
+        row["sessionId"].as_str().unwrap_or_default(),
+        row["id"].as_str().unwrap_or_default()
+    )
+}
+
+pub(super) fn session_of(project: &InboxProject, row: &Value) -> SessionKey {
+    SessionKey {
+        machine: project.machine.clone(),
+        project_id: project.project_id.clone(),
+        session_id: row["sessionId"].as_str().unwrap_or_default().to_string(),
+    }
+}
+
+impl InboxPage {
+    pub(crate) fn new(app: WeakEntity<GhostexGpuiApp>, cx: &mut Context<Self>) -> Self {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(AGES).await;
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+        Self {
+            app,
+            focus: cx.focus_handle(),
+            scroll: ScrollHandle::new(),
+            folded: HashSet::new(),
+            finished: HashSet::new(),
+            whole: HashSet::new(),
+            snoozed_open: false,
+            muted_open: false,
+            drawn: Vec::new(),
+            moved: Instant::now(),
+            projects_button: Default::default(),
+            page_bounds: Default::default(),
+        }
+    }
+
+    pub(super) fn list(&self, cx: &gpui::App) -> Rc<InboxList> {
+        self.app
+            .upgrade()
+            .map(|app| app.read(cx).gx_store.inbox.list())
+            .unwrap_or_default()
+    }
+
+    /// A project's icon as the sidebar draws it, else its first letter.
+    pub(super) fn project_tile(
+        &self,
+        project: &InboxProject,
+        p: &ModalPalette,
+        cx: &gpui::App,
+    ) -> AnyElement {
+        let icon = self.app.upgrade().and_then(|app| {
+            let presentation = app.read(cx).gx_store.core.presentation();
+            project_sidebar_icon_data_url(
+                presentation.machine(&project.machine)?,
+                &project.project_id,
+            )
+        });
+        match icon.as_deref().and_then(sidebar_image) {
+            Some(image) => img(image).size(px(16.0)).flex_shrink_0().into_any_element(),
+            None => letter_tile(&project.name, p).into_any_element(),
+        }
+    }
+
+    /// Notes the rows this draw shows; whether they moved since the last one.
+    pub(super) fn note_rows(&mut self, list: &InboxList) {
+        let rows: Vec<String> = list
+            .shown()
+            .flat_map(|project| {
+                let finished = self.finished.contains(&project.key());
+                project
+                    .pings
+                    .iter()
+                    .chain(project.finished.iter().filter(move |_| finished))
+                    .map(move |row| {
+                        format!(
+                            "{}:{}",
+                            row_key(project, row),
+                            row["offer"].as_str().unwrap_or_default()
+                        )
+                    })
+            })
+            .collect();
+        if rows != self.drawn {
+            self.drawn = rows;
+            self.moved = Instant::now();
+        }
+    }
+
+    pub(super) fn answer(
+        &mut self,
+        session: SessionKey,
+        row: &Value,
+        command: Value,
+        words: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.moved.elapsed() < SETTLE {
+            return;
+        }
+        let item = InboxItemRef {
+            session,
+            item: row["id"].as_str().unwrap_or_default().to_string(),
+        };
+        let offer = row["offer"].as_str().unwrap_or_default().to_string();
+        self.with_app(cx, move |app, cx| {
+            app.gx_store_answer_inbox_item(item, &offer, command, words, cx);
+        });
+    }
+
+    pub(super) fn with_app(
+        &self,
+        cx: &mut Context<Self>,
+        run: impl FnOnce(&mut GhostexGpuiApp, &mut Context<GhostexGpuiApp>) + 'static,
+    ) {
+        let app = self.app.clone();
+        // The app may be drawing this page's window right now.
+        cx.defer(move |cx| {
+            let _ = app.update(cx, run);
+        });
+    }
+
+    pub(super) fn open_chat(
+        &self,
+        session: SessionKey,
+        ask: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.with_app(cx, move |app, cx| app.open_inbox_chat(&session, ask, cx));
+    }
+
+    pub(super) fn open_page(&self, session: SessionKey, url: String, cx: &mut Context<Self>) {
+        self.with_app(cx, move |app, cx| app.open_inbox_page(&session, &url, cx));
+    }
+
+    pub(super) fn on_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.keystroke.key != "escape" || event.keystroke.modifiers.modified() {
+            return;
+        }
+        cx.stop_propagation();
+        self.with_app(cx, |app, cx| app.leave_inbox_page(cx));
+    }
+}

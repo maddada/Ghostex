@@ -211,12 +211,40 @@ impl GhostexGpuiApp {
         view_id: gpui::EntityId,
     ) -> bool {
         match target {
-            GpuiEngineTerminalEventTarget::Agents(id) => self.agents_gpui_engine_terminals.get(&id),
+            GpuiEngineTerminalEventTarget::Agents(id) => self.agents_terminal_record(id),
             GpuiEngineTerminalEventTarget::Command(id) => {
                 self.command_gpui_engine_terminals.get(&id)
             }
         }
         .is_some_and(|record| record.view.entity_id() == view_id)
+    }
+
+    /// The live terminal behind an Agents id, which is a tab of today's window or an island's (`islands/terminals.rs`).
+    pub(crate) fn agents_terminal_record(
+        &self,
+        session_id: TerminalSessionId,
+    ) -> Option<&terminal_gpui_engine::GpuiEngineTerminalRecord> {
+        self.agents_gpui_engine_terminals
+            .get(&session_id)
+            .or_else(|| self.island_terminal_record(session_id))
+    }
+
+    /// Where a terminal's title, folder and search are kept. An island's stay with the strip: those of the Agents tabs are swapped with the project.
+    pub(crate) fn terminal_osc_states_mut(
+        &mut self,
+        target: GpuiEngineTerminalEventTarget,
+    ) -> &mut HashMap<AgentsTerminalRuntimeSessionId, GpuiTerminalRuntimeOscState> {
+        match target {
+            GpuiEngineTerminalEventTarget::Agents(id) if self.is_island_shell_session(id) => {
+                self.island_terminal_osc_states_mut()
+            }
+            GpuiEngineTerminalEventTarget::Agents(_) => {
+                &mut self.agents_terminal_runtime_osc_states
+            }
+            GpuiEngineTerminalEventTarget::Command(_) => {
+                &mut self.command_terminal_runtime_osc_states
+            }
+        }
     }
 
     pub(crate) fn terminal_viewer_target_is_daemon_backed(
@@ -291,6 +319,9 @@ impl GhostexGpuiApp {
             return;
         }
         match target {
+            GpuiEngineTerminalEventTarget::Agents(id) if self.is_island_shell_session(id) => {
+                self.remember_island_terminal_recipe(id, recipe);
+            }
             GpuiEngineTerminalEventTarget::Agents(id) => {
                 self.agents_gpui_terminal_viewer_recipes.insert(id, recipe);
             }
@@ -423,7 +454,7 @@ impl GhostexGpuiApp {
             .unwrap_or(false)
     }
 
-    fn terminal_viewer_owner(
+    pub(crate) fn terminal_viewer_owner(
         project: Option<&str>,
         target: GpuiEngineTerminalEventTarget,
         runtime: AgentsTerminalRuntimeSessionId,
@@ -431,7 +462,7 @@ impl GhostexGpuiApp {
         (project.map(str::to_owned), target, runtime)
     }
 
-    fn terminal_viewer_can_begin_retiring(
+    pub(crate) fn terminal_viewer_can_begin_retiring(
         record: &terminal_gpui_engine::GpuiEngineTerminalRecord,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
@@ -706,7 +737,7 @@ impl GhostexGpuiApp {
         });
     }
 
-    fn retire_gpui_terminal_viewer(
+    pub(crate) fn retire_gpui_terminal_viewer(
         &mut self,
         owner: GpuiTerminalViewerOwner,
         record: terminal_gpui_engine::GpuiEngineTerminalRecord,

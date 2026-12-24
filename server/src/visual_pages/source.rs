@@ -264,7 +264,14 @@ pub(crate) fn handle_refresh_http(
         Ok(prepared) => prepared,
         Err(message) => return refused(endpoint_path, request_id, "badRequest", &message),
     };
-    match replace_page_html(state_dir, &id, &prepared.html, modified) {
+    let html = super::question_numbers::numbered(
+        state,
+        record.get("sessionRef").and_then(Value::as_str),
+        &id,
+        &prepared.html,
+        source,
+    );
+    match replace_page_html(state_dir, &id, &html, modified) {
         Ok(()) => routed_json(
             Some(endpoint_path),
             StatusCode::OK,

@@ -136,7 +136,7 @@ pub(crate) fn invalidate_session(project_id: &str, session_id: &str) {
     invalidate_matching(|owner, index| owner == &key || index.threads.contains(&key));
 }
 
-fn invalidate_page(id: &str) {
+pub(crate) fn invalidate_page(id: &str) {
     let id = id.trim().to_ascii_lowercase();
     invalidate_matching(|_, index| index.pages.contains(&id));
 }
@@ -291,6 +291,10 @@ fn merge_and_write_with(
                         entry.status = "answered".to_string();
                     } else if crate::visual_pages::is_page_retired(root_dir, &entry.id)
                         || moved_away
+                        // A page this gxserver stored itself (`linked_from`) whose files are gone
+                        // has nothing left to open; one a reply holds may live on another computer.
+                        || (entry.linked_from.is_some()
+                            && crate::visual_pages::is_page_gone(root_dir, &entry.id))
                     {
                         entry.status = "withdrawn".to_string();
                     }
@@ -468,6 +472,40 @@ fn announce(state: &AppState, db: &rusqlite::Connection, project_id: &str, sessi
     }
 }
 
+/// A waiting page this gxserver stored itself (`linked_from`) always has an address, and leaves the
+/// list once its files are gone.
+///
+/// CDXC:LivePages 2026-12-24 WHY:
+/// Only a running session's chat is read again on its own, so a sleeping coordinator kept the rows written before linked pages had an address (session_chat_open_questions.rs `linked_pages`), and a tap on them still said "That question isn't in this chat any more." after the update. So the rows are put right as they are sent, too.
+fn repair_linked_pages(root_dir: &std::path::Path, entries: &mut [ResourceEntry]) {
+    let bases: Vec<(String, String, bool)> = entries
+        .iter()
+        .filter(|entry| entry.kind == "page")
+        .filter_map(|entry| {
+            let base = entry.url.as_deref()?.rsplit_once("/visual/")?.0;
+            Some((
+                entry.id.clone(),
+                base.to_string(),
+                entry.linked_from.is_some(),
+            ))
+        })
+        .collect();
+    for entry in entries.iter_mut().filter(|entry| {
+        entry.kind == "page" && entry.status == "waiting" && entry.linked_from.is_some()
+    }) {
+        if crate::visual_pages::is_page_gone(root_dir, &entry.id) {
+            entry.status = "withdrawn".to_string();
+        } else if entry.url.is_none() {
+            // Its cover's, else any page's this gxserver stored: they share its address.
+            entry.url = bases
+                .iter()
+                .find(|(id, ..)| Some(id) == entry.linked_from.as_ref())
+                .or(bases.iter().find(|(.., stored_here)| *stored_here))
+                .map(|(_, base, _)| format!("{base}/visual/{}", entry.id));
+        }
+    }
+}
+
 /// The index a session's chat is sent: its own entries and, for a coordinator, the pages each of
 /// its threads posted (resolved threads too), as JSON records.
 pub(crate) fn frame_index(
@@ -505,7 +543,7 @@ pub(crate) fn frame_index_with_digest(
             .map(|id| id.to_ascii_lowercase())
             .collect();
     let root_dir = crate::paths::get_gxserver_paths(None).root_dir;
-    let mut entries: Vec<Value> = read_entries(db, project_id, session_id)
+    let mut own: Vec<ResourceEntry> = read_entries(db, project_id, session_id)
         .into_iter()
         .map(|mut entry| {
             // Normalize legacy coordinator-owned rows written with `thread` (`c5972a619`) on read,
@@ -534,6 +572,10 @@ pub(crate) fn frame_index_with_digest(
             crate::visual_pages::hydrate_page_resource_entry(&root_dir, &mut entry);
             entry
         })
+        .collect();
+    repair_linked_pages(&root_dir, &mut own);
+    let mut entries: Vec<Value> = own
+        .into_iter()
         .filter_map(|entry| serde_json::to_value(entry).ok())
         .collect();
     let own_ids: HashSet<String> = entries
@@ -680,6 +722,7 @@ fn thread_pages_with_overlay(
     }
     // Looking up withdrawal and replacement information can read files.
     // Release the SQLite cursor before doing that work.
+    repair_linked_pages(root_dir, &mut pages);
     Ok(pages
         .into_iter()
         .filter_map(|mut page| {
@@ -1150,6 +1193,40 @@ mod tests {
     }
 
     #[test]
+    fn a_linked_page_stored_without_an_address_is_sent_with_its_covers() {
+        let (_temp, db) = database();
+        let mut cover = entry("cover", "page", "waiting", 1);
+        cover.linked_from = Some("published".into());
+        cover.url = Some("http://127.0.0.1:58744/visual/cover".into());
+        let mut section = entry("section", "page", "waiting", 2);
+        section.linked_from = Some("cover".into());
+        section.url = None;
+        write_entries(&db, "asleep", "linked", &[cover, section]).unwrap();
+        let sent = frame_index(&db, "asleep", "linked");
+        assert_eq!(sent[1]["url"], "http://127.0.0.1:58744/visual/section");
+    }
+
+    #[test]
+    fn only_a_stored_page_whose_files_are_gone_leaves_the_list() {
+        let root = tempfile::tempdir().unwrap();
+        let gone = "0123456789abcdef0123456789abcdef";
+        let list = || {
+            let mut stored = entry(gone, "page", "waiting", 1);
+            stored.linked_from = Some("published".into());
+            // One a reply holds may live on another computer.
+            let pasted = entry(gone, "page", "waiting", 1);
+            vec![stored, pasted]
+        };
+        let mut entries = list();
+        repair_linked_pages(root.path(), &mut entries);
+        assert_eq!(entries[0].status, "waiting", "no pages folder at all");
+        std::fs::create_dir_all(root.path().join("visual-pages")).unwrap();
+        repair_linked_pages(root.path(), &mut entries);
+        assert_eq!(entries[0].status, "withdrawn");
+        assert_eq!(entries[1].status, "waiting");
+    }
+
+    #[test]
     fn cached_page_status_tracks_answers_withdrawals_undo_and_forwarding() {
         let (_temp, db) = database();
         let id = "index-cache-page";
@@ -1367,6 +1444,9 @@ mod tests {
         let v2 = crate::session_chat_queue::bump_inbox_version("p-test", "s-test");
         let v3 = crate::session_chat_queue::bump_inbox_version("p-test", "s-test");
         assert!(v2 > v1 && v3 > v2);
+        // And a later gxserver run starts ahead of every version this one can reach, so a client
+        // that kept a sleeping chat never takes the new run's Inbox for an old one.
+        assert!(v1 > 1_700_000_000_000);
 
         // Forgetting restores waiting state (for Mark as unread on seen-only pages).
         forget_page_answered_immediately(page_id);

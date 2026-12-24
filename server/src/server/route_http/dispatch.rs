@@ -159,6 +159,7 @@ async fn route_http_unboxed(
             .and_then(|value| value.to_str().ok())
             .map(str::to_string);
         let query = parts.uri.query().map(str::to_string);
+        crate::visual_pages::number_opened_page(&state, &path).await;
         return crate::visual_pages::serve(
             state.paths.clone(),
             state.metadata.server_id.as_str().to_string(),
@@ -982,9 +983,29 @@ async fn route_http_unboxed(
     ) {
         return response;
     }
+    if let Some(refusal) =
+        crate::flow_agent::refused_request(&state, &caller, &endpoint.path, &body_json)
+    {
+        return crate::connected_computers::peer_refusal("forbidden", refusal.into(), request_id);
+    }
     // Route capabilities and the owner's signed approval for sensitive actions (#495).
     if let Some(response) =
         super::super::security_gates::gate(&state, &caller, &endpoint.path, &request_id, &body_json)
+    {
+        return response;
+    }
+    // Before the areas: an answer given in the Inbox of every project goes out with the headers it
+    // came with (inbox_http.rs), which no area sees.
+    // Boxed, so every other request's future stays as small as it was.
+    if let Some(response) = Box::pin(super::super::inbox_http::route(
+        &state,
+        &caller,
+        &parts.headers,
+        &endpoint.path,
+        &request_id,
+        &body_json,
+    ))
+    .await
     {
         return response;
     }

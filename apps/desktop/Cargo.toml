@@ -77,6 +77,8 @@ markdown = "1"
 ghostex-gx-chat-client = { path = "../../packages/gx-chat-client" }
 ghostex-gx-client = { path = "../../packages/gx-client" }
 ghostex-gx-core = { path = "../../packages/gx-core" }
+# Where islands are and how they move (app/islands/).
+ghostex-islands-core = { path = "../../packages/islands-core" }
 ghostex-settings-catalog = { path = "../../packages/settings-catalog" }
 ghostex-i18n = { path = "../../packages/i18n" }
 ghostex-agent-sync = { path = "../../packages/agent-sync" }

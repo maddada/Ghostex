@@ -659,8 +659,8 @@ fn run_viewer_loop(
         }
     };
     let _ = stream.set_nodelay(true);
-    // Also the longest a click or key waits before it is sent.
-    let _ = stream.set_read_timeout(Some(Duration::from_millis(4)));
+    // A computer further away answers the opening later than one picture takes to arrive.
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));
     let (mut socket, _resp) = match tungstenite::client(ws_url.as_str(), stream) {
         Ok(v) => v,
         Err(e) => {
@@ -668,6 +668,10 @@ fn run_viewer_loop(
             return;
         }
     };
+    // Also the longest a click or key waits before it is sent.
+    let _ = socket
+        .get_ref()
+        .set_read_timeout(Some(Duration::from_millis(4)));
 
     {
         let mut sh = shared.lock().unwrap_or_else(|e| e.into_inner());

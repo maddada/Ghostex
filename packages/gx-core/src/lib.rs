@@ -31,6 +31,7 @@ mod connection;
 mod core;
 pub mod custom_links;
 mod doc_sync;
+pub mod flow_lanes;
 mod focus;
 pub mod git_menu;
 #[cfg(test)]
@@ -38,6 +39,7 @@ mod handoff_fixture_tests;
 pub mod handoff_prefs;
 pub mod handoff_target;
 pub mod hud;
+mod inbox_list;
 pub mod indicators;
 mod keys;
 pub mod machine_short_names;
@@ -108,6 +110,10 @@ pub use crate::doc_sync::{
 pub use crate::focus::{
     empty_tab_list_confirmed, next_visible_sessions_for_local_focus, ActiveGroup,
     ExternalFocusUpdate, FocusField, FocusOutcome, FocusState,
+};
+pub use crate::inbox_list::{
+    joined_inbox, InboxList, InboxProject, InboxStop, MachineInbox, INBOX_READ_ENDPOINT,
+    INBOX_UPDATE_ENDPOINT,
 };
 pub use crate::keys::{
     decode_uri_component, encode_uri_component, encode_workspace_subgroup_id,
@@ -203,8 +209,8 @@ pub use crate::sidebar_actions::{
     plan_group_working_sessions, plan_machine_disable, GROUP_SESSIONS_BY_TAGS_ACTION,
     GROUP_WORKING_SESSIONS_ACTION, GROUP_WORKING_SESSIONS_SETTINGS_SOURCE,
     HIDE_PROJECTS_WITHOUT_SESSIONS_ACTION, MACHINE_DISABLE_SETTINGS_SOURCE,
-    PINNED_ORDER_MANUAL_ACTION, PINNED_ORDER_RECENT_ACTION, UNIFIED_GROUP_BY_PROJECT_ACTION,
-    UNIFIED_WORKING_SECTION_ACTION,
+    PINNED_ORDER_MANUAL_ACTION, PINNED_ORDER_RECENT_ACTION, SWITCH_SIDEBAR_VIEW_ACTION,
+    UNIFIED_GROUP_BY_PROJECT_ACTION, UNIFIED_WORKING_SECTION_ACTION,
 };
 pub use crate::sidebar_actions::{
     open_created_remote_session_terminal, open_remote_session_terminal,
@@ -233,10 +239,10 @@ pub use crate::sidebar_drag::{
     plan_project_order_write, plan_section_move, plan_session_drop, plan_session_move,
     project_body_drop_command, project_drop_command, project_drop_landing,
     project_list_end_drop_command, sidebar_group_membership, sidebar_project_group_order,
-    AddedProjectPlacement, NewProjectPlaceChoice, NewProjectPlacement, OrderWrite, OrderWritePlan,
-    PinnedReorder, ProjectMovePlan, ProjectWrite, SessionDrop, SessionHandoffCheck,
-    SessionHandoffDrop, SessionMovePlan, ORDER_WRITE_MESSAGE_TYPES, PROJECT_MOVE_COMMAND_TYPES,
-    PROJECT_ORDER_MESSAGE_TYPE, SESSION_DROP_ZONE_LIST_END,
+    sidebar_project_order, AddedProjectPlacement, NewProjectPlaceChoice, NewProjectPlacement,
+    OrderWrite, OrderWritePlan, PinnedReorder, ProjectMovePlan, ProjectWrite, SessionDrop,
+    SessionHandoffCheck, SessionHandoffDrop, SessionMovePlan, ORDER_WRITE_MESSAGE_TYPES,
+    PROJECT_MOVE_COMMAND_TYPES, PROJECT_ORDER_MESSAGE_TYPE, SESSION_DROP_ZONE_LIST_END,
 };
 pub use crate::sidebar_menu::{
     agent_launcher_items, agent_launcher_items_with_accounts, agent_logo_color, agent_logo_icons,
@@ -291,7 +297,7 @@ pub use crate::sidebar_view::{
     machine_state_is_failure, machine_state_short_word, machine_tab_layout,
     machine_tab_reveal_offset, machine_tabs_out_of_view, plan_space_sleep,
     plan_space_switch_restore, project_machine_key, project_slot_plan, rename_shake_key,
-    rendered_session_ids, reveal_plan, session_is_snoozed, session_slot_plan,
+    rendered_session_ids, reveal_plan, session_is_snoozed, session_slot_plan, sidebar_mode_of_row,
     space_for_focused_row, space_landing_project_ids, ArmedAction, CleanupKept,
     CloseAfterDoneInput, Collection, CollectionView, CollectionsState, CoordinatorBadge,
     CoordinatorBadgeTone, CoordinatorMergedWorktree, CoordinatorMergedWorktrees, DelayedSendInput,

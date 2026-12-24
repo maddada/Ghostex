@@ -10,6 +10,8 @@ use serde_json::{json, Value};
 fn pill(answer: Value) -> Value {
     let mut state = ChatState::default();
     state.core.controller_started = true;
+    state.session.agent_fields_known = true;
+    state.session.computer.computer = Some(Default::default());
     state.extras.where_pill.data = Some(answer);
     where_pill::document(&state)
 }

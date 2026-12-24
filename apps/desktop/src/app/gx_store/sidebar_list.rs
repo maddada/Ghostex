@@ -487,6 +487,10 @@ impl GhostexGpuiApp {
             self.gx_store.sidebar_list.counters.idle += 1;
             return;
         }
+        #[cfg(not(ghostex_web))]
+        if self.gx_store_flow_holds_update(cx) {
+            return;
+        }
         self.gx_store.sidebar_list.last_focus = Some(self.gx_store.core.focus().clone());
         // Before the generation is read: pruning is a change to the sidebar's own state and the
         // inputs have to carry it.
@@ -497,6 +501,7 @@ impl GhostexGpuiApp {
         self.gx_store.remote.note_sidebar_flushed();
         self.gx_store_hud_store_changed(&changes, cx);
         self.gx_store_notification_feeds_store_changed(cx);
+        self.gx_store_inbox_store_changed(cx);
         self.gx_store_quick_access_store_changed(true, cx);
         let mut inputs = std::mem::take(&mut self.gx_store.sidebar_list.last_inputs);
         let unavailable = self.gx_store.sidebar_list.unavailable;
@@ -907,7 +912,9 @@ impl GhostexGpuiApp {
             .sidebar_list
             .last_inputs
             .settings
-            .unified_sidebar;
+            .unified_sidebar
+            // Ghostex Flow draws the rail's lists itself, never the Unified one.
+            && !self.islands_on();
         let show_relative_time = self.gx_store.sidebar_list.show_relative_time();
         let label_deadline = (!unified_sidebar && self.gx_store_sidebar_list_ready())
             .then(|| {

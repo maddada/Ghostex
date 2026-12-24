@@ -1,0 +1,27 @@
+//! Whether Ghostex Flow is on here (`islandsEnabled`, Settings > Extensions). While it is off the
+//! lanes are neither read, edited nor synced, and what was saved stays as it was.
+
+use ghostex_settings_catalog::built_in_extensions::{self, ISLANDS};
+use serde_json::Value;
+
+use crate::paths::GxserverPaths;
+
+/// Whether Flow is on, read fresh from this gxserver's settings file.
+pub(crate) fn flow_on(paths: &GxserverPaths) -> bool {
+    flow_on_in(crate::shared_settings_file::read_shared_settings(paths).as_ref())
+}
+
+/// Whether Flow is on in `settings`.
+pub(crate) fn flow_on_in(settings: Option<&Value>) -> bool {
+    built_in_extensions::on_with(ISLANDS, |key| {
+        settings
+            .and_then(|settings| settings.get(key))
+            .and_then(Value::as_bool)
+    })
+}
+
+/// What a caller is told while Flow is off.
+pub(super) fn flow_off_message() -> String {
+    let computer = crate::connected_computers::this_computer_name();
+    built_in_extensions::turned_off_on_message(ISLANDS, &computer)
+}

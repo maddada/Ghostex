@@ -11,6 +11,11 @@
 //!
 //! The copy is an ordinary request: it goes through the whole gate again (`handle_http_request_inner`)
 //! with the headers it came with, so a hold lets nobody do anything they could not do directly.
+//!
+//! CDXC:SessionChat 2026-12-23 WHY: Unsend (packages/gx-chat-core/src/composer/unsend.rs) keeps its
+//! waiting messages here the same way, for as long as the user's own number of seconds. A copy
+//! lives in memory, so one a gxserver restart lost is told apart by `check`: a chat opened later
+//! asks whether its message went out, and puts it back in the chat box when it did not.
 //! SEE-ALSO: packages/gx-chat-core/src/extras/inbox_catch_up/held.rs (the client's side).
 
 use std::{
@@ -45,7 +50,8 @@ const HELD_METHODS: [&str; 6] = [
     "updateSessionChatQueuedPrompt",
     "withdrawVisualPage",
 ];
-const MAX_WAIT: Duration = Duration::from_secs(30);
+/// Unsend's longest wait (60 seconds, `MAX_WAIT_MS` in unsend.rs) and the time its copy adds.
+const MAX_WAIT: Duration = Duration::from_secs(90);
 /// How long a hold that was cancelled, or taken over, before it arrived stays refused.
 const DROPPED_FOR: Duration = Duration::from_secs(60);
 /// How long an answer the copy got is kept for the client's own late request.
@@ -102,7 +108,9 @@ fn key(headers: &HeaderMap, id: &str) -> Option<Key> {
 }
 
 /// `{op: "hold", holdId, forMs, method, body, then?}` keeps a copy of an answer; `{op: "cancel",
-/// holdId}` (Undo) drops it, and says `sent` when it was too late. `body` is the held call's own
+/// holdId}` (Undo) drops it, and says `sent` when it was too late; `{op: "check", holdId,
+/// sendRequestId}` says whether that message went out (`sent`) or still may (`waiting`), and drops
+/// a hold that did neither, so it cannot go after the client took the message back. `body` is the held call's own
 /// params; its session is the outer one, which the client's host stamps on every call. `then` is
 /// the message that follows a board answer, which the client itself sends only once the answer is
 /// recorded: it goes after the copy, unless gxserver already took the answer to a thread.
@@ -138,6 +146,27 @@ pub(super) fn handle(
             holds.insert(key, Held::Dropped(Instant::now()));
         }
         return done(json!({ "cancelled": !sent, "sent": sent }));
+    }
+    if text("op") == "check" {
+        let waiting = match locked().get(&key) {
+            Some(Held::Waiting(_)) => true,
+            Some(Held::Sent { answer, .. }) => answer.borrow().is_none(),
+            _ => false,
+        };
+        let sent = !waiting
+            && crate::session_chat_send_requests::stored_send_result(
+                &state.paths,
+                &crate::session_chat_send_requests::SendRequestKey::new(
+                    text("projectId"),
+                    text("sessionId"),
+                    text("sendRequestId"),
+                ),
+            )
+            .is_some();
+        if !waiting && !sent {
+            locked().insert(key, Held::Dropped(Instant::now()));
+        }
+        return done(json!({ "waiting": waiting, "sent": sent }));
     }
     let method = text("method");
     let Some(mut inner) = params["body"].as_object().cloned() else {
@@ -209,7 +238,7 @@ pub(super) fn handle(
 }
 
 /// The held call as the request the client would have sent, its credentials included.
-fn request_for(
+pub(super) fn request_for(
     headers: &HeaderMap,
     method: &str,
     body_json: &Value,

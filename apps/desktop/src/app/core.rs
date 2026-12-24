@@ -159,6 +159,10 @@ pub struct GhostexGpuiApp {
     /// `start_waiting_parked_browser_pages` once it can, whichever tab is in front by then. Kept
     /// apart from `pending_parked_browser_opens`, which only names the tab to show. Runtime only.
     pub(crate) waiting_parked_browser_pages: HashSet<(String, BrowserTabId)>,
+    /// The frame a page opened in the background gets (`size_background_browser_page`), with the
+    /// window's scale, as of the last render. A windowless page is made at it: Chromium takes no
+    /// new size for one that is hidden, which stayed 1x1 for the agent driving it.
+    pub(crate) background_page_frame: Option<(Bounds<Pixels>, f32)>,
     pub(crate) browser_tabs_project_epoch: u64,
     /*
     CDXC:Browser 2026-08-26:
@@ -386,6 +390,8 @@ pub struct GhostexGpuiApp {
     /// Claude is on in this window, with the layout to put back when it goes off
     /// (`app/claude_web/takeover.rs`).
     pub(crate) claude_takeover: Option<crate::app::claude_web::ClaudeTakeover>,
+    /// The strip of chats this window shows instead of its work area (app/islands/).
+    pub(crate) islands: crate::app::islands::Islands,
     /// The Agents Hub the rail's takeover draws in the sessions column, made the first time it shows
     /// (agents_hub_modal_lifecycle.rs `agents_hub_takeover_view`).
     pub(crate) agents_hub_takeover: Option<Entity<crate::app::window::GpuiAgentsHubModalWindow>>,
@@ -393,6 +399,9 @@ pub struct GhostexGpuiApp {
     /// (app/window/usage_window/ `usage_takeover_view`).
     pub(crate) usage_takeover: Option<Entity<crate::app::window::usage_window::UsageWindowRoot>>,
     /// The Storage page while its takeover is on (app/native_storage/ `storage_takeover_view`).
+    pub(crate) inbox_takeover: Option<Entity<crate::app::native_inbox::InboxPage>>,
+    /// The Catch up going through every project (native_inbox/tour.rs).
+    pub(crate) inbox_tour: Option<crate::app::native_inbox::InboxTour>,
     pub(crate) storage_takeover: Option<Entity<crate::app::native_storage::StoragePage>>,
     /// The Media Gen page while its takeover is on (app/native_media_gen/ `media_gen_takeover_view`).
     pub(crate) media_gen_takeover: Option<Entity<crate::app::native_media_gen::MediaGenPage>>,
@@ -605,9 +614,11 @@ pub struct GhostexGpuiApp {
     pub(crate) agents_chat_reconcile_scheduled: bool,
     pub(crate) native_chat_views:
         HashMap<TerminalSessionId, Entity<super::native_chat::state::NativeChatView>>,
-    /// Session whose first open ask details panel should open once its chat view is visible after
-    /// clicking a notification (`session_chat_surfaces.rs`).
-    pub(crate) pending_notification_ask_session: Option<(String, web_time::Instant)>,
+    /// Session whose ask details panel (the named ask's, else the first open one's) should open once
+    /// its chat view is visible after clicking a notification or an Inbox row
+    /// (`session_chat_surfaces.rs`).
+    pub(crate) pending_notification_ask_session:
+        Option<(String, Option<String>, web_time::Instant)>,
     /// Session and query whose chat Find bar should open once its chat view is visible after
     /// picking a chat-text search result (`session_chat_surfaces.rs`).
     pub(crate) pending_chat_search: Option<(String, String, web_time::Instant)>,
@@ -697,6 +708,8 @@ pub struct GhostexGpuiApp {
     pub(crate) sidebar_agents_delayed_sends_snapshot: String,
     /// The sidebar page's last-used launcher agent id, published over the native host bridge for the native New Thread picker.
     pub(crate) sidebar_primary_agent_launcher_id: Option<String>,
+    /// The setup of dictation with Hex and its dialog; see app/hex_setup.rs.
+    pub(crate) hex_setup: crate::app::hex_setup::HexSetup,
     /// The open native GPUI app modal, if any; see app/native_app_modal_lifecycle.rs.
     pub(crate) native_app_modal: Option<NativeAppModal>,
     /// The Settings window, in a slot of its own: opening another modal never closes it

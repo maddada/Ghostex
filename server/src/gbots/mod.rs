@@ -104,10 +104,11 @@ pub(crate) use desk::{
 pub(crate) use endpoint::{handle_gbots_http, GBOTS_ENDPOINT};
 pub(crate) use feature::{gbots_off_message, gbots_on, gbots_shown};
 pub(crate) use folder::gbots_dir as gbots_folder;
+pub(crate) use folder::write_atomic as write_private_file;
 pub(crate) use markers::keep_gbot_marks;
 pub(crate) use memory::{
     coordinator_remember as gbot_coordinator_remember, observe_activity as observe_gbot_activity,
-    observe_reflection as observe_gbot_reflection,
+    observe_reflection as observe_gbot_reflection, redact as redact_secrets,
 };
 pub(crate) use presentation::{
     insert_gbots_project_presentation, insert_gbots_session_presentation,

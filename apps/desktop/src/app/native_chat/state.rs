@@ -158,6 +158,13 @@ pub(crate) struct NativeChatConfig {
     pub(crate) parent_native_view: *mut std::ffi::c_void,
     pub(crate) initial_snapshot: Option<Value>,
     pub(crate) initial_presentation: Option<Value>,
+    /// The chat is an island of Ghostex Flow (app/islands/chats.rs). It says lane and chat where
+    /// Classic says session, and leaves the project, folder, branch and worktree out of what it
+    /// shows; it works in the same folder as ever.
+    ///
+    /// CDXC:Islands 2026-12-23 DECISION:
+    /// User: "the concept or folders/git branches doesn't matter. we don't need to display it in the ui honestly. agent should manage it for the user automatically."
+    pub(crate) in_flow: bool,
 }
 
 #[derive(Clone)]
@@ -376,6 +383,9 @@ pub(crate) struct NativeChatView {
     pub(super) context_status_scroll: gpui::ScrollHandle,
     pub(crate) composer_measurements: Option<Value>,
     pub(super) composer_held_key: Option<String>,
+    /// A modifier went up or down since `composer_held_key` was pressed. A Mac reports no key up
+    /// for a key pressed with Cmd, so this is what tells a second Cmd+Enter from a held one.
+    pub(super) composer_chord_let_go: bool,
     /// When the last `Paste` reached a chat field, for the slow clipboard read log (clipboard.rs).
     pub(super) paste_started: Option<web_time::Instant>,
     /// The composer pastes this view has started and the chat host may not have counted yet
@@ -1040,6 +1050,7 @@ impl NativeChatView {
             stop_cooldown_task: None,
             composer_measurements: None,
             composer_held_key: None,
+            composer_chord_let_go: false,
             paste_started: None,
             paste_tiles: Default::default(),
             failed_uploads: Vec::new(),
@@ -1216,6 +1227,12 @@ impl NativeChatView {
 
     pub(crate) fn composer_painted_focused(&self) -> bool {
         self.composer_painted_focused.get()
+    }
+
+    /// For who had the chat painted into a picture, which takes no input.
+    #[cfg_attr(any(ghostex_web, not(target_os = "macos")), allow(dead_code))]
+    pub(crate) fn set_composer_painted_focused(&self, focused: bool) {
+        self.composer_painted_focused.set(focused);
     }
 
     #[cfg_attr(ghostex_web, allow(dead_code))]
@@ -1801,6 +1818,33 @@ impl NativeChatView {
         cx.notify();
     }
 
+    /// What another view of this chat now holds in its box, unless this one was typed in since.
+    /// Never takes the keyboard: the user is typing in the other one.
+    fn take_draft_of_another_view(&mut self, params: &Value, cx: &mut Context<Self>) {
+        if params["previous"].as_str() != Some(self.draft.as_str()) {
+            return;
+        }
+        let version = &params["version"];
+        // A box the other view's send emptied starts a draft of its own here too.
+        self.draft_id = match version["draftId"].as_str() {
+            Some(id) => id.to_owned(),
+            None => crate::app::helpers::gpui_random_uuid_string()
+                .unwrap_or_else(|_| self.draft_id.clone()),
+        };
+        self.draft_revision = version["revision"].as_u64().unwrap_or(1);
+        let content = params["content"].as_str().unwrap_or_default();
+        if content == self.draft {
+            return;
+        }
+        let was_empty = self.draft.is_empty();
+        self.draft = content.to_owned();
+        self.input_needs_sync = true;
+        if was_empty != self.draft.is_empty() {
+            cx.emit(NativeChatEvent::DraftState(self.draft.is_empty()));
+        }
+        self.notify_if_shown_immediate(cx);
+    }
+
     pub(crate) fn persist_draft(&mut self, cx: &mut Context<Self>) {
         self.persist_draft_with_caret(None, cx);
     }
@@ -2124,6 +2168,7 @@ impl NativeChatView {
             self.prune_kept_replies(&before, cx);
             self.sync_dock_ask_modal(cx);
             self.sync_inbox_catch_up(cx);
+            self.flush_catch_up_stop(cx);
             self.sync_inbox_undo_toast(&before, cx);
             self.sync_chat_extension_undo_toast(cx);
             self.sync_announcement();
@@ -2214,6 +2259,12 @@ impl NativeChatView {
                 Some("submissionFailed") => {
                     self.pending_send = false;
                     self.invoke(json!({"type":"restoreSubmission","text":request["params"]["text"],"current":self.draft}),cx);
+                }
+                Some("draftReceived")
+                    if request["method"]
+                        == ghostex_gx_chat_core::composer::view_drafts::FROM_ANOTHER_VIEW =>
+                {
+                    self.take_draft_of_another_view(&request["params"], cx);
                 }
                 Some("draftReceived") => {
                     if request["params"]["previous"].as_str() == Some(self.draft.as_str()) {

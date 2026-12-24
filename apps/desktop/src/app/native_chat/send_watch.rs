@@ -257,7 +257,9 @@ impl NativeChatView {
             id,
             text,
             agent: self.snapshot["agent"].as_str(),
-            working: self.snapshot["working"] == true,
+            // One that waits out its Unsend is not queued behind the agent's turn (unsend.rs).
+            working: self.snapshot["working"] == true
+                && action["unsendMs"].as_u64().unwrap_or(0) == 0,
             on_its_way: false,
             sessions: crate::app::gx_chat::known_sessions(),
         };

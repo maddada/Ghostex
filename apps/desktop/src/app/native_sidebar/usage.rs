@@ -497,14 +497,21 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
+        // The lanes Flow suggests merging, in Ghostex Flow (flow/merge_card.rs).
+        #[cfg(not(ghostex_web))]
+        let merges = self.render_flow_merge_card(appearance, cx);
+        #[cfg(ghostex_web)]
+        let merges: Option<AnyElement> = None;
         v_flex()
             .relative()
             .w_full()
             .flex_shrink_0()
-            // One card above the meters: a phone's update or away card, else the star request
-            // (github_star.rs), else the slim Connect a Phone entry (phone_card.rs).
+            // One card above the meters: the lanes that belong together, else a phone's update or
+            // away card, else the star request (github_star.rs), else the slim Connect a Phone
+            // entry (phone_card.rs).
             .children(
-                self.render_native_sidebar_phone_notice(appearance, cx)
+                merges
+                    .or_else(|| self.render_native_sidebar_phone_notice(appearance, cx))
                     .or_else(|| self.render_native_sidebar_star_request(appearance, cx))
                     .or_else(|| self.render_native_sidebar_connect_phone_entry(appearance, cx)),
             )

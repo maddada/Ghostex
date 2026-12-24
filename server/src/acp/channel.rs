@@ -321,7 +321,7 @@ pub(crate) async fn send_while(
     if live(&target.project_id, &target.session_id, "send").is_none() {
         return Err(DomainStateError {
             code: crate::session_chat_send_wake::SESSION_CHAT_SESSION_STARTING,
-            message: "The Native agent is still starting up. Your message is queued and will send as soon as it is ready.".to_string(),
+            message: "Sends when the agent has started.".to_string(),
         });
     }
     // Whatever goes out now is newer than the message a sign-in would send again.

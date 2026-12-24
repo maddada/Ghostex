@@ -21,6 +21,8 @@ pub(crate) mod drag;
 mod drag_source;
 mod empty;
 pub(crate) mod extension_panel;
+#[cfg(not(ghostex_web))]
+pub(crate) mod flow;
 pub(crate) mod focus_order;
 pub(crate) mod folder_mark;
 mod gbots_departments;
@@ -33,6 +35,7 @@ pub(crate) mod hover_actions;
 pub(crate) mod icons;
 pub(crate) mod images;
 pub(crate) mod import_card;
+mod inbox_row;
 pub(crate) mod keyboard;
 pub(crate) mod link_chips;
 pub(crate) mod links_list;

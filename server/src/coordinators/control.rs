@@ -1,7 +1,9 @@
 //! One coordinator's overrides. The shared setup remains the fallback for every unset field.
 //! CDXC:CoordinatorControl 2026-12-12 DECISION: Profiles exclude personal memory. Agent
-//! edits are proposals (Q23), reviewed against the exact version the agent read.
+//! edits are proposals (Q23), reviewed against the exact version the agent read, except the
+//! harmless switches a coordinator sets itself since 2026-12-24 (control_direct.rs).
 use super::{
+    control_direct as direct,
     customize::{CoordinatorMode, ResolvedCustomization},
     playbook::{digest, in_write_transaction, read_metadata, write_metadata},
     records::*,
@@ -16,7 +18,7 @@ use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 type Result<T> = std::result::Result<T, Error>;
 const PROFILES: &str = "coordinatorControl/profiles/v1";
-fn storage(k: &SessionKey) -> String {
+pub(super) fn storage(k: &SessionKey) -> String {
     format!("coordinatorControl/v1/{}/{}", k.0, k.1)
 }
 fn bad(message: impl Into<String>) -> Error {
@@ -221,23 +223,32 @@ fn save_with_stale_tags(
     } else {
         Vec::new()
     };
-    let mut stored_config = d.config.clone();
+    write_config(db, k, &d.config, &d.first_request)?;
+    Ok(stale_tags)
+}
+fn write_config(
+    db: &Connection,
+    k: &SessionKey,
+    config: &Config,
+    first_request: &str,
+) -> Result<()> {
+    let mut stored_config = config.clone();
     let fresh_chat_rollover = stored_config.fresh_chat_rollover.take();
     let mut payload = json!({
         "config": stored_config,
-        "firstRequest": d.first_request,
+        "firstRequest": first_request,
         "nonce": uuid::Uuid::new_v4().to_string(),
     });
     if let Some(enabled) = fresh_chat_rollover {
         payload["freshChatRollover"] = json!(enabled);
     }
-    write_metadata(db, &storage(k), &payload)?;
-    Ok(stale_tags)
+    write_metadata(db, &storage(k), &payload)
 }
 pub(super) fn carry(db: &Connection, from: &SessionKey, to: &SessionKey) -> Result<()> {
     let row = read_metadata(db, &storage(from))?;
     if row.get("config").is_some() && read_metadata(db, &storage(to))?.get("config").is_none() {
-        write_metadata(db, &storage(to), &row)?
+        write_metadata(db, &storage(to), &row)?;
+        direct::carry(db, from, to)?;
     }
     Ok(())
 }
@@ -332,12 +343,30 @@ pub(crate) fn handle(
         && !(agent
             && matches!(
                 op,
-                "show" | "resolve" | "propose" | "ruleList" | "ruleAdd" | "ruleRemove"
+                "show"
+                    | "stamp"
+                    | "resolve"
+                    | "propose"
+                    | "set"
+                    | "undo"
+                    | "changes"
+                    | "ruleList"
+                    | "ruleAdd"
+                    | "ruleRemove"
             ))
     {
+        if matches!(op, "set" | "undo") {
+            return Err(bad("Not changed. A coordinator can only change its own Control panel. The user can change any of them, in that coordinator's Control panel or from their own terminal."));
+        }
         return Err(bad(
             "Only the user can apply changes. A coordinator can propose edits to its own panel.",
         ));
+    }
+    // An open panel asks this every few seconds, so it skips the computers and models below.
+    if op == "stamp" {
+        let row = read_metadata(db, &storage(&k))?;
+        let pending = read_metadata(db, &format!("{}/pending", storage(&k)))?;
+        return Ok(json!({"stamp": direct::stamp(&read(db, &k)?, &row, &pending, db, &k)?}));
     }
     let agents = super::settings::agents_here(repo)?;
     let (setup, stored) = super::settings::shared_setup_as_saved(db, &agents)?;
@@ -353,8 +382,10 @@ pub(crate) fn handle(
         let mut profiles = read_metadata(db, PROFILES)?;
         let row = read_metadata(db, &storage(&k))?;
         let defaults = super::playbook::panel_defaults(db, repo, &state.paths, &k)?;
-        let rev =
-            digest(&json!([current, row["nonce"], machines, shared, defaults, lineup]).to_string());
+        let revision = |draft: &Draft, row: &Value| {
+            digest(&json!([draft, row["nonce"], machines, shared, defaults, lineup]).to_string())
+        };
+        let rev = revision(&current, &row);
         let check = || {
             if text(params, "revision") != rev {
                 Err(bad("The coordinator, rules or computers changed. Reload and review the latest settings."))
@@ -412,6 +443,34 @@ pub(crate) fn handle(
                 };
             }
             "show" | "read" => {}
+            "changes" => {
+                return Ok(json!({"changes": direct::changes_view(db, &k, &current.config)?}));
+            }
+            "set" | "undo" if !k.1.is_empty() => {
+                let apply = if op == "set" {
+                    direct::set
+                } else {
+                    direct::undo
+                };
+                let applied = apply(db, &k, &current.config, &defaults, params, own)?;
+                if applied.changed {
+                    write_config(db, &k, &applied.config, &current.first_request)?;
+                }
+                let mut answer = applied.answer.clone();
+                match direct::settle_pending(&pending, &current, &applied, &defaults, &rev) {
+                    direct::Pending::Clear => {
+                        write_metadata(db, &pending_key, &json!({}))?;
+                        answer["clearedProposal"] = json!(true);
+                    }
+                    direct::Pending::Rebase(mut proposal) => {
+                        let row = read_metadata(db, &storage(&k))?;
+                        proposal["revision"] = json!(revision(&read(db, &k)?, &row));
+                        write_metadata(db, &pending_key, &proposal)?;
+                    }
+                    direct::Pending::Keep => {}
+                }
+                return Ok(answer);
+            }
             "ruleList" => {
                 return Ok(json!({
                     "rules": super::standing_rules::read_standing_rules(db, &k),
@@ -494,6 +553,7 @@ pub(crate) fn handle(
             "propose" | "save" if !k.1.is_empty() => {
                 check()?;
                 let mut value = json!(current);
+                let mut fields: Vec<String> = Vec::new();
                 if op == "propose" {
                     let patch = params
                         .get("patch")
@@ -509,8 +569,10 @@ pub(crate) fn handle(
                             let map = v
                                 .as_object()
                                 .ok_or_else(|| bad("config must be an object."))?;
+                            fields.extend(map.keys().map(|name| format!("config.{name}")));
                             value["config"].as_object_mut().unwrap().extend(map.clone())
                         } else {
+                            fields.push(key.clone());
                             value[key] = v.clone()
                         }
                     }
@@ -537,7 +599,7 @@ pub(crate) fn handle(
                     write_metadata(
                         db,
                         &pending_key,
-                        &json!({"id":id,"revision":rev,"draft":next}),
+                        &json!({"id":id,"revision":rev,"draft":next,"fields":fields}),
                     )?;
                     return Ok(
                         json!({"pending":id,"message":"Awaiting user review in Control panel. Nothing applied."}),
@@ -551,6 +613,7 @@ pub(crate) fn handle(
                     return Err(bad("The pending edit changed. Refresh the panel."));
                 }
                 let stale_tags = save_with_stale_tags(db, &k, &next, !proposal_id.is_empty())?;
+                direct::note_user_save(db, &k, &current.config, &next.config, &defaults)?;
                 write_metadata(db, &pending_key, &json!({}))?;
                 return Ok(json!({"saved": true, "_staleConfirmTags": stale_tags}));
             }
@@ -572,7 +635,12 @@ pub(crate) fn handle(
             "pending": pending,
             "agents": lineup,
             "hardGuards": super::standing_rules::STANDING_RULE_HARD_GUARDS,
+            "settings": direct::settings_view(&current.config, &defaults),
+            "changes": direct::changes_view(db, &k, &current.config)?,
         });
+        if !k.1.is_empty() {
+            response["stamp"] = json!(direct::stamp(&current, &row, &pending, db, &k)?);
+        }
         if own {
             response["profiles"] = profiles;
             response["defaults"] = defaults;
@@ -585,7 +653,7 @@ pub(crate) fn handle(
     }
     let mut answer = if matches!(
         op,
-        "read" | "show" | "resolve" | "preview" | "validate" | "ruleList"
+        "read" | "show" | "changes" | "resolve" | "preview" | "validate" | "ruleList"
     ) {
         run(db)?
     } else {

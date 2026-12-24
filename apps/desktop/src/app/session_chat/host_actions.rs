@@ -278,6 +278,18 @@ impl GhostexGpuiApp {
             }
             return;
         }
+        // "Turn off Unsend" in the three dots beside a waiting message (native_chat/unsend.rs).
+        if action == crate::app::native_chat::unsend::TURN_OFF_HOST_ACTION {
+            self.handle_gpui_app_modal_update_settings_patch_message(
+                &serde_json::json!({
+                    "patch": { "chatUnsend": false },
+                    "source": "chat:unsend",
+                    "type": "updateSettingsPatch",
+                }),
+                cx,
+            );
+            return;
+        }
         if action == "hideNewChatTips" {
             self.handle_gpui_app_modal_update_settings_patch_message(
                 &serde_json::json!({
@@ -372,6 +384,10 @@ impl GhostexGpuiApp {
                     .and_then(serde_json::Value::as_bool)
                     == Some(true);
             self.convert_coordinator_to_v2(session_id, cancel, cx);
+            return;
+        }
+        if action == "inboxCatchUpNext" {
+            self.go_on_inbox_tour(cx);
             return;
         }
         if action == "openCoordinatorV2Intro" {
@@ -1001,7 +1017,7 @@ impl GhostexGpuiApp {
         // The core's own switch (a Codex side chat, a model pick the CLI must finish) carries no
         // chat draft, so it is a plain view switch like the agent picker's, never a handoff.
         if action == "switchToTerminal" {
-            if self.agents_chat_mode_sessions.contains(&session_id) {
+            if self.session_shows_chat(session_id, cx) {
                 if self.ask_and_switch_non_cli_session_to_terminal(session_id, false, cx) {
                     return;
                 }

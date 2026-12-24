@@ -3,9 +3,9 @@
 use super::super::super::catalog::SettingOption;
 use super::super::super::catalog::settings_catalog;
 use super::super::super::fields::{
-    PageAction, RowSpec, SELECT_WIDTH, action_buttons_field, grok_logins_field,
-    ignored_ports_field, reset_key, segmented_field, setting_row, settings_section,
-    settings_select_with_unavailable, text_field,
+    PageAction, RowSpec, SELECT_WIDTH, SliderBinding, action_buttons_field, grok_logins_field,
+    ignored_ports_field, number_box_field, reset_key, segmented_field, setting_row,
+    settings_section, settings_select_with_unavailable, text_field,
 };
 use super::super::super::page::PageBlock;
 use super::{GeneralCx, GeneralTab, save};
@@ -84,6 +84,32 @@ fn chat_section(
         ));
     }
     rows.extend(page.toggle(g, s, "chatSendOnPick", "Send when you pick an answer", "When a question card asks one question, picking an answer sends it right away, without Send answers. Cards with several questions, multiple-choice questions, Other and text answers still wait for Send.", false, cx));
+    rows.extend(page.toggle(g, s, "chatUnsend", "Unsend", "Every message you send waits a few seconds before the agent gets it, so you can unsend it. Press Esc or Ctrl+Z (Cmd+Z on a Mac), or the arrow beside the message, to get it back in the chat box. Answers to an agent's question go right away. Your phone follows this switch.", false, cx));
+    if g.values.bool("chatUnsend") && g.visible(s, "chatUnsendSeconds") {
+        let spec = g
+            .spec(
+                "chatUnsendSeconds",
+                "Unsend for",
+                "How many seconds a message waits before the agent gets it, from 1 to 60.",
+            )
+            .dependent();
+        rows.push(number_box_field(
+            page,
+            &g.p,
+            spec,
+            Some(reset_key::<GeneralTab>("chatUnsendSeconds")),
+            SliderBinding {
+                key: "chatUnsendSeconds",
+                min: 1.0,
+                max: 60.0,
+                step: 1.0,
+            },
+            g.values.f64("chatUnsendSeconds"),
+            "seconds",
+            window,
+            cx,
+        ));
+    }
     rows.extend(page.toggle(g, s, "chatQueueWhileWorking", "Queue while working", "While the agent works, Send and your usual send shortcut save your message for its next turn. Choose Send now from the Send menu to send it right away.", false, cx));
     rows.extend(page.bool_choice(g, s, "chatAnswersWaitForIdle", "Send form answers", "Right away: answers from Ghostex forms and Live pages go like a normal chat message, which the agent can read after its current tool call finishes. After the turn: they wait until the agent finishes its turn.", [("Right away", false), ("After the turn", true)], false, cx));
     if g.visible(s, "chatPageOpenTarget") {

@@ -219,8 +219,14 @@ pub(crate) struct GxStoreHost {
     pub(super) hud: super::hud::HudHost,
     /// Every computer's notification feed, merged into the bell (notifications/).
     pub(super) notifications: super::notifications::NotificationFeedsHost,
+    /// Every computer's Inbox, joined for the sidebar's Inbox row and its page (inbox/).
+    pub(crate) inbox: super::inbox::InboxHost,
     /// The status item's per-machine views (indicators/).
     pub(super) indicators: super::indicators::IndicatorsHost,
+    /// Ghostex Flow's lanes, alive only while this window shows them (flow_lanes.rs).
+    pub(super) flow_lanes: super::flow_lanes::FlowLanesHost,
+    /// Whose browser sign-ins the pages of a Space open with (flow_sign_ins.rs).
+    pub(super) flow_sign_ins: super::flow_sign_ins::FlowSignInsHost,
     /// The Unified sidebar's per-machine lists, alive only while it is selected (unified_sidebar.rs).
     pub(crate) unified_sidebar: super::unified_sidebar::UnifiedSidebarHost,
     /// The drafts each sidebar last drew, to open Drafts for a new one (draft_arrivals.rs).

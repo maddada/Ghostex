@@ -81,11 +81,18 @@ mod diagnostics_remote_last_seen;
 mod diagnostics_runtime_facts;
 mod draft_arrivals;
 mod effects;
+pub(crate) mod flow_agent;
+mod flow_keys;
+mod flow_lanes;
+mod flow_new_chats;
+mod flow_sidebar;
+mod flow_sign_ins;
 mod focus_perform;
 mod focus_publish;
 pub(crate) mod git;
 mod host;
 mod hud;
+mod inbox;
 mod indicators;
 /// The current Language's file and its download (CDXC:Languages 2026-12-03).
 pub(crate) mod language_files;
@@ -200,6 +207,7 @@ pub(crate) use cloud_boxes::{cloud_box_request_target, cloud_box_send_target};
 pub(crate) use computer_icons::{COMPUTER_ICON_SETTINGS_SOURCE, ComputerMark, computer_icon_facts};
 pub(crate) use focus_perform::RowFocusOptions;
 pub(crate) use host::GxStoreHost;
+pub(crate) use inbox::InboxItemRef;
 pub(crate) use primary_launcher::{
     read_agent_choices, read_primary_agent_launcher_id, try_read_agent_choices, write_agent_choices,
 };
@@ -210,5 +218,6 @@ pub(crate) use rpc::{gx_rpc, gx_rpc_with_timeout};
 #[allow(unused_imports)]
 pub(crate) use rpc_types::GxRpcError;
 pub(crate) use session_deep_link::note_app_started_for_session_links;
+pub(crate) use space_switch::space_switch_restores;
 pub(crate) use workspace_groups::note_native_host_message_dropped;
 pub(crate) use workspace_return::WorkspacePlace;

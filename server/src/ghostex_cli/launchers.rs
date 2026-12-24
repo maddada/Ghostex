@@ -895,7 +895,9 @@ pub fn zehn_search_command(args: &[String]) -> CliResult<()> {
         current_cli_executable().as_os_str(),
     );
     let zehn_args = resolve_zehn_search_args(args);
-    report_terminal_find_opened();
+    if !crate::ghostex_cli::args::asks_for_help(args) {
+        report_terminal_find_opened();
+    }
     // Read chats from outside Ghostex off: only the chats Ghostex started
     // (CDXC:AgentDataAccess 2026-11-29 in agent_data_access.rs).
     let scope = crate::agent_data_access::session_scope(&crate::paths::get_gxserver_paths(None));

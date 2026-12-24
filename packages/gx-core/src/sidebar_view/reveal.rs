@@ -175,19 +175,14 @@ pub fn reveal_plan(
     let group_working = inputs.settings.group_working_sessions;
     // A bot row is only in Bots mode's list and a project row only in Projects mode's, so the
     // row's kind names the mode the reveal has to be in. Bots switched off draws no bot row at all.
-    // An Autopilot row is only in Autopilot's list (`chief.rs` `split_autopilot_rows`), except in
-    // the Unified sidebar, which keeps it with the Ghostex AI rows.
-    let row_mode = match row_is_bot(core, sidebar_session_id) {
-        true if !inputs.settings.bots_enabled => return None,
-        true => SidebarMode::Bots,
-        false if !inputs.settings.unified_sidebar && row_is_autopilot(core, sidebar_session_id) => {
-            SidebarMode::Autopilot
+    // An Autopilot row is only in Autopilot's list, except in the Unified sidebar, which keeps it
+    // with the Ghostex AI rows.
+    let row_mode = match sidebar_mode_of_row(core, sidebar_session_id) {
+        SidebarMode::Bots if !inputs.settings.bots_enabled => return None,
+        SidebarMode::Autopilot | SidebarMode::Gbots if inputs.settings.unified_sidebar => {
+            SidebarMode::Projects
         }
-        // A GBot's chat is only in the GBots space (gbots.rs).
-        false if !inputs.settings.unified_sidebar && row_is_gbot(core, sidebar_session_id) => {
-            SidebarMode::Gbots
-        }
-        false => SidebarMode::Projects,
+        mode => mode,
     };
     let select_mode = (row_mode != effective_sidebar_mode(&inputs.settings, &inputs.ui))
         .then(|| row_mode.clone());
@@ -327,9 +322,7 @@ pub fn space_for_focused_row(
     if matches!(
         effective_sidebar_mode(&inputs.settings, &inputs.ui),
         SidebarMode::Bots | SidebarMode::Autopilot | SidebarMode::Gbots
-    ) || row_is_bot(core, sidebar_session_id)
-        || row_is_autopilot(core, sidebar_session_id)
-        || row_is_gbot(core, sidebar_session_id)
+    ) || sidebar_mode_of_row(core, sidebar_session_id) != SidebarMode::Projects
     {
         return None;
     }
@@ -392,6 +385,20 @@ fn inputs_for_row_machine(
     let mut moved = inputs.clone();
     moved.ui.selected_machine_id = machine_id;
     (Some(moved), true)
+}
+
+/// The mode of the sidebar that lists a row: the bots', Autopilot's (`chief.rs`
+/// `split_autopilot_rows`), the GBots' (gbots.rs) or the projects'.
+pub fn sidebar_mode_of_row(core: &Core, sidebar_session_id: &str) -> SidebarMode {
+    if row_is_bot(core, sidebar_session_id) {
+        SidebarMode::Bots
+    } else if row_is_autopilot(core, sidebar_session_id) {
+        SidebarMode::Autopilot
+    } else if row_is_gbot(core, sidebar_session_id) {
+        SidebarMode::Gbots
+    } else {
+        SidebarMode::Projects
+    }
 }
 
 /// Whether the row belongs to a bot project, read off the daemon's project row.

@@ -51,6 +51,8 @@ pub mod plural;
 pub mod presentation;
 /// Remote screen's status and its `remoteScreenStateChanged` frame; used module-qualified.
 pub mod remote_screen;
+/// What a viewer is told when a screen could not be shown; used module-qualified.
+pub mod remote_screen_words;
 pub mod rpc;
 pub mod session_chat_agents;
 pub mod session_ref;
