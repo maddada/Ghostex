@@ -62,7 +62,9 @@ fn signed_by_hex(setup: &Path) -> Result<(), Stop> {
             "-Command",
             "$s = Get-AuthenticodeSignature -LiteralPath $env:GHOSTEX_HEX_SETUP; $s.Status; $s.SignerCertificate.GetNameInfo('SimpleName', $false)",
         ])
-        .env("GHOSTEX_HEX_SETUP", setup);
+        .env("GHOSTEX_HEX_SETUP", setup)
+        // A PowerShell 7 parent's module folders keep Windows PowerShell from loading this check.
+        .env_remove("PSModulePath");
     let output = command::output_within(check, SIGNATURE_TIMEOUT).map_err(|_| {
         Stop::failed(
             "install",
