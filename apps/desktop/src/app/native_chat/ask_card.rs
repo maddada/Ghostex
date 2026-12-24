@@ -314,9 +314,24 @@ fn recommended_mark(s: f32, p: &ChatAppearance) -> AnyElement {
         .into_any_element()
 }
 
-/// A muted keycap: an option's shortcut or letter, or the key a button answers to.
+/// A muted keycap around an option's number or letter. A hotkey made of key icons (Allow's) stands
+/// alone, with no cap (CDXC:Hotkeys 2026-12-24 in settings-catalog key_icons.rs).
 pub(super) fn keycap(label: String, lit: bool, on_primary: bool, p: &ChatAppearance) -> AnyElement {
     let s = p.scale;
+    let label = crate::hotkey_label::key_cap_label(&label);
+    if label.contains(ghostex_settings_catalog::key_icons::is_key_icon) {
+        return div()
+            .flex_shrink_0()
+            .whitespace_nowrap()
+            .text_size(px(12.5 * s))
+            .text_color(if on_primary {
+                p.background.opacity(0.7)
+            } else {
+                p.muted
+            })
+            .child(label)
+            .into_any_element();
+    }
     div()
         .flex_shrink_0()
         .h(px(18.0 * s))
@@ -341,7 +356,7 @@ pub(super) fn keycap(label: String, lit: bool, on_primary: bool, p: &ChatAppeara
         .font_family(super::fonts::CHAT_MONO)
         .text_size(px(11.0 * s))
         .font_weight(FontWeight::MEDIUM)
-        .child(crate::hotkey_label::key_cap_label(&label))
+        .child(label)
         .into_any_element()
 }
 

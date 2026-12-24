@@ -119,7 +119,7 @@ pub(crate) fn hotkey_section_searches(
                         title: definition.title.clone(),
                         subtitle: definition.description.clone(),
                         options: vec![super::catalog::SettingOption {
-                            label: definition.default_key.clone(),
+                            label: definition.default_key_words.clone(),
                             value: definition.default_key.clone(),
                         }],
                         keywords: ghostex_settings_catalog::search_keywords(&definition.id)

@@ -7,9 +7,9 @@
 //! and send". From the mockup page the user picked (Q5197 to Q5200): everyone sees the dot once,
 //! from this update on; only opening the popup puts the dot away for good (queueing with Tab or a
 //! Compact & Send on their own does not); clicking the dot opens the popup while the rest of Send
-//! still sends; the copy as mocked up, with ⌥-click / Alt-click drawn as key caps like ⌥ Enter.
+//! still sends; the copy as mocked up, with ⌥-click / Alt-click drawn as key icons like ⌥ Enter.
 //! The dot is the sidebar's "unseen" blue (native_sidebar/status.rs `ATTENTION_COLOR`); the
-//! popup takes the chat's floating-card fill and the Send tooltip's key caps.
+//! popup takes the chat's floating-card fill and the Send tooltip's plain keys.
 //!
 //! Desktop only: the browser build has no state folder to remember that the tip was seen, so it
 //! would come back on every load.
@@ -74,34 +74,26 @@ fn dot_color(light: bool) -> gpui::Hsla {
     .into()
 }
 
-/// One key cap, the Send tooltip's look (gpui-component tooltip.rs `key_caps`).
-fn key_cap(label: &str, p: &ChatAppearance) -> AnyElement {
+/// One key or word, the Send tooltip's look (gpui-component tooltip.rs `chord`).
+fn key_text(label: &str, p: &ChatAppearance) -> AnyElement {
     let s = p.scale;
     div()
         .flex_shrink_0()
-        .min_w(px(17.0 * s))
-        .px(px(4.0 * s))
-        .rounded(px(4.0 * s))
-        .bg(p.foreground.opacity(0.1))
-        .border_1()
-        .border_color(p.foreground.opacity(0.08))
-        .text_center()
-        .text_size(px(11.0 * s))
-        .line_height(px(16.0 * s))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(p.foreground.opacity(0.82))
+        .whitespace_nowrap()
+        .text_size(px(12.5 * s))
+        .text_color(p.foreground.opacity(0.6))
         .child(crate::hotkey_label::key_cap_label(label))
         .into_any_element()
 }
 
-/// A chord's caps side by side, one per key.
+/// A chord's keys side by side.
 fn chord_caps(keys: &[&str], p: &ChatAppearance) -> AnyElement {
     div()
         .flex()
         .flex_shrink_0()
         .items_center()
         .gap(px(3.0 * p.scale))
-        .children(keys.iter().map(|key| key_cap(key, p)))
+        .children(keys.iter().map(|key| key_text(key, p)))
         .into_any_element()
 }
 

@@ -167,7 +167,7 @@ impl GhostexGpuiApp {
                 panel.items.as_slice()
             };
             let letters = panel.letters();
-            // A menu with a submenu keeps the arrow's column in every row, so its keys line up.
+            // A menu with a submenu keeps the arrow's column in every row with a key, so the keys line up.
             let arrows = rows.iter().any(row_has_arrow);
             for (item_index, item) in rows.iter().enumerate() {
                 if item["separator"] == true {
@@ -345,6 +345,14 @@ impl GhostexGpuiApp {
                 // that had one; the release smoke test drives Move to New Group, Ungroup, Close
                 // Group, Snooze, Park and Advanced from here. Headings stay out: they act on nothing.
                 let order_value = super::menu_state::order_menu_command(item).is_some();
+                let row_key = menu_row_key(
+                    letter,
+                    item["keyLabel"]
+                        .as_str()
+                        .filter(|_| !panel.row_confirm_is_armed(item)),
+                );
+                // A row without a key gives the arrow's column to its label.
+                let has_key = row_key.is_some();
                 let accessible_label = (!heading).then(|| {
                     match item["suffix"].as_str().or(item["keyLabel"].as_str()) {
                         Some(suffix) => format!("{label} {}", menu_text(suffix)),
@@ -519,15 +527,7 @@ impl GhostexGpuiApp {
                                     },
                                 ),
                         )
-                        .children(
-                            menu_row_key(
-                                letter,
-                                item["keyLabel"]
-                                    .as_str()
-                                    .filter(|_| !panel.row_confirm_is_armed(item)),
-                            )
-                            .map(|key| menu_key_cell(key, foreground, scale)),
-                        )
+                        .children(row_key.map(|key| menu_key_cell(key, foreground, scale)))
                         // A row's (i) (Remove Active projects' way back): its note as a
                         // tooltip on the icon alone, never a second line under the label.
                         .when_some(
@@ -802,6 +802,7 @@ impl GhostexGpuiApp {
                             arrows
                                 && !heading
                                 && !row_has_arrow(item)
+                                && has_key
                                 && item["checked"] != true
                                 && item.get("secondary").is_none(),
                             |row| row.child(div().flex_none().w(px(14.0 * scale))),

@@ -291,18 +291,14 @@ pub(crate) fn segments_as_select(
     }
 }
 
-/// One keycap in the footer and the actions menu.
+/// One hotkey in the footer, as plain key icons (CDXC:Hotkeys 2026-12-24 in settings-catalog key_icons.rs).
 pub(crate) fn quick_access_keycap(p: &QuickAccessPalette, label: &str) -> AnyElement {
     div()
         .flex_shrink_0()
-        .min_w(px(FOOTER_KEYCAP_MIN_WIDTH))
         .h(px(20.0))
-        .px(px(FOOTER_KEYCAP_PAD_X))
         .flex()
         .items_center()
-        .justify_center()
-        .rounded(px(QUICK_ACCESS_RADIUS_MENU_ITEM))
-        .bg(hsla(p.keycap))
+        .whitespace_nowrap()
         .text_size(px(FOOTER_KEYCAP_SIZE))
         .line_height(px(14.0))
         .text_color(hsla(p.muted))
@@ -321,9 +317,7 @@ const FOOTER_TAB_STRIP_GAP: f32 = 2.0;
 const FOOTER_ACTION_PAD_LEFT: f32 = 9.0;
 const FOOTER_ACTION_PAD_RIGHT: f32 = 6.0;
 const FOOTER_ACTION_GAP: f32 = 7.0;
-const FOOTER_KEYCAP_SIZE: f32 = 11.5;
-const FOOTER_KEYCAP_PAD_X: f32 = 5.0;
-const FOOTER_KEYCAP_MIN_WIDTH: f32 = 20.0;
+const FOOTER_KEYCAP_SIZE: f32 = 13.0;
 const FOOTER_DIVIDER_WIDTH: f32 = 1.0;
 /// The widest of the one-word Return labels gx-core gives the footer (`primary_action_label` in
 /// packages/gx-core/src/quick_access/controller_rows.rs: Run, Insert, Focus, Resume, Open, Restore).
@@ -369,10 +363,7 @@ impl FooterFit {
                     .width,
             )
         };
-        let keycap = |label: &str| {
-            (text(label, FOOTER_KEYCAP_SIZE) + FOOTER_KEYCAP_PAD_X * 2.0)
-                .max(FOOTER_KEYCAP_MIN_WIDTH)
-        };
+        let keycap = |label: &str| text(label, FOOTER_KEYCAP_SIZE);
         let tab_words: f32 = tabs
             .iter()
             .map(|(label, _, _)| text(label, FOOTER_TEXT_SIZE) + FOOTER_TAB_PAD_X * 2.0)
