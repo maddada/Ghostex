@@ -19,6 +19,7 @@ use super::widgets::{
 };
 use crate::GhostexGpuiApp;
 use crate::app::helpers::titlebar_svg_icon;
+use crate::app::window::native_modal_kit::MarkdownBox;
 
 pub(crate) const PANEL_WIDTH: f32 = 400.0;
 
@@ -148,7 +149,7 @@ impl GhostexGpuiApp {
                         .child("No comments yet."),
                 )
             })
-            .children(comments.into_iter().map(|comment| {
+            .children(comments.into_iter().enumerate().map(|(index, comment)| {
                 let (body, agent) = parse_comment(&comment.text);
                 let date = format_short_date(comment.created_at.as_deref());
                 div()
@@ -197,13 +198,14 @@ impl GhostexGpuiApp {
                             .child(div().text_size(px(11.0)).text_color(p.faint).child(date)),
                     )
                     .child(
-                        div()
-                            .text_size(px(12.0))
-                            .line_height(px(18.0))
-                            .text_color(p.primary)
-                            .child(crate::app::screenshot_mode::masked_string(
-                                if body.is_empty() { comment.text } else { body },
-                            )),
+                        MarkdownBox::new(
+                            format!("kanban-comment-{index}"),
+                            if body.is_empty() { comment.text } else { body },
+                            p,
+                        )
+                        .typed()
+                        .scrolls_within(240.0)
+                        .text_size(12.0),
                     )
             }))
     }
