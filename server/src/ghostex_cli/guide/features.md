@@ -2456,9 +2456,13 @@ names it and says to change its background model in Settings on that computer
     one. The chat leaves the first computer's list; with the same project shown once
     for all your computers, its row stays in place. Links to it open it where it is
     now. Both computers need this version of Ghostex.
-  - Coordinators and their threads, GBots and chats in a box stay with their agent
-    and place; their model list shows only their own agent's models. A message from
-    before a change can't be edited or rewound, but you can fork from it.
+  - Coordinators, their threads, GBots, Ghostex AI and Cloud Box chats change agent
+    the same way: a coordinator keeps its goal, instructions, memory, threads and
+    board items, a thread its task, and a GBot its own instructions and approval
+    level. They stay in their project and on their computer. A box you run on your
+    own machine and Claude's cloud sessions keep their agent, because their
+    conversation is inside the box. A message from before a change can't be edited
+    or rewound, but you can fork from it.
   - From the command line: `ghostex switch-chat-agent <chat> --agent-id <agent>` and
     `ghostex move-session-to-project <chat> --to <project>`.
 - Export (a session's right-click menu > More) saves the conversation to a Markdown
@@ -2690,6 +2694,8 @@ Agents Hub for that computer and project).
 Choose ••• > **Attach a file or folder** in the chat box to attach images, files, or folders. On Linux, choose
 **Images or files…** or **Folders…** before selecting items in the system picker;
 the terminal's attachment action offers the same choices.
+In the web app you can attach, paste or drag in images and files up to 32 MB each; folders
+need the desktop app.
 Click a picture in the chat (a thumbnail, or a picture in a reply) to open it
 full size. The viewer goes through every picture in the chat, in order: on the
 computer press the Left and Right arrow keys, or move the pointer near the left
@@ -3579,7 +3585,11 @@ In a narrow window, what does not fit moves into the ⋯ menu.
 You can also pick **Ask for changes…** (to send a note with your picks so far so the
 agent publishes a replacement in its place; the page closes as soon as you send it and
 the note goes out in the background, and if it can't be sent the page is back in your
-Inbox with what you wrote in the box) or **Withdraw page** (to take the page
+Inbox with what you wrote in the box; the box under the page is the chat box of the
+chat the note goes to, so `@` files, `$` skills, `*` Boosts, `+` agents, pasted or attached
+pictures and files and dictation work as they do there, while `/` lists skills only;
+Enter starts a new line and Cmd+Enter, or Ctrl+Enter on Windows and Linux, sends; a page
+opened in a browser tab or from a shared link has a simple text box instead) or **Withdraw page** (to take the page
 back immediately with a 10-second Undo before telling the agent) from the Inbox row's
 ⋯ menu or the Live page's ⋯ menu. In the
 floating window, clicking outside it, its Hide button beside the close button,
@@ -3632,9 +3642,11 @@ you have typed something), whatever the agent wrote.
 Recommended answers start picked, and one press of that button sends them as they are;
 they are never sent until you press it.
 On a Live page with five or more questions every card also has **Send this one**: it sends
-only that card, so the agent can start on it while you go through the rest. For five
-seconds you can press **Unsend**; then the card folds to one line that says Sent, then
-Working with a link to the thread that does it, then Finished with a link to the result.
+only that card, so the agent can start on it while you go through the rest. The card folds
+to one line right away and what you were reading stays where it is. For five seconds that
+line has **Unsend**, which opens the card again. The line says Sent, then Working with a
+link to the thread that does it, then Finished with a link to the result. A card that could
+not be sent opens again with your answer and says why.
 Until it is finished, **Change** on that line opens the card again and tells the agent what
 is different. Cards
 whose answers belong together go together (**Send both**). Submit then sends only the
@@ -6241,9 +6253,9 @@ version of the Projects features in Cursor and Claude Code.
   as Approve / Always allow / Deny or Yes / Yes, and don't ask again / No.
   A usage limit's card ("Codex is out of room") says why in one line and lists
   its ways out as choices, each with what it does: Switch to Claude (or Codex,
-  when the other agent has an account you can use; the coordinator starts a
-  thread of that agent that picks up the work done so far and closes the old
-  one), another account (Use, or Turn on), Wait until the limit resets, and
+  when the other agent has an account you can use; the same thread goes on with
+  that agent, or for a thread on another computer the coordinator starts a new
+  one that picks up the work done so far), another account (Use, or Turn on), Wait until the limit resets, and
   Stop. The first is picked; press Continue.
   Hover a lasting choice (Always allow, "don't ask again", Trust and Remember)
   to see what it changes: Always allow on a Connectors card allows that tool
@@ -7072,8 +7084,9 @@ drawn with its computer icon, this computer first.
   stays under Ghostex AI, asleep and named after the day it started ("Ghostex
   AI · 8 Nov, 13:30"; a chat you renamed keeps your name); right-click
   the row for **Earlier Chats…** to open one again (closed ones are in Ghostex
-  AI's History). Change Agent moves it to another agent the same way, and so does
-  picking another agent's model in its chat. A new chat's
+  AI's History). Change Agent, or picking another agent's model in its chat, gives
+  the same chat to that agent, with its memory and threads; Ghostex asks first only
+  while it is working. A new chat's
   first message waits for Start too. Closing Ghostex AI's chat closes it
   like any session (it stays in History); the next time you open Ghostex
   AI it starts a fresh chat that keeps its memory and threads. On the phone, a

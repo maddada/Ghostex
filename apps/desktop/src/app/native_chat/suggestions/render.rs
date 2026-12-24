@@ -71,6 +71,13 @@ impl Render for SuggestionPanel {
         } else {
             p.menu_opaque()
         };
+        // A browser blurs nothing behind the list, so what is under it (a Live page, the Inbox) would
+        // show through a thinned fill as sharp text.
+        let popover = if cfg!(ghostex_web) {
+            popover.alpha(1.0)
+        } else {
+            popover
+        };
         let highlight: Hsla = if lifted {
             crate::app::helpers::glass_wash(p.light, 1.5)
         } else if glass {

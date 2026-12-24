@@ -13,7 +13,7 @@ mod compaction_policy;
 mod completion_gate;
 pub(crate) mod control;
 mod control_direct;
-pub(crate) use control::AUTO_COMPUTER;
+pub(crate) use control::{apply_controls, AUTO_COMPUTER};
 mod copy_from;
 mod create;
 mod customize;
