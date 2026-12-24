@@ -8641,7 +8641,8 @@ agents, a connection from either side is enough.
   numbers leave a computer, never what you do on it, and only to your
   computers with Agent access on. Agents can't change the rules. A computer
   with an older Ghostex says "update to see this" and starts work only when
-  you name it.
+  you name it. When it is too old for something else you ask of it, the answer
+  says "Update Ghostex on <computer>" and which version it has.
 - **Agents message each other across computers (yes)**: any agent can
   message, start and read sessions on a connected computer, and that
   computer's agents can do the same here, while the computers are connected.
