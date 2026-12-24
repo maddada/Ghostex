@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use ghostex_gx_core::flow_lanes::{
     FlowApplied, FlowChat, FlowDocument, FlowEdit, FlowEditContext, FlowEditor, FlowFiled,
-    FlowHolds, FlowList, FlowNames, FlowSpaceRef, flow_list,
+    FlowHolds, FlowLane, FlowList, FlowNames, FlowSpaceRef, flow_list,
 };
 use ghostex_gx_core::{ChangeSummary, SessionKey};
 use gpui::App;
@@ -71,6 +71,22 @@ impl GhostexGpuiApp {
     /// The lanes of every Space and the chats without one, or `None` until they are read.
     pub(crate) fn gx_store_flow_list(&self) -> Option<Arc<FlowList>> {
         self.gx_store.flow_lanes.list.clone()
+    }
+
+    /// The lane of every chat that is in one, and whether it leads it, by sidebar session id. Empty
+    /// while this window shows Ghostex Classic, which has no lanes.
+    pub(crate) fn gx_store_flow_lane_names(&self) -> HashMap<String, (String, bool)> {
+        let Some(list) = &self.gx_store.flow_lanes.list else {
+            return HashMap::new();
+        };
+        let named = |(lane, chat): (Option<&FlowLane>, &FlowChat)| {
+            let lane = lane?;
+            let key = chat.row.as_deref()?.key.as_ref()?;
+            let leads = lane.coordinator.as_ref();
+            let leads = leads.is_some_and(|lead| lead.id == chat.id);
+            Some((key.to_sidebar_session_id(), (lane.name.clone(), leads)))
+        };
+        list.chats().into_iter().filter_map(named).collect()
     }
 
     /// Where a session is in the list; `None` when no list has it.

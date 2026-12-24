@@ -39,6 +39,7 @@ impl GhostexGpuiApp {
             "updateSettings"
             | "updateSettingsPatch"
             | "openExternalUrl"
+            | "sendDictationTo"
             | "setAppIcon"
             | "pickTerminalBackgroundImageFile"
             | "pickWindowGlassImageFile"

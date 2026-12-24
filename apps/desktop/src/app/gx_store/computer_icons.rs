@@ -1011,6 +1011,21 @@ impl GhostexGpuiApp {
         self.sidebar_machine_mark(&key.machine)
     }
 
+    /// The icon of the computer a chat is on, for a place that shows no computer's name. Its letters
+    /// are drawn only when another computer wears the same icon.
+    ///
+    /// CDXC:HeyGhostex 2026-12-24 DECISION: User, of Hey Ghostex's list of chats: "please dont show the machine name on the right side of session just the icon of each machine is enough. also why we show M7 on my arch machine.. it's only 1 arch machine no ned for this".
+    pub(crate) fn computer_mark_told_apart(&self, session_id: &str) -> Option<ComputerGlyph> {
+        let (icon, _) = self.sidebar_computer_mark(session_id)?;
+        let marks = self.gx_store.remote.marks.values();
+        let same = marks.filter(|mark| mark.icon.asset == icon.asset).count();
+        Some(if same > 1 {
+            icon
+        } else {
+            ComputerGlyph::bare(icon.asset)
+        })
+    }
+
     /// The same mark of `machine` itself.
     pub(crate) fn sidebar_machine_mark(
         &self,

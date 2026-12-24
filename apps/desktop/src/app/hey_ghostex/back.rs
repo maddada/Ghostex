@@ -1,0 +1,342 @@
+//! Nothing said is lost: Undo, "bring back the last one", and moving a message that already arrived.
+//!
+//! CDXC:HeyGhostex 2026-12-24 DECISION: User (Q2766, "Back to the list, all there"): Undo used to throw the message away. It opens the list again, with the words and the circled parts, to send it somewhere else.
+//!
+//! CDXC:HeyGhostex 2026-12-24 DECISION: User (Q2767): the last one comes back by voice ("Hey Ghostex, bring back the last one", or "undo"), and Settings › Dictation › Past recordings shows the circled parts and has a Send to button.
+//!
+//! CDXC:HeyGhostex 2026-12-24 DECISION: User (Q2768, "Move it"): when the wrong chat has read it, one button moves it: the other chat gets it all, and the wrong one is told to drop it.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use ghostex_gx_core::SessionKey;
+use ghostex_hey_ghostex::words;
+use gpui::{AppContext as _, Context, RenderImage, Task};
+use serde_json::{Value, json};
+
+use super::chats::MOST_LISTED;
+use super::floating::Redraw;
+use super::state::{Last, Outgoing, Stage, Why};
+use super::{card, flow, picture};
+use crate::GhostexGpuiApp;
+use crate::app::ghostex_capture::platform;
+use crate::app::voice_agent::recorder;
+
+/// The words of a message and its circled parts, small, for the card.
+pub(super) struct Shown {
+    /// With `[Image #n]` where a circle was drawn.
+    pub(super) text: String,
+    pub(super) pictures: Vec<(u32, Arc<RenderImage>)>,
+}
+
+/// A message whose ten seconds go on while the user is saying the next thing, which may be "undo".
+pub(super) struct Held {
+    message: Outgoing,
+    _timer: Task<()>,
+}
+
+/// The card's pictures are sharp on every screen.
+const PREVIEW_SCALE: f32 = 2.0;
+const NOTE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Keeps `message` with its recording in gxserver, for Past recordings. Blocking.
+pub(super) fn keep_request(message: &Outgoing) {
+    let Some(id) = &message.recording else {
+        return;
+    };
+    let pictures: Vec<Value> = message
+        .pictures
+        .iter()
+        .map(|(number, path)| json!({"number": number, "path": path}))
+        .collect();
+    note(json!({
+        "id": id,
+        "request": {"text": message.text, "note": message.note, "pictures": pictures},
+    }));
+}
+
+fn note(params: Value) {
+    let _ = recorder::rpc("noteDictationRequest", params, NOTE_TIMEOUT);
+}
+
+impl GhostexGpuiApp {
+    /// Remembers `message` as the last thing said, unless something newer was said meanwhile.
+    pub(super) fn remember_hey_ghostex(&mut self, message: &Outgoing, at: i64, sent: bool) {
+        let saved = &mut self.hey_ghostex.saved;
+        if saved.last.as_ref().is_some_and(|last| last.at > at) {
+            return;
+        }
+        saved.last = Some(Last {
+            message: message.clone(),
+            at,
+            sent,
+        });
+        saved.save();
+    }
+
+    /// `message` arrived: Past recordings says where.
+    pub(super) fn note_hey_ghostex_sent(&self, message: &Outgoing, cx: &mut Context<Self>) {
+        let Some(id) = message.recording.clone() else {
+            return;
+        };
+        let title = message.title.clone();
+        cx.background_executor()
+            .spawn(async move { note(json!({"id": id, "sentTo": title})) })
+            .detach();
+    }
+
+    /// Something else is about to take the card: a message that can still be undone keeps its ten
+    /// seconds and then goes out by itself.
+    pub(super) fn hold_hey_ghostex_message(&mut self, cx: &mut Context<Self>) {
+        let Some(Stage::Going { message, at }) = self.hey_ghostex.talk.as_ref().map(|t| &t.stage)
+        else {
+            return;
+        };
+        let (message, left) = (
+            message.clone(),
+            at.saturating_duration_since(Instant::now()),
+        );
+        self.send_held_hey_ghostex(cx);
+        self.hey_ghostex.held = Some(Held {
+            message,
+            _timer: cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(left).await;
+                let _ = this.update(cx, |app, cx| app.send_held_hey_ghostex(cx));
+            }),
+        });
+    }
+
+    pub(super) fn send_held_hey_ghostex(&mut self, cx: &mut Context<Self>) {
+        if let Some(held) = self.hey_ghostex.held.take() {
+            self.hand_over_hey_ghostex(held.message, None, cx);
+        }
+    }
+
+    /// Undo, and "Another chat" after a failure.
+    pub(super) fn undo_hey_ghostex(&mut self, cx: &mut Context<Self>) {
+        let (message, why) = match self.hey_ghostex.talk.as_ref().map(|talk| &talk.stage) {
+            Some(Stage::Going { message, .. }) => (message.clone(), Why::Back),
+            Some(Stage::Failed { message, from, .. }) => (
+                message.clone(),
+                from.clone().map_or(Why::Back, |from| Why::Moving(from)),
+            ),
+            _ => return,
+        };
+        self.hey_ghostex.saved.waiting = None;
+        self.hey_ghostex.saved.save();
+        self.ask_where_hey_ghostex_goes(message, why, cx);
+    }
+
+    /// "Move to another chat" on the card of a message that arrived.
+    pub(super) fn move_hey_ghostex(&mut self, cx: &mut Context<Self>) {
+        if let Some(Stage::Arrived { message, .. }) =
+            self.hey_ghostex.talk.as_ref().map(|talk| &talk.stage)
+        {
+            let message = message.clone();
+            self.ask_where_hey_ghostex_goes(message.clone(), Why::Moving(message), cx);
+        }
+    }
+
+    /// What "bring back the last one" is about: the message that can still be undone, else the last
+    /// one there was.
+    fn last_hey_ghostex(&self) -> Option<(Outgoing, Why)> {
+        if let Some(held) = &self.hey_ghostex.held {
+            return Some((held.message.clone(), Why::Back));
+        }
+        let last = self.hey_ghostex.saved.last.as_ref()?;
+        let why = if last.sent {
+            Why::Moving(last.message.clone())
+        } else {
+            Why::Back
+        };
+        Some((last.message.clone(), why))
+    }
+
+    /// Whether `said`, everything since the name, asks for the last message back. "Move it to the
+    /// left" is a request like any other: only a chat's name after "to" counts.
+    pub(super) fn hey_ghostex_asks_back(&self, said: &str) -> bool {
+        let Some(talk) = self.hey_ghostex.talk.as_ref() else {
+            return false;
+        };
+        words::asks_back(said).is_some_and(|to| {
+            self.last_hey_ghostex().is_some()
+                && (to.is_empty() || words::called(to, &talk.targets).is_some())
+        })
+    }
+
+    pub(super) fn bring_back_hey_ghostex(&mut self, said: &str, cx: &mut Context<Self>) {
+        let Some((message, why)) = self.last_hey_ghostex() else {
+            return;
+        };
+        let to = self.hey_ghostex.talk.as_mut().and_then(|talk| {
+            // These words are no request to keep.
+            talk.words.clear();
+            let to = words::asks_back(said).filter(|to| !to.is_empty())?;
+            words::called(to, &talk.targets).cloned()
+        });
+        self.hey_ghostex.held = None;
+        self.hey_ghostex.saved.waiting = None;
+        self.hey_ghostex.saved.save();
+        self.ask_where_hey_ghostex_goes(message, why, cx);
+        if let Some(to) = to {
+            self.choose_hey_ghostex_target(to, cx);
+        }
+    }
+
+    /// Settings › Dictation › Past recordings › Send to: `{id, text, request?}`.
+    pub(crate) fn send_dictation_with_hey_ghostex(
+        &mut self,
+        dictation: &serde_json::Map<String, Value>,
+        cx: &mut Context<Self>,
+    ) {
+        let text = |value: Option<&Value>| {
+            let text = value.and_then(Value::as_str).unwrap_or_default();
+            text.trim().to_string()
+        };
+        let request = dictation
+            .get("request")
+            .filter(|request| request.is_object());
+        let mut message = Outgoing {
+            recording: Some(text(dictation.get("id"))).filter(|id| !id.is_empty()),
+            text: text(dictation.get("text")),
+            note: "(Dictated earlier, so a word may be misheard.)".to_string(),
+            request_id: uuid::Uuid::new_v4().to_string(),
+            ..Default::default()
+        };
+        if let Some(request) = request {
+            message.text = text(request.get("text"));
+            message.note = text(request.get("note"));
+            message.pictures = request["pictures"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|picture| {
+                    let number = picture["number"].as_u64()? as u32;
+                    Some((number, PathBuf::from(picture["path"].as_str()?)))
+                })
+                // Deleted from the screenshots folder meanwhile.
+                .filter(|(_, path)| path.is_file())
+                .collect();
+        }
+        if message.text.is_empty() && message.pictures.is_empty() {
+            return;
+        }
+        if !platform::supported() {
+            return self.dispatch_gpui_app_modal_toast(
+                "warning",
+                "Can't show the list here",
+                "This desktop session has no place for the card. Copy the words instead.",
+                cx,
+            );
+        }
+        if self.hey_ghostex.redraw.is_none() {
+            // Another window than the one that listens.
+            self.hey_ghostex.redraw = Some(cx.new(|_| Redraw));
+        }
+        self.hold_hey_ghostex_message(cx);
+        self.ask_where_hey_ghostex_goes(message, Why::Again, cx);
+    }
+
+    /// Opens the list of chats for `message`.
+    pub(super) fn ask_where_hey_ghostex_goes(
+        &mut self,
+        message: Outgoing,
+        why: Why,
+        cx: &mut Context<Self>,
+    ) {
+        self.end_hey_ghostex_talk(cx);
+        self.start_hey_ghostex_stage(Stage::Finishing { message: None }, String::new(), cx);
+        let Some(talk) = self.hey_ghostex.talk.as_mut() else {
+            return;
+        };
+        let began = talk.began;
+        let had_it = match &why {
+            Why::Moving(from) => Some(from.target.clone()),
+            _ => None,
+        };
+        let targets: Vec<_> = talk
+            .targets
+            .iter()
+            .filter(|target| Some(&target.id) != had_it.as_ref())
+            .take(MOST_LISTED)
+            .cloned()
+            .collect();
+        if targets.is_empty() {
+            return self.hey_ghostex_note(
+                "There is no chat to send it to",
+                "Start one in Ghostex first. What you said is in Past recordings.",
+                cx,
+            );
+        }
+        let (text, pictures) = (message.text.clone(), message.pictures.clone());
+        talk.shown = Some(Shown {
+            text,
+            pictures: Vec::new(),
+        });
+        talk.stage = Stage::Choosing {
+            targets,
+            message,
+            since: Instant::now(),
+            why,
+        };
+        self.listen_for_hey_ghostex_choice();
+        self.show_hey_ghostex_card(cx);
+        let small = cx.background_executor().spawn(async move {
+            pictures
+                .into_iter()
+                .filter_map(|(number, path)| {
+                    let picture = image::open(path).ok()?.to_rgba8();
+                    let small = picture::small(&picture, card::PREVIEW, PREVIEW_SCALE);
+                    Some((number, flow::render_image(&small)))
+                })
+                .collect::<Vec<_>>()
+        });
+        cx.spawn(async move |this, cx| {
+            let small = small.await;
+            let _ = this.update(cx, |app, cx| {
+                let talk = app.hey_ghostex.talk.as_mut();
+                if let Some(shown) = talk
+                    .filter(|talk| talk.began == began)
+                    .and_then(|talk| talk.shown.as_mut())
+                {
+                    shown.pictures = small;
+                    app.redraw_hey_ghostex(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Tells the chat that got `message` by mistake to drop it.
+    pub(super) fn tell_hey_ghostex_to_drop(
+        &self,
+        message: &Outgoing,
+    ) -> impl Future<Output = Result<(), String>> + use<> {
+        let began: String = message.text.chars().take(160).collect();
+        self.deliver_hey_ghostex(&Outgoing {
+            target: message.target.clone(),
+            title: message.title.clone(),
+            text: format!(
+                "This message reached you by mistake, please drop it: \u{201c}{began}\u{2026}\u{201d}\n\n\
+                 It was spoken with Hey Ghostex and meant for another chat, which has it now. Stop any \
+                 work you started for it. If you already changed something, say what in one or two \
+                 sentences and leave it as it is."
+            ),
+            request_id: format!("{}-drop", message.request_id),
+            ..Default::default()
+        })
+    }
+
+    /// Open, on the card of a message that arrived.
+    pub(super) fn open_hey_ghostex_chat(&mut self, cx: &mut Context<Self>) {
+        let target = match self.hey_ghostex.talk.as_ref().map(|talk| &talk.stage) {
+            Some(Stage::Arrived { message, .. }) => message.target.clone(),
+            _ => return,
+        };
+        self.end_hey_ghostex_talk(cx);
+        if let Some(session) = SessionKey::parse_sidebar_session_id(&target) {
+            self.open_ghostex_capture_session(&session, cx);
+        }
+    }
+}
