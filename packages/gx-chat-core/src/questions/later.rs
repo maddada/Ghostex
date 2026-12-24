@@ -473,6 +473,12 @@ pub fn dismissal_name(state: &ChatState, id: &str) -> String {
                 .map(|entry| (entry.tags.clone(), entry.title.clone(), entry.seen_only()))
         })
         .unwrap_or_default();
+    dismissal_name_of(&title, &tags, seen_only)
+}
+
+/// [`dismissal_name`] of a form or page by its parts; gxserver names one with it when the page's
+/// own window dismissed it (`dismissed: true`).
+pub fn dismissal_name_of(title: &str, tags: &[String], seen_only: bool) -> String {
     let title = title
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -481,7 +487,7 @@ pub fn dismissal_name(state: &ChatState, id: &str) -> String {
     let tags = if tags.is_empty() {
         String::new()
     } else {
-        crate::transcript::open_questions::tag_range(&tags)
+        crate::transcript::open_questions::tag_range(tags)
     };
     let name = match (title.is_empty(), tags.is_empty()) {
         (false, false) => format!("\"{title}\" ({tags})"),

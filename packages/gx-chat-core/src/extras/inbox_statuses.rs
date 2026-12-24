@@ -471,10 +471,15 @@ pub fn note_rows(
         } else {
             Value::Null
         };
-        // A `Done:` status names the work item it reports: Copy reference and Reference in chat
-        // point at it, as a to-do's do (`work_item_link`).
+        // A `Done:` status names the work item it reports: Copy reference points at it, as a
+        // to-do's does (`work_item_link`). Any other points at this chat, which knows its words.
         let link = crate::transcript::item_references::work_item_link(title, text(&note, "item"))
             .unwrap_or_default();
+        let reference = if link.is_empty() {
+            chat_link(state, title)
+        } else {
+            link.clone()
+        };
         let mut row = json!({
             "key": key,
             "kind": "status",
@@ -513,12 +518,27 @@ pub fn note_rows(
             "reply": reply,
             "showInChat": Value::Null,
             "mention": link,
-            "reference": link,
+            "reference": reference,
         });
         super::inbox_review::mark(state, &mut row, Some(&note));
         unread.push((sent_at, row));
     }
     (unread, seen)
+}
+
+/// A link to this chat named by a status's title, empty until the session list names the chat.
+fn chat_link(state: &ChatState, title: &str) -> String {
+    let own = format!(
+        ":{}:{}",
+        state.identity.project_id, state.identity.session_id
+    );
+    state
+        .transcript_view
+        .session_directory
+        .iter()
+        .find(|entry| entry.global_ref.ends_with(&own))
+        .map(|entry| crate::transcript::item_references::session_link(title, &entry.global_ref))
+        .unwrap_or_default()
 }
 
 /// A suggestion card's foot: Not now at the left (its Seen: the card goes, the agent is told
