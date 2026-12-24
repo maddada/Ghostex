@@ -418,7 +418,7 @@ pub fn note_link_back_ended(paths: &GxserverPaths, device_public_key: &str, end:
 /// A server link approved by `here`'s terminal although `here` has an owner who could approve it.
 pub fn terminal_approval_refusal(here: &str) -> String {
     format!(
-        "It was approved in {here}'s terminal, not in Ghostex or on a phone that owns {here}, so the computers were not linked. Run ghostex computers add again and approve it in Ghostex on a computer that owns {here}, or on your phone under Settings › {here} › Approvals."
+        "It was approved in {here}'s terminal, not in Ghostex or on a phone that owns {here}, so the computers were not linked. Run ghostex computers add again and approve it in Ghostex on a computer that owns {here}, or on your phone under Settings › This phone › Devices › {here} › Approvals."
     )
 }
 
