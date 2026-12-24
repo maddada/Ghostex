@@ -860,19 +860,28 @@ impl SidebarMenuState {
     }
 
     pub(crate) fn refresh(&mut self, snapshot: &super::model::NativeSidebarSnapshot) {
+        let groups = snapshot.groups.iter().map(|group| &*group.menu);
+        let collections = snapshot.collections.iter();
+        let collections = collections.map(|collection| &*collection.menu);
+        let more = std::iter::once(&snapshot.more_menu);
+        self.refresh_from(more.chain(groups).chain(collections));
+    }
+
+    /// Brings the open menu's rows up to date with the same rows in `menus`.
+    pub(crate) fn refresh_from<'a>(&mut self, menus: impl Iterator<Item = &'a Value>) {
         // Keep the order value current even on a saved page behind Back. A choice
         // submenu has no command of its own, but its first command is stable across picks.
         fn refresh_key(item: &Value) -> Option<String> {
             if let Some(command) = item.get("command") {
                 return Some(command.to_string());
             }
-            if item["children"].is_array()
-                && item["label"] == ghostex_gx_core::SHOW_ONLY_TAGGED_LABEL
-            {
-                return Some(format!(
-                    "submenu:{}",
-                    ghostex_gx_core::SHOW_ONLY_TAGGED_LABEL
-                ));
+            let filters = [
+                ghostex_gx_core::SHOW_ONLY_TAGGED_LABEL,
+                ghostex_gx_core::SHOW_ONLY_COMPUTERS_LABEL,
+            ];
+            let label = item["label"].as_str().unwrap_or_default();
+            if item["children"].is_array() && filters.contains(&label) {
+                return Some(format!("submenu:{label}"));
             }
             order_menu_command(item).map(|command| format!("choice:{command}"))
         }
@@ -895,12 +904,8 @@ impl SidebarMenuState {
             }
         }
         let mut current = std::collections::HashMap::new();
-        collect(&snapshot.more_menu, &mut current);
-        for group in &snapshot.groups {
-            collect(&group.menu, &mut current);
-        }
-        for collection in &snapshot.collections {
-            collect(&collection.menu, &mut current);
+        for menu in menus {
+            collect(menu, &mut current);
         }
         /// Refreshes a row and every row of the submenu it carries: a submenu reopened from its
         /// row (Show only tagged, or a page after Back) draws that row's own copy of its rows.

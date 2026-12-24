@@ -34,6 +34,9 @@ pub const EXPAND_ALL_ICON: &str = "arrows-diagonal";
 /// `more_menu`). The renderer keeps its tick current while the menu is open by this label.
 pub const SHOW_ONLY_TAGGED_LABEL: &str = "Show only tagged";
 
+/// The submenu Ghostex Flow adds below it (the desktop's flow/menus.rs).
+pub const SHOW_ONLY_COMPUTERS_LABEL: &str = "Show only computers";
+
 /// The menu's Commands row, which opens Quick Access on its Commands tab; the host adds the
 /// hotkey's current binding as the row's hint.
 pub const COMMANDS_ACTION: &str = "commands";

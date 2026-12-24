@@ -3,7 +3,9 @@
 
 use ghostex_gx_core::confirm_in_place::CONFIRMED_IN_PLACE;
 use ghostex_gx_core::flow_lanes::{FlowEdit, flow_lane_of_group, made_lane_id};
-use ghostex_gx_core::{BulkAction, OTHER_SPACE_ID, SessionKey, inactive_sessions_message};
+use ghostex_gx_core::{
+    BulkAction, OTHER_SPACE_ID, SHOW_ONLY_COMPUTERS_LABEL, SessionKey, inactive_sessions_message,
+};
 use gpui::Window;
 use serde_json::{Value, json};
 
@@ -214,25 +216,8 @@ impl GhostexGpuiApp {
         let Some(at) = rows.iter().position(is_sort) else {
             return;
         };
-        let computers = self.gx_store_flow_computers();
-        if let Some(sort) = rows[at]["children"].as_array_mut()
-            && !computers.is_empty()
-        {
-            let picks = computers.iter().any(|(.., picked)| *picked);
-            let of_computer = computers.into_iter().map(|(id, name, picked)| {
-                let command = json!({ "type": TYPE, "do": "computer", "computer": id });
-                let mut row = row(&name, "device-desktop", command);
-                row["checked"] = json!(picked);
-                row["keepOpen"] = json!(true);
-                row
-            });
-            sort.push(json!({
-                "label": "Show only computers",
-                "icon": "device-desktop",
-                "presentation": "beside",
-                "checked": picks,
-                "children": of_computer.collect::<Vec<_>>(),
-            }));
+        if let Some(sort) = rows[at]["children"].as_array_mut() {
+            sort.extend(self.flow_computers_menu());
         }
         let (lanes, open) = self.gx_store_flow_fold_all();
         if !lanes.is_empty() && self.flow_lanes_listed() {
@@ -243,6 +228,29 @@ impl GhostexGpuiApp {
             let fold = row(label, icon, json!({ "type": TYPE, "do": "foldAll" }));
             rows.insert(at + 1, fold);
         }
+    }
+
+    /// Show only computers, while there is more than one.
+    fn flow_computers_menu(&self) -> Option<Value> {
+        let computers = self.gx_store_flow_computers();
+        let picks = computers.iter().any(|(.., picked)| *picked);
+        let of_computer = computers.into_iter().map(|(id, name, picked)| {
+            let command = json!({ "type": TYPE, "do": "computer", "computer": id });
+            let mut row = row(&name, "device-desktop", command);
+            row["checked"] = json!(picked);
+            row["keepOpen"] = json!(true);
+            row
+        });
+        let children: Vec<Value> = of_computer.collect();
+        (!children.is_empty()).then(|| {
+            json!({
+                "label": SHOW_ONLY_COMPUTERS_LABEL,
+                "icon": "device-desktop",
+                "presentation": "beside",
+                "checked": picks,
+                "children": children,
+            })
+        })
     }
 
     /// `command` was picked in the + menu of a lane's header, which is the one of its main project
@@ -281,7 +289,13 @@ impl GhostexGpuiApp {
             Some("foldAll") => return self.gx_store_fold_all_flow_lanes(cx),
             Some("computer") => {
                 let computer = command["computer"].as_str().unwrap_or_default();
-                return self.gx_store_toggle_flow_computer(computer, cx);
+                self.gx_store_toggle_flow_computer(computer, cx);
+                // The menu stays open, so its check marks follow.
+                let rows = self.flow_computers_menu();
+                if let Some(menu) = &mut self.native_sidebar.menu {
+                    menu.refresh_from(rows.iter());
+                }
+                return;
             }
             Some("newLooseChat") => return self.gx_store_start_loose_flow_chat(cx),
             Some(NEW_CHAT) => return self.gx_store_open_flow_agent_chat(true, cx),
