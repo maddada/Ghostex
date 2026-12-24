@@ -126,7 +126,11 @@ pub(crate) struct IslandsStage {
 /// The islands stopped sliding, so what waited for that can go on.
 pub(crate) struct SlideEnded;
 
+/// Nothing moves any more, and the islands were drawn where they are now.
+pub(crate) struct CameToRest;
+
 impl EventEmitter<SlideEnded> for IslandsStage {}
+impl EventEmitter<CameToRest> for IslandsStage {}
 impl EventEmitter<StageChanged> for IslandsStage {}
 impl EventEmitter<KeyboardLeft> for IslandsStage {}
 impl EventEmitter<CloseAsked> for IslandsStage {}
@@ -247,6 +251,7 @@ impl IslandsStage {
         self.scene.set_area(stage, view);
         if self.scene.gliding() {
             self.driver.moving = true;
+            self.driver.drawn_at_rest = false;
         }
         self.announce(cx);
     }

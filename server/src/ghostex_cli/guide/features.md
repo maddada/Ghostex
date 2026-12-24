@@ -11962,7 +11962,8 @@ working on. Every project is a lane of its own from the start, and you put lanes
 when several projects are one piece of work. Turn it on in
 Settings > Extensions > Beta. Two buttons then sit at the top of the rail: **Classic**
 is the window you know, and **Flow (beta)** is the new one. Switching between them
-changes nothing in either, and each window remembers what was open in it.
+changes nothing in either, and each window remembers what was open in it. The first time,
+Flow opens with the chat you had open in Classic.
 
 Lanes in the sidebar: Flow lists the lanes of the Space you picked, the same Spaces as in
 Classic, each with its chats under it. They come in the order Classic has their
@@ -12102,7 +12103,9 @@ With Animations (Settings > Window & Layout > Panels) set to Off, islands go str
 Keys: the Focus Left, Right, Up and Down hotkeys move between islands, and up and down
 between lanes at a lane's edge; Shift with them moves the island
 (Cmd+Option+Shift+arrows), Cmd+Option+Return fills the window, Cmd+Option+M joins the
-island as a tab with the one above or before it, and Close Tab closes it.
+island as a tab with the one above or before it, and Close Tab closes it. Back and Forward
+(Cmd+[ and Cmd+]) go through the chats and terminals you were in, in Flow and in Classic each on
+their own; in a web page they go through that page's own history.
 
 Lanes from a terminal, or by asking any agent: `ghostex lanes` lists the lanes with their
 chats, `ghostex lanes merge "Site" --into "Shop"` puts one in another, and `new`,
