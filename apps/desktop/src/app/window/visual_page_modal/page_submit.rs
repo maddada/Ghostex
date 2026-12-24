@@ -1,7 +1,8 @@
-//! A Live page's Send (Send answers, Send to agent) and Archive, taken by the window: the
-//! page hands its answers to the app through the page bridge (`page_submit.js`), the app puts them
-//! in its pending actions (app/pending_actions.rs), which post them to the page's `/answers` and
-//! show a row in the sidebar until they land, and the window closes at once.
+//! A Live page's Send (Send answers, Send to agent), Archive and "Ask for changes", taken
+//! by the window: the page hands its answers or its change request to the app through the page
+//! bridge (`page_submit.js`), the app puts them in its pending actions (app/pending_actions.rs),
+//! which post them to the page's `/answers` or `/request-changes` and show a row in the sidebar
+//! until they land, and the window closes at once.
 //!
 //! CDXC:PendingActions 2026-12-07 DECISION:
 //! User: "PLEASE AGAIN MAKE SURE WHEN I CLICK ON THE SEND BUTTON END OF A LIVE PAGE IT CLOSES THE LIVE PAGE INSTANTLY!!", with an "in progress" row in the sidebar that turns into a failed one when the send fails. The window closes on the click whatever gxserver does; a send that fails shows Retry and Dismiss in the sidebar instead of keeping the window open. This supersedes the CDXC:SessionChat 2026-10-11 and 2026-11-12 decisions in visual_page_modal.rs ("close once the answers are sent", "keep it open with the answers if the send fails"), whose wait for gxserver's reply kept the window open for over 15 seconds while gxserver was busy.
@@ -72,7 +73,7 @@ impl GpuiVisualPageModalWindow {
                             });
                         }
                     }
-                    Some("submit") => this.hand_off_answers(&message, window, cx),
+                    Some("submit" | "change") => this.hand_off(&message, window, cx),
                     Some("sendBar") => this.send_bar_changed(&message["state"], cx),
                     // The Tab key's press on one of the window's own buttons (send_bar.js).
                     Some("windowButton") => match message["id"].as_str() {
@@ -92,8 +93,9 @@ impl GpuiVisualPageModalWindow {
         }));
     }
 
-    /// The page's Send or Archive: queue its answers for its gxserver and close the window now.
-    fn hand_off_answers(&mut self, message: &Value, window: &mut Window, cx: &mut Context<Self>) {
+    /// The page's Send or Archive, or its request for a change: queue it for its gxserver and close
+    /// the window now.
+    fn hand_off(&mut self, message: &Value, window: &mut Window, cx: &mut Context<Self>) {
         // A page put aside takes no clicks, so a message from it is not the reader's.
         if self.hidden {
             return;
@@ -115,7 +117,8 @@ impl GpuiVisualPageModalWindow {
         } else {
             page_title.to_string()
         };
-        crate::app::pending_actions::enqueue_live_page_submit(
+        crate::app::pending_actions::enqueue_live_page_hand_off(
+            message,
             &page_id,
             &self.url,
             body,
@@ -123,8 +126,11 @@ impl GpuiVisualPageModalWindow {
             machine_id.clone(),
             cx,
         );
-        // The page answered: its pill and question counts go with the window.
-        self.page_answered = Some(true);
+        // The page answered: its pill and question counts go with the window. One asked to change
+        // still has its questions.
+        if message["type"] == "submit" {
+            self.page_answered = Some(true);
+        }
         let modal = cx.weak_entity();
         let own_window = gpui::Window::window_handle(window);
         cx.spawn(async move |_, cx| {
