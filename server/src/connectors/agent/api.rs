@@ -61,6 +61,7 @@ pub(crate) fn list_connector_agent_tools(
     let session = super::session::resolve_cached(state, params)?;
     let revision = super::revision::tools_revision();
     let tools = workspace_tools(state, &session.workspace);
+    let tools = super::super::space_apps::listed(state, &session, tools)?;
     Ok(json!({ "workspaceId": session.workspace, "tools": tools, "revision": revision }))
 }
 

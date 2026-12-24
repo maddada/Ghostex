@@ -18,6 +18,7 @@ use crate::server::AppState;
 // The providers, here or on the main computer for connectors (connectors/main_computer/).
 use super::super::main_computer::source::composio::{self, ComposioDecision};
 use super::super::main_computer::source::executor::{self, Step};
+use super::super::space_apps::Reach;
 use super::cards::{self, Answer, CARD_TIMEOUT};
 use super::rules::{self, Rule};
 use super::session::AgentSession;
@@ -455,11 +456,22 @@ pub(crate) async fn call(state: &Arc<AppState>, params: Map<String, Value>) -> V
         Some(Err(error)) => return text_result(error.message, true),
         None => return text_result("The call stopped unexpectedly.", true),
     };
+    // The apps the chat's Space leaves out (connectors/space_apps.rs).
+    let reach = {
+        let (state, session) = (state.clone(), session.clone());
+        let (tool, arguments) = (tool.clone(), arguments.clone());
+        blocking(move || super::super::space_apps::reach(&state, &session, &tool, &arguments)).await
+    };
+    let reach = match reach {
+        Some(Reach::Answer(text, is_error)) => return text_result(text, is_error),
+        Some(reach) => reach,
+        None => return text_result("The call stopped unexpectedly.", true),
+    };
     if super::server_calls::is_server_tool(&tool) {
         return super::server_calls::call(state, &session, call_id.as_deref(), tool, arguments)
             .await;
     }
-    match tool.strip_prefix(executor::TOOL_PREFIX) {
+    let answer = match tool.strip_prefix(executor::TOOL_PREFIX) {
         Some(name) => {
             executor_call(
                 state,
@@ -471,5 +483,6 @@ pub(crate) async fn call(state: &Arc<AppState>, params: Map<String, Value>) -> V
             .await
         }
         None => composio_call(state, &session, call_id.as_deref(), tool, arguments).await,
-    }
+    };
+    reach.of(answer)
 }

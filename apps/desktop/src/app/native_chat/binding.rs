@@ -104,6 +104,7 @@ impl GhostexGpuiApp {
             remote,
             initial_snapshot: None,
             initial_presentation: self.initial_session_chat_presentation(Some(&key)),
+            in_flow: false,
         };
         if let Some(view) = existing {
             self.agents_chat_page_states
@@ -239,6 +240,19 @@ impl GhostexGpuiApp {
         target_session_id: String,
         cx: &mut gpui::Context<Self>,
     ) {
+        if let Some(island) = self.island_of_chat(&view) {
+            let session = if target_machine_id == ghostex_gx_core::LOCAL_MACHINE_ID {
+                ghostex_gx_core::SessionKey::local(target_project_id, target_session_id)
+            } else {
+                ghostex_gx_core::SessionKey::remote(
+                    target_machine_id,
+                    target_project_id,
+                    target_session_id,
+                )
+            };
+            self.islands_follow_moved_draft(island, view, send, session, cx);
+            return;
+        }
         let old_shell_id = send.from_shell_session_id;
         let old_title = self
             .agents_workspace
@@ -395,6 +409,7 @@ impl GhostexGpuiApp {
                     initial_snapshot: None,
                     initial_presentation: self
                         .initial_session_chat_presentation(Some(&workspace_key)),
+                    in_flow: false,
                 };
                 view.update(cx, |chat, cx| {
                     chat.rebind_moved_session(
@@ -494,6 +509,7 @@ impl GhostexGpuiApp {
                 remote: remote_target,
                 initial_snapshot: None,
                 initial_presentation: self.initial_session_chat_presentation(Some(&remote_key)),
+                in_flow: false,
             };
             view.update(cx, |chat, cx| {
                 chat.rebind_moved_session(

@@ -12,6 +12,7 @@ pub(crate) fn rebind_exhausted(
     project: &Value,
     session: Value,
 ) -> Result<Value, DomainStateError> {
+    let session = super::space_hold::before_start(repository, project, session)?;
     let Some((account, command)) = rebind_target(repository, project, &session)? else {
         refuse_turned_off(repository, project, &session)?;
         return Ok(session);
@@ -27,11 +28,21 @@ pub(crate) fn rebind_exhausted(
         refuse_turned_off(repository, project, &session)?;
         return Ok(session);
     }
+    move_conversation(repository, session, &account, command)
+}
+
+/// The row with its conversation resuming on `account` from its next start.
+pub(super) fn move_conversation(
+    repository: &DomainRepository<'_>,
+    session: Value,
+    account: &SavedAccount,
+    command: String,
+) -> Result<Value, DomainStateError> {
     let runtime = &session["runtimeSettings"];
     let current = runtime["accountId"].as_str().unwrap_or_default();
     let provider = account.provider;
     let mut runtime = runtime.as_object().cloned().unwrap_or_default();
-    launch::assign(&mut runtime, &account, command)?;
+    launch::assign(&mut runtime, account, command)?;
     // Recorded as an automatic switch, so the error episode stays (api_errors::switch_recovery).
     super::api_errors::switch_recovery(&mut runtime, None, true);
     // The resumed CLI repaints the old login's limit from the transcript, which must not read as the new login's limit (see `endpoint::select`).
@@ -162,7 +173,9 @@ pub(crate) fn rebind_target(
         return Ok(None);
     }
     let unusable = !restored && account_unusable(&registry, reading, current);
-    if !unusable && (!policy.enabled || policy.at_limit != LimitAction::Switch) {
+    // "Once" on an account outside its Space ends here when one of the Space's has room again.
+    let borrowed = super::space_pool::borrows(repository.db, session, provider);
+    if !unusable && !borrowed && (!policy.enabled || policy.at_limit != LimitAction::Switch) {
         return Ok(None);
     }
     let model = runtime["accountBaseCommand"]
@@ -170,7 +183,7 @@ pub(crate) fn rebind_target(
         .or_else(|| runtime["agentCommand"].as_str())
         .and_then(|command| command_model(command, provider.id()))
         .unwrap_or_default();
-    if !unusable && !reading.is_some_and(|d| at_limit(d, &model, Utc::now())) {
+    if !unusable && !borrowed && !reading.is_some_and(|d| at_limit(d, &model, Utc::now())) {
         return Ok(None);
     }
     let workspace_pool =

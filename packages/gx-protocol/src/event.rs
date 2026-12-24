@@ -274,6 +274,8 @@ pub enum ServerEvent {
     InboxChanged(EventHeader),
     AccountMetersChanged(EventHeader),
     ConnectorsChanged(ConnectorsChangedFrame),
+    /// No payload and no revision: read Ghostex Flow's lanes (`/api/readFlowLanes`) again.
+    FlowLanesChanged(EventHeader),
     SettingsSyncNote(SettingsSyncNoteFrame),
     ApprovalRequestsChanged(Box<ApprovalRequestsChangedFrame>),
     SwitchRequest(Box<SwitchRequestFrame>),
@@ -360,6 +362,7 @@ impl ServerEvent {
             Self::NotificationFeedChanged(_) => "notificationFeedChanged",
             Self::InboxChanged(_) => "inboxChanged",
             Self::ConnectorsChanged(_) => "connectorsChanged",
+            Self::FlowLanesChanged(_) => "flowLanesChanged",
             Self::SettingsSyncNote(_) => "settingsSyncNote",
             Self::ApprovalRequestsChanged(_) => "approvalRequestsChanged",
             Self::SwitchRequest(_) => SWITCH_REQUEST_EVENT_TYPE,
@@ -386,7 +389,8 @@ impl ServerEvent {
             | Self::ServerStopping(header)
             | Self::AccountMetersChanged(header)
             | Self::NotificationFeedChanged(header)
-            | Self::InboxChanged(header) => header,
+            | Self::InboxChanged(header)
+            | Self::FlowLanesChanged(header) => header,
             Self::ApiRequestHandled(frame) => &frame.header,
             Self::PresentationSnapshot(frame) => &frame.header,
             Self::PresentationSnapshotCurrent(frame) => &frame.header,
@@ -466,6 +470,7 @@ impl ServerEvent {
             "notificationFeedChanged" => source.read().map(Self::NotificationFeedChanged),
             "inboxChanged" => source.read().map(Self::InboxChanged),
             "connectorsChanged" => source.read().map(Self::ConnectorsChanged),
+            "flowLanesChanged" => source.read().map(Self::FlowLanesChanged),
             "settingsSyncNote" => source.read().map(Self::SettingsSyncNote),
             "approvalRequestsChanged" => source.read().map(Self::ApprovalRequestsChanged),
             SWITCH_REQUEST_EVENT_TYPE => source.read().map(Self::SwitchRequest),

@@ -4,7 +4,9 @@ Connectors let your agents read and act in the apps you use (Slack, Gmail,
 GitHub, Linear and more). Ghostex is the hub: a service connected in Settings ›
 Connectors reaches every agent in that workspace (Claude and Codex chats and
 terminals, and Antigravity, Grok Build and OpenCode in Native chats). Each
-workspace has its own connections, so work apps stay in Work. Connectors is
+workspace has its own connections, so work apps stay in Work, and in Ghostex Flow
+(beta) a Space can leave some of them out: right-click its button, **Accounts and
+connectors**. Connectors is
 in beta: it is on when Settings › Extensions › Beta › Connectors
 is on (`ghostex settings set connectorsHidden false`; ask the user first).
 

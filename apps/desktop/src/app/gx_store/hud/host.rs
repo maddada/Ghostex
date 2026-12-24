@@ -417,6 +417,14 @@ impl GhostexGpuiApp {
         });
         let global_actions = global_actions_payload(&hud);
         let facts = &mut self.gx_store.runtime_facts;
+        // An empty Ghostex Flow waits for the agents to start its chat.
+        #[cfg(not(ghostex_web))]
+        if facts.hud.is_none() {
+            let app = cx.weak_entity();
+            cx.defer(move |cx| {
+                let _ = app.update(cx, |app, cx| app.islands_put_message_box(cx));
+            });
+        }
         facts.hud = Some(Arc::new(hud));
         facts.hud_generation += 1;
         facts.counters.hud_posts += 1;

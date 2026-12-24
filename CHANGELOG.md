@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Ghostex Flow (beta, macOS): a second window beside the one you know.** Turn it on in Settings > Extensions, under Beta. Two buttons at the top of the rail switch between Classic, today's window, and Flow. In Flow your chats, terminals and web pages stand side by side in lanes: swipe sideways through a lane, up and down between lanes, and pinch out to see them all. Everything stays running when you switch.
+- **In Flow every project is a lane.** Drag one lane on another to work on both as one, or press New lane, type what you are working on and tick the chats that fit. Flow, an agent of its own, files loose chats and suggests lanes that belong together; every change has an Undo. The lanes are the same on all your computers, and your projects and groups in Classic stay as they are.
+- **With Flow on, each Space can have its own accounts, connected apps and browser sign-ins.** Right-click a Space in Flow and choose Accounts and connectors. When none of its accounts has room, the chat asks before it uses another one or waits.
+- **A closed chat you bring back still has the message you were writing.**
+- **The second message you send to a new chat waits its turn** instead of going into the answer to the first one.
+- **Escape in a chat that is still waking up no longer shows an error.**
+- **The chat keeps following the answer when two fingers only rest on the trackpad.** It stopped as soon as you touched it.
 - **One Inbox for every project.** The sidebar has an **Inbox** row under New session, and the phone has it above its sessions. It lists what waits for you and what finished in every project, on every connected computer. Answer, allow or deny right there, with 5 seconds to undo. Mute a project, or pick which ones show; the pink number counts only what needs you.
 - **Catch up on every project at once.** The play button on the Inbox row goes through everything that waits, one project after the other. A short card names the next project, with Go on or Stop here, and the end brings you back to the Inbox. Works on the phone too.
 - **Catch up handles everything in one card.** Allow or deny a thread's command, snooze any item, reply to a finished page and mark all finished items read without leaving it. Answers wait 5 seconds behind an Undo, keys 1 to 4 pick one, and each item says what you asked for.

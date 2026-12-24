@@ -122,7 +122,7 @@ const WRITE_VERBS: &[&str] = &[
 
 /// Composio toolkits whose slug is more than one word (`MICROSOFT_TEAMS_LIST_CHATS`); every other
 /// tool slug starts with a one-word toolkit (`GMAIL_FETCH_EMAILS`).
-const MULTI_WORD_TOOLKITS: &[&str] = &[
+pub(crate) const MULTI_WORD_TOOLKITS: &[&str] = &[
     "GOOGLE_SEARCH_CONSOLE",
     "GOOGLE_ANALYTICS",
     "GOOGLE_MAPS",

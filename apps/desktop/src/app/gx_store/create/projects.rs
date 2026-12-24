@@ -139,6 +139,7 @@ impl GhostexGpuiApp {
             .get("successorSessionId")
             .and_then(Value::as_str)
             .filter(|successor| !successor.is_empty())
+            .filter(|_| self.gx_store_close_goes_on_elsewhere())
         {
             self.dispatch_native_sidebar_command(
                 json!({ "type": "focusSession", "sessionId": successor }),

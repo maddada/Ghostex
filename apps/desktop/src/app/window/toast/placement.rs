@@ -80,8 +80,9 @@ fn chat_drawn(chat: EntityId) -> bool {
 pub(crate) struct ToastPlacement {
     /// The stack above a chat's controls.
     pub(crate) main: Option<gpui::Entity<GpuiAppToastWindow>>,
-    /// The stack beside a sidebar row, with the row's `sidebarSessionId` while the sidebar shows.
-    pub(crate) beside: Option<(gpui::Entity<GpuiAppToastWindow>, Option<String>)>,
+    /// The stack beside a sidebar row, with the row's `sidebarSessionId` while the sidebar shows,
+    /// and how wide its cards may get for a long title.
+    pub(crate) beside: Option<(gpui::Entity<GpuiAppToastWindow>, Option<String>, f32)>,
     /// The chats whose controls the main stack may sit above, best first.
     pub(crate) chats: Vec<gpui::Entity<NativeChatView>>,
     /// Only a chat marked drawn this frame counts (`drawn_chat_marker`); the web build passes the
@@ -164,12 +165,15 @@ impl ToastPlacement {
             main_top = origin.y;
             stacks.push(stack);
         }
-        if let Some((beside, row)) = self.beside {
+        if let Some((beside, row, widest)) = self.beside {
             let row = row.and_then(|row| sidebar_row(window, &row));
-            let width = if row.is_some() {
-                px(GPUI_APP_TOAST_WIDTH)
-            } else {
-                card_width
+            let width = match row {
+                Some(row) => {
+                    let room = area.right() - row.right() - gap - margin - outset;
+                    let widest = px(widest).min(room).max(px(GPUI_APP_TOAST_WIDTH));
+                    title_width(&beside, window, cx).clamp(px(GPUI_APP_TOAST_WIDTH), widest)
+                }
+                None => card_width,
             };
             let (mut stack, size) = Self::laid_out(beside, width, window, cx);
             let origin = match row {
@@ -216,6 +220,34 @@ impl ToastPlacement {
         );
         (stack, size)
     }
+}
+
+/// How wide the cards of `view` have to be to show their titles whole beside an Undo button.
+fn title_width(view: &gpui::Entity<GpuiAppToastWindow>, window: &Window, cx: &App) -> Pixels {
+    let text = |text: &str, size: f32| {
+        let run = gpui::TextRun {
+            len: text.len(),
+            // The one the cards inherit from the window.
+            font: gpui::Font {
+                weight: FontWeight::SEMIBOLD,
+                ..window.text_style().font()
+            },
+            ..Default::default()
+        };
+        let line = text.replace('\n', " ").into();
+        let line = window
+            .text_system()
+            .shape_line(line, px(size), &[run], None);
+        line.width.ceil()
+    };
+    let titles = view.read(cx).toasts.iter().map(|toast| {
+        let title = crate::app::screenshot_mode::masked_string(toast.title.to_string());
+        text(&title, 13.0)
+    });
+    // The card's padding and border, the dot with its gap, the button with its.
+    let around = GPUI_APP_TOAST_HORIZONTAL_PADDING * 2.0 + 2.0;
+    let around = around + GPUI_APP_TOAST_DOT_SIZE + 10.0 + 10.0 + 19.0;
+    titles.fold(px(0.0), Pixels::max) + px(around) + text("Undo", 12.0) + px(1.0)
 }
 
 impl GpuiAppToastWindow {

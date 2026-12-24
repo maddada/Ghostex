@@ -32,6 +32,7 @@ unsafe extern "C" {
     fn GhostexGpuiCEFPrepareMalloc();
     fn GhostexGpuiCEFSystemUsesDarkPageAppearance() -> bool;
     fn GhostexGpuiMainMenuTakesCurrentFunctionKey() -> bool;
+    fn GhostexGpuiMainMenuTakesKeyEvent(event: *mut c_void) -> bool;
     fn GhostexGpuiCEFClipboardEditCommandForNativeEvent(native_event: *mut c_void) -> c_int;
     fn GhostexGpuiCEFNoteClipboardKeyDeliveredToPage() -> bool;
     fn GhostexGpuiCurrentScrollWheelPhases(
@@ -177,6 +178,11 @@ pub(super) fn system_uses_dark_page_appearance() -> bool {
 /// Fn+D); true when a menu item took it. See GpuiCefAppKitHooks.m for why.
 pub(crate) fn main_menu_takes_current_function_key() -> bool {
     unsafe { GhostexGpuiMainMenuTakesCurrentFunctionKey() }
+}
+
+/// Offers a CEF key event's `NSEvent` to the main menu; true when a menu item took it.
+pub(super) fn main_menu_takes_key_event(native_event: *mut u8) -> bool {
+    unsafe { GhostexGpuiMainMenuTakesKeyEvent(native_event.cast()) }
 }
 
 /// The Cmd+X/C/V edit command a CEF key event's `NSEvent` stands for, read the way AppKit's

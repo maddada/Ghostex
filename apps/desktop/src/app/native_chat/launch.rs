@@ -171,6 +171,7 @@ impl GhostexGpuiApp {
             parent_native_view: self.parent_ns_view,
             initial_snapshot: None,
             initial_presentation: None,
+            in_flow: false,
         };
         let view = self.insert_native_chat(config, None, cx);
         let staged = StagedLaunchState::new(

@@ -101,16 +101,21 @@ impl GhostexGpuiApp {
                 {
                     return;
                 }
-                self.dispatch_native_sidebar_command(
-                    json!({ "type": "focusGroup", "groupId": group_id }),
-                    cx,
-                );
                 let message = GpuiSidebarOpenBrowserUrlMessage {
                     url: DEFAULT_BROWSER_LAUNCH_URL.to_string(),
                     reuse: GpuiBrowserRendererOpenReuse::None,
                     from_quick_header: false,
                     project_id: Some(project_id.clone()),
                 };
+                // Islands has pages of every project side by side, so none has to come first.
+                #[cfg(not(ghostex_web))]
+                if self.islands_open_link(&message, cx) {
+                    return;
+                }
+                self.dispatch_native_sidebar_command(
+                    json!({ "type": "focusGroup", "groupId": group_id }),
+                    cx,
+                );
                 let active_project_id = gpui_active_project_id_from_snapshot(
                     self.latest_sidebar_project_snapshot.as_ref(),
                 );
@@ -139,6 +144,10 @@ impl GhostexGpuiApp {
         let Some(session) = SessionKey::parse_sidebar_session_id(session_id) else {
             return;
         };
+        #[cfg(not(ghostex_web))]
+        if self.islands_open_session_link(&message, &session, cx) {
+            return;
+        }
         self.gx_store_open_browser_url_in_project(session.project_key(), message, cx);
     }
 
@@ -295,10 +304,11 @@ impl GhostexGpuiApp {
         // While the project's side panel is in its own window, the page opens there
         // (app/side_panel_window/mod.rs).
         #[cfg(not(ghostex_web))]
-        if message
-            .project_id
-            .as_deref()
-            .is_none_or(|project| self.side_panel_project_id() == Some(project))
+        if !self.islands_on()
+            && message
+                .project_id
+                .as_deref()
+                .is_none_or(|project| self.side_panel_project_id() == Some(project))
             && let Some(panel) = self.popped_out_side_panel_app()
         {
             cx.defer(move |cx| {

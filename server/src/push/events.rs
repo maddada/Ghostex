@@ -172,7 +172,7 @@ pub(crate) fn announce_blocked(
 /// synthetic `account:pool:<provider>` id as a session.
 pub(crate) fn announce_pool_blocked(
     state: &AppState,
-    provider_label: &str,
+    title: &str,
     pool_session_id: &str,
     notification_id: &str,
 ) {
@@ -181,7 +181,7 @@ pub(crate) fn announce_pool_blocked(
         project_id: crate::notification_feed::store::ACCOUNT_NOTIFICATION_PROJECT_ID.to_string(),
         session_id: pool_session_id.to_string(),
         notification_id: notification_id.to_string(),
-        agent_name: format!("{provider_label} accounts at limit"),
+        agent_name: title.to_string(),
         project_name: String::new(),
         session_title: String::new(),
         occurred_at_ms: chrono::Utc::now().timestamp_millis(),
@@ -236,6 +236,9 @@ fn enqueue_row_alert(
     kind: AlertKind,
     route: PushRoute,
 ) {
+    if crate::flow_agent::is_flow_chat(session) {
+        return;
+    }
     let text = |key: &str| row.get(key).and_then(Value::as_str).unwrap_or_default();
     let occurred_at_ms = chrono::DateTime::parse_from_rfc3339(text("createdAt"))
         .map(|at| at.timestamp_millis())

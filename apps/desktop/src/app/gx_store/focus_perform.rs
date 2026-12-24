@@ -163,6 +163,12 @@ impl GhostexGpuiApp {
             self.gx_store.focus_perform.refused += 1;
             return false;
         };
+        // Back and Forward, or anything else that remembers a session, may name Flow's own chat.
+        #[cfg(not(ghostex_web))]
+        if !self.islands_on() && self.gx_store_is_flow_chat(&session) {
+            self.gx_store.focus_perform.refused += 1;
+            return false;
+        }
         if session.project_id == QUICK_AUTOMATIONS_PROJECT_ID {
             if session.session_id == QUICK_AUTOMATIONS_ROW_SESSION_ID {
                 self.gx_store_open_quick_automations(cx);
@@ -500,7 +506,7 @@ impl GhostexGpuiApp {
 
     /// `sessionPreferredAgentInterface`: the row's agent's Default Agent View, nothing for a row
     /// with no agent.
-    fn gx_store_row_preferred_interface(
+    pub(crate) fn gx_store_row_preferred_interface(
         &self,
         session: &SessionKey,
     ) -> Option<GpuiPreferredAgentInterface> {
@@ -525,6 +531,9 @@ impl GhostexGpuiApp {
         message: GpuiSidebarWorkspaceTerminalFocusMessage,
         cx: &mut gpui::Context<Self>,
     ) {
+        if self.islands_take_workspace_focus(&message, cx) {
+            return;
+        }
         self.adopt_agent_launch_placeholder(&message, cx);
         /*
         CDXC:Navigation 2026-07-29:

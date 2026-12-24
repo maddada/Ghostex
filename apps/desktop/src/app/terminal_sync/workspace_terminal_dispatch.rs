@@ -21,11 +21,8 @@ impl GhostexGpuiApp {
         use crate::app::gx_store::terminal_lifecycle::terminal_events::{
             local_workspace_ids_allowed, report_terminal_bell,
         };
-        let Some(key) = self
-            .local_workspace_session_mappings
-            .iter()
-            .find_map(|(key, session_id)| (*session_id == shell_session_id).then(|| key.clone()))
-        else {
+        let key = self.workspace_terminal_key_for_shell_session(shell_session_id);
+        let Some(key) = key.as_ref().and_then(|key| key.as_local()).cloned() else {
             return;
         };
         if !local_workspace_ids_allowed(&key.project_id, &key.session_id)

@@ -13,6 +13,54 @@ use crate::app::helpers::*;
 use crate::app::model::*;
 use crate::*;
 
+/// The terminal engine's config file and the settings that shape every terminal: colours, font, scrollback. `None` when the file can't be read.
+pub(crate) fn gpui_terminal_engine_config(
+    settings: &shared_settings::SharedGpuiTerminalEngineSettings,
+) -> Option<terminal_gpui_engine::GpuiTerminalEngineConfig> {
+    #[cfg(target_os = "macos")]
+    let mut engine_config = {
+        let config_path = shared_settings::ghostex_terminal_config_path();
+        match terminal_ghostty_surface::load_ghostty_terminal_engine_config_from_path(
+            &config_path,
+            terminal_gpui_engine::ghostty_theme_source(&settings.ghostty_theme),
+        ) {
+            Ok(config) => {
+                support_logs::append(
+                    support_logs::GpuiSupportLog::TerminalFocus,
+                    "gpui.terminalEngine.configLoaded",
+                    serde_json::json!({
+                        "hasColors": config.colors.is_some(),
+                        "scrollbackLimit": config.scrollback_limit_bytes,
+                        "optionAsAlt": format!("{:?}", config.option_as_alt),
+                    }),
+                );
+                config
+            }
+            Err(error) => {
+                support_logs::append(
+                    support_logs::GpuiSupportLog::TerminalFocus,
+                    "gpui.terminalEngine.configLoadFailed",
+                    serde_json::json!({ "error": format!("{error:?}") }),
+                );
+                return None;
+            }
+        }
+    };
+    #[cfg(not(target_os = "macos"))]
+    let mut engine_config = terminal_gpui_engine::GpuiTerminalEngineConfig::from_shared(settings);
+    engine_config.apply_color_scheme(
+        settings,
+        gpui_system_uses_light_appearance(),
+        gpui_terminal_theme_background(settings),
+    );
+    engine_config.view.scroll_to_bottom_when_typing = settings.scroll_to_bottom_when_typing;
+    engine_config.apply_bold_text_setting(settings);
+    engine_config.view.background_image =
+        terminal_gpui_engine::terminal_background_image_from_settings(settings);
+    engine_config.view.background_alpha = terminal_default_background_alpha();
+    Some(engine_config)
+}
+
 impl GhostexGpuiApp {
     /*
     CDXC:Terminal 2026-07-04:
@@ -696,48 +744,7 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) -> Option<terminal_gpui_engine::GpuiEngineTerminalRecord> {
         terminal_gpui_engine::register_gpui_terminal_engine_fonts(cx);
-        #[cfg(target_os = "macos")]
-        let mut engine_config = {
-            let config_path = shared_settings::ghostex_terminal_config_path();
-            match terminal_ghostty_surface::load_ghostty_terminal_engine_config_from_path(
-                &config_path,
-                terminal_gpui_engine::ghostty_theme_source(&settings.ghostty_theme),
-            ) {
-                Ok(config) => {
-                    support_logs::append(
-                        support_logs::GpuiSupportLog::TerminalFocus,
-                        "gpui.terminalEngine.configLoaded",
-                        serde_json::json!({
-                            "hasColors": config.colors.is_some(),
-                            "scrollbackLimit": config.scrollback_limit_bytes,
-                            "optionAsAlt": format!("{:?}", config.option_as_alt),
-                        }),
-                    );
-                    config
-                }
-                Err(error) => {
-                    support_logs::append(
-                        support_logs::GpuiSupportLog::TerminalFocus,
-                        "gpui.terminalEngine.configLoadFailed",
-                        serde_json::json!({ "error": format!("{error:?}") }),
-                    );
-                    return None;
-                }
-            }
-        };
-        #[cfg(not(target_os = "macos"))]
-        let mut engine_config =
-            terminal_gpui_engine::GpuiTerminalEngineConfig::from_shared(settings);
-        engine_config.apply_color_scheme(
-            settings,
-            gpui_system_uses_light_appearance(),
-            gpui_terminal_theme_background(settings),
-        );
-        engine_config.view.scroll_to_bottom_when_typing = settings.scroll_to_bottom_when_typing;
-        engine_config.apply_bold_text_setting(settings);
-        engine_config.view.background_image =
-            terminal_gpui_engine::terminal_background_image_from_settings(settings);
-        engine_config.view.background_alpha = terminal_default_background_alpha();
+        let engine_config = gpui_terminal_engine_config(settings)?;
         let viewer_recipe = GpuiTerminalViewerRecipe {
             runtime_session_id,
             working_directory: working_directory.clone(),
@@ -899,15 +906,7 @@ impl GhostexGpuiApp {
         let subscription = cx.subscribe(
             &view,
             move |this: &mut Self, _view, event: &terminal_element::TerminalViewEvent, cx| {
-                let current = match target {
-                    GpuiEngineTerminalEventTarget::Agents(id) => {
-                        this.agents_gpui_engine_terminals.get(&id)
-                    }
-                    GpuiEngineTerminalEventTarget::Command(id) => {
-                        this.command_gpui_engine_terminals.get(&id)
-                    }
-                };
-                if current.is_none_or(|record| record.view.entity_id() != view_id) {
+                if !this.gpui_terminal_viewer_matches_entity(target, view_id) {
                     return;
                 }
                 this.handle_gpui_engine_terminal_view_event(target, event, cx);
@@ -934,7 +933,7 @@ impl GhostexGpuiApp {
 
         let (runtime_session_id, agents_shell_session_id) = match target {
             GpuiEngineTerminalEventTarget::Agents(session_id) => {
-                let Some(record) = self.agents_gpui_engine_terminals.get(&session_id) else {
+                let Some(record) = self.agents_terminal_record(session_id) else {
                     return;
                 };
                 (record.runtime_session_id, Some(session_id))
@@ -950,11 +949,7 @@ impl GhostexGpuiApp {
             self.handle_gpui_engine_prompt_editor_shortcut(target, runtime_session_id, cx);
             return;
         }
-        let osc_states = if agents_shell_session_id.is_some() {
-            &mut self.agents_terminal_runtime_osc_states
-        } else {
-            &mut self.command_terminal_runtime_osc_states
-        };
+        let osc_states = self.terminal_osc_states_mut(target);
         match event {
             TerminalViewEvent::TitleChanged(title) => {
                 osc_states.entry(runtime_session_id).or_default().title = if title.is_empty() {
