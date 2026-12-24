@@ -11,9 +11,9 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    Bounds, Context, CursorStyle, ImageSource, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, PathBuilder, Pixels, Point, RenderImage, Subscription, WeakEntity, Window,
-    WindowBackgroundAppearance, canvas, div, img, point, px, rgb,
+    App, BackgroundExecutor, Bounds, Context, CursorStyle, ImageSource, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point, RenderImage,
+    Subscription, WeakEntity, Window, WindowBackgroundAppearance, canvas, div, img, point, px, rgb,
 };
 use image::RgbaImage;
 
@@ -44,6 +44,29 @@ pub(super) struct PenScreen {
     window: Option<Floating<PenView>>,
 }
 
+/// A screen and its picture, in memory and as GPUI draws it.
+pub(super) type Shot = (Screen, RgbaImage, Arc<RenderImage>);
+
+/// The pictures of `screens`; none when the computer doesn't allow it.
+pub(super) async fn pictures(
+    screens: Vec<Screen>,
+    scale: f32,
+    executor: &BackgroundExecutor,
+) -> Vec<Shot> {
+    if !grab::screen_access(false) {
+        return Vec::new();
+    }
+    let shots = screens.into_iter().map(|screen| {
+        executor.spawn(async move {
+            let shot = grab::grab_area(screen.bounds, scale)?;
+            let render = render_image(&shot);
+            Some((screen, shot, render))
+        })
+    });
+    let shots = futures::future::join_all(shots).await;
+    shots.into_iter().flatten().collect()
+}
+
 impl GhostexGpuiApp {
     /// Takes a picture of every screen and lays it over it.
     pub(super) fn hey_ghostex_pen(&mut self, cx: &mut Context<Self>) {
@@ -54,39 +77,19 @@ impl GhostexGpuiApp {
         if talk.opening_pen || !talk.screens.is_empty() || !matches!(talk.stage, Stage::Talking) {
             return;
         }
-        if !grab::screen_access(false) {
-            talk.no_pen = true;
-            self.show_hey_ghostex_card(cx);
-            return;
-        }
         talk.opening_pen = true;
         // The card doesn't belong in the picture.
         talk.window.close(cx);
         let screens = screens::all(scale, cx);
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SETTLE).await;
-            let shots = screens.into_iter().map(|screen| {
-                cx.background_executor().spawn(async move {
-                    let shot = grab::grab_area(screen.bounds, scale)?;
-                    let render = render_image(&shot);
-                    Some((screen, shot, render))
-                })
-            });
-            let shots: Vec<_> = futures::future::join_all(shots)
-                .await
-                .into_iter()
-                .flatten()
-                .collect();
+            let shots = pictures(screens, scale, cx.background_executor()).await;
             let _ = this.update(cx, |app, cx| app.open_hey_ghostex_screens(shots, cx));
         })
         .detach();
     }
 
-    fn open_hey_ghostex_screens(
-        &mut self,
-        shots: Vec<(Screen, RgbaImage, Arc<RenderImage>)>,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn open_hey_ghostex_screens(&mut self, shots: Vec<Shot>, cx: &mut Context<Self>) {
         let scale = self.hey_ghostex_scale();
         let Some(talk) = self.hey_ghostex.talk.as_mut() else {
             return;
@@ -267,6 +270,27 @@ impl PenView {
     }
 }
 
+impl PenView {
+    /// Tells how high the card is, for the window that shows it after the pictures are gone.
+    fn card_height(&self) -> impl IntoElement {
+        let owner = self.app.clone();
+        canvas(
+            move |bounds: Bounds<Pixels>, _, cx: &mut App| {
+                cx.defer(move |cx| {
+                    let _ = owner.update(cx, |app, _| {
+                        if let Some(talk) = app.hey_ghostex.talk.as_mut() {
+                            talk.card_height = Some(bounds.size.height.ceil());
+                        }
+                    });
+                });
+            },
+            |_, _, _, _| (),
+        )
+        .absolute()
+        .inset_0()
+    }
+}
+
 /// The strokes, as the pen leaves them.
 fn ink(strokes: Vec<Vec<Point<Pixels>>>) -> impl IntoElement {
     canvas(
@@ -372,7 +396,12 @@ impl Render for PenView {
                     .bottom(px(card::FROM_BOTTOM))
                     .flex()
                     .justify_center()
-                    .children(card::card(app, &self.app, cx)),
+                    .child(
+                        div()
+                            .relative()
+                            .children(card::card(app, &self.app, cx))
+                            .child(self.card_height()),
+                    ),
             )
         })
     }

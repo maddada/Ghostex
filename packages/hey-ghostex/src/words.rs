@@ -194,6 +194,19 @@ pub fn count(text: &str) -> usize {
     words(text).len()
 }
 
+/// `text` as a sentence of its own: what follows the name begins in lower case.
+pub fn sentence(text: &str) -> String {
+    let first = text.split_whitespace().next().unwrap_or_default();
+    let mut letters = text.chars();
+    match letters.next() {
+        // "iPhone" stays as it is.
+        Some(letter) if !first.chars().any(char::is_uppercase) => {
+            letter.to_uppercase().chain(letters).collect()
+        }
+        _ => text.to_string(),
+    }
+}
+
 /// `text` with each circle's `[Image #n]` after the word it was drawn at. `circles` are
 /// `(number, words said before it)`.
 pub fn with_circles(text: &str, circles: &[(u32, usize)]) -> String {

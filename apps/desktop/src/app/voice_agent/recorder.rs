@@ -29,6 +29,9 @@ use super::level_meter::{LevelMeter, SharedLevel};
 const SAMPLE_RATE: u32 = 24_000;
 /// Raw bytes per upload piece: under the 1 MiB JSON limit once base64 grows it by a third.
 const PIECE_BYTES: usize = 512 * 1024;
+/// While its words are waited for: gxserver takes a bigger first piece for a finished recording
+/// (`MAX_FIRST_PIECE` in server/src/voice_agent/speech/hex_live.rs).
+const LIVE_PIECE_BYTES: usize = 256 * 1024;
 /// How often the file's header is brought up to date while recording.
 const HEADER_EVERY: Duration = Duration::from_secs(2);
 const UPLOAD_TIMEOUT: Duration = Duration::from_secs(30);
@@ -469,7 +472,12 @@ fn send_while_recording(
             return sent;
         }
         began = Instant::now();
-        let Ok(chunk) = read_from(&recording.path, sent) else {
+        let most = if live_words {
+            LIVE_PIECE_BYTES
+        } else {
+            PIECE_BYTES
+        };
+        let Ok(chunk) = read_from(&recording.path, sent, most) else {
             return sent;
         };
         if chunk.is_empty() {
@@ -498,12 +506,12 @@ fn send_while_recording(
     }
 }
 
-/// Up to one piece of `path` from byte `offset` on.
-fn read_from(path: &Path, offset: usize) -> std::io::Result<Vec<u8>> {
+/// Up to `most` bytes of `path` from byte `offset` on.
+fn read_from(path: &Path, offset: usize, most: usize) -> std::io::Result<Vec<u8>> {
     let mut file = fs::File::open(path)?;
     file.seek(SeekFrom::Start(offset as u64))?;
     let mut chunk = Vec::new();
-    file.take(PIECE_BYTES as u64).read_to_end(&mut chunk)?;
+    file.take(most as u64).read_to_end(&mut chunk)?;
     Ok(chunk)
 }
 

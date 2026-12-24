@@ -7,7 +7,7 @@
 
 use std::collections::VecDeque;
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures::channel::mpsc::UnboundedSender;
 use ghostex_hey_ghostex::{Heard, Listener, To16k};
@@ -27,8 +27,16 @@ const HOLD_AT_MOST: usize = RATE * 20;
 const RETRY: Duration = Duration::from_secs(10);
 /// Earbuds that change their profile stop the microphone; it opens again after this.
 const REOPEN: Duration = Duration::from_millis(400);
+/// A voice after this much quiet may be about to say the name.
+const QUIET_FIRST: Duration = Duration::from_millis(1500);
+/// Hex is awake this long after its last words.
+const AWAKE: Duration = Duration::from_secs(12);
+/// The root mean square of a voice, of 32,768 (about -44 dB).
+const VOICE: f32 = 200.0;
 
 pub(super) enum Event {
+    /// Somebody began to speak after a quiet while.
+    Voice,
     /// The listener heard the name; Hex checks its sound.
     Name(Heard),
     /// The microphone opened, or why it didn't.
@@ -134,6 +142,11 @@ fn open(to_thread: &Sender<Input>) -> Result<VoiceAudio, String> {
     .map_err(|error| error.message())
 }
 
+fn level(samples: &[i16]) -> f32 {
+    let sum: f32 = samples.iter().map(|s| f32::from(*s).powi(2)).sum();
+    (sum / samples.len().max(1) as f32).sqrt()
+}
+
 fn run(
     threshold: f32,
     to_thread: Sender<Input>,
@@ -147,6 +160,8 @@ fn run(
     let mut measure = false;
     let mut attempt = 0.0f32;
     let mut audio = None;
+    let mut voice = Instant::now();
+    let mut woken: Option<Instant> = None;
     let mut wait = Duration::ZERO;
     loop {
         if audio.is_none() && wait.is_zero() {
@@ -208,6 +223,14 @@ fn run(
                         listener.clear();
                         before.clear();
                         continue;
+                    }
+                    if level(&samples) >= VOICE {
+                        let quiet = voice.elapsed() >= QUIET_FIRST;
+                        voice = Instant::now();
+                        if quiet && !measure && woken.is_none_or(|woken| woken.elapsed() > AWAKE) {
+                            woken = Some(voice);
+                            let _ = events.unbounded_send(Event::Voice);
+                        }
                     }
                     let extra = (before.len() + samples.len()).saturating_sub(BEFORE);
                     before.drain(..extra.min(before.len()));

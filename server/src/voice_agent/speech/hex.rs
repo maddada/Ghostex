@@ -822,6 +822,17 @@ pub(crate) fn transcribe_with(
     client.transcribe(model, language.as_deref(), &wav, timeout)
 }
 
+/// Has a running Hex bring its model back from a rest (`POST /models/{id}/prepare`), which takes a
+/// moment the next words then don't have to wait for. A Hex that isn't running stays closed.
+pub(crate) fn wake(home: &Path, saved_model: Option<&str>, timeout: Duration) -> Option<()> {
+    let client = Client::new(&running_discovery(home).ok()?);
+    let models = client.models().ok()?;
+    let model = chosen_model(&models, saved_model).ok()?;
+    let path = format!("/models/{}/prepare?language=en", model.id);
+    let (status, _) = client.post(&path, &[], &[], timeout)?;
+    (status == 200).then_some(())
+}
+
 /// Transcribes a WAV held in memory with the model that is ready, opening Hex first when it isn't
 /// running. `language` counts only where the model takes it. Blocking.
 pub(crate) fn transcribe_sound(

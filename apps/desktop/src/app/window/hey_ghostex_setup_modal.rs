@@ -180,7 +180,7 @@ impl GpuiHeyGhostexSetupModalWindow {
             ),
             HeyGhostexSetupStep::Screen => (
                 "Let Ghostex see your screen",
-                "Then you can circle things while you talk, and it sends a picture of each. Your Mac asks for Screen Recording.".into(),
+                "Then you can circle things while you talk, and it sends a picture of each. Your computer asks for Screen Recording.".into(),
             ),
             HeyGhostexSetupStep::Ready => (
                 "Hey Ghostex is on",

@@ -7,7 +7,7 @@ use super::super::fields::{
     ButtonVariant, RowSpec, setting_row, settings_button, toggle_field_with,
 };
 use super::super::palette::SettingsPalette;
-use super::super::store::post_store_message;
+use super::super::store::store_host_message;
 use super::voice_agent::VoiceAgentTab;
 use ghostex_settings_catalog::help::HEY_GHOSTEX_SETTING as SETTING;
 use gpui::{AnyElement, Context};
@@ -71,6 +71,6 @@ impl VoiceAgentTab {
 
     fn set_up_hey_ghostex(&mut self, again: bool, cx: &mut Context<Self>) {
         let open = json!({ "type": "open", "modal": "heyGhostexSetup", "again": again });
-        post_store_message(&self.store, open, cx);
+        store_host_message(&self.store, open, cx);
     }
 }

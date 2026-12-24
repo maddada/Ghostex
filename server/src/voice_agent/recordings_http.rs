@@ -297,5 +297,6 @@ fn live_start(paths: &crate::paths::GxserverPaths, always: bool) -> Option<hex_l
         discovery: hex::discovery_file(&paths.home_dir),
         model: settings.hex_model.clone(),
         language: settings.language_hint().map(str::to_string),
+        words_needed: always,
     })
 }

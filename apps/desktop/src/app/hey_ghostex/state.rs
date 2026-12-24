@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use ghostex_hey_ghostex::words::Target;
 use gpui::{Entity, Pixels, Point, RenderImage, Task};
@@ -18,6 +18,9 @@ use super::setup::Setup;
 use super::tab::Tab;
 use crate::app::voice_agent::recorder::ActiveRecording;
 
+/// How long after a word was spoken it may take until it is written.
+const WRITING: Duration = Duration::from_millis(1500);
+
 #[derive(Default)]
 pub(crate) struct HeyGhostex {
     /// The setting.
@@ -27,6 +30,7 @@ pub(crate) struct HeyGhostex {
     /// The microphone it was started with, to start again when another is picked.
     pub(super) microphone: Option<String>,
     pub(super) events: Option<Task<()>>,
+    pub(super) warm_up: Option<Task<()>>,
     /// Why it can't hear the user, said by the tab.
     pub(super) problem: Option<String>,
     /// The name was heard and Hex is checking it.
@@ -79,7 +83,18 @@ pub(super) struct Talk {
     /// This computer gives no pictures of its screen.
     pub(super) no_pen: bool,
     pub(super) window: CardWindow,
+    /// As drawn last on the pictures, for the window that follows.
+    pub(super) card_height: Option<Pixels>,
     pub(super) _tick: Task<()>,
+}
+
+impl Talk {
+    /// How long nothing was said. The last words are written about a second after they were spoken;
+    /// a room that is quiet by then counts from the end of the voice.
+    pub(super) fn quiet(&self, now: Instant) -> Duration {
+        let written = now - self.changed;
+        written.max((now - self.loud).min(written + WRITING))
+    }
 }
 
 /// Which coordinator the words go to, looked up as soon as "over" is heard.

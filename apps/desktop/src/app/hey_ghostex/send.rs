@@ -136,9 +136,8 @@ impl GhostexGpuiApp {
         let said = match words::ending(said) {
             Ending::Over(before) => before,
             _ => said,
-        }
-        .trim()
-        .to_string();
+        };
+        let said = words::sentence(said.trim());
         if said.is_empty() && talk.circles.is_empty() {
             return self.hey_ghostex_note(
                 "I didn't catch that",
@@ -189,6 +188,9 @@ impl GhostexGpuiApp {
             }
             (_, false) => self.pick_hey_ghostex_target(&said, cx),
         }
+        let Some(began) = self.hey_ghostex.talk.as_ref().map(|talk| talk.began) else {
+            return;
+        };
         let saved = cx.background_executor().spawn(async move {
             pictures
                 .into_iter()
@@ -198,6 +200,12 @@ impl GhostexGpuiApp {
         cx.spawn(async move |this, cx| {
             let saved = saved.await;
             let _ = this.update(cx, |app, cx| match saved {
+                // Cancelled meanwhile, and perhaps another one began.
+                _ if app
+                    .hey_ghostex
+                    .talk
+                    .as_ref()
+                    .is_none_or(|talk| talk.began != began) => {}
                 Ok(pictures) => {
                     if let Some(talk) = app.hey_ghostex.talk.as_mut()
                         && let Stage::Finishing { message: ready } = &mut talk.stage

@@ -9,6 +9,7 @@ use gpui::{
 use super::card;
 use super::floating::{Floating, watch};
 use super::screens;
+use super::state::Stage;
 use crate::GhostexGpuiApp;
 
 #[derive(Default)]
@@ -61,7 +62,11 @@ impl GhostexGpuiApp {
         };
         talk.window.screen = Some(screen);
         talk.window.opening = true;
-        let frame = place(screen, size(px(card::width(&talk.stage)), px(110.0)));
+        let height = match talk.stage {
+            Stage::Talking | Stage::Finishing { .. } => talk.card_height.unwrap_or(px(126.0)),
+            _ => px(60.0),
+        };
+        let frame = place(screen, size(px(card::width(&talk.stage)), height));
         let app = cx.weak_entity();
         cx.defer(move |cx| {
             let owner = app.clone();

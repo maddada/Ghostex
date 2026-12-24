@@ -38,6 +38,14 @@ fn bad(message: impl Into<String>) -> DomainStateError {
 }
 
 async fn check(state: &AppState, params: &Value) -> Result<Value, DomainStateError> {
+    if params["wake"] == true {
+        let home = state.paths.home_dir.clone();
+        let model = dictate::current_settings(&state.paths).hex_model;
+        let _ =
+            tokio::task::spawn_blocking(move || hex::wake(&home, model.as_deref(), CHECK_TIMEOUT))
+                .await;
+        return Ok(json!({}));
+    }
     let sound = base64::engine::general_purpose::STANDARD
         .decode(params["sound"].as_str().unwrap_or_default())
         .map_err(|_| bad("sound must be base64."))?;

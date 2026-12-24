@@ -37,6 +37,10 @@ type Act = fn(&mut GhostexGpuiApp, &mut Context<GhostexGpuiApp>);
 pub(super) fn width(stage: &Stage) -> f32 {
     match stage {
         Stage::Talking | Stage::Finishing { .. } | Stage::Choosing { .. } => WIDE,
+        // Room for a long name.
+        Stage::Going { message, .. } => {
+            (300.0 + 7.5 * message.title.chars().count() as f32).clamp(SLIM, WIDE)
+        }
         _ => SLIM,
     }
 }
@@ -251,7 +255,7 @@ impl Card<'_> {
 
     fn talking(&self, talk: &Talk) -> Div {
         let over = matches!(words::ending(&talk.words), Ending::Over(_)) && talk.stroke.is_none();
-        let left = OVER_PAUSE.saturating_sub(talk.changed.elapsed());
+        let left = OVER_PAUSE.saturating_sub(talk.quiet(Instant::now()));
         let foot = self.foot();
         let foot = if over {
             let picked = talk.pick.as_ref().and_then(|pick| pick.answer.as_ref());
