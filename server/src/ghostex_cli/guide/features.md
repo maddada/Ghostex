@@ -11934,13 +11934,17 @@ is the window you know, and **Flow (beta)** is the new one. Switching between th
 changes nothing in either, and each window remembers what was open in it.
 
 Lanes in the sidebar: Flow lists the lanes of the Space you picked, the same Spaces as in
-Classic, each with its chats under it, pinned ones first. They come in the order Classic has their
+Classic, each with its chats under it. They come in the order Classic has their
 projects until you drag one. A lane's row is its coordinator, with the crown, and a
 click on it goes to the lane and opens the coordinator. A lane without one opens an empty
 chat, and your first message there starts its coordinator. Point at the crown and click the
 arrow to fold a lane; folded, it shows the most urgent state of its chats and the mark of an
-unsent message. When two lanes have the same name, rest the pointer on one to see its folder. A lane with many chats keeps
-the resting ones behind a row at its end, and a chat you park or snooze goes there at once; the row
+unsent message. When two lanes have the same name, rest the pointer on one to see its folder.
+An open lane has its pinned chats under **Pinned** and the others under **Chats**. The threads its
+coordinator started are under **Threads** on top, folded until you click it, with how many work or
+wait for you; the older ones are behind a row at its end, as in Classic. A lane with nothing pinned
+and no threads lists its chats without headings. A lane with many chats keeps
+the resting ones behind a row at the end of Chats, and a chat you park or snooze goes there at once; the row
 says how many older, parked and snoozed chats it holds.
 **Ungrouped** is always last and holds the chats in no lane: **Recent** has the ones that
 run or wait for you and the new ones you have not written in yet, **More chats** all the others,
