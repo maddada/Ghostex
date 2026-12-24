@@ -209,13 +209,13 @@ pub(crate) fn pass(state: &AppState, merged_at: &dyn Fn(&str) -> Option<i64>) {
             return;
         };
         let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-        for session in repository.running_sessions().unwrap_or_default() {
+        for session in repository.running_sessions().unwrap_or_default().iter() {
             let (Some(project_id), Some(session_id)) =
                 (session["projectId"].as_str(), session["sessionId"].as_str())
             else {
                 continue;
             };
-            let waiting = crate::session_chat_open_questions::open_question_ids(&session);
+            let waiting = crate::session_chat_open_questions::open_question_ids(session);
             if waiting.is_empty() {
                 continue;
             }
