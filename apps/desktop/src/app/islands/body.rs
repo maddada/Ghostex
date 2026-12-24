@@ -7,6 +7,7 @@ use gpui::{AnyView, App, Context, Entity, EntityId, FocusHandle, Subscription};
 use super::page_pane::PagePane;
 use super::stage::IslandsStage;
 use super::terminal_pane::TerminalPane;
+use super::view_pane::ViewPane;
 #[cfg(target_os = "macos")]
 use crate::app::native_chat::indicator_overlay::{hosted_chat, hosted_picture};
 use crate::app::native_chat::state::NativeChatView;
@@ -16,6 +17,7 @@ pub(crate) enum Body {
     Chat(Entity<NativeChatView>),
     Terminal(Entity<TerminalPane>),
     Page(Entity<PagePane>),
+    View(Entity<ViewPane>),
 }
 
 impl Body {
@@ -24,6 +26,7 @@ impl Body {
             Self::Chat(chat) => chat.entity_id(),
             Self::Terminal(pane) => pane.entity_id(),
             Self::Page(pane) => pane.entity_id(),
+            Self::View(pane) => pane.entity_id(),
         }
     }
 
@@ -32,6 +35,7 @@ impl Body {
             Self::Chat(chat) => chat.clone().into(),
             Self::Terminal(pane) => pane.clone().into(),
             Self::Page(pane) => pane.clone().into(),
+            Self::View(pane) => pane.clone().into(),
         }
     }
 
@@ -45,6 +49,7 @@ impl Body {
             Self::Chat(chat) => cx.observe(chat, move |stage, _, cx| changed(stage, cx)),
             Self::Terminal(pane) => cx.observe(pane, move |stage, _, cx| changed(stage, cx)),
             Self::Page(pane) => cx.observe(pane, move |stage, _, cx| changed(stage, cx)),
+            Self::View(pane) => cx.observe(pane, move |stage, _, cx| changed(stage, cx)),
         }
     }
 
@@ -63,6 +68,7 @@ impl Body {
             Self::Chat(chat) => chat.read(cx).composer_focus_handle(cx),
             Self::Terminal(pane) => pane.read(cx).keyboard(cx),
             Self::Page(pane) => pane.read(cx).keyboard(cx),
+            Self::View(pane) => pane.read(cx).keyboard(cx),
         }
     }
 
@@ -72,6 +78,7 @@ impl Body {
             Self::Chat(chat) => chat.read(cx).composer_painted_focused(),
             Self::Terminal(pane) => pane.read(cx).painted_focused(),
             Self::Page(pane) => pane.read(cx).painted_focused(),
+            Self::View(pane) => pane.read(cx).painted_focused(),
         }
     }
 
@@ -81,6 +88,7 @@ impl Body {
             Self::Chat(chat) => chat.read(cx).transcript_awaited(),
             Self::Terminal(pane) => pane.read(cx).waits(),
             Self::Page(pane) => pane.read(cx).waits(),
+            Self::View(pane) => pane.read(cx).waits(),
         }
     }
 
@@ -97,6 +105,7 @@ impl Body {
             Self::Chat(chat) => chat.read(cx).set_composer_painted_focused(focused),
             Self::Terminal(pane) => pane.read(cx).set_painted_focused(focused),
             Self::Page(pane) => pane.read(cx).set_painted_focused(focused),
+            Self::View(pane) => pane.read(cx).set_painted_focused(focused),
         }
     }
 
@@ -105,7 +114,7 @@ impl Body {
     pub(super) fn host(&self, view: AnyElement) -> AnyElement {
         match self {
             Self::Chat(chat) => hosted_chat(chat.entity_id(), view),
-            Self::Terminal(_) | Self::Page(_) => view,
+            Self::Terminal(_) | Self::Page(_) | Self::View(_) => view,
         }
     }
 
@@ -118,7 +127,7 @@ impl Body {
     ) -> AnyElement {
         match self {
             Self::Chat(chat) => hosted_picture(chat.entity_id(), by, picture),
-            Self::Terminal(_) | Self::Page(_) => picture,
+            Self::Terminal(_) | Self::Page(_) | Self::View(_) => picture,
         }
     }
 
