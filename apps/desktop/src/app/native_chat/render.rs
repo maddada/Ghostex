@@ -333,7 +333,7 @@ impl Render for NativeChatView {
         self.release_held_send(window, cx);
         self.sync_form_inputs(window, cx);
         self.sync_catch_up_find(window, cx);
-        self.sync_catch_up_look(window, cx);
+        super::card_deck::CardDeck::sync_catch_up_look(self, window, cx);
         self.sync_chat_zoom();
         let p = ChatAppearance::current_with_glass(
             &self.snapshot,

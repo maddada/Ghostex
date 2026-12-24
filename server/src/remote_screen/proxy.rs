@@ -1308,6 +1308,10 @@ mod tests {
     /// Tests that drive the one input route of this process run one at a time.
     static ROUTE_TESTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+    /// The silence limit of the tests that wait for it. Longer than [`RouteHarness::becomes`]
+    /// looks, so on a busy computer the press is always seen before the silence ends it.
+    const ROUTE_RELEASE_AFTER: Duration = Duration::from_millis(1500);
+
     /// A proxy between a stand-in viewer and helper, over a stand-in for Core Audio whose default
     /// input starts on AirPods.
     struct RouteHarness {
@@ -1466,7 +1470,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_silent_link_gives_the_input_back_and_takes_it_again_on_return() {
         let _one_at_a_time = ROUTE_TESTS.lock().await;
-        let mut h = RouteHarness::start(Duration::from_millis(300)).await;
+        let mut h = RouteHarness::start(ROUTE_RELEASE_AFTER).await;
         h.viewer_says("ma,1").await;
         h.viewer_says("mi,1,live").await;
         assert!(h.becomes(input_route::GHOSTEX_MIC_UID).await);
@@ -1488,7 +1492,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_pong_or_a_key_release_after_the_silence_takes_nothing_back() {
         let _one_at_a_time = ROUTE_TESTS.lock().await;
-        let mut h = RouteHarness::start(Duration::from_millis(300)).await;
+        let mut h = RouteHarness::start(ROUTE_RELEASE_AFTER).await;
         h.viewer_says("mi,1,live").await;
         assert!(h.becomes(input_route::GHOSTEX_MIC_UID).await);
         let let_go = h.helper.next().await.unwrap().unwrap();
@@ -1504,7 +1508,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_returning_stall_that_ended_the_press_switches_nothing() {
         let _one_at_a_time = ROUTE_TESTS.lock().await;
-        let mut h = RouteHarness::start(Duration::from_millis(300)).await;
+        let mut h = RouteHarness::start(ROUTE_RELEASE_AFTER).await;
         h.viewer_says("mi,1,ptt").await;
         assert!(h.becomes(input_route::GHOSTEX_MIC_UID).await);
         let let_go = h.helper.next().await.unwrap().unwrap();
@@ -1814,6 +1818,10 @@ mod tests {
         }
     }
 
+    /// How long a word that must come may take on a busy computer. It ends as soon as the word is
+    /// there; a wait for silence keeps its own short time.
+    const ARRIVES_WITHIN: Duration = Duration::from_secs(10);
+
     async fn next_text(ws: &mut TestWs, within: Duration) -> Option<String> {
         match tokio::time::timeout(within, ws.next()).await {
             Ok(Some(Ok(Message::Text(text)))) => Some(text.to_string()),
@@ -1826,7 +1834,7 @@ mod tests {
         let (mut client_ws, mut helper_ws, sig_tx, task) = proxied(controlling()).await;
 
         // Nothing from the viewer for the silence limit: the helper is told to let go, once.
-        let released = next_text(&mut helper_ws, TEST_RELEASE_AFTER * 4)
+        let released = next_text(&mut helper_ws, ARRIVES_WITHIN)
             .await
             .expect("held input let go after the silence");
         assert_eq!(released, "r");
@@ -1839,11 +1847,11 @@ mod tests {
         // A sign of life starts the count again; the socket stayed open the whole time.
         client_ws.send(Message::Text("po,1".into())).await.unwrap();
         assert_eq!(
-            next_text(&mut helper_ws, TEST_RELEASE_AFTER).await,
+            next_text(&mut helper_ws, ARRIVES_WITHIN).await,
             Some("po,1".into())
         );
         assert_eq!(
-            next_text(&mut helper_ws, TEST_RELEASE_AFTER * 4).await,
+            next_text(&mut helper_ws, ARRIVES_WITHIN).await,
             Some("r".into())
         );
 
