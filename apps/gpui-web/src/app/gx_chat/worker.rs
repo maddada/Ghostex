@@ -175,7 +175,10 @@ impl ChatHostHandle {
         let identity = ChatIdentity::from_config(&config);
         let key = identity.retention_key();
         if let Some(config) = config.as_object_mut() {
-            config.insert("retainedKey".into(), Value::String(key.clone()));
+            config.insert(
+                "retainedKey".into(),
+                Value::String(identity.conversation_key()),
+            );
         }
         let id = NEXT_SINK.with(|next| next.replace(next.get() + 1));
         WAKES.with(|wakes| wakes.borrow_mut().insert(id, Box::new(wake)));

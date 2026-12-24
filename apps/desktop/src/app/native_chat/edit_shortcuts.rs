@@ -656,6 +656,8 @@ impl NativeChatView {
             )
             .any(|focus| focus.is_focused(window))
             || self.terminal_dialog_key_focus.is_focused(window)
+            // The "Ask for changes" box under Catch up's Live page (app/page_change_box.rs).
+            || self.board.catch_up_page.change_box.has_keyboard(window, cx)
     }
 }
 

@@ -290,6 +290,9 @@ impl NativeChatView {
 
 impl Render for NativeChatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.is_page_box() {
+            return self.render_page_box(window, cx);
+        }
         super::scroll_bottom::register(cx);
         super::tray_hotkeys::register(cx);
         super::search::register(cx);
@@ -674,5 +677,6 @@ impl Render for NativeChatView {
                     .absolute()
                     .size_full(),
             )
+            .into_any_element()
     }
 }

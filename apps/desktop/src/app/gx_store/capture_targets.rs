@@ -19,6 +19,9 @@ pub(crate) struct CaptureTargetSession {
     pub(crate) last_interaction_at: Option<String>,
     /// The session focused in the main window, the one the sidebar marks active.
     pub(crate) focused: bool,
+    pub(crate) coordinator: bool,
+    /// The one of its project's coordinators that work goes to first.
+    pub(crate) main_coordinator: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -105,6 +108,8 @@ impl GhostexGpuiApp {
                             sleeping: row.lifecycle_state == "sleeping",
                             last_interaction_at: row.last_interaction_at.clone(),
                             focused,
+                            coordinator: row.is_coordinator,
+                            main_coordinator: row.is_main_coordinator,
                         })
                         .collect(),
                 });

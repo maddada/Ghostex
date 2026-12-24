@@ -188,6 +188,8 @@ mod peer_http;
 mod phone_link_log;
 pub mod presentation_delta;
 mod previous_session_restore_http;
+mod subworker_keep_open;
+pub(crate) mod subworker_runtime;
 pub(crate) use previous_session_restore_http::handle_restore_previous_session_http;
 mod held_answers;
 mod inbox_http;

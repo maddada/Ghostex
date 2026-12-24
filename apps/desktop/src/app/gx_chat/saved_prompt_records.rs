@@ -60,6 +60,10 @@ fn parse_session_key(session_key: &str) -> (Option<String>, Option<String>) {
 pub(crate) fn list_recovered_drafts(now_ms: i64) -> Vec<RecoveredDraft> {
     let mut recovered: Vec<(RecoveredDraft, bool)> = Vec::new();
     for (session_key, raw) in storage::scan("drafts", "", now_ms).unwrap_or_default() {
+        // Words for a Live page's box wait on that page.
+        if super::identity::is_page_box_storage_key(&session_key) {
+            continue;
+        }
         let entry = decode_stored_draft(&raw);
         if entry.text.is_empty() || entry.submitted {
             continue;

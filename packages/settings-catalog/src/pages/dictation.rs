@@ -10,7 +10,7 @@ pub(crate) fn page() -> Page {
     Page {
         id: "dictation",
         title: "Dictation",
-        sections: vec![dictate(), dictations()],
+        sections: vec![dictate(), hey_ghostex(), dictations()],
     }
 }
 
@@ -33,6 +33,18 @@ pub(crate) fn dictate() -> Section {
             ]),
             row("dictateMicrophone", "Microphone", "The microphone this computer records dictation from. System default follows the input device chosen in your sound settings."),
             row("dictateInsertSpacing", "Insert with spacing", "Adds a space before or after the text when the characters next to the caret need one."),
+        ],
+    )
+}
+
+/// Hey Ghostex on this computer. The switch opens its setup (`heyGhostexSetup`), which turns it on.
+pub(crate) fn hey_ghostex() -> Section {
+    section(
+        "heyGhostex",
+        "Hey Ghostex",
+        vec![
+            row("heyGhostexEnabled", "Listen for \u{201c}Hey Ghostex\u{201d}", "Say the name in any app, talk, circle things on the screen and end with \u{201c}over\u{201d}. It goes to the right coordinator, with a picture of each circle. Your microphone stays on, and only this computer listens."),
+            row("heyGhostexSetup", "Your voice", "Say the name three times again, for example when it often misses you."),
         ],
     )
 }

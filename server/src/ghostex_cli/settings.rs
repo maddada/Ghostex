@@ -371,13 +371,16 @@ fn list_command(args: &[String]) -> CliResult<()> {
         .filter(|entry| !hidden_here(entry, &file))
         .filter(|entry| !writable_only || entry.agent_writable)
         // `interface` names the rail's Interface group: its four pages (Themes keeps the `theme` id).
+        // `devices` names the Devices group, whose rows all have the tab `remote`; its other pages are
+        // the sections of that tab.
         .filter(|entry| {
-            tab_filter.as_deref().is_none_or(|tab| {
-                if tab == "interface" {
-                    entry.group.as_deref() == Some("appearance")
-                } else {
-                    entry.tab == tab
+            tab_filter.as_deref().is_none_or(|tab| match tab {
+                "interface" => entry.group.as_deref() == Some("appearance"),
+                "devices" => entry.tab == "remote",
+                tab if ghostex_settings_catalog::devices_page_title(tab).is_some() => {
+                    entry.tab == "remote" && entry.section == tab
                 }
+                tab => entry.tab == tab,
             })
         })
         .collect();
@@ -545,6 +548,9 @@ pub(crate) fn not_writable_error(entry: &CatalogEntry) -> CliError {
         {
             "it decides what the voice agent reads out and what reaches the voice provider, so only the user changes it"
                 .to_string()
+        }
+        _ if entry.key == ghostex_settings_catalog::help::HEY_GHOSTEX_SETTING => {
+            "it keeps the microphone open, so only the user changes it".to_string()
         }
         _ => "it may hold a secret".to_string(),
     };

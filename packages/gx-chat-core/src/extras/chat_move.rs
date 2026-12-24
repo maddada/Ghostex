@@ -77,10 +77,12 @@ impl Target {
 }
 
 /// Whether the pill's lists move this chat: the chats whose agent can change in place
-/// (`chatAgents`), which leaves out coordinators and their threads, GBots, Ghostex AI, chats in a
-/// box and older computers.
+/// (`chatAgents`), without the ones that stay where they are (`chatStays`: a coordinator and its
+/// threads, a GBot's chat, Ghostex AI). Chats in a box and older computers have neither.
 pub fn offered(state: &ChatState) -> bool {
-    crate::menus::chat_switch::in_place(state) && state.extras.chat_move.step != Step::Moving
+    crate::menus::chat_switch::in_place(state)
+        && !state.session.chat_stays
+        && state.extras.chat_move.step != Step::Moving
 }
 
 fn text(action: &UserAction, key: &str) -> String {

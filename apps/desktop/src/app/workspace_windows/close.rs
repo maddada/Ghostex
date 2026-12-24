@@ -134,6 +134,7 @@ impl GhostexGpuiApp {
         self.close_workspace_window_chat_and_docs_windows(cx);
         if self.is_lead_window() {
             self.release_ghostex_capture(cx);
+            self.release_hey_ghostex(cx);
             hand_over_app_keep_awake(self.keep_awake_runtime.take());
         }
         for handle in [

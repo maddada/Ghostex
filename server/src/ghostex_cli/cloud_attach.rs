@@ -69,7 +69,7 @@ pub(crate) fn attach(
                 })?;
                 let binary = crate::tailcat::binary::resolve_client_tailcat_binary().ok_or_else(|| {
                 CliError::Other(format!(
-                    "Easy Connect (tailcat {} or newer) is not installed on this computer. Install it in Settings › Devices › Easy Connect.",
+                    "Easy Connect (tailcat {} or newer) is not installed on this computer. Install it in Settings › Devices › Pairing & access.",
                     ghostex_paths::tailcat::TAILCAT_MIN_VERSION
                 ))
             })?;

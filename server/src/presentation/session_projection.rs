@@ -690,6 +690,7 @@ pub(crate) fn project_presentation_session_with_local_lookups(
                 && !is_flow_chat,
         ),
     );
+    crate::agents::subworker_links::insert_remote_subworker_fields(&mut output, session);
     insert_optional_string(
         &mut output,
         "workingStartedAt",

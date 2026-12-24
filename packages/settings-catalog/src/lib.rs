@@ -30,6 +30,7 @@ pub mod hotkeys;
 pub mod interface_scale;
 pub mod intros;
 pub mod json;
+pub mod key_icons;
 pub mod layout;
 pub mod modules;
 pub mod never_stop;
@@ -58,7 +59,7 @@ pub use data::{
 pub use hotkey_chords::{
     customized_normal_hotkey, hotkey_keystroke, platform_hotkey, terminal_hotkey,
 };
-pub use hotkey_label::hotkey_label;
+pub use hotkey_label::{hotkey_label, hotkey_words};
 pub use hotkeys::{
     default_hotkeys, hotkey_definition, hotkey_definitions, hotkey_has_normal_binding,
     hotkey_has_terminal_binding, terminal_default_key, windows_linux_terminal_default_key,
@@ -68,6 +69,7 @@ pub use hotkeys::{
 pub use intros::page_intro;
 pub use json::{Json, ToJson, J};
 pub use layout::{general_group, general_navigation, GeneralGroup, NavItem, GENERAL_GROUPS};
+pub use pages::{devices_page_title, DEVICES_PAGES};
 pub use rows::{Page, RuntimeOptions, Section, SettingOption, SettingRow};
 
 /// The desktop platform a catalog is built for: shortcut labels and a few rows differ.
