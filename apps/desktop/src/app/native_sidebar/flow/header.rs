@@ -1,4 +1,4 @@
-//! What stands above the list: New chat, New pane, the Inbox, the Space row, New lane and the chat with Flow.
+//! What stands above the list: New chat, New pane, the Inbox, the Space row and the chat with Flow.
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -13,9 +13,7 @@ use crate::app::native_sidebar::appearance::{SIDEBAR_ROW_RADIUS, SidebarAppearan
 use crate::app::native_sidebar::focus_order::SidebarStopPlace;
 use crate::app::native_sidebar::model::NativeSidebarSnapshot;
 use crate::app::native_sidebar::new_session_row::new_session_button_shown;
-use crate::app::native_sidebar::selectors::{
-    SIDEBAR_INBOX_ROW_GAP, SIDEBAR_TOP_LIST_GAP, SIDEBAR_TOP_ROW_GAP,
-};
+use crate::app::native_sidebar::selectors::{SIDEBAR_INBOX_ROW_GAP, SIDEBAR_TOP_LIST_GAP};
 use crate::app::native_sidebar::session_list::{SESSION_HEIGHT, SESSION_INSET_X};
 
 const NEW_PANE_STOP: &str = "flow-new-pane";
@@ -51,8 +49,6 @@ impl GhostexGpuiApp {
                 self.render_flow_space_panel(appearance, window, cx)
                     .map(|panel| div().relative().child(panel)),
             )
-            .child(gap(SIDEBAR_TOP_ROW_GAP))
-            .child(self.render_flow_new_lane_row(appearance, window, cx))
             .child(gap(SIDEBAR_TOP_LIST_GAP))
             .children(self.render_flow_agent_row(appearance, cx))
             .into_any_element()
