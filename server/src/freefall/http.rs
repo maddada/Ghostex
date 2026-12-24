@@ -143,7 +143,7 @@ fn start(paths: &crate::paths::GxserverPaths, client: Client) -> Result<Value, D
     }
     let settings = crate::shared_settings_file::read_shared_settings(paths).unwrap_or(Value::Null);
     let launch = Launch::read(&settings).map_err(|message| failure("badSettings", message))?;
-    let url = brain::ensure(paths, &launch).map_err(|message| failure("startFailed", message))?;
+    let brain = brain::ensure(paths, &launch).map_err(|message| failure("startFailed", message))?;
     let live_key_missing = brain::live_key_missing(paths, &launch);
     let text = |key: &str| {
         settings
@@ -174,7 +174,8 @@ fn start(paths: &crate::paths::GxserverPaths, client: Client) -> Result<Value, D
         _ => "background",
     };
     Ok(json!({
-        "brainUrl": url,
+        "brainUrl": brain.url,
+        "ownerToken": brain.owner_token,
         "driverPath": install::driver_path(paths, client).display().to_string(),
         "model": launch.model,
         "liveModel": launch.live_model,
