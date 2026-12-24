@@ -33,7 +33,8 @@ pub fn flow_lane_of_group(group_id: &str) -> Option<&str> {
 
 /// What Home has when that shows (`sidebar_view/home_space.rs`), Ghostex AI and then the chats
 /// without a lane with `pages`, and under it the lanes of the picked Space that show.
-/// `computers` are the ones there are: a picked one that is gone narrows nothing.
+/// `computers` are the ones there are: a picked one that is gone narrows nothing. `starts_ai`: there
+/// is a Ghostex AI, so it is listed before its first chat too, with the row that starts it.
 #[allow(clippy::too_many_arguments)]
 pub fn flow_groups(
     list: &FlowList,
@@ -42,6 +43,7 @@ pub fn flow_groups(
     scope: &FlowScope,
     state: &FlowSidebarState,
     computers: &[String],
+    starts_ai: bool,
     now_ms: u64,
 ) -> LaneGroups {
     let mut groups: Vec<LaneGroup> = Vec::new();
@@ -50,7 +52,8 @@ pub fn flow_groups(
         .filter(|_| scope.has_home())
         .filter(|chat| !scope.only_active() || chat_is_active(chat, now_ms))
         .collect();
-    if !ghostex_ai.is_empty() {
+    let starts_ai = starts_ai && scope.has_home() && !scope.only_active();
+    if !ghostex_ai.is_empty() || starts_ai {
         groups.push(LaneGroup {
             group_id: FLOW_GHOSTEX_AI_GROUP.to_string(),
             title: CHIEF_TITLE.to_string(),

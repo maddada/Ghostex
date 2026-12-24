@@ -6,7 +6,8 @@ use std::sync::Arc;
 
 use ghostex_gx_core::flow_lanes::{FlowDocument, FlowEditContext};
 use ghostex_gx_core::{
-    SessionPlace, SessionPlaceMenu, plan_session_drop, plan_session_place, session_place_menu,
+    SessionPlace, SessionPlaceLands, SessionPlaceMenu, plan_session_drop, plan_session_place,
+    session_place_menu,
 };
 use serde_json::{Value, json};
 
@@ -17,6 +18,8 @@ use crate::GhostexGpuiApp;
 pub(crate) struct ChatPlacesHost {
     /// The newest read or change sent; an older answer is dropped.
     request: u64,
+    /// gxserver has answered, also when it has none to give.
+    answered: bool,
 }
 
 impl ChatPlacesHost {
@@ -32,13 +35,22 @@ impl GhostexGpuiApp {
     pub(super) fn gx_store_read_chat_places(&mut self, cx: &mut gpui::Context<Self>) {
         let request = self.gx_store.chat_places.next_request();
         cx.spawn(async move |this, cx| {
-            if let Ok(answer) = gx_rpc(None, "/api/readFlowLanes", json!({})).await {
-                let _ = this.update(cx, |this, cx| {
-                    this.gx_store_chat_places_read(request, &answer, cx);
-                });
-            }
+            let answer = gx_rpc(None, "/api/readFlowLanes", json!({})).await;
+            let _ = this.update(cx, |this, cx| {
+                if let Ok(answer) = &answer {
+                    this.gx_store_chat_places_read(request, answer, cx);
+                }
+                if !std::mem::replace(&mut this.gx_store.chat_places.answered, true) {
+                    this.gx_store_sidebar_state_changed(cx);
+                }
+            });
         })
         .detach();
+    }
+
+    /// Whether the list knows which chats were put elsewhere, and so which Space a chat is in.
+    pub(super) fn gx_store_chat_places_known(&self) -> bool {
+        self.gx_store.chat_places.answered || self.gx_store_chat_places().is_some()
     }
 
     fn gx_store_chat_places_read(
@@ -93,7 +105,10 @@ impl GhostexGpuiApp {
             Err(reason) => return self.gx_store_chat_not_moved(&reason, cx),
         }
         let change = json!({ "edits": place.edits, "names": place.names });
-        self.gx_store_send_chat_place(change, Some(place.row), cx);
+        // gxserver's words are Ghostex Flow's, and there are no lanes here.
+        let own_line = !matches!(place.lands, SessionPlaceLands::On(_));
+        let says = own_line.then(|| ghostex_i18n::tr("On its own line").to_string());
+        self.gx_store_send_chat_place(change, Some((place.row, says)), cx);
     }
 
     fn gx_store_chat_places(&self) -> Option<Arc<FlowDocument>> {
@@ -109,7 +124,7 @@ impl GhostexGpuiApp {
     fn gx_store_send_chat_place(
         &mut self,
         change: Value,
-        undo_beside: Option<String>,
+        undo_beside: Option<(String, Option<String>)>,
         cx: &mut gpui::Context<Self>,
     ) {
         let request = self.gx_store.chat_places.next_request();
@@ -119,10 +134,10 @@ impl GhostexGpuiApp {
                 Ok(answer) => {
                     this.gx_store_chat_places_read(request, &answer, cx);
                     let text = |key: &str| Some(answer.get(key)?.as_str()?.to_string());
-                    if let (Some(row), Some(id), Some(said)) =
+                    if let (Some((row, says)), Some(id), Some(said)) =
                         (undo_beside, text("edit"), text("text"))
                     {
-                        this.lanes_undo_record(id, said, Some(row), cx);
+                        this.lanes_undo_record(id, says.unwrap_or(said), Some(row), cx);
                     }
                 }
                 Err(error) => {

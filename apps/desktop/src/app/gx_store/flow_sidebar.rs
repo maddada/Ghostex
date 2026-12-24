@@ -143,6 +143,7 @@ impl GhostexGpuiApp {
             &host.scope,
             &host.state,
             &computers,
+            !store.sidebar_list.view().machines_with_home.is_empty(),
             now_ms(),
         );
         let spaces = host.scope.has_space_row().then(|| {

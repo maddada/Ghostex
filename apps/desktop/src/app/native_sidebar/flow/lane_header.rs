@@ -156,7 +156,9 @@ impl GhostexGpuiApp {
         let icon = if view.is_some_and(|view| view.holds_focus) && !hovered {
             Some(threads::contains_active_marker(appearance))
         } else {
-            (!group.sections.is_empty()).then(|| {
+            // Ghostex AI has a row of its own before its first chat (chief.rs).
+            let folds = !group.sections.is_empty() || view.is_some_and(|view| view.plan.home);
+            folds.then(|| {
                 let chevron = match group.collapsed {
                     true => COMMAND_ICON_CHEVRON_RIGHT,
                     false => COMMAND_ICON_CHEVRON_DOWN,
