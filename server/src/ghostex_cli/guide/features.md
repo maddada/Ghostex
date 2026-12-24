@@ -5718,7 +5718,7 @@ Nothing is installed unless you agree. Once it is on, the chat says so with a
 Restart button, since the hook takes over the next time the agent starts there. Claude Code older than 2.1.172 keeps its hook, and a Codex
 older than 0.163 can't show its approvals without one, so its chat asks you to
 update it (Update Codex). To use the hooks for these three again, turn on
-Settings > Agents > Power User Flags > Use agent hooks (`useAgentHooks`). Every other
+Settings > Agents > Power User Flags > Use agent hooks (`useAgentHooks`). That switch shows only if you use one of the three Terminal-based, or already turned it on: Native chats don't use hooks. Every other
 agent still uses its hooks. To install hooks on another computer, use Settings >
 Agents with that computer picked. From a terminal, `ghostex agent-hooks status`,
 `ghostex agent-hooks install <agent>` (or `--all`) and `ghostex agent-hooks
@@ -6563,6 +6563,11 @@ version of the Projects features in Cursor and Claude Code.
   the coordinator on its own whenever they change (and every 5 turns while
   unresolved), plus a short summary of open work, next free question tag,
   memory/override counts and open problems after a compaction or `/clear`.
+  A long coordinator chat doesn't need to be replaced with a new one: after every
+  compaction Ghostex shows the coordinator its current rules, standing
+  instructions and memory notes again with the next message, and a Claude
+  coordinator is told to keep your own instructions in your words, with their
+  reasons. There is nothing to turn on.
   Live pages published with `ghostex show` whose card was never pasted into chat
   are still placed in Needs you automatically (and flagged in `item list --check`);
   reusing a question tag that is already open or settled on another page, form,
@@ -6794,14 +6799,14 @@ version of the Projects features in Cursor and Claude Code.
   and playbook preferences while the goal, instructions, memory and opening
   message stay private to this coordinator. Changes apply to future work.
   Ask the coordinator to turn the simple switches on or off and it does so at
-  once: Fresh-chat rollover, Work items, Inbox and Live pages and Automatic
+  once: Work items, Inbox and Live pages and Automatic
   recovery. It can turn Follow-up reminders, Check reply length and Keep work
   in Ghostex threads on, but only you turn them off, because they check the
   coordinator. **Tools & checks** → **Recent changes** shows what changed, who
   changed it and when, with **Undo**; a switch you turn back stays that way.
   For thread rules, the playbook and prompts it suggests an edit, which you
   review in **Control panel**. Commands: `ghostex coordinator panel show`,
-  `ghostex coordinator panel set fresh-chat-rollover on`,
+  `ghostex coordinator panel set work-items off`,
   `ghostex coordinator panel undo` and `ghostex coordinator panel changes`.
   Read `ghostex coordinator panel show` before each launch. Preview with
   `ghostex coordinator panel resolve --revision <revision> --rule <number|default> --work focused`
@@ -6860,14 +6865,20 @@ version of the Projects features in Cursor and Claude Code.
   starts, and of Codex sessions another session starts to report to it
   (`ghostex agents create --lead`), are kept in a Codex history of their own, so they don't
   fill the Codex app's sidebar or the `codex resume` list. Coordinators and the chats you
-  start yourself still show there. Workers use the same sign-in, settings, MCP servers, connectors, plugins,
+  start yourself still show there unless you turn that off (next entry). Workers use the same sign-in, settings, MCP servers, connectors, plugins,
   skills, rules and instructions as your other Codex chats, on every saved account, and a
   change you make to those reaches a worker the next time it starts. They read your Codex
   memories but don't add to them. Everything in Ghostex still finds these chats (Search by
   Prompt, usage, resume, forks). A thread started before this stays where it was, a chat
   you fork from a worker stays with the workers, and when Codex keeps your login in the
   system keychain (`cli_auth_credentials_store`), workers are saved in your normal Codex
-  history. There is no setting for it.
+  history. Workers have no setting for it.
+- **Keep your own chats out of the Codex app**: Codex chats you start in Ghostex, and
+  coordinators, show in the Codex app and in `codex resume` too. To keep that list to
+  the chats you started in Codex, turn off **Show my chats in the Codex app** in Settings >
+  Agents, in Codex's row. New chats then stay in Ghostex and keep the same sign-in,
+  settings and connectors; chats you already have stay where they are. Codex reads its
+  memories in them but doesn't learn from them. Setting: `codexShowGhostexChats`.
 - **Lean Codex workers** (Settings > Agents > Power User Flags, off by default): Codex threads a
   coordinator starts, and Codex sessions another session starts to report to it, run
   without Codex's own computer use, browser use, image generation, apps, plugins and skill
