@@ -7,8 +7,8 @@
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, IntoElement as _, ParentElement as _, StatefulInteractiveElement as _,
-    Styled as _, div, px,
+    AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use gpui_component::{h_flex, v_flex};
 use serde_json::Value;
@@ -127,7 +127,11 @@ impl InboxPage {
 
 /// The item was answered, or taken back, somewhere else.
 pub(super) fn gone_note(p: &ModalPalette) -> AnyElement {
+    const WORDS: &str = "This was answered somewhere else.";
     h_flex()
+        .id("inbox-run-gone")
+        .role(gpui::Role::Status)
+        .aria_label(WORDS)
         .flex_shrink_0()
         .w_full()
         .px(px(12.0))
@@ -138,6 +142,6 @@ pub(super) fn gone_note(p: &ModalPalette) -> AnyElement {
         .text_size(px(14.0))
         .text_color(hsla(p.foreground))
         .child(modal_icon("titlebar/check.svg", 15.0, p.muted))
-        .child("This was answered somewhere else.")
+        .child(WORDS)
         .into_any_element()
 }

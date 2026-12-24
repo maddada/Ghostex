@@ -29,6 +29,9 @@ use crate::app::window::native_modal_kit::{
     ui_hover_wash,
 };
 
+/// The narrowest room beside the list whose card has a line for all of its head.
+const WAITS_FROM: f32 = 540.0;
+
 impl InboxPage {
     pub(super) fn render_run_item(
         &mut self,
@@ -111,6 +114,12 @@ impl InboxPage {
         };
         // Beside a list there is always room for it; without one the name gives way.
         let roomy = self.has_run_list();
+        let list = if roomy { self.run_list_width() } else { 0.0 };
+        let waits = if self.page_width() - list < WAITS_FROM {
+            "Urgent"
+        } else {
+            "An agent waits for this"
+        };
         let menu = single
             .then(|| run.session(first))
             .flatten()
@@ -167,7 +176,7 @@ impl InboxPage {
                         .min_w_0()
                         .truncate()
                         .text_color(hsla(gpui::rgb(QUESTION_COLOR)))
-                        .child("An agent waits for this"),
+                        .child(waits),
                 )
             })
             .child(div().flex_1())

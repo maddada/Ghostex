@@ -165,7 +165,7 @@ impl InboxPage {
                     .items_stretch()
                     .overflow_hidden()
                     .children(list)
-                    .child(v_flex().flex_1().min_w_0().h_full().child(pane)),
+                    .child(v_flex().flex_1().min_w_0().h_full().pt(px(8.0)).child(pane)),
             )
             .children(self.catch_up_pulse())
             .into_any_element()
