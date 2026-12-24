@@ -231,7 +231,7 @@ impl IslandsStage {
         } else {
             titlebar_text_color()
         };
-        let word = text(ghostex_i18n::tr("Ungrouped"), TEXT, color);
+        let word = text(ghostex_i18n::tr("No project"), TEXT, color);
         let label = at(Rect {
             w: place.w.max(120.0),
             ..place
