@@ -98,6 +98,24 @@ pub fn begin_card_reply(
     Some(id)
 }
 
+/// Whether a message of the user's with exactly these words is in the chat or on its way into it.
+pub fn chat_shows(state: &ChatState, text: &str) -> bool {
+    use crate::session::text::normalize_pending_text;
+    let words = normalize_pending_text(text);
+    let composed = state
+        .messages
+        .composed
+        .iter()
+        .filter(|message| matches!(message.role, ghostex_gx_protocol::ChatRole::User));
+    let said = composed.flat_map(|message| message.blocks.iter()).any(|block| {
+        matches!(block, ghostex_gx_protocol::ChatBlock::Text { text } if normalize_pending_text(text) == words)
+    });
+    let sends = &state.pending.sends;
+    said || sends
+        .iter()
+        .any(|entry| normalize_pending_text(&entry.text) == words)
+}
+
 /// gxserver answered the message `begin_card_reply` drew: a delivered one stays until the
 /// transcript carries it, a refused one goes.
 pub fn settle_card_reply(

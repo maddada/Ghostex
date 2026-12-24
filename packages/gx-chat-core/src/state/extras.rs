@@ -187,9 +187,10 @@ pub struct PanelsState {
     /// of that same attempt and cleared once delivered (or rejected before recording) so a later
     /// completion after reopening gets a fresh delivery id.
     pub board_answer_delivery_ids: std::collections::BTreeMap<String, String>,
-    /// The bubble each card's answer is drawn as from the press until its message is delivered, by
-    /// card key: its id in `pending.sends` (`coordinator_board::draw_answers`).
-    pub board_answer_bubbles: std::collections::BTreeMap<String, String>,
+    /// The bubble each card's answer is drawn as from the press until its message is delivered:
+    /// its id in `pending.sends`, or `None` for one that belongs in another chat
+    /// (`coordinator_board::draw_answers`).
+    pub board_answer_bubbles: std::collections::BTreeMap<String, Option<String>>,
     /// Monotonic counter for disambiguating successive `work-done:` deliveries on the same item.
     pub board_answer_generation: u64,
     /// The parameters of each board answer call in flight (its record or its message), by RPC id,

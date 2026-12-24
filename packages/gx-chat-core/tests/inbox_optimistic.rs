@@ -1836,3 +1836,50 @@ fn a_page_that_asks_nothing_stays_out_of_pings() {
         assert_eq!(host.status_row_keys().len(), 1);
     }
 }
+
+/// Who asked is settled at the press, and saying the same on a page twice is one message.
+#[test]
+fn card_answers_stay_one_message_in_the_chat_they_belong_to() {
+    let mut asked = work_payload(vec![
+        work_item_with_ask(1, "Task A", "Q1", "2026-12-20T10:00:00Z", true),
+        work_item_with_ask(2, "Task B", "Q2", "2026-12-20T10:01:00Z", true),
+    ]);
+    asked["work"]["items"][0]["asks"][0]["fromThread"] =
+        json!({ "projectId": "proj-2", "sessionId": "thread-1" });
+    let frame = |work: &Value| {
+        json!({
+            "inboxVersion": 1,
+            "sessionWork": work,
+            "resourceIndex": [page_resource("page-q", "Colours", "waiting", false)],
+        })
+    };
+    let answer = |item: &str, tag: &str| {
+        json!({
+            "type": "coordinatorBoardAnswer", "op": "reply", "key": format!("work-ask:{item}:{tag}"),
+            "item": item, "ask": tag, "label": "Yes", "text": format!("{item} {tag}: Yes"),
+        })
+    };
+    let mut host = TestHost::new("local");
+    host.send_snapshot_frame(1, Some("agent-1"), frame(&asked));
+    host.clear_rpcs();
+    host.action(answer("W1", "Q1"));
+    // The other chat's card closes before gxserver has answered, then a card of this chat is
+    // answered.
+    let mut closed = asked.clone();
+    closed["work"]["items"].as_array_mut().unwrap().remove(0);
+    host.send_snapshot_frame(1, Some("agent-1"), frame(&closed));
+    host.action(answer("W2", "Q2"));
+    assert_eq!(host.user_messages(), vec!["W2 Q2: Yes"]);
+
+    let mut host = TestHost::new("local");
+    host.send_snapshot_frame(1, Some("agent-1"), frame(&asked));
+    host.clear_rpcs();
+    let page = json!({
+        "type": "questionsReply", "id": "page-q", "text": "Colours (Q1): Use blue", "reply": "Use blue",
+    });
+    host.action(page.clone());
+    let sent = host.pending_rpcs[0].0;
+    host.settle_rpc_ok(sent, json!({}));
+    host.action(page);
+    assert_eq!(host.user_messages(), vec!["Colours (Q1): Use blue"]);
+}

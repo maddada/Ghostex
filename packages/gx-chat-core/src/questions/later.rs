@@ -803,7 +803,12 @@ pub fn reply(
         });
     let session: String = state.identity.session_id.chars().take(40).collect();
     let request_id = state.core.allocate_request_id();
-    let bubble = crate::session::sends::begin_card_reply(state, context, text);
+    // gxserver sends the same words on the same page once, so what the chat shows already is them.
+    let bubble = if crate::session::sends::chat_shows(state, text) {
+        None
+    } else {
+        crate::session::sends::begin_card_reply(state, context, text)
+    };
     state
         .questions
         .later
