@@ -1006,7 +1006,10 @@ impl GhostexGpuiApp {
                         if !opened {
                             this.pending_agents_chat_launch_intents
                                 .remove(&workspace_key);
-                            this.compensate_unmaterialized_created_workspace_terminal(&cleanup_key);
+                            this.compensate_unmaterialized_created_workspace_terminal(
+                                &cleanup_key,
+                                cx,
+                            );
                         }
                         if let Some(request_id) = request_id.as_deref() {
                             this.dispatch_gpui_first_launch_create_project_session_result(
@@ -1083,7 +1086,10 @@ impl GhostexGpuiApp {
                             cx,
                         );
                         if !opened {
-                            this.compensate_unmaterialized_created_workspace_terminal(&cleanup_key);
+                            this.compensate_unmaterialized_created_workspace_terminal(
+                                &cleanup_key,
+                                cx,
+                            );
                         }
                         if let Some(request_id) = request_id.as_deref() {
                             this.dispatch_gpui_first_launch_create_project_session_result(

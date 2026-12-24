@@ -90,6 +90,11 @@ thread_local! {
     static GUIDE: RefCell<Option<WindowHandle<PermissionGuideView>>> = const { RefCell::new(None) };
 }
 
+/// SpaceO's tag is up, or waits beside System Settings.
+pub(crate) fn gpui_permission_guide_is_open() -> bool {
+    GUIDE.with(|guide| guide.borrow().is_some())
+}
+
 #[cfg(target_os = "macos")]
 unsafe extern "C" {
     fn GhostexGpuiSystemSettingsWindowFrame(
@@ -507,10 +512,8 @@ impl PermissionGuideView {
                 // at the next tick, so the new words never show squeezed into the old size.
                 view.follow_system_settings();
                 if changed {
-                    // Settings' rows follow without waiting for their own re-check.
-                    let _ = view
-                        .app
-                        .update(cx, |app, cx| app.refresh_gpui_tool_permission_status(cx));
+                    // Settings' row follows without waiting for its own re-check.
+                    let _ = view.app.update(cx, |app, cx| app.read_mac_permissions(cx));
                 }
                 cx.notify();
             });

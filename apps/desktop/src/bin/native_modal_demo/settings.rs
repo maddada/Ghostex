@@ -44,6 +44,8 @@ mod settings_f1;
 #[path = "settings_f2.rs"]
 mod settings_f2;
 mod settings_grok_bot;
+#[path = "settings_mac_permissions.rs"]
+mod settings_mac_permissions;
 #[path = "settings_machines.rs"]
 mod settings_machines;
 mod settings_secrets;
@@ -134,6 +136,7 @@ fn story_settings(state: &str) -> serde_json::Map<String, Value> {
     settings_e::story_settings(state, &mut settings);
     settings_workspaces::story_settings(state, &mut settings);
     settings_machines::story_settings(state, &mut settings);
+    settings_mac_permissions::story_settings(state, &mut settings);
     settings_updates::story_settings(state, &mut settings);
     if let Ok(Value::Object(extra)) = std::env::var("GHOSTEX_NATIVE_MODAL_DEMO_SETTINGS")
         .map_err(|_| ())
@@ -252,7 +255,10 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 for payload in settings_updates::answers(&host_state, &message) {
                     deliver(&host_slot, payload, cx);
                 }
-                for (delay, payload) in settings_voice::script(&host_state, &message) {
+                let scripts = settings_voice::script(&host_state, &message)
+                    .into_iter()
+                    .chain(settings_mac_permissions::script(&host_state, &message));
+                for (delay, payload) in scripts {
                     if delay == 0 {
                         deliver(&host_slot, payload, cx);
                         continue;
@@ -521,7 +527,8 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                     .detach();
                     return;
                 }
-                let result = settings_machines::remote_rpc(&host_state, &path, &params);
+                let result = settings_mac_permissions::remote_rpc(&host_state, &path, &params)
+                    .unwrap_or_else(|| settings_machines::remote_rpc(&host_state, &path, &params));
                 cx.defer(move |cx| reply(result, cx));
             }
             SettingsModalCommand::DefaultAgent { reply, .. } => {
@@ -630,6 +637,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         }
         _ => settings_updates::open_message(&state)
             .or_else(|| settings_machines::open_message(&state))
+            .or_else(|| settings_mac_permissions::open_message(&state))
             .or_else(|| settings_workspaces::open_message(&state))
             .or_else(|| settings_f1::open_message(&state))
             .or_else(|| settings_sync::open_message(&state))
@@ -668,6 +676,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         settings_sync::gxserver_rpc_available()
     } else if settings_workspaces::owns(&state)
         || settings_machines::owns(&state)
+        || settings_mac_permissions::owns(&state)
         || settings_secrets::owns(&state)
         || settings_grok_bot::owns(&state)
         || settings_voice::owns(&state)

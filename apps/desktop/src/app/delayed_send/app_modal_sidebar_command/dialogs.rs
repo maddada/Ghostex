@@ -38,10 +38,7 @@ impl GhostexGpuiApp {
             "requestDictateDevices" => {
                 self.answer_dictate_devices(cx);
             }
-            // Settings › Dictation's Install Hex and Open Hex (voice_agent/hex_install.rs).
-            "hexInstallRun" => {
-                self.run_hex_install(cx);
-            }
+            // Settings › Dictation's Open Hex (voice_agent/hex_open.rs).
             "hexOpen" => {
                 self.open_hex_app(cx);
             }
@@ -183,9 +180,7 @@ impl GhostexGpuiApp {
             "revealExportedTranscript" => {
                 self.reveal_gpui_exported_transcript(cx);
             }
-            "cancelExportSessionTranscript"
-            | "startExportedTranscriptConversation"
-            | "runExportSessionTranscript" => {
+            "cancelExportSessionTranscript" | "runExportSessionTranscript" => {
                 self.forward_gpui_export_transcript_modal_command_to_sidebar(
                     command_type,
                     command,

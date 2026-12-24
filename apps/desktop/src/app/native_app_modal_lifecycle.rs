@@ -450,6 +450,10 @@ impl GhostexGpuiApp {
             GpuiAppModalKind::ImportChats => {
                 self.open_gpui_import_chats_modal(cx);
             }
+            GpuiAppModalKind::HexSetup => {
+                let machine = open_message["machineId"].as_str().map(str::to_string);
+                self.open_hex_setup(machine, cx);
+            }
             GpuiAppModalKind::CreateLinearTicket => {
                 self.open_gpui_create_linear_ticket_modal(open_message, cx);
             }

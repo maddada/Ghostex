@@ -515,6 +515,18 @@ pub fn catalog() -> Catalog {
         push(entry, &mut entries);
     }
 
+    // The Hotkeys page's Swipe and scroll group, whose choices are worked out, not listed.
+    let swipe_and_scroll = crate::swipe_keys::group(platform);
+    let location = Location {
+        tab: supplemental::HOTKEYS,
+        group: None,
+        section: swipe_and_scroll.id.to_string(),
+        section_title: swipe_and_scroll.title.to_string(),
+    };
+    for row in &swipe_and_scroll.settings {
+        push(catalog_entry(row, &location), &mut entries);
+    }
+
     let internal_state = Location {
         tab: ABOUT,
         group: None,

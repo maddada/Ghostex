@@ -62,7 +62,7 @@ pub(crate) struct TerminalPane {
     /// What the live terminal last told zmx: on screen or not.
     told: Option<bool>,
     on_screen: bool,
-    /// The strip moves or a gap is held (`IslandsStage::busy`).
+    /// The strip moves or a gap is held (`IslandsStage::busy`); never in a popup.
     busy: Rc<Cell<bool>>,
     /// The room the terminal has, for starting it at its size.
     room: Rc<Cell<Option<Size<Pixels>>>>,
@@ -90,6 +90,11 @@ impl TerminalPane {
             painted_focused: Cell::default(),
             watched: Vec::new(),
         }
+    }
+
+    pub(super) fn slide_with(&mut self, busy: Rc<Cell<bool>>, cx: &mut Context<Self>) {
+        self.busy = busy;
+        cx.notify();
     }
 
     pub(super) fn room(&self) -> Option<Size<Pixels>> {
