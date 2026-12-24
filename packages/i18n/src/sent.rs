@@ -41,6 +41,8 @@ const SENT: &[&str] = &[
     "Ghostex uses your last saved settings until it can. Check that you can open {path}.",
     "Kept your lower permission level",
     "Nothing was lost. Press Try Again, or restart Ghostex if it keeps happening.",
+    "On Windows, the Bot API works only with a GBot on Claude Code. Change the agent {name} runs on in its Profile, then try again.",
+    "The Bot API works only with a GBot on Claude Code or Codex. Change the agent {name} runs on in its Profile, then try again.",
     "The agent's terminal could not be reached, so nothing was typed.",
     "The chat changed while your message was going out, so nothing was sent. Send it again.",
     "The chat started, but Ghostex couldn't save it on this computer. Keep its link so you can open it again.",
