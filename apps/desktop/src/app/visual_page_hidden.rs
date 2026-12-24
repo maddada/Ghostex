@@ -207,22 +207,6 @@ impl GhostexGpuiApp {
             .collect()
     }
 
-    /// The open chat `owner` names (one of the project shown now, or a side chat), for Reference
-    /// in chat; none when that chat is not open here.
-    pub(crate) fn shell_session_for_page_owner(
-        &self,
-        owner: &PageOwnerChat,
-        cx: &gpui::App,
-    ) -> Option<TerminalSessionId> {
-        self.native_chat_views
-            .values()
-            .chain(self.side_panel_chat_views())
-            .chain(self.island_chat_views())
-            .map(|view| &view.read(cx).config)
-            .find(|config| PageOwnerChat::of_chat(config).as_ref() == Some(owner))
-            .map(|config| config.shell_session_id)
-    }
-
     /// The chats draw their pills from the hidden pages, so they draw again when those change.
     pub(crate) fn notify_minimized_page_chats(&self, cx: &mut gpui::Context<Self>) {
         for view in self
