@@ -3553,6 +3553,8 @@
  "Colours": "Colores",
  "Columns": "Columnas",
  "Coming soon": "Próximamente",
+ "A safety check stopped the reply": "Un control de seguridad detuvo la respuesta",
+ "Change your message and send it again. If it is stopped again, start a new chat.": "Cambia tu mensaje y envíalo de nuevo. Si se vuelve a detener, empieza un chat nuevo.",
  "Comma-separated local ports exposed to paired phones.": "Puertos locales separados por comas expuestos a los teléfonos emparejados.",
  "Comma-separated project-relative folders to scan recursively in the Files view.": "Carpetas relativas al proyecto, separadas por comas, que se escanean de forma recursiva en la vista Archivos.",
  "Comma-separated project-relative folders to scan recursively in the Files view. Spaces around folder names are ignored. Leave blank to scan docs/, artifacts/, ai/, and tmp/ at the project root and one folder down, plus root Markdown, HTML, and Excalidraw files. A Docs directory set below adds its whole tree on top of this.": "Carpetas relativas al proyecto, separadas por comas, que se escanean de forma recursiva en la vista Archivos. Se ignoran los espacios alrededor de los nombres de carpeta. Déjalo vacío para escanear docs/, artifacts/, ai/ y tmp/ en la raíz del proyecto y un nivel por debajo, además de los archivos Markdown, HTML y Excalidraw de la raíz. Un Directorio de documentación definido abajo añade además todo su árbol.",

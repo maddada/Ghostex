@@ -1211,10 +1211,16 @@ fn decode_claude_record_as_written(
     } else {
         SessionChatRole::Assistant
     };
-    // Claude's own record of a failed call (a `<synthetic>` row): the chat draws the transient ones as an error card (accounts/api_errors.rs).
+    // Claude's own record of a failed call (a `<synthetic>` row): the chat draws the transient ones and a reply a safety check stopped, which Claude records as an invalid request, as an error card (packages/gx-chat-core/src/transcript/api_errors.rs).
     let api_error = (final_role == SessionChatRole::Assistant
         && record.get("isApiErrorMessage") == Some(&Value::Bool(true)))
-    .then(|| extract_string(record.get("error")).unwrap_or_else(|| "unknown".to_string()));
+    .then(|| {
+        if claude_api_refusal_record(&record).is_some() {
+            return ghostex_gx_chat_core::transcript::api_errors::REFUSAL_API_ERROR_CODE
+                .to_string();
+        }
+        extract_string(record.get("error")).unwrap_or_else(|| "unknown".to_string())
+    });
     Some(SessionChatMessage {
         id: message_id.unwrap_or_else(|| fallback_id.to_string()),
         role: final_role,

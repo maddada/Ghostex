@@ -3552,6 +3552,8 @@
  "Close Selected": "Fermer la sélection",
  "Close Tab": "Fermer l'onglet",
  "Close a session on its own a few minutes after its agent finishes, so finished work clears itself out of the sidebar. A session already set to close still closes while this is off.": "Ferme une session toute seule quelques minutes après que son agent a terminé, pour que le travail terminé disparaisse de la barre latérale. Une session déjà réglée pour se fermer se ferme quand même tant que c'est désactivé.",
+ "A safety check stopped the reply": "Un contrôle de sécurité a arrêté la réponse",
+ "Change your message and send it again. If it is stopped again, start a new chat.": "Modifiez votre message et renvoyez-le. S'il est de nouveau arrêté, commencez un nouveau chat.",
  "Close buttons": "Boutons de fermeture",
  "Close empty sessions when starting a new one": "Fermer les sessions vides au démarrage d'une nouvelle",
  "Close group?": "Fermer le groupe ?",

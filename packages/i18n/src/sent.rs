@@ -10,11 +10,13 @@
 use crate::{language, tr, tr_args, Language};
 
 const SENT: &[&str] = &[
+    "A safety check stopped the reply",
     "Agents can only read through this workspace's connectors for now, and the damaged file is kept as {file}. Set the rules again in Settings > Connectors.",
     "Agents can only read through this workspace's connectors until it can. Check that you can open {path}.",
     "Autopilot is off, on its strictest settings, and the damaged file is kept as {file}. Set it up again in Settings > Autopilot.",
     "Autopilot stays off until it can. Check that you can open {path}.",
     "Autopilot's settings file was damaged",
+    "Change your message and send it again. If it is stopped again, start a new chat.",
     "Connector rules file was damaged",
     "Couldn't apply the permission level everywhere",
     "Couldn't bring this chat's work along, so it wasn't restored. Try again, or restart Ghostex if it keeps happening.",

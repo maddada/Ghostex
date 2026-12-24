@@ -6,6 +6,7 @@
 
 use super::tone_card::{ToneButton, ToneCardParts, ToneLook, tone_look};
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
+use ghostex_i18n::tr_sent;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -65,7 +66,7 @@ impl NativeChatView {
                     .flex_shrink_0()
                     .text_color(p.muted),
             )
-            .child(div().flex_shrink_0().child(text(error, "title")))
+            .child(div().flex_shrink_0().child(tr_sent(&text(error, "title"))))
             .when(time["label"].is_string(), |row| {
                 row.child(div().flex_shrink_0().child("\u{b7}"))
                     .child(div().flex_shrink_0().child(text(time, "label")))
@@ -146,20 +147,20 @@ impl NativeChatView {
         div()
             .id("api-error-card")
             .role(gpui::Role::Alert)
-            .aria_label(text(card, "title"))
+            .aria_label(tr_sent(&text(card, "title")))
             .w_full()
             .child(
                 self.tone_card(
                     ToneCardParts {
                         look,
-                        title: text(card, "title"),
+                        title: tr_sent(&text(card, "title")),
                         detail: String::new(),
                         trailing: Vec::new(),
                         body: [div()
                             .text_size(px(12.0 * s))
                             .line_height(px(17.0 * s))
                             .text_color(p.muted)
-                            .child(text(card, "body"))
+                            .child(tr_sent(&text(card, "body")))
                             .into_any_element()]
                         .into_iter()
                         .chain(status_row)

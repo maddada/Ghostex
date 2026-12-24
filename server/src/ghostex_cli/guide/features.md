@@ -5111,7 +5111,10 @@ getting past the error, or retrying is switched off while the error stands, the
 bell gets one Failed notification for that error, and only one even if the agent
 reported the same error itself, until you send the agent a new message (from the
 chat, or by typing it in the agent's terminal) or it works normally for a minute;
-Ghostex's own retry messages do not count as new. When Ghostex moves the session
+Ghostex's own retry messages do not count as new. "A safety check stopped the reply" is
+another card: Claude would not answer that message, and trying it again unchanged does not
+help. Change the message and send it again, or start a new chat; Claude's own words are
+under Details. When Ghostex moves the session
 to another account by itself, that is still the same error; picking another
 account yourself starts over. A usage limit and Stop retrying never send one.
 A sleeping session whose account is already at its limit wakes on another

@@ -3553,6 +3553,8 @@
  "Command line tool": "Komut satırı aracı",
  "Command output": "Komut çıktısı",
  "Command override": "Komut geçersiz kılma",
+ "A safety check stopped the reply": "Bir güvenlik denetimi yanıtı durdurdu",
+ "Change your message and send it again. If it is stopped again, start a new chat.": "Mesajınızı değiştirip yeniden gönderin. Yine durdurulursa yeni bir sohbet başlatın.",
  "Command source": "Komut kaynağı",
  "Command-line examples: ghostex open, ghostex edit, ghostex terminal.": "Komut satırı örnekleri: ghostex open, ghostex edit, ghostex terminal.",
  "Command-line sign-ins": "Komut satırı oturum açmaları",
