@@ -508,7 +508,9 @@ pub fn inactive_sessions_message(
         let live = core.presentation().loaded_live(&key.machine).is_some();
         let row = core.presentation().session(key).filter(|_| live);
         row.is_some_and(|row| {
-            is_inactive(&row) && (action == BulkAction::Close || !row.non_cli_mode)
+            is_inactive(&row)
+                && !has_busy_threads(core, &key.machine, &row)
+                && (action == BulkAction::Close || !row.non_cli_mode)
         })
     };
     let ids: Vec<String> = sessions
