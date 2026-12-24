@@ -2,7 +2,7 @@
 //! or nothing, and what the work area then does about the macOS lights.
 //!
 //! CDXC:Sidebar 2026-12-24 DECISION:
-//! User, on what a closed sidebar leaves: "The lanes stay", and of Classic, whose work area then starts further right: "i think this should be a setting honestly and user can pick whether to keep things shown or just fully hide the sidebar (which would revert to how we're showing the sidebar in classic now basically." With the column the work area starts past the lights and has nothing to step around; without it the work area starts at the rail and steps around them (`work_area_card_notch`), in both layouts. "pls make the one that hides it fully the default option. i'll play with both and decide which to keep. think we dont need both": hidden until the user picks the column, in both layouts.
+//! User, on what a closed sidebar leaves: "The lanes stay", and of Classic, whose work area then starts further right: "i think this should be a setting honestly and user can pick whether to keep things shown or just fully hide the sidebar (which would revert to how we're showing the sidebar in classic now basically." With the column the work area starts past the lights and has nothing to step around; without it the work area starts at the rail and steps around them (`work_area_card_notch`), in both layouts. Of Flow, whose islands and Inbox then left an empty strip beside the rail: "please make it like classic's sidebar when collapsed" (islands/inbox.rs, islands/element.rs). "pls make the one that hides it fully the default option. i'll play with both and decide which to keep. think we dont need both": hidden until the user picks the column, in both layouts.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
