@@ -28,6 +28,16 @@ impl GhostexGpuiApp {
         command: &Value,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
+        #[cfg(not(ghostex_web))]
+        if command["type"] == "toggleGroup"
+            && let Some(fold) = command["groupId"]
+                .as_str()
+                .and_then(|id| self.gx_store_flow_fold_of(id))
+        {
+            let open = self.gx_store_flow_fold_is_open(&fold);
+            self.gx_store_set_flow_fold(fold, !open, cx);
+            return true;
+        }
         let Some(intent) = self.sidebar_command_intent(command) else {
             return false;
         };
@@ -53,10 +63,11 @@ impl GhostexGpuiApp {
             "toggleHoverActions" => Some(SidebarUiIntent::ToggleHoverActions {
                 storage_id: text("groupId")?,
             }),
-            "toggleSection" => Some(SidebarUiIntent::ToggleSection {
-                storage_id: text("groupId")?,
-                section: section_id(command.get("section").and_then(Value::as_str)?)?,
-            }),
+            "toggleSection" => {
+                let section = command.get("section").and_then(Value::as_str)?;
+                let list = self.gx_store.sidebar_list.model();
+                Some(list.section_toggle(&text("groupId")?, SectionId::from_id(section)?))
+            }
             "toggleCoordinator" => Some(SidebarUiIntent::ToggleCoordinatorCollapsed {
                 sidebar_session_id: text("sessionId")?,
             }),
@@ -278,7 +289,7 @@ impl GhostexGpuiApp {
 
     /// The rows the list actually draws, in order: what a shift-click range is measured in.
     fn sidebar_rendered_session_ids(&self) -> Vec<String> {
-        let view = self.gx_store.sidebar_list.view();
+        let view = self.gx_store.sidebar_list.model().drawn_view();
         view.order
             .iter()
             .flat_map(|item| match item.kind {
@@ -331,20 +342,6 @@ impl GhostexGpuiApp {
             .iter()
             .any(|held| held == storage_id)
     }
-}
-
-fn section_id(value: &str) -> Option<SectionId> {
-    Some(match value {
-        "browser" => SectionId::Browser,
-        "pinned" => SectionId::Pinned,
-        "autopilot" => SectionId::Autopilot,
-        "drafts" => SectionId::Drafts,
-        "working" => SectionId::Working,
-        "sessions" => SectionId::Sessions,
-        "parked" => SectionId::Parked,
-        "snoozed" => SectionId::Snoozed,
-        _ => return None,
-    })
 }
 
 impl GhostexGpuiApp {

@@ -4,6 +4,9 @@
 
 use super::*;
 
+/// So many places in other lanes are remembered.
+const LEFT: usize = 60;
+
 /// Where something was open.
 #[derive(Clone, Debug)]
 pub struct Was {
@@ -41,6 +44,11 @@ impl Was {
                 tab.content.id = new;
             }
         }
+    }
+
+    /// Its lane had the focus on it, in view or not.
+    fn had_focus(&self) -> bool {
+        self.lane.focus == self.at && self.tile().active == self.tab
     }
 
     fn column(&self) -> &Column {
@@ -95,17 +103,9 @@ impl Scene {
         let Some(lane) = self.lanes.get_mut(id) else {
             return;
         };
-        let before = lane.focused().map(|t| t.id);
-        let new = insert(lane, content, was);
         // A lane out of sight has the focus where it had it.
-        let had = was.lane.focus == was.at && was.tile().active == was.tab;
-        let focus = match go || (had && in_view != Some(id)) {
-            true => Some(new),
-            false => before,
-        };
-        if let Some(focus) = focus.and_then(|id| lane.find(id)) {
-            lane.focus = focus;
-        }
+        let focus = go || (was.had_focus() && in_view != Some(id));
+        settle(lane, content, was, focus);
         lane.waits = false;
         if go {
             self.unfocused = false;
@@ -115,6 +115,66 @@ impl Scene {
         self.leave_out(self.lanes.current().map(|l| l.id));
         self.relayout(true);
     }
+
+    /// These go to other lanes. Each gets its place here back when the app's lanes have it here again.
+    ///
+    /// CDXC:Islands 2026-12-24 DECISION:
+    /// User (Q64, the page "What is wrong in Flow"), on a moved chat that Undo brought back as the last one of its lane: put it back where it was. The app's lanes don't say that a change is an Undo, which can come from another window, the CLI or another computer, so every return goes to the old place.
+    pub(crate) fn note_left(&mut self, gone: &[ContentId]) {
+        let places: Vec<Was> = gone.iter().filter_map(|id| self.was(*id)).collect();
+        for was in places {
+            self.take_left(was.content.id, was.lane.id);
+            self.left.push(was);
+        }
+        let over = self.left.len().saturating_sub(LEFT);
+        self.left.drain(..over);
+    }
+
+    fn take_left(&mut self, content: ContentId, lane: LaneId) -> Option<Was> {
+        let that = |was: &Was| was.content.id == content && was.lane.id == lane;
+        let at = self.left.iter().position(that)?;
+        Some(self.left.remove(at))
+    }
+
+    /// Puts `tiles` where all of them stood in `lane` before, and returns the islands that are new
+    /// there, each with the one of `tiles` it came from. `None` when one was never there.
+    pub(crate) fn put_where_it_was(
+        &mut self,
+        tiles: &[Tile],
+        lane: LaneId,
+    ) -> Option<Vec<(TileId, TileId)>> {
+        let known = |id| {
+            let mut left = self.left.iter();
+            left.any(|was| was.content.id == id && was.lane.id == lane)
+        };
+        if !contents(tiles).all(known) {
+            return None;
+        }
+        let in_view = self.lanes.current().is_some_and(|l| l.id == lane);
+        let mut new = Vec::new();
+        for tile in tiles {
+            for tab in &tile.tabs {
+                let was = self.take_left(tab.content.id, lane)?;
+                let to = self.lanes.get_mut(lane)?;
+                let island = settle(to, tab.content, &was, was.had_focus() && !in_view);
+                if to.tile(island).is_some_and(|t| t.tabs.len() == 1) {
+                    new.push((island, tile.id));
+                }
+            }
+        }
+        Some(new)
+    }
+}
+
+/// Puts `content` where that was. The lane's focus stays on what has it, or with `focus` goes there.
+fn settle(lane: &mut Lane, content: Content, was: &Was, focus: bool) -> TileId {
+    let before = lane.focused().map(|t| t.id);
+    let new = insert(lane, content, was);
+    let focus = if focus { Some(new) } else { before };
+    if let Some(focus) = focus.and_then(|id| lane.find(id)) {
+        lane.focus = focus;
+    }
+    new
 }
 
 /// Returns the island it is in.

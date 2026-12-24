@@ -148,8 +148,9 @@ pub(crate) fn route(state: &AppState) -> Route {
         None => Route::Paused(offline_message(&main.name), main),
         Some(computer) if computer.waiting.is_some() => Route::Paused(
             format!(
-                "Media Gen is paused: it runs on {}, and the link to {} still waits for approval in Settings > Devices > Saved computers.",
-                main.name, main.name
+                "Media Gen is paused: it runs on {}. {}",
+                main.name,
+                computer.waiting_message().unwrap_or_default()
             ),
             main,
         ),

@@ -1115,7 +1115,7 @@ its content) under Needs you in your reply. The user's answer arrives as a messa
 own words). Inside a coordinator's thread the to-do goes to the coordinator's Needs you list,
 and the user's answer still reaches you.
 status: a short report that asks nothing ("Settings search fixed and pushed"), shown under
-Statuses in the Inbox with the to-do's row and card and a Seen button. It never pings, plays no
+Review or Finished in the Inbox with the to-do's row and card and a Seen button. It never pings, plays no
 sound and never counts as Needs you. --detail is Markdown (text, bullets, links, ``` blocks), up to
 4000 characters, no pictures. In an ordinary chat send one only when the user asked for it, and
 answer in the chat otherwise, however long; a coordinator uses it for a short status without

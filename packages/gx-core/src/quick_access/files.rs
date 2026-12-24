@@ -3,9 +3,9 @@
 //! (`/api/searchProjectFiles`, packages/project-docs/src/file_search.rs); this tab only says which
 //! projects to ask about and turns the answers into rows.
 //!
-//! CDXC:AppModal 2026-10-17 DECISION:
-//! User: Quick Access (Cmd+P) gets a Files tab next to its other tabs that searches the files of the user's projects, the current project first; a picked file opens where Settings > File opening says, the Files view by default, never Code unless the user picked Code. Phone later, desktop only now.
-//! SEE-ALSO: `openQuickAccessFiles` in packages/settings-catalog/src/hotkey_definitions.rs (Cmd+O, and Cmd+5 inside Quick Access), `file_open_target_for_path` in apps/desktop/src/app/native_docs/entry.rs.
+//! CDXC:AppModal 2026-12-24 DECISION:
+//! User: Quick Access (Cmd+P) gets a Files tab next to its other tabs that searches the files of the user's projects, the current project first; a picked file opens where Settings > File opening says, the Files view by default, never Code unless the user picked Code. "Phone later, desktop only now" (2026-10-17) held until 2026-12-24, when the user ticked finding a file across all projects for the phone (phone-missing page): it is a Files group in the phone's sessions search, not a tab.
+//! SEE-ALSO: `openQuickAccessFiles` in packages/settings-catalog/src/hotkey_definitions.rs (Cmd+O, and Cmd+5 inside Quick Access), `file_open_target_for_path` in apps/desktop/src/app/native_docs/entry.rs, apps/mobile/app/src/sessions/projectFileSearch.ts (the phone's group, through the same `/api/searchProjectFiles`).
 
 use std::collections::BTreeMap;
 

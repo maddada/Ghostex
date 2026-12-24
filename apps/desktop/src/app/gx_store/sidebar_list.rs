@@ -225,6 +225,17 @@ impl SidebarList {
         &self.model
     }
 
+    /// Lists Ghostex Flow's lanes beside the projects, or lets them go. Returns whether that list
+    /// changed.
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    pub(super) fn update_lanes(
+        &mut self,
+        lanes: Option<ghostex_gx_core::LaneGroups>,
+        now_ms: u64,
+    ) -> bool {
+        self.model.update_lanes(lanes, &self.last_inputs, now_ms)
+    }
+
     /// The session Close Project focuses before it parks the project
     /// (gx_store/sidebar_close_project.rs).
     pub(crate) fn close_project_successor_session_id(&self, group_id: &str) -> Option<String> {
@@ -325,10 +336,10 @@ impl SidebarList {
         now_ms: u64,
         show_relative_time: bool,
     ) -> Option<ghostex_gx_core::LabelDeadline> {
-        self.model
-            .view()
-            .groups
-            .iter()
+        let lanes = self.model.lanes_view().into_iter();
+        lanes
+            .chain([self.model.view()])
+            .flat_map(|view| &view.groups)
             .flat_map(|group| group.core.sessions.iter())
             .filter_map(|session| session.row.next_label_deadline(now_ms, show_relative_time))
             .min_by_key(|deadline| deadline.at_ms())
@@ -621,6 +632,8 @@ impl GhostexGpuiApp {
             );
             self.gx_store.sidebar_list.last_inputs = inputs;
             self.gx_store.sidebar_list.dirty = false;
+            #[cfg(not(ghostex_web))]
+            self.gx_store_build_flow_rows(cx);
             cx.notify();
         }
         self.gx_store_book_sidebar_deadline(cx);
@@ -687,6 +700,7 @@ impl GhostexGpuiApp {
         self.gx_store.sidebar_list.loading_installed = true;
         let view = self.gx_store.sidebar_list.view();
         let snapshot = crate::app::native_sidebar::model::NativeSidebarSnapshot {
+            lists_lanes: false,
             scroll_scope: view.scroll_scope.clone(),
             rename_request: None,
             reveal_request: None,
@@ -767,7 +781,7 @@ impl GhostexGpuiApp {
             .gx_store
             .sidebar_list
             .model
-            .view()
+            .drawn_view()
             .groups
             .iter()
             .flat_map(|group| group.core.sessions.iter())
@@ -855,6 +869,10 @@ impl GhostexGpuiApp {
     /// options) applies to it. The measured cost of servicing a wake through the full build was
     /// two milliseconds, ninety-three times in four minutes, on a sidebar nobody was touching.
     fn gx_store_relabel_sidebar_rows(&mut self, cx: &mut gpui::Context<Self>) -> usize {
+        #[cfg(not(ghostex_web))]
+        let lanes = self.gx_store_draw_lanes(cx);
+        #[cfg(ghostex_web)]
+        let lanes = 0;
         // Unified sidebar draws its own cards and ticks its own timers scoped to NativeSidebarHost.
         if self
             .gx_store
@@ -863,7 +881,7 @@ impl GhostexGpuiApp {
             .settings
             .unified_sidebar
         {
-            return 0;
+            return lanes;
         }
         let started = Instant::now();
         let now = now_ms();
@@ -872,10 +890,10 @@ impl GhostexGpuiApp {
             list.snapshot_cache.relabelled_rows(list.model.view(), now)
         };
         if moved.is_empty() {
-            return 0;
+            return lanes;
         }
         let Some(installed) = self.native_sidebar.snapshot.as_mut() else {
-            return moved.len();
+            return lanes + moved.len();
         };
         // Cheap now that a group's menu and its header buttons are behind their own `Arc`s: this
         // copies the group records and the section lists, not a few hundred kilobytes of menu.
@@ -897,7 +915,7 @@ impl GhostexGpuiApp {
         let list = &mut self.gx_store.sidebar_list;
         list.counters.last_relabel_us = relabel_us;
         list.counters.relabel_max_us = list.counters.relabel_max_us.max(relabel_us);
-        moved.len()
+        lanes + moved.len()
     }
 
     /// Books one timer for the next moment a row moves on its own (a new session stops leading the

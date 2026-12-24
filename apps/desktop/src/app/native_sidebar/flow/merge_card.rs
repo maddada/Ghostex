@@ -15,7 +15,7 @@ use gpui_component::{h_flex, v_flex};
 
 use ghostex_gx_core::flow_lanes::FlowSuggestion;
 
-use super::lane_row::flow_row_button;
+use super::lane_header::flow_row_button;
 use super::new_lane::flow_tick;
 use crate::GhostexGpuiApp;
 use crate::app::native_sidebar::appearance::{SIDEBAR_ROW_RADIUS, SidebarAppearance};

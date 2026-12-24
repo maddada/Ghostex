@@ -160,8 +160,9 @@ pub(super) fn route(state: &AppState) -> Route {
         None => Route::Paused(offline_message(&main.name), main),
         Some(computer) if computer.waiting.is_some() => Route::Paused(
             format!(
-                "Connector tools are paused: your connectors run on {name}, and the link to {name} still waits for its approval in Settings > Devices > Saved computers.",
-                name = main.name
+                "Connector tools are paused: your connectors run on {}. {}",
+                main.name,
+                computer.waiting_message().unwrap_or_default()
             ),
             main,
         ),
