@@ -690,9 +690,9 @@ pub(crate) struct CoordinatorBoardView {
     pub(super) inbox_focus: Option<usize>,
     /// Focus handle for the Session Inbox keyboard triage mode.
     pub(super) inbox_focus_handle: Option<gpui::FocusHandle>,
-    /// The quoted picture whose card shows, and the wait before it does (request_words.rs).
-    pub(super) picture_preview: Option<String>,
-    pub(super) picture_preview_task: Option<gpui::Task<()>>,
+    /// The quoted picture whose card shows, whether above its pill, and the wait before it does (request_words.rs).
+    pub(super) picture_preview: Option<(String, bool)>,
+    pub(super) picture_preview_task: Option<(String, gpui::Task<()>)>,
     /// The Inbox rows held in place while the pointer is over its list (inbox_hold.rs).
     pub(super) inbox_hold: Option<super::inbox_hold::InboxHold>,
     /// Which Inbox header count chip the pointer is currently over, so hovering a chip never lights

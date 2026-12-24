@@ -26,6 +26,8 @@ const PREVIEW_MIN_WIDTH: f32 = 220.0;
 const PREVIEW_PADDING: f32 = 10.0;
 /// From a pill's top to the card under it.
 const PREVIEW_DROP: f32 = 27.0;
+/// What the card needs under a pill besides the picture: the drop, its padding and its last line.
+const PREVIEW_CHROME: f32 = 90.0;
 /// How long the pointer rests on a pill before its picture shows.
 const PREVIEW_DELAY: std::time::Duration = std::time::Duration::from_millis(250);
 /// On one line, words before a picture longer than this end the line: the tooltip has the rest.
@@ -154,8 +156,12 @@ impl NativeChatView {
             image["path"].as_str().unwrap_or_default()
         );
         let color = markdown_links::composer_color("image", p).unwrap_or(p.foreground);
-        let preview = (self.board.picture_preview.as_deref() == Some(key.as_str()))
-            .then(|| self.picture_preview(&image, &label, p, cx));
+        let preview = self
+            .board
+            .picture_preview
+            .as_ref()
+            .filter(|(shown, _)| *shown == key)
+            .map(|(_, above)| self.picture_preview(&image, &label, *above, p, cx));
         div()
             .id(gpui::ElementId::Name(key.clone().into()))
             .role(gpui::Role::Button)
@@ -180,22 +186,34 @@ impl NativeChatView {
             )
             .child(label)
             .children(preview)
-            .on_hover(cx.listener(move |this, over: &bool, _, cx| {
-                this.board.picture_preview_task = None;
+            .on_hover(cx.listener(move |this, over: &bool, window, cx| {
                 if !*over {
-                    this.close_picture_preview(cx);
+                    // Only its own: the next pill may have heard of the pointer first.
+                    let waits = this.board.picture_preview_task.as_ref();
+                    if waits.is_some_and(|(waiting, _)| *waiting == key) {
+                        this.board.picture_preview_task = None;
+                    }
+                    let shown = this.board.picture_preview.as_ref();
+                    if shown.is_some_and(|(shown, _)| *shown == key) {
+                        this.close_picture_preview(cx);
+                    }
                     return;
                 }
+                this.close_picture_preview(cx);
                 // Read as the pointer arrives, so the picture is there when the card opens.
                 this.chat_image(&image, cx);
                 let key = key.clone();
-                this.board.picture_preview_task = Some(cx.spawn(async move |this, cx| {
+                let below = window.viewport_size().height - window.mouse_position().y;
+                let above = below < px((PREVIEW_HEIGHT + PREVIEW_CHROME) * s);
+                let waiting = key.clone();
+                let task = cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(PREVIEW_DELAY).await;
                     let _ = this.update(cx, |this, cx| {
-                        this.board.picture_preview = Some(key);
+                        this.board.picture_preview = Some((key, above));
                         cx.notify();
                     });
-                }));
+                });
+                this.board.picture_preview_task = Some((waiting, task));
             }))
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
@@ -221,6 +239,7 @@ impl NativeChatView {
         &self,
         image: &Value,
         label: &str,
+        above: bool,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -332,14 +351,22 @@ impl NativeChatView {
             )
             .child(
                 gpui::deferred(
-                    gpui::anchored().child(
-                        // The clear room keeps the card off the pill on whichever side it opens.
-                        div()
-                            .pt(px(PREVIEW_DROP * s))
-                            .pb(px(4.0 * s))
-                            .font_weight(gpui::FontWeight::NORMAL)
-                            .child(card),
-                    ),
+                    gpui::anchored()
+                        .anchor(if above {
+                            gpui::Anchor::BottomLeft
+                        } else {
+                            gpui::Anchor::TopLeft
+                        })
+                        // Slides along its pill at the window's side, never off to one side of it.
+                        .snap_to_window_with_margin(px(8.0 * s))
+                        .child(
+                            // The clear room keeps the card off the pill.
+                            div()
+                                .when(above, |card| card.pb(px(4.0 * s)))
+                                .when(!above, |card| card.pt(px(PREVIEW_DROP * s)))
+                                .font_weight(gpui::FontWeight::NORMAL)
+                                .child(card),
+                        ),
                 )
                 .with_priority(2),
             )
