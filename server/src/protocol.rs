@@ -677,6 +677,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // A thread's card and wait, for its coordinator on another computer (coordinators/
         // remote_relay.rs): ids, bounded card text and the saved accounts' names.
         | "/api/readRemoteThreadWait"
+        // The subworkers here of a connected computer's sessions (agents/subworker_links/remote.rs).
+        | "/api/subworkerSessions"
         // Repoints `remoteCoordinatorThreadOf` on the thread's computer when a coordinator here
         // moves an existing remote thread to another coordinator here (coordinators/remote_relay.rs).
         | "/api/repointRemoteCoordinatorThread"

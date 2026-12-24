@@ -30,6 +30,7 @@ pub mod long_paste;
 pub mod model_mentions;
 pub mod next_message;
 pub mod note;
+pub mod page_box;
 pub mod policy;
 pub mod pull_requests;
 pub mod queries;

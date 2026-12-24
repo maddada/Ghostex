@@ -90,6 +90,13 @@ CHOOSE AND CREATE
   10.24.0 or later. `ghostex coordinator unlink <thread-ref>` turns an
   existing thread into such a session.
 
+  Run by any other session, create makes a subworker: it folds under your session
+  in the sidebar, its questions come to you, and it closes by itself once your
+  own work is done (never while it works, waits or holds changes that are not
+  merged). When the user asked you for a chat they will use themselves, pass
+  --standalone. `ghostex agents unlink <ref>` turns a subworker into an ordinary
+  session.
+
 ANOTHER PROJECT: ITS MAIN COORDINATOR
   To get something from another project (or a project on another computer),
   contact its main coordinator: the default one to contact. Each project has

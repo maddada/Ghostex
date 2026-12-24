@@ -48,7 +48,7 @@ pub fn bundled_tailcat_binary(gxserver_binary: &std::path::Path) -> Option<PathB
     }))
 }
 
-/// Where Ghostex's own install (Settings › Devices › Easy Connect › Install) puts tailcat.
+/// Where Ghostex's own install (Settings › Devices › Pairing & access › Install) puts tailcat.
 pub fn managed_tailcat_binary(data_dir: &std::path::Path) -> PathBuf {
     data_dir.join("tailcat/bin").join(if cfg!(windows) {
         "tailcat.exe"

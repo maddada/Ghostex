@@ -1031,17 +1031,17 @@ Turn it off to keep that list to the chats you started in Codex. New ones, coord
 - **Send to the box** `projectCloudBoxSecrets` (Settings UI row without a settings key; use `ghostex settings open`): Tick the project's .env files and name the variables a Cloud Box gets at start. Their values are read from this computer each time and never saved in a snapshot.
 ## Devices (tab `remote`)
 
-### Your computers
+### Overview
 
 - **Your mesh** `computerMesh` (Settings UI row without a settings key; use `ghostex settings open`): Add a computer to your mesh once and it reaches all your others. Each one needs Tailscale.
 - **Agent access** `computerMeshAgentAccess` (Settings UI row without a settings key; use `ghostex settings open`): While it is on for two computers in your mesh, their agents can read, message and start chats on each other.
-### The computer you're on
+### This computer
 
 - **Name** `computerName` (Settings UI row without a settings key; use `ghostex settings open`): The computer's name, set by the system; Ghostex, your phone and other computers show it, and it titles this row.
 - **Short name** `computerShortName` (Settings UI row without a settings key; use `ghostex settings open`): The name this computer's Ghostex AI and Autopilot rows show; kept on the computer, so your phone and other computers show it too. Empty, it is the computer's name without "(2)" or the owner's name.
 - **Icon** `computerIcon` (Settings UI row without a settings key; use `ghostex settings open`): The computer's icon beside its name in the sidebar and the chat; kept on the computer, so your phone and other computers show it too.
 - **SSH access** `sshAccess` (Settings UI row without a settings key; use `ghostex settings open`): Lets your phone and other computers sign in to this machine; Easy Connect and Tailscale need it. Ghostex can turn it on with one admin prompt.
-### Phones and computers that can reach this machine
+### Pairing & access
 
 - **Easy Connect** `easyConnectEnabled` (Settings UI row without a settings key; use `ghostex settings open`): Reach this machine from anywhere; only the devices in the list get in. Connect a Phone or Connect a Computer turns it on by itself.
 - **Connect a Phone** `pairingCode` (Settings UI row without a settings key; use `ghostex settings open`): Opens the Connect a device window with the code a phone scans; Connect a Computer opens the window where two computers swap a code.
@@ -1052,7 +1052,7 @@ Turn it off to keep that list to the chats you started in Codex. New ones, coord
 - **Tailscale checklist** `tailscaleSteps` (Settings UI row without a settings key; use `ghostex settings open`): Reach this computer over your tailnet: Tailscale running, SSH access on, the app on your phone.
 - **Tailscale code** `tailscaleCode` (Settings UI row without a settings key; use `ghostex settings open`): Scan the Tailscale code with the Ghostex app, or type the host, IP and username.
 - **Tailscale on or off** `remoteTailscaleEnabled` (boolean, default true) [not agent-writable]: Offer the Tailscale path in Remote setup.
-### Computers this machine connects to
+### Saved computers
 
 - **Add a computer** `addMachine` (Settings UI row without a settings key; use `ghostex settings open`): Connect both ways is on for new computer codes. Turn it off for one-way access or add the return later from a saved computer. Connect a Computer also accepts SSH details. A saved computer's projects and sessions join your sidebar, and a project on both computers is one entry with the sessions of each (Computers: A tab each gives each computer its own tab instead).
 - **Show in sidebar** `showInSidebar` (Settings UI row without a settings key; use `ghostex settings open`): Hide a saved remote machine from the sidebar without deleting it.
@@ -1080,7 +1080,7 @@ Turn it off to keep that list to the chats you started in Codex. New ones, coord
 - **Always allowed devices** `remoteScreenApprovedDevices` (Settings UI row without a settings key; use `ghostex settings open`): The devices you answered Always allow. Remove one and it asks again next time.
 - **Reverse mouse scrolling** `remoteScreenReverseMouseScroll` (boolean, default false) [not agent-writable]: Flips the mouse wheel while you view another computer's screen from this one.
 - **Reverse trackpad scrolling** `remoteScreenReverseTrackpadScroll` (boolean, default false) [not agent-writable]: Flips two-finger scrolling while you view another computer's screen from this one. A Magic Mouse counts as a trackpad.
-### Power User Flags
+### Advanced
 
 - **Relay** `easyConnectRelay` (Settings UI row without a settings key; use `ghostex settings open`) [power user flag]: Where phones meet this computer: Ghostex's relay first with Tailscale's public relays as fallback, public relays only, or a relay you run.
 - **Easy Connect served ports** `servedPorts` (Settings UI row without a settings key; use `ghostex settings open`) [power user flag]: Local ports Easy Connect exposes to paired phones.

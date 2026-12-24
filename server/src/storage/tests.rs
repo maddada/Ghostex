@@ -92,6 +92,7 @@ fn initializes_sqlite_with_current_migrations_and_schema_layout() {
             "idx_stashed_prompt_tag_links_tag".to_string(),
             "idx_stashed_prompts_agent_session".to_string(),
             "idx_stashed_prompts_updated".to_string(),
+            "idx_subworker_links_opener".to_string(),
             "session_chat_draft_handoffs_session".to_string(),
         ]
     );

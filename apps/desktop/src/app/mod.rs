@@ -138,6 +138,7 @@ pub(crate) mod onboarding_wrap_up;
 pub(crate) mod os_integration;
 pub(crate) mod owner_security;
 pub(crate) mod page_annotations;
+pub(crate) mod page_change_box;
 pub(crate) mod page_dictation;
 pub(crate) mod page_find_bar;
 pub(crate) mod panel_motion;
