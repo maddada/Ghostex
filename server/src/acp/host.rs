@@ -2761,10 +2761,14 @@ fn run_generic(
         wanted
     };
     if spec.family == "antigravity" {
-        crate::ghostex_tools::ensure_antigravity_acp_cli_sandbox_read_allow(
-            &crate::resume_lookup::home_dir(),
-            private_profile,
-        );
+        let home = crate::resume_lookup::home_dir();
+        if private_profile {
+            crate::ghostex_tools::ensure_antigravity_acp_cli_sandbox_read_allow(
+                &super::antigravity_profile::app_data_dir(&home).join("settings.json"),
+            );
+        } else {
+            super::antigravity_rules::prepare(&home, parsed.read_only, &mut argv);
+        }
     }
     let record_target = endpoint
         .as_ref()
