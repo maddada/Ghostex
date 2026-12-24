@@ -421,6 +421,13 @@ fn parse_options(args: &[String]) -> Res<Options> {
     if !opts.log_dir.is_absolute() {
         opts.log_dir = std::env::current_dir()?.join(&opts.log_dir);
     }
+    // The start runs from the repository root, so a folder given relative to this shell has to be made absolute here.
+    for arg in &mut opts.start_args {
+        if let Some(folder) = arg.strip_prefix("--install-only=") {
+            let folder = std::env::current_dir()?.join(folder);
+            *arg = format!("--install-only={}", folder.display());
+        }
+    }
     Ok(opts)
 }
 
@@ -775,10 +782,11 @@ fn git_head() -> String {
     .unwrap_or_default()
 }
 
-/// The kept app `-- --install-only=<folder>` puts back, named by the commit it was built from instead of this checkout's.
+/// The kept app `-- --install-only=<folder>` puts back, named by the commit it was built from instead of this checkout's. Given twice, the last one counts, as in the start.
 fn kept_app_summary(start_args: &[String]) -> Option<String> {
     let folder = start_args
         .iter()
+        .rev()
         .find_map(|arg| arg.strip_prefix("--install-only="))?;
     let commit = fs::read(Path::new(folder).join("gxserver/build-identity.json"))
         .ok()
