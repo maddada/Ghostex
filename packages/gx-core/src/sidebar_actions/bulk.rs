@@ -434,9 +434,9 @@ pub(super) fn is_inactive(row: &ghostex_gx_protocol::PresentationSession) -> boo
 
 /// Whether `row` is a coordinator with work left under it: a thread, also one of a coordinator
 /// that is its thread, works, waits on the user, runs a background shell or stands still with a red
-/// dot (`blockedSince`). True as well for a thread that stands still itself.
+/// dot (`blockedSince`). True as well for any chat that stands still itself.
 ///
-/// CDXC:SessionSleep 2026-12-24 WHY: Closing a coordinator closes everything under it, so a quiet one is not inactive while something still runs or waits there, and closing a stopped thread drops the card that continues it. The thread state alone does not tell: it calls a thread quiet while only a background shell runs or its question is a form in the chat, and done once it was marked done, even mid-turn. Of a thread on another computer only that state is known here. Close and Sleep on the row itself still go through.
+/// CDXC:SessionSleep 2026-12-24 WHY: Closing a coordinator closes everything under it, so a quiet one is not inactive while something still runs or waits there, and closing a stopped chat drops the card that continues it. The thread state alone does not tell: it calls a thread quiet while only a background shell runs or its question is a form in the chat, and done once it was marked done, even mid-turn. Of a thread on another computer only that state is known here. Close and Sleep on the row itself still go through.
 /// SEE-ALSO: server/src/server/coordinator_close.rs (what a close takes along), server/src/coordinators/auto_sleep.rs (the automatic sleep's own rule).
 pub(crate) fn has_busy_threads(
     core: &Core,
@@ -454,10 +454,7 @@ pub(crate) fn has_busy_threads(
     let mut next = 0;
     while let Some(row) = coordinators.get(next).copied() {
         next += 1;
-        if row.blocked_since.is_some()
-            && row.lifecycle_state != LifecycleState::Stopped
-            && row.coordinator_session_id.is_some()
-        {
+        if row.blocked_since.is_some() && row.lifecycle_state != LifecycleState::Stopped {
             return true;
         }
         if !is_coordinator(row) {
