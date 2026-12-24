@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use super::endpoint::session_title_of;
-use super::records::SessionKey;
+use super::records::{read_coordinator, read_thread, SessionKey};
 use crate::domain::DomainRepository;
 use crate::ids::create_global_session_ref;
 use crate::presentation::effective_lifecycle_state;
@@ -94,6 +94,12 @@ pub fn find_leftovers(
             continue;
         }
         let (project_id, session_id) = link.key();
+        // It got a place of its own; the watcher drops its link on its next pass.
+        if matches!(read_thread(db, &project_id, &session_id), Ok(Some(_)))
+            || matches!(read_coordinator(db, &project_id, &session_id), Ok(Some(_)))
+        {
+            continue;
+        }
         let Ok(Some(row)) = repository.get_session(&project_id, &session_id) else {
             continue;
         };

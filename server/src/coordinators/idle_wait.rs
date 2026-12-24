@@ -516,7 +516,8 @@ fn says_the_job_ended(sentence: &str) -> bool {
     for word in sentence.split(|c: char| !c.is_alphanumeric() && c != '\'') {
         match word {
             "when" | "once" | "until" | "till" | "after" | "if" | "unless" | "still" | "not"
-            | "waiting" | "wait" => return false,
+            | "never" | "waiting" | "wait" => return false,
+            _ if word.ends_with("n't") => return false,
             "finished" | "ended" | "completed" | "exited" => ended = true,
             _ => {}
         }
@@ -621,6 +622,7 @@ mod native_job_tests {
         for words in [
             "The Linux check and both watchers are still running in the background; I'll pick up the result when it lands.",
             "The first background job finished, the second is still running.",
+            "The background job hasn't finished yet.",
             "I'll carry on once the background build has finished.",
             "The background job hasn't started: it waits for a build slot, and I pick up the result when it lands.",
         ] {

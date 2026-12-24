@@ -879,7 +879,10 @@ fn tick_computer(
             .as_ref()
             .and_then(|session| session.get("agentId"))
             .and_then(Value::as_str);
-        let mut job_runs = false;
+        // A pass between two reads goes by the last one, or its idle cue would speak over a job.
+        let mut job_runs = observation == RemoteObservation::Idle
+            && crate::coordinators::remote_thread_read(&key)
+                .is_some_and(|read| read["jobRuns"] == true);
         let asks_on_screen = observation == RemoteObservation::Working
             && (crate::session_chat_options::session_chat_questions_only_on_screen(agent)
                 || agent == Some("antigravity"));
@@ -1513,10 +1516,24 @@ async fn deliver(
                 if only_compacted {
                     let settled_state = state.clone();
                     let settled_key = key.clone();
+                    let settled_coordinator = report.thread.coordinator_key();
                     let _ = tokio::task::spawn_blocking(move || {
                         if let Ok(db) = open_gxserver_database(&settled_state.paths) {
-                            let _ =
-                                record_remote_thread_progress(&db, &settled_key, false, "finished");
+                            if record_remote_thread_progress(&db, &settled_key, false, "finished")
+                                .unwrap_or(false)
+                            {
+                                let (project_id, session_id) = settled_coordinator;
+                                let _ = schedule_presentation_session_delta(
+                                    &settled_state,
+                                    &db,
+                                    &DomainRepository::new(
+                                        &db,
+                                        settled_state.metadata.server_id.as_str(),
+                                    ),
+                                    &project_id,
+                                    &session_id,
+                                );
+                            }
                         }
                     })
                     .await;
