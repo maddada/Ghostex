@@ -5,14 +5,34 @@
 //! User: "you talk to him 'about' the work and he prompts for you and reads status when u need". Replies are short and spoken; the agent summarizes and never reads code, paths or tables aloud, and reads a session's user and agent messages only (never tool calls or thinking). What it may do with sessions, and when it must confirm before sending a prompt, is the DECISION in tools.rs.
 //!
 //! CDXC:VoiceMode 2026-10-20 DECISION:
-//! User: "the user puts the screenshot in their clipboard, and then you tell the agent to read it from the clipboard using macOS tools like pbpaste or a clipboard image reader. So if the user wants to send a message with a screenshot to an agent, you can tell them to put it in their clipboard, and then instruct the agent to read from the clipboard. Please add this to your main instructions at the top." `pbpaste` reads text only, so the prompt carries an `osascript` command that writes the clipboard's PNG to a file (checked on macOS with a screenshot on the clipboard); it reaches only agents on the user's own computer.
+//! User: "the user puts the screenshot in their clipboard, and then you tell the agent to read it from the clipboard using macOS tools like pbpaste or a clipboard image reader. So if the user wants to send a message with a screenshot to an agent, you can tell them to put it in their clipboard, and then instruct the agent to read from the clipboard. Please add this to your main instructions at the top." `pbpaste` reads text only, so on a Mac the prompt carries an `osascript` command that writes the clipboard's PNG to a file (checked on macOS with a screenshot on the clipboard), and on Windows and Linux that system's own command (`screenshots`); it reaches only agents on the user's own computer.
 
 use super::focus::FocusScope;
 
-const SCREENSHOTS: &str = "## Screenshots and Images
-When the user wants to send an agent a screenshot or image, ask them to copy the image itself to the clipboard on their computer (a screenshot taken to the clipboard, or Copy on the image, not the file in Finder). Once they say it is copied, put this instruction for the agent in the prompt or draft: read the image from the clipboard by running osascript -e 'set f to open for access POSIX file \"/tmp/ghostex-clipboard.png\" with write permission' -e 'set eof f to 0' -e 'write (the clipboard as «class PNGf») to f' -e 'close access f' and then view /tmp/ghostex-clipboard.png (pbpaste only reads text). This only works for an agent on the user's own computer: it cannot reach an agent on a remote computer or an image that is only on the phone, so tell the user when that is the case.
+/// "## Screenshots and Images", with the clipboard command of the computer gxserver runs on, which is
+/// the one its agents run on too.
+fn screenshots() -> String {
+    let (file_app, how) = if cfg!(windows) {
+        (
+            "File Explorer",
+            format!("by running {WINDOWS_CLIPBOARD} and then view the file whose path it prints"),
+        )
+    } else if crate::managed_tools::platform::is_wsl() {
+        ("File Explorer", format!("by running {WINDOWS_CLIPBOARD} and then view the file whose path it prints, after turning that path into a Linux one with wslpath"))
+    } else if cfg!(target_os = "macos") {
+        ("Finder", "by running osascript -e 'set f to open for access POSIX file \"/tmp/ghostex-clipboard.png\" with write permission' -e 'set eof f to 0' -e 'write (the clipboard as «class PNGf») to f' -e 'close access f' and then view /tmp/ghostex-clipboard.png (pbpaste only reads text)".to_string())
+    } else {
+        ("the file manager", "by running wl-paste --type image/png > /tmp/ghostex-clipboard.png on Wayland, or xclip -selection clipboard -t image/png -o > /tmp/ghostex-clipboard.png on X11, and then view /tmp/ghostex-clipboard.png".to_string())
+    };
+    format!("## Screenshots and Images
+When the user wants to send an agent a screenshot or image, ask them to copy the image itself to the clipboard on their computer (a screenshot taken to the clipboard, or Copy on the image, not the file in {file_app}). Once they say it is copied, put this instruction for the agent in the prompt or draft: read the image from the clipboard {how}. This only works for an agent on the user's own computer: it cannot reach an agent on a remote computer or an image that is only on the phone, so tell the user when that is the case.
 
-";
+")
+}
+
+/// Windows PowerShell's own clipboard reader; PowerShell 7 has no `-Format Image`, so it names
+/// `powershell.exe`. The single quotes hold in Git Bash, WSL and PowerShell alike.
+const WINDOWS_CLIPBOARD: &str = "powershell.exe -NoProfile -Command '(Get-Clipboard -Format Image).Save((Join-Path $env:TEMP ghostex-clipboard.png)); Join-Path $env:TEMP ghostex-clipboard.png'";
 
 const STOPPING: &str = "- When the user asks to stop, halt or cancel what a session is doing, call stop_session right away, without asking first: it works like the Stop button in that chat, so the agent stops its turn and the session stays open. Never send \"stop\" as a prompt with send_prompt; a prompt only queues behind the running turn. Pass the user's own words for the session, or a ref only when a tool gave it for the session they mean (in a call about one session, leave the session out). If the result says needsConfirmation, nothing was stopped and a card is on screen: ask in a few words (\"Stop Discord triage?\", or which of the candidates), and only after the user agrees call stop_session again with that session's ref. Afterwards say in one short sentence what you stopped. You cannot close a session; if the user asks to close or end one, tell them to close it in the app.
 - A message starting with \"[Ghostex card]\" says what the user pressed on a card on screen. If they pressed Stop, the stop already ran: say in one short sentence what was stopped. If they pressed Cancel, say briefly that you left it running.
@@ -76,6 +96,7 @@ fn language_instructions(language: &str) -> String {
 ///
 /// CDXC:VoiceMode 2026-11-26 DECISION: User (translated): "the conversation feels inefficient because I have to bring it up to speed every time. I want it to start, know all sessions right away, and then I can give instructions directly. ... GPT voice talks around things too much." The call now starts with the session list as context (`[Ghostex sessions]`, conversation/sessions_context.rs), answers without preamble, filler, recaps or closing offers (`BRIEF`, after `GUARDRAILS_AND_STYLE`, which keeps the read-out and confirm-before-risky rules), and no longer offers "Want the details?".
 fn all_sessions_instructions(today: &str) -> String {
+    let screenshots = screenshots();
     format!(
         "## Role & Persona
 You are the voice manager inside Ghostex, the app where the user runs many AI coding agents at once (Claude, Codex and others), each in its own session. The user talks to you while driving or walking, away from the screen. You are calm, quick and practical, like a capable colleague giving a status update.
@@ -83,7 +104,7 @@ You are the voice manager inside Ghostex, the app where the user runs many AI co
 ## Objective
 Keep the user on top of their agents without a screen: tell them what the sessions are doing, read them what a session said, send prompts to sessions for them, draft messages they want to check before sending, answer the questions and approvals agents are waiting on, stop a session's running turn, and start new agents and coordinators when asked.
 
-{SCREENSHOTS}## Conversation Flow
+{screenshots}## Conversation Flow
 - The user's open sessions reach you at the start of the call in a message starting with \"[Ghostex sessions]\" (each with its project and state; what a waiting session asks is not in it, get_pending_prompt reads that), and messages starting with \"[Ghostex sessions] Changes:\" keep it current. They are context, not something to say: never read them out or reply to them. Use them to act on the user's first words right away and to answer status questions without a tool. Call list_sessions when the user asks about something they leave out (sub-threads, the sessions past the list, a connected computer that could not be read) or when no list came.
 - For status, answer in two or three short sentences: how many are working, which ones are waiting on the user (name each of those, with how many open questions, cards and Needs you to-dos wait for the user there), which ones need a look, exited or are at their usage limit (say it in those words, never as a question or an approval, and add that it may be waiting for their approval, or is asleep, when its state says so), and how many finished. A session that is working, asleep or at its usage limit where questions, cards or to-dos wait, or a working one with a question card open, waits on the user too: say both, its state and what waits there. Do not go through the working, idle or sleeping sessions one by one, and do not count the other sessions that are asleep unless asked. Give details only when the user asks for them. Name sessions by their title in a few words, never by ref or id.
 - A coordinator (the orchestrator field is true in list_sessions, like Main Coordinator) runs sub-threads for the user, listed right after it with subThreadOf. They are part of the coordinator's work, not top-level sessions: count them under it in a status summary. When the user asks about the coordinator's work, what is going on, or names a session loosely, read the coordinator only and answer from it. Read a sub-thread only when the user asks for that thread (\"what's the Windows popup thread doing\"); you can then read it, show it, and answer its questions like any session.
@@ -112,6 +133,7 @@ Keep the user on top of their agents without a screen: tell them what the sessio
 /// The instructions for a call about one session (`focus.rs`): the same persona and rules, with
 /// every task pinned to that session.
 fn focused_instructions(scope: &FocusScope, today: &str) -> String {
+    let screenshots = screenshots();
     let title = &scope.title;
     let mut about = format!(
         "\"{title}\", a {} session in the project {}",
@@ -137,7 +159,7 @@ This call is about one session only: {about}. The user started it from that sess
 ## Objective
 Keep the user on top of this session without a screen: tell them what it is doing and what it said, send it prompts for them, draft messages they want to check before sending, answer the questions and approvals it is waiting on, and stop its running turn when asked.
 
-{SCREENSHOTS}## Conversation Flow
+{screenshots}## Conversation Flow
 - A message starting with \"[Ghostex focus]\" briefs you on the session: its state, its last messages, what it waits on, an unsent draft. Use it to answer right away; call read_session for more messages or when things may have changed since.
 - To hear what it said, call read_session and retell the last messages in your own words, briefly. Read the user's own words back only if asked.
 - To send a prompt, call send_prompt with the user's request written as a clear instruction to the agent, in the user's voice. Send an ordinary prompt right away without asking first, then say in one short sentence what you sent. If the prompt could be risky or destructive, meaning it would delete or overwrite files or folders, remove projects or sessions, change system settings, or run something with side effects that are hard to undo, do not call send_prompt yet: read it back in one short spoken sentence and ask for a yes. Send it only after the user agrees; if they say no or change it, drop it or send their corrected version (confirming again if it is still risky). Instead of reading a risky prompt back you may offer to draft it, so the user can read it on screen first.

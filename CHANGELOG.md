@@ -14,6 +14,8 @@
 - **Flow: every swipe along a lane brings the next island into focus.** An island a bit narrower than the window took two swipes to pass.
 - **In Flow every project is a lane.** Drag one lane on another to work on both as one, or press New lane, type what you are working on and tick the chats that fit. Flow, an agent of its own, files loose chats and suggests lanes that belong together; every change has an Undo. The lanes are the same on all your computers, and your projects and groups in Classic stay as they are.
 - **Flow and Classic have the same sidebar now.** Lanes list their chats the way Classic lists a project's: under Pinned and Chats, with the threads the lane's coordinator started folded away under Threads. In Flow you can now drag chats into the order you want, pin one by dragging it, pick Session order and Pinned order, select several chats at once, and put a lane's inactive chats to sleep or close them.
+- **A hint in the sidebar goes away when the list moves.** It could stay behind over another row.
+- **Flow: the sidebar follows you.** Go to another chat or lane by keys or a swipe, and the list scrolls to it when it is out of sight.
 - **Drag a chat, a coordinator too, wherever you want it in the sidebar.** Drop it on another project to put it there, or between two to give it a place of its own, with the threads it started. In Flow that is a lane of its own. Only its place changes: it keeps working in its own project, and Undo or a drop on that project puts it back. Right-click does it too: Show under project in Classic, Move to lane in Flow. To make a chat work in another project, right-click it and choose Move to project.
 - **Home is the first Space.** Ghostex AI and the chats without a project are there, in Classic and in Flow, so your other Spaces hold just your projects.
 - **Flow: projects in a Group are one lane.**
@@ -24,6 +26,8 @@
 - **Flow: Back and Forward go through the chats you opened there,** one by one and across lanes. Classic and Flow each keep their own way back.
 - **Flow starts with the chat you had open.** The first switch showed an empty new chat instead.
 - **Flow: a question you open from the Inbox lands over its own chat,** also while the lane still slides there.
+- **Flow: Undo puts a moved chat back where it was in its lane.** It came back as the last one.
+- **Flow: a new terminal takes dictation and emoji right away.** After a visit to Classic the first one needed a click before.
 - **Popout works in Flow.** Right-click an island or a chat in the sidebar and choose Popout to give a chat or terminal a window of its own, as in Classic. It stays open whichever lane or Space you go to, and when you switch between Flow and Classic. Bring Back puts it in its lane again.
 - **You can type in a popped-out terminal after clicking it.** The click gave the keyboard to the window around it.
 - **Go between Spaces without the sidebar.** Hold Cmd + Ctrl + Shift (Ctrl + Alt + Shift on Windows and Linux) and swipe sideways, or turn the mouse wheel. Change these keys, or turn them off, in Settings > Hotkeys > Swipe and scroll.
