@@ -1,3 +1,27 @@
+/// CDXC:SessionChat 2026-12-24 WHY:
+/// The page's frame in the web app has no origin of its own, so the app can't put the picture in the page's style as the desktop does (apps/desktop/src/app/window/visual_page_modal/glass.rs). It posts `ghostexHostGlass` instead: the picture (a JPEG data URL, sent again only when it changes), its size and place in the page's pixels and the tint over it; or `flat`, one colour, when the theme has no picture. Only the frame's own parent is heard, and every value is checked before it reaches the page's style.
+/// SEE-ALSO: apps/gpui-web/www/src/catch-up-page.js (`postGlass`).
+macro_rules! host_glass {
+    () => {
+        concat!(
+            "if(window.parent!==window)addEventListener(\"message\",function(e){var g=e.data,s=d.style;",
+            "if(e.source!==window.parent||!g||g.type!==\"ghostexHostGlass\")return;",
+            "function n(v){return typeof v===\"number\"&&isFinite(v)?v+\"px\":\"0px\";}",
+            "function c(v){return typeof v===\"string\"&&/^rgba?\\([\\d., ]+\\)$/.test(v)?v:\"\";}",
+            "if(typeof g.picture===\"string\"){if(/^data:image\\/jpeg;base64,[A-Za-z0-9+\\/=]+$/.test(g.picture)){",
+            "s.setProperty(\"--gx-glass-picture\",\"url(\\\"\"+g.picture+\"\\\")\");d.setAttribute(\"data-gx-glass\",\"\");}",
+            "else{s.removeProperty(\"--gx-glass-picture\");d.removeAttribute(\"data-gx-glass\");}}",
+            "s.setProperty(\"--gx-glass-size\",n(g.w)+\" \"+n(g.h));s.setProperty(\"--gx-glass-position\",n(g.x)+\" \"+n(g.y));",
+            "var t=c(g.tint),f=c(g.flat),m=g.theme===\"light\"?\"light\":\"dark\",h=window.__gxHostLook;",
+            "if(!h){h=window.__gxHostLook=new CSSStyleSheet();document.adoptedStyleSheets=document.adoptedStyleSheets.concat(h);}",
+            "h.replaceSync(\"html[data-gx-theme=\"+m+\"]{\"+(t?\"--gx-glass-dim:\"+t:f?\"--gx-backdrop:none;--background:\"+f:\"\")+\"}\");",
+            "if(d.hasAttribute(\"data-gx-theme-from\")||d.getAttribute(\"data-gx-theme\")===m)return;d.setAttribute(\"data-gx-theme\",m);",
+            "Array.prototype.forEach.call(document.querySelectorAll(\".gx-theme-switch [data-gx-set-theme]\"),function(b){",
+            "b.setAttribute(\"aria-pressed\",b.getAttribute(\"data-gx-set-theme\")===m?\"true\":\"false\");});});",
+        )
+    };
+}
+
 /// The light theme's tokens, the same in the media query and under `data-gx-theme=light`.
 macro_rules! light_tokens {
     () => {
@@ -188,6 +212,9 @@ pub(super) const PAGE_BOOTSTRAP: &str = concat!(
     "if(c)d.setAttribute(\"data-gx-controls\",c[1]);",
     "if(ci)d.style.setProperty(\"--gx-controls-inset\",ci[1]+\"px\");",
     "if(/[#&]gx-/.test(h))history.replaceState(history.state,\"\",location.pathname+location.search);}catch(e){}",
+    // Catch up on the web shows a page in a frame and hands it the picture behind its own window
+    // (CDXC:SessionChat 2026-12-24 WHY on `host_glass`).
+    host_glass!(),
     "document.addEventListener(\"click\",function(e){var t=e.target,l=t&&t.closest?t.closest(\"a[href]\"):null,u;",
     "if(!l)return;var r=(l.getAttribute(\"href\")||\"\").trim();",
     "if(/^\\/visual\\/[0-9a-f]{32}$/.test(location.pathname)&&/^https?:$/.test(location.protocol)",
@@ -425,7 +452,7 @@ if(sh){
   sharedAttempt();return;
 }
 
-function notifyParent(phase,err){try{if(!sh&&window.parent&&window.parent!==window){var seenOnly=answers&&answers.seen===true&&Object.keys(answers).every(function(k){return k==="seen"||answers[k]==null||(typeof answers[k]==="string"&&!answers[k].trim());});window.parent.postMessage({type:"ghostexPageSubmit",phase:phase,pageId:base.split("/").pop()||"",seenOnly:!!seenOnly,error:err||""},location.origin);}}catch(e){}}
+function notifyParent(phase,err){try{if(!sh&&window.parent&&window.parent!==window){var seenOnly=answers&&answers.seen===true&&Object.keys(answers).every(function(k){return k==="seen"||answers[k]==null||(typeof answers[k]==="string"&&!answers[k].trim());});window.parent.postMessage({type:"ghostexPageSubmit",phase:phase,pageId:base.split("/").pop()||"",seenOnly:!!seenOnly,error:err||""},frameOrigin());}}catch(e){}}
 function sent(j){notifyParent("settled","");st={answered:true,answers:answers,answeredAt:j.answeredAt,deliveryPending:!!j.deliveryPending,by:j.by};draft={};dirty=false;clearTimeout(timer);if(sh)try{localStorage.removeItem(exKey);}catch(e){}note();if(!sh&&document.documentElement.hasAttribute("data-gx-floating"))setTimeout(function(){window.close();},700);resolve(j);}
 function again(){if(typeof retrying==="function")try{retrying("Not sent yet: Ghostex can't be reached. Trying again… Your answers are kept.");}catch(e){}wait=later(wait);setTimeout(attempt,wait);}
 function attempt(){tries++;if(tries===1)notifyParent("pending","");fetch(base+"/answers",{method:"POST",body:body}).then(function(r){return r.json().catch(function(){return{};}).then(function(j){if(r.ok&&j.ok)sent(j);else if(r.status===409&&(tries>1||document.documentElement.hasAttribute("data-gx-floating")))sent(j);else if(r.status===409)location.reload();else if(r.status>=500)again();else{var msg=j.error||"Your answers were not sent.";notifyParent("failed",msg);reject(new Error(msg));}});},again);}
