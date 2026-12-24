@@ -148,13 +148,19 @@ impl NativeChatView {
             .text_size(px(14.0 * s))
             .text_color(p.muted)
             .child(rule())
-            .child(
+            .child(if card["agentIcon"].is_string() {
+                self.agent_logo(card, 14.0, p)
+            } else {
                 gpui::svg()
-                    .path("titlebar/git-branch.svg")
+                    .path(match card["icon"].as_str() {
+                        Some(icon) => format!("titlebar/{icon}.svg"),
+                        None => "titlebar/git-branch.svg".to_string(),
+                    })
                     .size(px(14.0 * s))
                     .flex_shrink_0()
-                    .text_color(p.muted),
-            )
+                    .text_color(p.muted)
+                    .into_any_element()
+            })
             .child(div().flex_shrink_0().child(text(card, "text")))
             .child(rule())
             .into_any_element()

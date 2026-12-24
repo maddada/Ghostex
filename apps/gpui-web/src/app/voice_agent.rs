@@ -61,7 +61,12 @@ pub(crate) enum KeptAudio {
 #[allow(dead_code)]
 pub(crate) enum DictateEvent {
     Text(String),
-    Failure { title: String, message: String },
+    Failure {
+        title: String,
+        message: String,
+    },
+    #[allow(dead_code)]
+    MicrophoneNotAllowed,
 }
 
 /// `?dictatePreview=recording|transcribing|failed|unavailable|cancelled` draws the Dictate button on the page, and
@@ -71,7 +76,7 @@ pub(crate) enum DictateEvent {
 /// ...), worded as gxserver words it (`server/src/voice_agent/transcribe.rs`);
 /// `unavailable:<code>` the card a press shows while the engine can't transcribe (the microphone
 /// greyed meanwhile, `dictation_unready`); `notice:<code>` a card no button retries
-/// (`notice:micUnavailable`, `notice:nothingHeard`); `setup:<percent>` the ring around the
+/// (`notice:micUnavailable`, `notice:micRefused`, `notice:nothingHeard`); `setup:<percent>` the ring around the
 /// microphone while Hex is being set up.
 pub(crate) fn dictation_preview() -> bool {
     preview_phase().is_some()
@@ -111,8 +116,9 @@ fn preview_phase() -> Option<DictatePhase> {
 fn preview_notice(code: &str) -> Option<DictatePhase> {
     let message = match code {
         "micUnavailable" => {
-            "Ghostex can't use the microphone. Allow Ghostex under Microphone in System Settings > Privacy & Security."
+            "No microphone was found. Connect one, or choose an input device in your sound settings."
         }
+        MICROPHONE_REFUSED => "macOS blocks the microphone until you allow it.",
         "nothingHeard" => {
             "No words were heard in the recording. It is kept in Settings > Dictation > Past recordings."
         }

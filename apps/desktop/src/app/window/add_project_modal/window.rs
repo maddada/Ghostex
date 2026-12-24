@@ -72,13 +72,8 @@ pub(crate) struct AddProjectModalConfig {
     pub(crate) clone_job_poll_interval: Duration,
     pub(crate) slow_operation_notice: Duration,
     /// Clone & Add hands the clone to the app and closes ([`AddProjectModalCommand::StartBackgroundClone`]);
-    /// off, the dialog stays open and follows the clone itself (a handoff waits on the new project).
+    /// off (the preview binary), the dialog stays open and follows the clone itself.
     pub(crate) background_clone: bool,
-    /// Opens with Clone a repo filled in with this repository, on `initial_machine_id`.
-    ///
-    /// CDXC:TranscriptExport 2026-10-25 DECISION:
-    /// User (Q544): "show the already existing clone/open project flow that we have for remote machine and local machine but start with the url of the repo to clone already pre selected so the user can pick the folder to clone into or create a new folder." Handoff to Remote opens Add Project this way when the chosen computer has no project with the session's repository.
-    pub(crate) initial_clone_url: Option<String>,
     /// What New project's form starts from (new_project.rs).
     pub(crate) new_project: AddProjectNewProjectConfig,
 }
@@ -584,22 +579,7 @@ impl GpuiAddProjectModalWindow {
             _subscriptions: subscriptions,
         };
         this.query = this.start_query();
-        let clone_url = config
-            .initial_clone_url
-            .as_deref()
-            .map(str::trim)
-            .filter(|url| !url.is_empty());
-        match clone_url {
-            Some(url) => {
-                // The handoff's destination: the clone's folder is picked on the left.
-                let machine = this.derive().machine;
-                this.query = ensure_browse_directory_path(&initial_clone_destination_query(
-                    machine.as_ref(),
-                ));
-                this.open_clone_sheet(Some(url.to_string()), window, cx);
-            }
-            None => this.focus_path_input(window, cx),
-        }
+        this.focus_path_input(window, cx);
         this.settle(window, cx);
         this
     }

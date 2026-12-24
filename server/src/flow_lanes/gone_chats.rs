@@ -25,6 +25,31 @@ pub(crate) fn drop_gone_chats(state: &AppState) {
     }
 }
 
+/// The chat moved to another computer (`joined_chat/computer.rs`), where it is `to`: it stays in the
+/// lane it was put in by hand, on every computer.
+pub(crate) fn follow_chat_to_computer(
+    state: &AppState,
+    db: &Connection,
+    from: [&str; 2],
+    to: [&str; 3],
+) -> Result<(), DomainStateError> {
+    if !flow_on(&state.paths) {
+        return Ok(());
+    }
+    let from = flow_chat_ref(&state.metadata.server_id, from[0], from[1]);
+    {
+        let _event_sequence = lock_presentation_event_sequence(state)?;
+        let mut document = read_flow_document(db)?;
+        if !document.move_chat(&from, &flow_chat_ref(to[0], to[1], to[2])) {
+            return Ok(());
+        }
+        write_flow_document(db, &document)?;
+        tell_clients(state);
+    }
+    crate::settings_sync::nudge_settings_sync();
+    Ok(())
+}
+
 /// `closed` came back as `restored`: its place, the lanes it coordinates and being the chat with
 /// Flow go with it. Called before the clients hear of the new row, so it never shows anywhere else
 /// first.

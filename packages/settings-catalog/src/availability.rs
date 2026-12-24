@@ -62,7 +62,7 @@ const ROWS: &[RowAvailability] = &[
         hidden_while: None,
     },
     RowAvailability {
-        key: "spaceoPermissions",
+        key: "computerUsePermissions",
         only_on: &[Platform::MacOs],
         hidden_while: None,
     },
