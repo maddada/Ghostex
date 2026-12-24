@@ -42,6 +42,7 @@
 - **A coordinator's pink dot stays while a question of finished work still waits for you,** and its alert stays unread until you answer.
 - **The first question an agent sends you after Ghostex starts rings,** and old questions from your other computers no longer ring again when Ghostex starts or they reconnect.
 - **Live pages that build their questions with their own script open properly again.** Ghostex could write a question number into the script and break it.
+- **Changing a sent answer in Broadcast mode sends your real email or folder,** not the dots the screen shows. If you change the dots themselves, they go as you see them.
 
 ## 14.1.0 - 2026-12-23
 
