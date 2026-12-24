@@ -116,6 +116,10 @@ fn question_card(state: &ChatState) -> Option<Value> {
     let prompt = InteractivePrompt::parse(state.session.prompt.as_ref())?;
     let first = prompt.questions().first()?;
     let title = match first.question.trim() {
+        // A safety check's card says what happened in its title.
+        _ if crate::questions::model_switch::is_model_switch(prompt.tool_use_id()) => {
+            first.header.as_deref().unwrap_or("Question")
+        }
         "" => first.header.as_deref().unwrap_or("Question"),
         question => question,
     };

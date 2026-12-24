@@ -1666,13 +1666,37 @@ async fn answer_session_chat_prompt(
                     Err(error) => return domain_error_response(endpoint_path, request_id, error),
                 };
                 let tool_use_id = native.tool_use_id.as_deref();
-                let blocking_res = crate::acp::channel::answer_question(
-                    &target.project_id,
-                    &target.session_id,
-                    &raw_selections,
+                if let Some(error) = crate::model_switch_question::refuse_unless_user(
+                    caller,
+                    &params,
+                    &target.session,
                     tool_use_id,
-                )
-                .await;
+                    peer_user_click,
+                ) {
+                    return domain_error_response(endpoint_path, request_id, error);
+                }
+                let blocking_res = match tool_use_id
+                    .filter(|id| crate::model_switch_question::is_model_switch_id(Some(id)))
+                {
+                    Some(card) => {
+                        crate::model_switch_question::take_back::answer(
+                            state,
+                            &target,
+                            &raw_selections,
+                            card,
+                        )
+                        .await
+                    }
+                    None => {
+                        crate::acp::channel::answer_question(
+                            &target.project_id,
+                            &target.session_id,
+                            &raw_selections,
+                            tool_use_id,
+                        )
+                        .await
+                    }
+                };
                 let final_res = match blocking_res {
                     Ok(ok) => Ok(ok),
                     Err(err) if err.code == "noPendingQuestion" && !native.may_be_message => {

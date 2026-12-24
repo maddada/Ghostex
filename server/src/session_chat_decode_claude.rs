@@ -410,6 +410,7 @@ pub(crate) fn claude_transcript_lineage_record(
             queue: Some(claude_queue_operation(record)?),
             delivered_queue_keys: Vec::new(),
             leaf_marker: None,
+            answer: false,
         });
     }
     if record_type == Some(CLAUDE_LEAF_MARKER_RECORD_TYPE) {
@@ -427,6 +428,7 @@ pub(crate) fn claude_transcript_lineage_record(
             queue: None,
             delivered_queue_keys: Vec::new(),
             leaf_marker: Some(leaf_marker),
+            answer: false,
         });
     }
     Some(TranscriptLineage {
@@ -436,6 +438,7 @@ pub(crate) fn claude_transcript_lineage_record(
         queue: None,
         delivered_queue_keys: claude_delivered_queue_keys(record),
         leaf_marker: None,
+        answer: record_type == Some("assistant"),
     })
 }
 

@@ -20,6 +20,10 @@ them:
      resume boundaries that break the chain without ever producing two prompts
      on one parent. This subsumes the older no-descendants rule
      (CDXC:SessionChat 2026-08-18), whose subtree is empty by construction.
+     N also retracts an older ANSWER row on P: going back before the last step
+     of a job (session_chat_rewind_step.rs) leaves the step hanging there. 0 of
+     3,873 prompts in the 400 newest local transcripts sat beside one
+     (2026-12-24), so ordinary chats are untouched.
   2. Explicit leaf markers. Claude's own resume loader treats a
      `{"type":"last-prompt","leafUuid":…,"explicit":true}` row as the active
      leaf when nothing was written after it, so every tree row between that
@@ -271,20 +275,31 @@ impl ActiveBranchScan {
             if let Some(parent_id) = lineage.parent_id.clone() {
                 self.prompt_parent_rows.push((offset, parent_id.clone()));
                 if self.prompt_parents.contains(&parent_id) {
-                    let offsets = self.subtree_offsets(&lineage.id);
-                    let dropped: HashSet<u64> = offsets.iter().copied().collect();
-                    self.kept_tree_rows
-                        .retain(|(offset, _)| !dropped.contains(offset));
-                    return BranchVerdict::DropSubtree { offsets };
+                    return self.drop_subtree(&lineage.id);
                 }
                 if !self.row_offset.contains_key(&parent_id) {
                     self.unresolved.insert(parent_id.clone());
                 }
                 self.prompt_parents.insert(parent_id);
             }
+        } else if lineage.answer
+            && lineage
+                .parent_id
+                .as_ref()
+                .is_some_and(|parent_id| self.prompt_parents.contains(parent_id))
+        {
+            return self.drop_subtree(&lineage.id);
         }
         self.kept_tree_rows.push((offset, lineage.id.clone()));
         BranchVerdict::Keep
+    }
+
+    fn drop_subtree(&mut self, root: &str) -> BranchVerdict {
+        let offsets = self.subtree_offsets(root);
+        let dropped: HashSet<u64> = offsets.iter().copied().collect();
+        self.kept_tree_rows
+            .retain(|(offset, _)| !dropped.contains(offset));
+        BranchVerdict::DropSubtree { offsets }
     }
 
     /// Id of the newest row that survived, which is the row an ordinary next

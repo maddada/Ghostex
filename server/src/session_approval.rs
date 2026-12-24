@@ -54,7 +54,11 @@ pub fn session_holds_approval_card(session: &Value, generated_at: &str) -> bool 
 fn stored_approval_card(session: &Value) -> bool {
     session_chat_prompt_setting(session)
         .and_then(|stored| parse_stored_session_chat_prompt(&stored))
-        .is_some_and(|prompt| matches!(prompt, SessionChatInteractivePrompt::Approval { .. }))
+        .is_some_and(|prompt| {
+            matches!(prompt, SessionChatInteractivePrompt::Approval { .. })
+                // The user asked for the red dot on this one (model_switch_question.rs).
+                || crate::model_switch_question::is_model_switch_question(&prompt)
+        })
 }
 
 /// Runtime-settings key holding the `detectedAt` of the approval the session's screen shows.

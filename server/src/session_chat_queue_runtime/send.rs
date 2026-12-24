@@ -1414,6 +1414,17 @@ async fn send_session_chat_message_to_agent(
                 return Err(refusal);
             }
         }
+        // The user's own message while a safety check's card waits is their answer to it: what was
+        // stopped leaves the chat first, so it can't stop this message too.
+        if source == SessionChatMessageSource::Composer && draft_version.is_some() {
+            crate::model_switch_question::take_back::go_back(state, &target).await?;
+        }
+        if crate::session_chat_rewind::rewind_in_flight(&target.project_id, &target.session_id) {
+            return Err(DomainStateError {
+                code: crate::session_chat_send_wake::SESSION_CHAT_AGENT_BUSY,
+                message: "This chat is going back to an earlier message; this message is queued until it has.".to_string(),
+            });
+        }
         let acp_now_iso = chrono::Utc::now().to_rfc3339();
         // Keep strict FIFO order: if an earlier send is already queued for this Native session,
         // queue this normal send behind it rather than jumping ahead.
@@ -1496,6 +1507,14 @@ async fn send_session_chat_message_to_agent(
         .await
         {
             Ok(_) => {
+                if !ghostex_note {
+                    crate::session_chat_send::remember_claude_sent_pictures(
+                        &target.project_id,
+                        &target.session_id,
+                        text,
+                        image_paths,
+                    );
+                }
                 // The message a sign-in failure ate goes out once more after the chat's sign-in.
                 crate::session_chat_agent_sign_in::remember_sent(
                     &target.session,

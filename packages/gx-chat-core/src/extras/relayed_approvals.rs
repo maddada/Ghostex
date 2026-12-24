@@ -563,6 +563,24 @@ fn body_and_cut(card: &Value) -> (CardBody, Vec<crate::questions::approval_text:
             let asked = prompt
                 .as_ref()
                 .and_then(|prompt| prompt.questions().first());
+            // A safety check's card says it in its own words, with nothing to show as code.
+            if let Some(asked) = asked.filter(|_| {
+                crate::questions::model_switch::is_model_switch(
+                    prompt.as_ref().and_then(InteractivePrompt::tool_use_id),
+                )
+            }) {
+                return (
+                    (
+                        "Safety check".to_string(),
+                        asked.header.clone().unwrap_or_default(),
+                        asked.question.clone(),
+                        String::new(),
+                        String::new(),
+                        Value::Null,
+                    ),
+                    Vec::new(),
+                );
+            }
             let question = asked
                 .map(|question| question.question.clone())
                 .unwrap_or_default();

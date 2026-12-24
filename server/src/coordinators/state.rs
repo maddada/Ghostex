@@ -322,7 +322,7 @@ pub fn thread_needs_user_approval(session: &Value) -> bool {
         // approvals ahead of advisory screen notices (usage limits, questions, exited agents) so
         // a lingering banner never masks a live hook approval or Connectors card.
         if matches!(prompt, SessionChatInteractivePrompt::Approval { .. })
-            || crate::connectors::is_connector_card(&prompt)
+            || super::is_users_card(&prompt)
         {
             return true;
         }
@@ -393,7 +393,7 @@ pub fn thread_wait_info(session: &Value, state: ThreadState) -> Option<ThreadWai
     // (lingering usage-limit banners, screen questions, exited notices).
     if let Some(prompt) = stored_prompt.as_ref().filter(|prompt| {
         matches!(prompt, SessionChatInteractivePrompt::Approval { .. })
-            || crate::connectors::is_connector_card(prompt)
+            || super::is_users_card(prompt)
     }) {
         return Some(ThreadWaitInfo {
             kind: ThreadWaitKind::Approval,
@@ -952,7 +952,7 @@ impl ThreadScreenWait {
         let prompt = prompt?;
         let summary = prompt_summary(prompt);
         let approval = matches!(prompt, SessionChatInteractivePrompt::Approval { .. })
-            || crate::connectors::is_connector_card(prompt);
+            || super::is_users_card(prompt);
         Some(Self {
             prompt: ThreadPrompt {
                 key: format!("screen:{}", stored_prompt_key(&summary)),

@@ -117,7 +117,7 @@ pub fn relay_card(session: &Value) -> Option<Value> {
             .and_then(Value::as_str)
             == Some(crate::session_chat_omp_blocking::OMP_TOOL_APPROVAL_TITLE);
     let (kind, key) = match &stored {
-        Some(prompt) if crate::connectors::is_connector_card(prompt) => (
+        Some(prompt) if is_users_card(prompt) => (
             "connector",
             short_hash(stored_text.as_deref().unwrap_or_default()),
         ),
@@ -930,6 +930,13 @@ pub fn refuse_agent_answer(
     Some(refused(
         "Only the user can answer this thread's approval: it is waiting on its card in the coordinator's chat. Tell the user it is there; never answer it for them.",
     ))
+}
+
+/// Whether a question card is the user's to answer, never the coordinator's: a Connectors card, or
+/// Claude asking whether another model may carry on (model_switch_question.rs).
+pub(crate) fn is_users_card(prompt: &SessionChatInteractivePrompt) -> bool {
+    crate::connectors::is_connector_card(prompt)
+        || crate::model_switch_question::is_model_switch_question(prompt)
 }
 
 /// Whether `kind` is an answer a relayed card sends (an approval's pick, not a plain message).

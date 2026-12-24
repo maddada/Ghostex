@@ -34,6 +34,12 @@ mod codex;
 #[path = "session_chat_rewind_native.rs"]
 mod native;
 
+#[path = "session_chat_rewind_step.rs"]
+mod step;
+
+pub(crate) use native::{go_back_to, rewind_in_flight};
+pub(crate) use step::{stopped_at, StoppedAt, StoppedPart};
+
 #[cfg(test)]
 #[path = "session_chat_rewind_tests.rs"]
 mod tests;

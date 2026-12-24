@@ -8881,5 +8881,12 @@
  "Approval cards wait for you.": "Kartu persetujuan menunggu Anda.",
  "Autopilot approves only safe steps inside the project, such as edits, tests and local commits. It declines hard limits, and other cards wait for you.": "Autopilot hanya menyetujui langkah aman di dalam proyek, seperti pengeditan, pengujian, dan commit lokal. Batas keras ditolak, dan kartu lainnya menunggu Anda.",
  "Autopilot approves what an agent asks for as soon as the card shows. It declines the hard limits you haven't turned on in Settings > Agent Permissions.": "Autopilot menyetujui permintaan agen begitu kartunya muncul. Batas keras yang belum Anda nyalakan di Pengaturan > Izin Agen akan ditolak.",
- "On by default. While Autopilot is on, it answers an agent's approval card as soon as it shows: it approves what the agent asks for and declines the hard limits you haven't turned on in Settings > Agent Permissions. Off leaves every approval card for you.": "Menyala secara default. Selama Autopilot menyala, kartu persetujuan agen dijawab begitu muncul: Autopilot menyetujui permintaan agen dan menolak batas keras yang belum Anda nyalakan di Pengaturan > Izin Agen. Jika dimatikan, semua kartu persetujuan menunggu Anda."
+ "On by default. While Autopilot is on, it answers an agent's approval card as soon as it shows: it approves what the agent asks for and declines the hard limits you haven't turned on in Settings > Agent Permissions. Off leaves every approval card for you.": "Menyala secara default. Selama Autopilot menyala, kartu persetujuan agen dijawab begitu muncul: Autopilot menyetujui permintaan agen dan menolak batas keras yang belum Anda nyalakan di Pengaturan > Izin Agen. Jika dimatikan, semua kartu persetujuan menunggu Anda.",
+ "A safety check stopped {model}": "Pemeriksaan keamanan menghentikan {model}",
+ "{model} was stopped again": "{model} dihentikan lagi",
+ "Your message is back in the chat box. Change it and send it again, or choose another way.": "Pesan Anda kembali ada di kotak chat. Ubah lalu kirim lagi, atau pilih cara lain.",
+ "The last step was taken back. Everything before it is still there.": "Langkah terakhir dibatalkan. Semua yang sebelumnya masih ada.",
+ "This can happen with harmless work. Send a new message, or choose another way.": "Ini bisa terjadi pada pekerjaan yang tidak berbahaya. Kirim pesan baru, atau pilih cara lain.",
+ "Something earlier in this chat may be the reason. A new chat starts without it.": "Penyebabnya mungkin sesuatu yang lebih awal di chat ini. Chat baru dimulai tanpa hal itu.",
+ "Use {model}": "Gunakan {model}"
 }

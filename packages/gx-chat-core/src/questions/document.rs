@@ -108,8 +108,10 @@ pub fn document_with(
     };
 
     let card = gates::card_projection(state, prompt.as_ref());
+    into.safety_stop = crate::questions::model_switch::project(state);
     into.question_card = QuestionCard {
-        visible: gates::question_card_visible(state, prompt.as_ref(), notice.as_ref()),
+        visible: into.safety_stop.is_none()
+            && gates::question_card_visible(state, prompt.as_ref(), notice.as_ref()),
         question_index: card.index as u32,
         controls: question_answer_controls(
             &card.drafts,

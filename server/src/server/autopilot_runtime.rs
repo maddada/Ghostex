@@ -1454,6 +1454,7 @@ pub(super) async fn answer_with_picks(
             .and_then(|stored| {
                 crate::session_chat_interactive::parse_stored_session_chat_prompt(&stored)
             })
+            .filter(|prompt| !crate::model_switch_question::is_model_switch_question(prompt))
     };
     if let Some(crate::session_chat_interactive::SessionChatInteractivePrompt::Question {
         questions,

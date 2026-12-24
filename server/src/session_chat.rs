@@ -711,6 +711,8 @@ pub struct TranscriptLineage {
     /// Set only on an explicit `last-prompt` row, which carries no `uuid` and
     /// is never part of the tree itself.
     pub leaf_marker: Option<TranscriptLeafMarker>,
+    /// A row of the agent's own answer (its words or a tool it calls).
+    pub answer: bool,
 }
 
 /// `(line, fallback_id)` — queue rows carry no `uuid`, so they are identified

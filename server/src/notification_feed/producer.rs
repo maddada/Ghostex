@@ -165,7 +165,10 @@ fn approval_body(activity: &Map<String, Value>) -> Option<String> {
             }
             _ => format!("Waiting for your approval: {}", visible(&tool)),
         }),
-        SessionChatInteractivePrompt::Question { .. } => None,
+        // A safety check stopped Claude (model_switch_question.rs): the card's own title.
+        prompt @ SessionChatInteractivePrompt::Question { .. } => {
+            crate::model_switch_question::card_title(&prompt).map(str::to_string)
+        }
     }
 }
 

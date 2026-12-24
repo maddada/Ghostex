@@ -39,6 +39,7 @@ use super::spec::{
     build_acp_server_argv, build_ghostex_claude_settings_json, transcript_path_for_session,
     validated_ghostex_prompt_file, AcpAgentSpec,
 };
+use crate::model_switch_question;
 
 /// How long the chat's Native host trusts gxserver's last answer on what it was handed to read.
 const HANDED_READS_CACHE: Duration = Duration::from_secs(5);
@@ -210,6 +211,28 @@ impl ClaudeTransport {
         self.write_json(&msg)
     }
 
+    /// Answers a question Claude itself asks (`request_user_dialog`).
+    fn control_respond_dialog(&self, request_id: &str, answer: Value) -> Result<(), String> {
+        self.write_json(&json!({
+            "type": "control_response",
+            "response": {
+                "subtype": "success",
+                "request_id": request_id,
+                "response": answer,
+            }
+        }))
+    }
+
+    /// Lets go of a request nobody answered.
+    fn control_drop_request(&self, request: &PendingClaudeRequest, message: &str) {
+        let tool_use_id = request.tool_use_id.as_deref();
+        let _ = if model_switch_question::is_model_switch_id(tool_use_id) {
+            self.control_respond_dialog(&request.request_id, model_switch_question::cancelled())
+        } else {
+            self.control_respond_deny(&request.request_id, message, false, tool_use_id)
+        };
+    }
+
     fn spool_event(&self, event: &Value) {
         if let Ok(mut spool) = self.spool.lock() {
             spool.append(event);
@@ -270,7 +293,7 @@ impl PendingClaudeRequest {
                                 "question": q.get("question").and_then(Value::as_str).unwrap_or("Choose an option."),
                                 "header": q.get("header").and_then(Value::as_str).unwrap_or("Question"),
                                 "multiSelect": q.get("multiSelect").and_then(Value::as_bool).unwrap_or(false),
-                                "allowCustom": true,
+                                "allowCustom": q.get("allowCustom").and_then(Value::as_bool).unwrap_or(true),
                                 "options": options,
                             })
                         })
@@ -355,6 +378,8 @@ struct ClaudeState {
     current_effort: Option<String>,
     available_models: Value,
     pending_requests: VecDeque<PendingClaudeRequest>,
+    /// How often a safety check stopped this chat (model_switch_question.rs).
+    safety_stops: u32,
     live_stream_text: String,
     live_stream_started_at: Option<String>,
     live_thought_text: String,
@@ -439,6 +464,7 @@ impl ClaudeState {
             current_effort: initial_effort,
             available_models: Value::Array(Vec::new()),
             pending_requests: VecDeque::new(),
+            safety_stops: 0,
             live_stream_text: String::new(),
             live_stream_started_at: None,
             live_thought_text: String::new(),
@@ -1156,12 +1182,7 @@ fn cancel_all_pending_claude(transport: &ClaudeTransport, state: &Mutex<ClaudeSt
         s.pending_requests.drain(..).collect()
     };
     for req in drained {
-        let _ = transport.control_respond_deny(
-            &req.request_id,
-            "Cancelled by user.",
-            false,
-            req.tool_use_id.as_deref(),
-        );
+        transport.control_drop_request(&req, "Cancelled by user.");
     }
 }
 
@@ -1270,9 +1291,14 @@ fn claude_launch(
     }
     // Synthesize Ghostex's own `--settings` JSON strictly from server-generated fields (never
     // from untrusted command strings, never containing hooks, command helpers, or allow rules).
-    if let Some(settings_json) =
-        build_ghostex_claude_settings_json(&parsed.profile, Some(cwd), effort, false, true)
-    {
+    if let Some(settings_json) = build_ghostex_claude_settings_json(
+        &parsed.profile,
+        &acp_envs,
+        Some(cwd),
+        effort,
+        false,
+        true,
+    ) {
         argv.push("--settings".to_string());
         argv.push(settings_json);
     }
@@ -1737,6 +1763,41 @@ fn spawn_and_init_claude(
                                 if was_empty {
                                     act_out.sync();
                                 }
+                            } else if let Some(input) = (subtype == "request_user_dialog"
+                                && req.get("dialog_kind").and_then(Value::as_str)
+                                    == Some(model_switch_question::DIALOG_KIND))
+                            .then(|| req.get("payload"))
+                            .flatten()
+                            .and_then(|payload| {
+                                let (again, chat) = {
+                                    let mut s = st_out.lock().unwrap_or_else(|p| p.into_inner());
+                                    s.safety_stops += 1;
+                                    (s.safety_stops > 1, s.native_session_id.clone())
+                                };
+                                let part = chat.and_then(|id| {
+                                    model_switch_question::take_back::part_to_take_back(&id)
+                                });
+                                model_switch_question::card_input(payload, again, part.as_ref())
+                            }) {
+                                println!(
+                                    "\r\n[Claude Native] A safety check stopped Claude. Waiting for the user to carry on with another model or stop."
+                                );
+                                let _ = std::io::stdout().flush();
+                                let pending = PendingClaudeRequest {
+                                    tool_use_id: Some(model_switch_question::tool_use_id(&req_id)),
+                                    request_id: req_id,
+                                    tool_name: "AskUserQuestion".to_string(),
+                                    summary: String::new(),
+                                    raw_input: input,
+                                    reason: None,
+                                    is_question: true,
+                                };
+                                st_out
+                                    .lock()
+                                    .unwrap_or_else(|p| p.into_inner())
+                                    .pending_requests
+                                    .push_back(pending);
+                                act_out.sync();
                             } else if subtype == "elicitation" {
                                 // An MCP server asked for input Native chat cannot show yet.
                                 // Cancel it (the server goes on without the answer) instead of
@@ -1759,6 +1820,20 @@ fn spawn_and_init_claude(
                                         "error": format!("Unsupported control request: {subtype}"),
                                     }
                                 }));
+                            }
+                        }
+                        // Claude took back something it asked.
+                        "control_cancel_request" => {
+                            let withdrawn = msg.get("request_id").and_then(Value::as_str);
+                            let changed = {
+                                let mut s = st_out.lock().unwrap_or_else(|p| p.into_inner());
+                                let before = s.pending_requests.len();
+                                s.pending_requests
+                                    .retain(|p| Some(p.request_id.as_str()) != withdrawn);
+                                s.pending_requests.len() != before
+                            };
+                            if changed {
+                                act_out.sync();
                             }
                         }
                         "rate_limit_event" => super::live_rate_limits::claude_event(&msg),
@@ -2307,12 +2382,7 @@ fn spawn_and_init_claude(
                                 return;
                             }
                             for req in orphaned {
-                                let _ = t_out.control_respond_deny(
-                                    &req.request_id,
-                                    "Turn ended.",
-                                    false,
-                                    req.tool_use_id.as_deref(),
-                                );
+                                t_out.control_drop_request(&req, "Turn ended.");
                             }
                             if retrying_auth {
                                 println!(
@@ -2345,9 +2415,13 @@ fn spawn_and_init_claude(
 
     // 1. Initialize Claude control protocol.
     let mut resolved_default_to_apply: Option<String> = None;
-    let init_permission_mode: Option<String> = match transport
-        .control_request(json!({ "subtype": "initialize" }), CLAUDE_INIT_TIMEOUT)
-    {
+    let init_permission_mode: Option<String> = match transport.control_request(
+        json!({
+            "subtype": "initialize",
+            "supportedDialogKinds": [model_switch_question::DIALOG_KIND],
+        }),
+        CLAUDE_INIT_TIMEOUT,
+    ) {
         Ok(init_resp) => {
             use ghostex_gx_chat_core::menus::catalog::{
                 family_and_version, is_placeholder_model_label, is_placeholder_model_value,
@@ -3337,7 +3411,13 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                         } else {
                             s.pending_requests
                                 .iter()
-                                .position(|p| p.is_question)
+                                .position(|p| {
+                                    // Which model goes on is answered by name only.
+                                    p.is_question
+                                        && !model_switch_question::is_model_switch_id(
+                                            p.tool_use_id.as_deref(),
+                                        )
+                                })
                                 .and_then(|idx| s.pending_requests.remove(idx))
                         }
                     };
@@ -3345,22 +3425,29 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                         ep.ack(id, false, Value::Null, Some("NO_PENDING_QUESTION"));
                         continue;
                     };
-                    let res = if let Some(updated_input) =
-                        build_ask_user_answers(&req.raw_input, &selections)
-                    {
-                        proc.transport.control_respond_allow(
-                            &req.request_id,
-                            updated_input,
-                            req.tool_use_id.as_deref(),
-                        )
-                    } else {
-                        proc.transport.control_respond_deny(
-                            &req.request_id,
-                            "User dismissed the question.",
-                            false,
-                            req.tool_use_id.as_deref(),
-                        )
-                    };
+                    let res =
+                        if model_switch_question::is_model_switch_id(req.tool_use_id.as_deref()) {
+                            proc.transport.control_respond_dialog(
+                                &req.request_id,
+                                model_switch_question::picked(&selections)
+                                    .unwrap_or_else(model_switch_question::cancelled),
+                            )
+                        } else if let Some(updated_input) =
+                            build_ask_user_answers(&req.raw_input, &selections)
+                        {
+                            proc.transport.control_respond_allow(
+                                &req.request_id,
+                                updated_input,
+                                req.tool_use_id.as_deref(),
+                            )
+                        } else {
+                            proc.transport.control_respond_deny(
+                                &req.request_id,
+                                "User dismissed the question.",
+                                false,
+                                req.tool_use_id.as_deref(),
+                            )
+                        };
                     match res {
                         Ok(()) => {
                             activity.sync();

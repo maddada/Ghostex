@@ -197,6 +197,9 @@ pub(crate) fn dispatch_agent_http_blocking(
                 ) {
                     if card_stored {
                         crate::autopilot::card::card_stored(project_id, session_id);
+                        crate::model_switch_question::take_back::card_stored(
+                            state, project_id, session_id,
+                        );
                         super::never_stop::card_stored(state, project_id, session_id);
                     }
                     crate::autopilot::signal_turn_ended(project_id, session_id);
