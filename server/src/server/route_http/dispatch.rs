@@ -982,6 +982,11 @@ async fn route_http_unboxed(
     ) {
         return response;
     }
+    if let Some(refusal) =
+        crate::flow_agent::refused_request(&state, &caller, &endpoint.path, &body_json)
+    {
+        return crate::connected_computers::peer_refusal("forbidden", refusal.into(), request_id);
+    }
     // Route capabilities and the owner's signed approval for sensitive actions (#495).
     if let Some(response) =
         super::super::security_gates::gate(&state, &caller, &endpoint.path, &request_id, &body_json)

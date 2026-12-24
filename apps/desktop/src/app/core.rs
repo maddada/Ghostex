@@ -159,6 +159,10 @@ pub struct GhostexGpuiApp {
     /// `start_waiting_parked_browser_pages` once it can, whichever tab is in front by then. Kept
     /// apart from `pending_parked_browser_opens`, which only names the tab to show. Runtime only.
     pub(crate) waiting_parked_browser_pages: HashSet<(String, BrowserTabId)>,
+    /// The frame a page opened in the background gets (`size_background_browser_page`), with the
+    /// window's scale, as of the last render. A windowless page is made at it: Chromium takes no
+    /// new size for one that is hidden, which stayed 1x1 for the agent driving it.
+    pub(crate) background_page_frame: Option<(Bounds<Pixels>, f32)>,
     pub(crate) browser_tabs_project_epoch: u64,
     /*
     CDXC:Browser 2026-08-26:
@@ -386,6 +390,8 @@ pub struct GhostexGpuiApp {
     /// Claude is on in this window, with the layout to put back when it goes off
     /// (`app/claude_web/takeover.rs`).
     pub(crate) claude_takeover: Option<crate::app::claude_web::ClaudeTakeover>,
+    /// The strip of chats this window shows instead of its work area (app/islands/).
+    pub(crate) islands: crate::app::islands::Islands,
     /// The Agents Hub the rail's takeover draws in the sessions column, made the first time it shows
     /// (agents_hub_modal_lifecycle.rs `agents_hub_takeover_view`).
     pub(crate) agents_hub_takeover: Option<Entity<crate::app::window::GpuiAgentsHubModalWindow>>,

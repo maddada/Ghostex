@@ -693,13 +693,24 @@ fn leave_clipboard_key_to_page(_os_event: SurfaceKeyOsEvent<'_>) -> Option<usize
 
 /// macOS: the press a key event comes from and the Cmd+X/C/V edit command it stands for.
 #[cfg(target_os = "macos")]
-fn clipboard_key_press(os_event: SurfaceKeyOsEvent<'_>) -> Option<(usize, CefEditCommand)> {
-    let command = platform::clipboard_edit_command_for_native_event(os_event)?;
-    Some((os_event as usize, command))
+fn clipboard_key_press(os_event: &SurfaceKeyOsEvent<'_>) -> Option<(usize, CefEditCommand)> {
+    let command = platform::clipboard_edit_command_for_native_event(*os_event)?;
+    Some((*os_event as usize, command))
+}
+
+#[cfg(target_os = "macos")]
+fn main_menu_takes(os_event: SurfaceKeyOsEvent<'_>) -> bool {
+    platform::main_menu_takes_key_event(os_event)
+}
+
+/// Only macOS has a menu that keys go to.
+#[cfg(not(target_os = "macos"))]
+fn main_menu_takes(_os_event: SurfaceKeyOsEvent<'_>) -> bool {
+    false
 }
 
 #[cfg(not(target_os = "macos"))]
-fn clipboard_key_press(_os_event: SurfaceKeyOsEvent<'_>) -> Option<(usize, CefEditCommand)> {
+fn clipboard_key_press(_os_event: &SurfaceKeyOsEvent<'_>) -> Option<(usize, CefEditCommand)> {
     None
 }
 
@@ -732,7 +743,7 @@ wrap_keyboard_handler! {
             if let Some(clipboard_keys) = &self.page_clipboard_keys
                 && let (Some(browser), Some(event)) = (browser.as_deref(), event)
                 && event.type_ == KeyEventType::RAWKEYDOWN
-                && let Some((key, command)) = clipboard_key_press(os_event)
+                && let Some((key, command)) = clipboard_key_press(&os_event)
                 && clipboard_keys.take(key)
             {
                 // Answered here, so CEF does not offer the chord to the main menu as well.
@@ -746,16 +757,18 @@ wrap_keyboard_handler! {
             // that types the letter. Plain typing the page left alone, and every CHAR and key up,
             // is answered here and never reaches a menu; key downs a shortcut could be (Command,
             // Control, Alt, Fn, the F keys, Escape, noted in page_keys.rs) still go on to the
-            // menu and GPUI, so Fn+D still dictates and Command chords still work.
+            // menu, so Fn+D still dictates, or else to GPUI. Not to both: a 0 here offered the
+            // menu each of them after GPUI had been given it as well, and one Cmd+W closed two tabs.
             if self.windowless
                 && let (Some(browser), Some(event)) = (browser, event)
             {
                 if event.type_ != KeyEventType::RAWKEYDOWN {
                     return 1;
                 }
-                if !page_key_unhandled(browser.identifier(), event.windows_key_code) {
-                    return 1;
-                }
+                page_key_unhandled(browser.identifier(), event.windows_key_code, || {
+                    main_menu_takes(os_event)
+                });
+                return 1;
             }
             0
         }

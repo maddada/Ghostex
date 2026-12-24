@@ -80,7 +80,8 @@ impl GhostexGpuiApp {
         }
         let started = Instant::now();
         let plan = if delayed_send {
-            plan_delayed_send_action(self.gx_store.sidebar_list.view(), command)
+            let view = self.gx_store_view_for_row(command["sessionId"].as_str());
+            plan_delayed_send_action(view, command)
         } else if agent_run {
             plan_agent_run(self.gx_store.sidebar_list.view(), command)
         } else if group_working {

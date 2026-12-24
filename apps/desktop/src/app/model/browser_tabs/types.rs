@@ -144,6 +144,9 @@ pub(crate) struct BrowserTab {
     pub(crate) runtime_favicon_url: Option<String>,
     pub(crate) runtime_favicon_image: Option<BrowserFaviconImage>,
     pub(crate) runtime_favicon_fetch: Option<BrowserFaviconFetchSource>,
+    /// It was sent to another address and the page there has not come yet. The page it leaves can
+    /// still report its title and icon, which would be shown, and its icon kept, for the next site.
+    pub(crate) runtime_is_leaving: bool,
     pub(crate) runtime_is_loading: bool,
     pub(crate) runtime_can_go_back: bool,
     pub(crate) runtime_can_go_forward: bool,

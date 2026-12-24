@@ -760,7 +760,7 @@ fn claude_result_is_interrupted(
 /// What a Claude `result`'s `terminal_reason` means when the turn ended without finishing, or
 /// `None` for a normal end (`completed`, the abort reasons, or a reason this build does not know).
 fn claude_terminal_reason_error(reason: &str) -> Option<&'static str> {
-    const CONTEXT_FULL: &str = "Claude stopped: the conversation no longer fits the model's context window. Run /compact or start a new chat.";
+    const CONTEXT_FULL: &str = "This chat is full. Compact it or start a new chat to keep going.";
     Some(match reason {
         "api_error" => "Claude gave up after repeated API errors.",
         "malformed_tool_use_exhausted" => "Claude gave up after repeated malformed tool calls.",

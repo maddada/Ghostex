@@ -335,6 +335,10 @@ impl GhostexGpuiApp {
                     }
                 }
             }
+            #[cfg(not(ghostex_web))]
+            if self.islands_on() {
+                self.flow_more_menu(rows);
+            }
             // A submenu every row of which is switched off has nothing to open.
             rows.retain(|row| {
                 row.get("children")
@@ -600,8 +604,29 @@ impl GhostexGpuiApp {
                 size: window.viewport_size(),
             }
         } else {
-            self.native_sidebar.bounds
+            // A menu of another area has that area, which nothing native covers.
+            let menu = self.native_sidebar.menu.as_ref();
+            menu.and_then(|menu| menu.region)
+                .unwrap_or(self.native_sidebar.bounds)
         }
+    }
+
+    /// Whether the pointer is on the open menu, where the menu's own window draws it.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn pointer_on_native_sidebar_menu(&self, cx: &mut gpui::Context<Self>) -> bool {
+        let Some(menu) = &self.native_sidebar.menu else {
+            return false;
+        };
+        let pointer = menu
+            .window
+            .update(cx, |_, window, _| window.mouse_position());
+        let area = menu.region.unwrap_or(self.native_sidebar.bounds);
+        pointer.is_ok_and(|pointer| {
+            menu.panels.iter().enumerate().any(|(index, panel)| {
+                let place = panel.bounds(area, menu.scale, index > 0);
+                place.contains(&pointer)
+            })
+        })
     }
 
     pub(crate) fn dismiss_native_sidebar_menu(&mut self, cx: &mut gpui::Context<Self>) {
@@ -836,7 +861,10 @@ impl GhostexGpuiApp {
             self.open_native_sidebar_snooze_picker(panel_index, command, window, cx);
             return;
         }
-        let sidebar = self.native_sidebar.bounds;
+        let menu = self.native_sidebar.menu.as_ref();
+        let sidebar = menu
+            .and_then(|menu| menu.region)
+            .unwrap_or(self.native_sidebar.bounds);
         let submenu_room = self.native_sidebar_submenu_room(window);
         let arming = self.native_sidebar.next_menu_request + 1;
         let Some(menu) = self.native_sidebar.menu.as_mut() else {

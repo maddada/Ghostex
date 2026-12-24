@@ -1,0 +1,391 @@
+//! Pages opened while the window shows Islands: from a link in a chat or a terminal, by a page, by an
+//! agent (`ghostex browser open`) or new. Each is an island right of what it came from, where
+//! today's window goes to its Browser.
+
+use ghostex_gx_core::{DEFAULT_BROWSER_LAUNCH_URL, MachineId, SessionKey};
+use ghostex_islands_core::{Content, ContentId, LaneId, Row};
+use gpui::{App, Context};
+
+use super::chats::workspace_project_id;
+use super::page_bar::{PageAsked, PageWish};
+use super::pages::PageKey;
+use crate::GhostexGpuiApp;
+use crate::app::helpers::*;
+use crate::app::model::*;
+use crate::app::workspace_events::link_needs_system_browser;
+use crate::cef;
+
+/// Where a page opens.
+pub(super) enum Near {
+    /// Right of this, or of the focused island when it is not open.
+    Island(Option<ContentId>),
+    /// In this lane, which may have nothing open yet, with the order of all.
+    Lane(Row, Vec<LaneId>),
+}
+
+impl GhostexGpuiApp {
+    /// Takes a page that today's window would open in its Browser. `false` when this window shows
+    /// that one, or nothing says whose project the page is of.
+    pub(crate) fn islands_open_link(
+        &mut self,
+        message: &GpuiSidebarOpenBrowserUrlMessage,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.islands_on() && self.islands_take_link(message, Near::Island(None), cx)
+    }
+
+    /// The same for a link of a session, which goes beside it, or in its lane when it is not open.
+    pub(crate) fn islands_open_session_link(
+        &mut self,
+        message: &GpuiSidebarOpenBrowserUrlMessage,
+        session: &SessionKey,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.islands_on() {
+            return false;
+        }
+        let mut message = message.clone();
+        message.project_id = Some(workspace_project_id(session));
+        if link_needs_system_browser(&message, session.machine.remote_id()) {
+            if let Some(url) = normalize_address(&message.url) {
+                let _ = gpui_open_external_http_url(&url);
+            }
+            return true;
+        }
+        let near = self.near_session(session, cx);
+        self.islands_take_link(&message, near, cx)
+    }
+
+    fn near_session(&mut self, session: &SessionKey, cx: &mut Context<Self>) -> Near {
+        if let Some(island) = self.islands.contents.id_of(session) {
+            return Near::Island(Some(island));
+        }
+        if self.gx_store.core.presentation().session(session).is_none() {
+            return Near::Island(None);
+        }
+        let (row, order) = self.islands_row_for(session, None, cx);
+        Near::Lane(row, order)
+    }
+
+    fn islands_take_link(
+        &mut self,
+        message: &GpuiSidebarOpenBrowserUrlMessage,
+        near: Near,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let project = message.project_id.clone();
+        let Some(project) = project.or_else(|| self.island_page_project()) else {
+            return false;
+        };
+        if message.is_new_browser_tab() {
+            self.islands_new_page(Some(project), cx);
+        } else if let Some(url) = normalize_address(&message.url) {
+            self.islands_open_page(project, url, message.reuse, near, true, cx);
+        }
+        true
+    }
+
+    /// The project a link is of that names none.
+    pub(crate) fn islands_link_project(
+        &self,
+        message: &GpuiSidebarOpenBrowserUrlMessage,
+    ) -> Option<String> {
+        let named = message.from_quick_header || !self.islands_on();
+        (!named).then(|| self.island_page_project()).flatten()
+    }
+
+    /// Show, on the notice that an agent opened a page: it opens beside that agent's chat, as the
+    /// agent has it now. `false` when there is no such page.
+    pub(crate) fn islands_show_agent_page(
+        &mut self,
+        message: &GpuiSidebarOpenBrowserUrlMessage,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let project = message.project_id.clone().filter(|_| self.islands_on());
+        let Some((project, url)) = project.zip(normalize_address(&message.url)) else {
+            return false;
+        };
+        let site = browser_url_origin_key(&url);
+        let pages = self.browser_agent_pages.iter().filter_map(|(agent, page)| {
+            let tab = self.browser_tabs_of(&page.0)?.tab(page.1)?;
+            let same = page.0 == project && browser_url_origin_key(&tab.url) == site;
+            same.then_some((agent, tab))
+        });
+        let Some((agent, tab)) = pages.max_by_key(|(_, tab)| tab.url == url) else {
+            return false;
+        };
+        let tab = tab.id;
+        let near = match session_of_agent(agent, &project) {
+            Some(session) => self.near_session(&session, cx),
+            None => Near::Island(None),
+        };
+        self.islands_put_page(PageKey { project, tab }, near, true, cx);
+        true
+    }
+
+    /// Opens a page for an agent, which the user has not asked to see: it runs and is in no island
+    /// (`open_browser_url_in_background`).
+    pub(crate) fn islands_open_unseen_page(
+        &mut self,
+        project: &str,
+        url: String,
+        reuse: GpuiBrowserRendererOpenReuse,
+        agent_tab: Option<BrowserTabId>,
+        cx: &mut Context<Self>,
+    ) -> Option<BrowserTabId> {
+        let machine = gpui_remote_project_reference_from_project_id(project)
+            .map(|project| project.remote_machine_id);
+        let machine = machine.as_deref();
+        let tabs = self.browser_tabs_of(project);
+        let known = tabs
+            .and_then(|tabs| tabs.agent_background_open_reuse_tab(agent_tab, &url, reuse, machine));
+        let page_of = |tab| PageKey {
+            project: project.to_string(),
+            tab,
+        };
+        if let Some(page) = known.map(page_of) {
+            let id = self.islands.contents.id_of_page(&page);
+            let seen = id.is_some_and(|id| !self.islands.unseen.contains(&id));
+            if !seen {
+                let page = self.islands_run_unseen(page, cx);
+                let wish = PageWish::Go(url);
+                self.island_page_asked(&PageAsked { page, wish }, cx);
+                return known;
+            }
+            // What the user has before them stays as it is.
+            if self
+                .island_page_tab(&page)
+                .is_some_and(|tab| tab.url == url)
+            {
+                return known;
+            }
+        }
+        let tab = self.add_project_page(project, url)?;
+        self.islands_run_unseen(page_of(tab), cx);
+        self.persist_shell_layout_state();
+        Some(tab)
+    }
+
+    fn islands_run_unseen(&mut self, page: PageKey, cx: &mut Context<Self>) -> ContentId {
+        let id = self.islands.contents.page_opened(page).id;
+        self.islands.unseen.insert(id);
+        self.run_unseen_island_pages(cx);
+        id
+    }
+
+    /// A new page, with its address to be typed.
+    pub(crate) fn islands_new_page(&mut self, project: Option<String>, cx: &mut Context<Self>) {
+        if gpui_titlebar_mode_hidden_from_settings(TitlebarMode::Browser) {
+            return;
+        }
+        let Some(project) = project.or_else(|| self.island_page_project()) else {
+            return;
+        };
+        let page = self.islands_open_page(
+            project,
+            DEFAULT_BROWSER_LAUNCH_URL.to_string(),
+            GpuiBrowserRendererOpenReuse::None,
+            Near::Island(None),
+            true,
+            cx,
+        );
+        let Some(page) = page else {
+            return;
+        };
+        self.defer_in_main_window(cx, move |app, window, cx| {
+            let stage = app.islands_stage(cx);
+            stage.update(cx, |stage, cx| {
+                stage.edit_address(page.id, true, window, cx)
+            });
+        });
+    }
+
+    /// Goes to a tab of a project's Browser, for a notification its page posted.
+    pub(crate) fn islands_show_browser_tab(
+        &mut self,
+        project: String,
+        tab: BrowserTabId,
+        cx: &mut Context<Self>,
+    ) {
+        let near = Near::Island(None);
+        self.islands_put_page(PageKey { project, tab }, near, true, cx);
+    }
+
+    /// Opens a page. With `go` it gets the focus.
+    ///
+    /// `reuse` is what it is for today's window, among the pages of that lane: one at the address or,
+    /// when the site is enough, on the same site is taken there instead. A tab of the project's
+    /// Browser at the address that no island shows is that page too.
+    pub(super) fn islands_open_page(
+        &mut self,
+        project: String,
+        url: String,
+        reuse: GpuiBrowserRendererOpenReuse,
+        near: Near,
+        go: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<Content> {
+        if gpui_titlebar_mode_hidden_from_settings(TitlebarMode::Browser) {
+            self.copy_path_for_disabled_project_workarea(&url, "Browser", cx);
+            return None;
+        }
+        if let Some(page) = self.page_to_reuse(&project, &url, reuse, &near, cx) {
+            let wish = PageWish::Go(url);
+            self.island_page_asked(&PageAsked { page, wish }, cx);
+            let page = self.islands.contents.page(page).cloned()?;
+            return Some(self.islands_put_page(page, near, go, cx));
+        }
+        let waiting = self.tab_to_reuse(&project, &url, reuse);
+        let tab = match waiting {
+            Some(tab) => tab,
+            None => self.add_project_page(&project, url)?,
+        };
+        Some(self.islands_put_page(PageKey { project, tab }, near, go, cx))
+    }
+
+    pub(super) fn islands_put_page(
+        &mut self,
+        page: PageKey,
+        near: Near,
+        go: bool,
+        cx: &mut Context<Self>,
+    ) -> Content {
+        if go {
+            self.islands.inbox = None;
+        }
+        let stage = self.islands_stage(cx);
+        let content = self.islands.contents.page_opened(page);
+        let open = stage.read(cx).scene.lanes.place(content.id).is_some();
+        match near {
+            Near::Island(by) => {
+                let by = by.or(self.islands.focused);
+                // One that is open already stays with what it was opened from.
+                if let Some(by) = by.filter(|_| !open) {
+                    self.islands.contents.came_from(content.id, by);
+                }
+                stage.update(cx, |stage, cx| stage.open_beside(content, by, go, cx));
+            }
+            Near::Lane(row, order) => stage.update(cx, |stage, cx| {
+                stage.open_content(content, &row, &order, cx)
+            }),
+        }
+        self.islands_reconcile(cx);
+        if go && self.islands.focused == Some(content.id) {
+            self.islands_focus_moved(cx);
+        }
+        content
+    }
+
+    fn page_to_reuse(
+        &self,
+        project: &str,
+        url: &str,
+        reuse: GpuiBrowserRendererOpenReuse,
+        near: &Near,
+        cx: &App,
+    ) -> Option<ContentId> {
+        if reuse == GpuiBrowserRendererOpenReuse::None {
+            return None;
+        }
+        let lanes = &self.islands.stage.as_ref()?.read(cx).scene.lanes;
+        let lane = match near {
+            Near::Island(by) => {
+                let by = by.or(self.islands.focused).and_then(|by| lanes.place(by));
+                by.map_or_else(|| lanes.current().map(|lane| lane.id), |by| Some(by.lane))?
+            }
+            Near::Lane(row, _) => row.lane,
+        };
+        let pages = self.pages_of_lane(lane, project, cx);
+        let at = |found: &dyn Fn(&str) -> bool| {
+            let page = pages.iter().find(|(_, address)| found(address));
+            page.map(|(id, _)| *id)
+        };
+        let exact = at(&|address| address == url);
+        if exact.is_some() || reuse == GpuiBrowserRendererOpenReuse::Exact {
+            return exact;
+        }
+        let site = browser_url_origin_key(url)?;
+        at(&|address| browser_url_origin_key(address).as_deref() == Some(&site))
+    }
+
+    fn pages_of_lane(&self, lane: LaneId, project: &str, cx: &App) -> Vec<(ContentId, String)> {
+        let stage = self.islands.stage.as_ref().map(|stage| stage.read(cx));
+        let lane = stage.and_then(|stage| stage.scene.lanes.get(lane));
+        let open = lane.into_iter().flat_map(|lane| lane.contents());
+        open.filter_map(|content| {
+            let page = self.islands.contents.page(content.id)?;
+            let tab = self
+                .island_page_tab(page)
+                .filter(|_| page.project == project)?;
+            Some((content.id, tab.url.clone()))
+        })
+        .collect()
+    }
+
+    /// A tab of the project's Browser at the address that is in no island.
+    fn tab_to_reuse(
+        &self,
+        project: &str,
+        url: &str,
+        reuse: GpuiBrowserRendererOpenReuse,
+    ) -> Option<BrowserTabId> {
+        if reuse == GpuiBrowserRendererOpenReuse::None {
+            return None;
+        }
+        let tabs = &self.browser_tabs_of(project)?.tabs;
+        let tab = tabs.iter().find(|tab| {
+            let project = project.to_string();
+            let id = self.islands.contents.id_of_page(&PageKey {
+                project,
+                tab: tab.id,
+            });
+            tab.state == BrowserTabState::Loaded
+                && tab.url == url
+                && id.is_none_or(|id| self.islands.unseen.contains(&id))
+        });
+        tab.map(|tab| tab.id)
+    }
+
+    fn add_project_page(&mut self, project: &str, url: String) -> Option<BrowserTabId> {
+        let profile = self.browser_profiles.active_profile_id();
+        let machine = gpui_remote_project_reference_from_project_id(project)
+            .map(|project| project.remote_machine_id);
+        let here = self.browser_tabs_project_id.as_deref() == Some(project);
+        if !here {
+            self.parked_browser_tabs_by_project
+                .entry(project.to_string())
+                .or_insert_with(|| BrowserTabModel::shell_address_only_with_profile(profile));
+        }
+        let tabs = self.browser_tabs_of_mut(project)?;
+        // Today's window comes back on the tab it was left with.
+        let behind = cef::BrowserPopupPlacement::Background;
+        let id = tabs.open_loaded_popup_tab(url, profile, behind)?;
+        if let Some(tab) = tabs.tabs.iter_mut().find(|tab| tab.id == id) {
+            tab.remote_machine_id = machine;
+        }
+        if here {
+            self.record_open_view_tab(TitlebarMode::Browser);
+            self.reveal_new_browser_tab(id);
+        } else if let Some(views) = self.project_view_states_by_project.get_mut(project)
+            && !views.open_views.contains(&TitlebarMode::Browser)
+        {
+            views.open_views.push(TitlebarMode::Browser);
+        }
+        Some(id)
+    }
+}
+
+/// The session of an agent, `server:project:session`, whose page is one of `project`'s.
+fn session_of_agent(agent: &str, project: &str) -> Option<SessionKey> {
+    let mut parts = agent.rsplit(':');
+    let session_id = parts.next()?.to_string();
+    let project_id = parts.next()?.to_string();
+    let remote = gpui_remote_project_reference_from_project_id(project);
+    Some(SessionKey {
+        machine: remote.map_or(MachineId::Local, |remote| {
+            MachineId::Remote(remote.remote_machine_id)
+        }),
+        project_id,
+        session_id,
+    })
+}

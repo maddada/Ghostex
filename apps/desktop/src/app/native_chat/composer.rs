@@ -179,6 +179,7 @@ impl NativeChatView {
         let mut submission = json!({"type":mode,"text":outgoing_text,"interrupt":interrupt,
             "sendRequestId":send_request_id,"clearArm":true,
             "draftVersion":{"draftId":self.draft_id,"revision":revision}});
+        submission["unsendMs"] = json!(super::unsend::wait_ms());
         if send_now {
             submission["sendNow"] = json!(true);
         }

@@ -328,9 +328,9 @@ fn card_rows(pill: &Value, ink: CardInk, s: f32) -> gpui::Div {
 const COPIED_FOR: std::time::Duration = std::time::Duration::from_millis(1_400);
 
 impl NativeChatView {
-    /// The `wherePill` value, while the session has one.
+    /// The `wherePill` value, while the session has one and its folder is shown.
     pub(super) fn where_pill(&self) -> Option<&Value> {
-        Some(&self.snapshot["wherePill"]).filter(|pill| pill.is_object())
+        Some(&self.snapshot["wherePill"]).filter(|pill| pill.is_object() && !self.config.in_flow)
     }
 
     /// CDXC:Titlebar 2026-11-18 DECISION:

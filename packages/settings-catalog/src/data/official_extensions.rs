@@ -606,7 +606,7 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
     ]),
     // CDXC:AgentProviders 2026-12-22 DECISION: User: "we need to please test background compaction and make sure it's good for claude then we use that. Let's call it Quick Compact pls". Tested on real Claude Code 2.1.354: the next message starts in about 3 seconds instead of 14, with the same facts kept, and the summary reads the chat from the prompt cache. So it is named Quick Compact and on by default, which is what Q1826 of 2026-12-17 planned after one update ("off for one update, then on for everyone"). Codex too: the user picked "Turn it on for Codex too" (Q2259) after Codex's own version, which Codex keeps off as "under development", was to be tested first. On real Codex 0.179.0 with a full 272K window it swapped in 0.01 seconds, also between two steps of a job, where a normal compaction held the next message for 5 seconds on simple chats and a median 91 seconds on 117 real ones, and it kept the same facts (server/src/agents/codex_lean.rs). The key keeps its old name, `backgroundCompactionEnabled`; a saved off stays off.
     J::Obj(&[
-        ("description", J::Str("Claude and Codex chats write their summary in the background before the chat fills up, so compacting takes seconds instead of a minute or more. Each summary counts toward your plan's usage, even one that is never needed.")),
+        ("description", J::Str("Compacting takes seconds instead of a minute, because Claude and Codex prepare for it while you work. This uses some of your plan's usage.")),
         ("category", J::Str("experimental")),
         ("id", J::Str("backgroundCompaction")),
         ("placement", J::Str("feature")),
@@ -645,6 +645,19 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("settingsKeyEnables", J::Bool(true)),
         ("appWide", J::Bool(true)),
         ("title", J::Str("Terminal shaders")),
+        ("platforms", J::Arr(&[J::Str("macos")])),
+    ]),
+    // CDXC:Islands 2026-12-23 DECISION: User: "i want you to go ahead and build the gpui islands into a button on the sidebar of ghostex but keep the current ui we have as another button in the sidebar so they live side by side for a bit while i work on the new beta infinite ui that you showed me". So this switch only adds two buttons at the top of the rail, today's window and Islands, and today's window stays as it is. macOS only for now.
+    J::Obj(&[
+        ("description", J::Str("A new way to work: chats, terminals and web pages sit side by side in lanes, and you swipe through them. Every project starts as a lane of its own, and you drag lanes together to work on several as one. Adds two buttons at the top of the sidebar's rail, Classic for the window you know and Flow for the new one. An early version: Files, the Board and the other views still open in Classic.")),
+        ("category", J::Str("experimental")),
+        ("id", J::Str("islands")),
+        ("placement", J::Str("feature")),
+        ("settingsKey", J::Str("islandsEnabled")),
+        ("settingKeys", J::Arr(&[J::Str("backgroundModelFlowLanes")])),
+        ("settingsKeyEnables", J::Bool(true)),
+        ("appWide", J::Bool(true)),
+        ("title", J::Str("Ghostex Flow")),
         ("platforms", J::Arr(&[J::Str("macos")])),
     ]),
     // CDXC:Settings 2026-12-11 DECISION: User, on GitHub #1564: "let's please remove 'Faster rendering' from the app". The Experimental switch is gone and every window draws in full each frame; a saved `fasterRendering` is ignored (older versions still read their own value). Supersedes the 2026-10-08 and 2026-11-09 Faster rendering decisions.

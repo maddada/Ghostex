@@ -88,7 +88,7 @@ pub(crate) fn steers_into_running_turn(state: &ChatState) -> bool {
 /// in a terminal queue that Play can release with Escape.
 pub(super) fn native_antigravity_follow_up(state: &ChatState, send: &PendingSend) -> bool {
     send.sent_while_working
-        && state.session.non_cli_mode
+        && state.session.is_native()
         && send.queued_prompt_id.is_none()
         && send.startup_delivery.is_none()
         && !send.awaiting_attachments
@@ -158,6 +158,23 @@ pub fn update_attaching_send(state: &mut ChatState, pending_id: &str, text: &str
         entry = assign_occurrence(&state.pending.sends, entry);
     }
     state.pending.sends.insert(at, entry);
+    state.messages.new_composition_identity();
+}
+
+/// The bubble of a message waiting out its Unsend (`crate::composer::unsend`): it has not left, so
+/// it is no transcript row's echo and no message of the agent's queue.
+pub fn hold_send(state: &mut ChatState, pending_id: &str) {
+    if let Some(entry) = state
+        .pending
+        .sends
+        .iter_mut()
+        .find(|entry| entry.id == pending_id)
+    {
+        entry.awaiting_attachments = true;
+        entry.sent_while_working = false;
+        entry.matching_occurrence = None;
+        entry.matching_after_timestamp = None;
+    }
     state.messages.new_composition_identity();
 }
 

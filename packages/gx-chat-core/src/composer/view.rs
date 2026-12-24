@@ -48,7 +48,7 @@ fn sources_with(
     let mut sources = state.composer.sources.clone();
     sources.agent = state.session.agent.clone();
     sources.can_attach_secret = state.session.can_attach_secret;
-    sources.non_cli = state.session.non_cli_mode;
+    sources.non_cli = state.session.is_native();
     sources.session_agent_id = state.session.session_agent_id.clone();
     sources.available_agents = available_agents(state);
     if sessions {

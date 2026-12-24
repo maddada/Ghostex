@@ -475,6 +475,10 @@ pub(crate) fn project_presentation_session_with_local_lookups(
         "sideChatParentSessionId",
         crate::side_chats::parent_of(session),
     );
+    let is_flow_chat = crate::flow_agent::is_flow_chat(session);
+    if is_flow_chat {
+        output.insert("isFlowChat".to_string(), Value::Bool(true));
+    }
     output.insert("createdAt".to_string(), value_field(session, "createdAt"));
     insert_optional_js_truthy_value(&mut output, "cwd", session.get("cwd").cloned());
     /*
@@ -670,7 +674,9 @@ pub(crate) fn project_presentation_session_with_local_lookups(
     output.insert(
         "visibleInSidebarByDefault".to_string(),
         Value::Bool(
-            string_field(session, "surface").as_deref() == Some("workspace") && is_active(session),
+            string_field(session, "surface").as_deref() == Some("workspace")
+                && is_active(session)
+                && !is_flow_chat,
         ),
     );
     insert_optional_string(

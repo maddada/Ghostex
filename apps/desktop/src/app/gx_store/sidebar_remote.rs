@@ -182,7 +182,7 @@ impl GhostexGpuiApp {
                 self.gx_store_publish_workspace_focus(cx);
             }
             if let Some(replacement) = replacement {
-                self.gx_store_open_remote_tab(&replacement, cx);
+                self.gx_store_focus_remote_replacement(&replacement, cx);
             }
             hidden
         } else {

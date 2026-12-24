@@ -56,7 +56,7 @@ impl Render for RailDragPreview {
 }
 
 /// A button's artwork: its image (a link's site icon) or its outline icon.
-fn rail_button_artwork(face: &RailButtonFace, color: Hsla) -> AnyElement {
+pub(super) fn rail_button_artwork(face: &RailButtonFace, color: Hsla) -> AnyElement {
     match &face.image {
         Some(image) => gpui::img(image.clone())
             .size(px(16.0))
@@ -654,8 +654,12 @@ impl GhostexGpuiApp {
             .as_f32();
         // ⋯ is behind the arrow with the icons it adds to, or in view when nothing is tucked away.
         let more_target = end_target(RailSection::Top, !has_fold);
-        let mut top_children: Vec<AnyElement> = Vec::new();
-        let top_kept_height = rail_entries_height(&top.kept);
+        // The two kinds of window, first (window_modes.rs).
+        #[cfg(not(ghostex_web))]
+        let (mut top_children, modes_height) = self.render_window_mode_buttons(&appearance, cx);
+        #[cfg(ghostex_web)]
+        let (mut top_children, modes_height) = (Vec::<AnyElement>::new(), 0.0);
+        let top_kept_height = modes_height + rail_entries_height(&top.kept);
         let hidden = [&top, &bottom, &foot]
             .iter()
             .flat_map(|group| &group.tucked)
