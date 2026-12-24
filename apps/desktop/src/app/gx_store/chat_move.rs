@@ -9,7 +9,7 @@
 use std::time::Duration;
 
 use ghostex_gx_core::handoff_target::branch_difference_line;
-use ghostex_gx_core::{MachineId, SessionKey};
+use ghostex_gx_core::{MachineId, RowWork, SessionKey};
 use serde_json::{Value, json};
 
 use super::git::calls::{self, Remote};
@@ -211,6 +211,8 @@ impl GhostexGpuiApp {
             self.gx_store_chat_move_remote(&go.session.machine),
             self.gx_store_chat_move_remote(&go.target_machine),
         );
+        let moving = go.session.clone();
+        self.gx_store_say_row_work(&moving, Some(RowWork::Moving), cx);
         cx.spawn(async move |this, cx| {
             let result = match remotes {
                 (Some(source), Some(target)) => carry(go, source, target).await,
@@ -219,6 +221,9 @@ impl GhostexGpuiApp {
                     message: "That computer isn't connected.".to_string(),
                 }),
             };
+            let _ = this.update(cx, |this, cx| {
+                this.gx_store_say_row_work(&moving, None, cx);
+            });
             match result {
                 Ok(moved) => {
                     // The chat's row arrives with its gxserver's update; give it a moment so the

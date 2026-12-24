@@ -1713,3 +1713,103 @@ fn a_page_that_asks_nothing_stays_out_of_pings() {
         assert_eq!(host.status_row_keys().len(), 1);
     }
 }
+
+/// A coordinator's Inbox with one thread waiting for an approval of `command`.
+fn waiting_thread(key: &str, asked_at: &str, command: &str) -> Value {
+    json!({
+        "inboxVersion": 1,
+        "coordinatorThreads": {
+            "isCoordinator": true,
+            "threads": [],
+            "work": { "items": [], "threads": [], "title": "Work", "topicEditable": false },
+            "approvals": [{
+                "key": key,
+                "kind": "permission",
+                "status": "open",
+                "askedAt": asked_at,
+                "projectId": "proj-1",
+                "sessionId": "worker-1",
+                "prompt": { "kind": "approval", "tool": "Bash", "summary": command, "toolUseId": key },
+            }],
+        },
+    })
+}
+
+/// Autopilot answered first: the late press takes the card away and says so, and a frame made
+/// before gxserver noticed does not bring it back.
+#[test]
+fn a_press_on_an_approval_that_is_over_takes_the_card_away_and_says_how_it_ended() {
+    let mut host = TestHost::new("local");
+    let listed = waiting_thread("appr-1", "2026-12-24T13:23:55.000Z", "git push");
+    host.send_snapshot_frame(1, Some("agent-1"), listed.clone());
+    host.clear_rpcs();
+    host.action(json!({ "type": "answerRelayedApproval", "key": "appr-1", "choice": 0 }));
+    let request = host.pending_rpcs.remove(0).0;
+    host.settle_rpc_err(
+        request,
+        Some("invalidState"),
+        "Already allowed by Autopilot.",
+    );
+    assert_eq!(
+        host.toasts,
+        vec![(
+            "info".to_string(),
+            "Already allowed by Autopilot.".to_string()
+        )]
+    );
+    assert_eq!(host.relayed_approvals().as_array().map(Vec::len), Some(0));
+    host.send_state_frame(listed);
+    assert_eq!(host.relayed_approvals().as_array().map(Vec::len), Some(0));
+
+    // The same command asked again later is a new question.
+    host.send_state_frame(waiting_thread(
+        "appr-1",
+        "2026-12-24T13:40:00.000Z",
+        "git push",
+    ));
+    assert_eq!(host.relayed_approvals()[0]["status"], "open");
+}
+
+/// A newer approval took its place: the press says so instead of doing nothing, and what is left
+/// to answer is the new command.
+#[test]
+fn a_press_on_a_replaced_approval_says_so_and_shows_the_new_one() {
+    let mut host = TestHost::new("local");
+    host.send_snapshot_frame(
+        1,
+        Some("agent-1"),
+        waiting_thread("appr-1", "2026-12-24T13:22:55.000Z", "git push"),
+    );
+    host.clear_rpcs();
+    host.action(json!({ "type": "answerRelayedApproval", "key": "appr-1", "choice": 0 }));
+    host.send_state_frame(waiting_thread(
+        "appr-2",
+        "2026-12-24T13:23:55.000Z",
+        "rm -rf build",
+    ));
+    let request = host.pending_rpcs.remove(0).0;
+    let words = "The prompt changed before your answer arrived. Answer the one showing now.";
+    host.settle_rpc_err(request, Some("invalidState"), words);
+    assert_eq!(host.toasts, vec![("error".to_string(), words.to_string())]);
+    let cards = host.relayed_approvals();
+    assert_eq!(cards.as_array().map(Vec::len), Some(1));
+    assert_eq!(cards[0]["code"], "rm -rf build");
+    assert_eq!(cards[0]["status"], "open");
+}
+
+/// The short Inbox row says that Autopilot is on it while it decides, and nothing once it left
+/// the approval for the user.
+#[test]
+fn a_waiting_approval_says_when_autopilot_is_deciding() {
+    let mut host = TestHost::new("local");
+    let mut frame = waiting_thread("appr-1", "2026-12-24T13:22:55.000Z", "git push");
+    host.send_snapshot_frame(1, Some("agent-1"), frame.clone());
+    assert!(host.relayed_approvals()[0]["autopilot"].is_null());
+    for (state, deciding) in [("looking", true), ("supervisor", true), ("wontRun", false)] {
+        frame["coordinatorThreads"]["approvals"][0]["autopilot"] =
+            json!({ "state": state, "leave": true });
+        host.send_state_frame(frame.clone());
+        let line = host.relayed_approvals()[0]["autopilot"].clone();
+        assert_eq!(line["deciding"], deciding, "{state}: {line}");
+    }
+}

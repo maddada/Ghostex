@@ -888,8 +888,6 @@ pub async fn run_gxserver_foreground(
             tokio::task::spawn_blocking(|| {
                 // App copies session daemons ran from that no daemon runs from any more. See zmx/session_host.rs.
                 crate::zmx::remove_unused_session_hosts();
-                // macOS registers those copies again whenever a session asks for a protected folder; keep them out of Open With.
-                crate::zmx::watch_session_host_registrations();
             });
             crate::chat_search::start_with_gxserver(&deferred_state);
             crate::flow_agent::start_with_gxserver(&deferred_state);

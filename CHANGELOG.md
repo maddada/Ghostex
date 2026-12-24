@@ -88,6 +88,9 @@
 - **Finished workers close by themselves.** Two hours after a coordinator's worker finishes, its chat closes, also while the app is closed. Anything it still needs from you goes to the Inbox first, and answering there opens the chat again with its history. Pinned chats, open questions, running jobs and work that isn't merged keep a chat open. Workers that had already finished close the same way, a few at a time. Turn it off in Settings > Coordinators > Close finished workers.
 - **On Windows, pages get the keys of your own keyboard layout.** Shortcuts and games that go by a key's place now work on German, French and other layouts, with Draw web pages in the window on.
 - **Browser history leaves out sign-in codes.** Some sites put a one-time code in the address when you sign in; new visits are saved without it.
+- **A Browser page that stays blank repairs itself.** Ghostex draws it again, and opens it anew once if that didn't help. It waits while you have text typed there.
+- **A Browser page that crashes says so.** A card takes its place, with Reload to open it again. Before, the page stayed empty.
+- **Mute a Browser tab.** A tab that plays sound shows a speaker. Click it to mute the tab, and again to hear it, or right-click the tab.
 
 ## 14.1.0 - 2026-12-23
 
