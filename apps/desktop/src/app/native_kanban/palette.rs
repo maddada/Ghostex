@@ -60,6 +60,18 @@ pub(crate) struct KanbanPalette {
     status_done: Hsla,
 }
 
+impl From<&KanbanPalette> for crate::app::window::native_modal_kit::MarkdownColors {
+    fn from(p: &KanbanPalette) -> Self {
+        Self {
+            light: p.light,
+            foreground: p.foreground,
+            muted: p.muted,
+            panel: p.card,
+            hairline: p.border,
+        }
+    }
+}
+
 fn ink(light: bool, alpha: f32) -> Hsla {
     Hsla::from(rgb(if light { 0x000000 } else { 0xffffff })).opacity(alpha)
 }
