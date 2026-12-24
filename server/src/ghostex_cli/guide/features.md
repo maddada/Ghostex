@@ -4708,7 +4708,7 @@ usage in the sidebar**. To hide the strip, right-click a meter and choose
 **Hide all usage meters**. Point at the chart icon near the bottom of the
 sidebar to peek, or click it to pin the strip again. Adding a new account
 pins the strip. Resuming a paused account keeps your choice.
-Each meter shows the agent's logo, the account's session badge and how much of
+Each meter shows the agent's logo with the account's session badge on it, and how much of
 its limits is used. A limit that is used up is red. A small round arrow means a
 saved limit reset is worth using now: a limit is used up, or the reset expires
 within 2 days. The pop-up lists every saved reset. A meter without numbers says

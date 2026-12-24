@@ -48,6 +48,7 @@ Client-side state and rules that the daemon does not own live in Rust crates wit
 - `packages/gx-core`: the sidebar store: rows, focus, menus, drag, action plans.
 - `packages/gx-chat-core`: the chat brain: the document the chat draws, drafts, the queue, questions, pickers, transcript decisions.
 - `packages/gx-protocol`: the typed gxserver wire protocol shared by every Rust client.
+- `packages/settings-catalog`: Settings search rows, setting defaults, option tables and the hotkey catalog, read by native Settings, Quick Access, `ghostex settings` and the Help generator. The phone's Settings search keeps a copy of its words (`cargo xtask generate-mobile-settings-search-words`), and the release preflight fails when that copy is stale.
 
 ### 4. Renderers
 
@@ -65,13 +66,17 @@ Sockets, storage and timers for one platform, and nothing else:
 
 ## Chat
 
-User decision 2026-09-24: chat-rule fixes and features go **only** into `packages/gx-chat-core`, plus `native_chat/` when drawing changes. Since 2026-09-25 the core is the only chat brain on every client: the desktop and the GPUI web build run it through `apps/desktop/src/app/gx_chat/`, and the phone runs it as WebAssembly in a hidden WebView (`packages/gx-chat-wasm`, shipped in the phone's over-the-air update; decisions 2026-10-23 and 2026-10-28, which replaced the UniFFI core `packages/gx-chat-mobile`) under native React Native views (`apps/mobile/app/src/chat/`; decision 2026-09-25, native only). The TypeScript chat brain, the React chat and the phone's WebView chat were deleted that day. Phone drawing changes go in `apps/mobile/app/src/chat/native/`, with `native_chat/` as the reference for what each part of the document means.
+User decision 2026-09-24: chat-rule fixes and features go **only** into `packages/gx-chat-core`, plus `native_chat/` when drawing changes. Since 2026-09-25 the core is the only chat brain on every client: the desktop and the GPUI web build run it through `apps/desktop/src/app/gx_chat/`, and the phone runs it as WebAssembly in a hidden WebView (`packages/gx-chat-wasm`, shipped in the phone's over-the-air update; decisions 2026-10-23 and 2026-10-28, which replaced the UniFFI core `packages/gx-chat-mobile`) under native React Native views (`apps/mobile/app/src/chat/`; decision 2026-09-25, native only). Phone drawing changes go in `apps/mobile/app/src/chat/native/`, with `native_chat/` as the reference for what each part of the document means.
 
 A chat bug that is really about the session (what reaches the terminal, what the agent's screen shows, what the transcript says) is a gxserver fix under layer 1, not a chat-core fix. It then works for every client immediately.
 
 ## Where not to start new work
 
-- **React chat, the TypeScript chat brain and the phone's WebView chat**: deleted on 2026-09-25; do not restore them. What remains in `packages/core-ui/chat/` is the Markdown renderer, the GhostexEditor's Lexical prompt input and the Stashed Prompts draft storage, not a chat.
-- **React Kanban and Automate pages** (`apps/desktop/views/tasks-placeholder.tsx`, `apps/desktop/views/project-board/`): deleted on 2026-09-30; the native views are `native_kanban/` and `native_automate/`.
+- **React chat, the TypeScript chat brain and the phone's WebView chat**: gone (user decisions 2026-09-25); do not restore them. What remains in `packages/core-ui/chat/` is the GhostexEditor's Lexical prompt input and its helpers, not a chat.
+- **React Kanban and Automate pages** (`apps/desktop/views/tasks-placeholder.tsx`, `apps/desktop/views/project-board/`): gone; the native views are `native_kanban/` and `native_automate/`.
 - **The old TypeScript gxserver**: gone; gxserver is Rust only.
-- **The desktop QuickJS app runtime**: deleted on 2026-09-25. Its behaviour lives in gxserver, `gx-core` and `apps/desktop/src/app/gx_store/`; do not add a JavaScript engine or service back to the desktop.
+- **The desktop QuickJS app runtime**: gone. Its behaviour lives in gxserver, `gx-core` and `apps/desktop/src/app/gx_store/`; do not add a JavaScript engine or service back to the desktop. Extension JavaScript (script extensions' chat actions and slots) runs only in gxserver's QuickJS, `server/src/extensions/script/`, never in the desktop app.
+
+## Never generate fallbacks when the right solution is to correct the behaviour itself
+
+Fallbacks add complexity, hide issues, and introduce useless logic, so they are for rare cases only. Bad: "VS Code webviews block the local-fonts permission, so I'm patching the helper to fall back cleanly instead of passing unusable local-font sources into Restty." Right: stop generating local font sources at all when the current webview environment cannot use the local-fonts capability, so Ghostty starts in the correct mode instead of trying and failing first.
