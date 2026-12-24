@@ -12089,10 +12089,10 @@ menu has **Terminal View** and **Chat View** to change over. A terminal in an is
 as it does in Classic: two fingers up or down scroll its history, and sideways they move
 the lane. The same terminal can be open in Classic too; the window you use sets its size.
 
-Inside a lane, swipe sideways with two fingers to move along it; click a slice at the
-edge to bring that island in. Drag an island by its bar to move it, above or below
+Inside a lane, swipe sideways with two fingers to move along it, one island a swipe; click a
+slice at the edge to bring that island in. Drag an island by its bar to move it, above or below
 another one too, or onto another one to join them as tabs. Drag the gap between two
-islands to share the room differently, or double-click it to even them out. The buttons
+islands to make one wider and the other narrower, or double-click it to even them out. The buttons
 on an island's bar fill the window with it or close it. Closing an island never closes its
 chat. A terminal without a chat ends with its island, as with a tab in Classic, and
 `confirmSessionClose` decides whether Ghostex asks first. When you close a chat itself and take
