@@ -2978,7 +2978,8 @@ A long message you sent (more than 20 lines or 2,000 characters, such as a
 pasted log) shows its first lines with Show more under them; Show less folds it
 again. Copy still copies the whole message.
 Unsend: every message you send from a chat box waits 5 seconds before the agent gets
-it. It shows in the chat right away, with an arrow, a countdown and three dots beside it.
+it. It shows in the chat right away, with three dots, an arrow and a countdown beside it, and
+the keys for unsending and sending now under it.
 Click the arrow (tap it on the phone), or press Esc or Ctrl+Z (Cmd+Z on a Mac), to get it
 back in the chat box with its pictures, files and tags, after anything you typed since. Ctrl+Z does this only while the chat box is empty, since it undoes typing
 otherwise. To send at once, click the countdown (it turns into an up arrow under the
