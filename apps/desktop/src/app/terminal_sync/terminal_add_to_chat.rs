@@ -24,6 +24,13 @@ impl GhostexGpuiApp {
         &self,
         target: GpuiEngineTerminalEventTarget,
     ) -> Option<TerminalSessionId> {
+        // The panes and their chats are out of sight: only the island's own session can take it.
+        if self.islands_on() {
+            let GpuiEngineTerminalEventTarget::Agents(session_id) = target else {
+                return None;
+            };
+            return self.island_chat_agent(session_id).map(|_| session_id);
+        }
         let has_chat = |session_id: TerminalSessionId| {
             self.agents_workspace
                 .session(session_id)
@@ -63,7 +70,9 @@ impl GhostexGpuiApp {
         let Some(session_id) = self.terminal_add_to_chat_target(target) else {
             return;
         };
-        if !self.agents_chat_mode_sessions.contains(&session_id) {
+        if self.islands_on() {
+            self.islands_switch_view(session_id, cx);
+        } else if !self.agents_chat_mode_sessions.contains(&session_id) {
             self.request_terminal_handoff_to_session_chat(session_id, cx);
         }
         if let Some(pane_id) = self.agents_workspace.pane_id_for_session(session_id) {

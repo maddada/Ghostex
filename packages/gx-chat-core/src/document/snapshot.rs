@@ -138,17 +138,21 @@ pub struct Document {
 
     // ---- composer ---------------------------------------------------------
     pub queue: Queue,
-    /// The queued messages Back to composer is offered on, oldest first. Family d.
+    /// The queued messages Unsend is offered on, oldest first. Family d.
     pub queue_take_back_ids: Vec<String>,
-    /// The message a Back to composer is taking back right now, drawn busy. Family d.
+    /// The message an Unsend is taking back right now, drawn busy. Family d.
     pub queue_take_back_busy: Option<String>,
-    /// The key Back to composer.s tooltip names; empty since Up recalls sent messages.
+    /// The key Unsend's tooltip names; empty since Up recalls sent messages.
     pub queue_take_back_hotkey: String,
     /// Your messages still waiting for pictures on their way into the chat box: loading tiles in
-    /// the bubble, and after a moment the spinner and Back to composer beside it
+    /// the bubble, and after a moment the spinner and Unsend beside it
     /// (`composer/attaching.rs`). Family d.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attaching_messages: Vec<crate::composer::attaching::AttachingMessage>,
+    /// The messages that can still be unsent, with their countdowns (`composer/unsend.rs`).
+    /// Family d.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unsending: Vec<crate::composer::unsend::UnsendingMessage>,
     pub draft: Draft,
     pub composer_placeholder: String,
     /// The suggested next message the empty chat box shows as faint text, Tab to use it
@@ -160,6 +164,10 @@ pub struct Document {
     /// chat box says so in a small note.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub draft_kept_on_device: bool,
+    /// The chat's computer can't switch its agent or move it (14.1.0 and older), and this host has
+    /// the Handoff sheet for that (`menus/chat_switch.rs` `hands_off`): Export is Handoff / Export.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hands_off: bool,
     /// The default action for the current draft. Send now remains available in the menu.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub send_will_queue: bool,

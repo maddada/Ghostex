@@ -30,6 +30,23 @@ const BROADCAST: &[&str] = &[
     "obs",
 ];
 
+/// What people type when macOS stands in the way (Settings > macOS Permissions).
+const MACOS_SCREEN: &[&str] = &[
+    "screen recording",
+    "screen & system audio recording",
+    "screen capture",
+    "privacy & security",
+    "tcc",
+];
+const MACOS_CONTROL: &[&str] = &[
+    "screen recording",
+    "screen & system audio recording",
+    "accessibility",
+    "device control and data access",
+    "privacy & security",
+    "tcc",
+];
+
 /// Settings > Updates > Release notes on GitHub (CDXC:Updates 2026-12-04).
 const RELEASE_NOTES: &[&str] = &["changelog", "release notes", "releases", "what's new"];
 
@@ -43,6 +60,14 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         | "codeServerNewWindowsAsTabs"
         | "switchSourceView" => CODE_EDITOR,
         "agentSignIns" => SIGN_INS,
+        "macPermissionScreenshots" => MACOS_SCREEN,
+        "macPermissionRemoteScreen"
+        | "macPermissionComputerUse"
+        | "macPermissionSpaceo"
+        | "macPermissionFreefall" => MACOS_CONTROL,
+        "macPermissionMicrophone" => &["mic", "privacy & security", "tcc"],
+        "macPermissionFolders" => &["full disk access", "files and folders", "tcc"],
+        "macPermissionStartWithMac" => &["login items", "background items", "launch at login"],
         // The Broadcast Mode page (Accounts > Privacy > Broadcast privacy until 2026-12-23).
         "screenshotMode" | "broadcastAutoOn" => BROADCAST,
         "hideAccountEmails" => &[
@@ -185,6 +210,15 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "title command",
             "background command",
         ],
+        "chatUnsend" | "chatUnsendSeconds" => &[
+            "undo",
+            "undo send",
+            "take back",
+            "recall",
+            "cancel",
+            "delay",
+            "seconds",
+        ],
         "chatQueueWhileWorking" => &[
             "busy",
             "enter",
@@ -317,6 +351,35 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "end session",
         ],
         "remoteScreenApprovedDevices" => &["remote screen", "trusted devices"],
+        // CDXC:Hotkeys 2026-12-24: what people call the keys and the gesture (swipe_keys.rs).
+        crate::swipe_keys::FLOW_KEY => &[
+            "alt swipe",
+            "option swipe",
+            "alt scroll",
+            "option scroll",
+            "modifier keys",
+            "trackpad gesture",
+            "two finger swipe",
+            "change lanes",
+            "canvas",
+        ],
+        crate::swipe_keys::FLOW_SIDEWAYS_KEY => &[
+            "alt shift scroll",
+            "option shift scroll",
+            "horizontal scroll",
+            "modifier keys",
+            "scroll wheel",
+        ],
+        crate::swipe_keys::SPACES_KEY => &[
+            "switch spaces",
+            "change space",
+            "next space",
+            "previous space",
+            "profiles",
+            "modifier keys",
+            "trackpad gesture",
+            "scroll wheel",
+        ],
         _ => &[],
     }
 }

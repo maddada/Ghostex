@@ -81,18 +81,19 @@ pub(crate) fn status_line_pins(paths: &GxserverPaths) -> Option<BTreeMap<String,
 /// platform since rusqlite 0.43 (CDXC:Deps 2026-11-21 DECISION in server/Cargo.toml) opens it and
 /// writes a new `-shm` beside the desktop's storage.
 fn read_pins(file: &Path) -> Option<BTreeMap<String, Value>> {
+    read_from(&open_client_storage(file)?)
+}
+
+/// The desktop's client storage, read-only (see [`read_pins`] for when it can't be read).
+pub(crate) fn open_client_storage(file: &Path) -> Option<Connection> {
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     if side_file(file, "-shm").exists() {
-        let connection = Connection::open_with_flags(file, flags).ok()?;
-        return read_from(&connection);
+        return Connection::open_with_flags(file, flags).ok();
     }
     if side_file(file, "-wal").exists() {
         return None;
     }
-    let connection =
-        Connection::open_with_flags(immutable_uri(file)?, flags | OpenFlags::SQLITE_OPEN_URI)
-            .ok()?;
-    read_from(&connection)
+    Connection::open_with_flags(immutable_uri(file)?, flags | OpenFlags::SQLITE_OPEN_URI).ok()
 }
 
 fn wal_file(file: &Path) -> PathBuf {

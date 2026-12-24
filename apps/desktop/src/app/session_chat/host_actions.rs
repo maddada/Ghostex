@@ -136,6 +136,17 @@ impl GhostexGpuiApp {
         let Ok(message) = serde_json::from_str::<serde_json::Value>(payload) else {
             return;
         };
+        // Dictation's Allow, on a card that says macOS blocks the microphone.
+        if message.get("type").and_then(serde_json::Value::as_str) == Some("allowMacPermission") {
+            if let Some(id) = message
+                .get("id")
+                .and_then(serde_json::Value::as_str)
+                .and_then(ghostex_gx_protocol::mac_permissions::MacPermissionId::from_id)
+            {
+                self.allow_mac_permission_here(id, cx);
+            }
+            return;
+        }
         /*
         Composer option-pill failures post the shared app-toast request over
         this same shim. The chat surface's handler otherwise ignores anything
@@ -276,6 +287,18 @@ impl GhostexGpuiApp {
                 );
                 cx.refresh_windows();
             }
+            return;
+        }
+        // "Turn off Unsend" in the three dots beside a waiting message (native_chat/unsend.rs).
+        if action == crate::app::native_chat::unsend::TURN_OFF_HOST_ACTION {
+            self.handle_gpui_app_modal_update_settings_patch_message(
+                &serde_json::json!({
+                    "patch": { "chatUnsend": false },
+                    "source": "chat:unsend",
+                    "type": "updateSettingsPatch",
+                }),
+                cx,
+            );
             return;
         }
         if action == "hideNewChatTips" {
@@ -1005,7 +1028,7 @@ impl GhostexGpuiApp {
         // The core's own switch (a Codex side chat, a model pick the CLI must finish) carries no
         // chat draft, so it is a plain view switch like the agent picker's, never a handoff.
         if action == "switchToTerminal" {
-            if self.agents_chat_mode_sessions.contains(&session_id) {
+            if self.session_shows_chat(session_id, cx) {
                 if self.ask_and_switch_non_cli_session_to_terminal(session_id, false, cx) {
                     return;
                 }
@@ -1055,26 +1078,20 @@ impl GhostexGpuiApp {
             }
             return;
         }
-        if action == "handoffToModel" {
-            let text = |key: &str| {
-                message
-                    .get(key)
-                    .and_then(serde_json::Value::as_str)
-                    .map(str::trim)
-            };
-            let (Some(provider), Some(model)) = (
-                text("provider").filter(|provider| !provider.is_empty()),
-                text("model").filter(|model| !model.is_empty()),
-            ) else {
-                return;
-            };
-            let _ = self.dispatch_gpui_workspace_terminal_handoff_to_model(
-                session_id,
-                provider,
-                model,
-                text("effort").unwrap_or_default(),
-                cx,
-            );
+        // The where pill's project and computer lists (gx_store/chat_move.rs).
+        if action == "moveChat" {
+            if let Some(session) = self.workspace_terminal_session_key(session_id) {
+                self.gx_store_move_chat(
+                    session,
+                    &message,
+                    move |app, answer, cx| {
+                        if let Some(chat) = app.native_chat_view_for_shell_session(session_id) {
+                            chat.update(cx, |chat, cx| chat.invoke(answer, cx));
+                        }
+                    },
+                    cx,
+                );
+            }
             return;
         }
         // CDXC:Coordinators 2026-10-08 WHY: a row of a coordinator's Threads panel opens that thread the way a fork branch opens, by focusing and revealing it in the sidebar; gxserver already resumed it when it was closed (server/src/server/coordinator_open_http.rs), so the action carries no lifecycleState and nothing is woken here. Supersedes the 2026-09-30 note that this host woke it.

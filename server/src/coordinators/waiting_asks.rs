@@ -35,7 +35,7 @@ pub fn open_unsnoozed_ask_count(db: &Connection, key: &SessionKey) -> usize {
     let Ok(mut statement) = db.prepare_cached(
         "SELECT itemNumber, asksJson FROM coordinator_work_items \
          WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 \
-         AND droppedAt IS NULL",
+         AND droppedAt IS NULL AND asksJson != '[]'",
     ) else {
         return 0;
     };
@@ -55,7 +55,8 @@ pub fn open_unsnoozed_ask_counts(db: &Connection) -> HashMap<SessionKey, usize> 
     let mut counts: HashMap<SessionKey, usize> = HashMap::new();
     let Ok(mut statement) = db.prepare_cached(
         "SELECT coordinatorProjectId, coordinatorSessionId, itemNumber, asksJson \
-         FROM coordinator_work_items WHERE droppedAt IS NULL",
+         FROM coordinator_work_items \
+         WHERE droppedAt IS NULL AND asksJson != '[]'",
     ) else {
         return counts;
     };
@@ -67,12 +68,12 @@ pub fn open_unsnoozed_ask_counts(db: &Connection) -> HashMap<SessionKey, usize> 
     let mut read: HashMap<SessionKey, Option<Vec<String>>> = HashMap::new();
     for (key, item, asks) in rows.flatten() {
         let (key, item, asks): (SessionKey, i64, String) = (key, item, asks);
-        if super::v2_rollout::is_v1_silenced(db, &key) {
-            continue;
-        }
         let read = read.entry(key.clone()).or_default();
         let waiting = waiting_in(db, &key, item, &asks, read);
         if waiting > 0 {
+            if super::v2_rollout::is_v1_silenced(db, &key) {
+                continue;
+            }
             *counts.entry(key).or_default() += waiting;
         }
     }

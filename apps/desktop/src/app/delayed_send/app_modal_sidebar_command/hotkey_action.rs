@@ -27,6 +27,10 @@ impl GhostexGpuiApp {
                 else {
                     return;
                 };
+                // While the window shows Islands, what acts on a pane acts on its islands instead.
+                if self.islands_run_hotkey(action_id, cx) {
+                    return;
+                }
                 // Cmd+N (New Session) creates a draft directly with no picker.
                 if action_id == "createAgentSession" {
                     self.start_new_agent_session(cx);
@@ -337,7 +341,7 @@ impl GhostexGpuiApp {
                         match runtime_action {
                             GpuiFocusedPaneRuntimeAction::ForkSession => {
                                 if let Some(shell_session_id) =
-                                    self.focused_agents_workspace_shell_session_id()
+                                    self.focused_agents_or_companion_shell_session_id()
                                 {
                                     let _ = self.dispatch_gpui_workspace_terminal_runtime_action(
                                         "forkSession",
@@ -348,7 +352,7 @@ impl GhostexGpuiApp {
                             }
                             GpuiFocusedPaneRuntimeAction::ReloadSession => {
                                 if let Some(shell_session_id) =
-                                    self.focused_agents_workspace_shell_session_id()
+                                    self.focused_agents_or_companion_shell_session_id()
                                 {
                                     let _ = self.dispatch_gpui_workspace_terminal_runtime_action(
                                         "fullReloadSession",

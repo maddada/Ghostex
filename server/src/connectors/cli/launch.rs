@@ -9,6 +9,7 @@
 use serde_json::{json, Map, Value};
 
 use crate::agents::quote_shell_arg;
+use crate::flow_lanes::{space_of_session, ChatSpace};
 use crate::paths::get_gxserver_paths;
 use crate::workspaces::DEFAULT_WORKSPACE_ID;
 
@@ -50,10 +51,12 @@ fn with_env(family: &str, env: &[(String, String)], command: &str) -> String {
     }
 }
 
-/// `command` with the workspace sign-ins of `project`'s workspace, for a Claude or Codex agent.
+/// `command` with the workspace sign-ins of `project`'s workspace that the chat's Space (`chat`)
+/// doesn't leave out, for a Claude or Codex agent.
 pub(crate) fn with_project_cli_env(
     db: &rusqlite::Connection,
     project: &Value,
+    chat: Option<ChatSpace>,
     family: Option<&str>,
     command: &str,
 ) -> String {
@@ -64,7 +67,7 @@ pub(crate) fn with_project_cli_env(
     let Some(family) = family.filter(|family| matches!(*family, "claude" | "codex")) else {
         return command.to_string();
     };
-    let env = project_cli_env(db, project);
+    let env = project_cli_env(db, project, chat);
     if env.is_empty() {
         return command.to_string();
     }
@@ -73,7 +76,11 @@ pub(crate) fn with_project_cli_env(
 
 /// The variables that hand an agent in `project` its workspace's `gh` and `gws` sign-ins; none
 /// while Connectors is off.
-fn project_cli_env(db: &rusqlite::Connection, project: &Value) -> Vec<(String, String)> {
+fn project_cli_env(
+    db: &rusqlite::Connection,
+    project: &Value,
+    chat: Option<ChatSpace>,
+) -> Vec<(String, String)> {
     let paths = get_gxserver_paths(None);
     // A GBot that only reads the user's apps gets no sign-in it could write with.
     if !super::super::connectors_enabled(&paths)
@@ -85,27 +92,33 @@ fn project_cli_env(db: &rusqlite::Connection, project: &Value) -> Vec<(String, S
     let repository = crate::domain::DomainRepository::new(db, "");
     let workspace = project_workspace(db, &repository, project)
         .unwrap_or_else(|_| DEFAULT_WORKSPACE_ID.to_string());
-    session_env(&paths, &workspace)
+    let mut env = session_env(&paths, &workspace);
+    super::super::space_apps::keep_cli_env(chat, &mut env);
+    env
 }
 
 /// Workspace `gh`/`gws` sign-in env vars for a Non-CLI launch (never parsed from a command string).
 pub(crate) fn project_cli_env_for_acp(
     db: &rusqlite::Connection,
     project: &Value,
+    chat: Option<ChatSpace>,
 ) -> Vec<(String, String)> {
     if cfg!(test) {
         return Vec::new();
     }
-    project_cli_env(db, project)
+    project_cli_env(db, project, chat)
 }
 
 /// Same as [`project_cli_env_for_acp`] for resume/fork paths without an open database handle.
-pub(crate) fn project_cli_env_for_acp_resume(project: &Value) -> Vec<(String, String)> {
+pub(crate) fn project_cli_env_for_acp_resume(
+    project: &Value,
+    session: &Value,
+) -> Vec<(String, String)> {
     if cfg!(test) {
         return Vec::new();
     }
     match crate::storage::open_gxserver_database(&get_gxserver_paths(None)) {
-        Ok(db) => project_cli_env(&db, project),
+        Ok(db) => project_cli_env(&db, project, space_of_session(&db, session)),
         Err(_) => Vec::new(),
     }
 }
@@ -113,6 +126,7 @@ pub(crate) fn project_cli_env_for_acp_resume(project: &Value) -> Vec<(String, St
 /// The same for a resume, which has no database open.
 pub(crate) fn with_project_cli_env_for_resume(
     project: &Value,
+    session: &Value,
     family: Option<&str>,
     command: String,
 ) -> String {
@@ -120,7 +134,10 @@ pub(crate) fn with_project_cli_env_for_resume(
         return command;
     }
     match crate::storage::open_gxserver_database(&get_gxserver_paths(None)) {
-        Ok(db) => with_project_cli_env(&db, project, family, &command),
+        Ok(db) => {
+            let chat = space_of_session(&db, session);
+            with_project_cli_env(&db, project, chat, family, &command)
+        }
         Err(_) => command,
     }
 }

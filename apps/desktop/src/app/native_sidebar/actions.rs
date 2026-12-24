@@ -33,6 +33,14 @@ impl GhostexGpuiApp {
         } else if action.command["type"] == "inboxMenu" {
             // A row of an Inbox menu (native_inbox/menus.rs) shown with this menu.
             self.run_inbox_menu_command(&action.command, cx);
+        } else if action.command["type"] == "islandsMenu" {
+            // A row of an island's menu (islands/menu.rs) shown with this menu.
+            #[cfg(not(ghostex_web))]
+            self.run_islands_menu_command(&action.command, window, cx);
+        } else if action.command["type"] == "flowMenu" {
+            // A row of a lane's menu, or Move to lane of a chat's (flow/menus.rs).
+            #[cfg(not(ghostex_web))]
+            self.run_flow_menu_command(&action.command, window, cx);
         } else if action.command["type"] == "chief" {
             // Chief's row and menu (native_sidebar/chief.rs).
             self.run_native_sidebar_chief_command(&action.command, window, cx);
@@ -258,7 +266,7 @@ impl GhostexGpuiApp {
         if self.gx_store_run_sidebar_accounts(&command, cx) {
             return;
         }
-        // Git, worktree and Handoff / Export menu items (gx_store/git/actions.rs).
+        // Git, worktree and Export menu items (gx_store/git/actions.rs).
         if self.gx_store_run_sidebar_git(&command, cx) {
             return;
         }

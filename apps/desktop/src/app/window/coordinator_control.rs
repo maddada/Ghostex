@@ -218,6 +218,67 @@ fn changes(path: &str, a: &Value, b: &Value, out: &mut Vec<(String, String, Stri
     }
 }
 
+/// `draft` with what changed from `old` to `new` taken over wherever the user had not edited it.
+fn rebase(old: &Value, draft: &Value, new: &Value) -> Value {
+    if let (Some(edited), Some(latest)) = (draft.as_object(), new.as_object()) {
+        let keys: std::collections::BTreeSet<_> = edited.keys().chain(latest.keys()).collect();
+        return keys
+            .into_iter()
+            .filter(|k| match (edited.get(*k), old.get(k)) {
+                // Removed by the user.
+                (None, Some(_)) => false,
+                (mine, was) => mine != was || latest.contains_key(*k),
+            })
+            .map(|k| (k.clone(), rebase(&old[k], &draft[k], &new[k])))
+            .collect::<serde_json::Map<_, _>>()
+            .into();
+    }
+    if draft == old { new } else { draft }.clone()
+}
+
+/// "24 Dec, 14:05" on this computer's clock.
+fn change_time(at: &Value) -> String {
+    chrono::DateTime::parse_from_rfc3339(at.as_str().unwrap_or_default())
+        .map(|at| {
+            at.with_timezone(&chrono::Local)
+                .format("%-d %b, %H:%M")
+                .to_string()
+        })
+        .unwrap_or_default()
+}
+
+fn within_a_day(at: &Value) -> bool {
+    chrono::DateTime::parse_from_rfc3339(at.as_str().unwrap_or_default())
+        .is_ok_and(|at| chrono::Utc::now().signed_duration_since(at).num_hours() < 24)
+}
+
+fn change_title(change: &Value) -> String {
+    let state = if change["isOn"] == true { "on" } else { "off" };
+    format!("{} turned {state}", text(&change["label"]))
+}
+
+fn change_detail(change: &Value) -> String {
+    let who = |by: &Value| {
+        if by == "you" {
+            "you"
+        } else {
+            "this coordinator"
+        }
+    };
+    let mut detail = format!("By {} · {}", who(&change["by"]), change_time(&change["at"]));
+    if change["undoneAt"] != "" {
+        detail.push_str(&format!(
+            " · Undone by {} · {}",
+            who(&change["undoneBy"]),
+            change_time(&change["undoneAt"])
+        ));
+    }
+    detail
+}
+
+/// How often an open panel asks whether something changed.
+const WATCH_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
+
 pub(crate) struct ControlPanel {
     p: SettingsPalette,
     host: Host,
@@ -281,7 +342,87 @@ impl ControlPanel {
             fields: fields::FieldStates::default(),
         };
         this.request("read", cx);
+        this.watch(cx);
         this
+    }
+    /// Shows what the coordinator (or another device) changes while the panel is open. The user's
+    /// unsaved edits stay (`rebase`).
+    fn watch(&mut self, cx: &mut Context<Self>) {
+        if self.fresh() {
+            return;
+        }
+        let remote = self.remote.clone();
+        let mut ask = self.ids.clone();
+        ask["op"] = json!("stamp");
+        cx.spawn(async move |view, cx| {
+            loop {
+                cx.background_executor().timer(WATCH_EVERY).await;
+                let Ok(seen) = view.update(cx, |this, _| {
+                    (!this.busy).then(|| this.data["stamp"].clone())
+                }) else {
+                    return;
+                };
+                let Some(seen) = seen else { continue };
+                if !seen.is_string() {
+                    // Not read yet, or a gxserver from before the panel could be watched.
+                    continue;
+                }
+                let Ok(now) =
+                    gx_rpc(remote.clone(), "/api/coordinatorControlPanel", ask.clone()).await
+                else {
+                    continue;
+                };
+                if now["stamp"] == seen {
+                    continue;
+                }
+                if view.update(cx, |this, cx| this.refresh(cx)).is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+    /// Reads the panel again and keeps the user's unsaved edits.
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        let remote = self.remote.clone();
+        let mut ask = self.ids.clone();
+        ask["op"] = json!("read");
+        let seen = self.data["stamp"].clone();
+        cx.spawn(async move |view, cx| {
+            let Ok(latest) = gx_rpc(remote, "/api/coordinatorControlPanel", ask).await else {
+                return;
+            };
+            let _ = view.update(cx, |this, cx| {
+                // Something the user started meanwhile brings its own answer.
+                if !this.busy && this.data["stamp"] == seen {
+                    this.take_latest(latest);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+    fn take_latest(&mut self, latest: Value) {
+        let before = std::mem::take(&mut self.draft);
+        let same_proposal = latest["pending"]["id"] == self.data["pending"]["id"];
+        if self.proposal && !same_proposal {
+            // The proposal under review was applied, dismissed or no longer needed.
+            self.proposal = false;
+            self.draft = latest["draft"].clone();
+            self.go("");
+        } else if self.proposal && before == self.data["pending"]["draft"] {
+            self.draft = latest["pending"]["draft"].clone();
+        } else {
+            self.draft = rebase(&self.data["draft"], &before, &latest["draft"]);
+        }
+        if !self.edit.is_empty() && self.draft.pointer(&self.edit).is_none() {
+            self.edit.clear();
+        }
+        // A text box keeps its own copy: drop the ones whose text just changed.
+        let draft = &self.draft;
+        self.inputs
+            .retain(|path, _| path.starts_with('@') || before.pointer(path) == draft.pointer(path));
+        self.data = latest;
     }
     fn fresh(&self) -> bool {
         self.ids["sessionId"] == ""
@@ -304,6 +445,7 @@ impl ControlPanel {
         q["proposalId"] = self.data["pending"]["id"].clone();
         q["draft"] = self.draft.clone();
         q["name"] = self.aux["name"].clone();
+        q["number"] = self.aux["undo"].clone();
         let remote = self.remote.clone();
         cx.spawn(async move |view, cx| {
             let res = gx_rpc(remote, "/api/coordinatorControlPanel", q).await;
@@ -345,6 +487,7 @@ impl ControlPanel {
                             this.aux["guide"] = v["guide"].clone();
                             this.aux["worker"] = v["worker"].clone()
                         }
+                        "undo" => this.refresh(cx),
                         "validate" => (this.host)(PanelAction::Launch(v["draft"].clone()), cx),
                         _ => (this.host)(PanelAction::Close, cx),
                     },
@@ -1249,7 +1392,7 @@ impl ControlPanel {
                         .experimental()
                         .always_show_info()
                         .description(
-                            "Experimental: when this Coordinator v2 reaches its compaction threshold, start a fresh backend conversation seeded with your last ~15 messages, open work items, and rules instead of running /compact in place. Your earlier chat stays stitched above a quiet divider. Off by default (keeps standard compaction); falls back safely to /compact if unavailable.",
+                            "When this coordinator's chat gets long, it starts a fresh one instead of compacting. The fresh chat gets your last 15 or so messages, the open work items and its rules. Your earlier chat stays above a thin line, so you can still scroll up to it.\n\nWhy: compacting makes the agent read the whole chat again and write a summary of it. A fresh chat skips that, so it's faster, uses less of your plan and starts out small. If it can't start one, it compacts as usual. Off by default.",
                         )
                         .stacked(self.stacked),
                     rollover_switch,
@@ -1261,6 +1404,42 @@ impl ControlPanel {
                     None,
                     vec![rollover_row],
                 ));
+                let mut recent = Vec::new();
+                for change in rows(&self.data["changes"].clone()) {
+                    let number = change["number"].clone();
+                    let id = number.as_u64().unwrap_or_default() as usize;
+                    let undo = (change["canUndo"] == true).then(|| {
+                        fields::settings_button(
+                            &p,
+                            ("undo-change", id),
+                            "Undo".to_string(),
+                            None,
+                            ButtonVariant::Outline,
+                            self.busy,
+                            None,
+                            move |this: &mut Self, _, cx| {
+                                this.aux["undo"] = number.clone();
+                                this.request("undo", cx);
+                            },
+                            cx,
+                        )
+                    });
+                    recent.push(fields::settings_list_item_wrapped(
+                        &p,
+                        change_title(change),
+                        div().child(change_detail(change)).into_any_element(),
+                        undo,
+                    ));
+                }
+                if !recent.is_empty() {
+                    body = body.children(fields::settings_section(
+                        &p,
+                        "Recent changes",
+                        None,
+                        None,
+                        recent,
+                    ));
+                }
             }
             _ => {
                 body = body.child(self.menu(
@@ -1525,6 +1704,31 @@ impl Render for ControlPanel {
                     |t, cx| t.request("dismiss", cx),
                     cx,
                 )));
+            }
+
+            // The coordinator's own latest change, on every page but the one that lists them all.
+            if self.tab != 6 && self.screen.is_empty() {
+                let recent = rows(&self.data["changes"])
+                    .iter()
+                    .find(|change| change["by"] == "coordinator" && change["canUndo"] == true)
+                    .filter(|change| within_a_day(&change["at"]))
+                    .map(change_title);
+                if let Some(title) = recent {
+                    content = content.child(
+                        h_flex()
+                            .flex_wrap()
+                            .gap_2()
+                            .child(self.note(format!("Your coordinator's latest change: {title}")))
+                            .child(div().flex_1())
+                            .child(self.btn(
+                                "see-changes",
+                                "See changes",
+                                false,
+                                |t, cx| t.navigate(6, cx),
+                                cx,
+                            )),
+                    );
+                }
             }
 
             content = content.child(self.editor(w, cx));

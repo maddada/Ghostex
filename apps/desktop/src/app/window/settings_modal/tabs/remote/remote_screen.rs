@@ -15,9 +15,11 @@
 
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{RowCardTone, row_card, settings_icon};
+use super::super::mac_permissions::{mac_permissions_listed, open_mac_permission};
 use super::RemoteTab;
 use super::paired_devices::remote_row;
 use super::style::*;
+use ghostex_gx_protocol::mac_permissions::MacPermissionId;
 use ghostex_gx_protocol::remote_screen::RemoteScreenStatus;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -640,42 +642,71 @@ fn capture_row(tab: &RemoteTab, t: &RemoteTokens, cx: &mut Context<RemoteTab>) -
     remote_row(titled(t, TITLE, line.to_string()), Some(value))
 }
 
-/// One entry back into the floating guide, even after the user closes it.
+/// What macOS lets GhostexScreen do, with Open on Settings > macOS Permissions, where it is
+/// allowed (CDXC:MacPermissions 2026-12-24 in packages/gx-protocol/src/mac_permissions.rs).
 fn mac_permissions_row(
     tab: &RemoteTab,
     t: &RemoteTokens,
     permissions: ghostex_gx_protocol::remote_screen::RemoteScreenPermissions,
     cx: &mut Context<RemoteTab>,
 ) -> AnyElement {
-    const TITLE: &str = "Screen capture permission";
-    let Some(missing) = permissions.missing_words() else {
-        return remote_row(
-            titled(
-                t,
-                TITLE,
-                "GhostexScreen may record the screen and use the mouse and keyboard.".to_string(),
-            ),
-            Some(value_text(t, "Ready")),
-        );
+    let missing = permissions.missing_words();
+    let (line, value) = match &missing {
+        Some(missing) => (
+            format!("macOS doesn't allow {missing} for GhostexScreen yet."),
+            "Not allowed",
+        ),
+        None => (
+            "GhostexScreen may record the screen and use the mouse and keyboard.".to_string(),
+            "Allowed",
+        ),
     };
-    let line = format!(
-        "GhostexScreen needs {missing}. Drag its icon from the floating window into System Settings."
-    );
-    let button = compact_button(
-        &t.p,
-        "remote-screen-setup",
-        "Set up permissions",
-        None,
-        Look::Filled,
-        24.0,
-        12.0,
-        None,
-        tab.remote_screen.asking,
-        None,
-        |tab: &mut RemoteTab, _window, cx| tab.ask_remote_screen_permission(cx),
-        cx,
-    );
-    remote_row(titled(t, TITLE, line), Some(button.into_any_element()))
+    let button = if mac_permissions_listed(tab.store.read(cx)) {
+        Some(compact_button(
+            &t.p,
+            "remote-screen-mac-permissions",
+            "Open",
+            None,
+            Look::Filled,
+            24.0,
+            12.0,
+            None,
+            false,
+            None,
+            |tab: &mut RemoteTab, _window, cx| {
+                open_mac_permission(&tab.store, MacPermissionId::RemoteScreen, cx)
+            },
+            cx,
+        ))
+    } else {
+        // A web page of this Mac has no macOS Permissions page; the steps open on the Mac itself.
+        missing.is_some().then(|| {
+            compact_button(
+                &t.p,
+                "remote-screen-setup",
+                "Set up permissions",
+                None,
+                Look::Filled,
+                24.0,
+                12.0,
+                None,
+                tab.remote_screen.asking,
+                None,
+                |tab: &mut RemoteTab, _window, cx| tab.ask_remote_screen_permission(cx),
+                cx,
+            )
+        })
+    };
+    let end = h_flex()
+        .flex_shrink_0()
+        .items_center()
+        .gap(px(10.0))
+        .child(value_text(t, value))
+        .children(button);
+    remote_row(
+        titled(t, "macOS permissions", line),
+        Some(end.into_any_element()),
+    )
 }
 
 /// The devices answered with Always allow, each with Remove.

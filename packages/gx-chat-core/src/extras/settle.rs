@@ -219,7 +219,7 @@ fn settle_with_ids(
                 state.core.request_publish();
             }
             // A red Terminal View verdict looks at the screen again by itself.
-            if !state.session.non_cli_mode
+            if !state.session.is_native()
                 && terminal_tail::recheck_due(&mut state.extras.terminal_tail, context.now_ms)
             {
                 let request_id = next_request_id();
@@ -322,7 +322,7 @@ fn settle_with_ids(
     if state.core.operation_error_code.as_deref() != Some("composerNotReady") {
         terminal_tail::retire(&mut state.extras.terminal_tail);
     }
-    if state.session.non_cli_mode {
+    if state.session.is_native() {
         state.extras.terminal_tail.tail = None;
         state.extras.terminal_tail.tail_measured_during = None;
         state.extras.terminal_tail.recheck_at_ms = None;
@@ -716,7 +716,7 @@ fn settle_terminal_tail_rpc(
     if tail.hover_request == Some(request_id) {
         tail.hover_request = None;
         let rechecked = std::mem::take(&mut tail.rechecking);
-        if state.session.non_cli_mode {
+        if state.session.is_native() {
             tail.tail = None;
             tail.tail_measured_during = None;
             tail.recheck_at_ms = None;

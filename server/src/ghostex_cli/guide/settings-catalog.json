@@ -271,6 +271,33 @@
       "agentWritable": true
     },
     {
+      "key": "chatUnsend",
+      "title": "Unsend",
+      "subtitle": "Every message you send waits a few seconds before the agent gets it, so you can unsend it. Press Esc or Ctrl+Z (Cmd+Z on a Mac), or the arrow beside the message, to get it back in the chat box. Answers to an agent's question go right away. Your phone follows this switch.",
+      "tab": "chat",
+      "tabTitle": "Chat",
+      "section": "chat",
+      "sectionTitle": "Chat",
+      "type": "boolean",
+      "default": true,
+      "agentWritable": true
+    },
+    {
+      "key": "chatUnsendSeconds",
+      "title": "Unsend for",
+      "subtitle": "How many seconds a message waits before the agent gets it, from 1 to 60.",
+      "tab": "chat",
+      "tabTitle": "Chat",
+      "section": "chat",
+      "sectionTitle": "Chat",
+      "type": "number",
+      "default": 3,
+      "min": 1,
+      "max": 60,
+      "step": 1,
+      "agentWritable": true
+    },
+    {
       "key": "chatQueueWhileWorking",
       "title": "Queue while working",
       "subtitle": "While the agent works, Send and your usual send shortcut save your message for its next turn. Choose Send now from the Send menu to send it right away.",
@@ -10483,7 +10510,7 @@
     {
       "key": "panelAnimationSpeed",
       "title": "Animations",
-      "subtitle": "Set how fast the sidebar, the side panel, the Agents Panel and the bottom or right panel slide open and closed: Off, Slow, Normal or Fast. Reduce Motion in your computer settings always turns it off.",
+      "subtitle": "Set how fast the sidebar, the side panel, the Agents Panel and the bottom or right panel slide open and closed: Off, Slow, Normal or Fast. Off also stops the sliding in Ghostex Flow. Reduce Motion in your computer settings always turns it off.",
       "tab": "windowLayout",
       "tabTitle": "Window & Layout",
       "group": "appearance",
@@ -11297,6 +11324,8 @@
       "default": {
         "scrollChatToBottom": "ctrl+shift+down",
         "focusChatComposer": "",
+        "unsendMessage": "cmd+z",
+        "sendWaitingNow": "cmd+enter",
         "replyAddToPrompt": "alt+enter",
         "replySend": "enter",
         "copyLastChatCodeBlock": "cmd+shift+;",
@@ -11920,7 +11949,7 @@
       "title": "Permission level",
       "subtitle": "How every agent on this computer asks before acting. Ask for everything: agents ask before edits, commands and leaving plan mode. Ask for risky things (the default): agents edit, build and test in the project and trust its folders; risky commands still ask. Skip permissions: agents do everything without asking, delete commands are checked by the supervisor model first, and turning it on shows a notice and asks for Touch ID, Windows Hello or your password once. Changing a switch below shows Custom. Pairing, Easy Connect, Collab and private secret cards always ask. Agents can lower the level but never raise it.",
       "tab": "permissions",
-      "tabTitle": "Permissions",
+      "tabTitle": "Agent Permissions",
       "section": "level",
       "sectionTitle": "Default level",
       "type": "string",
@@ -11932,7 +11961,7 @@
       "title": "Check delete commands with the supervisor",
       "subtitle": "In Native chats on Skip permissions, every command that deletes files or data (rm, git clean, find -delete, dropping a database) goes to Autopilot's supervisor model first, even while Autopilot is off. It runs if the supervisor approves; otherwise it is blocked and the agent is told to try another way. If the supervisor doesn't answer in 10 minutes, the card waits for you. Removing your home, system or project folder is always blocked.",
       "tab": "permissions",
-      "tabTitle": "Permissions",
+      "tabTitle": "Agent Permissions",
       "section": "deletes",
       "sectionTitle": "Delete commands",
       "type": "boolean",
@@ -11944,7 +11973,7 @@
       "title": "Supervisor model",
       "subtitle": "The model that checks delete commands. It is the same supervisor Autopilot uses; change it under Settings > Autopilot > Advanced.",
       "tab": "permissions",
-      "tabTitle": "Permissions",
+      "tabTitle": "Agent Permissions",
       "section": "deletes",
       "sectionTitle": "Delete commands",
       "type": "ui",
@@ -11955,7 +11984,7 @@
       "title": "Trust project and worktree folders",
       "subtitle": "Mark each project and worktree folder as trusted before its agent starts, so no session stops at a \"Do you trust this folder?\" question. On with Ask for risky things and Skip permissions.",
       "tab": "permissions",
-      "tabTitle": "Permissions",
+      "tabTitle": "Agent Permissions",
       "section": "everyday",
       "sectionTitle": "Everyday auto-approvals",
       "type": "boolean",
@@ -11967,7 +11996,7 @@
       "title": "Switch from plan mode to edit mode",
       "subtitle": "Approve an agent's \"Ready to code?\" request at once in Native chats on Skip permissions, instead of showing the card.",
       "tab": "permissions",
-      "tabTitle": "Permissions",
+      "tabTitle": "Agent Permissions",
       "section": "everyday",
       "sectionTitle": "Everyday auto-approvals",
       "type": "boolean",
@@ -11979,7 +12008,7 @@
       "title": "Open preview pages in the Browser",
       "subtitle": "Let agents open and switch Browser pages without asking. The same switch as Settings > Browser.",
       "tab": "permissions",
-      "tabTitle": "Permissions",
+      "tabTitle": "Agent Permissions",
       "section": "everyday",
       "sectionTitle": "Everyday auto-approvals",
       "type": "ui",
@@ -11990,7 +12019,7 @@
       "title": "Let read-only helper threads leave plan mode",
       "subtitle": "Off by default. When on, a read-only helper's request to stop planning and start changing files is approved instead of keeping it in plan mode.",
       "tab": "permissions",
-      "tabTitle": "Permissions",
+      "tabTitle": "Agent Permissions",
       "section": "everyday",
       "sectionTitle": "Everyday auto-approvals",
       "type": "ui",
@@ -12001,7 +12030,7 @@
       "title": "Project levels",
       "subtitle": "Give a project its own level; its worktrees follow it. Projects without one use this computer's level.",
       "tab": "permissions",
-      "tabTitle": "Permissions",
+      "tabTitle": "Agent Permissions",
       "section": "overrides",
       "sectionTitle": "Overrides",
       "type": "json",
@@ -12013,7 +12042,7 @@
       "title": "Agent modes",
       "subtitle": "An agent's own permission mode, set in its row under Settings > Agents, wins over the level for that agent.",
       "tab": "permissions",
-      "tabTitle": "Permissions",
+      "tabTitle": "Agent Permissions",
       "section": "overrides",
       "sectionTitle": "Overrides",
       "type": "ui",
@@ -12024,7 +12053,7 @@
       "title": "Folders agents can't read in your home folder",
       "subtitle": "Set under Settings > Agents > Home folder.",
       "tab": "permissions",
-      "tabTitle": "Permissions",
+      "tabTitle": "Agent Permissions",
       "section": "guardrails",
       "sectionTitle": "Protected folders and extra guardrails",
       "type": "ui",
@@ -12035,7 +12064,7 @@
       "title": "Connectors rules",
       "subtitle": "What agents may do through your connected apps is set under Settings > Connectors.",
       "tab": "permissions",
-      "tabTitle": "Permissions",
+      "tabTitle": "Agent Permissions",
       "section": "guardrails",
       "sectionTitle": "Protected folders and extra guardrails",
       "type": "ui",
@@ -12046,7 +12075,7 @@
       "title": "Hard limits",
       "subtitle": "Each off until you turn it on: push a branch, finish a release you asked for, push main, merge pull requests, delete outside the project, change files outside the project, post publicly. They count while Autopilot answers permission cards. Sign-ins, 2FA, identity checks and payments are never done.",
       "tab": "permissions",
-      "tabTitle": "Permissions",
+      "tabTitle": "Agent Permissions",
       "section": "guardrails",
       "sectionTitle": "Protected folders and extra guardrails",
       "type": "ui",
@@ -12057,7 +12086,7 @@
       "title": "Allowed folders",
       "subtitle": "Folders outside the project where Autopilot may still change and delete files, such as the temporary folders a build tool leaves behind. Shown while Delete outside the project or Change files outside the project is off; Edit folders opens the list to add or remove them. Keys, logins and settings files stay protected inside them, and / or your home folder can't be added. Also ghostex autopilot allowed-folders list|add|remove.",
       "tab": "permissions",
-      "tabTitle": "Permissions",
+      "tabTitle": "Agent Permissions",
       "section": "guardrails",
       "sectionTitle": "Protected folders and extra guardrails",
       "type": "ui",
@@ -12068,7 +12097,7 @@
       "title": "GitHub commands",
       "subtitle": "What Autopilot does with GitHub CLI (gh) commands that change something on GitHub: Allow all (the default), Check them with the supervisor, or Hold the risky ones. Also ghostex autopilot gh-commands allow-all|supervisor|hold-risky.",
       "tab": "permissions",
-      "tabTitle": "Permissions",
+      "tabTitle": "Agent Permissions",
       "section": "guardrails",
       "sectionTitle": "Protected folders and extra guardrails",
       "type": "ui",
@@ -12079,7 +12108,7 @@
       "title": "Approve with",
       "subtitle": "One click: Approve on a card (a new phone or computer, a guest's message in Collab, an agent turning on Easy Connect) goes through at once. Touch ID or password: your computer asks for Touch ID, Windows Hello or your password first, and your phone for Face ID or your fingerprint. It applies to every device that approves for this computer.",
       "tab": "permissions",
-      "tabTitle": "Permissions",
+      "tabTitle": "Agent Permissions",
       "section": "approvals",
       "sectionTitle": "Approvals for this computer",
       "type": "boolean",
@@ -12091,7 +12120,7 @@
       "title": "What still asks",
       "subtitle": "What asks for an Approve on this computer: a phone or computer asking to pair, a Collab guest's message in Approve mode, and, when an agent asks, turning on Easy Connect, letting a device connect through it, sharing a chat or turning on Send mode. Everything else works without asking, and your own clicks never ask.",
       "tab": "permissions",
-      "tabTitle": "Permissions",
+      "tabTitle": "Agent Permissions",
       "section": "stillAsks",
       "sectionTitle": "What still asks",
       "type": "ui",
@@ -12102,7 +12131,7 @@
       "title": "Ghostex Server and Ghostex Sessions",
       "subtitle": "The names macOS and Windows show when Ghostex's helpers ask for a permission. Ghostex Server is Ghostex's background service (your projects, phone and other computers). Ghostex Sessions keeps your terminals and agents running, and anything run in a session asks through it. Rows named zmx or gxserver in Privacy & Security are from Ghostex before 10.46 and can be removed. Keep Awake and Remote Login ask for your password in a dialog that names Ghostex.",
       "tab": "permissions",
-      "tabTitle": "Permissions",
+      "tabTitle": "Agent Permissions",
       "section": "helperNames",
       "sectionTitle": "Ghostex in permission prompts",
       "type": "ui",
@@ -12114,7 +12143,7 @@
       "title": "Activity log check",
       "subtitle": "Whether the activity log is intact. Each entry is chained to the one before it, so an entry that was changed or removed after it was written shows here.",
       "tab": "permissions",
-      "tabTitle": "Permissions",
+      "tabTitle": "Agent Permissions",
       "section": "log",
       "sectionTitle": "Activity log",
       "type": "ui",
@@ -12125,7 +12154,7 @@
       "title": "Activity log",
       "subtitle": "Every sensitive action on this computer, newest first: pairing a phone, Easy Connect changes, sharing a chat in Collab, letting a connected computer's agents in, Autopilot answering an approval, and attempts to change settings only you can change. Each says who asked, when and how it ended. The important ones also show in the notification bell and on your paired phones: anything that opens this computer to other people or devices (turning on Collab, sharing a chat, pairing a phone, turning on or widening Easy Connect, letting a computer in), a new owner or approver key, a protection turned off, anything an agent, a phone, another computer or a Collab guest did, the same request refused three times, and an edited log. `ghostex security log` reads the same list.",
       "tab": "permissions",
-      "tabTitle": "Permissions",
+      "tabTitle": "Agent Permissions",
       "section": "log",
       "sectionTitle": "Activity log",
       "type": "ui",
@@ -12559,8 +12588,8 @@
     },
     {
       "key": "compactWorkersBeforeReturn",
-      "title": "Compact workers before a coordinator returns to them",
-      "subtitle": "When a coordinator messages one of its workers after the worker sat idle longer than its prompt cache lasts (5 minutes or 1 hour for Claude, 30 minutes for Codex), Ghostex compacts a worker at or above Compact chats above first, then hands it the message, to save tokens. Messages you type are never held.",
+      "title": "Compact workers before giving them more work",
+      "subtitle": "When a worker thread has been idle for a while, Ghostex compacts it before its coordinator sends it something new. This saves usage. Your own messages never wait.\n\nOnly workers as big as Compact chats above, under Defaults, are compacted.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
@@ -12638,7 +12667,7 @@
     {
       "key": "claudeMemory",
       "title": "Claude memory",
-      "subtitle": "Claude Code saves notes about you and your projects and reads them back at the start of every new chat. In Claude Code's row, for the computer picked at the top: Ghostex sets autoMemoryEnabled in every Claude account's settings there, so it applies to Claude run outside Ghostex too. While memory is on for any account, or a project's own .claude/settings.json turns it back on, Claude Code's row says Memory is on with a yellow triangle, and the notice says why old notes can steer agents off course; Turn off switches memory off there, and Dismiss folds the notice into a yellow i beside the switch on that computer.",
+      "subtitle": "Claude keeps notes about you and your projects and reads them at the start of every new chat. Old or wrong notes can steer it off course.\n\nIn Claude Code's row. The switch counts for every Claude account on the computer picked at the top, also outside Ghostex. While memory is on, the row shows a yellow triangle.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
@@ -12649,7 +12678,7 @@
     {
       "key": "codexMemory",
       "title": "Codex memories",
-      "subtitle": "Codex saves notes about you and your projects and reads them back in new chats. In Codex's row, for the computer picked at the top: Ghostex sets [features] memories in every Codex config there, so it applies to Codex run outside Ghostex too. While memories are on for any account, or a project's own .codex/config.toml turns them back on, Codex's row says Memory is on with a yellow triangle, and the notice says why old notes can steer agents off course; Turn off switches memories off there, and Dismiss folds the notice into a yellow i beside the switch on that computer.",
+      "subtitle": "Codex keeps notes about you and your projects and reads them in new chats. Old or wrong notes can steer it off course.\n\nIn Codex's row. The switch counts for every Codex account on the computer picked at the top, also outside Ghostex. While memory is on, the row shows a yellow triangle.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
@@ -12839,7 +12868,7 @@
     {
       "key": "agentSessionMode",
       "title": "Session mode",
-      "subtitle": "Choose Native (best for most people: Ghostex talks to the agent directly, so it's more stable; the default on new Chat-first installs; switching a chat to Terminal-based asks first and interrupts any active turn) or Terminal-based (best if you prefer the terminal: the agent's own CLI, with all its options and instant switching between Chat and Terminal). Applies to sessions started or resumed after you change it.",
+      "subtitle": "Native is best for most people. Ghostex talks to the agent directly, so it's more stable. It's the default.\n\nTerminal-based is best if you prefer the terminal. It runs the agent's own CLI with all its options, and you can switch between Chat and Terminal at any time. Applies to new or resumed sessions.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
@@ -12946,7 +12975,7 @@
     {
       "key": "compactBeforeSendingAbove",
       "title": "Offer to compact before sending",
-      "subtitle": "After a long break the agent reads the whole chat again, so sending to a big chat offers to compact it first. Automatic goes by the size each agent compacts at by itself. For Claude that is 367K in a 1M chat: Claude Code's own number, its 400K automatic size minus the 33K it keeps free. For the other agents it is 80% of theirs. Or pick a size, or Never.",
+      "subtitle": "After a long break the agent reads the whole chat again, so sending to a big chat offers to compact it first. Automatic goes by the size each agent compacts at by itself. For Claude that is 367K in a 1M chat. For the other agents it is 80% of theirs. Or pick a size, or Never.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "config",
@@ -12992,7 +13021,7 @@
     {
       "key": "agentAcceptAllEnabled",
       "title": "Agent approvals: Full permissions",
-      "subtitle": "The older switch behind Skip permissions, kept for older Ghostex apps and phones: true while this computer's permission level (Settings > Permissions) is Skip permissions. Set the level instead. Only your own devices can raise it; agents can only lower it.",
+      "subtitle": "The older switch behind Skip permissions, kept for older Ghostex apps and phones: true while this computer's permission level (Settings > Agent Permissions) is Skip permissions. Set the level instead. Only your own devices can raise it; agents can only lower it.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "config",
@@ -13399,6 +13428,18 @@
       "agentWritable": true
     },
     {
+      "key": "backgroundModelFlowLanes",
+      "title": "Let Flow keep lanes organized",
+      "subtitle": "Flow puts a new chat that has no lane in the lane it clearly belongs to, and now and then suggests lanes that belong together. It reads the names of your lanes and projects, chat titles and the start of a new chat's first message. Every move is in the lanes' history with Undo.",
+      "tab": "backgroundModel",
+      "tabTitle": "Background model",
+      "section": "backgroundModelJobs",
+      "sectionTitle": "What it runs",
+      "type": "boolean",
+      "default": true,
+      "agentWritable": true
+    },
+    {
       "key": "customTitleCommand",
       "title": "Custom background command",
       "subtitle": "Run this command with the prompt on stdin when Background model is set to Custom command. It should print only the answer.",
@@ -13681,17 +13722,6 @@
       "agentWritable": false
     },
     {
-      "key": "cuaPermissions",
-      "title": "Fast Computer Use Permissions",
-      "subtitle": "Fast Computer Use needs Accessibility to click and type in apps, and Screen Recording to understand what is visible on the desktop.",
-      "tab": "computerUse",
-      "tabTitle": "Computer Use",
-      "section": "computerUse",
-      "sectionTitle": "Computer Use",
-      "type": "ui",
-      "agentWritable": false
-    },
-    {
       "key": "spaceo",
       "title": "SpaceO",
       "subtitle": "SpaceO provides a separate display on Apple Silicon Macs running macOS 14 or later.",
@@ -13704,9 +13734,9 @@
       "availability": "Only on macOS."
     },
     {
-      "key": "spaceoPermissions",
-      "title": "SpaceO Permissions",
-      "subtitle": "SpaceO needs Accessibility to click and type in apps, and Screen Recording to take screenshots of the apps it runs.",
+      "key": "computerUsePermissions",
+      "title": "macOS permissions",
+      "subtitle": "Whether macOS lets Fast Computer Use and SpaceO see the screen, click and type, with a button that opens Settings > macOS Permissions.",
       "tab": "computerUse",
       "tabTitle": "Computer Use",
       "section": "computerUse",
@@ -15077,7 +15107,7 @@
     {
       "key": "backgroundCompaction",
       "title": "Quick Compact",
-      "subtitle": "Turn Quick Compact on or off: Claude and Codex chats write their summary in the background before the chat fills up, so compacting takes seconds instead of a minute or more. Each summary counts toward your plan's usage, even one that is never needed. On by default.",
+      "subtitle": "Turn Quick Compact on or off. Compacting takes seconds instead of a minute, because Claude and Codex prepare for it while you work. This uses some of your plan's usage. On by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -15111,6 +15141,17 @@
       "key": "terminalShaders",
       "title": "Terminal shaders",
       "subtitle": "Apply the shaders from Ghostex's terminal config in order. macOS with Metal only; tested on Apple Silicon. Turn off to restore ordinary rendering in the same sessions. Beta, off by default.",
+      "tab": "extensions",
+      "tabTitle": "Extensions",
+      "section": "official",
+      "sectionTitle": "Built-in",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "islands",
+      "title": "Ghostex Flow",
+      "subtitle": "A new way to work: chats, terminals and web pages sit side by side in lanes, and you swipe through them. Every project starts as a lane of its own, and you drag lanes together to work on several as one. Adds two buttons at the top of the sidebar's rail, Classic for the window you know and Flow for the new one. An early version: Files, the Board and the other views still open in Classic. Beta, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -15432,7 +15473,7 @@
     {
       "key": "backgroundCompactionEnabled",
       "title": "Quick Compact",
-      "subtitle": "Turn Quick Compact on or off: Claude and Codex chats write their summary in the background before the chat fills up, so compacting takes seconds instead of a minute or more. Each summary counts toward your plan's usage, even one that is never needed. On by default.",
+      "subtitle": "Turn Quick Compact on or off. Compacting takes seconds instead of a minute, because Claude and Codex prepare for it while you work. This uses some of your plan's usage. On by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -15457,6 +15498,19 @@
       "key": "terminalShadersEnabled",
       "title": "Terminal shaders",
       "subtitle": "Apply the shaders from Ghostex's terminal config in order. macOS with Metal only; tested on Apple Silicon. Turn off to restore ordinary rendering in the same sessions. Beta, off by default.",
+      "tab": "extensions",
+      "tabTitle": "Extensions",
+      "section": "official",
+      "sectionTitle": "Beta",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true,
+      "availability": "Only on macOS."
+    },
+    {
+      "key": "islandsEnabled",
+      "title": "Ghostex Flow",
+      "subtitle": "A new way to work: chats, terminals and web pages sit side by side in lanes, and you swipe through them. Every project starts as a lane of its own, and you drag lanes together to work on several as one. Adds two buttons at the top of the sidebar's rail, Classic for the window you know and Flow for the new one. An early version: Files, the Board and the other views still open in Classic. Beta, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -18337,6 +18391,116 @@
       "agentWritable": true
     },
     {
+      "key": "macPermissionScreenshots",
+      "title": "Screenshots",
+      "subtitle": "Lets Capture, and agents that look at this screen, take pictures of it. macOS lists it as Ghostex under Screen & System Audio Recording. Press Allow and follow the window beside System Settings.",
+      "tab": "macPermissions",
+      "tabTitle": "macOS Permissions",
+      "section": "screenAndApps",
+      "sectionTitle": "Screen and apps",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "macPermissionRemoteScreen",
+      "title": "Remote screen",
+      "subtitle": "Lets you see and use this Mac from your other devices. macOS lists it as GhostexScreen, apart from Ghostex. Shown while Remote screen is on.",
+      "tab": "macPermissions",
+      "tabTitle": "macOS Permissions",
+      "section": "screenAndApps",
+      "sectionTitle": "Screen and apps",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "macPermissionComputerUse",
+      "title": "Computer Use",
+      "subtitle": "Lets agents see, click and type in your apps. macOS lists it as Cua Driver. Shown once Fast Computer Use is installed.",
+      "tab": "macPermissions",
+      "tabTitle": "macOS Permissions",
+      "section": "screenAndApps",
+      "sectionTitle": "Screen and apps",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "macPermissionSpaceo",
+      "title": "SpaceO",
+      "subtitle": "Lets agents use apps on a screen of their own. macOS lists it as spaceo. Shown once SpaceO is installed.",
+      "tab": "macPermissions",
+      "tabTitle": "macOS Permissions",
+      "section": "screenAndApps",
+      "sectionTitle": "Screen and apps",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "macPermissionFreefall",
+      "title": "Freefall",
+      "subtitle": "Lets Freefall see your screen, click and type when you ask it to. macOS lists it as Ghostex. Shown while Freefall is on in Extensions.",
+      "tab": "macPermissions",
+      "tabTitle": "macOS Permissions",
+      "section": "screenAndApps",
+      "sectionTitle": "Screen and apps",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "macPermissionMicrophone",
+      "title": "Microphone",
+      "subtitle": "Lets Dictation and Voice Agent hear you.",
+      "tab": "macPermissions",
+      "tabTitle": "macOS Permissions",
+      "section": "voiceAndAlerts",
+      "sectionTitle": "Voice and alerts",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "macPermissionNotifications",
+      "title": "Notifications",
+      "subtitle": "Lets Ghostex tell you when an agent finishes or needs you.",
+      "tab": "macPermissions",
+      "tabTitle": "macOS Permissions",
+      "section": "voiceAndAlerts",
+      "sectionTitle": "Voice and alerts",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "macPermissionFolders",
+      "title": "All your folders",
+      "subtitle": "Optional. Lets agents open any folder without macOS asking each time (Full Disk Access). It includes Mail and Messages.",
+      "tab": "macPermissions",
+      "tabTitle": "macOS Permissions",
+      "section": "filesAndStartup",
+      "sectionTitle": "Files and startup",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "macPermissionStartWithMac",
+      "title": "Start with this Mac",
+      "subtitle": "Lets your agents come back by themselves after a restart. macOS lists it under Login Items & Extensions.",
+      "tab": "macPermissions",
+      "tabTitle": "macOS Permissions",
+      "section": "filesAndStartup",
+      "sectionTitle": "Files and startup",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "macPermissionsAskedLater",
+      "title": "Camera, Bluetooth, Local Network, Automation and App Management",
+      "subtitle": "macOS asks for these by itself the first time a web page, your phone, a script or an agent needs one.",
+      "tab": "macPermissions",
+      "tabTitle": "macOS Permissions",
+      "section": "asksLater",
+      "sectionTitle": "macOS asks for these when they come up",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
       "key": "expandCollapsedProjectsOnJump",
       "title": "Expand collapsed projects on jump",
       "subtitle": "Expand a collapsed project when a project-jump hotkey lands on it.",
@@ -18361,6 +18525,244 @@
       "default": false,
       "powerUserFlag": true,
       "agentWritable": true
+    },
+    {
+      "key": "flowSwipeKeys",
+      "title": "Move around Flow",
+      "subtitle": "Hold these keys and swipe with two fingers to move between lanes and along them, whatever is under the pointer. A mouse wheel goes from lane to lane.",
+      "tab": "hotkeys",
+      "tabTitle": "Hotkeys",
+      "section": "swipeScroll",
+      "sectionTitle": "Swipe and scroll",
+      "type": "enum",
+      "default": "alt",
+      "options": [
+        {
+          "label": "Off",
+          "value": "off"
+        },
+        {
+          "label": "⌘ Command",
+          "value": "cmd"
+        },
+        {
+          "label": "⌃ Control",
+          "value": "ctrl"
+        },
+        {
+          "label": "⌥ Option",
+          "value": "alt"
+        },
+        {
+          "label": "⇧ Shift",
+          "value": "shift"
+        },
+        {
+          "label": "⌘⌃",
+          "value": "cmd+ctrl"
+        },
+        {
+          "label": "⌘⌥",
+          "value": "cmd+alt"
+        },
+        {
+          "label": "⌘⇧",
+          "value": "cmd+shift"
+        },
+        {
+          "label": "⌃⌥",
+          "value": "ctrl+alt"
+        },
+        {
+          "label": "⌃⇧",
+          "value": "ctrl+shift"
+        },
+        {
+          "label": "⌥⇧",
+          "value": "alt+shift"
+        },
+        {
+          "label": "⌘⌃⌥",
+          "value": "cmd+ctrl+alt"
+        },
+        {
+          "label": "⌘⌃⇧",
+          "value": "cmd+ctrl+shift"
+        },
+        {
+          "label": "⌘⌥⇧",
+          "value": "cmd+alt+shift"
+        },
+        {
+          "label": "⌃⌥⇧",
+          "value": "ctrl+alt+shift"
+        },
+        {
+          "label": "⌘⌃⌥⇧",
+          "value": "cmd+ctrl+alt+shift"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
+      "key": "flowSidewaysWheelKeys",
+      "title": "Move sideways with a mouse wheel",
+      "subtitle": "Hold these keys and turn the mouse wheel to move along the lane in Flow.",
+      "tab": "hotkeys",
+      "tabTitle": "Hotkeys",
+      "section": "swipeScroll",
+      "sectionTitle": "Swipe and scroll",
+      "type": "enum",
+      "default": "alt+shift",
+      "options": [
+        {
+          "label": "Off",
+          "value": "off"
+        },
+        {
+          "label": "⌘ Command",
+          "value": "cmd"
+        },
+        {
+          "label": "⌃ Control",
+          "value": "ctrl"
+        },
+        {
+          "label": "⌥ Option",
+          "value": "alt"
+        },
+        {
+          "label": "⇧ Shift",
+          "value": "shift"
+        },
+        {
+          "label": "⌘⌃",
+          "value": "cmd+ctrl"
+        },
+        {
+          "label": "⌘⌥",
+          "value": "cmd+alt"
+        },
+        {
+          "label": "⌘⇧",
+          "value": "cmd+shift"
+        },
+        {
+          "label": "⌃⌥",
+          "value": "ctrl+alt"
+        },
+        {
+          "label": "⌃⇧",
+          "value": "ctrl+shift"
+        },
+        {
+          "label": "⌥⇧",
+          "value": "alt+shift"
+        },
+        {
+          "label": "⌘⌃⌥",
+          "value": "cmd+ctrl+alt"
+        },
+        {
+          "label": "⌘⌃⇧",
+          "value": "cmd+ctrl+shift"
+        },
+        {
+          "label": "⌘⌥⇧",
+          "value": "cmd+alt+shift"
+        },
+        {
+          "label": "⌃⌥⇧",
+          "value": "ctrl+alt+shift"
+        },
+        {
+          "label": "⌘⌃⌥⇧",
+          "value": "cmd+ctrl+alt+shift"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
+      "key": "spaceSwipeKeys",
+      "title": "Go between Spaces",
+      "subtitle": "Hold these keys and swipe sideways with two fingers, or turn the mouse wheel, to go to the next or previous Space from anywhere in the window. In Classic this does nothing over a web page.",
+      "tab": "hotkeys",
+      "tabTitle": "Hotkeys",
+      "section": "swipeScroll",
+      "sectionTitle": "Swipe and scroll",
+      "type": "enum",
+      "default": "cmd+ctrl+shift",
+      "options": [
+        {
+          "label": "Off",
+          "value": "off"
+        },
+        {
+          "label": "⌘ Command",
+          "value": "cmd"
+        },
+        {
+          "label": "⌃ Control",
+          "value": "ctrl"
+        },
+        {
+          "label": "⌥ Option",
+          "value": "alt"
+        },
+        {
+          "label": "⇧ Shift",
+          "value": "shift"
+        },
+        {
+          "label": "⌘⌃",
+          "value": "cmd+ctrl"
+        },
+        {
+          "label": "⌘⌥",
+          "value": "cmd+alt"
+        },
+        {
+          "label": "⌘⇧",
+          "value": "cmd+shift"
+        },
+        {
+          "label": "⌃⌥",
+          "value": "ctrl+alt"
+        },
+        {
+          "label": "⌃⇧",
+          "value": "ctrl+shift"
+        },
+        {
+          "label": "⌥⇧",
+          "value": "alt+shift"
+        },
+        {
+          "label": "⌘⌃⌥",
+          "value": "cmd+ctrl+alt"
+        },
+        {
+          "label": "⌘⌃⇧",
+          "value": "cmd+ctrl+shift"
+        },
+        {
+          "label": "⌘⌥⇧",
+          "value": "cmd+alt+shift"
+        },
+        {
+          "label": "⌃⌥⇧",
+          "value": "ctrl+alt+shift"
+        },
+        {
+          "label": "⌘⌃⌥⇧",
+          "value": "cmd+ctrl+alt+shift"
+        }
+      ],
+      "agentWritable": true,
+      "platformDefaults": {
+        "windows": "ctrl+alt+shift",
+        "linux": "ctrl+alt+shift"
+      }
     }
   ],
   "hotkeys": [
@@ -18380,6 +18782,20 @@
       "retiredDefaultKeys": [
         "shift+escape"
       ],
+      "noTerminalBinding": true
+    },
+    {
+      "id": "unsendMessage",
+      "title": "Unsend",
+      "description": "Get the message you just sent back in the chat box, while it still waits and the box is empty. Esc does it too.",
+      "defaultKey": "cmd+z",
+      "noTerminalBinding": true
+    },
+    {
+      "id": "sendWaitingNow",
+      "title": "Send now, skip the wait",
+      "description": "Send the messages that still wait for Unsend right away, while you are in the chat box and it is empty.",
+      "defaultKey": "cmd+enter",
       "noTerminalBinding": true
     },
     {
@@ -19123,8 +19539,8 @@
     },
     {
       "id": "exportTranscript",
-      "title": "Handoff / Export",
-      "description": "Export the focused agent session's transcript and hand it off to another agent.",
+      "title": "Export",
+      "description": "Save the focused agent session's conversation as a Markdown file.",
       "defaultKey": "",
       "retiredDefaultKeys": [
         "cmd+alt+e",

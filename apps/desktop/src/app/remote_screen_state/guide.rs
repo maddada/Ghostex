@@ -38,6 +38,13 @@ struct Probe {
     persistent_content_capture: bool,
 }
 
+/// Ends the guide, so its next check never moves a card that is not its own any more.
+pub(super) fn stop() {
+    GENERATION.with(|v| v.set(v.get() + 1));
+    // SAFETY: called on the main thread.
+    unsafe { GhostexScreenGuideClose() }
+}
+
 pub(super) fn open(cx: &mut gpui::Context<GhostexGpuiApp>) {
     let id = GENERATION.with(|v| {
         v.set(v.get() + 1);
@@ -120,7 +127,7 @@ pub(super) fn open(cx: &mut gpui::Context<GhostexGpuiApp>) {
                     app.dispatch_gpui_app_modal_toast(
                         "warning",
                         "Couldn't check screen access",
-                        "Open Settings > Devices > Remote screen and try Set up permissions again.",
+                        "Open Settings > macOS Permissions and press Allow beside Remote screen.",
                         cx,
                     );
                 });

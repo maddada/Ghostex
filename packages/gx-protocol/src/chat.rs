@@ -276,6 +276,9 @@ pub struct CompactionInfo {
     /// (gx-chat-core `transcript/compaction.rs`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub switch: Option<CompactionSwitch>,
+    /// Never on the wire either: the chat's agent, on a row it compacted by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
 }
 
 /// Where the setting behind an automatic compaction stands, for the row's menu and words.
@@ -770,6 +773,10 @@ pub struct ChatSnapshotFrame {
     pub available_agents: Tri<Value>,
     #[serde(default, skip_serializing_if = "Tri::is_absent")]
     pub switchable_agents: Tri<Value>,
+    /// [`ReadSessionChatResult::chat_agents`] on a snapshot a host made from a read; absent leaves
+    /// what the core knows.
+    #[serde(default, skip_serializing_if = "Tri::is_absent")]
+    pub chat_agents: Tri<Value>,
     /// Absent on a snapshot or replaced frame means cleared.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lifecycle: Option<TurnLifecycle>,
@@ -891,6 +898,12 @@ pub struct ReadSessionChatResult {
     pub available_agents: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub switchable_agents: Option<Value>,
+    /// The agents a chat with a conversation can go on with in the same chat, in the shape
+    /// `available_agents` has; empty when this chat keeps its agent, absent from an older gxserver.
+    /// Its own field because phones that predate it switch an `available_agents` chat as an empty
+    /// draft.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_agents: Option<Value>,
     /// Whether the session runs on its own login and offers no account; reads alone carry it,
     /// and `None` (an older daemon, or a frame) leaves what the core already knows.
     #[serde(default, skip_serializing_if = "Option::is_none")]

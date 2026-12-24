@@ -124,9 +124,20 @@ pub fn document_with_board(
     into.chat_pills.extend(chat_pills::stashed_pill(
         state.composer.chrome.stashed_prompt_count(),
     ));
-    into.view_chips = chat_pills::view_chips(crate::transcript::view_level::view_level(
-        &state.transcript_view,
-    ));
+    let unconfirmed = crate::extras::saved_copy::unconfirmed(state);
+    if unconfirmed {
+        into.chat_pills
+            .retain(|pill| crate::extras::saved_copy::true_from_a_copy(&pill.id));
+    }
+    // The device's default view level can arrive before this chat's own pick does (the boot read),
+    // so the chip waits for it instead of naming the default.
+    into.view_chips = if state.core.controller_started {
+        chat_pills::view_chips(crate::transcript::view_level::view_level(
+            &state.transcript_view,
+        ))
+    } else {
+        Vec::new()
+    };
     into.view_chips
         .extend(crate::transcript::quiet_view::view_chip(state));
     into.working_card = working_card::working_card(state, &into.working_strip, &into.chat_pills);
@@ -145,6 +156,7 @@ pub fn document_with_board(
             .session
             .coordinator_threads
             .as_deref()
+            .filter(|_| !unconfirmed)
             .and_then(|threads| threads.get("v2Upgrade"))
             .filter(|value| value.is_object())
             .cloned()
@@ -166,7 +178,7 @@ pub fn document_with_board(
         &state.transcript_view.session_directory,
     ));
     into.background_tasks_panel = Tri::Value(background);
-    into.terminal_tail = if state.session.non_cli_mode {
+    into.terminal_tail = if state.session.is_native() {
         crate::document::TerminalTail::default()
     } else {
         terminal_tail::project(&extras.terminal_tail)

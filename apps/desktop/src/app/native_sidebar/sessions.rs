@@ -25,6 +25,9 @@ use crate::app::helpers::*;
 pub(crate) enum SessionRowPlace {
     ProjectList,
     UnifiedThread,
+    /// A chat of Ghostex Flow's list (native_sidebar/flow/), which decides itself where a drop goes.
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    Flow,
 }
 
 impl GhostexGpuiApp {
@@ -61,9 +64,9 @@ impl GhostexGpuiApp {
         // and the reorder drop line still shows only when the sort mode allows a reorder.
         // CDXC:Sidebar 2026-11-13 WHY:
         // User, of a project whose sessions run on another computer: "I can't drag to move a session between different sections for this project (can't reorder pinned sessions too)". Another machine's session (its project's own group, or a row of a merged project, `machineName`) takes the sidebar drops its own machine can perform: moving between Pinned, Sessions and Parked (pin and park calls go to that machine) and a place among the Pinned rows (`sidebarOrder`, gx-core sidebar_drag/session_drop.rs). Every other drop of it is refused by the store's plan (a remote row is never moved into another group or project, sidebar_drag/session_move.rs and session_handoff.rs), so it draws no line there.
-        let unified = place == SessionRowPlace::UnifiedThread;
+        let unified = place != SessionRowPlace::ProjectList;
         let reorders =
-            place == SessionRowPlace::ProjectList && !session.is_browser() && !group.is_stale;
+            place != SessionRowPlace::UnifiedThread && !session.is_browser() && !group.is_stale;
         // CDXC:RemoteMachines 2026-11-09 DECISION:
         // User: "i can't drag sessions from the sidebar onto the main work area to split it if they are remote machine projects pls fix". A session of another machine's project (its own group, as the Separate-by-machine tabs draw it, or a merged project's row) drags onto the Agents panes like a local one, pinned or not, coordinator or plain session; the sidebar still takes no drop of a row that `reorders` refuses, so it moves nowhere in this computer's list.
         let can_drag = !session.is_browser() && !group.is_stale;
@@ -81,6 +84,7 @@ impl GhostexGpuiApp {
             title: session.title().to_owned(),
             scale: appearance.scale,
             refused: Default::default(),
+            hint: Default::default(),
             panes_only: !reorders,
         };
         let selected = session
@@ -117,6 +121,7 @@ impl GhostexGpuiApp {
         // tree (plus one level for an unfolded other-computer row under Main Hub's lead row).
         let indent = 5.0
             + (super::threads::thread_depth(session)
+                + super::threads::list_level(session)
                 + if machine_fold_child.is_some() {
                     1.0
                 } else {
@@ -132,7 +137,7 @@ impl GhostexGpuiApp {
                 group.hover_actions_expanded,
                 json!({"type": "toggleHoverActions", "groupId": group.storage_id}),
             ),
-            SessionRowPlace::UnifiedThread => (
+            SessionRowPlace::UnifiedThread | SessionRowPlace::Flow => (
                 self.gx_store.unified_sidebar.saved.strip_expanded,
                 json!({"type": "unifiedHoverExpand"}),
             ),
@@ -265,6 +270,16 @@ impl GhostexGpuiApp {
         // `SessionRow::is_worker`): its coordinator's row shows what needs the user.
         let hides_status = session.hides_status;
         let worker_working_dot = hides_status && session.worker_working_dot;
+        // Ghostex Flow has no Snoozed or Parked heading over its rows, and a Pinned one only in a
+        // lane, so they say it.
+        let put_away = super::decorations::put_away_mark(session, appearance);
+        let shows_pin = place == SessionRowPlace::Flow
+            && session.is_pinned
+            && !session
+                .details
+                .contains_key(super::decorations::UNDER_PINNED);
+        let pin = (shows_pin && put_away.is_none())
+            .then(|| titlebar_svg_icon("titlebar/pin-filled.svg", 13.0 * scale, appearance.muted));
         let optimistic_pings = super::status::OptimisticSidebarPings::get(&session.session_id, cx);
         let server_pending_questions = session
             .details
@@ -477,6 +492,7 @@ impl GhostexGpuiApp {
             && !failed
             && !quota_waiting
             && !worker_working_dot
+            && put_away.is_none()
             && (timer.is_some()
                 || (show_time
                     && session.activity != "working"
@@ -503,6 +519,7 @@ impl GhostexGpuiApp {
         }
         // CDXC:Sidebar 2026-11-14 DECISION: User, of a pinned coordinator that kept its folded status dot beside the hover buttons: "we should make hovering on this show same on the right side like we show here" (a project row, whose status dot gives way to "<" and "x"). A folded coordinator's dots give way to the hover strip like the activity dot and the age do; the question and approval dots keep showing, as on every row.
         trailing.extend(folded_dots.filter(|_| !buttons_shown));
+        trailing.extend(put_away.filter(|_| !buttons_shown));
         // What an assistive client or an e2e run reads after the title: the row's state words, which the pixels convey by colour and glyph.
         let a11y_description = [
             session.lifecycle_state.as_deref().unwrap_or(""),
@@ -575,6 +592,7 @@ impl GhostexGpuiApp {
                 .when(!buttons_shown, |row| row.children(super::agentbox::agentbox_badge(session, appearance, tooltip_span, self.native_sidebar.pointer_inside && self.native_sidebar.menu.is_none() && !cx.has_active_drag())))
                 .when(!buttons_shown, |row| row.children(super::cloud_box::cloud_box_badge(session, appearance, tooltip_span, self.native_sidebar.pointer_inside && self.native_sidebar.menu.is_none() && !cx.has_active_drag())))
                 .children(machine_fold_chip)
+                .children(pin.filter(|_| !buttons_shown))
                 .when(buttons_shown, |row| row.child(self.render_native_session_hover_strip(session, strip_expanded, strip_toggle, appearance, cx)))
                 .when(!trailing.is_empty() || has_computer_badge, |row| row.child(h_flex().flex_shrink_0().justify_end().gap(px(6.0 * scale)).when(has_computer_badge, |slot| slot.min_w(px(super::status::TRAILING_SLOT_WIDTH * scale))).children(trailing))))
                 .children(super::threads::worktree_branch_line(session, indent, appearance))
@@ -630,7 +648,8 @@ impl GhostexGpuiApp {
                 .on_mouse_down(MouseButton::Right, cx.listener(move |app, event: &gpui::MouseDownEvent, window, cx| {
                     cx.stop_propagation();
                     if !selected { app.dispatch_native_sidebar_ui(json!({"type": "selectSession", "mode": "clear", "sessionId": context_id}), cx); }
-                    Self::show_native_sidebar_context_menu(context_session.details.get("menu").unwrap_or(&Value::Null), app.native_sidebar.session_card_bounds.get(&context_id).copied(), event.position, scale, window, cx);
+                    let menu = context_session.details.get("menu").unwrap_or(&Value::Null);
+                    Self::show_native_sidebar_context_menu(menu, app.native_sidebar.session_card_bounds.get(&context_id).copied(), event.position, scale, window, cx);
                 }))
                 .map(|row| self.sidebar_focus_stop(row, super::focus_order::session_stop_key(&session.session_id), super::focus_order::SidebarStopPlace::List, appearance, cx)))
             .into_any_element()

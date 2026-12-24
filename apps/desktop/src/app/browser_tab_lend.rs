@@ -380,7 +380,7 @@ impl GhostexGpuiApp {
                         .text_color(chrome_ink().opacity(0.88))
                         .child(message),
                 )
-                .child(self.render_browser_media_permission_button(
+                .child(crate::app::media_permission_bar::page_bar_button(
                     format!("ghostex-gpui-browser-lend-take-back-{element_id_suffix}"),
                     "Take back",
                     false,

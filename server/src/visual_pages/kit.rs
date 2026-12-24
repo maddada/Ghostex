@@ -473,13 +473,18 @@ gx-question.gx-step-on,.gx-notes.gx-step-on,.gx-send-button.gx-step-on,.gx-end-b
 .gx-field{position:relative;margin:8px 0 0}
 .gx-field>.gx-note,.gx-field>.gx-text{margin-top:0}
 .gx-field>.gx-box{padding-right:38px}
-.gx-field>.gx-box.gx-empty::before{right:38px}
-.gx-mic{position:absolute;top:5px;right:6px;display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:0;border-radius:6px;background:none;color:var(--gx-muted);cursor:pointer}
-.gx-mic svg{width:16px;height:16px;pointer-events:none}
-.gx-mic:hover:not(:disabled){background:color-mix(in srgb,var(--gx-fg) 10%,transparent);color:var(--gx-fg)}
-.gx-mic:focus-visible{outline:none;box-shadow:0 0 0 2px color-mix(in srgb,var(--ring) 45%,transparent)}
-.gx-mic:disabled{opacity:.4;cursor:default}
-.gx-mic[hidden]{display:none}
+.gx-field.gx-dictates>.gx-box{padding-right:66px}
+.gx-field.gx-dictates>.gx-box.gx-empty::before,.gx-field:is(:focus-within,.gx-attaching)>.gx-box.gx-empty::before{right:38px}
+.gx-field.gx-dictates:is(:focus-within,.gx-attaching)>.gx-box.gx-empty::before{right:66px}
+/* Attach, left of the microphone: only in the box being edited (the Clipboard 2026-12-24 DECISION on KIT_SCRIPT). The text keeps its width either way, so nothing rewraps as the button comes and goes. */
+.gx-field:not(:focus-within,.gx-attaching)>.gx-attach{display:none}
+.gx-mic,.gx-attach{position:absolute;top:5px;right:6px;display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:0;border-radius:6px;background:none;color:var(--gx-muted);cursor:pointer}
+.gx-dictates>.gx-attach{right:34px}
+.gx-mic svg,.gx-attach svg{width:16px;height:16px;pointer-events:none}
+@media (hover:hover){.gx-mic:hover:not(:disabled),.gx-attach:hover:not(:disabled){background:color-mix(in srgb,var(--gx-fg) 10%,transparent);color:var(--gx-fg)}}
+.gx-mic:focus-visible,.gx-attach:focus-visible{outline:none;box-shadow:0 0 0 2px color-mix(in srgb,var(--ring) 45%,transparent)}
+.gx-mic:disabled,.gx-attach:disabled{opacity:.4;cursor:default}
+.gx-mic[hidden],.gx-attach[hidden]{display:none}
 .gx-mic.gx-mic-on,.gx-mic.gx-mic-on:hover:not(:disabled){color:var(--destructive);background:color-mix(in srgb,var(--destructive) 14%,transparent)}
 .gx-mic.gx-mic-busy svg{animation:gx-mic-spin 1s linear infinite}
 .gx-dict-restore{margin:0 0 0 6px;padding:0 6px;border:0;border-radius:5px;background:color-mix(in srgb,var(--gx-fg) 8%,transparent);color:var(--gx-fg);font:inherit;font-weight:600;cursor:pointer}
@@ -567,13 +572,13 @@ html[data-gx-theme=light] #gx-mention .gx-m-ico.gx-m-main{color:#b08415}
 html[data-gx-bar=top]{--gx-bar-top:42px;scroll-padding-top:54px}
 html[data-gx-bar=bottom]{scroll-padding-bottom:calc(var(--gx-bar-bottom,57px) + 12px)}
 html[data-gx-bar=top] body{border-top:42px solid transparent}
-html[data-gx-bar=bottom] body{border-bottom:var(--gx-bar-bottom,57px) solid transparent}
+html[data-gx-bar=bottom] body{border-bottom:calc(var(--gx-bar-bottom,57px) + var(--gx-keyboard-room,0px)) solid transparent}
 html[data-gx-bar] body>.gx-send{position:fixed;left:0;right:0;z-index:40;box-sizing:border-box;flex-wrap:nowrap;gap:6px;margin:0;border:0;border-radius:0;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none;background:var(--background);font:500 12px/1.3 var(--font-sans);color:var(--gx-text)}
 html[data-gx-bar=top] body>.gx-send{top:0;height:42px;padding:0 8px;justify-content:flex-end;border-bottom:1px solid transparent}
 html[data-gx-bar=top][data-gx-controls=right] body>.gx-send{justify-content:flex-start}
 html[data-gx-bar=top][data-gx-scrolled] body>.gx-send{border-bottom-color:var(--gx-line)}
-html[data-gx-bar=bottom] body>.gx-send{bottom:0;padding:8px max(16px,env(safe-area-inset-right,0px)) max(8px,env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px));border-top:1px solid var(--gx-line)}
-html[data-gx-bar=bottom][data-gx-typing] body>.gx-send{visibility:hidden}
+html[data-gx-bar=bottom] body>.gx-send{bottom:var(--gx-keyboard,0px);left:var(--gx-view-left,0px);right:var(--gx-view-right,0px);padding:8px max(16px,env(safe-area-inset-right,0px)) max(8px,env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px));border-top:1px solid var(--gx-line)}
+html[data-gx-bar=bottom][data-gx-keyboard] body>.gx-send{padding-bottom:8px}
 html[data-gx-bar=window] body>:is(.gx-send,.gx-window-keys){position:fixed;left:0;top:0;right:auto;width:1px;height:1px;padding:0;overflow:hidden;opacity:0;clip-path:inset(50%);pointer-events:none}
 html[data-gx-bar] body>.gx-send>*{flex:none}
 body>.gx-send>.gx-send-count,body>.gx-send>.gx-send-status{padding:0 2px 0 4px;font-size:12.5px;font-weight:400;font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -594,6 +599,8 @@ body>.gx-send.gx-end-on>.gx-send-button{visibility:hidden}
 html[data-gx-bar=bottom] body>.gx-send>:is(.gx-send-count,.gx-send-status){margin-right:auto;font-size:13px}
 html[data-gx-bar=bottom] body>.gx-send>:is(.gx-ask-changes,.gx-skip-all,.gx-send-button,.gx-bar-more){height:40px;padding:0 16px;border-radius:12px;font-size:14px;line-height:40px}
 html[data-gx-bar=bottom] body>.gx-send>.gx-bar-more{width:40px;padding:0}
+html[data-gx-bar=bottom][data-gx-tight] body>.gx-send{padding-top:3px;padding-bottom:3px}
+html[data-gx-bar=bottom][data-gx-tight] body>.gx-send>:is(.gx-ask-changes,.gx-skip-all,.gx-send-button,.gx-bar-more){height:30px;line-height:30px}
 /* The seam between the window's row and the page, once something scrolled under it. */
 .gx-bar-line{display:none}
 html[data-gx-bar=window][data-gx-scrolled] .gx-bar-line{display:block;position:fixed;top:0;left:0;right:0;z-index:40;height:1px;background:var(--gx-line);pointer-events:none}
@@ -606,8 +613,12 @@ html[data-gx-bar=window][data-gx-scrolled] .gx-bar-line{display:block;position:f
 .gx-bar-panels>.gx-change-drawer{max-height:calc(100vh - 62px - var(--gx-bar-bottom,0px) - var(--gx-keyboard,0px))}
 html[data-gx-controls=right] .gx-bar-panels{left:8px;right:auto;align-items:flex-start}
 html[data-gx-bar=top] .gx-bar-panels{top:46px}
-html[data-gx-bar=bottom] .gx-bar-panels{top:auto;left:0;right:0;bottom:calc(var(--gx-bar-bottom,57px) + 8px);width:min(720px,calc(100% - 28px));margin:0 auto;align-items:flex-end}
-html[data-gx-bar=bottom][data-gx-typing] .gx-bar-panels{bottom:calc(var(--gx-keyboard,0px) + 8px)}
+html[data-gx-bar=bottom] .gx-bar-panels{top:auto;left:var(--gx-view-left,0px);right:var(--gx-view-right,0px);bottom:calc(var(--gx-bar-bottom,57px) + var(--gx-keyboard,0px) + 8px);width:min(720px,calc(100% - var(--gx-view-left,0px) - var(--gx-view-right,0px) - 28px));margin:0 auto;align-items:flex-end}
+/* No room for both: what opened lies over the bar until it closes. */
+html[data-gx-bar=bottom][data-gx-tight] .gx-bar-panels{bottom:calc(var(--gx-keyboard,0px) + 3px)}
+html[data-gx-tight] .gx-bar-panels>.gx-change-drawer{max-height:calc(100vh - var(--gx-keyboard,0px) - 6px);gap:4px;padding:4px 8px}
+html[data-gx-tight] .gx-change-drawer>.gx-change-head{display:none}
+html[data-gx-tight] .gx-change-drawer>.gx-change-input{flex:1 1 24px;min-height:24px;padding:2px 8px}
 .gx-bar-note{padding:10px 14px;overflow-wrap:anywhere}
 .gx-bar-note.gx-error{border-color:color-mix(in srgb,var(--destructive) 45%,transparent);color:var(--gx-fg)}
 .gx-bar-panels>.gx-bar-menu{width:210px;padding:5px;display:flex;flex-direction:column}
@@ -663,6 +674,9 @@ gx-question.gx-outside-preview .gx-choice[aria-checked=true] .gx-mark{border-col
 /// CDXC:Clipboard 2026-11-11 DECISION:
 /// User, of a question page whose note box showed `[Image #1](/Users/…/ghostex/i/1794352947512.png)` as text with an "Image #1 ×" chip under it: "why can't see the image? and why doesn't show as inline image #1 pill like we show in the chat composer?" A page's note and text boxes draw each pasted picture as the composer's pill, inline where it was pasted: the image icon and "Image #N" in the composer's green, one unit the caret steps over and Backspace or Delete takes out whole. Hovering the pill shows the picture above it in the tooltip's glass, with its path and Remove; clicking it opens the page's picture viewer (the floating window's, the phone sheet's), or keeps that preview open where the page has no viewer. What the agent gets is unchanged: the box's text with `[Image #N](path)` in it, kept in the kit's own textarea (hidden), which every answer, draft and check still reads and writes. A reopened or answered page draws the pills again from that text and reads the pictures through `GET /visual/<id>/image` (images.rs). The "Anything else?" box keeps its thumbnails under the text as well, as the composer keeps its tiles. Supersedes the pills listed under the box in the 2026-11-02 DECISION above. The in-chat form already drew the composer's pills (apps/desktop/src/app/native_chat/form_attachments.rs).
 ///
+/// CDXC:Clipboard 2026-12-24 DECISION:
+/// User: "also we need button to attach on pc and phone in live page text field that i'm currently editing (next to the voice icon we already show". The box being edited shows a paperclip left of the microphone (in its place where the host can't dictate); the other boxes don't. It opens the computer's or phone's own picker for pictures, and each one picked goes in at the caret exactly as a pasted one does. The page does this itself with a file input, so every host gets it from gxserver without an app update; on Android it is also the way in for a picture the keyboard can't hand to the page (a WebView before the phone's `RNCWebView` patch takes none).
+///
 /// CDXC:SessionChat 2026-11-04 DECISION:
 /// User, of a question page's send bar: "please always at the end of the inline html pages we must have a text area where i can write text and paste images there (should show thumbnails) so i can write more". Every `<gx-questions>` page ends, just above its send bar, with an "Anything else?" box the kit adds by itself (`.gx-notes`), unless the page's own last question is already a text question of that kind ("Anything else?", "Additional notes", "Notes", "Comments"). Its text arrives last in the answers under "Additional notes", the key the chat's inline forms use for their notes box (packages/gx-visual/src/questions.rs `NOTES_KEY`, numbered the same way when a question already answers under it), and an empty box sends nothing. Pasted images go through the same `/image` route and `[Image #N](path)` references as the question notes, so they reach the agent the same way; in this box they show as removable thumbnails rather than pills. A thumbnail is drawn from the pasted file itself; a small copy of each is kept with the page's draft (`thumbs`, up to about 24 KB in all, a small part of the draft), so a reopened page still shows them; any image without one shows as a pill.
 ///
@@ -673,6 +687,7 @@ pub(super) const KIT_SCRIPT: &str = concat!(
 var OTHER="Other",LEGACY_OTHER="Other / none of these",SKIPPED="skipped",NOTES="Additional notes",OWN_NOTES=/^(anything else|any other|additional notes|other notes|notes|comments?)\b/i;
 function isOther(v){return v===OTHER||v===LEGACY_OTHER;}
 var IMAGE_ICON='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 8h.01"/><path d="M6 3h12a3 3 0 0 1 3 3v12a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3z"/><path d="m3 16 5-5c.928-.893 2.072-.893 3 0l5 5"/><path d="m14 14 1-1c.928-.893 2.072-.893 3 0l3 3"/></svg>';
+var CLIP_ICON='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 7l-6.5 6.5a1.5 1.5 0 0 0 3 3l6.5 -6.5a3 3 0 0 0 -6 -6l-6.5 6.5a4.5 4.5 0 0 0 9 9l6.5 -6.5"/></svg>';
 var AGENT_ICON='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="8" width="16" height="12" rx="2"/><path d="M12 4v4M9 13v2M15 13v2"/></svg>';
 var REF_VISUAL=(function(){try{return JSON.parse(document.getElementById("gx-ref-visual").textContent);}catch(x){return{boostIcon:""};}})();
 function el(tag,cls,text){var e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e;}
@@ -754,7 +769,7 @@ function renderBox(area){
   boxState(area);
 }
 function boxState(area){
-  var ed=area.__gxBox;if(area.__gxMic)area.__gxMic.hidden=area.readOnly||area.hidden;ed.classList.toggle("gx-empty",!area.value);ed.hidden=area.hidden;ed.setAttribute("data-placeholder",area.placeholder||"");ed.setAttribute("aria-readonly",area.readOnly?"true":"false");
+  var ed=area.__gxBox;[area.__gxMic,area.__gxAttach].forEach(function(b){if(b)b.hidden=area.readOnly||area.hidden;});ed.classList.toggle("gx-empty",!area.value);ed.hidden=area.hidden;ed.setAttribute("data-placeholder",area.placeholder||"");ed.setAttribute("aria-readonly",area.readOnly?"true":"false");
   var mode=area.readOnly?"false":"plaintext-only";if(ed.getAttribute("contenteditable")!==mode)try{ed.contentEditable=mode;}catch(x){ed.contentEditable="true";}
 }
 /* Whether the box's nodes are not what its text draws: a reference typed or pasted as text, a line break the browser made an element of, a pill without its caret anchors. */

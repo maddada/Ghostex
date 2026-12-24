@@ -167,6 +167,7 @@ pub(crate) fn prepare_cloud_runtime(
         db,
         project,
         runtime_settings.get("accountId").and_then(Value::as_str),
+        runtime_settings,
     )?;
     for key in ACCOUNT_RUNTIME_KEYS {
         runtime_settings.remove(*key);
@@ -196,28 +197,46 @@ pub(crate) fn pick_claude_account(
     db: &Connection,
     project: &Value,
     requested: Option<&str>,
+    runtime: &Map<String, Value>,
 ) -> Result<Map<String, Value>, DomainStateError> {
+    // The accounts of the chat's Space (Ghostex Flow) come before the project's last one.
+    let space = crate::accounts::space_pool::of_new_session(
+        db,
+        project,
+        runtime,
+        &Map::new(),
+        crate::accounts::model::Provider::Claude,
+    );
     // Resolved on a scratch map, so nothing wraps the session's own command.
     let mut scratch = Map::new();
     let last_cloud = requested
         .is_none()
         .then(|| project_last_cloud_account(db, project))
-        .flatten();
+        .flatten()
+        .filter(|id| space.as_ref().is_none_or(|space| space.contains(id)));
     if let Some(account_id) = requested.map(str::to_string).or(last_cloud) {
         scratch.insert("accountId".to_string(), json!(account_id));
     }
-    let workspace_accounts = if crate::workspaces::is_config_folder_project(project) {
-        Vec::new()
-    } else {
-        crate::workspaces::project_claude_account_ids(db, project)?
+    let pool = match space {
+        Some(space) => Some(space),
+        None => crate::accounts::workspace_pool::new_session_pool(
+            db,
+            project,
+            &scratch,
+            &Map::new(),
+            crate::accounts::model::Provider::Claude,
+        )?,
     };
     crate::accounts::launch::apply_new_session(
         db,
         "claude",
         Some("claude"),
-        &workspace_accounts,
+        pool.as_ref(),
         &mut scratch,
     )?;
+    if let Some(space) = pool.filter(|_| !scratch.contains_key("accountId")) {
+        space.refuse_unusable()?;
+    }
     let mut account: Map<String, Value> = ["accountId", "accountName"]
         .into_iter()
         .filter_map(|key| Some((key.to_string(), scratch.get(key)?.clone())))

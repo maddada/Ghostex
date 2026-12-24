@@ -1,0 +1,14 @@
+# The Islands window (Settings > Extensions > Beta) without any UI framework: which islands a lane
+# holds, where they rest, how they move and what fingers and keys do to them. The desktop feeds it
+# input and time and draws `Scene::frame` (apps/desktop/src/app/islands/).
+[package]
+name = "ghostex-islands-core"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "ghostex_islands_core"
+path = "src/lib.rs"
+
+[dependencies]

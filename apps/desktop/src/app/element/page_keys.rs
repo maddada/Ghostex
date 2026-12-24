@@ -57,6 +57,13 @@ fn focused_page_frame(window: &Window, cx: &App) -> Option<SharedPageFrame> {
     })
 }
 
+/// The focused page is being given this key now, and it comes again if the page leaves it alone. For
+/// listeners that capture keys: GPUI runs them for a key the interceptor stopped too.
+pub(crate) fn page_has_key_first(window: &Window, cx: &App) -> bool {
+    !REPLAYING.with(Cell::get)
+        && focused_page_frame(window, cx).is_some_and(|frame| frame.borrow().target().is_some())
+}
+
 /// Whether a key the page left alone goes on to GPUI's key bindings.
 fn could_be_shortcut(keystroke: &Keystroke) -> bool {
     let modifiers = &keystroke.modifiers;
@@ -165,7 +172,7 @@ fn forward_key_down(frame: &SharedPageFrame, keystroke: &Keystroke, window: &Win
     if let Some(command) = cef::offscreen_edit_command(keystroke) {
         target.edit_command(command);
         target.note_interaction();
-        if cef::external_begin_frame() {
+        if target.draws_on_input() {
             target.view().frames().wake();
         }
         return true;
@@ -176,7 +183,7 @@ fn forward_key_down(frame: &SharedPageFrame, keystroke: &Keystroke, window: &Win
     {
         target.key_down_with_command(first, text);
         target.note_interaction();
-        if cef::external_begin_frame() {
+        if target.draws_on_input() {
             target.view().frames().wake();
         }
         return true;
@@ -197,7 +204,7 @@ fn forward_key_down(frame: &SharedPageFrame, keystroke: &Keystroke, window: &Win
         target.key(&key);
     }
     target.note_interaction();
-    if cef::external_begin_frame() {
+    if target.draws_on_input() {
         target.view().frames().wake();
     }
     true
