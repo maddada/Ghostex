@@ -23,7 +23,7 @@ pub(crate) const NO_PROJECT_NAME: &str = ghostex_gx_core::NO_PROJECT_NAME;
 /// knowing its id: `ghostex create-agent --no-project`, a coordinator's `start-thread
 /// --no-project`, the phone's New Chat. Not a gxserver project id (those are `P` and four
 /// characters, ids.rs), so it can never name a real project.
-pub(crate) const NO_PROJECT_ALIAS: &str = "no-project";
+pub const NO_PROJECT_ALIAS: &str = "no-project";
 
 /// The project's folder: empty, made by Ghostex, never a repository.
 pub(crate) fn no_project_folder(paths: &GxserverPaths) -> PathBuf {

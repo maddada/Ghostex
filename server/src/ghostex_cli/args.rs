@@ -114,7 +114,7 @@ pub struct ParsedArgs {
 }
 
 /// `-h` or `--help` anywhere before a `--`.
-pub(crate) fn asks_for_help(args: &[String]) -> bool {
+pub fn asks_for_help(args: &[String]) -> bool {
     args.iter()
         .take_while(|arg| *arg != "--")
         .any(|arg| matches!(arg.as_str(), "-h" | "--help"))
@@ -122,7 +122,7 @@ pub(crate) fn asks_for_help(args: &[String]) -> bool {
 
 /// `-h` written out as `--help`, so [`parse_args`] never reads it as the value of the flag before
 /// it (`agent-hooks install --all -h` installed the hooks).
-pub(crate) fn spell_out_help(args: &mut [String]) {
+pub fn spell_out_help(args: &mut [String]) {
     for arg in args.iter_mut().take_while(|arg| *arg != "--") {
         if arg == "-h" {
             *arg = "--help".to_string();
@@ -267,7 +267,7 @@ pub fn parse_json_value(value: &str) -> Option<Value> {
     serde_json::from_str(value).ok()
 }
 
-pub(super) fn named_body_file(path: Option<&str>) -> bool {
+pub fn named_body_file(path: Option<&str>) -> bool {
     path.is_some_and(|path| !matches!(path, "-" | "/dev/stdin" | "/dev/fd/0"))
 }
 

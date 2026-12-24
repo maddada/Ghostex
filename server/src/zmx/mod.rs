@@ -65,7 +65,7 @@ pub mod wire_cycle;
 mod zsh_startup;
 
 pub use endpoint::*;
-pub(crate) use env::*;
+pub use env::*;
 pub(crate) use foreground_job::{
     zmx_session_agent_front, zmx_session_runs_foreground_command, AgentFront,
 };

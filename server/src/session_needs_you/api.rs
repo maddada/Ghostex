@@ -14,7 +14,7 @@ use crate::domain::{DomainRepository, DomainStateError};
 use crate::security::Principal;
 use crate::server::AppState;
 
-pub(crate) const SESSION_NEEDS_YOU_ENDPOINT: &str = "/api/sessionNeedsYou";
+pub const SESSION_NEEDS_YOU_ENDPOINT: &str = "/api/sessionNeedsYou";
 
 fn text(params: &Map<String, Value>, key: &str) -> String {
     params

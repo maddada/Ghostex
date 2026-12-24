@@ -22,12 +22,12 @@ use super::runner;
 use super::store;
 use super::types::{GenerateInput, MediaKind, MediaProviderId};
 
-pub(crate) const READ_MEDIA_GEN_ENDPOINT: &str = "/api/readMediaGen";
+pub const READ_MEDIA_GEN_ENDPOINT: &str = "/api/readMediaGen";
 pub(crate) const SET_MEDIA_GEN_KEY_ENDPOINT: &str = "/api/setMediaGenKey";
-pub(crate) const SET_MEDIA_GEN_CONFIG_ENDPOINT: &str = "/api/setMediaGenConfig";
-pub(crate) const LIST_MEDIA_MODELS_ENDPOINT: &str = "/api/listMediaModels";
-pub(crate) const GENERATE_MEDIA_ENDPOINT: &str = "/api/generateMedia";
-pub(crate) const LIST_MEDIA_HISTORY_ENDPOINT: &str = "/api/listMediaHistory";
+pub const SET_MEDIA_GEN_CONFIG_ENDPOINT: &str = "/api/setMediaGenConfig";
+pub const LIST_MEDIA_MODELS_ENDPOINT: &str = "/api/listMediaModels";
+pub const GENERATE_MEDIA_ENDPOINT: &str = "/api/generateMedia";
+pub const LIST_MEDIA_HISTORY_ENDPOINT: &str = "/api/listMediaHistory";
 pub(crate) const DELETE_MEDIA_ITEM_ENDPOINT: &str = "/api/deleteMediaItem";
 pub(crate) const READ_MEDIA_FILE_ENDPOINT: &str = "/api/readMediaFile";
 pub(crate) const MEDIA_FILE_ROUTE_PREFIX: &str = "/api/media/file/";

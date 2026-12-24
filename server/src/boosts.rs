@@ -36,7 +36,7 @@ use crate::paths::GxserverPaths;
 /// `deleteCustom` (`id`) and `moveCustom` (`id`, `to`: its new index).
 /// `getTriageSources`, `setTriageSources` (`sources`), and `markTriageRead` (`source`,
 /// `timestamp` in Unix seconds) return `{sources, lastRead}` for the requested `workspace`.
-pub(crate) const BOOSTS_ENDPOINT: &str = "/api/boosts";
+pub const BOOSTS_ENDPOINT: &str = "/api/boosts";
 
 const LEGACY_TRIAGE: &str = "triage-messages";
 static SAVED_LOCK: Mutex<()> = Mutex::new(());

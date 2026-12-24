@@ -170,7 +170,7 @@ impl Draft {
     }
 }
 /// Puts coordinator `k`'s own controls over the customization of its project.
-pub(crate) fn apply_controls(
+pub fn apply_controls(
     db: &Connection,
     k: &SessionKey,
     custom: &mut ResolvedCustomization,
@@ -280,7 +280,7 @@ fn computers(
     Ok(json!({"host":local,"main":main,"rows":rows}))
 }
 /// A case's or `--computer`'s "any free computer".
-pub(crate) const AUTO_COMPUTER: &str = "auto";
+pub const AUTO_COMPUTER: &str = "auto";
 fn text<'a>(v: &'a Map<String, Value>, key: &str) -> &'a str {
     v.get(key).and_then(Value::as_str).unwrap_or("").trim()
 }

@@ -55,7 +55,7 @@ fn warning(question: &AskedChoices<'_>) -> Option<String> {
 }
 
 /// The warnings for a ```questions block.
-pub(crate) fn form_warnings(form: &ghostex_gx_visual::questions::QuestionForm) -> Vec<String> {
+pub fn form_warnings(form: &ghostex_gx_visual::questions::QuestionForm) -> Vec<String> {
     let asked: Vec<AskedChoices<'_>> = form
         .questions
         .iter()

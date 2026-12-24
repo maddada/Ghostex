@@ -1,7 +1,7 @@
 """Run three private test gxservers on two Tailscale computers.
 
 On each computer build the lib test with cargo test --manifest-path
-server/Cargo.toml --lib --no-run. Pass the two resulting executables and
+server/Cargo.toml -p gxserver-core --lib --no-run. Pass the two resulting executables and
 an SSH destination. Only the test executables are started. The local host
 runs the first endpoint and a separate main computer in different homes.
 """

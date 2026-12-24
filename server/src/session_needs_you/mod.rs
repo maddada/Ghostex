@@ -33,6 +33,7 @@ pub(crate) const ASKS_GROUP_NAME: &str = "Pings";
 pub(crate) const INBOX_FULL_NAME: &str = "Session Inbox";
 
 pub(crate) use answer_details::checked_answer_details;
+pub use api::SESSION_NEEDS_YOU_ENDPOINT;
 pub(crate) use api::{
     add_auto_status_note, add_auto_status_note_with_extras, add_ghostex_item, add_ghostex_question,
     add_ghostex_question_item, add_question_item, changed as notify_changed, drop_ghostex_item,
@@ -40,12 +41,13 @@ pub(crate) use api::{
     insert_needs_you, needs_you_identity, require_writer, reserve_tag, route_board_answer,
     settle_chat_answers, settle_done_statuses_for_page, todo_pill_answers, todo_question,
     todo_tag_state, todo_tags, turn_ended, update_ghostex_item, withdraw_todos_with,
-    GhostexQuestion, StatusNoteExtras, SESSION_NEEDS_YOU_ENDPOINT,
+    GhostexQuestion, StatusNoteExtras,
 };
+pub use review::what_to_check as review_what_to_check;
 pub(crate) use review::{
     is_approval_message, note_opened as note_review_opened, resume as resume_approvals,
     settle_pull_requests as settle_review_pull_requests,
-    watched_pull_requests as watched_review_pull_requests, what_to_check as review_what_to_check,
+    watched_pull_requests as watched_review_pull_requests,
 };
 pub(crate) use runner::handle_board_command_op;
 pub(crate) use store::NewItem;

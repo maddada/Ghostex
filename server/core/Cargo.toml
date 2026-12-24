@@ -1,0 +1,96 @@
+[package]
+name = "gxserver-core"
+version = "0.1.0"
+edition = "2021"
+publish = false
+build = "../build.rs"
+
+[lib]
+path = "../src/lib.rs"
+
+[dependencies]
+anyhow = { workspace = true }
+aes-gcm = { workspace = true }
+axum = { workspace = true }
+base64 = { workspace = true }
+bytes = { workspace = true }
+chrono = { workspace = true }
+crossterm = { workspace = true }
+flate2 = { workspace = true }
+futures-util = { workspace = true }
+hex = { workspace = true }
+image = { workspace = true }
+ghostex-paths = { workspace = true }
+ghostex-pair-route = { workspace = true }
+ghostex-spaceo-heal = { workspace = true }
+ghostex-hey-ghostex = { workspace = true }
+ghostex-gx-protocol = { workspace = true }
+ghostex-i18n = { workspace = true }
+ghostex-gx-cloud = { workspace = true }
+ghostex-docs = { workspace = true }
+ghostex-find = { workspace = true }
+ghostex-settings-catalog = { workspace = true }
+ghostex-gx-core = { workspace = true }
+ghostex-gx-chat-core = { workspace = true }
+ghostex-gx-visual = { workspace = true }
+resvg = { workspace = true }
+roxmltree = { workspace = true }
+tiny-skia = { workspace = true }
+ghostex-agent-sync = { workspace = true }
+convex = { workspace = true }
+tokio-tungstenite = { workspace = true }
+libc = { workspace = true }
+markdown = { workspace = true }
+md-5 = { workspace = true }
+percent-encoding = { workspace = true }
+portable-pty = { workspace = true }
+rand = { workspace = true }
+regex = { workspace = true }
+ring = { workspace = true }
+ghostex-owner-keys = { workspace = true }
+tungstenite = { workspace = true }
+ureq = { workspace = true }
+opentunnel = { workspace = true }
+hyper = { workspace = true }
+hyper-util = { workspace = true }
+muse-code-sdk = { workspace = true }
+rusqlite = { workspace = true }
+ruzstd = { workspace = true }
+semver = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha1 = { workspace = true }
+sha2 = { workspace = true }
+subtle = { workspace = true }
+tar = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true }
+toml_edit = { workspace = true }
+tower = { workspace = true }
+unicode-width = { workspace = true }
+unicode-normalization = { workspace = true }
+url = { workspace = true }
+vt100 = { workspace = true }
+uuid = { workspace = true }
+zeroize = { workspace = true }
+zip = { workspace = true }
+jsonc-parser = { workspace = true }
+jiff = { workspace = true }
+rquickjs = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+wayland-client = { workspace = true }
+wayland-protocols = { workspace = true }
+x11rb = { workspace = true }
+zbus = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+ghostex-video-convert = { workspace = true }
+core-foundation = { workspace = true }
+core-foundation-sys = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true }

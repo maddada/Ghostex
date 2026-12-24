@@ -36,10 +36,10 @@ const RAW_TEXT_ELEMENTS: &[&str] = &[
 /// A published page runs its own scripts, and gxserver's default CORS list accepts the `null` origin a sandboxed page sends (`DEFAULT_CORS_ALLOWED_ORIGINS` in config.rs), so without this policy a page could read gxserver's unauthenticated answers on http://127.0.0.1. Every image, font and media source is limited to https: and inline data, and fetches to https: plus the page's own server (`'self'`) so `ghostex.submit` can post its answers. serve.rs sends the policy again as a response header with `'self'` narrowed to the page's own routes, and writes that same policy into this tag of the page it serves (`served_policy`: WebKit matches `'self'` against the sandboxed page's opaque origin, so it names no address there); the browser enforces both, so a page that buries or reorders this tag is still held to the header, which names no other gxserver route (neither narrows `https:` or where a redirect leads). This replaces the 2026-10-06 policy that allowed fetches to https: only.
 pub(crate) const PAGE_CONTENT_SECURITY_POLICY: &str = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https:; style-src 'unsafe-inline' https:; img-src data: blob: https:; font-src data: https:; connect-src https: 'self'; media-src data: blob: https:; frame-src 'none'; form-action 'none'; base-uri 'none'";
 
-pub(crate) struct PreparedPage {
-    pub(crate) html: String,
+pub struct PreparedPage {
+    pub html: String,
     /// The page's own `<title>` text, when it has one.
-    pub(crate) title: Option<String>,
+    pub title: Option<String>,
     /// What the video step did (videos/embed.rs), for `ghostex show` to tell the agent.
     pub(crate) media: super::videos::MediaReport,
 }
@@ -49,11 +49,11 @@ pub(crate) struct PreparedPage {
 /// starts with the charset and viewport (when the page has none), the content policy and the
 /// Ghostex theme.
 /// `base_dir` is the HTML file's own folder, which relative image paths resolve against.
-pub(crate) fn prepare_page(source: &str, base_dir: &Path) -> Result<PreparedPage, String> {
+pub fn prepare_page(source: &str, base_dir: &Path) -> Result<PreparedPage, String> {
     prepare_document(source, base_dir, true)
 }
 
-pub(crate) fn prepare_app(source: &str, base_dir: &Path) -> Result<PreparedPage, String> {
+pub fn prepare_app(source: &str, base_dir: &Path) -> Result<PreparedPage, String> {
     prepare_document(source, base_dir, false)
 }
 
@@ -83,7 +83,7 @@ fn prepare_document(source: &str, base_dir: &Path, live: bool) -> Result<Prepare
 
 /// CDXC:SessionChat 2026-10-14 WHY:
 /// The one size limit is the finished page's (images inlined, theme added), checked here and by gxserver's publish route. The CLI's old 512 KiB cap on the source file refused a page that already carried its screenshots as data: URIs while the same screenshots by path passed up to 8 MiB (issue #223), so a page is measured the same whichever form its images arrive in.
-pub(crate) fn page_too_large(bytes: usize) -> String {
+pub fn page_too_large(bytes: usize) -> String {
     format!(
         "The page with its images is {:.2} MiB; the limit is 8 MiB. Use smaller or fewer images.",
         bytes as f64 / (1024.0 * 1024.0)

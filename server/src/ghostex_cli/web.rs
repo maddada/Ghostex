@@ -224,7 +224,7 @@ pub(super) fn browser_open_command() -> CliResult<Command> {
 }
 
 #[cfg(target_os = "linux")]
-pub(super) fn browser_open_command() -> CliResult<Command> {
+pub fn browser_open_command() -> CliResult<Command> {
     Ok(Command::new("xdg-open"))
 }
 

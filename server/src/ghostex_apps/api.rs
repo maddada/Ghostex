@@ -36,7 +36,7 @@ use super::{
     tokens,
 };
 
-pub(crate) const LIST_GHOSTEX_APPS_ENDPOINT: &str = "/api/listGhostexApps";
+pub const LIST_GHOSTEX_APPS_ENDPOINT: &str = "/api/listGhostexApps";
 pub(crate) const READ_GHOSTEX_APP_ENDPOINT: &str = "/api/readGhostexApp";
 pub(crate) const OPEN_GHOSTEX_APP_ENDPOINT: &str = "/api/openGhostexApp";
 pub(crate) const SET_GHOSTEX_APP_GRANT_ENDPOINT: &str = "/api/setGhostexAppGrant";

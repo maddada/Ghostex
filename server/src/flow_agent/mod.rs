@@ -29,4 +29,4 @@ pub(crate) use organizer::{notice_lanes_read, notice_session, start_with_gxserve
 pub(crate) use store::note_taken_out;
 
 /// What Flow's chat follows, printed by `ghostex lanes guide`.
-pub(crate) const FLOW_PLAYBOOK: &str = include_str!("playbook.md");
+pub const FLOW_PLAYBOOK: &str = include_str!("playbook.md");

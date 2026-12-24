@@ -17,12 +17,12 @@ pub(super) enum Framing {
 
 /// The framing the client used last (lines until it says otherwise), shared by the reader and
 /// every thread that writes a reply.
-pub(super) struct McpStdio {
+pub struct McpStdio {
     framing: Mutex<Framing>,
 }
 
 impl McpStdio {
-    pub(super) fn new() -> Self {
+    pub fn new() -> Self {
         McpStdio {
             framing: Mutex::new(Framing::Lines),
         }
@@ -37,7 +37,7 @@ impl McpStdio {
     }
 
     /// Writes one message to stdout in the client's framing.
-    pub(super) fn send(&self, message: &Value) {
+    pub fn send(&self, message: &Value) {
         let stdout = std::io::stdout();
         let mut stdout = stdout.lock();
         let _ = self.write_to(&mut stdout, message);
@@ -60,7 +60,7 @@ impl McpStdio {
 
     /// Pulls every complete message out of `buffer`, learning the framing from each one. A
     /// partial line or a partial frame stays in `buffer` until the rest arrives.
-    pub(super) fn take_messages(&self, buffer: &mut Vec<u8>) -> Vec<Value> {
+    pub fn take_messages(&self, buffer: &mut Vec<u8>) -> Vec<Value> {
         let mut messages = Vec::new();
         loop {
             let start = buffer
