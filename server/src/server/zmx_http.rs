@@ -643,7 +643,7 @@ pub(crate) fn zmx_error_response(
 }
 
 pub(crate) async fn handle_renderer_command_http(
-    state: &AppState,
+    state: &std::sync::Arc<AppState>,
     caller: &crate::security::Principal,
     endpoint_path: String,
     request_id: String,
