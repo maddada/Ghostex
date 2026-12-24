@@ -115,6 +115,8 @@ impl Chat {
 
     fn act(&mut self, action: Value) -> Vec<Effect> {
         let action: UserAction = serde_json::from_value(action).expect("the action parses");
+        // A press right on the card's arrival answers nothing.
+        self.now_ms += 1_000.0;
         self.drive(Event::Action(Box::new(action)))
     }
 

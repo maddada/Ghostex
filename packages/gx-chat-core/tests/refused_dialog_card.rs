@@ -120,7 +120,11 @@ impl Chat {
 
     fn act(&mut self, action: Value) -> Vec<Effect> {
         let action: UserAction = serde_json::from_value(action).expect("the action parses");
-        self.drive(Event::Action(Box::new(action)))
+        // A second after the card came up: a press right on its arrival answers nothing.
+        self.core.handle(
+            Event::Action(Box::new(action)),
+            ChatContext::at(NOW_MS + 1_000.0),
+        )
     }
 
     /// Picks row `index` on the card and has gxserver refuse it with `REFUSAL`.

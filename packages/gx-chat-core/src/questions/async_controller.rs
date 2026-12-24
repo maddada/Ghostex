@@ -37,6 +37,20 @@ pub fn pending(
         .collect()
 }
 
+/// The question the strip shows, by key.
+pub fn shown_key(
+    state: &AsyncQuestionsState,
+    messages: &[ChatRow],
+    retired_ids: &[String],
+) -> Option<String> {
+    let mut pending = pending(state, messages, retired_ids);
+    let index = pending
+        .iter()
+        .position(|question| Some(&question.key) == state.active_key.as_ref())
+        .unwrap_or(0);
+    (index < pending.len()).then(|| pending.swap_remove(index).key)
+}
+
 /// Cached [`project`] output and scanned `pending_async_questions`, reused while the composed
 /// message list and async-question inputs hold.
 #[derive(Clone, Debug)]

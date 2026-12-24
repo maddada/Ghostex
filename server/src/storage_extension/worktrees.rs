@@ -364,10 +364,8 @@ fn git_with(
     env: &[(&str, &str)],
     args: &[&str],
 ) -> Result<String, String> {
-    let mut command = std::process::Command::new("git");
+    let mut command = crate::platform::git_program::own_git_command(Path::new(path), args);
     command
-        .current_dir(path)
-        .args(args)
         .env("GIT_INDEX_FILE", index)
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(std::process::Stdio::null());
