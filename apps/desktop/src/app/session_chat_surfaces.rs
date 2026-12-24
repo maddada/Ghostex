@@ -861,12 +861,22 @@ impl GhostexGpuiApp {
         sidebar_session_id: &str,
         cx: &mut gpui::Context<Self>,
     ) {
+        self.request_open_ask_details(sidebar_session_id, None, cx);
+    }
+
+    /// The same for one ask of the chat, as a click on it in the Inbox opens it.
+    pub(crate) fn request_open_ask_details(
+        &mut self,
+        sidebar_session_id: &str,
+        item: Option<String>,
+        cx: &mut gpui::Context<Self>,
+    ) {
         let trimmed = sidebar_session_id.trim();
         if trimmed.is_empty() {
             return;
         }
         self.pending_notification_ask_session =
-            Some((trimmed.to_string(), web_time::Instant::now()));
+            Some((trimmed.to_string(), item, web_time::Instant::now()));
         let visible = self.native_chat_visible_sessions.clone();
         self.flush_pending_notification_ask_details(&visible, cx);
     }
@@ -876,14 +886,14 @@ impl GhostexGpuiApp {
         visible_session_ids: &HashSet<TerminalSessionId>,
         cx: &mut gpui::Context<Self>,
     ) {
-        let Some((target_id, at)) = self.pending_notification_ask_session.as_ref() else {
+        let Some((target_id, item, at)) = self.pending_notification_ask_session.as_ref() else {
             return;
         };
         if at.elapsed().as_secs() > 8 {
             self.pending_notification_ask_session = None;
             return;
         }
-        let target_id = target_id.clone();
+        let (target_id, item) = (target_id.clone(), item.clone());
         let matched = visible_session_ids.iter().copied().find(|shell_id| {
             self.workspace_terminal_key_for_shell_session(*shell_id)
                 .is_some_and(|key| {
@@ -912,7 +922,7 @@ impl GhostexGpuiApp {
             return;
         };
         self.pending_notification_ask_session = None;
-        view.update(cx, |view, cx| view.request_open_first_ask_details(cx));
+        view.update(cx, |view, cx| view.request_open_ask_details(item, cx));
     }
 
     /// Starts the chat's Find with `query` for `sidebar_session_id` after opening a chat-text
@@ -945,7 +955,7 @@ impl GhostexGpuiApp {
 
     /// If `target_id` is currently active in a rendered Agents pane in Terminal view and supports
     /// Chat view, switches it into Chat view so the pending Find can run on its transcript.
-    fn switch_active_terminal_to_chat_for_search(
+    pub(crate) fn switch_active_terminal_to_chat_for_search(
         &mut self,
         target_id: &str,
         cx: &mut gpui::Context<Self>,
@@ -971,6 +981,19 @@ impl GhostexGpuiApp {
         self.agents_chat_mode_sessions.insert(shell_id);
         self.ensure_native_chat(shell_id, cx);
         true
+    }
+
+    /// The chat of the session `target_id`, while a pane shows it.
+    pub(crate) fn visible_native_chat(
+        &self,
+        target_id: &str,
+    ) -> Option<Entity<crate::app::native_chat::state::NativeChatView>> {
+        let shell_id = self
+            .native_chat_visible_sessions
+            .iter()
+            .copied()
+            .find(|id| self.sidebar_id_for_shell_session(*id).as_deref() == Some(target_id))?;
+        self.native_chat_views.get(&shell_id).cloned()
     }
 
     fn sidebar_id_for_shell_session(&self, shell_id: TerminalSessionId) -> Option<String> {
@@ -1063,6 +1086,7 @@ impl GhostexGpuiApp {
             self.ensure_native_chat(*session_id, cx);
         }
         self.flush_pending_notification_ask_details(&visible_session_ids, cx);
+        self.flush_inbox_tour(cx);
         self.flush_pending_chat_search(&visible_session_ids, cx);
         // CDXC:SessionChat 2026-09-24 WHY:
         // A parked chat view keeps applying state without repainting (notify_if_shown), so its cached paint is from whenever it was last visible. Without a notify when it becomes visible again, a session switch's first frame was that stale paint and the follow-tail reposition landed frames later: the flicker of switching between chats.

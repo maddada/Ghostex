@@ -277,6 +277,9 @@ enum Row {
 }
 
 fn classify(entry: &Value) -> Row {
+    if crate::acp::claude_in_place_compaction::is_compaction_row(entry) {
+        return Row::Other;
+    }
     match entry["type"].as_str() {
         Some("system") if entry["subtype"] == "turn_duration" => Row::TurnEnd,
         Some("assistant") => Row::Reply {
@@ -295,7 +298,7 @@ fn classify(entry: &Value) -> Row {
             }
         }
         Some("user") => {
-            if entry["isMeta"] == true || entry["isCompactSummary"] == true {
+            if entry["isMeta"] == true {
                 return Row::Other;
             }
             let text = match &entry["message"]["content"] {

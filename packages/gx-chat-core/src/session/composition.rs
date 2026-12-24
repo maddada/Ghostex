@@ -192,6 +192,7 @@ pub struct ComposeKey {
     pub async_questions_since: Option<i64>,
     pub agent_restarted_at: Vec<i64>,
     pub secret_lines: Vec<ghostex_gx_protocol::SecretLine>,
+    pub compaction: crate::transcript::compaction::CompactionSwitches,
     pub autopilot: AutopilotRunsKey,
     pub published_pages: crate::transcript::published_pages::PublishedPagesKey,
     pub forked_from: Option<crate::transcript::forked_from::ForkedFromMark>,
@@ -283,6 +284,7 @@ pub fn compose_cached(state: &mut ChatState, preview_text: Option<&str>, working
         async_questions_since: state.session.async_questions_since,
         agent_restarted_at: state.session.agent_restarted_at.clone(),
         secret_lines: state.session.secret_lines.clone().unwrap_or_default(),
+        compaction: state.core.compaction.clone(),
         autopilot: AutopilotRunsKey::of(state),
         published_pages: crate::transcript::published_pages::PublishedPagesKey::of(state),
         forked_from: crate::transcript::forked_from::forked_from_mark(state),
@@ -343,6 +345,7 @@ pub struct TranscriptPartKey {
     pub async_questions_since: Option<i64>,
     pub agent_restarted_at: Vec<i64>,
     pub secret_lines: Vec<ghostex_gx_protocol::SecretLine>,
+    pub compaction: crate::transcript::compaction::CompactionSwitches,
     pub autopilot: AutopilotRunsKey,
     pub published_pages: crate::transcript::published_pages::PublishedPagesKey,
     pub forked_from: Option<crate::transcript::forked_from::ForkedFromMark>,
@@ -455,6 +458,7 @@ fn compose_after(
         async_questions_since: state.session.async_questions_since,
         agent_restarted_at: state.session.agent_restarted_at.clone(),
         secret_lines: state.session.secret_lines.clone().unwrap_or_default(),
+        compaction: state.core.compaction.clone(),
         autopilot: AutopilotRunsKey::of(state),
         published_pages: crate::transcript::published_pages::PublishedPagesKey::of(state),
         forked_from: crate::transcript::forked_from::forked_from_mark(state),
@@ -481,6 +485,7 @@ fn compose_after(
             && part.key.async_questions_since == key.async_questions_since
             && part.key.agent_restarted_at == key.agent_restarted_at
             && part.key.secret_lines == key.secret_lines
+            && part.key.compaction == key.compaction
             && part.key.autopilot == key.autopilot
             && part.key.published_pages == key.published_pages
             && part.key.forked_from == key.forked_from
@@ -546,6 +551,7 @@ fn compose_after(
                 &pending_messages,
             );
             retire_async_questions(state, &mut added);
+            crate::transcript::compaction::stamp_switches(&mut added, &key.compaction);
             composed.extend(added);
             let len = composed.len();
             // The rows before `part.len` are the ones the head held, so the revision stays: the
@@ -587,6 +593,7 @@ fn compose_after(
                 key.worktree_ready.as_ref(),
             );
             retire_async_questions(state, &mut transcript);
+            crate::transcript::compaction::stamp_switches(&mut transcript, &key.compaction);
             let len = transcript.len();
             let revision = state
                 .messages

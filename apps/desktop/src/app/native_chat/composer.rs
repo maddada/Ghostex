@@ -1,4 +1,6 @@
-use super::composer_rows::{BUTTON_SIZE, COMPOSER_RADIUS, PAD, PAD_TOP, ROW_GAP, TEXT_INSET};
+use super::composer_rows::{
+    BUTTON_SIZE, COMPOSER_RADIUS, CONTROLS_GAP, PAD, PAD_TOP, ROW_GAP, TEXT_INSET,
+};
 use super::{
     appearance::{ChatAppearance, ChatFilledButton as _},
     state::NativeChatView,
@@ -913,7 +915,6 @@ impl NativeChatView {
         .flatten()
         .map(|item| inset(item).into_any_element())
         .collect();
-        let bare_row = rows.one_row && above.is_empty();
         let editor = self.with_composer_top_right(
             div()
                 .id("composer-editor")
@@ -1067,21 +1068,6 @@ impl NativeChatView {
             .when(!maximized, |this| this.flex_shrink_0())
             .children(above)
             .map(|this| {
-                if rows.one_row {
-                    return this
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .w_full()
-                                .min_w_0()
-                                .gap(px(ROW_GAP * s))
-                                .children(options.map(|pills| div().flex_shrink_0().child(pills)))
-                                .child(div().flex_1().min_w_0().child(editor))
-                                .child(toolbar),
-                        )
-                        .children(notes);
-                }
                 this.child(
                     div()
                         .flex()
@@ -1109,6 +1095,7 @@ impl NativeChatView {
                         .w_full()
                         .min_w_0()
                         .gap(px(ROW_GAP * s))
+                        .mt(px((CONTROLS_GAP - metrics.row_gap_px) * s))
                         .children(options)
                         // The maximized editor has no top strip.
                         .when(maximized, |row| {
@@ -1212,7 +1199,7 @@ impl NativeChatView {
                         .w_full()
                         .min_w_0()
                         .px(px(PAD * s))
-                        .pt(px(if bare_row { PAD } else { PAD_TOP } * s))
+                        .pt(px(PAD_TOP * s))
                         .pb(px(PAD * s))
                         .when(maximized, |this| this.flex_1().min_h_0())
                         .child(content)

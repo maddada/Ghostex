@@ -12,6 +12,7 @@ mod coming_pages;
 mod compaction_policy;
 mod completion_gate;
 pub(crate) mod control;
+pub(crate) use control::AUTO_COMPUTER;
 mod copy_from;
 mod create;
 mod customize;
@@ -55,6 +56,7 @@ mod report_page;
 mod restore;
 mod role;
 mod role_addresses;
+pub(crate) mod rollover;
 mod seen_threads;
 mod session_cache;
 mod session_work;
@@ -87,6 +89,7 @@ mod v2_rollout;
 mod version_upgrades;
 mod versions;
 mod work;
+mod work_prune;
 mod work_requests;
 mod worker_question_ping;
 
@@ -159,6 +162,10 @@ pub use role_addresses::{
     roles_pointing_at_target, slugify_role, sync_chief_role_address, PreviousRoleTarget,
     RoleAddressRecord, RolePolicy, VerifiedSuccessor, ROLE_ADDRESSES_ENDPOINT,
 };
+pub use rollover::{
+    build_rollover_packet, extract_recent_conversation, lookup_rollover_chain, record_rollover_hop,
+    ExtractedRolloverContext, RolloverHop, ROLLOVER_CHAIN_LIMIT, ROLLOVER_DIVIDER_TEXT,
+};
 pub(crate) use seen_threads::*;
 pub use session_cache::*;
 pub use session_work::{
@@ -190,5 +197,7 @@ pub use v2_rollout::*;
 pub use version_upgrades::*;
 pub use versions::*;
 pub use work::*;
+pub(crate) use work::{clear_window_target_for_coordinator, open_window_targets};
+pub use work_prune::prune;
 pub use work_requests::*;
 pub(crate) use worker_question_ping::*;

@@ -1,4 +1,4 @@
-# cargo-deny policy for every Rust project in this repository (16 separate Cargo.lock roots).
+# cargo-deny policy for every Rust project in this repository (20 separate Cargo.lock roots).
 # CI runs `cargo deny --manifest-path <root>/Cargo.toml check --config deny.toml advisories licenses bans`
 # for each root (.github/workflows/dependency-checks.yml).
 #
@@ -34,6 +34,9 @@ ignore = [
   # jiff is the successor, adopted gradually) and instant (the desktop and web builds).
   { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained; moving to jiff gradually, no vulnerability" },
   { id = "RUSTSEC-2024-0384", reason = "instant is unmaintained; no vulnerability, replace with web-time when touched" },
+  # Unmaintained, used directly by packages/video-convert only (it builds the bundled libopus). No
+  # newer release exists.
+  { id = "RUSTSEC-2026-0150", reason = "audiopus_sys is unmaintained; no vulnerability and no newer release" },
 ]
 
 [licenses]

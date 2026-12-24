@@ -551,6 +551,7 @@ pub fn dispatch_zmx_lifecycle_endpoint(
             let (kill, session) =
                 kill_and_cache_session_provider(repository, &lifecycle, target_lifecycle)?;
             crate::accounts::quota_wait::clear_on_lifecycle_change(repository, &session);
+            crate::accounts::carry_on::clear_when_closed(repository, &session);
             json!({
                 "action": action,
                 "keptAsleep": kept_asleep,
@@ -738,6 +739,15 @@ pub fn dispatch_zmx_lifecycle_endpoint(
                         presentation_session: None,
                     });
                 }
+                // Autopilot carries this chat on in a few minutes: CDXC:Autopilot 2026-12-23 in
+                // autopilot/mod.rs.
+                if crate::autopilot::nudge_due(&lifecycle.project_id, &lifecycle.session_id) {
+                    return Ok(ZmxEndpointOutput {
+                        created_workspace_terminal: None,
+                        result: json!({ "declined": "autopilotNudgeDue", "session": session }),
+                        presentation_session: None,
+                    });
+                }
                 /*
                 CDXC:SessionSleep 2026-11-22 DECISION:
                 User (Q4395, "sleep waits"): a Claude Code session that qualifies for built-in
@@ -778,6 +788,7 @@ pub fn dispatch_zmx_lifecycle_endpoint(
             let (kill, session) =
                 kill_and_cache_session_provider(repository, &lifecycle, target_lifecycle)?;
             crate::accounts::quota_wait::clear_on_lifecycle_change(repository, &session);
+            crate::accounts::carry_on::clear_when_closed(repository, &session);
             // Claude's SessionEnd hook cannot post from a pane a sleep killed; the hook-free
             // comparison counts the observer's SessionEnd for it as expected (comparison.rs).
             if endpoint_path == "/api/sleepSession" {

@@ -1,0 +1,165 @@
+//! The current ping's answers in Catch up: numbered, for the list right above the bar, and a
+//! thread's approval with what it asks, so nothing has to be opened to answer it.
+
+use serde_json::{json, Value};
+
+use crate::action::{ActionKind, UserAction};
+use crate::state::{ChatContext, ChatState};
+
+use super::text;
+
+/// How many answers have a number key.
+const NUMBERED: usize = 4;
+
+pub(super) struct Answers {
+    /// `[{label, tooltip, description, recommended, tone, number, command}]`, or `null`.
+    pub list: Value,
+    /// The thread's approval as `relayed_approvals::project` draws it, or `null`.
+    pub approval: Value,
+}
+
+/// A thread wait's open approval card in this chat, whose key the dock put on the row.
+fn card(state: &ChatState, context: &ChatContext, row: &Value) -> Option<Value> {
+    let key = text(row, "card");
+    if key.is_empty() {
+        return None;
+    }
+    crate::extras::relayed_approvals::project(state, context)
+        .as_array()?
+        .iter()
+        .find(|card| text(card, "key") == key && card["open"] == true)
+        .cloned()
+}
+
+pub(super) fn of(state: &ChatState, context: &ChatContext, row: &Value) -> Answers {
+    if let Some(card) = card(state, context, row) {
+        let choices = card["choices"].as_array().cloned().unwrap_or_default();
+        let list = numbered(choices.iter().enumerate().map(|(index, choice)| {
+            json!({
+                "label": choice["label"],
+                "tooltip": choice["tooltip"],
+                "description": choice["hint"],
+                "recommended": false,
+                "tone": choice["tone"],
+                "busy": card["busy"],
+                "command": {
+                    "type": "answerRelayedApproval",
+                    "key": card["key"],
+                    "choice": index,
+                    "undoLabel": choice["label"],
+                },
+            })
+        }));
+        return Answers {
+            list,
+            approval: card,
+        };
+    }
+    let buttons = row["buttons"].as_array().map_or(&[][..], Vec::as_slice);
+    // Ticked in one menu and sent together, or an Open step that answers nothing.
+    let own = row["multiple"] == true || text(row, "kind") == "threadWait" || buttons.is_empty();
+    let list = if own {
+        Value::Null
+    } else {
+        numbered(buttons.iter().map(|button| {
+            let mut answer = button.clone();
+            answer["busy"] = row["busy"].clone();
+            if answer["command"].is_object() {
+                answer["command"]["undoLabel"] = button["label"].clone();
+            }
+            answer
+        }))
+    };
+    Answers {
+        list,
+        approval: Value::Null,
+    }
+}
+
+fn numbered(answers: impl Iterator<Item = Value>) -> Value {
+    json!(answers
+        .enumerate()
+        .map(|(index, mut answer)| {
+            answer["number"] = if index < NUMBERED {
+                json!(index + 1)
+            } else {
+                Value::Null
+            };
+            answer
+        })
+        .collect::<Vec<_>>())
+}
+
+/// The commands that can answer an item.
+pub(super) fn may_answer(kind: &ActionKind) -> bool {
+    matches!(
+        kind,
+        ActionKind::Answer
+            | ActionKind::AnswerRelayedApproval
+            | ActionKind::CoordinatorBoardAnswer
+            | ActionKind::FormChoice
+            | ActionKind::FormSend
+            | ActionKind::FormSkipAll
+            | ActionKind::InboxStatuses
+            | ActionKind::InlineAnswer
+            | ActionKind::InlineAnswerText
+            | ActionKind::QuestionsReply
+    )
+}
+
+pub(super) fn is_approval(kind: &ActionKind) -> bool {
+    matches!(kind, ActionKind::Answer | ActionKind::AnswerRelayedApproval)
+}
+
+/// What approval a row stands for: its key, and the thread's card when it is one.
+pub(super) fn approval_id(row: &Value) -> String {
+    format!("{}\n{}", text(row, "key"), text(row, "card"))
+}
+
+/// Whether `action` answers `row` for good. A key pressed on a thread's screen, or an account
+/// turned on, leaves its card open for the next press and is never held.
+pub(super) fn answers_row(
+    state: &ChatState,
+    context: &ChatContext,
+    action: &UserAction,
+    row: &Value,
+) -> bool {
+    let field = |name: &str| {
+        action
+            .param(name)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+    };
+    let question = |id: &str| {
+        !id.is_empty()
+            && text(row, "key")
+                .strip_prefix("dock-questions:")
+                .is_some_and(|own| own.eq_ignore_ascii_case(id))
+    };
+    match action.kind {
+        ActionKind::Answer => {
+            text(row, "kind") == "approval"
+                && row["buttons"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|button| Some(&button["command"]["answer"]) == action.param("answer"))
+        }
+        ActionKind::AnswerRelayedApproval => {
+            !text(row, "card").is_empty()
+                && field("key") == text(row, "card")
+                && crate::extras::relayed_approvals::is_final(state, action, context)
+        }
+        ActionKind::CoordinatorBoardAnswer => field("key") == text(row, "key"),
+        ActionKind::InboxStatuses => {
+            field("op") == "answer"
+                && !field("id").is_empty()
+                && field("id").eq_ignore_ascii_case(text(row, "statusId"))
+        }
+        ActionKind::QuestionsReply => question(field("id")),
+        ActionKind::InlineAnswerText if field("form").is_empty() => {
+            !field("tag").is_empty() && row["reply"]["tag"].as_str() == Some(field("tag"))
+        }
+        _ => question(field("form")),
+    }
+}

@@ -85,6 +85,24 @@ const COMMANDS: &[Entry] = &[
     (&["settings", "hotkeys", "get"], JSON, 1, &[]),
     (&["coordinator", "list"], JSON, 0, &[]),
     (&["coordinator", "options"], JSON, 0, &[]),
+    (&["coordinator", "panel", "show"], JSON, 0, &[]),
+    (
+        &["image", "peek"],
+        &[
+            ("size", true),
+            ("max-edge", true),
+            ("region", true),
+            ("crop", true),
+            ("no-trim", false),
+            ("text-only", false),
+            ("no-ocr", false),
+            ("format", true),
+            ("agent", true),
+            ("json", false),
+        ],
+        1,
+        &[],
+    ),
     (
         &["coordinator", "status"],
         &[

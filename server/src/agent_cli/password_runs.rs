@@ -28,6 +28,7 @@ use serde_json::{json, Value};
 
 use super::catalog::{Definition, CATALOG};
 use super::endpoint::{is_active, read_state, Job, JOBS};
+use super::password_prompt::shown_versions;
 use super::system_jobs::{end_job, name, plan_now, verify, SystemOutcome};
 use super::system_package::{self, Manager, Plan};
 use crate::paths::GxserverPaths;
@@ -273,6 +274,7 @@ pub(crate) async fn start(
         None => return Err("This update has ended.".to_string()),
     };
     let mut lines: Vec<String> = Vec::new();
+    let mut versions = serde_json::Map::new();
     let mut ready: Vec<(&'static Definition, Value, Plan)> = Vec::new();
     for agent_id in &agent_ids {
         let definition = definition(agent_id)?;
@@ -301,6 +303,9 @@ pub(crate) async fn start(
             ready.push((definition, state, fresh));
         } else if fresh.refusal.is_none() && fresh.candidate.is_none() {
             lines.push(format!("{} is already up to date.", name(definition)));
+            if let Some(installed) = &fresh.installed {
+                versions.insert(agent_id.clone(), json!(shown_versions(None, installed).1));
+            }
             end_job(&key, &SystemOutcome::UpToDate, false);
         } else {
             let reason = fresh.refusal.clone().unwrap_or_else(|| {
@@ -367,6 +372,7 @@ pub(crate) async fn start(
     Ok(json!({
         "run": run_id,
         "lines": lines,
+        "versions": versions,
         "steps": steps,
         "validate": system_package::sudo_validate_argv(),
     }))
@@ -459,6 +465,7 @@ pub(crate) async fn ended(
         system_package::failure(manager, &all, output)
     });
     let mut installed = Vec::new();
+    let mut versions = serde_json::Map::new();
     let mut failed = Vec::new();
     for (agent_id, plan) in &plans {
         let definition = definition(agent_id)?;
@@ -471,11 +478,12 @@ pub(crate) async fn ended(
             other => other,
         };
         match &outcome {
-            SystemOutcome::Updated => installed.push(format!(
-                "{} {}",
-                name(definition),
-                plan.candidate.as_deref().unwrap_or_default()
-            )),
+            SystemOutcome::Updated => {
+                let version = plan.candidate.as_deref().unwrap_or_default();
+                installed.push(format!("{} {version}", name(definition)));
+                let (_, shown) = shown_versions(plan.installed.as_deref(), version);
+                versions.insert(agent_id.clone(), json!(shown));
+            }
             SystemOutcome::Failed(message) => {
                 failed.push(format!("{}: {message}", name(definition)))
             }
@@ -492,7 +500,12 @@ pub(crate) async fn ended(
             _ => format!("{} are installed.", joined(&installed)),
         };
         return Ok(Ended {
-            answer: json!({ "ok": true, "message": message, "closing": terminal.is_some() }),
+            answer: json!({
+                "ok": true,
+                "message": message,
+                "versions": versions,
+                "closing": terminal.is_some(),
+            }),
             close: terminal,
         });
     }

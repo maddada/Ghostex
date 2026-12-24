@@ -150,7 +150,9 @@ pub(crate) async fn handle_answer_session_chat_prompt_http(
                 .unwrap_or_default()
                 .to_string(),
         );
-        if let Some(error) = crate::coordinators::refuse_agent_answer(&thread, &params) {
+        if let Some(error) = crate::coordinators::refuse_agent_answer(&thread, &params)
+            .or_else(|| refuse_unusable_question_bind(&params))
+        {
             return domain_error_response(endpoint_path, request_id, error);
         }
     }
@@ -913,10 +915,14 @@ async fn answer_session_chat_prompt(
             ),
         };
     }
+    let settles_card = may_settle_stored_card(&params, &target.session);
     // A Connectors approval card is answered in gxserver: the agent waits inside a tool call, so
     // nothing is typed (crate::connectors::agent). Only a question answer can be meant for one.
-    if let Some(answered) =
-        crate::connectors::answer_connector_card_from_chat(state, &target.session, &params)
+    if let Some(answered) = settles_card
+        .then(|| {
+            crate::connectors::answer_connector_card_from_chat(state, &target.session, &params)
+        })
+        .flatten()
     {
         return match answered {
             Ok(result) => routed_json(
@@ -928,8 +934,9 @@ async fn answer_session_chat_prompt(
         };
     }
     // A Media Gen model-picker or spend-approval card is answered in gxserver (crate::media::cards).
-    if let Some(answered) =
-        crate::media::answer_media_card_from_chat(state, &target.session, &params)
+    if let Some(answered) = settles_card
+        .then(|| crate::media::answer_media_card_from_chat(state, &target.session, &params))
+        .flatten()
     {
         return match answered {
             Ok(result) => routed_json(
@@ -951,9 +958,9 @@ async fn answer_session_chat_prompt(
             Ok(id) => id,
             Err(error) => return domain_error_response(endpoint_path, request_id, error),
         };
-        let answer_params = params.clone();
+        let (session, answer_params) = (target.session.clone(), params.clone());
         let result = tokio::task::spawn_blocking(move || {
-            crate::session_chat_opencode::answer(&id, &answer_params)
+            answer_opencode_prompt(&id, &session, &answer_params)
         })
         .await;
         match result {
@@ -1633,7 +1640,11 @@ async fn answer_session_chat_prompt(
                     .and_then(Value::as_array)
                     .cloned()
                     .unwrap_or_default();
-                let tool_use_id = params.get("toolUseId").and_then(Value::as_str);
+                let native = match native_question_answer(&target, &params).await {
+                    Ok(native) => native,
+                    Err(error) => return domain_error_response(endpoint_path, request_id, error),
+                };
+                let tool_use_id = native.tool_use_id.as_deref();
                 let blocking_res = crate::acp::channel::answer_question(
                     &target.project_id,
                     &target.session_id,
@@ -1643,14 +1654,18 @@ async fn answer_session_chat_prompt(
                 .await;
                 let final_res = match blocking_res {
                     Ok(ok) => Ok(ok),
+                    Err(err) if err.code == "noPendingQuestion" && !native.may_be_message => {
+                        Err(prompt_changed())
+                    }
                     Err(err) if err.code == "noPendingQuestion" => {
                         // Turn-ending question tools (e.g. Antigravity's `ask_question` over ACP)
                         // finish the turn and expect the user's selection as the next prompt.
-                        let stored_prompt =
-                            crate::agents::session_chat_prompt_setting(&target.session)
-                                .as_deref()
-                                .and_then(crate::session_chat::parse_stored_session_chat_prompt)
-                                .or_else(|| transcript_pending_question_prompt(&target.session));
+                        let stored_prompt = match bound_card(&params, &target.session, None) {
+                            Ok(card) => card,
+                            Err(error) => {
+                                return domain_error_response(endpoint_path, request_id, error)
+                            }
+                        };
                         if let Some(crate::session_chat::SessionChatInteractivePrompt::Question {
                             questions,
                             tool_use_id: stored_tool_use_id,
@@ -1731,14 +1746,10 @@ async fn answer_session_chat_prompt(
                 } else {
                     None
                 };
-            let stored_prompt = crate::agents::session_chat_prompt_setting(&target.session)
-                .as_deref()
-                .and_then(crate::session_chat::parse_stored_session_chat_prompt)
-                // A card the transcript produced (hooks that never forwarded
-                // toolInput) must be answerable too, or the user gets a card
-                // that rejects every answer.
-                .or_else(|| transcript_pending_question_prompt(&target.session))
-                .or(screen_prompt);
+            let stored_prompt = match bound_card(&params, &target.session, screen_prompt) {
+                Ok(card) => card,
+                Err(error) => return domain_error_response(endpoint_path, request_id, error),
+            };
             let Some(crate::session_chat::SessionChatInteractivePrompt::Question {
                 questions,
                 tool_use_id: stored_tool_use_id,
@@ -1871,6 +1882,13 @@ async fn answer_session_chat_prompt(
                                 &selections,
                             ));
                             crate::session_chat_send::build_ask_answer_steps(&groups)
+                        }
+                        ClaudeQuestionScreen::Gone if is_bound(&params) => {
+                            return domain_error_response(
+                                endpoint_path,
+                                request_id,
+                                prompt_changed(),
+                            );
                         }
                         ClaudeQuestionScreen::Gone if !has_answer => Vec::new(),
                         ClaudeQuestionScreen::Gone => answer_message(),

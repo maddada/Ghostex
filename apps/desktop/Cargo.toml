@@ -225,7 +225,7 @@ zbus = { version = "5", default-features = false, features = ["blocking-api"] }
 cef-dll-sys = { path = "../../.dependencies/cef-rs/sys", default-features = false }
 # CDXC:RemoteScreen 2026-12-06 WHY: Linux native GPUI remote screen viewer (app/window/remote_screen/native_viewer.rs).
 # Ghostex's CEF omits H.264 and GPUI on Wayland cannot reparent a GTK/WebKitGTK child view, so the
-# Linux viewer decodes voxl's H.264 stream directly with OpenH264 (BSD-2-Clause, compiled from source,
+# Linux viewer decodes voxl's H.264 stream with OpenH264 where there is no NVIDIA card to do it (BSD-2-Clause, compiled from source,
 # zero external runtime libraries) over tungstenite (already in the lockfile via tokio-tungstenite).
 openh264 = { version = "0.9", default-features = false, features = ["source"] }
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
@@ -248,7 +248,7 @@ zip = { version = "9.8.1", default-features = false, features = ["deflate"] }
 sysinfo = "0.40"
 velopack = { version = "1.2.0", features = ["public-utils"] }
 # CDXC:RemoteScreen 2026-12-10 WHY: WebView2 for the remote screen viewer (window/remote_screen/web_view.rs) and onboarding's intro video popup (window/onboarding/intro_web_view.rs); macOS uses its own WKWebView shims. The version the GhostexEditor helper already ships (apps/editor/desktop); without default features it pulls no GTK or X11 crates.
-wry = { version = "0.57", default-features = false }
+wry = { version = "0.58", default-features = false }
 # CDXC:Notifications 2026-10-05 WHY: Windows toasts (app/helpers/os_cli/windows_notifications.rs) are WinRT. The same major WebView2 already builds through wry, so this adds features, not a second copy.
 windows = { version = "0.62", features = [
     "Data_Xml_Dom",

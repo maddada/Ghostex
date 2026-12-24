@@ -49,6 +49,8 @@ pub(super) fn print_send_receipt(result: &Value, full: bool, body_file: Option<&
         compact["note"] = json!("queued until its turn ends");
     } else if text(result, "queuedReason") == "waitingForAnswer" {
         compact["note"] = json!("queued until its pending question or approval is answered");
+    } else if text(result, "queuedReason") == "waitingForAccount" {
+        compact["note"] = json!("waiting for an account; it goes in once the recipient can go on");
     }
     println!("{compact}");
 }
@@ -325,6 +327,10 @@ pub(super) fn send(args: &Arguments) -> CliResult<Value> {
                 "pending",
                 "The same message is already waiting for the recipient's pending question or approval to be answered, so Ghostex did not queue it again.",
             ),
+            Some("waitingForAccount") => (
+                "pending",
+                "The same message is already waiting for an account, so Ghostex did not queue it again.",
+            ),
             _ => (
                 "pending",
                 "The same message is already waiting for the recipient to start, so Ghostex did not queue it again; it is typed once the recipient's input box appears.",
@@ -343,6 +349,14 @@ pub(super) fn send(args: &Arguments) -> CliResult<Value> {
             Some("waitingForAnswer") => (
                 "pending",
                 "Queued until the recipient's pending question or approval is answered. Do not send it again.",
+            ),
+            Some("waitingForAccount") => (
+                "pending",
+                "Waiting for an account: the recipient is at its usage limit. Ghostex delivers the message once it can go on. Do not send it again.",
+            ),
+            Some("accountRecovery") => (
+                "pending",
+                "Waiting for the recipient's account to be ready again. Do not send it again.",
             ),
             _ => (
                 "pending",

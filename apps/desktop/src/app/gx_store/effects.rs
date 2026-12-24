@@ -73,6 +73,8 @@ impl GxStoreHost {
                 // Every computer's feed: the bell shows remote computers' rows too
                 // (gx_store/notifications/feeds.rs).
                 effect @ Effect::RefetchNotificationFeed { .. } => self.app_effects.push(effect),
+                // Every computer's Inbox (gx_store/inbox/).
+                effect @ Effect::RefetchInbox { .. } => self.app_effects.push(effect),
                 // This computer's settings sync notes: the "changed on X · Undo" toast
                 // (gx_store/settings_sync.rs).
                 effect @ Effect::SettingsSyncNote { .. } => self.app_effects.push(effect),
@@ -145,6 +147,7 @@ impl GhostexGpuiApp {
             Effect::RefetchNotificationFeed { machine } => {
                 self.gx_store_refresh_notification_feed(machine, cx)
             }
+            Effect::RefetchInbox { machine } => self.gx_store_refresh_inbox(machine, cx),
             Effect::AccountMetersChanged { .. } => {
                 self.titlebar_accounts_revision = self.titlebar_accounts_revision.wrapping_add(1);
                 self.refresh_titlebar_accounts(cx);
@@ -166,6 +169,7 @@ impl GhostexGpuiApp {
             }
             Effect::MachineLive { machine } => {
                 self.gx_store_refresh_notification_feed(machine.clone(), cx);
+                self.gx_store_refresh_inbox(machine.clone(), cx);
                 self.owner_security_show_pending_requests(
                     machine.remote_id().map(str::to_string),
                     cx,

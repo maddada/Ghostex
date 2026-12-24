@@ -22,7 +22,7 @@
 //!    turn before it in every pass, and that no marker before it merges into; an active chunk ends
 //!    before an assistant or reasoning row with prose, which no tool row folds past, and no prompt
 //!    or wake after it restarts the response. No `/btw` question or redone form pairs across the
-//!    seam, and no id is on both sides.
+//!    seam, no result joins a call across it (`late_results.rs`), and no id is on both sides.
 //!  * The rows: a settled turn is built again when a row of it drawn as a placeholder is projected
 //!    now or falls in the eager tail, when its Q-tags read new states, when its loaded work
 //!    changed, when a name or delivery its agent-message cards looked up reads differently, and
@@ -136,6 +136,8 @@ struct Chunk {
     added_ids: Vec<String>,
     /// Its reasoning rows, and the thinking card each was drawn with (`Some(live)`) or without.
     thinking: Vec<(String, Option<bool>)>,
+    /// Its calls without a result, which a later row can still bring (`late_results.rs`).
+    open_calls: Vec<String>,
     /// Its folded `/btw` rows, which the side-question card above the composer can hide.
     side_rows: Vec<ChatRow>,
     /// Where its render items, summary turns and rows start in the whole list.
@@ -176,6 +178,7 @@ type NamesRead = (
     u64,
     Option<serde_json::Value>,
     Option<serde_json::Value>,
+    u64,
     LearnedNames,
 );
 
@@ -319,7 +322,7 @@ fn opens_active_stretch(message: &ChatMessage) -> bool {
 fn restarts_response(projection: &TranscriptProjection) -> bool {
     use crate::transcript::noise::suppressed_turn_label;
     let rendered = &projection.rendered;
-    let mid_response = crate::transcript::turns::mid_response_rows(&projection.normalized);
+    let mid_response = &projection.mid_response;
     (1..rendered.len()).any(|at| {
         let row = &rendered[at];
         (row.role == ChatRole::User
@@ -364,7 +367,8 @@ fn active_seams(rows: &[ChatRow]) -> Vec<usize> {
 }
 
 /// Every row after the first of `rows` that `opens`, sorts strictly after the row before it, and
-/// splits no `/btw` question from its answer and no two rows sharing an id.
+/// splits no `/btw` question from its answer, no call from its result and no two rows sharing an
+/// id.
 fn cuts(rows: &[ChatRow], opens: impl Fn(&ChatMessage) -> bool) -> Vec<usize> {
     let mut seams: Vec<usize> = (1..rows.len())
         .filter(|at| {
@@ -387,6 +391,12 @@ fn cuts(rows: &[ChatRow], opens: impl Fn(&ChatMessage) -> bool) -> Vec<usize> {
             }
         }
     }
+    // A call and a result other rows came between are one row (`late_results.rs`).
+    joined.extend(
+        crate::transcript::late_results::late_results(rows)
+            .iter()
+            .map(|late| (late.call_row, late.result_row)),
+    );
     seams.retain(|seam| !joined.iter().any(|(from, to)| from < seam && seam <= to));
     seams
 }
@@ -549,7 +559,7 @@ impl SettledPrefix {
     }
 
     /// Whether `rest` (sorted, the rows right after the prefix) can follow it: the sort, the seam,
-    /// the `/btw` pairs and the ids. An empty prefix reaches into nothing.
+    /// the calls still open, the `/btw` pairs and the ids. An empty prefix reaches into nothing.
     fn can_follow(&self, rest: &[ChatRow]) -> bool {
         let Some(first) = rest.first() else {
             return false;
@@ -571,6 +581,14 @@ impl SettledPrefix {
             ) && !(self.last_opener_deferred && first.byte_offset.is_none())
         };
         if order_key(first) <= self.order_max || !opens {
+            return false;
+        }
+        let open: Vec<&str> = self
+            .chunks
+            .iter()
+            .flat_map(|chunk| chunk.open_calls.iter().map(String::as_str))
+            .collect();
+        if crate::transcript::late_results::answers_earlier_call(rest, &open) {
             return false;
         }
         rest.iter().all(|message| {
@@ -653,6 +671,7 @@ impl SettledPrefix {
                 .filter(|message| message.role == ChatRole::Reasoning)
                 .map(|message| (message.id.clone(), running.card(&message.id)))
                 .collect(),
+            open_calls: crate::transcript::late_results::unanswered_calls(&projection.normalized),
             side_rows: projection
                 .normalized
                 .iter()
@@ -1041,6 +1060,7 @@ impl SettledPrefix {
             scope.session_directory_revision,
             scope.agent_fleet.cloned(),
             scope.agent_message_deliveries.cloned(),
+            scope.sent_texts_revision,
             tail_learned.clone(),
         );
         if rebuilt_names || self.checked_names.as_ref() != Some(&read) {
@@ -1048,7 +1068,7 @@ impl SettledPrefix {
             let check = NameCheck::new(
                 scope.agent_fleet,
                 &layers,
-                scope.agent_message_deliveries,
+                scope.sent_facts(),
                 scope.session_directory,
             );
             let stale: Vec<usize> = self
@@ -1083,12 +1103,7 @@ impl SettledPrefix {
             .any(|built| built.chunk.used != self.chunks[built.index].used);
         let recipients = RecipientDirectory::new(scope.agent_fleet, scope.session_directory);
         for mut built in fresh {
-            built.chunk.lookups = recipients.resolve(
-                &mut built.items,
-                scope.agent_message_deliveries,
-                &layers,
-                true,
-            );
+            built.chunk.lookups = recipients.resolve(&mut built.items, scope.sent_facts(), &layers);
             built.chunk.items = Arc::new(built.items);
             self.chunks[built.index] = built.chunk;
         }
@@ -1319,6 +1334,8 @@ pub fn scope<'a>(state: &'a ChatState, view: &'a TranscriptViewState) -> Project
         question_tags,
         askers,
         agent_message_deliveries: state.session.agent_message_deliveries.as_ref(),
+        sent_texts: Some(&view.sent_texts.found),
+        sent_texts_revision: view.sent_texts.revision,
         backfilled: &view.backfilled,
         question_forms: std::cell::OnceCell::from(scans.marked_forms()),
         tool_cards: view.effective_tool_cards(),

@@ -5,7 +5,8 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 cd "$ROOT"
 
 bun apps/editor/scripts/build-editor-web.mjs
-cargo build --release --manifest-path apps/editor/desktop/Cargo.toml
+# From inside its folder, so cargo uses the Rust version pinned there.
+(cd apps/editor/desktop && cargo build --release)
 
 DIST="$ROOT/apps/editor/dist/desktop"
 mkdir -p "$DIST"

@@ -12,6 +12,13 @@ fn main() {
         cc.include(p);
     }
     cc.compile("voxl_x264_shim");
+    // Ghostex: NVIDIA's encoder; only the driver's libraries, opened at run time.
+    if target == "linux" || target == "windows" {
+        cc::Build::new()
+            .file("src/nvenc/nvenc_shim.c")
+            .compile("voxl_nvenc_shim");
+        println!("cargo:rerun-if-changed=src/nvenc");
+    }
     let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());
     bundle_web(&out);
     println!("cargo:rerun-if-changed=src/x264_shim.c");

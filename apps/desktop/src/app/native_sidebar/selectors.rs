@@ -48,6 +48,8 @@ pub(super) fn space_tile_selected_colors(
 /// The room between two rows at the top of the sidebar, and between the last of them and the list,
 /// before the zoom (CDXC:Sidebar 2026-11-11 DECISION in navigation.rs: even spacing).
 pub(crate) const SIDEBAR_TOP_ROW_GAP: f32 = 8.0;
+/// The gap between the New session row and the Inbox row, which read as one pair.
+pub(crate) const SIDEBAR_INBOX_ROW_GAP: f32 = 4.0;
 pub(crate) const SIDEBAR_TOP_LIST_GAP: f32 = 10.0;
 /// How narrow a computer tile or a Space tile may get while the two share the row, before the zoom.
 pub(crate) const SHARED_ROW_TILE_MIN: f32 = 24.0;
@@ -86,9 +88,12 @@ impl GhostexGpuiApp {
             .when(
                 super::new_session_row::new_session_button_shown(&snapshot.hud),
                 |column| {
-                    column.child(self.render_native_sidebar_new_session_row(appearance, window, cx))
+                    column
+                        .child(self.render_native_sidebar_new_session_row(appearance, window, cx))
+                        .child(gap(SIDEBAR_INBOX_ROW_GAP))
                 },
             )
+            .child(self.render_native_sidebar_inbox_row(appearance, cx))
             .children(
                 switch_row
                     .into_iter()

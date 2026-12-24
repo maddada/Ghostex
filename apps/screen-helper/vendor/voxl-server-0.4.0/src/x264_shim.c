@@ -24,9 +24,18 @@ voxl_x264_t *voxl_x264_open(
 ) {
     voxl_x264_t *enc = (voxl_x264_t *)calloc(1, sizeof(voxl_x264_t));
     if (!enc) return NULL;
-    if (x264_param_default_preset(&enc->param, preset, "zerolatency") < 0) {
+    /* Ghostex: "screen" sits between ultrafast and superfast (see --preset in help.rs). */
+    int screen = strcmp(preset, "screen") == 0;
+    if (x264_param_default_preset(&enc->param, screen ? "ultrafast" : preset, "zerolatency") < 0) {
         free(enc);
         return NULL;
+    }
+    if (screen) {
+        enc->param.b_cabac = 1;
+        enc->param.analyse.i_subpel_refine = 1;
+        enc->param.analyse.b_transform_8x8 = 1;
+        enc->param.analyse.intra = X264_ANALYSE_I4x4 | X264_ANALYSE_I8x8;
+        enc->param.analyse.inter = X264_ANALYSE_I4x4 | X264_ANALYSE_I8x8;
     }
     enc->param.i_width = width;
     enc->param.i_height = height;

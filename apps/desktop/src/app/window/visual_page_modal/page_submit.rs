@@ -40,7 +40,8 @@ impl GpuiVisualPageModalWindow {
             PAGE_SUBMIT_SCRIPT.to_string()
         };
         let (permit, video) = CefSurface::video_bridge();
-        let script = format!("{script}\n{video}");
+        let bar = super::send_bar::PAGE_SEND_BAR_SCRIPT;
+        let script = format!("{script}\n{video}\n{bar}");
         let Some(mut bridge) = CefSurface::install_page_bridge(surface, &script, cx) else {
             return;
         };
@@ -72,6 +73,15 @@ impl GpuiVisualPageModalWindow {
                         }
                     }
                     Some("submit") => this.hand_off_answers(&message, window, cx),
+                    Some("sendBar") => this.send_bar_changed(&message["state"], cx),
+                    // The Tab key's press on one of the window's own buttons (send_bar.js).
+                    Some("windowButton") => match message["id"].as_str() {
+                        Some("more") => this.toggle_more_menu(window, cx),
+                        Some("pin") => this.toggle_keep_open(cx),
+                        Some("hide") => (this.host)(super::VisualPageModalCommand::Hide, cx),
+                        Some("close") => (this.host)(super::VisualPageModalCommand::Close, cx),
+                        _ => {}
+                    },
                     Some("htmlReady") => this.html_arrived(message["path"].as_str(), cx),
                     _ => {}
                 });

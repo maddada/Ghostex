@@ -563,7 +563,7 @@ fn settings_select_shared<V: SelectOwner>(
 pub(crate) fn select_field<V: SettingsPage>(
     page: &mut V,
     p: &SettingsPalette,
-    id: &'static str,
+    id: impl Into<SharedString>,
     spec: RowSpec,
     on_reset: Option<PageAction<V>>,
     options: &[SettingOption],
@@ -573,11 +573,12 @@ pub(crate) fn select_field<V: SettingsPage>(
     window: &mut Window,
     cx: &mut Context<V>,
 ) -> AnyElement {
+    let id = id.into();
     let disabled = spec.disabled_reason.is_some();
     let control = settings_select(
         page,
         p,
-        id,
+        id.clone(),
         options,
         value,
         Some(width.unwrap_or(super::row::SELECT_WIDTH)),
