@@ -164,8 +164,7 @@ fn hotkey_text_from_keystroke(keystroke: &Keystroke, mac: bool) -> Option<String
     Some(normalize_hotkey_text(&parts.join("+")))
 }
 
-/// `formatSidebarHotkeyLabel`: each chord in the OS convention (`⌘⌥S` on macOS, `Ctrl+Alt+S`
-/// elsewhere), chords separated by a space.
+/// `formatSidebarHotkeyLabel`: each chord as its key icons, chords separated by a space.
 pub(crate) fn format_hotkey_label(text: &str) -> String {
     format_label(text, is_mac())
 }
@@ -179,25 +178,28 @@ fn format_label(text: &str, mac: bool) -> String {
         .join(" ")
 }
 
-/// Text with `tracking-widest`: GPUI has no letter spacing, so hair spaces (`\u{200A}`, ~0.1em)
-/// separate the characters in one text run instead of laying out one `div` per character (which
-/// multiplied Settings > Hotkeys to ~10k layout nodes and >60ms/frame on scroll).
+/// A hotkey as its key icons, with the keys in words after them in the muted colour (`words`).
 ///
-/// CDXC:Hotkeys 2026-09-27 DECISION:
-/// User: Settings hotkeys must look like the shortcuts in the app's menus, and an unassigned hotkey shows just `-`. Chords use the UI font with the menu shortcut's wide tracking, not the monospace font.
-fn tracked_text(text: &str, _size: f32) -> AnyElement {
-    let mut spaced = String::with_capacity(text.len() * 4);
-    for (idx, character) in text.chars().enumerate() {
-        if idx > 0 {
-            spaced.push('\u{200A}');
-        }
-        spaced.push(character);
-    }
-    div()
+/// CDXC:Hotkeys 2026-12-24 DECISION:
+/// User: hotkeys are key icons "everywhere in the app", with no "+". This page also writes them in words, so an icon nobody knows yet can be looked up here. An unassigned hotkey shows just `-` (2026-09-27).
+fn chord(label: &str, words: Option<gpui::Rgba>) -> AnyElement {
+    let in_words = ghostex_settings_catalog::key_icons::chord_words(label).replace('+', " ");
+    // A lone letter already is its word.
+    let spelled = words.filter(|_| in_words != label).map(|color| {
+        div()
+            .min_w_0()
+            .truncate()
+            .text_size(px(12.0))
+            .text_color(hsla(color))
+            .child(in_words)
+    });
+    h_flex()
         .min_w_0()
+        .gap(px(8.0))
         .overflow_hidden()
         .whitespace_nowrap()
-        .child(spaced)
+        .child(div().flex_none().child(label.to_owned()))
+        .children(spelled)
         .into_any_element()
 }
 
@@ -422,7 +424,7 @@ pub(crate) fn hotkey_recorder_field<V: HotkeyRecorderHost>(
             }),
         )
         .child(if shows_chord {
-            tracked_text(&label, 13.0)
+            chord(&label, Some(p.muted))
         } else {
             div()
                 .min_w_0()
@@ -460,7 +462,7 @@ pub(crate) fn hotkey_recorder_field<V: HotkeyRecorderHost>(
                 .child(if normalized_original.is_empty() {
                     div().child(reset_label).into_any_element()
                 } else {
-                    tracked_text(&reset_label, 12.0)
+                    chord(&reset_label, None)
                 })
                 .into_any_element(),
         );

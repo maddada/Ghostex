@@ -136,6 +136,34 @@ function canvasOrigin() {
   return { left: rect.left, top: rect.top };
 }
 
+// What the app draws over the page (a menu, a picture's preview) is on the canvas under this frame, so
+// the frame leaves those rectangles out. Ones that overlap become one, or the even-odd rule would
+// show the page again where they do.
+function clipAround(holes, width, height) {
+  const merged = [];
+  for (let hole of holes) {
+    for (let index = 0; index < merged.length; ) {
+      const other = merged[index];
+      if (hole[0] < other[2] && other[0] < hole[2] && hole[1] < other[3] && other[1] < hole[3]) {
+        hole = [
+          Math.min(hole[0], other[0]),
+          Math.min(hole[1], other[1]),
+          Math.max(hole[2], other[2]),
+          Math.max(hole[3], other[3]),
+        ];
+        merged.splice(index, 1);
+        index = 0;
+      } else {
+        index += 1;
+      }
+    }
+    merged.push(hole);
+  }
+  if (merged.length === 0) return '';
+  const box = ([left, top, right, bottom]) => `M${left} ${top}H${right}V${bottom}H${left}Z`;
+  return `path(evenodd, "${[[0, 0, width, height], ...merged].map(box).join('')}")`;
+}
+
 // What the page on screen is told of its box (`ChangeBoxState` in page_change_box.rs). The page's
 // frame has no origin of its own, and the words say nothing private.
 globalThis.ghostexTellCatchUpPage = (state, pageId) => {
@@ -199,4 +227,5 @@ globalThis.ghostexCatchUpPage = (request, owner = 'chat') => {
   frame.style.top = `${origin.top + request.y}px`;
   frame.style.width = `${Math.max(0, request.w)}px`;
   frame.style.height = `${Math.max(0, request.h)}px`;
+  frame.style.clipPath = clipAround(request.holes ?? [], request.w, request.h);
 };

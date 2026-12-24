@@ -3,7 +3,7 @@
 //! (native_inbox/run/live_page_web.rs). One shows at a time; each takes down only its own.
 
 use futures::channel::mpsc::{UnboundedReceiver, unbounded};
-use gpui::{Bounds, Pixels};
+use gpui::{Bounds, Pixels, Window, px};
 use serde_json::Value;
 use wasm_bindgen::JsValue;
 use wasm_bindgen::closure::Closure;
@@ -61,8 +61,8 @@ pub(crate) fn page_url(url: &str, light: bool) -> String {
     format!("{path}?{}#gx-theme={theme}", pairs.join("&"))
 }
 
-/// Shows the page at `load` where a paint put it.
-pub(crate) fn place(owner: &str, load: &str, bounds: Bounds<Pixels>) {
+/// Shows the page at `load` where a paint put it, with room for what the app draws over it.
+pub(crate) fn place(owner: &str, load: &str, bounds: Bounds<Pixels>, window: &Window) {
     let request = js_sys::Object::new();
     let set = |key: &str, value: JsValue| {
         let _ = js_sys::Reflect::set(&request, &JsValue::from_str(key), &value);
@@ -72,6 +72,22 @@ pub(crate) fn place(owner: &str, load: &str, bounds: Bounds<Pixels>) {
     set("y", JsValue::from_f64(f32::from(bounds.origin.y) as f64));
     set("w", JsValue::from_f64(f32::from(bounds.size.width) as f64));
     set("h", JsValue::from_f64(f32::from(bounds.size.height) as f64));
+    let holes = js_sys::Array::new();
+    for cover in window.native_view_covers() {
+        let hole = cover.intersect(&bounds);
+        if hole.size.width > px(0.5) && hole.size.height > px(0.5) {
+            let hole = [
+                hole.left() - bounds.left(),
+                hole.top() - bounds.top(),
+                hole.right() - bounds.left(),
+                hole.bottom() - bounds.top(),
+            ];
+            holes.push(&js_sys::Array::from_iter(
+                hole.map(|edge| JsValue::from_f64(f32::from(edge) as f64)),
+            ));
+        }
+    }
+    set("holes", holes.into());
     call_global(
         "ghostexCatchUpPage",
         &[request.into(), JsValue::from_str(owner)],

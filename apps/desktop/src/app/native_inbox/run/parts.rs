@@ -18,7 +18,17 @@ pub(super) fn key_of(hotkey: &str) -> String {
     crate::app::hotkeys::gpui_configured_hotkey_label(hotkey).unwrap_or_default()
 }
 
+/// A key as the chat's Catch up draws it: a hotkey of key icons on its own, a letter or a number in a cap.
 pub(super) fn key_cap(key: &str, p: &ModalPalette) -> Div {
+    let label = crate::hotkey_label::key_cap_label(key);
+    if label.contains(ghostex_settings_catalog::key_icons::is_key_icon) {
+        return div()
+            .flex_shrink_0()
+            .whitespace_nowrap()
+            .text_size(px(12.5))
+            .text_color(hsla(p.muted))
+            .child(label);
+    }
     h_flex()
         .flex_shrink_0()
         .justify_center()
@@ -31,7 +41,7 @@ pub(super) fn key_cap(key: &str, p: &ModalPalette) -> Div {
         .text_size(px(11.0))
         .font_weight(FontWeight::MEDIUM)
         .text_color(hsla(p.muted))
-        .child(key.to_string())
+        .child(label)
 }
 
 #[derive(Clone, Copy, PartialEq)]

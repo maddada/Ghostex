@@ -206,8 +206,15 @@ pub fn run() -> Result<(), JsValue> {
         let marks_font =
             Cow::Borrowed(include_bytes!("../fonts/NotoSansMath-Marks.ttf").as_slice());
         cx.text_system()
-            .add_fonts(vec![emoji_font, mono_font, arabic_font, marks_font])
+            .add_fonts(vec![
+                emoji_font,
+                mono_font,
+                arabic_font,
+                marks_font,
+                Cow::Borrowed(ghostex_settings_catalog::key_icons::KEY_FONT),
+            ])
             .expect("Failed to load fonts");
+        ui_fonts::use_key_font(cx);
         cx.text_system()
             .add_fonts(platform_fonts())
             .expect("Failed to load the platform fonts");

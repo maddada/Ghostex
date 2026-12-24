@@ -125,7 +125,9 @@ impl InboxPage {
                     div().flex_1().min_h_0().w_full().child(
                         gpui::canvas(
                             |_, _, _| {},
-                            move |bounds, _, _, _| web_page::place(web_page::INBOX, &load, bounds),
+                            move |bounds, _, window, _| {
+                                web_page::place(web_page::INBOX, &load, bounds, window)
+                            },
                         )
                         .size_full(),
                     ),

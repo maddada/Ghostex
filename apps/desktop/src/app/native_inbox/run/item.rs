@@ -162,7 +162,9 @@ impl InboxPage {
                 let key = project.key.clone();
                 line.child(
                     RunButton::new(format!("Skip {}", masked_string(project.name.clone())))
-                        .key("\u{21e7}\u{2192}")
+                        .key(crate::hotkey_label::terminal_overlay_hotkey_chord_label(
+                            "shift+right",
+                        ))
                         .look(Look::Quiet)
                         .tip("Leave this project out. It stays in your Inbox")
                         .draw("inbox-run-skip", p)
