@@ -10491,8 +10491,9 @@ names with a key the iPhone made for that computer, so the relay and Apple see
 only **Ghostex**, the event's words (such as **Finished**) and identifiers
 without names (which computer and session, a sound file, a link into the app,
 with the numbers of the window and its screen when an agent waits on a window),
-and the iPhone shows the names; without that key, or while Broadcast mode is on,
-the alert shows no names. iOS decides
+and the iPhone shows the names; without that key, or while Broadcast mode is on
+at the computer, the alert shows no names. Turning it on only on the iPhone does
+not hide them. iOS decides
 when to deliver a push, so it can be late or missing. With Ghostex 11.4.0 on the
 computer the same choices apply to pushes: a kind that is Off is not sent, a
 Silent one comes without a sound, and Workers notices come only if you chose
