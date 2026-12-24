@@ -1,20 +1,25 @@
-//! The tween every collapsible panel slides on (panel_motion.rs), on its own so a surface outside
+//! The spring every collapsible panel slides on (panel_motion.rs), on its own so a surface outside
 //! the app's panels can slide the same way: the chat's docked Session details column, which the
 //! web build draws too.
 
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::Duration;
 
+use ghostex_islands_core::spring::{GEOM, Params, Spring};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{AnyElement, IntoElement, ParentElement as _, Styled as _, div, px};
 
+/// CDXC:Workarea 2026-12-24 DECISION:
+/// User: "right now when i collapse it there's a break in the animation near the end before it settles. i love the animations of the actual chat islands but we're not doing great for sidebar itself", "we can even apply this change some how to classic mode too", then "all four": the sidebar, the side panel, the Agents Panel and the bottom panel move on the islands' own spring (`GEOM` in packages/islands-core), in Classic and in Flow, instead of an ease-out tween. Normal is that spring as it is; Slow and Fast stretch it by what they stretched the tween (320 and 120 to 200), for the islands as well (`Scene::pace`), so nothing that moves together moves apart. A toggle on the way turns around with the speed it has.
+///
 /// CDXC:Workarea 2026-09-24 DECISION:
-/// User: "add animations for collapsing and expanding the right/left/bottom sidebars and panels", with reveal and hide "always consistently" the same, then: the Agents Panel animates too, the right side panel is "anchored to the right most side of the window", the bottom command pane's terminal must not show "squeezed then expanding" (it stays hidden and fades in near the end of the opening), and "do same thing for side panel please": the view panel's frame also slides open empty and its view (a native view, the view picker, a sleeping card) fades in near the end, while a web page, which cannot fade with GPUI, fades in right after the slide settles. Then, of the view picker's cards: "i want them to fade in / out when expanding/collapsing this and no jumpiness please", so the picker also stays in a closing panel and fades out over the first half of the slide, and opening content fades in over the last half (it was the last 30%). The system "reduce animations" setting is respected, and there are settings for "none slow normal fast". Every panel's width or height tweens on CSS `ease-out` (`cubic-bezier(0, 0, 0.58, 1)`) over the Panel animations duration (Slow 320ms, Normal 200ms, Fast 120ms), opening and closing alike, and a toggle made mid-flight reverses from the size on screen. Off, or macOS Reduce Motion, snaps. After "when we're animating open/close for the sidebar it's flickering because we're hiding then showing the cef right? because if i just move the cef's drag handle there's no issue", a web page the slide only pushes resizes live like a divider drag and is never hidden; only the view panel's own slide hides its page.
+/// User: "add animations for collapsing and expanding the right/left/bottom sidebars and panels", with reveal and hide "always consistently" the same, then: the Agents Panel animates too, the right side panel is "anchored to the right most side of the window", the bottom command pane's terminal must not show "squeezed then expanding" (it stays hidden and fades in near the end of the opening), and "do same thing for side panel please": the view panel's frame also slides open empty and its view (a native view, the view picker, a sleeping card) fades in near the end, while a web page, which cannot fade with GPUI, fades in right after the slide settles. Then, of the view picker's cards: "i want them to fade in / out when expanding/collapsing this and no jumpiness please", so the picker also stays in a closing panel and fades out over the first half of the slide, and opening content fades in over the last half (it was the last 30%). The system "reduce animations" setting is respected, and there are settings for "none slow normal fast". (Which curve and how long: the decision of 2026-12-24 below.) Off, or macOS Reduce Motion, snaps. After "when we're animating open/close for the sidebar it's flickering because we're hiding then showing the cef right? because if i just move the cef's drag handle there's no issue", a web page the slide only pushes resizes live like a divider drag and is never hidden; only the view panel's own slide hides its page.
 ///
 /// CDXC:Workarea 2026-09-23 WHY:
-/// The panel's content keeps the larger of its two sizes for the whole tween and the animating frame clips it, so the panel slides rather than reflowing. Terminals whose bounds move during the tween hold their grid until it settles (`set_grid_resize_held`), and a terminal inside the opening panel (whose bounds never move) resizes once on its second frame. Web pages follow the divider drag instead: a page the slide only pushes (the sidebar, the Agents Panel or the command pane moving beside the view panel) is moved and resized live every frame, because hiding it for the slide and fading it back made the page blink, and dragging the divider already resizes Chromium every frame without trouble, which disproved the per-frame cost worry. Only while the view panel itself slides is its page, which would poke outside the panel's clip, made transparent until the slide settles (`CefBrowser::set_motion_hidden`), because GPUI cannot clip an AppKit child view.
+/// The panel's content keeps the larger of its two sizes for the whole slide and the animating frame clips it, so the panel slides rather than reflowing. Terminals whose bounds move during the slide hold their grid until it settles (`set_grid_resize_held`), and a terminal inside the opening panel (whose bounds never move) resizes once on its second frame. Web pages follow the divider drag instead: a page the slide only pushes (the sidebar, the Agents Panel or the command pane moving beside the view panel) is moved and resized live every frame, because hiding it for the slide and fading it back made the page blink, and dragging the divider already resizes Chromium every frame without trouble, which disproved the per-frame cost worry. Only while the view panel itself slides is its page, which would poke outside the panel's clip, made transparent until the slide settles (`CefBrowser::set_motion_hidden`), because GPUI cannot clip an AppKit child view.
 ///
-/// The duration in milliseconds; 0 is Off. Set from `panelAnimationSpeed` whenever settings load.
+/// How long the slide takes by name, in milliseconds; 0 is Off. The spring's own time comes from
+/// `panel_motion_pace`. Set from `panelAnimationSpeed` whenever settings load.
 static PANEL_MOTION_DURATION_MS: AtomicU16 = AtomicU16::new(200);
 
 /// Reads `panelAnimationSpeed` ("off", "slow", "normal", "fast"); anything else is Normal.
@@ -35,18 +40,36 @@ pub(crate) fn panel_motion_duration() -> Duration {
     Duration::from_millis(u64::from(PANEL_MOTION_DURATION_MS.load(Ordering::Relaxed)))
 }
 
+/// How much faster than Normal everything that moves with the panels runs, by the Panel animations
+/// setting. Off has no motion to run.
+pub(crate) fn panel_motion_pace() -> f32 {
+    match PANEL_MOTION_DURATION_MS.load(Ordering::Relaxed) {
+        0 => 1.0,
+        millis => 200.0 / f32::from(millis),
+    }
+}
+
+/// The panels' spring: the islands', at the pace of the setting.
+pub(crate) fn panel_spring() -> Params {
+    Params {
+        response: GEOM.response / panel_motion_pace(),
+        ..GEOM
+    }
+}
+
 /// CSS `ease-out`.
+#[cfg(any(ghostex_web, not(target_os = "macos")))]
 const PANEL_MOTION_EASING: [f32; 4] = [0.0, 0.0, 0.58, 1.0];
 
-/// `progress` (0 to 1) on the panels' curve, for another surface that slides like them (the Docs
-/// drawer off macOS, where its list is a sliding frame).
-#[cfg(not(target_os = "macos"))]
+/// `progress` (0 to 1) of a drawer that slides by the clock (the Docs drawer off macOS and the web
+/// page's floating sidebar, whose animations GPUI runs).
+#[cfg(any(ghostex_web, not(target_os = "macos")))]
 pub(crate) fn panel_motion_eased(progress: f32) -> f32 {
     bezier(progress.clamp(0.0, 1.0), PANEL_MOTION_EASING)
 }
 
-/// The share of a tween over which the panel's content fades: in at the end of an opening, out at
-/// the start of a closing.
+/// The share of the way over which the panel's content fades: the half further open, both opening
+/// and closing.
 const PANEL_CONTENT_FADE_SHARE: f32 = 0.5;
 
 /// How long a web page takes to fade back in once a slide has settled: the same span the panel's
@@ -57,6 +80,7 @@ pub(crate) fn panel_content_fade_duration() -> Duration {
 }
 
 /// CSS `cubic-bezier(x1, y1, x2, y2)` at `progress`: solve x(u) = progress, then read y(u).
+#[cfg(any(ghostex_web, not(target_os = "macos")))]
 fn bezier(progress: f32, [x1, y1, x2, y2]: [f32; 4]) -> f32 {
     let sample = |t: f32, a: f32, b: f32| {
         3.0 * (1.0 - t).powi(2) * t * a + 3.0 * (1.0 - t) * t * t * b + t.powi(3)
@@ -73,25 +97,21 @@ fn bezier(progress: f32, [x1, y1, x2, y2]: [f32; 4]) -> f32 {
     sample((low + high) / 2.0, y1, y2)
 }
 
-#[derive(Clone, Copy, Debug)]
-struct PanelTween {
-    from: f32,
-    started: web_time::Instant,
-    duration: Duration,
-}
-
 /// One frame of a panel: how much of it is on screen, and how big its content is laid out.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct PanelFrame {
     /// The panel's width or height on screen this frame.
     pub(crate) extent: f32,
-    /// The size the content is laid out at: the larger end of the tween, so it never reflows.
+    /// The size the content is laid out at: the panel's size open, so it never reflows.
     pub(crate) content_extent: f32,
     pub(crate) animating: bool,
-    /// Whether the running tween is an opening one.
+    /// Whether it is on its way open.
     pub(crate) opening: bool,
-    /// How far through its duration the running tween is, 0 to 1.
-    pub(crate) progress: f32,
+    /// How far open it is, 0 to 1.
+    pub(crate) opened: f32,
+    /// How far the panel still has to go: what everything beside it is yet to give (above 0) or to
+    /// get (below 0).
+    pub(crate) remaining: f32,
 }
 
 impl PanelFrame {
@@ -101,7 +121,8 @@ impl PanelFrame {
             content_extent: extent,
             animating: false,
             opening: false,
-            progress: 1.0,
+            opened: 1.0,
+            remaining: 0.0,
         }
     }
 
@@ -111,7 +132,12 @@ impl PanelFrame {
         if !self.animating || !self.opening {
             return 1.0;
         }
-        ((self.progress - (1.0 - PANEL_CONTENT_FADE_SHARE)) / PANEL_CONTENT_FADE_SHARE)
+        self.content_opacity()
+    }
+
+    /// By how far open it is alone, so a slide that turns around goes on from what is on screen.
+    fn content_opacity(self) -> f32 {
+        ((self.opened - (1.0 - PANEL_CONTENT_FADE_SHARE)) / PANEL_CONTENT_FADE_SHARE)
             .clamp(0.0, 1.0)
     }
 
@@ -121,33 +147,41 @@ impl PanelFrame {
         if !self.animating || self.opening {
             return 1.0;
         }
-        (1.0 - self.progress / PANEL_CONTENT_FADE_SHARE).clamp(0.0, 1.0)
+        self.content_opacity()
     }
 }
 
 /// The motion of one panel. `sample` is called once per frame with the panel's state; a change of
-/// open state starts a tween from whatever is on screen.
+/// open state sends the spring on its way from whatever is on screen.
 #[derive(Debug, Default)]
 pub(crate) struct PanelMotion {
     open: Option<bool>,
-    /// The panel's size when it was last open, so a close tweens from it.
+    /// The panel's size when it was last open, so a close starts from it.
     open_extent: f32,
-    /// The size it collapses to (0 for most panels; the command strip's height for the bottom dock).
+    /// The size it collapses to (0 for most panels; the command strip's height for the bottom dock,
+    /// the narrow column for the sidebar).
     closed_extent: f32,
-    tween: Option<PanelTween>,
+    spring: Option<Spring>,
+    /// When the spring was last stepped; nothing on the frame it was sent on its way.
+    sampled: Option<web_time::Instant>,
     frame: PanelFrame,
 }
+
+/// The first step is a frame long however long that frame took: laying the content out for its new
+/// size is not part of the way.
+const FIRST_STEP: f32 = 1.0 / 60.0;
 
 impl PanelMotion {
     pub(crate) fn frame(&self) -> PanelFrame {
         self.frame
     }
 
-    /// Drops any running tween, for a layout change the panel should not animate (a dock moving to
+    /// Stops where it goes, for a layout change the panel should not animate (a dock moving to
     /// the other side, a maximised view).
     pub(crate) fn reset(&mut self) {
-        self.tween = None;
+        self.spring = None;
         self.open = None;
+        self.sampled = None;
         self.frame = PanelFrame::default();
     }
 
@@ -159,63 +193,87 @@ impl PanelMotion {
         reduce_motion: bool,
         now: web_time::Instant,
     ) -> PanelFrame {
+        let turned = self.aim(open, open_extent, closed_extent);
+        let target = self.target(open);
+        let still = reduce_motion || panel_motion_duration().is_zero();
+        let mut spring = self
+            .spring
+            .take()
+            .filter(|_| !still)
+            .unwrap_or_else(|| Spring::new(self.frame.extent, panel_spring()));
+        if still || self.open.is_none() {
+            spring.snap(target);
+        } else if turned {
+            spring.params = panel_spring();
+            spring.to(target);
+        } else if spring.target != target {
+            // Its size changed with it open, or on the way: it goes along.
+            spring.follow(target);
+        }
+        if !turned && !spring.settled() {
+            spring.step(match self.sampled {
+                Some(last) => now.saturating_duration_since(last).as_secs_f32(),
+                None => FIRST_STEP,
+            });
+        }
+        self.sampled = (!turned).then_some(now);
+        self.finish(open, spring)
+    }
+
+    /// The same for a panel whose spring somebody else runs, together with what moves beside it
+    /// (Ghostex Flow's strip, `Scene::side`).
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn follow(
+        &mut self,
+        open: bool,
+        open_extent: f32,
+        closed_extent: f32,
+        spring: Spring,
+    ) -> PanelFrame {
+        self.aim(open, open_extent, closed_extent);
+        self.finish(open, spring)
+    }
+
+    /// Whether `open` is news to it: it opens or closes with this frame.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn turns(&self, open: bool) -> bool {
+        self.open.is_some_and(|before| before != open)
+    }
+
+    /// Notes the panel's sizes. Returns whether it opens or closes with this frame.
+    fn aim(&mut self, open: bool, open_extent: f32, closed_extent: f32) -> bool {
         if open {
             self.open_extent = open_extent;
         }
         self.closed_extent = closed_extent;
-        let target = if open {
-            self.open_extent
-        } else {
-            self.closed_extent
-        };
-        match self.open {
-            Some(previous) if previous != open && !reduce_motion => {
-                let from = if self.frame.animating || self.frame.extent > 0.0 {
-                    self.frame.extent
-                } else if previous {
-                    self.open_extent
-                } else {
-                    self.closed_extent
-                };
-                let duration = panel_motion_duration();
-                if !duration.is_zero() {
-                    self.tween = Some(PanelTween {
-                        from,
-                        started: now,
-                        duration,
-                    });
-                } else {
-                    self.tween = None;
-                }
-            }
-            _ => {}
+        self.open.is_some_and(|before| before != open)
+    }
+
+    fn target(&self, open: bool) -> f32 {
+        match open {
+            true => self.open_extent,
+            false => self.closed_extent,
         }
+    }
+
+    fn finish(&mut self, open: bool, spring: Spring) -> PanelFrame {
         self.open = Some(open);
-        if reduce_motion {
-            self.tween = None;
-        }
-        let frame = match self.tween {
-            Some(tween) => {
-                let progress = now.saturating_duration_since(tween.started).as_secs_f32()
-                    / tween.duration.as_secs_f32();
-                if progress >= 1.0 {
-                    self.tween = None;
-                    PanelFrame::settled(target)
-                } else {
-                    let eased = bezier(progress.clamp(0.0, 1.0), PANEL_MOTION_EASING);
-                    PanelFrame {
-                        extent: tween.from + (target - tween.from) * eased,
-                        content_extent: tween.from.max(target),
-                        animating: true,
-                        opening: open,
-                        progress: progress.clamp(0.0, 1.0),
-                    }
-                }
+        self.spring = Some(spring);
+        let target = self.target(open);
+        self.frame = if spring.settled() {
+            PanelFrame::settled(target)
+        } else {
+            let way = (self.open_extent - self.closed_extent).max(1.0);
+            PanelFrame {
+                extent: spring.value.max(0.0),
+                content_extent: self.open_extent.max(self.closed_extent),
+                animating: true,
+                opening: open,
+                opened: ((spring.value - self.closed_extent) / way).clamp(0.0, 1.0),
+                remaining: target - spring.value,
             }
-            None => PanelFrame::settled(target),
         };
-        self.frame = frame;
-        frame
+        self.frame
     }
 }
 

@@ -598,6 +598,8 @@ impl GhostexGpuiApp {
         // The Unified sidebar reads the same changes, and nothing at all while it is not selected
         // (gx_store/unified_sidebar.rs).
         self.gx_store_unified_sidebar_changed(&changes, cx);
+        #[cfg(not(ghostex_web))]
+        self.gx_store_update_narrow_column(&changes, cx);
         // A row the list stopped drawing leaves the multi-selection, and a machine failure that
         // ended forgets its shrunk notice; both are list inputs, so the build runs once more when
         // either moved.

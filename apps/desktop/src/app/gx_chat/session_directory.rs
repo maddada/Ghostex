@@ -8,6 +8,7 @@
 
 use std::sync::{Arc, Mutex};
 
+use crate::app::window::native_modal_kit::ComputerGlyph;
 use ghostex_gx_chat_core::KnownSession;
 use ghostex_gx_core::{MachineId, MachineTabInput, PresentationStore};
 
@@ -32,15 +33,16 @@ struct Published {
     built_from: Vec<(MachineId, i64, usize, String, bool, String)>,
 }
 
-/// Each computer's icon drawing, by machine id, as the sidebar draws it (`gx_store_computer_marks`,
-/// gx-core computer_icons.rs); empty with only this computer, and in the web build.
-static COMPUTER_ICONS: Mutex<Option<std::collections::HashMap<String, &'static str>>> =
-    Mutex::new(None);
+/// Each computer's icon and full name, by machine id, as the sidebar draws them
+/// (`gx_store_computer_marks`, gx-core computer_icons.rs); empty with only this computer, and in
+/// the web build.
+type ComputerIcons = std::collections::HashMap<String, (ComputerGlyph, String)>;
+static COMPUTER_ICONS: Mutex<Option<ComputerIcons>> = Mutex::new(None);
 
 /// Keeps every computer's icon drawing for the session pills, from the sidebar's marks. The web
 /// build has no computer marks and never calls it.
 #[cfg_attr(ghostex_web, allow(dead_code))]
-pub(crate) fn set_computer_icons(icons: std::collections::HashMap<String, &'static str>) {
+pub(crate) fn set_computer_icons(icons: ComputerIcons) {
     *COMPUTER_ICONS
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(icons);
@@ -65,17 +67,16 @@ pub(crate) fn mark_this_computer() -> bool {
 /// This computer's icon drawing (picked for it, else its system's), once its gxserver answered
 /// (`note_computer_icon` in gx_store/computer_icons.rs). Kept apart from [`COMPUTER_ICONS`], which
 /// is empty while this is the only computer.
-static THIS_COMPUTER_ICON: Mutex<Option<&'static str>> = Mutex::new(None);
+static THIS_COMPUTER_ICON: Mutex<Option<ComputerGlyph>> = Mutex::new(None);
 
-#[cfg_attr(ghostex_web, allow(dead_code))]
-pub(crate) fn set_this_computer_icon(icon: &'static str) {
+pub(crate) fn set_this_computer_icon(icon: ComputerGlyph) {
     *THIS_COMPUTER_ICON
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(icon);
 }
 
 /// This computer's icon drawing, `None` until its gxserver answered.
-pub(crate) fn this_computer_icon() -> Option<&'static str> {
+pub(crate) fn this_computer_icon() -> Option<ComputerGlyph> {
     *THIS_COMPUTER_ICON
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -86,37 +87,72 @@ pub(crate) fn this_computer_icon() -> Option<&'static str> {
 ///
 /// CDXC:SessionChat 2026-11-14 DECISION:
 /// User, of a "Message to" card's pill for a session on their Linux computer: "i believe we agreed to show the logo of the machine here? it's not showing pls fix". A session pill for a session on another computer ends with that computer's own icon, the one the sidebar's rows and computer tile draw for it (picked in Settings > Devices, else its kind's or its system's), not one plain computer icon for every computer. A computer the sidebar has no mark for keeps the plain computer icon.
-pub(crate) fn computer_icon(server_id: &str) -> &'static str {
-    const PLAIN: &str = "titlebar/device-desktop.svg";
-    let machine = PUBLISHED
+pub(crate) fn computer_icon(server_id: &str) -> ComputerGlyph {
+    server_machine(server_id)
+        .and_then(|machine| listed_computer(&machine))
+        .map_or(ComputerGlyph::PLAIN, |(icon, _)| icon)
+}
+
+/// Which machine that gxserver runs on: the one connected now, else the saved one that last said
+/// so, so a worker on a computer that is away keeps its icon.
+fn server_machine(server_id: &str) -> Option<String> {
+    if server_id.is_empty() {
+        return None;
+    }
+    let connected = PUBLISHED
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .as_ref()
         .and_then(|published| published.machines_by_server.get(server_id).cloned());
-    let Some(machine) = machine else {
-        return PLAIN;
-    };
+    #[cfg(not(ghostex_web))]
+    let connected = connected.or_else(|| crate::app::gx_store::saved_machine_of_server(server_id));
+    connected
+}
+
+/// The icon and full name of a computer in the sidebar, while it lists more than one.
+fn listed_computer(machine_id: &str) -> Option<(ComputerGlyph, String)> {
     COMPUTER_ICONS
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .as_ref()
-        .and_then(|icons| icons.get(&machine).copied())
-        .unwrap_or(PLAIN)
+        .and_then(|icons| icons.get(machine_id).cloned())
+}
+
+/// The icon and full name of the computer a Workers row runs on, while there is more than one:
+/// `server_id` names it, and is empty for the computer the coordinator's own chat runs on
+/// (`machine_id`). `None` with a single computer.
+///
+/// CDXC:Coordinators 2026-12-24 DECISION:
+/// User, of a Workers list where only the worker on another computer had an icon: "weird we dont show the machine icon for each of these". Every row shows the icon of the computer it runs on, the coordinator's own included, while more than one computer is in the sidebar.
+pub(crate) fn worker_computer(
+    server_id: &str,
+    machine_id: &str,
+) -> Option<(ComputerGlyph, String)> {
+    if server_id.is_empty() {
+        listed_computer(machine_id)
+    } else {
+        server_machine(server_id).and_then(|machine| listed_computer(&machine))
+    }
 }
 
 /// The icon of the computer a chat on `machine_id` runs on (this computer's for
 /// [`ghostex_gx_core::LOCAL_MACHINE_ID`]), the one its computer tab draws, else the plain computer.
-pub(crate) fn machine_icon(machine_id: &str) -> &'static str {
-    const PLAIN: &str = "titlebar/device-desktop.svg";
+pub(crate) fn machine_icon(machine_id: &str) -> ComputerGlyph {
     if machine_id == ghostex_gx_core::LOCAL_MACHINE_ID {
-        return this_computer_icon().unwrap_or(PLAIN);
+        return this_computer_icon().unwrap_or(ComputerGlyph::PLAIN);
     }
-    COMPUTER_ICONS
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .as_ref()
-        .and_then(|icons| icons.get(machine_id).copied())
-        .unwrap_or(PLAIN)
+    listed_computer(machine_id).map_or(ComputerGlyph::PLAIN, |(icon, _)| icon)
+}
+
+/// [`machine_icon`], with a server for another computer whose icon is not known, so it never reads
+/// as this one.
+pub(crate) fn place_icon(machine_id: &str) -> ComputerGlyph {
+    let icon = machine_icon(machine_id);
+    if icon == ComputerGlyph::PLAIN && machine_id != ghostex_gx_core::LOCAL_MACHINE_ID {
+        ComputerGlyph::bare("titlebar/computers/server.svg")
+    } else {
+        icon
+    }
 }
 
 /// The id the computer tabs and marks key a machine by.

@@ -354,8 +354,9 @@ impl GhostexGpuiApp {
                         .absolute()
                         .right(px(BROWSER_SIGN_INS_MARK_INSET))
                         .bottom(px(BROWSER_SIGN_INS_MARK_INSET))
+                        // A corner mark too small for the computer's letters; the tooltip names it.
                         .child(titlebar_svg_icon(
-                            mark.asset,
+                            mark.icon.asset,
                             BROWSER_SIGN_INS_MARK_SIZE,
                             titlebar_icon_hover_color(),
                         )),
