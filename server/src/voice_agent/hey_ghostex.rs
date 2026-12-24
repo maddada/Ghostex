@@ -24,7 +24,11 @@ use crate::server::{domain_error_response, routed_json, AppState, RoutedResponse
 
 /// Ten seconds: the listener hands over three, a circle the last eight before it.
 const MAX_SOUND_BYTES: usize = 10 * 32_000;
-const CHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
+/// A circle's words are of use only soon.
+const WORDS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
+/// After a rest and on a busy computer Hex takes this long, and without its answer the whole request
+/// is lost. The app holds twenty seconds of sound meanwhile.
+const NAME_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(18);
 /// How Hex wrote the name in the user's own voice, from setup.
 const MAX_LIKE: usize = 12;
 const MAX_TARGETS: usize = 200;
@@ -43,7 +47,7 @@ async fn check(state: &AppState, params: &Value) -> Result<Value, DomainStateErr
         let home = state.paths.home_dir.clone();
         let model = dictate::current_settings(&state.paths).hex_model;
         let _ =
-            tokio::task::spawn_blocking(move || hex::wake(&home, model.as_deref(), CHECK_TIMEOUT))
+            tokio::task::spawn_blocking(move || hex::wake(&home, model.as_deref(), NAME_TIMEOUT))
                 .await;
         return Ok(json!({}));
     }
@@ -58,17 +62,17 @@ async fn check(state: &AppState, params: &Value) -> Result<Value, DomainStateErr
     let only_words = params["words"] == true;
     let heard = tokio::task::spawn_blocking(move || {
         // The name is English whatever Dictate's language is.
-        let language = if only_words {
-            settings.language_hint()
+        let (language, timeout) = if only_words {
+            (settings.language_hint(), WORDS_TIMEOUT)
         } else {
-            Some("en")
+            (Some("en"), NAME_TIMEOUT)
         };
         hex::transcribe_sound(
             &home,
             settings.hex_model.as_deref(),
             &wav::with_header(&sound),
             language,
-            CHECK_TIMEOUT,
+            timeout,
         )
     })
     .await
