@@ -9180,12 +9180,13 @@ agents, a connection from either side is enough.
   it stopped when you come back from another app within about two hours or the
   connection returns. If nothing moves for 60 seconds on the way there while
   Ghostex is open, it stops and says so; a file from the chat box first starts
-  over once by itself. When you attach a file in a chat, stay in that chat or in
-  another open tab until it is done: once you go back to the sessions list, close
-  the tab, move the chat elsewhere or open four other sessions, the chat no
-  longer gets the file, although the iPhone goes on sending it. More messages in
-  the same chat wait until the file of the one before is there; other chats go on
-  as usual.
+  over once by itself. After attaching a file in a chat, you can go back to the
+  sessions list, close the tab or open other sessions: for 15 minutes the chat
+  still gets the file, and a message waiting for it still goes out. After that,
+  or as soon as you move the chat elsewhere, the chat no longer gets the file,
+  although the iPhone goes on sending it. So stay in the chat, or in another open
+  tab, while a very large file is on its way. More messages in the same chat wait
+  until the file of the one before is there; other chats go on as usual.
 
   On the iPhone Duo, half folding it like a laptop keeps terminal output above
   the fold, whether or not the keyboard is up. The keyboard, or the Keys or Agent
