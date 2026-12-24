@@ -106,7 +106,7 @@ fn read(state: &AppState, session: &SessionInfo) -> (Vec<Value>, Vec<Value>) {
             .map(|(item, card)| {
                 let reference = if card.tag.is_empty() { item } else { &card.tag };
                 let answers = crate::coordinators::parse_answers(&card.answers);
-                ask(reference, &card.text, answers)
+                ask(reference, &card.text, &card.detail, answers)
             })
             .collect(),
         crate::session_needs_you::waiting_todos(&row)
@@ -125,12 +125,16 @@ fn todo(item: &Value) -> Value {
         .filter_map(Value::as_str)
         .map(|label| json!({ "label": label, "recommended": label == text("recommended") }))
         .collect();
-    ask(text("tag"), text("title"), options)
+    ask(text("tag"), text("title"), text("detail"), options)
 }
 
-/// One card or to-do as the model gets it: its ref, what it asks and its one-click answers.
-fn ask(reference: &str, text: &str, options: Vec<Value>) -> Value {
+/// One card or to-do as the model gets it: its ref, what it asks, the start of the explanation
+/// under it and its one-click answers.
+fn ask(reference: &str, text: &str, detail: &str, options: Vec<Value>) -> Value {
     let mut ask = json!({ "ref": reference, "asks": short(text, 300) });
+    if !detail.is_empty() {
+        ask["detail"] = json!(short(detail, 300));
+    }
     if !options.is_empty() {
         ask["options"] = json!(options);
     }
