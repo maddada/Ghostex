@@ -144,6 +144,10 @@ mod header_more_demo;
 mod hex_setup_demo;
 #[path = "../app/window/hex_setup_modal.rs"]
 mod hex_setup_modal;
+#[path = "native_modal_demo/hey_ghostex_setup.rs"]
+mod hey_ghostex_setup_demo;
+#[path = "../app/window/hey_ghostex_setup_modal.rs"]
+mod hey_ghostex_setup_modal;
 #[path = "native_modal_demo/missing_project_folder.rs"]
 mod missing_project_folder_demo;
 #[path = "../app/window/missing_project_folder_modal.rs"]
@@ -906,6 +910,7 @@ fn open_demo(demo: &DemoEnv, cx: &mut App) -> bool {
         "new-bot" => new_bot_demo::open(&demo, cx),
         "native-mode-intro" => native_mode_intro_demo::open(&demo, cx),
         "hex-setup" => hex_setup_demo::open(&demo, cx),
+        "hey-ghostex-setup" => hey_ghostex_setup_demo::open(&demo, cx),
         "ghostex-way" => ghostex_way_demo::open(&demo, cx),
         "close-buttons" => close_buttons_demo::open(&demo, cx),
         "browser-route-icon" => browser_route_icon_demo::open(&demo, cx),

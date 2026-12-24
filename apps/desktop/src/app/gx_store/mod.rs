@@ -69,7 +69,7 @@ mod collection_menu;
 mod computer_icons;
 #[cfg(all(target_os = "windows", not(ghostex_web)))]
 pub(crate) mod computer_input_report;
-mod computer_presence;
+pub(crate) mod computer_presence;
 mod coordinator_actions;
 mod create;
 mod custom_tags_sync;
@@ -208,7 +208,7 @@ pub(crate) use cloud_boxes::{cloud_box_request_target, cloud_box_send_target};
 pub(crate) use computer_icons::{COMPUTER_ICON_SETTINGS_SOURCE, ComputerMark, computer_icon_facts};
 pub(crate) use focus_perform::RowFocusOptions;
 pub(crate) use host::GxStoreHost;
-pub(crate) use inbox::InboxItemRef;
+pub(crate) use inbox::{InboxItemRef, PageAsk};
 pub(crate) use primary_launcher::{
     read_agent_choices, read_primary_agent_launcher_id, try_read_agent_choices, write_agent_choices,
 };

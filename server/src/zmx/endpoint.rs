@@ -552,6 +552,7 @@ pub fn dispatch_zmx_lifecycle_endpoint(
                 kill_and_cache_session_provider(repository, &lifecycle, target_lifecycle)?;
             crate::accounts::quota_wait::clear_on_lifecycle_change(repository, &session);
             crate::accounts::carry_on::clear_when_closed(repository, &session);
+            crate::accounts::asleep::note_sleep(repository, &session, false);
             json!({
                 "action": action,
                 "keptAsleep": kept_asleep,
@@ -798,6 +799,7 @@ pub fn dispatch_zmx_lifecycle_endpoint(
                 kill_and_cache_session_provider(repository, &lifecycle, target_lifecycle)?;
             crate::accounts::quota_wait::clear_on_lifecycle_change(repository, &session);
             crate::accounts::carry_on::clear_when_closed(repository, &session);
+            crate::accounts::asleep::note_sleep(repository, &session, !explicit_sleep(params));
             // Claude's SessionEnd hook cannot post from a pane a sleep killed; the hook-free
             // comparison counts the observer's SessionEnd for it as expected (comparison.rs).
             if endpoint_path == "/api/sleepSession" {

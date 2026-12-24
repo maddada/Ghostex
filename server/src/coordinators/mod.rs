@@ -164,10 +164,7 @@ pub use role_addresses::{
     roles_pointing_at_target, slugify_role, sync_chief_role_address, PreviousRoleTarget,
     RoleAddressRecord, RolePolicy, VerifiedSuccessor, ROLE_ADDRESSES_ENDPOINT,
 };
-pub use rollover::{
-    build_rollover_packet, extract_recent_conversation, lookup_rollover_chain, record_rollover_hop,
-    ExtractedRolloverContext, RolloverHop, ROLLOVER_CHAIN_LIMIT, ROLLOVER_DIVIDER_TEXT,
-};
+pub use rollover::{lookup_rollover_chain, RolloverHop, ROLLOVER_DIVIDER_TEXT};
 pub(crate) use seen_threads::*;
 pub use session_cache::*;
 pub use session_work::{

@@ -96,6 +96,25 @@ fn recording(src: &str, dir: &Path) -> Result<Option<PathBuf>, String> {
     snapshot(file).map(Some)
 }
 
+/// A copy of `file` in the normal colour range, when it is one a Mac's decoder fails on
+/// (convert.rs `breaks_mac_decoder`).
+pub(super) fn normal_range_copy(converter: &Converter, file: &Path) -> Option<PathBuf> {
+    if !converter
+        .probe(&file.to_string_lossy())?
+        .breaks_mac_decoder()
+    {
+        return None;
+    }
+    let done = converter.webm(
+        file,
+        Target {
+            video: true,
+            max_height: None,
+        },
+    )?;
+    snapshot(fs::File::open(done.path).ok()?).ok()
+}
+
 pub(super) fn video(
     html: &str,
     element: &MediaElement,
@@ -115,8 +134,7 @@ pub(super) fn video(
         let Some(file) = recording(&source.src, dir)? else {
             continue;
         };
-        let url = files::stream_link(&file).ok_or("Could not save this recording.")?;
-        edits.push((source.span.clone(), url.clone()));
+        let mut url = files::stream_link(&file).ok_or("Could not save this recording.")?;
         let mp4 = matches!(
             file.extension().and_then(|s| s.to_str()),
             Some("mp4" | "mov")
@@ -166,9 +184,21 @@ pub(super) fn video(
                             }
                         }
                     }
-                    if probe
+                    let short = probe
                         .seconds
-                        .is_some_and(|s| s > 0. && s <= super::embed::MAX_CONVERT_SECONDS)
+                        .is_some_and(|s| s > 0. && s <= super::embed::MAX_CONVERT_SECONDS);
+                    if short && probe.breaks_mac_decoder() {
+                        // A longer one gets its copy when a reader's decoder fails (check.rs).
+                        let start = std::time::Instant::now();
+                        if let Some(link) =
+                            normal_range_copy(&c, &file).and_then(|copy| files::stream_link(&copy))
+                        {
+                            url = link;
+                            report.converted += 1;
+                            report.seconds += start.elapsed().as_secs_f64();
+                        }
+                    }
+                    if short
                         && (matches!(probe.video_codec.as_deref(), Some("h264" | "hevc"))
                             || probe.audio_codec.as_deref() == Some("aac"))
                     {
@@ -194,6 +224,7 @@ pub(super) fn video(
                 }
             }
         }
+        edits.push((source.span.clone(), url));
     }
     if let Some(url) = variant {
         extra.push_str(&format!(" data-gx-webm=\"{url}\""))

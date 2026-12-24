@@ -293,6 +293,21 @@ pub(crate) struct DiscoveredAccount {
     /// `team`, `plus`, ...; telemetry/settings_snapshot.rs). Only the daily snapshot reads it.
     pub plan: Option<&'static str>,
 }
+impl DiscoveredAccount {
+    /// The usage windows whose end stops work on this account.
+    ///
+    /// CDXC:AgentProviders 2026-12-24 WHY:
+    /// Extra usage only pays for work past the plan's own windows, so an account whose extra usage is spent still works for as long as those have room. The switch at a limit, the wait for a reset and the early reset check read it as one more window, so an account that had used up its monthly allowance counted as full until the month ended: no chat moved to it, a chat on it never went on after its reset, and any error there read as a usage limit. The picker for new chats already left it out (default_account.rs). An account billed by use alone has no other window, and there it does count.
+    pub(super) fn limits(&self) -> impl Iterator<Item = &UsageWindow> {
+        let has_plan = self
+            .usage
+            .iter()
+            .any(|window| window.id != "spend" && window.model.is_none());
+        self.usage
+            .iter()
+            .filter(move |window| !has_plan || window.id != "spend")
+    }
+}
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ResetCredit {

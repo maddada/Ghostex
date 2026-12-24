@@ -23,6 +23,7 @@ use super::page_bar::{Address, PageAsked, PageFace};
 use super::page_swipe::Asked;
 use super::picture::Pictures;
 use super::pointer::Hold;
+use crate::app::element::GroundCards;
 use crate::app::model::{BrowserFaviconFetchSource, BrowserFaviconImage};
 use crate::app::panel_motion::panel_motion_duration;
 
@@ -121,6 +122,8 @@ pub(crate) struct IslandsStage {
     /// The islands slide or change their size, so a terminal keeps the size it has.
     pub(super) busy: Rc<Cell<bool>>,
     pub(super) pictures: RefCell<Pictures>,
+    /// Where the islands are, for the ground's tint to leave out.
+    pub(super) ground_cards: GroundCards,
 }
 
 /// The islands stopped sliding, so what waited for that can go on.
@@ -165,6 +168,7 @@ impl IslandsStage {
             under_way: false,
             busy: Rc::default(),
             pictures: RefCell::default(),
+            ground_cards: GroundCards::default(),
         }
     }
 

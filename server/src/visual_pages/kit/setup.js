@@ -135,39 +135,52 @@ function setup(root){
     if(!changeDrawer.hidden){hideChangeDrawer();return;}
     openChangeBox();
   });
-  changeCancel.addEventListener("click",function(){hideChangeDrawer();if(!seen&&askChanges.offsetParent)askChanges.focus();});
+  changeCancel.addEventListener("click",function(){hideChangeDrawer();if(window.ghostex&&ghostex.dropUnsentChange)ghostex.dropUnsentChange();if(!seen&&askChanges.offsetParent)askChanges.focus();});
+  /* CDXC:LivePages 2026-12-24 DECISION: User: "when I ask for a change on a live page and then click Send, I wanted to optimistically update and just close the live page instantly ... it has to literally instantly close as soon as I click Send to Agent or I do Command-Enter on the "Ask for a change" box". The press is all the reader waits for: the app that shows the page takes the request and closes it (PAGE_API's requestChanges), and where nothing closes the page (a browser tab) it says "Changes requested" at once. A request that can't be sent opens the box again with the words and the reason. */
+  var asked=false,handedNote="";
+  function showAsked(){asked=true;hideChangeDrawer();button.disabled=askChanges.disabled=skipAll.disabled=true;say("Changes requested","Changes requested");}
+  function showUnsent(note,why){
+    asked=false;changeInput.disabled=changeCancel.disabled=button.disabled=askChanges.disabled=skipAll.disabled=false;syncSeenButton();syncAnswerButton();say("");
+    if(note&&!changeInput.value.trim())changeInput.value=note;
+    if(openChangeBox()){changeHint.classList.add("gx-error");changeHint.textContent="Not sent: "+why;}
+  }
   function submitChangeRequest(){
     var text=changeInput.value.trim();
     if(!text||changeSend.disabled||!window.ghostex||!ghostex.requestChanges)return;
-    var collected=collect(),picked={};
-    questions.forEach(function(q){
-      if(!q.el.classList.contains("gx-has-answer"))return;
-      var v=collected[q.key];
-      if(v==null||v===SKIPPED||(Array.isArray(v)&&!v.length))return;
-      picked[q.tag||q.key]=v;
-    });
     changeSend.disabled=changeCancel.disabled=changeInput.disabled=true;
-    changeHint.classList.remove("gx-error");
-    changeHint.textContent="Sending to agent\u2026";
-    ghostex.requestChanges(text,collected,picked).then(function(res){
-      hideChangeDrawer();
-      changeInput.value="";
-      changeInput.disabled=changeCancel.disabled=false;
-      button.disabled=askChanges.disabled=skipAll.disabled=true;
-      var who=res&&res.targetState==="waiting_computer"&&res.computerName?"Waiting for "+res.computerName:res&&res.targetTitle?"Updating \u00b7 waiting for "+res.targetTitle:"Changes requested";
-      say(who,"Changes requested");
-    },function(err){
-      changeInput.disabled=changeCancel.disabled=false;
-      syncChangeDrawer();
-      changeHint.classList.add("gx-error");
-      changeHint.textContent=err&&err.message||"Could not send your change request.";
+    showAsked();
+    withPictures(function(pictures){
+      var collected=collect(),picked={};
+      questions.forEach(function(q){
+        var v=collected[q.key];
+        /* A picture still being saved into an empty box has not marked its question answered yet. */
+        if(!q.el.classList.contains("gx-has-answer")&&!(typeof v==="string"&&/\[Image #\d+\]\(/.test(v)&&savingImages.some(function(b){return q.el.contains(b.area);})))return;
+        if(v==null||v===SKIPPED||(Array.isArray(v)&&!v.length))return;
+        picked[q.tag||q.key]=v;
+      });
+      var sent=ghostex.requestChanges(text,collected,picked,pictures,function(why){say(why,"Not sent yet",why,true);});
+      sent.then(function(res){handedNote=res&&res.handedOff?text:"";changeInput.value="";changeInput.disabled=changeCancel.disabled=false;say("Changes requested","Changes requested");},function(err){showUnsent(text,err&&err.message||"Ghostex did not take it.");});
     });
   }
   changeSend.addEventListener("click",submitChangeRequest);
-  changeInput.addEventListener("keydown",function(e){
-    if(e.key==="Enter"&&(e.ctrlKey||e.metaKey)&&!e.shiftKey&&!e.altKey&&!e.isComposing){e.preventDefault();submitChangeRequest();}
+  /* Stopped here, or the page's own Cmd/Ctrl+Enter would act on it as well. That one also sends the change while this box is open, wherever the focus is, and never the answers. */
+  changeDrawer.addEventListener("keydown",function(e){
+    if(changeDrawer.hidden)return;
+    if(e.key==="Enter"&&(e.ctrlKey||e.metaKey)&&!e.shiftKey&&!e.altKey&&!e.isComposing){e.preventDefault();e.stopPropagation();submitChangeRequest();}
     else if(e.key==="Escape"){e.preventDefault();e.stopPropagation();hideChangeDrawer();}
   });
+  /* Words that never reached the agent (change_send.rs), found when the page opens or while it is open. */
+  function syncUnsent(){
+    var words=window.ghostex&&ghostex.changeUnsent;
+    if(window.ghostex&&ghostex.changeRequest)handedNote="";
+    if(words&&words.note&&words.at!==unsentShown&&!ghostex.changeRequest){unsentShown=words.at;showUnsent(words.note,words.reason||"Ghostex could not send it.");}
+    else if(asked&&!changeInput.disabled&&window.ghostex&&!ghostex.changePending&&!ghostex.changeRequest){
+      /* An app that keeps the page open took the request and never got it through. */
+      if(handedNote){var note=handedNote;handedNote="";showUnsent(note,"Ghostex could not send it.");return;}
+      asked=false;button.disabled=askChanges.disabled=skipAll.disabled=false;syncSeenButton();syncAnswerButton();say("");}
+  }
+  var unsentShown=0;
+  document.addEventListener("gx-page-meta",syncUnsent);
   var skipAll=el("button","gx-skip-all");skipAll.type="button";skipAll.setAttribute("data-gx-item","skip");skipAll.append(el("span",null,"Skip all"));
   var skipConfirm=el("div","gx-skip-confirm"),skipMsg=el("span","gx-skip-confirm-msg"),skipActions=el("span","gx-skip-confirm-actions"),skipKeep=el("button","gx-skip-keep","Keep my picks"),skipGo=el("button","gx-skip-go","Skip all");
   skipConfirm.hidden=true;skipConfirm.setAttribute("role","alertdialog");skipConfirm.setAttribute("aria-live","polite");
@@ -427,6 +440,7 @@ function setup(root){
   if(savedThumbs&&typeof savedThumbs==="object")Object.keys(savedThumbs).forEach(function(k){keepSmall(k,savedThumbs[k]);});
   if(window.__gxReadOnly){reviewOnly();setupOutsideAnswers();return;}
   if(one)one.start();
+  syncUnsent();
   /* A small JPEG of the pasted image for the draft, so a reopened page still shows its thumbnail. */
   function shrink(file){return new Promise(function(resolve){var url=URL.createObjectURL(file),img=new Image();
     img.onload=function(){var k=Math.min(1,112/Math.max(img.naturalWidth,img.naturalHeight,1)),c=document.createElement("canvas");c.width=Math.max(1,Math.round(img.naturalWidth*k));c.height=Math.max(1,Math.round(img.naturalHeight*k));var g=c.getContext("2d");g.fillStyle="rgb(128,128,128)";g.fillRect(0,0,c.width,c.height);g.drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(url);try{resolve(c.toDataURL("image/jpeg",0.7));}catch(x){resolve(null);}};
@@ -446,15 +460,38 @@ function setup(root){
       return new Promise(function(go){setTimeout(go,waits.shift());}).then(post);});}
     return post().then(function(r){return r.json().catch(function(){return{};}).then(function(j){if(r.ok&&j.ok&&j.path)return j.path;throw new Error(j.error||"The image could not be saved.");});});
   }
+  /* Writes a picture's reference into its box for each of `paths`: where the caret was when they were added (`batch.start` to `batch.end`), or at the end when the text changed since. Returns where the caret goes. */
+  function placeImages(batch,paths){
+    var area=batch.area,v=area.value,s=v===batch.original?batch.start:v.length,en=v===batch.original?batch.end:s;
+    paths.forEach(function(p){var ref="[Image #"+nextImage()+"]("+p+")",lead=s>0&&!/\s/.test(v.charAt(s-1))?" ":"",ins=lead+ref+" ";v=v.slice(0,s)+ins+v.slice(en);s=en=s+ins.length;area.value=v;});
+    return s;
+  }
+  /* The batches of pictures still being saved, each picture with its bytes as text. A change request sent meanwhile takes those along, since the page may be gone before they are saved: its boxes name each as `gx-image:<token>`, and gxserver saves it and writes its path there (change_pictures.rs). */
+  var savingImages=[];
+  function carried(held){
+    var picture={token:"",data:"",path:""};
+    try{picture.token=Array.prototype.map.call(crypto.getRandomValues(new Uint8Array(12)),function(n){return(n+256).toString(16).slice(1);}).join("");}catch(x){}
+    picture.ready=held.then(function(blob){return new Promise(function(done){var r=new FileReader();r.onload=function(){var s=String(r.result||"");picture.data=s.slice(s.indexOf(",")+1);done();};r.onerror=function(){done();};r.readAsDataURL(blob);});},function(){}).then(function(){picture.read=true;});
+    return picture;
+  }
+  /* Runs `use` with the pictures still being saved, while the boxes name them; at once unless one was added this very moment. */
+  function withPictures(use){
+    var reading=[];savingImages.forEach(function(b){b.pictures.forEach(function(p){if(!p.read&&!p.path)reading.push(p.ready);});});
+    if(reading.length){Promise.all(reading).then(function(){withPictures(use);});return;}
+    var areas=boxes(),was=areas.map(function(a){return a.value;}),pictures=[];
+    try{
+      savingImages.forEach(function(b){placeImages(b,b.pictures.filter(function(p){return p.path||p.data;}).map(function(p){if(p.path)return p.path;pictures.push({token:p.token,data:p.data});return"gx-image:"+p.token;}));});
+      use(pictures);
+    }finally{areas.forEach(function(a,i){a.value=was[i];});}
+  }
   /* Saves `files` one after another and writes each into the box as `[Image #N](path)`: over `at` (`{start,end}`, where the caret was when they were pasted or picked), at its end without one. */
   function addImages(area,files,at){
-    var original=area.value,ed=area.__gxBox,start=at?at.start:original.length,end=at?at.end:start,paths=[];
-    pendingImages++;hint(area,files.length>1?"Saving the images…":"Saving the image…");
-    return files.map(hold).reduce(function(chain,held){return chain.then(function(){return held;}).then(function(f){return upload(f).then(function(p){paths.push(p);knownImage(p,f);if(area.__gxThumbs)keepThumb(p,f);});});},Promise.resolve()).then(function(){hint(area,"");},function(error){hint(area,error&&error.message||"The image could not be saved.",true);}).then(function(){
-      pendingImages--;if(!paths.length)return;
-      /* Typing went on while it saved: the place taken at the start no longer fits, so the references go at the end. */
-      var v=area.value,s=v===original?start:v.length,en=v===original?end:s;
-      paths.forEach(function(p){var ref="[Image #"+nextImage()+"]("+p+")",lead=s>0&&!/\s/.test(v.charAt(s-1))?" ":"",ins=lead+ref+" ";v=v.slice(0,s)+ins+v.slice(en);s=en=s+ins.length;area.value=v;});
+    var original=area.value,ed=area.__gxBox,start=at?at.start:original.length,paths=[],holds=files.map(hold);
+    var batch={area:area,original:original,start:start,end:at?at.end:start,pictures:exported?[]:holds.map(carried)};
+    savingImages.push(batch);pendingImages++;hint(area,files.length>1?"Saving the images…":"Saving the image…");
+    return holds.reduce(function(chain,held,i){return chain.then(function(){return held;}).then(function(f){return upload(f).then(function(p){paths.push(p);if(batch.pictures[i])batch.pictures[i].path=p;knownImage(p,f);if(area.__gxThumbs)keepThumb(p,f);});});},Promise.resolve()).then(function(){hint(area,"");},function(error){hint(area,error&&error.message||"The image could not be saved.",true);}).then(function(){
+      pendingImages--;savingImages.splice(savingImages.indexOf(batch),1);if(!paths.length)return;
+      var s=placeImages(batch,paths);
       edited(area);
       if(ed&&document.activeElement===ed)setCaret(ed,s);
     });
@@ -559,7 +596,7 @@ function setup(root){
   button.addEventListener("click",pressSend);
   document.addEventListener("keydown",function(e){
     if(e.key!=="Enter"||e.isComposing||button.disabled)return;
-    if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&!e.altKey){e.preventDefault();if(!e.repeat)pressSend();}
+    if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&!e.altKey){e.preventDefault();if(e.repeat)return;if(changeDrawer&&!changeDrawer.hidden)submitChangeRequest();else pressSend();}
   });
   /* The app's question keys (issue #1069, CDXC:Hotkeys 2026-12-03 DECISION in packages/settings-catalog/src/hotkey_definitions.rs): the page's window catches them before the page and calls `step` with next, back, up, down, pick or note. Next walks the questions, then "Anything else?", then Send; Back walks back; Up and Down move between the focused question's answers; Pick picks (or ticks, on a pick-any question) the answer in focus, types in a text question, and on Send sends; Note puts the keyboard in the focused question's note box (or "Anything else?"). The focused question and answer wear an outline that moves, never a fill. `stepKeys` gets the keys' labels for the Send button's tooltip. */
   var stepAt=-1,stepAnswer=-1,stepOn=null;
