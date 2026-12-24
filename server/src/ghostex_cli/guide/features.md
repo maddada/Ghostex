@@ -3916,18 +3916,17 @@ To compact before sending a new prompt, press `⌥Enter` on macOS or `Alt+Enter`
 Option-click Send (Alt-click on Windows and Linux), or right-click Send and choose Compact & Send. Ghostex sends `/compact` first,
 then puts your written prompt in the queue above the input to send after compaction.
 On a Codex chat whose last turn is more than 30 minutes old (its prompt cache is gone by then), the chat box
-shows an "Option + Enter to compact then send" hint ("Alt + Enter" on Windows and Linux) until the next turn.
+shows an "Option + Enter to compact then send (saves tokens)" hint ("Alt + Enter" on Windows and Linux) until the next turn.
 Compact context in Session details (the context ring) sends `/compact` the same way a typed
 `/compact` goes, and says why in the chat box when it can't run.
 When you send to a big chat after a long break, a card above the chat box asks **Compact before
-sending?** and says how full the chat is and why it asks: after a break (an hour for Claude, 30
+sending?**, because it saves a lot of usage: after a break (an hour for Claude, 30
 minutes for the others) the agent reads the whole chat again. Pick Compact, then send or Send
 now; without a pick it runs your last one after 5 seconds, and sends without compacting if you
 never picked. Moving the pointer over the card pauses the countdown, and typing or pressing the
 card stops it. Settings > Agents > Defaults > Offer to compact before sending sets when it asks.
 Automatic, the default, goes by the size the agent compacts at by itself. For Claude it is that
-size: 367K tokens in a 1M chat, which is Claude Code's own number (its 400K automatic size minus
-the 33K it keeps free), and 167K in a 200K one, so the card seldom shows there. It doesn't know a
+size: 367K tokens in a 1M chat, which is Claude Code's own number, and 167K in a 200K one, so the card seldom shows there. It doesn't know a
 size you set with Claude's `/autocompact`; pick a size here then. For the
 others it is 80% of it: 196K for Codex with 272K, 174K for Grok Build with 256K, never under
 100K or over 500K. Or pick 200K to 500K, or Never. The i beside the setting explains the choices
@@ -4313,10 +4312,10 @@ reports and notes that arrive while it compacts (urgent reports that need you or
 through right away) and delivers them in arrival order once compaction finishes and the
 coordinator is idle. Expand Claude Code's row in
 Settings > Agents: its Context group has Compact idle chats automatically (on by
-default), its own Compact chats above (Inherit by default), Compact workers before a coordinator returns to them (on by
-default; waits for Claude's 5-minute or 1-hour cache, or 30 minutes for Codex) and Use a 1-hour
+default), its own Compact chats above (Inherit by default), Compact workers before giving them more work (on by
+default; a worker as big as Compact chats above under Defaults, once it has been idle longer than Claude's 5-minute or 1-hour cache, or 30 minutes for Codex) and Use a 1-hour
 prompt cache (off by default). Idle compaction runs only on a 1-hour cache, which a Claude subscription gets; an
-API key, Bedrock, Vertex or Foundry gets 5 minutes unless Use a 1-hour prompt cache (in Claude Code's row, shown with the page's Power User Flags) is on, and
+API key, Bedrock, Vertex or Foundry gets 5 minutes unless Use a 1-hour prompt cache (in Claude Code's row, shown with the page's Power User Flags, and only where Claude runs on one of those or it is already on) is on, and
 1-hour cache writes cost more. Ghostex passes a value to Claude only once you have changed it in
 Ghostex (then it wins over your Claude settings files, even when it matches Claude's default); one
 you never touched leaves your own Claude settings in charge. They apply to Claude sessions started
@@ -5676,7 +5675,10 @@ conversations stay on disk instead of being deleted after 30 days; a value you
 set yourself is left unchanged. Installing the Claude Code hooks also
 registers a Ghostex status line command, which still runs your
 own status line script so the terminal footer looks the same; it is what feeds
-the chat's status line and More details. Removing the hooks restores your own command. The Hermes Agent hooks
+the chat's status line and More details. Removing the hooks restores your own command. That command is only for
+Terminal-based chats (Native ones get the same details from Claude directly), so its switch, Read live status from Claude
+Code (Settings > Agents > Power User Flags), shows only while Claude is set to Terminal-based, you have a Terminal-based
+Claude chat, or you changed it. The Hermes Agent hooks
 cover every Hermes profile as well as the default one, so each bot's sessions
 report their status and fill their chat; a profile you add later gets them the
 next time Ghostex starts. Claude Code, Codex and OpenCode need no hooks:
@@ -12677,7 +12679,7 @@ app lifecycle, server requests, session links, extension panels and a few more) 
 warnings, errors, and crashes are always captured. Both rows are Power User Flags: they show
 on Experience > Advanced, or while one of them is changed; otherwise the page says how to see
 them. Use agent hooks (`useAgentHooks`) moved from this page to Settings > Agents > Power User
-Flags, under Read live status (see Agent Hooks).
+Flags (see Agent Hooks).
 Open the page with `ghostex settings open --tab debugging`.
 Settings that depend on a setting above them have an indented ↳ before their
 name. They appear when the parent setting enables them.

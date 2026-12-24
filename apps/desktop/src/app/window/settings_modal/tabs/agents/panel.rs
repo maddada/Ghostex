@@ -516,9 +516,9 @@ impl AgentsTab {
                     RowSpec::new("Session mode").description(if family == "antigravity" {
                         // CDXC:AgentProviders 2026-11-27: Native Antigravity refuses agy older
                         // than 1.5.1 (server/src/acp/startup_error.rs), so its row says so.
-                        "Choose Native (best for most people, more stable; the default; needs Antigravity CLI 1.5.1 or newer) or Terminal-based (best if you prefer the terminal: the agent's own CLI, with all its options and instant switching between Chat and Terminal). Applies to new or resumed sessions."
+                        "Native is best for most people. Ghostex talks to the agent directly, so it's more stable. It's the default, and needs Antigravity CLI 1.5.1 or newer.\n\nTerminal-based is best if you prefer the terminal. It runs the agent's own CLI with all its options, and you can switch between Chat and Terminal at any time. Applies to new or resumed sessions."
                     } else {
-                        "Choose Native (best for most people, more stable; the default) or Terminal-based (best if you prefer the terminal: the agent's own CLI, with all its options and instant switching between Chat and Terminal). Applies to new or resumed sessions."
+                        "Native is best for most people. Ghostex talks to the agent directly, so it's more stable. It's the default.\n\nTerminal-based is best if you prefer the terminal. It runs the agent's own CLI with all its options, and you can switch between Chat and Terminal at any time. Applies to new or resumed sessions."
                     }),
                     None,
                     control,
