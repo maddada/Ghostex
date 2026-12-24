@@ -90,11 +90,11 @@ pub struct FlowList {
     /// when there are any.
     pub spaces: Vec<FlowSpace>,
     /// Chats without a lane that run or wait for the user, the pinned ones and then the last one
-    /// back first. One nothing was sent in yet waits for its first message, so a new chat is here
-    /// and not in the fold below.
+    /// back first, and all the others. One nothing was sent in yet waits for its first message, so
+    /// a new chat is among the first.
     ///
-    /// CDXC:Islands 2026-12-23 DECISION:
-    /// User (Q15): "split ungrouped into 2, recent and more chats", where Recent holds the ones their pick A showed (running or waiting for you) and More chats all the others.
+    /// CDXC:Islands 2026-12-24 DECISION:
+    /// User ticked "Home hides your chats": the sidebar lists them all together, under the headings Ghostex Classic has. This supersedes their Q15 of 2026-12-23, "split ungrouped into 2, recent and more chats"; `ghostex lanes` still prints the two apart.
     pub recent: Vec<FlowChat>,
     pub more: Vec<FlowChat>,
     /// Each computer's Ghostex AI, listed over the other chats without a lane.

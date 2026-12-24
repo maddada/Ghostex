@@ -165,6 +165,12 @@ pub(super) fn chat_zoom_percent(settings: &serde_json::Map<String, serde_json::V
     })
 }
 
+/// The scale every chat paints at (`ChatAppearance::scale`), for what is drawn outside one at the
+/// chat's text size: the full page Inbox (native_inbox/parts.rs).
+pub(crate) fn chat_scale() -> f32 {
+    super::chat_text_look::zoom_scale(current_chat_zoom_percent())
+}
+
 fn current_chat_zoom_percent() -> f32 {
     let snapshot = crate::shared_settings::shared_sidebar_settings_snapshot();
     chat_zoom_percent(snapshot.object())
