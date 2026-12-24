@@ -59,7 +59,7 @@ pub enum ReferenceKind {
     Comment,
     /// Another agent session, `[<title>](<Global Ref>)` (`transcript/session_mentions.rs`).
     Session,
-    /// A coordinator board item, `[<title>](board:B4)` (`extras/coordinator_board.rs`).
+    /// A coordinator board item, `[<title>](board:B4)` (`extras/coordinator_board/`).
     Board,
     /// What a Reply in chat box answers, `[<title>](answering:W7.Q12)`
     /// (`questions/answer_pills.rs`).
