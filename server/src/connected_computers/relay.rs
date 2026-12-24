@@ -556,6 +556,11 @@ pub(crate) async fn relay(
             user_header,
             bytes.to_vec(),
         );
+        // A grant the other computer no longer knows (it restarted) or a tunnel that didn't answer:
+        // a server link renews now, not at its next minute.
+        if !matches!(&result, Ok((status, _, _)) if *status != 401) {
+            crate::remote_access::server_link_dialer::renew_early(&call.server_id);
+        }
         let failure = call.finish_forward(&blocking_name, &result);
         if let (Ok((status, _, _)), Some(((sid, pid, sess_id), paths, caller))) =
             (&result, lead_send_note)
