@@ -131,7 +131,7 @@ impl InboxPage {
                             .flex_1()
                             .min_w_0()
                             .h(px(36.0))
-                            .gap(px(10.0))
+                            .gap(px(9.0))
                             .cursor_pointer()
                             .rounded(px(6.0))
                             .focus_visible({
@@ -214,7 +214,7 @@ impl InboxPage {
             .when(!refused.is_empty(), |row| {
                 row.child(
                     div()
-                        .pl(px(55.0))
+                        .pl(px(54.0))
                         .pr(px(8.0))
                         .pb(px(8.0))
                         .text_size(px(SMALL_TEXT))
@@ -253,7 +253,7 @@ impl InboxPage {
         let toggle_key = key.to_string();
         Some(
             v_flex()
-                .when(!alone, |column| column.ml(px(55.0)).mr(px(8.0)).mb(px(8.0)))
+                .when(!alone, |column| column.ml(px(54.0)).mr(px(8.0)).mb(px(8.0)))
                 .gap(px(4.0))
                 .when(!text(allows, "path").is_empty(), |column| {
                     column.child(line(text(allows, "path")))

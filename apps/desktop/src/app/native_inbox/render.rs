@@ -596,7 +596,7 @@ fn fold_line(
         .h(px(34.0))
         .pl(px(inset))
         .pr(px(8.0))
-        .gap(px(10.0))
+        .gap(px(9.0))
         .rounded(px(8.0))
         .cursor_pointer()
         .hover(move |line| line.bg(hsla(wash)))
