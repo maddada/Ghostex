@@ -67,6 +67,18 @@ pub(in crate::accounts) fn still_agreed(db: &Connection, key: &str) -> bool {
     matches!(verdict(&record::read(db), key), Some((answer, true)) if answer.uses())
 }
 
+/// One of these resets was used: what is left of it then did not go to waste.
+pub(in crate::accounts) fn note_used(db: &Connection, key: &str) {
+    let _lock = record::lock();
+    let mut saved = record::read(db);
+    for ask in &mut saved.asks {
+        for reset in ask.resets.iter_mut().filter(|reset| reset.key == key) {
+            reset.left = reset.left.saturating_sub(1);
+        }
+    }
+    let _ = record::write(db, &saved);
+}
+
 /// Takes the resets the user lets expire out of an account's reading, so neither Auto-redeem nor
 /// Autopilot uses one. The usage panel's own Use still can: that is the user's click.
 pub(in crate::accounts) fn without_refused(
@@ -99,6 +111,7 @@ struct Live {
     key: String,
     expires: DateTime<Utc>,
     scope: Option<String>,
+    requires_limit: bool,
     used_percent: Option<f64>,
     left: usize,
 }
@@ -147,6 +160,7 @@ fn reading(registry: &Registry, snapshot: &Snapshot, now: DateTime<Utc>) -> Read
                 key,
                 expires,
                 scope: credit.scope.clone(),
+                requires_limit: credit.requires_limit,
                 used_percent: words::used_percent(found, credit.scope.as_deref()),
                 left: 1,
             });
@@ -169,6 +183,7 @@ fn shown_of(ask: &Ask, reading: &Reading) -> Vec<Shown> {
                 account: live.account.clone(),
                 used_percent: live.used_percent,
                 scope: live.scope.clone(),
+                requires_limit: live.requires_limit,
                 left: reset.left,
                 expires: live.expires,
             })
@@ -197,6 +212,7 @@ pub(super) fn shown_now(
                 account: words::account_name(account),
                 used_percent: None,
                 scope: reset.scope.clone(),
+                requires_limit: false,
                 left: reset.left.max(1),
                 expires: reset.expires()?,
             })
@@ -351,8 +367,8 @@ pub(in crate::accounts) fn run(
     let _lock = record::lock();
     let mut saved = record::read(db);
     let open_there = hear(&mut saved, peers, now);
+    let reading = reading(registry, snapshot, now);
     if write {
-        let reading = reading(registry, snapshot, now);
         let chat = Chat {
             state,
             db,
@@ -378,9 +394,19 @@ pub(in crate::accounts) fn run(
     }
     let mut verdicts = Verdicts::default();
     verdicts.asked.extend(open_there.into_keys());
-    verdicts
-        .asked
-        .extend(saved.peers.iter().map(|peer| peer.key.clone()));
+    for peer in &saved.peers {
+        // The computer that got the yes uses the reset. While it is away in the last day, this one
+        // warns in the bell.
+        let away = peer.answer.uses()
+            && !peers.iter().any(|ask| ask.server_id == peer.server_id)
+            && reading
+                .live
+                .iter()
+                .any(|live| live.key == peer.key && live.expires - now <= REMIND_BEFORE);
+        if !away {
+            verdicts.asked.insert(peer.key.clone());
+        }
+    }
     for ask in &saved.asks {
         // "No thanks" leaned on Auto-redeem: with it off since, the bell warns again.
         let told = ask.answer != Some(Answer::NoWork) || auto_redeem(ask.provider);
@@ -389,9 +415,9 @@ pub(in crate::accounts) fn run(
                 verdicts.asked.insert(reset.key.clone());
             }
             verdicts.asked_here.insert(reset.key.clone());
-            if reset.left > 0
-                && matches!(verdict(&saved, &reset.key), Some((answer, true)) if answer.uses())
-            {
+            // Whatever `left` says: one reading without the reset must not lose the yes. The
+            // watcher only uses resets that are in the account's reading.
+            if matches!(verdict(&saved, &reset.key), Some((answer, true)) if answer.uses()) {
                 verdicts.agreed.insert(reset.key.clone());
             }
         }
@@ -419,9 +445,16 @@ fn keep_asks(
     });
     let mut kept = Vec::new();
     let mut withdrawn = Vec::new();
+    let mut lapsed: BTreeMap<Provider, Vec<String>> = BTreeMap::new();
     for mut ask in asks {
         for reset in &mut ask.resets {
             if reset.expires().is_none_or(|expires| expires <= now) {
+                if reset.left > 0 && ask.answer.is_some_and(Answer::uses) {
+                    lapsed
+                        .entry(ask.provider)
+                        .or_default()
+                        .push(reset.account_id.clone());
+                }
                 reset.left = 0;
             } else if reading.read.contains(&reset.account_id) {
                 let there = reading
@@ -438,14 +471,23 @@ fn keep_asks(
             continue;
         }
         let there: Vec<&AskedReset> = ask.resets.iter().filter(|reset| reset.left > 0).collect();
-        if there.is_empty()
-            || there
-                .iter()
-                .all(|reset| is_elsewhere(saved, open_there, own_id, &reset.key))
-        {
-            // Used, expired, or asked on another computer: nothing is left to answer here.
+        if there.is_empty() {
+            // Used or expired: nothing is left to answer.
             chat.withdraw(&ask);
             withdrawn.push(ask.notification_id);
+            continue;
+        }
+        if there
+            .iter()
+            .all(|reset| is_elsewhere(saved, open_there, own_id, &reset.key))
+        {
+            // Another computer asks it. Kept, so it comes back without a second alert when that
+            // one goes away.
+            if chat.open(&ask).is_some() {
+                chat.withdraw(&ask);
+            }
+            withdrawn.push(ask.notification_id.take());
+            kept.push(ask);
             continue;
         }
         let shown = shown_of(&ask, reading);
@@ -466,7 +508,9 @@ fn keep_asks(
         // Ghostex AI's new chat, or Auto-redeem turned on or off since: the question that is still
         // open is asked there, in its new words.
         let again = open.is_some() && (moved || auto_now != ask.auto_redeem);
-        if again || (remind && open.is_none()) {
+        // A typed reply closes the question until the reminder, and no longer after it.
+        let gone = open.is_none() && (ask.answer.is_none() || remind || ask.reminded);
+        if again || gone {
             let last = ask.clone();
             ask.auto_redeem = auto_now;
             if chat.file(&mut ask, &shown) {
@@ -480,8 +524,12 @@ fn keep_asks(
                 );
                 ask.answer = None;
                 ask.answered_at = None;
-            } else {
+            } else if open.is_some() {
                 ask = last;
+            } else {
+                // Nowhere to ask it: the bell warns instead.
+                withdrawn.push(last.notification_id);
+                continue;
             }
         } else if open.is_some() {
             let question = words::question(ask.provider, &shown, ask.auto_redeem);
@@ -508,6 +556,9 @@ fn keep_asks(
     saved.asks = kept;
     for alert in withdrawn {
         super::answer::quiet_alert(chat.state, chat.db, saved, alert);
+    }
+    for (provider, accounts) in lapsed {
+        words::post_unused(chat.state, chat.db, provider, &accounts);
     }
 }
 

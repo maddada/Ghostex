@@ -1494,6 +1494,14 @@ pub(crate) fn route_board_answer(
     let _lock = store::write_lock();
     let session = session_of(repository, &project_id, &session_id)?;
     let mut record = NeedsYouRecord::of(&session);
+    if !owner_caller
+        && matches!(op.as_str(), "snooze" | "unsnooze")
+        && crate::accounts::reset_asks::is_question(db, &project_id, &session_id, &tag)
+    {
+        return Err(bad(
+            "Only the user can snooze this question about their limit resets.",
+        ));
+    }
     match op.as_str() {
         "snooze" => {
             let length = match SnoozeFor::from_params(params) {
@@ -1854,6 +1862,10 @@ pub(crate) fn withdraw_todos_with(
         let matching: Vec<String> = record
             .open
             .iter()
+            .filter(|item| {
+                // Ghostex asked it, not this session: only the user takes it off their list.
+                !crate::accounts::reset_asks::is_question(db, project_id, session_id, &item.tag)
+            })
             .filter(|item| {
                 let asked_ms = chrono::DateTime::parse_from_rfc3339(item.asked_at.trim())
                     .ok()

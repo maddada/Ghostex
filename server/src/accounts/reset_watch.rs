@@ -42,6 +42,8 @@ pub(crate) const LAST_CALL_MINUTES: i64 = 5;
 const RETRY_FAILED_AFTER: Duration = Duration::from_secs(45);
 /// A claim that answered (used, nothing to reset, no longer offered) is not repeated for this long.
 const RETRY_ANSWERED_AFTER: Duration = Duration::from_secs(30 * 60);
+/// At a limit, Anthropic's status said no or could not be read. It is asked less often than the watcher looks.
+const RETRY_REFUSED_AFTER: Duration = Duration::from_secs(12 * 60);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Threshold {
@@ -209,6 +211,7 @@ fn agreed_use(
             (Some(scope), Some(model)) => model.eq_ignore_ascii_case(scope),
             (scope, model) => scope.is_none() && model.is_none(),
         })
+        .copied()
         .collect();
     if !fresh || own.is_empty() {
         return Err("Its limit has not run out.");
@@ -221,7 +224,7 @@ fn agreed_use(
     if !clears {
         return Err("This reset doesn't clear the limit that ran out.");
     }
-    let lifts = lifts_at(&limited);
+    let lifts = lifts_at(&own);
     if lifts.is_some_and(|at| at <= now + Span::minutes(30) && at < expires_at) {
         return Err("The limit resets on its own within 30 minutes.");
     }
@@ -269,10 +272,15 @@ fn write_shown(db: &Connection, shown: &[ShownWarning]) -> Result<(), DomainStat
     Ok(())
 }
 
-/// The last automatic claim of each reset: when it ran, whether it failed, and whether its failure was already shown.
+/// The last automatic try of each reset.
 struct Attempt {
+    account_id: String,
     at: Instant,
-    failed: bool,
+    /// How long after `at` it may be tried again.
+    again_after: Duration,
+    /// When a claim was sent; `None` when the check before it said no.
+    claimed_at: Option<DateTime<Utc>>,
+    /// Its failure is in the bell already.
     failure_shown: bool,
 }
 
@@ -523,6 +531,22 @@ fn pass(
                 }
             }
         }
+        // The question took over a reset the bell warned about before.
+        if !dry_run && simulated.is_none() {
+            for warning in shown.iter_mut().filter(|w| w.account_id == saved.id) {
+                let is_asked = DateTime::parse_from_rfc3339(&warning.expires_at).is_ok_and(|at| {
+                    asked.asked.contains(&reset_key(
+                        saved,
+                        &warning.credit_id,
+                        at.with_timezone(&Utc),
+                    ))
+                });
+                if let Some(id) = warning.notification_id.take_if(|_| is_asked) {
+                    changed_shown = true;
+                    feed_changed |= mark_notification_read(&db, &id)? > 0;
+                }
+            }
+        }
         // What the user said yes to, before and apart from Auto-redeem.
         let mut agreed_report = Vec::new();
         if simulated.is_none() {
@@ -537,7 +561,7 @@ fn pass(
                         continue;
                     }
                     let decision = agreed.decision(reason);
-                    match auto_redeem_now(state, saved, &decision, reason) {
+                    match auto_redeem_now(state, saved, &account, &decision, reason) {
                         Claim::Ran {
                             kind,
                             message,
@@ -546,13 +570,13 @@ fn pass(
                             result = json!({ "outcome": kind, "message": message });
                             if kind == "success" {
                                 used.push(saved.clone());
+                                reset_asks::note_used(&db, &agreed.key);
                             } else if show {
                                 feed_changed |=
                                     notify_redeem(&db, saved, &decision, reason, kind, &message)?;
                             }
-                            if kind == "failed" {
-                                wake_in(Span::seconds(RETRY_FAILED_AFTER.as_secs() as i64));
-                            }
+                            // Another try, or the account's next reset.
+                            wake_in(Span::seconds(RETRY_FAILED_AFTER.as_secs() as i64 + 1));
                         }
                         Claim::Wait(retry_in) => {
                             if let Some(retry_in) = retry_in {
@@ -569,7 +593,7 @@ fn pass(
                     "result": result,
                 }));
                 // The account's reading is from before the claim: anything else waits for the next look.
-                if result["outcome"] == "success" {
+                if !result.is_null() {
                     break;
                 }
             }
@@ -638,7 +662,7 @@ fn pass(
         if let (Some(reason), true, false, None) =
             (decision.redeem, auto_redeem && !agreed, dry_run, simulated)
         {
-            match auto_redeem_now(state, saved, &decision, reason) {
+            match auto_redeem_now(state, saved, &account, &decision, reason) {
                 Claim::Ran {
                     kind,
                     message,
@@ -652,6 +676,7 @@ fn pass(
                     outcome = json!({ "outcome": kind, "message": message });
                     if kind == "success" && asked.asked_here.contains(&key) {
                         used.push(saved.clone());
+                        reset_asks::note_used(&db, &key);
                     } else if show {
                         feed_changed |=
                             notify_redeem(&db, saved, &decision, reason, kind, &message)?;
@@ -795,48 +820,127 @@ enum Claim {
     Wait(Option<Duration>),
 }
 
-/// Claims the reset unless it was just tried: a failed claim runs again after 45 seconds, an answered one not for 30 minutes.
-fn auto_redeem_now(
+/// How many of this reset are left, as Anthropic has it right now, or why it is not used.
+///
+/// CDXC:AgentProviders 2026-12-24 WHY:
+/// The readings behind a decision can be minutes old. After a claim whose reply was lost they still say "at the limit", and a second reset would be spent on the first one's limit. In the last minutes an unreadable status does not stop the claim: the reset is lost anyway.
+fn left_now(
     state: &AppState,
     saved: &SavedAccount,
     decision: &Decision,
     reason: RedeemReason,
+) -> Result<usize, String> {
+    if saved.provider != Provider::Claude {
+        return Ok(decision.count);
+    }
+    let home = &state.paths.home_dir;
+    let fresh = match super::claude_resets::ClaudeSlot::read(home, &saved.selector) {
+        Ok(slot) if slot.identity() == saved.identity => {
+            super::claude_resets::fresh_grant(home, &slot, &decision.credit_id)
+        }
+        _ => return Err("The saved account changed. Refresh Accounts.".into()),
+    };
+    match (fresh, reason) {
+        (Ok(Some(grant)), RedeemReason::AtLimit)
+            if super::autopilot_reset::anthropic_allows(&grant) =>
+        {
+            Ok(grant.resets_left as usize)
+        }
+        (Ok(Some(grant)), RedeemReason::LastCall) if !grant.paused && grant.resets_left > 0 => {
+            Ok(grant.resets_left as usize)
+        }
+        (Err(_), RedeemReason::LastCall) => Ok(decision.count),
+        (Err(error), RedeemReason::AtLimit) => Err(error),
+        (Ok(_), _) => Err("Anthropic says this reset can't be used now.".into()),
+    }
+}
+
+/// Claims the reset unless it was just tried: a failed claim runs again after 45 seconds, an answered one not for 30 minutes. At a limit it also needs a usage reading from after the account's last claim.
+fn auto_redeem_now(
+    state: &AppState,
+    saved: &SavedAccount,
+    account: &DiscoveredAccount,
+    decision: &Decision,
+    reason: RedeemReason,
 ) -> Claim {
-    let key = format!(
+    let same_reset = format!(
         "{}|{}|{}|{}",
         saved.id,
         decision.credit_id,
         decision.expires_at.to_rfc3339(),
-        decision.count
+        reason.id(),
     );
     let failure_shown = {
         let mut attempts = ATTEMPTS.lock().unwrap_or_else(|e| e.into_inner());
         let attempts = attempts.get_or_insert_with(HashMap::new);
         attempts.retain(|_, attempt| attempt.at.elapsed() < RETRY_ANSWERED_AFTER);
-        let failure_shown = match attempts.get(&key) {
-            Some(attempt) if attempt.failed => {
-                if attempt.at.elapsed() < RETRY_FAILED_AFTER {
-                    return Claim::Wait(Some(RETRY_FAILED_AFTER - attempt.at.elapsed()));
-                }
-                attempt.failure_shown
+        let read_at = account
+            .usage_updated_at
+            .as_deref()
+            .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+            .map(|at| at.with_timezone(&Utc));
+        if reason == RedeemReason::AtLimit
+            && attempts.values().any(|attempt| {
+                attempt.account_id == saved.id
+                    && attempt
+                        .claimed_at
+                        .is_some_and(|claimed| read_at.is_none_or(|read| read <= claimed))
+            })
+        {
+            return Claim::Wait(None);
+        }
+        let failure_shown = match attempts.get(&same_reset) {
+            Some(attempt) if attempt.at.elapsed() < attempt.again_after => {
+                return Claim::Wait(Some(attempt.again_after - attempt.at.elapsed()));
             }
-            Some(_) => return Claim::Wait(None),
+            Some(attempt) => attempt.failure_shown,
             None => false,
         };
         attempts.insert(
-            key.clone(),
+            same_reset.clone(),
             Attempt {
+                account_id: saved.id.clone(),
                 at: Instant::now(),
-                failed: false,
+                again_after: RETRY_ANSWERED_AFTER,
+                claimed_at: None,
                 failure_shown,
             },
         );
         failure_shown
     };
+    let update = |change: &dyn Fn(&mut Attempt)| {
+        if let Some(attempt) = ATTEMPTS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_or_insert_with(HashMap::new)
+            .get_mut(&same_reset)
+        {
+            change(attempt);
+        }
+    };
+    let left = match left_now(state, saved, decision, reason) {
+        Ok(left) => left,
+        Err(why) => {
+            // Anthropic limits how often one account's status is read.
+            let again_after = match reason {
+                RedeemReason::AtLimit => RETRY_REFUSED_AFTER,
+                RedeemReason::LastCall => RETRY_FAILED_AFTER,
+            };
+            update(&|attempt| attempt.again_after = again_after);
+            log(
+                state,
+                LogLevel::Info,
+                "accountResetNotUsed",
+                None,
+                json!({ "accountId": saved.id, "reason": reason.id(), "why": why }),
+            );
+            return Claim::Wait(Some(again_after));
+        }
+    };
     // A stable key per reset (and per remaining count of a Claude grant) makes a retried claim replay instead of spending a second reset.
     let request_id = format!(
         "auto-{}",
-        &hex::encode(Sha256::digest(key.as_bytes()))[..32]
+        &hex::encode(Sha256::digest(format!("{same_reset}|{left}").as_bytes()))[..32]
     );
     let (kind, message) =
         match reset_claim::claim_for_account(state, saved, &decision.credit_id, &request_id) {
@@ -860,17 +964,14 @@ fn auto_redeem_now(
             "expiresAt": decision.expires_at.to_rfc3339(),
         }),
     );
-    if kind == "failed" {
-        if let Some(attempt) = ATTEMPTS
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get_or_insert_with(HashMap::new)
-            .get_mut(&key)
-        {
-            attempt.failed = true;
-            attempt.failure_shown = true;
+    update(&|attempt| {
+        attempt.claimed_at = Some(Utc::now());
+        if matches!(kind, "failed" | "success") {
+            // After a success this is the next of several, in their last minutes.
+            attempt.again_after = RETRY_FAILED_AFTER;
         }
-    }
+        attempt.failure_shown |= kind == "failed";
+    });
     Claim::Ran {
         kind,
         message,

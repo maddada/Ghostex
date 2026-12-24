@@ -9,6 +9,7 @@ use super::record::Answer;
 use crate::accounts::{
     model::{DiscoveredAccount, Provider, SavedAccount},
     reset_watch::LAST_CALL_MINUTES,
+    store,
 };
 use crate::domain::DomainRepository;
 use crate::server::AppState;
@@ -20,6 +21,8 @@ pub(super) struct Shown {
     /// How much of the week the reset would give back.
     pub used_percent: Option<f64>,
     pub scope: Option<String>,
+    /// The provider takes it only at a usage limit.
+    pub requires_limit: bool,
     pub left: usize,
     pub expires: DateTime<Utc>,
 }
@@ -105,6 +108,9 @@ pub(super) fn reset_line(reset: &Shown, with_time: bool) -> String {
     if let Some(model) = &reset.scope {
         line.push_str(&format!(" Clears {model}'s weekly limit only."));
     }
+    if reset.requires_limit {
+        line.push_str(" Only works at a usage limit.");
+    }
     if with_time {
         line.push_str(&format!(" Expires {}.", when(reset.expires)));
     }
@@ -172,13 +178,21 @@ pub(super) fn answer_of(words: &str, auto_redeem: bool) -> Option<Answer> {
 pub(super) fn question(provider: Provider, shown: &[Shown], auto_redeem: bool) -> GhostexQuestion {
     let one = count(shown) == 1;
     let offered = answers(auto_redeem, one);
-    let used = format!(
-        "Used when the limit runs out, or {LAST_CALL_MINUTES} minutes before {}.",
-        if one { "it expires" } else { "they expire" }
-    );
+    let used = if shown.iter().all(|reset| reset.requires_limit) {
+        "Used when the limit runs out.".to_string()
+    } else {
+        format!(
+            "Used when the limit runs out, or {LAST_CALL_MINUTES} minutes before {}.",
+            if one { "it expires" } else { "they expire" }
+        )
+    };
     let mut details = BTreeMap::new();
     for (label, answer) in &offered {
         let text = match answer {
+            // With Auto-redeem on the yes still adds this.
+            Answer::Plan if auto_redeem => {
+                "Opens a message you can change. Also used at the limit.".to_string()
+            }
             Answer::Plan => "Opens Ghostex AI with a message you can change.".to_string(),
             Answer::Use => used.clone(),
             Answer::Expire => format!(
@@ -206,10 +220,6 @@ pub(in crate::accounts) fn post_used(
     provider: Provider,
     accounts: &[SavedAccount],
 ) -> bool {
-    let Some(chief) = crate::chief::read_record(db) else {
-        return false;
-    };
-    let repository = DomainRepository::new(db, &state.metadata.server_id);
     let name = provider_name(provider);
     let title = match accounts.len() {
         1 => format!("Used a {name} reset"),
@@ -219,13 +229,47 @@ pub(in crate::accounts) fn post_used(
         .iter()
         .map(|account| format!("{}: its limits are fresh again.", account_name(account)))
         .collect();
+    post(state, db, &title, &lines)
+}
+
+/// The Inbox's line when resets the user said yes to expired anyway.
+pub(super) fn post_unused(
+    state: &AppState,
+    db: &Connection,
+    provider: Provider,
+    account_ids: &[String],
+) {
+    let name = provider_name(provider);
+    let title = match account_ids.len() {
+        1 => format!("A {name} reset expired unused"),
+        many => format!("{} {name} resets expired unused", number(many)),
+    };
+    let accounts = store::read(db).map(|r| r.accounts).unwrap_or_default();
+    let lines: Vec<String> = accounts
+        .iter()
+        .filter(|account| account_ids.contains(&account.id))
+        .map(|account| {
+            format!(
+                "{}: Ghostex couldn't use it in time.",
+                account_name(account)
+            )
+        })
+        .collect();
+    post(state, db, &title, &lines);
+}
+
+fn post(state: &AppState, db: &Connection, title: &str, lines: &[String]) -> bool {
+    let Some(chief) = crate::chief::read_record(db) else {
+        return false;
+    };
+    let repository = DomainRepository::new(db, &state.metadata.server_id);
     crate::session_needs_you::add_auto_status_note_with_extras(
         state,
         db,
         &repository,
         &chief.project_id,
         &chief.session_id,
-        &title,
+        title,
         &lines.join("\n\n"),
         "",
         "",
