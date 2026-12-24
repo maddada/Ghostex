@@ -28,6 +28,8 @@ pub struct Options {
     pub prepare_only: bool,
     pub build_only: bool,
     pub install_only: bool,
+    /// `--install-only=<folder>` (Linux): install this complete staged app instead of the checkout's own, so a kept earlier version goes back in without compiling anything.
+    pub staged_app: Option<PathBuf>,
     /// Windows: install to Program Files instead of the per-user release layout.
     pub machine: bool,
     /// `--debug-info[=<level>]` or `GHOSTEX_DEBUG_INFO`: build with debug info and symbols for crash debugging (CDXC:Build 2026-10-11).
@@ -58,7 +60,7 @@ pub struct Start {
     pub code_server_store_root: PathBuf,
 }
 
-const USAGE: &str = "cargo xtask start [--verbose|-v] [--profile] [--optimized] [--debug-info[=line-tables-only|limited|full]] [--build-only] [--install-only (Linux, Windows)] [--isolated[=<variant>]] [--prepare-only (Windows)] [--machine (Windows)]";
+const USAGE: &str = "cargo xtask start [--verbose|-v] [--profile] [--optimized] [--debug-info[=line-tables-only|limited|full]] [--build-only] [--install-only (Linux, Windows)] [--install-only=<staged app folder> (Linux)] [--isolated[=<variant>]] [--prepare-only (Windows)] [--machine (Windows)]";
 
 pub fn run(args: &[String]) -> Res<i32> {
     if !(cfg!(target_os = "macos") || cfg!(target_os = "linux") || cfg!(windows)) {
@@ -148,7 +150,9 @@ pub fn run(args: &[String]) -> Res<i32> {
     } else if targets_windows {
         gpui_dir.join("build").join("windows").join(&app_name)
     } else {
-        gpui_dir.join("build").join("linux").join(&app_name)
+        opts.staged_app
+            .clone()
+            .unwrap_or_else(|| gpui_dir.join("build").join("linux").join(&app_name))
     };
     let linux_packaged_app_path = if cfg!(target_os = "linux")
         && !is_wsl
@@ -781,6 +785,7 @@ fn parse_options(args: &[String], targets_windows: bool) -> Res<Options> {
         prepare_only: false,
         build_only: false,
         install_only: false,
+        staged_app: None,
         machine: false,
         debug_info: None,
     };
@@ -792,6 +797,17 @@ fn parse_options(args: &[String], targets_windows: bool) -> Res<Options> {
         }
         if let Some(level) = arg.strip_prefix("--debug-info=") {
             debug_info_flag = Some(level.to_string());
+            continue;
+        }
+        if let Some(folder) = arg.strip_prefix("--install-only=") {
+            if !cfg!(target_os = "linux") || targets_windows {
+                bail!("--install-only=<folder> installs a kept Linux app; use --install-only on Windows.");
+            }
+            opts.install_only = true;
+            opts.staged_app = Some(
+                fs::canonicalize(folder)
+                    .map_err(|error| format!("There is no staged app at {folder}: {error}."))?,
+            );
             continue;
         }
         match arg.as_str() {
