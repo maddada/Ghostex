@@ -3156,8 +3156,8 @@ Code. From the CLI: `ghostex side-chat start
 "<question>" --session <session>`, `ghostex side-chat list`, `ghostex side-chat
 bring-back --session <side chat>` and `ghostex side-chat delete --session <side chat>`.
 On the desktop, the left end of that strip shows where a running chat's session
-runs: one pill with the computer's icon and the project on its left and the
-branch on its right (a fork icon in a worktree). Hover it for the details, headed
+runs: one pill with the computer's icon and short name and the project on its left and
+the branch on its right (a fork icon in a worktree). Hover it for the details, headed
 by the project and the computer's icon and name (every computer goes by its own
 name, the one you're on too, or Cloud Box): the Cloud Box, the worktree, the
 branch with its lines changed, uncommitted files, commits ahead and behind, the
@@ -3177,9 +3177,11 @@ within a second or two, also after a `git switch` in a terminal. A folder that
 is on no branch (a detached HEAD) reads "No branch" there, and the list brings
 it back onto one. When the strip
 is crowded, the other pills drop their labels first, then this pill shortens its
-texts and then drops the project. A new chat shows its worktree tray instead.
-The phone has the same pill: tap the branch half for the list, and the project
-half (or hold either half) for the details.
+texts and then drops the computer's name and the project. A new chat shows its worktree tray
+instead. The phone has the same pill: tap the branch half for the list, and the project
+half (or hold either half) for the details. While the phone's list is set to Ghostex Flow, the pill
+names the computer and the chat's lane instead: tap the computer for the same details, or the lane
+for its coordinator, projects, chats, threads and computers, and to move the chat to another lane.
 Claude panels such as `/status` and `/usage` show as clickable tabs, tables and
 usage meters instead of terminal text.
 Claude Code's permission mode (Full permissions, Auto, Manual, Accept edits or
@@ -12157,6 +12159,14 @@ of several, **Delete lane** for one you made (its chats go back to their project
 the sidebar's ☰ menu lists hidden lanes again, faded, and **Unhide** in such a lane's menu
 brings it back. Classic keeps showing its projects. A project you hid in Classic is no lane here;
 Show Hidden lists it too. A chat's menu has **Move to lane**, with **Its own lane** and **New lane**.
+
+On the phone: Settings > Sessions > **Ghostex Flow**, under Layout, lists your chats in the same lanes
+(off by default, and each phone's own choice, whether or not Flow is on in the computer's window). Home comes
+first in the Space row. Tap a lane to open its coordinator, or its crown to fold it, and hold it for
+New chat here, Rename and its coordinator's own menu. Hold a chat for **Move to lane**, which has the lanes, **Its own
+lane** and **New lane**, with **Undo** after a move. The computer needs a Ghostex that can send its lanes; with an
+older one the phone keeps its Classic list. With the switch off the phone lists your projects, and a
+chat you moved in Flow stays with its own project there.
 
 **New lane**, above the lanes, asks what you are working on. As you type it offers the projects and
 chats that fit, ticked; untick what does not belong and press Return.

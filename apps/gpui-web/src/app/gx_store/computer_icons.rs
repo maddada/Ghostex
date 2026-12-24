@@ -66,6 +66,14 @@ pub(crate) fn local_picked_short_name() -> Option<String> {
         .clone()
 }
 
+/// The desktop's `computer_picked_short_name`, for the chat's where pill: the page knows only the
+/// serving computer's.
+pub(crate) fn computer_picked_short_name(machine_id: &str) -> Option<String> {
+    (machine_id == crate::app::gx_chat::LOCAL_MACHINE_ID)
+        .then(local_picked_short_name)
+        .flatten()
+}
+
 impl GhostexGpuiApp {
     pub(super) fn gx_store_computer_marks(
         &self,

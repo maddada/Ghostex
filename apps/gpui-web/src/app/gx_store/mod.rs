@@ -104,6 +104,7 @@ pub(crate) use cloud_boxes::{
     cloud_box_endpoint, cloud_box_request_target, cloud_box_send_target,
     resolve_remote_visual_page_url,
 };
+pub(crate) use computer_icons::computer_picked_short_name;
 pub(crate) use host::GxStoreHost;
 pub(crate) use inbox::{InboxItemRef, PageAsk};
 #[allow(unused_imports)]

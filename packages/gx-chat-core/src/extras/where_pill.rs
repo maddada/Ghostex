@@ -1,6 +1,6 @@
-//! The where pill at the left end of the chat box's pill strip: the computer's icon, the project and
-//! the branch of a running session (the computer's name only in its card since 2026-11-18, the
-//! decision in apps/desktop/src/app/native_chat/where_pill.rs), a hover card with everything else about where it runs, and a click
+//! The where pill at the left end of the chat box's pill strip: the computer's icon and name, the project and
+//! the branch of a running session (the 2026-12-24 decision in
+//! apps/desktop/src/app/native_chat/where_pill.rs), a hover card with everything else about where it runs, and a click
 //! that opens the same details, where a click on a value copies it and the Folder row opens it.
 //!
 //! gxserver on the session's machine reads the facts (`/api/readSessionWhere`,

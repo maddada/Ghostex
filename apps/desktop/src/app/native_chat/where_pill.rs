@@ -1,5 +1,5 @@
 //! The where pill at the left end of the chat box's pill strip (pills_strip.rs): one pill split by
-//! a hairline, the computer's own icon with the project on the left, the branch on the right.
+//! a hairline, the computer's own icon and name with the project on the left, the branch on the right.
 //! Hovering it shows the card of where the session runs; a click opens the same details
 //! above the box, where a click on a value copies it and the Folder row has Copy path and Open
 //! folder. gx-chat-core words all of it (`wherePill`,
@@ -13,14 +13,16 @@
 //!
 //! The pill counts in the strip's fit (`pills_strip.rs`, `plan_strip_with_where`): the panel pills
 //! drop their labels first, then the pill shortens its texts (`WhereTier::Short`), then drops the
-//! project (`WhereTier::Icon`), and only then do panel pills go into the "+N" pill.
+//! computer's name and the project (`WhereTier::Icon`), and only then do panel pills go into the "+N" pill.
 //!
-//! CDXC:SessionChat 2026-11-18 DECISION:
-//! User, of the pill reading "Ghostex · This computer | main": "no need to mention the name of the
-//! machine here. instead just show the icon of the machine that i set instead of the pc icon shown
-//! there on the left". The pill no longer names the computer (the hover card and the details still
-//! do); its icon is the computer's own, the one the sidebar draws for it (picked in Settings >
-//! Devices, else its system's), and today's plain icons only while that is not known yet.
+//! CDXC:SessionChat 2026-12-24 DECISION:
+//! User: "i want to actually bring back showing the machine the project is running on in the pills
+//! bar above the chat", and of whether it comes back on the computer too: "Back on both", in the
+//! same pill. The pill names the computer again, by its short name, before the project. This
+//! supersedes the 2026-11-18 decision that left the name out ("no need to mention the name of the
+//! machine here"); the icon that one asked for stays the computer's own, the one the sidebar draws
+//! for it (picked in Settings > Devices, else its system's), with the plain one only while that is
+//! not known yet.
 
 use super::{appearance::ChatAppearance, cursor::ChatCursor as _, state::NativeChatView};
 use crate::app::native_sidebar::tooltips::CardInk;
@@ -53,16 +55,18 @@ const HAIRLINE: f32 = 1.0;
 const BORDER: f32 = 1.0;
 /// The chevron after the branch while the branch half opens the branch list.
 const CHEVRON: f32 = 11.0;
+/// Between the computer's name and the project.
+const NAME_DOT: &str = "\u{b7}";
 /// The branch half's own element id, the list's anchor.
 pub(super) const BRANCH_TRIGGER: &str = "chat-pill-where-branch";
 
 /// How much of the pill shows, widest first (`plan_strip_with_where`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum WhereTier {
-    /// Project | branch.
+    /// Computer · project | branch.
     #[default]
     Full,
-    /// Project | branch, shorter.
+    /// Computer · project | branch, shorter.
     Short,
     /// The computer's icon | branch, shorter.
     Icon,
@@ -87,10 +91,21 @@ impl WhereTier {
             WhereTier::Icon => (0.0, 110.0),
         }
     }
+
+    /// The widest the computer's name may be (unscaled); 0 hides it.
+    fn computer_cap(self) -> f32 {
+        match self {
+            WhereTier::Full => 130.0,
+            WhereTier::Short => 80.0,
+            WhereTier::Icon => 0.0,
+        }
+    }
 }
 
 /// The pill's texts, measured (unscaled).
 struct Measured {
+    /// The computer's name and the dot after it, while the pill has both.
+    computer: Option<(f32, f32)>,
     project: f32,
     branch: Option<f32>,
     /// The branch half opens the branch list, so it ends in a chevron.
@@ -120,6 +135,9 @@ fn pill_width(measured: &Measured, tier: WhereTier) -> f32 {
     let mut width = 2.0 * BORDER + PAD + ICON + PAD;
     if project > 0.0 {
         width += GAP + project;
+        if let Some((name, dot)) = measured.computer {
+            width += GAP + (name + 1.0).min(tier.computer_cap()) + GAP + dot;
+        }
     }
     if let Some(branch) = branch {
         width += HAIRLINE + PAD + ICON + PAD;
@@ -351,11 +369,34 @@ impl NativeChatView {
                 / p.scale
         };
         let measured = Measured {
+            computer: self
+                .where_pill_computer(pill)
+                .map(|name| (width(&name), width(NAME_DOT))),
             project: width(&text(pill, "project")),
             branch: pill["branch"].as_str().map(width),
             switchable: pill["branchMenu"].is_object(),
         };
         Some(WhereTier::ALL.map(|tier| pill_width(&measured, tier)))
+    }
+
+    /// The name the pill has for the computer: the short one its rows read
+    /// (gx-core computer_short_names.rs). None when the pill has the computer's name for want of a
+    /// project's (a linked chat's).
+    fn where_pill_computer(&self, pill: &Value) -> Option<String> {
+        use ghostex_gx_core::computer_short_names::computer_short_name;
+        let machine = &pill["machine"];
+        let name = machine["name"].as_str().filter(|name| !name.is_empty())?;
+        if pill["project"] == name {
+            return None;
+        }
+        Some(match machine["kind"].as_str() {
+            Some("cloudBox" | "box") => name.to_string(),
+            _ => {
+                let picked =
+                    crate::app::gx_store::computer_picked_short_name(&self.config.machine_id);
+                computer_short_name(name, picked.as_deref())
+            }
+        })
     }
 
     /// The pill at `tier`.
@@ -447,7 +488,11 @@ impl NativeChatView {
                 super::fonts::CHAT_MONO,
             ))
             .when(project_w > 0.0, |half| {
-                half.child(label(project.clone(), project_w, p.foreground))
+                half.when_some(self.where_pill_computer(&pill), |half, name| {
+                    half.child(label(name, tier.computer_cap(), p.foreground))
+                        .child(div().text_color(p.card_muted).child(NAME_DOT))
+                })
+                .child(label(project.clone(), project_w, p.foreground))
             });
         let right = branch.clone().zip(branch_w).map(|(branch, branch_w)| {
             let name = branch.clone();
