@@ -371,8 +371,9 @@ fn file_points(
         let failed = |error: rusqlite::Error| {
             DomainStateError::corrupt_state(format!("Adding to the Inbox failed: {error}"))
         };
-        db.execute_batch("SAVEPOINT finished_worker")
-            .map_err(failed)?;
+        // Taking the write lock at once waits for another writer; asking for it after the first read
+        // would fail as locked.
+        db.execute_batch("BEGIN IMMEDIATE").map_err(failed)?;
         for point in points {
             crate::session_needs_you::add_left_over_ask(
                 db,
@@ -389,10 +390,10 @@ fn file_points(
             )?;
         }
         mark(db, worker, FinishedMark::Asked)?;
-        db.execute_batch("RELEASE finished_worker").map_err(failed)
+        db.execute_batch("COMMIT").map_err(failed)
     };
     if let Err(error) = file() {
-        let _ = db.execute_batch("ROLLBACK TO finished_worker; RELEASE finished_worker");
+        let _ = db.execute_batch("ROLLBACK");
         log(
             state,
             "finishedWorkerInboxFailed",

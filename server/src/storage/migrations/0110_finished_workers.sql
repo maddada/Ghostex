@@ -19,4 +19,4 @@ CREATE TABLE IF NOT EXISTS finished_workers (
   PRIMARY KEY (serverId, projectId, sessionId)
 );
 
-PRAGMA user_version = 109;
+PRAGMA user_version = 110;
