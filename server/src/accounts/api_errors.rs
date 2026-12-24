@@ -1225,7 +1225,7 @@ mod failure_notice_tests {
         session.try_that_fails(QUICK_TRIES + 1);
         session.try_that_fails(QUICK_TRIES + 2);
         let mut gave_up = state("needsAttention", QUICK_TRIES + 2);
-        gave_up["reason"] = json!(super::recovery::QUEUED_MESSAGE_NEEDS_REVIEW);
+        gave_up["reason"] = json!(super::super::recovery::QUEUED_MESSAGE_NEEDS_REVIEW);
         session.save(gave_up);
         assert_eq!(session.failed_rows(), 1);
         // The row says nothing of the error text recovery keeps.
