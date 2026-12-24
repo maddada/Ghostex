@@ -821,3 +821,26 @@ pub(crate) fn transcribe_with(
     let wav = wav_bytes(audio)?;
     client.transcribe(model, language.as_deref(), &wav, timeout)
 }
+
+/// Transcribes a WAV held in memory with the model that is ready, opening Hex first when it isn't
+/// running. `language` counts only where the model takes it. Blocking.
+pub(crate) fn transcribe_sound(
+    home: &Path,
+    saved_model: Option<&str>,
+    wav: &[u8],
+    language: Option<&str>,
+    timeout: Duration,
+) -> Result<String, Failure> {
+    let running = running_discovery(home)
+        .ok()
+        .map(|found| Client::new(&found));
+    let client = match running.filter(|client| client.health().is_ok()) {
+        Some(client) => client,
+        None => open_and_wait(home, saved_model)?,
+    };
+    let models = client.models()?;
+    let model = chosen_model(&models, saved_model)
+        .map_err(|(code, message)| Failure::final_(code, message))?;
+    let language = model.language_for(language).unwrap_or_default();
+    client.transcribe(model, language.as_deref(), wav, timeout)
+}

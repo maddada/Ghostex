@@ -1,0 +1,140 @@
+//! What Hey Ghostex keeps while it runs.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Instant;
+
+use ghostex_hey_ghostex::words::Target;
+use gpui::{Entity, Pixels, Point, RenderImage, Task};
+use image::RgbaImage;
+use serde::{Deserialize, Serialize};
+
+use super::card_window::CardWindow;
+use super::floating::Redraw;
+use super::listening::Listening;
+use super::pen::PenScreen;
+use super::saved::Saved;
+use super::setup::Setup;
+use super::tab::Tab;
+use crate::app::voice_agent::recorder::ActiveRecording;
+
+#[derive(Default)]
+pub(crate) struct HeyGhostex {
+    /// The setting.
+    pub(super) on: bool,
+    pub(super) saved: Saved,
+    pub(super) listening: Option<Listening>,
+    /// The microphone it was started with, to start again when another is picked.
+    pub(super) microphone: Option<String>,
+    pub(super) events: Option<Task<()>>,
+    /// Why it can't hear the user, said by the tab.
+    pub(super) problem: Option<String>,
+    /// The name was heard and Hex is checking it.
+    pub(super) checking: bool,
+    pub(super) tab: Tab,
+    pub(super) redraw: Option<Entity<Redraw>>,
+    pub(super) talk: Option<Talk>,
+    pub(super) setup: Option<Setup>,
+}
+
+/// One circle: a number, its picture, and where in the sentence it was drawn.
+pub(super) struct Circle {
+    pub(super) number: u32,
+    /// The pictures of the screens it was drawn on (`Talk::pen_round`) and which of them.
+    pub(super) round: u32,
+    pub(super) screen: usize,
+    /// In points from the screen's corner. Several when a second stroke went over the first.
+    pub(super) strokes: Vec<Vec<Point<Pixels>>>,
+    /// How many words had been said.
+    pub(super) after: usize,
+    pub(super) picture: Arc<RgbaImage>,
+    pub(super) preview: Arc<RenderImage>,
+}
+
+/// From the name to the end.
+pub(super) struct Talk {
+    pub(super) stage: Stage,
+    pub(super) recording: Option<ActiveRecording>,
+    /// What was said so far, without the name.
+    pub(super) words: String,
+    pub(super) began: Instant,
+    /// When the words last changed.
+    pub(super) changed: Instant,
+    /// When the microphone last heard something that isn't silence.
+    pub(super) loud: Instant,
+    pub(super) circles: Vec<Circle>,
+    /// The app and window that were in front, for picking the project.
+    pub(super) front: String,
+    /// The coordinators there were when the talk began.
+    pub(super) targets: Vec<Target>,
+    pub(super) pick: Option<Pick>,
+    /// The screens being drawn on; empty while the mouse is free.
+    pub(super) screens: Vec<PenScreen>,
+    /// Counts the times the pen was picked up: the screen may have changed in between.
+    pub(super) pen_round: u32,
+    /// The stroke being drawn, and its screen in `screens`.
+    pub(super) stroke: Option<(usize, Vec<Point<Pixels>>)>,
+    /// The pictures of the screens are being taken.
+    pub(super) opening_pen: bool,
+    /// This computer gives no pictures of its screen.
+    pub(super) no_pen: bool,
+    pub(super) window: CardWindow,
+    pub(super) _tick: Task<()>,
+}
+
+/// Which coordinator the words go to, looked up as soon as "over" is heard.
+pub(super) struct Pick {
+    /// The words it was asked with.
+    pub(super) words: String,
+    pub(super) answer: Option<Picked>,
+    pub(super) _asking: Task<()>,
+}
+
+#[derive(Clone)]
+pub(super) enum Picked {
+    One(Target),
+    /// The user has to say which.
+    Ask(Vec<Target>),
+}
+
+pub(super) enum Stage {
+    Talking,
+    /// Hex writes down the final words, and the coordinator is picked: `message` once it is written.
+    Finishing {
+        message: Option<Outgoing>,
+    },
+    /// The user says or clicks which one.
+    Choosing {
+        targets: Vec<Target>,
+        message: Outgoing,
+        since: Instant,
+    },
+    /// On its way at `at`, unless Undo is pressed.
+    Going {
+        message: Outgoing,
+        at: Instant,
+    },
+    Failed {
+        message: Outgoing,
+        problem: String,
+    },
+    /// Something to read, gone at `until`.
+    Note {
+        title: String,
+        detail: String,
+        until: Instant,
+    },
+}
+
+/// A message for a coordinator.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Outgoing {
+    /// The coordinator's sidebar session id, which names its computer too.
+    pub(super) target: String,
+    pub(super) title: String,
+    /// The words, with `[Image #n]` where a circle was drawn.
+    pub(super) text: String,
+    pub(super) pictures: Vec<(u32, PathBuf)>,
+    pub(super) request_id: String,
+}

@@ -214,6 +214,11 @@ pub fn api_write_turns_on_claude_in_chrome(
         && current.get(key) == Some(&serde_json::Value::Bool(false))
 }
 
+/// Hey Ghostex (apps/desktop/src/app/hey_ghostex/).
+///
+/// CDXC:HeyGhostex 2026-12-24 WHY: it keeps the user's microphone open, so only the user turns it on, in Ghostex's Settings window.
+pub const HEY_GHOSTEX_SETTING: &str = "heyGhostexEnabled";
+
 fn agent_denied_key(key: &str) -> bool {
     if key == "analyticsEnabled"
         || key == AGENT_PAGES_OPEN_WITHOUT_ASKING_SETTING
@@ -221,6 +226,7 @@ fn agent_denied_key(key: &str) -> bool {
         || key == ANTIGRAVITY_PRIVATE_PROFILE_SETTING
         || key == CHAT_STATUS_LINE_COMMAND_SETTING
         || BROADCAST_USER_ONLY_SETTINGS.contains(&key)
+        || key == HEY_GHOSTEX_SETTING
     {
         return true;
     }

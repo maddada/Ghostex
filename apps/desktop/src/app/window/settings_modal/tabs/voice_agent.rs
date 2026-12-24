@@ -894,6 +894,13 @@ impl VoiceAgentTab {
         ) {
             blocks.push(PageBlock::section("dictate", section));
         }
+        if !remote {
+            let visible = |key: &str| search.row_visible("heyGhostex", key);
+            let rows = self.hey_ghostex_rows(p, &visible, cx);
+            if let Some(section) = settings_section(p, "Hey Ghostex", None, None, rows) {
+                blocks.push(PageBlock::section("heyGhostex", section));
+            }
+        }
         if !remote
             && search.row_visible("dictations", DICTATION_HISTORY)
             && let Some(history) = self.history.clone()

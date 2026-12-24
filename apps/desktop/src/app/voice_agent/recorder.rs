@@ -49,6 +49,11 @@ fn active_ids() -> std::sync::MutexGuard<'static, std::collections::HashSet<Stri
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// Whether anything is being recorded right now.
+pub(crate) fn recording_now() -> bool {
+    !active_ids().is_empty()
+}
+
 /// Tells Read aloud whether Dictate's microphone is recording (`setDictating`), so a reply is not
 /// read aloud into the recording.
 fn report_microphone() {
@@ -93,7 +98,7 @@ impl LocalRecording {
         self.write_sidecar();
     }
 
-    fn forget(&self) {
+    pub(crate) fn forget(&self) {
         let _ = fs::remove_file(&self.path);
         let _ = fs::remove_file(self.sidecar());
     }
@@ -123,9 +128,8 @@ pub(crate) struct ActiveRecording {
 }
 
 impl ActiveRecording {
-    /// Opens the microphone and starts writing. Blocks while macOS asks for microphone access the
-    /// first time, so call it off the main thread.
-    pub(crate) fn start() -> Result<Self, StartError> {
+    /// Creates the file and its writer thread, which writes what the answered sender is given.
+    fn create() -> Result<(Self, std::sync::mpsc::Sender<Vec<i16>>), StartError> {
         let created_at = chrono::Utc::now().timestamp_millis();
         let id = format!(
             "d{created_at}-{}",
@@ -165,9 +169,51 @@ impl ActiveRecording {
                 .spawn(move || write_samples(file, receiver, stopped, meter))
                 .ok()
         };
-        let running: Arc<Mutex<Option<VoiceAudio>>> = Arc::new(Mutex::new(None));
-        let failure: Arc<Mutex<Option<AudioStartError>>> = Arc::new(Mutex::new(None));
-        let silent = Arc::new(AtomicBool::new(false));
+        let active = Self {
+            recording,
+            started: Instant::now(),
+            stopped,
+            running: Arc::new(Mutex::new(None)),
+            writer,
+            failure: Arc::new(Mutex::new(None)),
+            silent: Arc::new(AtomicBool::new(false)),
+            level,
+            sender: None,
+            heard: Arc::default(),
+        };
+        Ok((active, sender))
+    }
+
+    /// Starts sending what is written on to gxserver. `live_words` asks for the words so far
+    /// whatever Dictate's engine is.
+    fn send_on(&mut self, live_words: bool) {
+        self.sender = std::thread::Builder::new()
+            .name("ghostex-dictation-sender".into())
+            .spawn({
+                let recording = self.recording.clone();
+                let stopped = self.stopped.clone();
+                let heard = self.heard.clone();
+                move || send_while_recording(&recording, &stopped, &heard, live_words)
+            })
+            .ok();
+    }
+
+    /// A recording of what the answered sender is given, with its words as they are spoken: Hey
+    /// Ghostex's microphone is open already (app/hey_ghostex/listening.rs).
+    pub(crate) fn start_fed() -> Result<(Self, std::sync::mpsc::Sender<Vec<i16>>), StartError> {
+        let (mut active, sender) = Self::create()?;
+        active.send_on(true);
+        Ok((active, sender))
+    }
+
+    /// Opens the microphone and starts writing. Blocks while macOS asks for microphone access the
+    /// first time, so call it off the main thread.
+    pub(crate) fn start() -> Result<Self, StartError> {
+        let (mut active, sender) = Self::create()?;
+        let running = active.running.clone();
+        let stopped = active.stopped.clone();
+        let failure = active.failure.clone();
+        let silent = active.silent.clone();
         // The first start is waited for, so a refused microphone is reported at once; restarts
         // (Bluetooth earbuds switching profile stop the engine) happen on the same thread.
         let (first, first_result) = std::sync::mpsc::channel::<Result<(), AudioStartError>>();
@@ -244,29 +290,9 @@ impl ActiveRecording {
                     }
                 });
         }
-        let mut active = Self {
-            recording,
-            started: Instant::now(),
-            stopped,
-            running,
-            writer,
-            failure,
-            silent,
-            level,
-            sender: None,
-            heard: Arc::default(),
-        };
         match first_result.recv() {
             Ok(Ok(())) => {
-                active.sender = std::thread::Builder::new()
-                    .name("ghostex-dictation-sender".into())
-                    .spawn({
-                        let recording = active.recording.clone();
-                        let stopped = active.stopped.clone();
-                        let heard = active.heard.clone();
-                        move || send_while_recording(&recording, &stopped, &heard)
-                    })
-                    .ok();
+                active.send_on(false);
                 Ok(active)
             }
             Ok(Err(error)) => {
@@ -428,6 +454,7 @@ fn send_while_recording(
     recording: &LocalRecording,
     stopped: &AtomicBool,
     heard: &Mutex<String>,
+    live_words: bool,
 ) -> usize {
     let mut sent = 0;
     let mut began = Instant::now();
@@ -455,6 +482,7 @@ fn send_while_recording(
                 "offset": sent,
                 "chunk": base64::engine::general_purpose::STANDARD.encode(&chunk),
                 "done": false,
+                "liveWords": live_words,
             }),
             LIVE_PIECE_TIMEOUT,
             Duration::ZERO,

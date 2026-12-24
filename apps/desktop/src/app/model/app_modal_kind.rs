@@ -62,6 +62,7 @@ pub(crate) enum GpuiAppModalKind {
     NativeModeIntro,
     /// Setting up dictation with Hex (app/hex_setup.rs).
     HexSetup,
+    HeyGhostexSetup,
     /// "How Ghostex works", once onboarding closes (app/onboarding_wrap_up.rs).
     GhostexWay,
     /// The one-time Coordinators v2 announcement modal (app/coordinators_v2_intro.rs).
@@ -155,6 +156,7 @@ impl GpuiAppModalKind {
             "newBot" => Some(Self::NewBot),
             "nativeModeIntro" => Some(Self::NativeModeIntro),
             "hexSetup" => Some(Self::HexSetup),
+            "heyGhostexSetup" => Some(Self::HeyGhostexSetup),
             "ghostexWay" => Some(Self::GhostexWay),
             "coordinatorsV2Intro" => Some(Self::CoordinatorsV2Intro),
             "gbotSettings" => Some(Self::GbotSettings),
@@ -220,6 +222,7 @@ impl GpuiAppModalKind {
             Self::NewBot => "newBot",
             Self::NativeModeIntro => "nativeModeIntro",
             Self::HexSetup => "hexSetup",
+            Self::HeyGhostexSetup => "heyGhostexSetup",
             Self::GhostexWay => "ghostexWay",
             Self::CoordinatorsV2Intro => "coordinatorsV2Intro",
             Self::GbotSettings => "gbotSettings",
@@ -282,6 +285,7 @@ impl GpuiAppModalKind {
             Self::NewBot => "Ghostex New Bot",
             Self::NativeModeIntro => "Ghostex Native Mode",
             Self::HexSetup => "Ghostex Dictation",
+            Self::HeyGhostexSetup => "Hey Ghostex",
             Self::GhostexWay => "How Ghostex works",
             Self::CoordinatorsV2Intro => "Meet Coordinators v2",
             Self::GbotSettings => "Ghostex GBot Settings",
@@ -490,6 +494,10 @@ impl GpuiAppModalKind {
                 px(crate::app::window::HEX_SETUP_MODAL_WIDTH),
                 px(crate::app::window::HEX_SETUP_MODAL_INITIAL_HEIGHT),
             ),
+            Self::HeyGhostexSetup => size(
+                px(crate::app::window::HEY_GHOSTEX_SETUP_MODAL_WIDTH),
+                px(crate::app::window::HEY_GHOSTEX_SETUP_MODAL_INITIAL_HEIGHT),
+            ),
             Self::NativeModeIntro => size(
                 px(crate::app::window::NATIVE_MODE_INTRO_MODAL_WIDTH),
                 px(crate::app::window::NATIVE_MODE_INTRO_MODAL_INITIAL_HEIGHT),
@@ -674,6 +682,7 @@ impl GpuiAppModalKind {
             | Self::NewBot
             | Self::NativeModeIntro
             | Self::HexSetup
+            | Self::HeyGhostexSetup
             | Self::GhostexWay
             | Self::CoordinatorsV2Intro
             | Self::TerminalPasteConfirm

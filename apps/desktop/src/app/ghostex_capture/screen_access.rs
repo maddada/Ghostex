@@ -16,7 +16,7 @@ use crate::GhostexGpuiApp;
 use crate::app::helpers::GPUI_MACOS_SCREEN_RECORDING_PREFERENCES_URL;
 
 impl GhostexGpuiApp {
-    pub(super) fn ask_ghostex_capture_screen_access(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn ask_ghostex_capture_screen_access(&mut self, cx: &mut Context<Self>) {
         let asked_before = self.ghostex_capture.screen_access_asked;
         self.ghostex_capture.screen_access_asked = true;
         cx.spawn(async move |this, cx| {

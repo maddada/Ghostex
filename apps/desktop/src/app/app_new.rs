@@ -579,6 +579,7 @@ impl GhostexGpuiApp {
                 native_beads: None,
                 floating_reveal: Default::default(),
                 ghostex_capture: Default::default(),
+                hey_ghostex: Default::default(),
                 panel_motion: Default::default(),
                 gx_store: Default::default(),
                 quick_access: Default::default(),
@@ -651,6 +652,7 @@ impl GhostexGpuiApp {
             );
             if lead {
                 this.initialize_ghostex_capture(cx);
+                this.initialize_hey_ghostex(cx);
             }
             let startup_activity_changed = this.restore_gpui_command_startup_activity_intents(
                 command_startup_activity_restore_intents,

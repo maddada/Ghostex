@@ -546,6 +546,9 @@ pub(crate) fn not_writable_error(entry: &CatalogEntry) -> CliError {
             "it decides what the voice agent reads out and what reaches the voice provider, so only the user changes it"
                 .to_string()
         }
+        _ if entry.key == ghostex_settings_catalog::help::HEY_GHOSTEX_SETTING => {
+            "it keeps the microphone open, so only the user changes it".to_string()
+        }
         _ => "it may hold a secret".to_string(),
     };
     CliError::Other(format!(

@@ -109,9 +109,13 @@ async fn route(state: &AppState, path: &str, body: &Value) -> Result<Value, Doma
             } else {
                 id_param(&params)?
             };
-            let recording = transcribe::transcribe(state, &id)
-                .await
-                .map_err(|message| failure("notFound", message))?;
+            let here = params.get("onThisComputer").and_then(Value::as_bool) == Some(true);
+            let transcribed = if here {
+                transcribe::transcribe_here(state, &id).await
+            } else {
+                transcribe::transcribe(state, &id).await
+            };
+            let recording = transcribed.map_err(|message| failure("notFound", message))?;
             Ok(json!({"dictation": recording.to_client(&paths)}))
         }
         "/api/dismissDictation" => {
@@ -232,6 +236,8 @@ async fn save(state: &AppState, params: &Map<String, Value>) -> Result<Value, Do
                 })
                 .map(str::to_string),
         });
+    // Hey Ghostex hears "over" in the live words, so it asks for them whatever Dictate's engine is.
+    let live_words = params.get("liveWords").and_then(Value::as_bool) == Some(true);
     let transcribe_now = params.get("transcribe").and_then(Value::as_bool) == Some(true);
     let paths = state.paths.clone();
     let (saved, heard) = {
@@ -248,7 +254,8 @@ async fn save(state: &AppState, params: &Map<String, Value>) -> Result<Value, Do
                     done,
                 },
             )?;
-            let heard = hex_live::piece(&id, offset, &chunk, last, || live_start(&paths));
+            let heard =
+                hex_live::piece(&id, offset, &chunk, last, || live_start(&paths, live_words));
             Ok((saved, heard))
         })
         .await?
@@ -283,10 +290,10 @@ async fn save(state: &AppState, params: &Map<String, Value>) -> Result<Value, Do
     })
 }
 
-/// What a live transcription starts with, when Hex is what transcribes.
-fn live_start(paths: &crate::paths::GxserverPaths) -> Option<hex_live::Start> {
+/// What a live transcription starts with, when Hex is what transcribes or `always` asks for it.
+fn live_start(paths: &crate::paths::GxserverPaths, always: bool) -> Option<hex_live::Start> {
     let settings = dictate::current_settings(paths);
-    (settings.engine == Engine::Hex).then(|| hex_live::Start {
+    (always || settings.engine == Engine::Hex).then(|| hex_live::Start {
         discovery: hex::discovery_file(&paths.home_dir),
         model: settings.hex_model.clone(),
         language: settings.language_hint().map(str::to_string),
