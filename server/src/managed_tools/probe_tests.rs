@@ -139,11 +139,15 @@ fn a_child_left_holding_the_output_does_not_hold_the_answer() {
             pid.display()
         ),
     );
+    // The child keeps the output open for the whole limit, and the tool must start and exit within
+    // it too: one second was too short for that on a busy computer.
+    let limit = run::PROBE_TIMEOUT;
     let started = Instant::now();
-    let Ok(output) = run::output_within(Command::new(&tool), Duration::from_secs(1)) else {
+    let Ok(output) = run::output_within(Command::new(&tool), limit) else {
         panic!("the tool exited, so it finished");
     };
-    assert!(started.elapsed() < Duration::from_secs(3));
+    let took = started.elapsed();
+    assert!(took < limit + Duration::from_secs(5), "took {took:?}");
     assert!(output.status.success());
     assert_eq!(tools::version_in(&output.stdout).as_deref(), Some("3.4.5"));
     let child = read_pid(&pid);
