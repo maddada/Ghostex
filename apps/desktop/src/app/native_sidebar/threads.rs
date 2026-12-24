@@ -528,6 +528,8 @@ pub(crate) struct OlderThreadsRow {
     /// How many of the `count` older threads are finished: when all are, the row reads "N finished
     /// threads" (gx-core `RowNesting::finished_threads`).
     pub(crate) finished: u64,
+    /// The row says subworkers (gx-core `RowNesting::older_are_subworkers`).
+    pub(crate) subworkers: bool,
 }
 
 /// What the row says that lists a coordinator's older threads, or tucks them away again.
@@ -558,6 +560,7 @@ fn older_threads_row(session: &NativeSidebarSession) -> Option<OlderThreadsRow> 
         shown: threads.get("olderShown").and_then(Value::as_bool) == Some(true),
         passing_lines: number("passingLinesBelow"),
         finished: number("finished"),
+        subworkers: threads.get("olderAreSubworkers").and_then(Value::as_bool) == Some(true),
     })
 }
 
@@ -626,7 +629,13 @@ impl GhostexGpuiApp {
         appearance: &SidebarAppearance,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        let label = older_threads_label(row.shown, row.count, row.finished == row.count);
+        // Plain texts, so each has its translation; a subworker waits here only once finished.
+        let label = match (row.subworkers, row.shown, row.count) {
+            (true, true, _) => "Hide finished subworkers".to_string(),
+            (true, false, 1) => "1 finished subworker".to_string(),
+            (true, false, count) => format!("{count} finished subworkers"),
+            _ => older_threads_label(row.shown, row.count, row.finished == row.count),
+        };
         let coordinator = row.coordinator.clone();
         let unified_key = row.unified_key.clone();
         self.render_older_rows_row(

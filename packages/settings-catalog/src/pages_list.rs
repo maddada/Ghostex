@@ -40,6 +40,12 @@ pub const SETTINGS_PAGES: &[&str] = &[
     "grokBot",
     "accounts",
     "remote",
+    "easyConnect",
+    "remoteMachines",
+    "currentMachine",
+    "tailscale",
+    "remoteScreen",
+    "remoteAdvanced",
     "sync",
     "collab",
     "sharing",
@@ -61,13 +67,15 @@ pub const SETTINGS_PAGES: &[&str] = &[
     "about",
 ];
 
-/// `(old id, the page it opens now)`: ids of pages that were renamed, split or merged. Saved
-/// navigation, links and commands still carry them.
+/// `(old id, the page it opens now)`: ids of pages that were renamed, split or merged, which saved
+/// navigation, links and commands still carry.
 pub const OLD_SETTINGS_PAGES: &[(&str, &str)] = &[
     ("settings", "chat"),
     ("interface", "theme"),
     ("voice", "dictation"),
     ("security", "permissions"),
+    // The Devices group's name, which opens its first page.
+    ("devices", "remote"),
 ];
 
 /// The page `id` opens: itself, or what an old id became. `None` when there is no such page.

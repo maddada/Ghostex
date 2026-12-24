@@ -341,6 +341,49 @@ impl GhostexGpuiApp {
         .detach();
     }
 
+    /// What stands beside the title of every Devices page: Add computer and ⋯, and Check now while a
+    /// check has failed.
+    fn devices_actions(&self, cx: &mut Context<Self>) -> AnyElement {
+        let checks = &self.native_sidebar.checks;
+        let trouble = !failures(checks).is_empty();
+        // CDXC:RemoteMachines 2026-12-22 DECISION: User, on this page's text: "this is not good writing here, it's long and not needed. Simplify please". The title stands alone: a computer's row says when it can't be reached, Check now shows only while a check has failed (Q1625, 2026-12-15), and everything rare is in ⋯.
+        let busy = checks.busy || checks.running.is_some();
+        h_flex()
+            .flex_none()
+            .gap(px(8.))
+            .items_center()
+            .when(trouble, |actions| {
+                actions.child(
+                    button(
+                        if checks.busy {
+                            "Checking…"
+                        } else {
+                            "Check now"
+                        },
+                        0,
+                        Look::Secondary,
+                        Some("titlebar/refresh.svg"),
+                    )
+                    .when(!busy, |v| {
+                        v.on_click(cx.listener(|app, _, _, cx| app.request_device_checks(true, cx)))
+                    })
+                    .when(busy, |v| v.opacity(0.6).cursor_default()),
+                )
+            })
+            .child(
+                button("Add computer", 0, Look::Primary, Some("titlebar/plus.svg")).on_click(
+                    cx.listener(|app, _, _, cx| {
+                        app.open_app_modal_from_bridge(
+                            json!({"type":"open","modal":"remoteSetup","device":"computer"}),
+                            cx,
+                        )
+                    }),
+                ),
+            )
+            .child(self.page_menu(checks, trouble, cx))
+            .into_any_element()
+    }
+
     pub(crate) fn render_device_checks(
         &mut self,
         window: &mut Window,
@@ -392,50 +435,7 @@ impl GhostexGpuiApp {
             }
         }
         let trouble = !failures(checks).is_empty();
-        // CDXC:RemoteMachines 2026-12-22 DECISION: User, on this page's text: "this is not good writing here, it's long and not needed. Simplify please". The title stands alone: a computer's row says when it can't be reached, Check now shows only while a check has failed (Q1625, 2026-12-15), and everything rare is in ⋯.
-        let busy = checks.busy || checks.running.is_some();
-        let actions = h_flex()
-            .flex_none()
-            .gap(px(8.))
-            .items_center()
-            .when(trouble, |actions| {
-                actions.child(
-                    button(
-                        if checks.busy {
-                            "Checking…"
-                        } else {
-                            "Check now"
-                        },
-                        0,
-                        Look::Secondary,
-                        Some("titlebar/refresh.svg"),
-                    )
-                    .when(!busy, |v| {
-                        v.on_click(cx.listener(|app, _, _, cx| app.request_device_checks(true, cx)))
-                    })
-                    .when(busy, |v| v.opacity(0.6).cursor_default()),
-                )
-            })
-            .child(
-                button("Add computer", 0, Look::Primary, Some("titlebar/plus.svg")).on_click(
-                    cx.listener(|app, _, _, cx| {
-                        app.open_app_modal_from_bridge(
-                            json!({"type":"open","modal":"remoteSetup","device":"computer"}),
-                            cx,
-                        )
-                    }),
-                ),
-            )
-            .child(self.page_menu(checks, trouble, cx))
-            .into_any_element();
-        let header = controls::top_bar(
-            controls::Back::None,
-            None,
-            None,
-            Some(actions),
-            Some("overview"),
-            cx,
-        );
+        let header = controls::top_bar(None, self.devices_actions(cx));
         let mut body = v_flex()
             .id("checks-report")
             .overflow_y_scroll()

@@ -25,7 +25,7 @@ type Remote = Option<GpuiRemoteGxserverRequestTarget>;
 
 /// Replaces each `[Image #N]` the user left in the text with its link, and adds the pictures the
 /// text never mentions at the end.
-pub(super) fn compose(text: &str, images: &[(u32, String)]) -> String {
+pub(crate) fn compose(text: &str, images: &[(u32, String)]) -> String {
     let mut out = text.trim().to_string();
     let mut missing = Vec::new();
     for (number, path) in images {
@@ -48,7 +48,7 @@ pub(super) fn compose(text: &str, images: &[(u32, String)]) -> String {
 }
 
 /// Gives a remote machine its own copy of each picture and answers the paths it saved them at.
-pub(super) async fn upload_images(
+pub(crate) async fn upload_images(
     remote: &Remote,
     project_id: &str,
     session_id: &str,
