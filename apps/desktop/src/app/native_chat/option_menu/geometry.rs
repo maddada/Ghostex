@@ -136,6 +136,26 @@ pub(super) fn row_value(row: &Value) -> Option<&str> {
 /// The gap `menu_key_cell` keeps before its key.
 const KEY_GAP: f32 = 8.0;
 
+/// The room `rows` need for their letters, added to a panel width that was picked for labels alone:
+/// the letters' column, and the arrow's beside a lettered row that has none.
+pub(super) fn letters_width(rows: &[Value]) -> f32 {
+    // The widest letter, a W.
+    const LETTER: f32 = 13.0;
+    let m = MenuMetrics::CONTEXT;
+    let letters = MenuRowLetters::new(rows, str::to_owned);
+    let mut lettered = rows
+        .iter()
+        .enumerate()
+        .filter(|(index, row)| row_hotkey(row).is_none() && letters.letter(*index, None).is_some())
+        .map(|(_, row)| row)
+        .peekable();
+    if lettered.peek().is_none() {
+        return 0.0;
+    }
+    let arrow = rows.iter().any(has_right_mark) && lettered.any(|row| !has_right_mark(row));
+    LETTER + KEY_GAP + m.row_gap + if arrow { m.icon + m.row_gap } else { 0.0 }
+}
+
 /// The width that shows every row of `rows` unclipped, with no floor or ceiling. `right_marks`:
 /// the menu has the arrow and tick column (`has_right_mark`).
 fn natural_width(rows: &[Value], right_marks: bool, appearance: &ChatAppearance, cx: &App) -> f32 {
