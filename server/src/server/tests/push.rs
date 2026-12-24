@@ -622,7 +622,9 @@ async fn push_token_store_never_exposes_tokens() {
             }
             continue;
         }
-        let text = String::from_utf8_lossy(&fs::read(&path).expect("read file")).into_owned();
+        let bytes =
+            fs::read(&path).unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
+        let text = String::from_utf8_lossy(&bytes).into_owned();
         if path == store {
             assert!(
                 !text.contains(TOKEN_A),

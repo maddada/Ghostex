@@ -1889,6 +1889,9 @@ mod tests {
 
     #[test]
     fn p2_only_possible_peer_rows_veto_access_and_name_the_blocker() {
+        // The check reads the process's registered computers, which other tests fill.
+        let _serial = crate::connected_computers::tests::serial();
+        crate::connected_computers::tests::reset();
         let dir = tempfile::tempdir().unwrap();
         let paths = crate::paths::get_gxserver_paths(Some(dir.path().to_owned()));
         let file = crate::shared_settings_file::shared_settings_path(&paths);
