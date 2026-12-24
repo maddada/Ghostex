@@ -1,4 +1,5 @@
 pub(crate) mod api_errors;
+pub(crate) mod asleep;
 pub(crate) mod autopilot;
 pub(crate) mod carry_on;
 pub(crate) mod claude_background;

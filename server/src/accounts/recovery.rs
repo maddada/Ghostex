@@ -106,7 +106,7 @@ pub(crate) const PAUSED_AFTER_RESTART: &str =
 /// Small margin past the reset time parsed from an agent's own limit message before sending
 /// Continue: clock times ("resets 3pm") only carry minute precision, so a full minute clears
 /// the boundary; relative durations ("resets in 30s") carry seconds.
-const NOTICE_CLOCK_RESET_MARGIN_SECS: i64 = 60;
+pub(super) const NOTICE_CLOCK_RESET_MARGIN_SECS: i64 = 60;
 const NOTICE_DURATION_RESET_MARGIN_SECS: i64 = 30;
 pub(crate) fn notice_reset_resume_at(
     reset: crate::session_chat_notice::NoticeReset,
@@ -288,6 +288,22 @@ pub(crate) struct Plan {
     coordinator: bool,
 }
 impl Plan {
+    pub(super) fn for_recovery(
+        project: String,
+        session: String,
+        claim: String,
+        prompt: Option<String>,
+        coordinator: bool,
+    ) -> Self {
+        Self {
+            project,
+            session,
+            claim,
+            prompt,
+            quota_wait: false,
+            coordinator,
+        }
+    }
     pub(super) fn for_quota_wait(
         project: String,
         session: String,
@@ -362,7 +378,7 @@ pub(crate) fn recovery_retries(
     let policy = launch::effective_policy(&registry, provider, session);
     policy.enabled && (usage_limit || policy.retry_errors)
 }
-fn time(value: Option<&Value>) -> Option<DateTime<Utc>> {
+pub(super) fn time(value: Option<&Value>) -> Option<DateTime<Utc>> {
     value
         .and_then(Value::as_str)
         .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
@@ -876,6 +892,14 @@ pub(crate) fn plan_session(
             }
             let row = repo.get_session(pid, sid)?.unwrap_or(row);
             save(state, repo, &row, recovery)?;
+        } else if old["lifecycleState"].as_str() == Some("sleeping") && super::asleep::waits(old) {
+            let Some(project) = repo.get_project(pid)? else {
+                return Ok(None);
+            };
+            let Some(provider) = launch::provider(&project, old) else {
+                return Ok(None);
+            };
+            return super::asleep::plan(state, db, repo, snapshot, &project, old, provider);
         }
         return Ok(None);
     }
@@ -1056,6 +1080,11 @@ pub(crate) fn plan_session(
                 .or(other),
         };
     let Some(mut notice) = notice else {
+        // A chat that slept through its wait and is awake again shows no sign of the limit.
+        if !working && super::asleep::waits(&session) {
+            drop(_gate);
+            return super::asleep::plan(state, db, repo, snapshot, &project, &session, provider);
+        }
         return Ok(None);
     };
     // CDXC:AgentProviders 2026-09-11 WHY:
@@ -1784,7 +1813,7 @@ pub(super) fn trusted_room(account: &DiscoveredAccount, model: &str) -> bool {
 ///
 /// CDXC:AgentProviders 2026-12-24 WHY:
 /// Accounts are read every two minutes at most, so when a chat runs into its limit the last reading usually still says 97% or so. With no other account free that counted as room: the chat was told "Continue" on the full account, was refused, and then waited for the reset the agent named, days for a 7d limit, without a card and without moving when another account had room. Only a reading taken after the limit says the account has room again.
-fn has_room(
+pub(super) fn has_room(
     account: &DiscoveredAccount,
     model: &str,
     limited_at: Option<DateTime<Utc>>,
@@ -1800,7 +1829,7 @@ fn has_room(
 ///
 /// CDXC:AgentProviders 2026-12-24 WHY:
 /// A chat that waits keeps its agent running, and Claude Swap leaves an account's login to the Claude that runs on it. That login expires after some hours and renews only when Claude next does something, so from then on the account's usage could not be read any more, and the chat, which waited for a reading with room, never went on after its reset. The first message there renews the login; if the account is still full after all, its agent says so and the wait starts again.
-fn limit_ran_out(
+pub(super) fn limit_ran_out(
     account: &DiscoveredAccount,
     model: &str,
     limited_at: Option<DateTime<Utc>>,
