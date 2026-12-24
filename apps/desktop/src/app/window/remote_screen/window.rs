@@ -305,6 +305,18 @@ fn refusal_words(code: &str) -> Option<&'static str> {
     })
 }
 
+/// The computer's report with the system it was viewed from, which only this side knows (no names:
+/// CDXC:RemoteScreen 2026-12-24 in server/src/remote_screen/report.rs).
+fn with_viewer(report: &str) -> String {
+    format!(
+        "{}\n\nViewed from:\n- System: {}, {}\n- Ghostex: {}\n",
+        report.trim_end(),
+        crate::crash_report::os_description(),
+        std::env::consts::ARCH,
+        crate::crash_report::APP_VERSION,
+    )
+}
+
 struct RemoteScreenWindowRoot {
     bar: Entity<ScreenBar>,
     /// Kept once opened, with the files it is moving, while `files_open` is off.
@@ -388,6 +400,24 @@ impl Render for RemoteScreenWindowRoot {
                 self.bar.update(cx, |bar, cx| bar.set_quality(quality, cx));
             }
         }
+        // The helper there ended by itself: say so, in place of a picture that stands still.
+        if self.error.is_none()
+            && let (Some(key), Some(started_at_ms)) =
+                (self.status_key.as_deref(), self.started_at_ms)
+            && let Some(problem) =
+                crate::app::remote_screen_state::remote_screen_stop_problem(key, started_at_ms)
+        {
+            self.error = Some(ScreenProblem::from_status(problem));
+            self._heartbeat = None;
+            #[cfg(not(target_os = "linux"))]
+            {
+                self.web_view = None;
+            }
+            #[cfg(target_os = "linux")]
+            {
+                self.native_viewer = None;
+            }
+        }
         let partial = self.partial.is_some() && !self.waiting && self.error.is_none();
         let strips = if locked { LOCKED_STRIP_HEIGHT } else { 0.0 }
             + if partial { PROBLEM_STRIP_HEIGHT } else { 0.0 };
@@ -454,7 +484,7 @@ impl Render for RemoteScreenWindowRoot {
         let copied = self.copied;
         let on_copy = |fix_steps: String| {
             cx.listener(move |root: &mut Self, _: &gpui::ClickEvent, _, cx| {
-                cx.write_to_clipboard(gpui::ClipboardItem::new_string(fix_steps.clone()));
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(with_viewer(&fix_steps)));
                 root.copied = true;
                 cx.notify();
             })
