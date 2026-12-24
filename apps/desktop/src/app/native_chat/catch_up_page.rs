@@ -445,6 +445,9 @@ impl NativeChatView {
                     }
                 }
                 cx.notify();
+                // The card may be drawn by the chat box's own host, which the line above leaves out:
+                // a browser slower than the card's growth then waited there for some other redraw.
+                this.redraw_deck(cx);
             });
         })
         .detach();
