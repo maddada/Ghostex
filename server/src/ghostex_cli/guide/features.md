@@ -2913,7 +2913,8 @@ pictures go to a coordinator: the one you name, the main coordinator of the proj
 you name, or the one Ghostex's Background model picks from your words and the app on
 your screen. When it could be several, the card asks "Which project is this for?";
 click one or say its name. After "Sent to …" you have ten seconds to press Undo; Open
-shows that coordinator. If there is no coordinator yet, start one first. A small tab
+shows that coordinator. Pausing Hey Ghostex or turning it off in those ten seconds
+stops the message too; the words stay in Past recordings. If there is no coordinator yet, start one first. A small tab
 at the edge of the screen shows that it listens: click it to pause or listen again,
 and drag it to another height, the other edge or another screen. While it is on, the
 microphone stays open, and only this computer listens: the sound is kept in memory

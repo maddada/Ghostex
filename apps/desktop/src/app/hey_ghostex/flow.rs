@@ -82,6 +82,8 @@ impl GhostexGpuiApp {
     }
 
     /// Opens or closes the microphone and the tab to match the setting, the pause and setup.
+    ///
+    /// CDXC:HeyGhostex 2026-12-24 DECISION: User, asked what happens to a message still in its ten seconds when Hey Ghostex is paused or turned off: "Do not send it. The words stay in Past recordings." The card used to go away while the message stayed in `Saved::waiting`, and it went to the coordinator at Ghostex's next start. Quitting is different (`release_hey_ghostex`): that message still goes out at the next start.
     pub(super) fn sync_hey_ghostex(&mut self, cx: &mut Context<Self>) {
         let hey = &mut self.hey_ghostex;
         let listen = hey.setup.is_some() || (hey.on && !hey.saved.paused);
@@ -91,7 +93,7 @@ impl GhostexGpuiApp {
             hey.warm_up = None;
             hey.problem = None;
             hey.checking = false;
-            self.end_hey_ghostex_talk(cx);
+            self.cancel_hey_ghostex(cx);
         } else if hey.listening.is_none() {
             let (events, mut heard) = futures::channel::mpsc::unbounded();
             let threshold = hey
@@ -120,10 +122,13 @@ impl GhostexGpuiApp {
         self.redraw_hey_ghostex(cx);
     }
 
-    /// The window that leads is closing or Ghostex quits: the microphone closes now.
+    /// The window that leads is closing or Ghostex quits: the microphone closes now. A message in its
+    /// ten seconds is kept for the next start (`send_hey_ghostex_left_over`), so the talk ends here
+    /// and not as a pause.
     pub(crate) fn release_hey_ghostex(&mut self, cx: &mut Context<Self>) {
         self.hey_ghostex.on = false;
         self.hey_ghostex.setup = None;
+        self.end_hey_ghostex_talk(cx);
         self.sync_hey_ghostex(cx);
     }
 
