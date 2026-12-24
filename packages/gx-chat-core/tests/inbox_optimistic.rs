@@ -1796,3 +1796,20 @@ fn a_press_on_a_replaced_approval_says_so_and_shows_the_new_one() {
     assert_eq!(cards[0]["code"], "rm -rf build");
     assert_eq!(cards[0]["status"], "open");
 }
+
+/// The short Inbox row says that Autopilot is on it while it decides, and nothing once it left
+/// the approval for the user.
+#[test]
+fn a_waiting_approval_says_when_autopilot_is_deciding() {
+    let mut host = TestHost::new("local");
+    let mut frame = waiting_thread("appr-1", "2026-12-24T13:22:55.000Z", "git push");
+    host.send_snapshot_frame(1, Some("agent-1"), frame.clone());
+    assert!(host.relayed_approvals()[0]["autopilot"].is_null());
+    for (state, deciding) in [("looking", true), ("supervisor", true), ("wontRun", false)] {
+        frame["coordinatorThreads"]["approvals"][0]["autopilot"] =
+            json!({ "state": state, "leave": true });
+        host.send_state_frame(frame.clone());
+        let line = host.relayed_approvals()[0]["autopilot"].clone();
+        assert_eq!(line["deciding"], deciding, "{state}: {line}");
+    }
+}
