@@ -297,7 +297,7 @@ impl NativeChatView {
             .child(row(
                 "Compact & Send",
                 compact_keys,
-                "Shrinks the chat's memory first, then sends. Use it when the ring is nearly full. Right-click Send for it too.",
+                "Shrinks the chat's memory first, then sends. Use it before a new task in a long chat. Right-click Send for it too.",
             ))
             .child(
                 div()

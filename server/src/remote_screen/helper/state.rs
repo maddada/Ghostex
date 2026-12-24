@@ -54,6 +54,23 @@ pub(crate) fn last_stop() -> Option<(RemoteScreenStopReason, u64)> {
     *LAST_STOP.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Why the helper ended by itself, while that is how the last session stopped, and when. Its log is
+/// read once for each stop.
+pub(crate) fn stop_problem(
+    paths: &crate::paths::GxserverPaths,
+) -> Option<(crate::remote_screen::diagnose::Problem, u64)> {
+    static READ: Mutex<Option<(crate::remote_screen::diagnose::Problem, u64)>> = Mutex::new(None);
+    let (reason, at) = last_stop()?;
+    if reason != RemoteScreenStopReason::HelperExited {
+        return None;
+    }
+    let mut read = READ.lock().unwrap_or_else(|e| e.into_inner());
+    if read.as_ref().is_none_or(|(_, read_at)| *read_at != at) {
+        *read = Some((super::launch::read_stopped_problem(paths), at));
+    }
+    read.clone()
+}
+
 pub(super) fn running() -> std::sync::MutexGuard<'static, Option<RunningHelper>> {
     RUNNING
         .lock()
