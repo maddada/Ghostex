@@ -46,7 +46,7 @@ const CODE_LIMIT: usize = 1000;
 pub(crate) enum Origin {
     /// A chat's sign-in card.
     Chat,
-    /// First-run setup, or Settings > Agents' private-profile row (`/api/agentSignIn`).
+    /// First-run setup (`/api/agentSignIn`).
     Setup,
     /// Settings > Accounts' Antigravity entry, on the computer or the paired phone.
     Settings,
@@ -125,7 +125,7 @@ impl Start {
 /// read it fresh first ([`signed_out_now`]) unless it is [`IfSignedIn::Start`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum IfSignedIn {
-    /// Start the login without asking (setup, the profile, Switch Google account, the chat card of
+    /// Start the login without asking (setup, Switch Google account, the chat card of
     /// an agent whose status is local).
     Start,
     /// Start nothing and answer signed in: Settings > Accounts' Sign in and an Antigravity chat
@@ -146,11 +146,6 @@ const SIGN_IN_STATE_UNKNOWN: &str =
 /// account runs: the switch belongs to the computer ([`hide_switch_from_phone`]).
 pub(crate) const SWITCH_ON_COMPUTER: &str =
     "Switch Google account is running on the computer. Finish or cancel it there.";
-
-/// What a start says while the other Antigravity sign-in (the user's own or the private
-/// profile's) is open.
-const OTHER_ANTIGRAVITY_SIGN_IN_OPEN: &str =
-    "Another Antigravity sign-in is open. Finish or cancel it first.";
 
 /// What Switch Google account says when agy ended its login at once, still signed in, without a
 /// sign-in page.
@@ -210,18 +205,6 @@ fn commands(agent_id: &str) -> Option<SignInCommands> {
             executable: "agy",
             status: &["models"],
             login: &["acp", "--login", "--cli_dir_name", "ghostex-acp"],
-            takes_code: true,
-            status_asks_account: true,
-        },
-        // The private profile's sign-in row (acp/antigravity_profile.rs): the same `agy acp
-        // --login`, run with the profile's config folder (`profile_environment`) and given
-        // `--gemini-dir` with it (`start`), so its page ends on the same code. No
-        // `--cli_dir_name`: inside the profile it would only rename a folder.
-        // CDXC:AgentProviders 2026-12-01 DECISION: Q231 ("Yes, on the computer only"): Settings > Agents' Private profile Sign in gets the same code box as Settings > Accounts, on this computer only (the route refuses the profile to phones).
-        crate::acp::antigravity_profile::SIGN_IN_AGENT => SignInCommands {
-            executable: "agy",
-            status: &["models"],
-            login: &["acp", "--login"],
             takes_code: true,
             status_asks_account: true,
         },
@@ -450,17 +433,11 @@ fn status_read_lock(agent_id: &str) -> Arc<Mutex<()>> {
 static START_LOCKS: LazyLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> =
     LazyLock::new(Default::default);
 
-/// CDXC:Security 2026-12-01 WHY: the user's own agy and the private profile keep their Google sign-in in the one keyring entry every agy on this computer shares, so their sign-ins share one start lock and only one of them runs at a time ([`OTHER_ANTIGRAVITY_SIGN_IN_OPEN`]).
 fn start_lock(agent_id: &str) -> Arc<Mutex<()>> {
-    let key = if is_antigravity(agent_id) {
-        "antigravity"
-    } else {
-        agent_id
-    };
     START_LOCKS
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .entry(key.to_string())
+        .entry(agent_id.to_string())
         .or_insert_with(|| Arc::new(Mutex::new(())))
         .clone()
 }
@@ -512,13 +489,6 @@ pub(crate) fn dispatch(
             )),
         };
     }
-    // The private profile answers for itself first: off, or on a computer that cannot run it,
-    // nothing is started or made (`profile_answer`).
-    if agent_id == crate::acp::antigravity_profile::SIGN_IN_AGENT {
-        if let Some(answer) = profile_answer(operation) {
-            return answer;
-        }
-    }
     match operation {
         Some("status") => Ok(status(state, &home, &agent_id, false)),
         Some("check") => Ok(status(state, &home, &agent_id, true)),
@@ -532,19 +502,6 @@ pub(crate) fn dispatch(
         Some("cancel") => {
             stop(&agent_id);
             Ok(status(state, &home, &agent_id, false))
-        }
-        // Sign out, for the private profile only: every other agent signs out in its own app.
-        // It deletes the profile's own account file and never runs agy's sign-out
-        // (antigravity_profile.rs `sign_out`); the status read after it asks agy whether it is
-        // signed in, as every check does.
-        Some("signOut") if agent_id == crate::acp::antigravity_profile::SIGN_IN_AGENT => {
-            stop(&agent_id);
-            crate::acp::antigravity_profile::sign_out(&home).map_err(bad)?;
-            READINGS
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&agent_id);
-            Ok(status(state, &home, &agent_id, true))
         }
         _ => Err(bad("Unknown agent sign-in operation.")),
     }
@@ -629,16 +586,6 @@ pub(crate) fn cancel_antigravity(on_phone: bool) -> Result<(), String> {
         let _ = killer.kill();
     }
     Ok(())
-}
-
-/// The other Antigravity sign-in than `agent_id`'s (the user's own agy and the private profile),
-/// `None` for any other agent.
-fn other_antigravity(agent_id: &str) -> Option<&'static str> {
-    match agent_id {
-        "antigravity" => Some(crate::acp::antigravity_profile::SIGN_IN_AGENT),
-        crate::acp::antigravity_profile::SIGN_IN_AGENT => Some("antigravity"),
-        _ => None,
-    }
 }
 
 /// Whether the agent reads signed out now (`Ok(true)`) or signed in (`Ok(false)`), from a fresh
@@ -736,72 +683,8 @@ fn update_needed(home: &Path, agent_id: &str) -> Option<String> {
     crate::acp::startup_error::antigravity_update_needed(text.as_deref())
 }
 
-/// The user's own agy, or the private profile's.
 fn is_antigravity(agent_id: &str) -> bool {
-    agent_id == "antigravity" || agent_id == crate::acp::antigravity_profile::SIGN_IN_AGENT
-}
-
-/// What `/api/agentSignIn` answers for the private profile without doing any work: `off` while
-/// the switch is off (Settings asks again when its own switch says on: the saved setting may not
-/// have reached gxserver yet), or `unavailable` with why this computer cannot run the profile.
-fn profile_idle(off: bool, unavailable: Option<&str>) -> Value {
-    json!({
-        "agentId": crate::acp::antigravity_profile::SIGN_IN_AGENT,
-        "signedIn": null,
-        "signingIn": false,
-        "signInUrl": null,
-        "signInFailed": false,
-        "needsUpdate": null,
-        "off": off,
-        "unavailable": unavailable,
-    })
-}
-
-/// CDXC:Security 2026-11-30 WHY:
-/// The security review of PR #888 found that the profile's `status` and `check` made the profile's folders, linked every entry of the user's config folder into it and started agy, for any local caller and with the switch off. Now every operation on the profile is the user's on this computer (route_http/agents.rs), and here: while the switch is off, or on a computer that cannot run the profile (not Linux, or no keyring for agy to keep the sign-in in: antigravity_profile.rs `keyring_problem`), `status` and `check` answer "cannot tell" with the reason and `start` is refused, and no folder is made and no agy runs. Sign out and Cancel are let through: they only stop a sign-in started here and delete the profile's own account file. `None` hands the operation on.
-fn profile_answer(operation: Option<&str>) -> Option<Result<Value, DomainStateError>> {
-    use crate::acp::antigravity_profile as profile;
-    if !matches!(operation, Some("status" | "check" | "start")) {
-        return None;
-    }
-    let starting = operation == Some("start");
-    let unavailable = if !profile::supported_here() {
-        Some("Antigravity's private profile works only on Linux.")
-    } else if !profile::turned_on() {
-        if starting {
-            return Some(Err(bad(
-                "Turn on Private profile in Settings > Agents > Antigravity first.",
-            )));
-        }
-        return Some(Ok(profile_idle(true, None)));
-    } else {
-        profile::keyring_problem()
-    };
-    unavailable.map(|reason| {
-        if starting {
-            Err(bad(reason))
-        } else {
-            Ok(profile_idle(false, Some(reason)))
-        }
-    })
-}
-
-/// CDXC:Security 2026-11-30 WHY:
-/// What the private profile's sign-in and sign-in check change about the agy they run: agy gets the profile's config folder (where it keeps which Google account is its own) and none of the inherited Google or agy variables (acp/antigravity_profile.rs `environment`). The sign-in is `agy acp --login` given the profile's `--gemini-dir` too (`start`); the check is `agy models`, which takes no `--gemini-dir`, so for those seconds agy reads the user's own `.gemini` (its MCP servers start, as at every agy start), and no turn runs. The token itself is the one keyring entry every agy on this computer shares (the 2026-11-30 note in acp/antigravity_profile.rs), so a sign-in here signs the user's own agy in too; that is why the profile is refused where agy would use a token file instead, and why its sign-out is not agy's. Only a sign-in makes the profile's folders (`prepare`); the check never does, and asks the user's own agy while the profile's agy has no config folder yet. `None` for every other agent; `Some(Err)` when the folders cannot be made, and then nothing is run.
-fn profile_environment(
-    home: &Path,
-    agent_id: &str,
-    prepare: bool,
-) -> Option<Result<(Vec<std::ffi::OsString>, (&'static str, std::path::PathBuf)), String>> {
-    if agent_id != crate::acp::antigravity_profile::SIGN_IN_AGENT {
-        return None;
-    }
-    if prepare {
-        if let Err(error) = crate::acp::antigravity_profile::prepare(home) {
-            return Some(Err(error.to_string()));
-        }
-    }
-    Some(Ok(crate::acp::antigravity_profile::environment(home)))
+    agent_id == "antigravity"
 }
 
 /// Whether a sign-in started here is still running for the agent.
@@ -1157,12 +1040,6 @@ pub(crate) fn send_code(
     code: &str,
     on_phone: bool,
 ) -> Result<(), DomainStateError> {
-    // The private profile takes a code only where it could start (`profile_answer`).
-    if agent_id == crate::acp::antigravity_profile::SIGN_IN_AGENT {
-        if let Some(Err(error)) = profile_answer(Some("start")) {
-            return Err(error);
-        }
-    }
     let pasted = code;
     let code = code_from_paste(agent_id, code);
     if code.is_empty() {
@@ -1345,14 +1222,6 @@ fn has_saved_account(state: &AppState, agent_id: &str) -> bool {
 /// What the CLI's own status command says, `None` when it cannot say (not installed, no status
 /// command, too slow, or output it cannot read).
 pub(crate) fn read_signed_in(home: &Path, agent_id: &str) -> Option<bool> {
-    // The private profile before anything made its config folder: the check makes no folder, and
-    // the profile uses this computer's Antigravity sign-in, so the answer is the user's own agy's
-    // (the 2026-11-30 note in acp/antigravity_profile.rs).
-    if agent_id == crate::acp::antigravity_profile::SIGN_IN_AGENT
-        && !crate::acp::antigravity_profile::has_config_folder(home)
-    {
-        return read_signed_in(home, "antigravity");
-    }
     let commands = commands(agent_id)?;
     let executable = crate::accounts::helpers::probe_executable(home, commands.executable)?;
     // No status command: the CLI's own state file says who is signed in.
@@ -1370,13 +1239,6 @@ pub(crate) fn read_signed_in(home: &Path, agent_id: &str) -> Option<bool> {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
-    if let Some(profile) = profile_environment(home, agent_id, false) {
-        let (dropped, (key, value)) = profile.ok()?;
-        for name in dropped {
-            command.env_remove(name);
-        }
-        command.env(key, value);
-    }
     let (success, text) = output_within(command, STATUS_LIMIT)?;
     parse_status(agent_id, success, &text)
 }
@@ -1388,7 +1250,7 @@ fn parse_status(agent_id: &str, success: bool, text: &str) -> Option<bool> {
             let status: Value = serde_json::from_str(text[start..].trim()).ok()?;
             status.get("loggedIn").and_then(Value::as_bool)
         }
-        "antigravity" | crate::acp::antigravity_profile::SIGN_IN_AGENT => {
+        "antigravity" => {
             if text.to_ascii_lowercase().contains("sign in") {
                 Some(false)
             } else {
@@ -1448,16 +1310,9 @@ fn output_within(mut command: std::process::Command, limit: Duration) -> Option<
 /// code pasted where any of them shows finishes it. A start that brings what to do once signed in
 /// hands it to the running one when that has none. Switch Google account is refused while one runs
 /// ([`SIGN_IN_OPEN`]); no other start joins a running Switch, which stays the computer Settings'
-/// ([`SWITCH_ON_COMPUTER`]); and any start is refused while the other Antigravity sign-in runs.
+/// ([`SWITCH_ON_COMPUTER`]).
 fn reuse_running(agent_id: &str, how: &mut Start, kind: Kind) -> Result<bool, DomainStateError> {
     let mut sign_ins = SIGN_INS.lock().unwrap_or_else(|e| e.into_inner());
-    if other_antigravity(agent_id).is_some_and(|other| {
-        sign_ins
-            .get(other)
-            .is_some_and(|sign_in| sign_in.finished.is_none())
-    }) {
-        return Err(bad(OTHER_ANTIGRAVITY_SIGN_IN_OPEN));
-    }
     let Some(running) = sign_ins
         .get_mut(agent_id)
         .filter(|sign_in| sign_in.finished.is_none())
@@ -1505,11 +1360,6 @@ fn start(home: &Path, agent_id: &str, mut how: Start) -> Result<bool, DomainStat
     let how_switching = how.switching;
     let mut command = CommandBuilder::new(executable);
     command.args(arguments);
-    // The profile's login keeps its account choice in the profile's own config folder.
-    if agent_id == crate::acp::antigravity_profile::SIGN_IN_AGENT {
-        command.arg("--gemini-dir");
-        command.arg(crate::acp::antigravity_profile::gemini_dir(home));
-    }
     command.cwd(home);
     command.env("TERM", "xterm-256color");
     if browser_off {
@@ -1532,13 +1382,6 @@ fn start(home: &Path, agent_id: &str, mut how: Start) -> Result<bool, DomainStat
                 ),
             );
         }
-    }
-    if let Some(profile) = profile_environment(home, agent_id, true) {
-        let (dropped, (key, value)) = profile.map_err(bad)?;
-        for name in dropped {
-            command.env_remove(name);
-        }
-        command.env(key, value);
     }
     let pair = native_pty_system()
         .openpty(PtySize {

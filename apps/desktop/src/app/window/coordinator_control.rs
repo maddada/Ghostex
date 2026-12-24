@@ -202,19 +202,7 @@ fn changes(path: &str, a: &Value, b: &Value, out: &mut Vec<(String, String, Stri
             return;
         }
         let key = trimmed.trim_start_matches("config  ");
-        let label = if key == "freshChatRollover" {
-            "Fresh-chat rollover".to_string()
-        } else {
-            key.to_string()
-        };
-        let format_value = |value: &Value| {
-            if key == "freshChatRollover" && value.is_null() {
-                "Off (default)".to_string()
-            } else {
-                summary(value)
-            }
-        };
-        out.push((label, format_value(a), format_value(b)))
+        out.push((key.to_string(), summary(a), summary(b)))
     }
 }
 
@@ -1450,47 +1438,6 @@ impl ControlPanel {
                     ));
                 }
                 body = body.children(fields::settings_section(&p, "", None, None, checks));
-                let default_rollover = d["freshChatRollover"].as_bool().unwrap_or(false);
-                let rollover_on = effective(&c, &d, "freshChatRollover")
-                    .as_bool()
-                    .unwrap_or(false);
-                let next_rollover = !rollover_on;
-                let rollover_switch = fields::SwitchControl::new(
-                    gpui::ElementId::Name("fresh-chat-rollover".into()),
-                    "Fresh-chat rollover".into(),
-                    rollover_on,
-                    None,
-                    fields::settings_switch(&p, rollover_on, false),
-                    Some(bind_press(cx, move |this: &mut Self, _, cx| {
-                        this.draft["config"]["freshChatRollover"] =
-                            if next_rollover == default_rollover {
-                                Value::Null
-                            } else {
-                                json!(next_rollover)
-                            };
-                        this.reset();
-                        cx.notify();
-                    })),
-                );
-                let rollover_row = fields::editor_switch_row(
-                    &p,
-                    "fresh-chat-rollover",
-                    RowSpec::new("Fresh-chat rollover")
-                        .experimental()
-                        .always_show_info()
-                        .description(
-                            "When this coordinator's chat gets long, it starts a fresh one instead of compacting. The fresh chat gets your last 15 or so messages, the open work items and its rules. Your earlier chat stays above a thin line, so you can still scroll up to it.\n\nWhy: compacting makes the agent read the whole chat again and write a summary of it. A fresh chat skips that, so it's faster, uses less of your plan and starts out small. If it can't start one, it compacts as usual. Off by default.",
-                        )
-                        .stacked(self.stacked),
-                    rollover_switch,
-                );
-                body = body.children(fields::settings_section(
-                    &p,
-                    "Experimental",
-                    None,
-                    None,
-                    vec![rollover_row],
-                ));
                 let mut recent = Vec::new();
                 for change in rows(&self.data["changes"].clone()) {
                     let number = change["number"].clone();

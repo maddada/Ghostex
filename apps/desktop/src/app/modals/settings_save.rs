@@ -22,7 +22,7 @@ thread_local! {
 /// Whether `next` differs from `previous` in the Settings window's own memory and in nothing else.
 /// An identical save is not one: a caller may save unchanged settings to have the refresh re-read
 /// something kept outside them (the terminal config an import just wrote).
-fn only_settings_window_memory_changed(
+pub(in crate::app) fn only_settings_window_memory_changed(
     previous: &Map<String, Value>,
     next: &Map<String, Value>,
 ) -> bool {
@@ -272,7 +272,7 @@ impl GhostexGpuiApp {
     }
 
     /// What one window refreshes after a settings save, in whichever window the save came from.
-    fn refresh_gpui_window_settings_consumers(
+    pub(in crate::app) fn refresh_gpui_window_settings_consumers(
         &mut self,
         settings_snapshot: &shared_settings::SharedSidebarSettingsSnapshot,
         cx: &mut gpui::Context<Self>,

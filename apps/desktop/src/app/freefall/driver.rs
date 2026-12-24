@@ -15,6 +15,8 @@ use serde_json::Value;
 pub(crate) struct DriverLaunch {
     pub(crate) path: String,
     pub(crate) brain_url: String,
+    /// Proves to the brain that this is the app that started it (server/src/freefall/brain.rs).
+    pub(crate) owner_token: String,
     pub(crate) input_mode: String,
     pub(crate) allow_drive: bool,
     pub(crate) target_app: Option<String>,
@@ -40,6 +42,9 @@ impl Driver {
         crate::restore_wayland_display_for_process_command(&mut command);
         command
             .args(["--brain", &launch.brain_url, "--mode", &launch.input_mode])
+            // In the environment, not an argument every program on this computer can read.
+            .env("FREEFALL_OWNER_TOKEN", &launch.owner_token)
+            .env("FREEFALL_OWNER_BRAIN", &launch.brain_url)
             .args(["--live-provider", &launch.live_model])
             .args(["--start", if launch.start_live { "live" } else { "ask" }])
             .stdin(Stdio::piped())

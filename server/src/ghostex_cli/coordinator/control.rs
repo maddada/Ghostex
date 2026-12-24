@@ -70,7 +70,7 @@ pub(super) fn panel(parsed: &ParsedArgs) -> CliResult<()> {
     Ok(())
 }
 
-/// `{"fresh-chat-rollover": "off (default)", ...}`: this is read before every launch, so it stays
+/// `{"work-items": "on (default)", ...}`: this is read before every launch, so it stays
 /// short. `--json` has the defaults and who may change each one.
 fn settings_summary(settings: &Value) -> Value {
     settings
@@ -160,7 +160,7 @@ fn direct(row: &Value, op: &str, parsed: &ParsedArgs, flags: &Flags) -> CliResul
     Ok(())
 }
 
-/// "3. Fresh-chat rollover: off to on, by the coordinator, 2026-12-24T14:05:00.000Z (undone by the user)".
+/// "3. Work items: on to off, by the coordinator, 2026-12-24T14:05:00.000Z (undone by the user)".
 fn change_line(change: &Value) -> String {
     let who = |by: &str| {
         if by == "you" {

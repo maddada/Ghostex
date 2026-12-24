@@ -1209,24 +1209,30 @@ impl SettingsStore {
 
     /// The Claude rows this computer has no use for (CDXC:Settings 2026-12-24 DECISION in
     /// server/src/agents/claude_rows_shown.rs): Use a 1-hour prompt cache on a subscription, and
-    /// Read live status while nothing runs Claude Terminal-based. gxserver's answer decides
+    /// Read live status while nothing runs Claude Terminal-based, and Use agent hooks while
+    /// nothing runs Claude, Codex or OpenCode Terminal-based. gxserver's answer decides
     /// ([`refresh_claude_rows`]); one that predates it hides neither. A changed row stays.
     fn hidden_claude_rows(&self) -> Vec<&'static str> {
         let Some(answer) = self.host_payload(CLAUDE_ROWS_PAYLOAD) else {
             return Vec::new();
         };
         let no = |field: &str| answer.get(field).and_then(Value::as_bool) == Some(false);
-        let claude_is_native = super::tabs::agents::model::session_mode_native(
-            &self.value("agentSessionMode"),
-            &self.value("agentAcpMode"),
-            "claude",
-        );
+        let (modes, acp_modes) = (self.value("agentSessionMode"), self.value("agentAcpMode"));
+        let native = |agent: &str| {
+            super::tabs::agents::model::session_mode_native(&modes, &acp_modes, agent)
+        };
         let mut keys = Vec::new();
         if no("paysByToken") && !self.is_modified("claudeOneHourPromptCache") {
             keys.push("claudeOneHourPromptCache");
         }
-        if claude_is_native && no("terminalChatOpen") && !self.is_modified("readAgentLiveStatus") {
+        if native("claude") && no("terminalChatOpen") && !self.is_modified("readAgentLiveStatus") {
             keys.push("readAgentLiveStatus");
+        }
+        if ["claude", "codex", "opencode"].into_iter().all(native)
+            && no("hookFreeTerminalChatOpen")
+            && !self.is_modified("useAgentHooks")
+        {
+            keys.push("useAgentHooks");
         }
         keys
     }

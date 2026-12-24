@@ -26,6 +26,23 @@ use crate::constants::{GXSERVER_PROTOCOL_HEADER, GXSERVER_PROTOCOL_VERSION};
 pub const NATIVE_CLAUDE_SESSION_START_COMMAND: &str = "acp-claude-session-start";
 pub const READ_SESSION_START_CONTEXT_ENDPOINT: &str = "/api/readSessionStartContext";
 
+/// What a coordinator's compaction is told to keep: Claude Code adds a `PreCompact` hook's output
+/// to its instructions for the summary, its automatic compactions and Quick Compact's prepared
+/// ones included.
+///
+/// CDXC:Coordinators 2026-12-24 DECISION:
+/// User (Q2585 "Yes, automatic"): "When it compacts, Ghostex tells it to keep your instructions in your words, with the reason." A coordinator's "Codex on one computer only, because Neon isn't signed in there" had lost its reason over four summaries and come out as "use Codex". Its rules and memory notes come back by themselves (coordinators/playbook.rs `rules_after_compaction`), so the summary leaves them out. Codex takes no instructions for a compaction.
+pub(crate) const COORDINATOR_COMPACT_INSTRUCTIONS: &str = "This chat is a Ghostex coordinator. Keep every instruction and decision the user gave that still holds, in the user's own words, with its date and its reason; an exception stays an exception, with the reason it was made. When the user changed their mind, keep only the newest. Keep every safety or security limit that is not a memory note. Leave out the coordinator playbook, how to use Ghostex's commands, and the memory notes: Ghostex shows the current ones again right after this.";
+
+/// `text` without the receipt Claude Code prints for that hook under `/compact`'s output, which
+/// would show the instructions in the chat as a raw command row.
+pub(crate) fn without_compact_receipt(text: &str) -> Option<String> {
+    let end = text.find(COORDINATOR_COMPACT_INSTRUCTIONS)?;
+    let start = text[..end].rfind("PreCompact [")?;
+    let rest = &text[end + COORDINATOR_COMPACT_INSTRUCTIONS.len()..];
+    Some(format!("{}{rest}", &text[..start]))
+}
+
 const STDIN_READ_TIMEOUT: Duration = Duration::from_millis(1000);
 const HTTP_TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -36,19 +53,10 @@ pub(crate) fn hook_settings_value() -> Option<Value> {
     let exe = env::current_exe().ok()?;
     let command = hook_command_for_executable(&exe);
     let timeout = if cfg!(windows) { 30 } else { 5 };
-    Some(json!({
-        "SessionStart": [
-            {
-                "hooks": [
-                    {
-                        "type": "command",
-                        "command": command,
-                        "timeout": timeout,
-                    }
-                ]
-            }
-        ]
-    }))
+    let hook = json!([{
+        "hooks": [{ "type": "command", "command": command, "timeout": timeout }]
+    }]);
+    Some(json!({ "SessionStart": hook, "PreCompact": hook }))
 }
 
 #[cfg(not(windows))]
@@ -73,7 +81,19 @@ fn hook_command_for_executable(executable: &Path) -> String {
 /// `hookSpecificOutput.additionalContext`) and exits 0 so a transient gxserver hiccup never blocks
 /// Claude startup, `/compact`, or `/clear`.
 pub fn run() -> anyhow::Result<()> {
-    if let Some(context) = fetch_context_from_stdin_and_env() {
+    let payload = read_stdin_json();
+    if payload
+        .as_ref()
+        .is_some_and(|payload| payload["hook_event_name"] == "PreCompact")
+    {
+        let coordinator = env::var(crate::coordinators::COORDINATOR_ROLE_ENV)
+            .is_ok_and(|role| role == "coordinator");
+        if coordinator {
+            println!("{COORDINATOR_COMPACT_INSTRUCTIONS}");
+        }
+        return Ok(());
+    }
+    if let Some(context) = fetch_context(payload) {
         let output = json!({
             "continue": true,
             "hookSpecificOutput": {
@@ -88,14 +108,13 @@ pub fn run() -> anyhow::Result<()> {
     Ok(())
 }
 
-fn fetch_context_from_stdin_and_env() -> Option<String> {
+fn fetch_context(payload: Option<Value>) -> Option<String> {
     if env::var("GHOSTEX_INTERNAL_PROMPT_GENERATION").as_deref() == Ok("1")
         || env::var("GHOSTEX_INTERNAL_TITLE_GENERATION").as_deref() == Ok("1")
     {
         return None;
     }
 
-    let payload = read_stdin_json();
     let source = payload
         .as_ref()
         .and_then(|v| v.get("source"))
