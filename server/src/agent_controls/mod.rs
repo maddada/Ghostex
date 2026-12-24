@@ -36,6 +36,10 @@ type Result<T> = std::result::Result<T, DomainStateError>;
 
 const LIST_LIMIT: usize = 50;
 const APP_TIMEOUT_MS: u64 = 8_000;
+/// How long a saved value may take to show: the app answers a save before its file reaches the
+/// copy gxserver reads in WSL.
+const SHOWS_WITHIN: std::time::Duration = std::time::Duration::from_secs(2);
+const LOOK_AGAIN_AFTER: std::time::Duration = std::time::Duration::from_millis(100);
 
 fn bad(message: impl Into<String>) -> DomainStateError {
     DomainStateError::bad_request(message.into())
@@ -136,11 +140,25 @@ pub(crate) fn note_panel_switch(
     );
 }
 
+/// What `target` reads as once it no longer reads as `old`; `old` when it still does after a while.
+async fn read_changed(state: &Arc<AppState>, target: &Target, old: &Value) -> Result<Value> {
+    let give_up = std::time::Instant::now() + SHOWS_WITHIN;
+    loop {
+        let now = target.read(state).await?;
+        if now != *old || std::time::Instant::now() >= give_up {
+            return Ok(now);
+        }
+        tokio::time::sleep(LOOK_AGAIN_AFTER).await;
+    }
+}
+
 /// The settings an agent is about to save through the ordinary settings save, as they were.
 pub(crate) struct SettingsBefore {
     author: Author,
     keys: Vec<String>,
     before: Value,
+    /// Whether the save asks for another value than the saved one.
+    differs: bool,
     _changing: tokio::sync::MutexGuard<'static, ()>,
 }
 
@@ -150,11 +168,13 @@ pub(crate) async fn settings_before(
     patch: Option<&Value>,
 ) -> Option<SettingsBefore> {
     let author = author(state, caller)?;
-    let keys: Vec<String> = patch?.as_object()?.keys().cloned().collect();
+    let patch = patch?.as_object()?;
+    let keys: Vec<String> = patch.keys().cloned().collect();
     let changing = CHANGING.lock().await;
     let before = target::saved_settings(state, &keys);
     Some(SettingsBefore {
         author,
+        differs: patch.iter().any(|(key, value)| before[key] != *value),
         keys,
         before,
         _changing: changing,
@@ -176,9 +196,18 @@ fn plain_value(value: &Value) -> Option<String> {
 
 impl SettingsBefore {
     /// Lists the settings whose saved value is another one now.
-    pub(crate) fn saved(self, state: &AppState) {
-        let Ok(db) = open_db(state) else { return };
-        let after = target::saved_settings(state, &self.keys);
+    pub(crate) async fn saved(self, state: &Arc<AppState>) {
+        let saved = Target::Settings {
+            keys: self.keys.clone(),
+        };
+        let after = if self.differs {
+            read_changed(state, &saved, &self.before).await
+        } else {
+            saved.read(state).await
+        };
+        let (Ok(after), Ok(db)) = (after, open_db(state)) else {
+            return;
+        };
         let catalog = ghostex_settings_catalog::help::catalog();
         for key in self.keys {
             let (was, now) = (&self.before[&key], &after[&key]);
@@ -345,6 +374,15 @@ async fn undo(
             crate::collab_shim::http::performed(state, caller, grant, written.is_ok());
         }
         written?;
+        // Only what really went back counts as undone; otherwise it can be tried again.
+        if read_changed(state, &target, &change.after)
+            .await
+            .is_ok_and(|now| now == change.after)
+        {
+            return Err(bad(
+                "It could not be saved, so nothing was undone. Try again.",
+            ));
+        }
     }
     let by = author(state, caller).map_or_else(|| "you".to_string(), |author| author.title);
     let db = open_db(state)?;
@@ -544,19 +582,12 @@ async fn change(
     }
     written?;
     // What it reads as once saved, which is what an undo compares with.
-    let after = plan
-        .target
-        .read(state)
+    let after = read_changed(state, &plan.target, &before)
         .await
         .unwrap_or_else(|_| plan.value.clone());
-    let after = match plan.target {
-        // The app may still be writing the file.
-        Target::Settings { .. } if after == before => plan.value.clone(),
-        _ if after == before => {
-            return Err(bad("Ghostex kept it as it was, so nothing changed."));
-        }
-        _ => after,
-    };
+    if after == before {
+        return Err(bad("Ghostex kept it as it was, so nothing changed."));
+    }
     let number = note(
         &*open_db(state)?,
         author(state, caller).as_ref(),

@@ -918,7 +918,7 @@ pub(crate) async fn handle_renderer_command_http(
             })
     };
     if let (Some(before), Ok(_)) = (settings_before, &answer) {
-        before.saved(state);
+        before.saved(state).await;
     }
     if let Some((kind, url)) = &logged_open {
         crate::browser_agent_limits::record_agent_open(
