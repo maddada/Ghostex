@@ -319,6 +319,9 @@ fn answer_commands(session: Option<&Value>, chat: &str) -> String {
                 deny.to_string().replace('\'', "'\\''"),
             )
         }
+        Some(prompt) if crate::model_switch_question::is_model_switch_question(&prompt) => {
+            "A safety check stopped Claude, and only the user answers what happens next: tell the user.".to_string()
+        }
         Some(SessionChatInteractivePrompt::Question { .. }) => format!(
             "Answer: `ghostex answer-session-chat-prompt {chat} --answer-json '{{\"kind\":\"question\",\"selections\":[{{\"indices\":[0]}}]}}'`, one selection per question in order (`indices` are the options you pick, from 0; `{{\"other\":\"<text>\"}}` for a written answer)."
         ),

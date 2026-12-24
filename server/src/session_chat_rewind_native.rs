@@ -148,7 +148,79 @@ async fn rewind_claude(
     // No start time: a restarted Claude Code loads only what follows the latest compaction, so a
     // prompt above one is refused (`beforeCompaction`) instead of a resume point Claude can't find.
     let rewind_target = resolve_rewind_target(&path, message_id, None, None)?;
-    let previous = session_chat_pending_rewind(&path);
+    let warning = rewind_claude_to(state, target, &path, rewind_target.leaf_id.clone()).await?;
+    Ok(json!({
+        "ok": true,
+        "warning": warning,
+        "targetMessageId": rewind_target.message_id,
+        "leafId": rewind_target.leaf_id,
+    }))
+}
+
+/// How long a turn that was just ended may take to settle before Claude goes back.
+const SETTLE_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Whether this chat is going back right now: a message sent into it waits until it has.
+pub(crate) fn rewind_in_flight(project_id: &str, session_id: &str) -> bool {
+    let key = format!("{project_id}|{session_id}");
+    REWINDS_IN_FLIGHT
+        .get()
+        .and_then(|in_flight| in_flight.lock().ok())
+        .is_some_and(|in_flight| in_flight.contains(&key))
+}
+
+/// Ends what a Native Claude chat waits on with `end_turn`, then makes Claude forget everything
+/// after the row `leaf_id` (`None`: everything). For a stop by a safety check
+/// (model_switch_question/take_back.rs), where the row can lie inside a turn.
+pub(crate) async fn go_back_to(
+    state: &AppState,
+    target: &SessionChatSendTarget,
+    leaf_id: Option<String>,
+    end_turn: impl std::future::Future<Output = Result<(), DomainStateError>>,
+) -> Result<(), DomainStateError> {
+    let path = claude_transcript_path(&target.session)?;
+    let Some(_guard) = RewindInFlightGuard::claim(&target.project_id, &target.session_id) else {
+        return Err(agent_busy("This chat is already going back."));
+    };
+    end_turn.await?;
+    let started = std::time::Instant::now();
+    let warning = loop {
+        match rewind_claude_to(state, target, &path, leaf_id.clone()).await {
+            Err(error) if error.code == "agentBusy" && started.elapsed() < SETTLE_TIMEOUT => {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            other => break other?,
+        }
+    };
+    crate::session_chat_follower::request_session_chat_resnapshot(
+        state,
+        &target.project_id,
+        &target.session_id,
+    );
+    log_session_chat_rewind(
+        LogLevel::Info,
+        "sessionChatRewound",
+        json!({
+            "projectId": target.project_id,
+            "sessionId": target.session_id,
+            "leafId": leaf_id,
+            "warning": warning,
+            "agent": "claude",
+            "native": true,
+        }),
+        None,
+    );
+    Ok(())
+}
+
+/// Restarts Claude at the row `leaf_id`; the answer is a warning for the user, if any.
+async fn rewind_claude_to(
+    state: &AppState,
+    target: &SessionChatSendTarget,
+    path: &Path,
+    leaf_id: Option<String>,
+) -> Result<Option<String>, DomainStateError> {
+    let previous = session_chat_pending_rewind(path);
     let record = |path: &Path| -> Result<(), DomainStateError> {
         let cutoff_offset = std::fs::metadata(path)
             .map_err(|error| {
@@ -160,35 +232,29 @@ async fn rewind_claude(
         set_session_chat_pending_rewind(
             path,
             SessionChatPendingRewind {
-                leaf_id: rewind_target.leaf_id.clone(),
+                leaf_id: leaf_id.clone(),
                 cutoff_offset,
                 set_at_ms: chrono::Utc::now().timestamp_millis(),
             },
         );
         Ok(())
     };
-    record(&path)?;
-    let answer = match ask_host(
-        target,
-        json!({ "leafId": rewind_target.leaf_id }),
-        "Claude Code",
-    )
-    .await
-    {
+    record(path)?;
+    let answer = match ask_host(target, json!({ "leafId": leaf_id }), "Claude Code").await {
         Ok(answer) => answer,
         Err(error) => {
             match previous {
-                Some(previous) => set_session_chat_pending_rewind(&path, previous),
-                None => crate::session_chat_rewind_state::clear_session_chat_pending_rewind(&path),
+                Some(previous) => set_session_chat_pending_rewind(path, previous),
+                None => crate::session_chat_rewind_state::clear_session_chat_pending_rewind(path),
             }
             return Err(error);
         }
     };
     let mut warning = None;
-    if rewind_target.leaf_id.is_some() {
+    if leaf_id.is_some() {
         // Anything Claude wrote while loading is not an answer to the rewind; only the next
         // prompt is.
-        record(&path)?;
+        record(path)?;
     } else {
         // Before the first prompt there is no row to resume at: the host started an empty
         // conversation under a new id, which the chat follows from here.
@@ -215,12 +281,7 @@ async fn rewind_claude(
             );
         }
     }
-    Ok(json!({
-        "ok": true,
-        "warning": warning,
-        "targetMessageId": rewind_target.message_id,
-        "leafId": rewind_target.leaf_id,
-    }))
+    Ok(warning)
 }
 
 /// Codex: `thread/revert` writes a replacement rollout under the same thread id; check it holds

@@ -118,6 +118,7 @@ pub(crate) mod machine_integrations;
 pub(crate) mod managed_tools;
 pub(crate) mod media;
 pub(crate) mod memory_guard;
+pub(crate) mod model_switch_question;
 pub mod multi_repo;
 pub(crate) mod native_mode_default;
 pub mod navigation_history;

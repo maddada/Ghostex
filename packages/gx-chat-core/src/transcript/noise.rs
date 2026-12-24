@@ -1013,6 +1013,7 @@ pub fn is_setting_status(message: &ChatMessage) -> bool {
     message.role == ChatRole::System
         && message.source == ChatSource::Transcript
         && (crate::transcript::model_change::model_change_label(message).is_some()
+            || crate::transcript::helper_stops::helper_stop_label(message).is_some()
             || setting_status_label(message, js_trim(&joined_text(&message.blocks))).is_some())
 }
 
@@ -1070,7 +1071,9 @@ pub fn classify_suppressed_turn(message: &ChatMessage) -> Option<SuppressedTurn>
             tone: Some(tone),
         });
     }
-    if let Some(label) = crate::transcript::model_change::model_change_label(message) {
+    if let Some(label) = crate::transcript::model_change::model_change_label(message)
+        .or_else(|| crate::transcript::helper_stops::helper_stop_label(message))
+    {
         return Some(SuppressedTurn::Status {
             label,
             tone: Some("neutral"),
@@ -1375,7 +1378,9 @@ pub fn suppressed_turn_presentation(message: &ChatMessage) -> Value {
             "tone": tone,
         });
     }
-    if let Some(row) = crate::transcript::model_change::presentation(message) {
+    if let Some(row) = crate::transcript::model_change::presentation(message)
+        .or_else(|| crate::transcript::helper_stops::presentation(message))
+    {
         return row;
     }
     if kind == "collapsed" && label == INTERRUPTED_LABEL {

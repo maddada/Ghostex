@@ -26,7 +26,8 @@
 use serde_json::{json, Value};
 
 use crate::extras::{row_snooze, work_cards, work_source};
-use crate::questions::model::InteractivePrompt;
+use crate::questions::model::{InteractivePrompt, TerminalNotice};
+use crate::questions::model_switch::is_model_switch;
 use crate::state::{ChatContext, ChatState};
 
 use super::{answers, ask_rows, caught_up_statuses, note_status_id, status_id, text, why};
@@ -341,13 +342,21 @@ fn open_prompt(state: &ChatState) -> Option<(String, InteractivePrompt)> {
 fn card_title(prompt: &InteractivePrompt) -> Option<String> {
     let first = prompt.questions().first()?;
     Some(match first.question.trim() {
+        // A safety check's card says what happened in its title.
+        _ if is_model_switch(prompt.tool_use_id()) => {
+            first.header.clone().unwrap_or("Question".to_string())
+        }
         "" => first.header.clone().unwrap_or("Question".to_string()),
         question => question.to_string(),
     })
 }
 
-/// The one question a card asks, when it can be answered with one press or a few words.
+/// The one question a card asks, when it can be answered with one press or a few words. A safety
+/// check's card is answered in its chat, where the stopped message waits in the box.
 fn one_question(prompt: &InteractivePrompt) -> Option<&crate::questions::model::Question> {
+    if is_model_switch(prompt.tool_use_id()) {
+        return None;
+    }
     match prompt.questions() {
         [only] if !only.multi_select && !only.options.is_empty() => Some(only),
         _ => None,
@@ -357,7 +366,15 @@ fn one_question(prompt: &InteractivePrompt) -> Option<&crate::questions::model::
 /// A question card the agent is waiting on, which takes the chat box's place and so is no row of
 /// the dock. One question to pick an answer for is answered from the list; any other in its chat.
 fn question_card(state: &ChatState) -> Option<Value> {
-    let (id, prompt) = open_prompt(state)?;
+    let Some((id, prompt)) = open_prompt(state) else {
+        // Claude's own menu after a safety check, in a terminal chat.
+        return TerminalNotice::parse(state.session.terminal_notice.as_ref())
+            .filter(|notice| notice.kind == "sessionPausedPrompt")
+            .map(|notice| {
+                let id = format!("question-card:{}", notice.kind);
+                card(state, &id, &notice.title, "", Value::Null, Value::Null)
+            });
+    };
     let title = card_title(&prompt)?;
     let only = one_question(&prompt);
     let answers = only.map_or(Value::Null, |question| {
@@ -374,7 +391,27 @@ fn question_card(state: &ChatState) -> Option<Value> {
         }))
     });
     let words = only.is_some_and(|question| question.allow_custom != Some(false));
-    Some(json!({
+    let detail = match prompt.questions().len() {
+        0 | 1 => String::new(),
+        count => format!("{count} questions"),
+    };
+    let reply = if words {
+        reply_of(&id, &work_cards::reply_name(&title))
+    } else {
+        Value::Null
+    };
+    Some(card(state, &id, &title, &detail, answers, reply))
+}
+
+fn card(
+    state: &ChatState,
+    id: &str,
+    title: &str,
+    detail: &str,
+    answers: Value,
+    reply: Value,
+) -> Value {
+    json!({
         "id": id,
         "kind": "card",
         "finished": false,
@@ -383,10 +420,7 @@ fn question_card(state: &ChatState) -> Option<Value> {
         "at": Value::Null,
         "unread": true,
         "reminder": false,
-        "detail": match prompt.questions().len() {
-            0 | 1 => String::new(),
-            count => format!("{count} questions"),
-        },
+        "detail": detail,
         "allows": Value::Null,
         "busy": false,
         "page": Value::Null,
@@ -399,8 +433,8 @@ fn question_card(state: &ChatState) -> Option<Value> {
         "why": why::asked(state, &json!({})),
         "snooze": Value::Null,
         "dismiss": Value::Null,
-        "reply": if words { reply_of(&id, &work_cards::reply_name(&title)) } else { Value::Null },
-    }))
+        "reply": reply,
+    })
 }
 
 fn finished(state: &ChatState, row: &Value) -> Value {

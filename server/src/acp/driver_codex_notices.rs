@@ -1,4 +1,4 @@
-//! Codex chat notices for read-only starts, hooks and Auto-review denials.
+//! Codex chat notices for read-only starts, hooks, Auto-review denials and replies from another model.
 
 use serde_json::{json, Value};
 
@@ -37,6 +37,21 @@ impl ReadOnlyStart {
     }
 }
 
+struct Reroute {
+    to: String,
+    safety_check: bool,
+}
+
+/// The model as a sentence names it. The model menu shows OpenAI's models as "5.4", which says nothing in "This reply came from 5.4."
+fn model_name(id: &str) -> String {
+    let name = ghostex_gx_chat_core::transcript::noise::shown_model_name(id);
+    if name.starts_with(|first: char| first.is_ascii_digit()) {
+        format!("GPT-{name}")
+    } else {
+        name
+    }
+}
+
 /// CDXC:SessionChat 2026-11-29 DECISION: Show hook stops and Auto-review denials in chat.
 /// MCP startup failures moved to Settings (connectors/codex_mcp.rs).
 #[derive(Default)]
@@ -45,6 +60,11 @@ pub(super) struct CodexNotices {
     hook_warnings: Vec<(String, String)>,
     denials: Vec<(String, String)>,
     denials_at: Option<String>,
+    /// The model that writes the reply instead of the chat's own, and when Codex said so.
+    ///
+    /// CDXC:SessionChat 2026-12-24 DECISION:
+    /// User (Q2705, T3 Code comparison page, "The same note for Codex"): when Codex sends a reply to another model because a safety check flagged the message, the chat says so. Codex tells it only in `model/rerouted`, which its saved chat leaves out, so the card stands until the next reply starts or the user closes it.
+    rerouted: Option<(Reroute, String)>,
     /// Why the chat started read-only, and when (`set_read_only_start`).
     read_only_start: Option<(ReadOnlyStart, String)>,
     /// The notices the person closed, by the time each was first seen (`close`).
@@ -52,11 +72,11 @@ pub(super) struct CodexNotices {
 }
 
 impl CodexNotices {
-    /// Whether `method` is one of the two notifications kept here.
+    /// Whether `method` is one of the notifications kept here.
     pub(super) fn handles(method: &str) -> bool {
         matches!(
             method,
-            "hook/completed" | "item/autoApprovalReview/completed"
+            "hook/completed" | "item/autoApprovalReview/completed" | "model/rerouted"
         )
     }
 
@@ -70,6 +90,7 @@ impl CodexNotices {
             [
                 self.hook_stop.as_ref().map(|(_, at)| at.as_str()),
                 self.denials_at.as_deref(),
+                self.rerouted.as_ref().map(|(_, at)| at.as_str()),
                 self.read_only_start.as_ref().map(|(_, at)| at.as_str()),
             ]
             .contains(&Some(time))
@@ -82,8 +103,8 @@ impl CodexNotices {
         let Ok(mut at) = chrono::DateTime::parse_from_rfc3339(now) else {
             return now.to_string();
         };
-        // Three fixed notices, hook warnings and closed times can be taken, so one step more finds a free one.
-        for _ in 0..=(3 + MAX_HOOK_WARNINGS + MAX_CLOSED) {
+        // Four fixed notices, hook warnings and closed times can be taken, so one step more finds a free one.
+        for _ in 0..=(4 + MAX_HOOK_WARNINGS + MAX_CLOSED) {
             at += chrono::Duration::milliseconds(1);
             let time = at
                 .with_timezone(&chrono::Utc)
@@ -183,6 +204,20 @@ impl CodexNotices {
                 self.denials_at = Some(self.own_time(now));
                 true
             }
+            "model/rerouted" => {
+                let Some(to) = text("/toModel").filter(|to| Some(*to) != text("/fromModel")) else {
+                    return false;
+                };
+                self.rerouted = None;
+                self.rerouted = Some((
+                    Reroute {
+                        to: model_name(to),
+                        safety_check: text("/reason") == Some("highRiskCyberActivity"),
+                    },
+                    self.own_time(now),
+                ));
+                true
+            }
             _ => false,
         }
     }
@@ -223,6 +258,7 @@ impl CodexNotices {
         self.hook_warnings.clear();
         self.denials.clear();
         self.denials_at = None;
+        self.rerouted = None;
     }
 
     /// The person closed the notice first seen at `detected_at`.
@@ -294,6 +330,19 @@ impl CodexNotices {
                 "detail": detail,
                 "details": details,
                 "detectedAt": self.denials_at,
+            }));
+        }
+        if let Some((reroute, at)) = self.rerouted.as_ref() {
+            let to = &reroute.to;
+            notices.push(json!({
+                "severity": "info",
+                "title": "Codex used another model",
+                "detail": if reroute.safety_check {
+                    format!("This reply came from {to}, because a safety check flagged your message.")
+                } else {
+                    format!("This reply came from {to}.")
+                },
+                "detectedAt": at,
             }));
         }
         if let Some((reason, at)) = self.hook_stop.as_ref() {
