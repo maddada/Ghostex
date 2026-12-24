@@ -3239,8 +3239,12 @@ approval Antigravity shows on its own screen (a chat that is not Native): it
 leaves every one for you.
 Mode in the model list switches Antigravity between Default, Accept edits, Auto (edits and safe
 commands run without asking) and Plan, and the row always shows the mode
-Antigravity is really in. The context meter shows how many tokens Antigravity's
-latest step filled; Antigravity does not report its window size, so the meter
+Antigravity is really in. A Native Antigravity chat also follows the `allow`,
+`deny` and `ask` permission rules saved in Antigravity's own settings
+(`~/.gemini/antigravity-cli/settings.json`), and picks up a changed rule the
+next time it starts; a read-only chat leaves the `allow` rules out. The context
+meter shows how many tokens Antigravity's latest step filled; Antigravity does
+not report its window size, so the meter
 shows no percentage. When Antigravity hits a usage quota or rate limit, its chat
 shows a quota card with the reset countdown and **Wait for reset**, **Switch model**,
 **Terminal view**, and **Dismiss** buttons, while its sidebar row shows a red dot

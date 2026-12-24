@@ -25,6 +25,7 @@ pub(crate) mod acp_mirror;
 pub(crate) mod agent_updating;
 pub(crate) mod antigravity_profile;
 pub(crate) mod antigravity_review;
+pub(crate) mod antigravity_rules;
 pub mod approval;
 pub(crate) mod approval_migration;
 pub(crate) mod channel;
