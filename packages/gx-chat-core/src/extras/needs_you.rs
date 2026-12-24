@@ -80,7 +80,7 @@ pub fn rows_split(
         // CDXC:SessionChat 2026-12-07 DECISION:
         // User, of a ping still in the Inbox after they picked its answer on a slow gxserver: "i
         // already answered this but still showing in pings area ... please fix!". A to-do this
-        // client answered (a pick, Done, a Reply, Not needed) leaves the dock at once, before
+        // client answered (a pick, Done, a Reply, Dismiss) leaves the dock at once, before
         // gxserver confirms; other clients drop it with the server's frame. A refused answer
         // takes its pick back (`coordinator_board::settle_answer`), so the row returns with a
         // toast saying why.
@@ -114,6 +114,13 @@ pub fn rows_split(
                 .filter(|description| !description.trim().is_empty())
             {
                 button["description"] = json!(description);
+            }
+            // An answer that goes on in this chat: the all-projects Inbox opens the chat on it.
+            if item["opensChat"]
+                .as_array()
+                .is_some_and(|labels| labels.iter().any(|known| known.as_str() == Some(label)))
+            {
+                button["opensChat"] = json!(true);
             }
             button
         };
@@ -167,13 +174,13 @@ pub fn rows_split(
             // Its question by its words (`transcript/item_references.rs`).
             "mention": super::work_cards::question_links(state, title, &[tag.to_string()]).0,
             "reference": super::work_cards::question_links(state, title, &[tag.to_string()]).1,
-            // Not needed: a to-do asks no question, so it is not Dismiss. It sends the agent
-            // nothing now; gxserver tells it with its next message
+            // Dismiss, as every other ask's (CDXC:Coordinators 2026-12-24 in
+            // `inbox_menu`). It sends the agent nothing now; gxserver tells it with its next message
             // (server/src/session_chat_dismissed.rs, where the quiet-dismiss decision lives). It
             // goes through Clear Inbox's own action, with no toast: it waits in Recent, where Mark
             // as unread brings it back (extras/actions.rs, CDXC:Coordinators 2026-12-08).
             "dismiss": { "type": "markAllInboxRead", "pageIds": [], "todoTags": [tag] },
-            "dismissLabel": "Not needed",
+            "dismissLabel": "Dismiss",
             "snooze": snooze,
             "chips": [],
             "needs": true,
@@ -210,9 +217,9 @@ pub fn rows_split(
     (live, snoozed_rows)
 }
 
-/// Recent's Mark as unread on a to-do (answered, done or not needed): it is open again, back where
+/// Recent's Mark as unread on a to-do (answered, done or dismissed): it is open again, back where
 /// it was, and gxserver keeps it so on every client (`/api/coordinatorBoard {op: "restore"}`,
-/// server/src/session_needs_you/store.rs `restore`). A Not needed the agent was not told of yet is
+/// server/src/session_needs_you/store.rs `restore`). A Dismiss the agent was not told of yet is
 /// never told.
 pub fn reopen(state: &mut ChatState, tag: &str, request_id: u64) -> crate::effect::Effect {
     let key = format!("needs-you:{tag}");
@@ -267,7 +274,7 @@ pub fn answered_rows(
             let key = format!("answered:needs-you:{tag}");
             let dismissed = text(item, "outcome") == "dismissed";
             let outcome = if dismissed {
-                "Not needed".to_string()
+                "Dismissed".to_string()
             } else {
                 super::recent_answers::outcome(text(item, "answer"))
             };
@@ -279,8 +286,8 @@ pub fn answered_rows(
                 // Back under Pings (or Blocked, for one that holds its thread), unread
                 // (`reopen`).
                 "markUnread": { "type": "markInboxUnread", "todoTag": tag },
-                // Its read-only view says "Not needed 5m ago" where an answer's says "Answered".
-                "settledWord": if dismissed { "Not needed" } else { "" },
+                // Its read-only view says "Dismissed 5m ago" where an answer's says "Answered".
+                "settledWord": if dismissed { "Dismissed" } else { "" },
                 "title": text(item, "title"),
                 "titleRuns": crate::questions::form_links::word_runs(text(item, "title")),
                 "outcome": outcome,

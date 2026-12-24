@@ -83,7 +83,7 @@ impl ChangesView {
                 "Merge {branch} into {base}? Uncommitted files are committed first, and you end up on {base}."
             ),
         };
-        let disabled = count == 0;
+        let disabled = count == 0 || self.is_committing();
         let git_provider = self
             .info
             .as_ref()

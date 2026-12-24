@@ -9,7 +9,7 @@ mod placement;
 mod switch_request;
 
 pub(crate) use placement::{
-    ToastPlacement, begin_toast_frame, drawn_chat_marker, note_sidebar_row, sidebar_rows_start,
+    BesideSidebar, ToastPlacement, begin_toast_frame, drawn_marker, note_sidebar_row,
 };
 
 pub(crate) const GPUI_APP_TOAST_WIDTH: f32 = 356.0;
@@ -145,7 +145,7 @@ pub(crate) struct GpuiSwitchRequestToast {
     pub(crate) paused: bool,
 }
 
-/// Undo on a chat's toast (Seen, Not needed or Clear Inbox in the Inbox): the core command that
+/// Undo on a chat's toast (Seen, Dismiss or Clear Inbox in the Inbox): the core command that
 /// takes the press back, run in the chat that raised it (native_chat/work_cards.rs
 /// `sync_inbox_undo_toast`). Drawn inline in the toast stack with its Undo button, never in the
 /// notice modal (`GpuiAppToast::has_buttons`).
@@ -648,6 +648,8 @@ pub(crate) struct GpuiAppToastWindow {
     /// Which button on a switch-request toast is currently hovered (`"primary"` or `"external"`),
     /// so its hotkey hint appears only while hovered.
     pub(crate) hovered_switch_button: Option<&'static str>,
+    /// The chat the stack sat above in the last frame (window/toast/placement.rs).
+    above: std::cell::Cell<Option<gpui::EntityId>>,
 }
 
 impl GpuiAppToastWindow {

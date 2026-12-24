@@ -1,12 +1,14 @@
 //! A page's right-click menu, and the rows an island's own menu has for its page.
 
 use ghostex_islands_core::ContentId;
-use gpui::{Context, Window, point, px};
+use gpui::{Context, Entity, Window, point, px};
 use serde_json::{Value, json};
 
 use super::page_bar::PageWish;
 use super::pages::PageKey;
 use crate::GhostexGpuiApp;
+use crate::app::browser_tab_sound::mute;
+use crate::app::element::cef_surface::CefSurface;
 use crate::app::helpers::*;
 use crate::app::window::GpuiTitlebarPopupKind;
 use crate::app::workspace_reconcile::browser_page_gpui_context_menu;
@@ -20,8 +22,16 @@ const ROWS: [(&str, &str, &str); 4] = [
     ("openInClassic", "Open in Classic", "app-window"),
 ];
 
-pub(super) fn page_rows(page: ContentId, row: impl Fn(&str, &str, Value) -> Value) -> Vec<Value> {
-    let rows = ROWS.iter();
+pub(super) fn page_rows(
+    page: ContentId,
+    muted: bool,
+    row: impl Fn(&str, &str, Value) -> Value,
+) -> Vec<Value> {
+    let mute = match muted {
+        true => ("toggleMuted", "Unmute tab", "volume"),
+        false => ("toggleMuted", "Mute tab", "volume-off"),
+    };
+    let rows = ROWS.iter().chain([&mute]);
     rows.map(|(does, label, icon)| row(label, icon, json!({ "do": does, "content": page.0 })))
         .collect()
 }
@@ -29,6 +39,7 @@ pub(super) fn page_rows(page: ContentId, row: impl Fn(&str, &str, Value) -> Valu
 pub(super) fn wish_of_row(does: &str) -> Option<PageWish> {
     Some(match does {
         "history" => PageWish::History,
+        "toggleMuted" => PageWish::ToggleMuted,
         "copyAddress" => PageWish::CopyAddress,
         "openOutside" => PageWish::OpenOutside,
         "openInClassic" => PageWish::OpenInClassic,
@@ -58,6 +69,18 @@ impl GhostexGpuiApp {
         let menu = GpuiTitlebarPopupKind::ContextMenu;
         if self.titlebar_popup_menu_open(menu) {
             self.close_gpui_titlebar_popup(Some(menu), window, cx);
+        }
+    }
+
+    pub(super) fn toggle_island_page_muted(
+        &mut self,
+        page: &PageKey,
+        surface: Option<&Entity<CefSurface>>,
+        cx: &mut Context<Self>,
+    ) {
+        let tabs = self.browser_tabs_of_mut(&page.project);
+        if let Some(muted) = tabs.and_then(|tabs| tabs.toggle_tab_muted(page.tab)) {
+            mute(surface, muted, cx);
         }
     }
 

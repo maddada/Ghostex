@@ -51,6 +51,8 @@ pub struct OffscreenView {
     drag: Mutex<Option<OffscreenDrag>>,
     rate: PageFrameRate,
     display: Mutex<Option<HostDisplay>>,
+    /// The page was made to hand over GPU frames (`accelerated_paint`).
+    gpu_frames: AtomicBool,
 }
 
 /// The window and the monitor it is on, in screen DIPs, for `screen_info` and `root_screen_rect`.
@@ -87,6 +89,7 @@ impl OffscreenView {
             drag: Mutex::new(None),
             rate: PageFrameRate::new(driven),
             display: Mutex::new(None),
+            gpu_frames: AtomicBool::new(false),
         })
     }
 
@@ -210,7 +213,17 @@ impl OffscreenView {
     fn accelerated_paint(&self) -> bool {
         // Probes the GPU path the first time and installs its hook (gpu_frames/); false after a
         // GPU frame failed, so later pages take CPU frames.
-        self.rate.driven() && super::gpu_frames::install() && accelerated_paint_hook().is_some()
+        let gpu = !super::super::creating_with_cpu_frames()
+            && self.rate.driven()
+            && super::gpu_frames::install()
+            && accelerated_paint_hook().is_some();
+        self.gpu_frames.store(gpu, Ordering::Release);
+        gpu
+    }
+
+    /// Whether the page hands over GPU frames; fixed when it is made.
+    pub fn takes_gpu_frames(&self) -> bool {
+        self.gpu_frames.load(Ordering::Acquire)
     }
 
     /// An element drew the page on screen (`FrameSlot::note_shown`). Only a driven page is owed the

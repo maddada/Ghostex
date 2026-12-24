@@ -162,6 +162,7 @@ fn project_group(machine: &MachineId, project: &Value, sessions: &[&Value]) -> G
             action_target: None,
             folded_worktrees: Vec::new(),
             lane: None,
+            all: Default::default(),
         }),
         collection_color: None,
         collection_id: None,
@@ -748,7 +749,7 @@ fn cases() -> Vec<Value> {
         scale("a search and a filter pick narrow together", json!({
             "filter": {"query": "fix", "repos": ["github.com/o/acme"], "machines": ["studio"]},
         })),
-        scale("machine chips start on the last used machine, and New session aims at the filtered repository", json!({
+        scale("machine chips start on the last used machine, and New session stays in the open project, not the filtered repository", json!({
             "filter": {"repos": ["github.com/o/acme"]},
             "lastMachines": {"github.com/o/acme": "studio", "github.com/o/zebra": "gone"},
             "activeProjectId": "zeb",

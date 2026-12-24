@@ -89,10 +89,14 @@ impl GhostexGpuiApp {
         let Some(lane) = list.lane(lane) else {
             return;
         };
+        if !lane.can_start_chat() {
+            return;
+        }
         let projects = flow_lane_projects(self.gx_store.core.presentation(), lane);
         // A lane without a project of its own goes on where its last chat was.
         let last_chat = || {
             let chats = lane.coordinator.iter().chain(&lane.chats);
+            let chats = chats.filter(|chat| !chat.is_out_of_reach());
             let last = chats.max_by_key(|chat| chat.last_used_ms)?;
             Some(last.row.as_ref()?.key.as_ref()?.project_key())
         };

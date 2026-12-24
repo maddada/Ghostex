@@ -196,11 +196,11 @@ impl NativeChatView {
         let title = crate::app::screenshot_mode::masked_string(text(item, "title"));
         let thread = crate::app::screenshot_mode::masked_string(text(item, "thread"));
         let tip = match state.as_str() {
-            "read" => "Read".to_string(),
+            "read" => "Seen".to_string(),
             "answered" => "Answered".to_string(),
             "later" => "Kept for later".to_string(),
             "snoozed" => "Snoozed".to_string(),
-            "dismissed" => "Not needed".to_string(),
+            "dismissed" => "Dismissed".to_string(),
             _ if !thread.is_empty() => format!("{title} · {thread}"),
             _ => title.clone(),
         };

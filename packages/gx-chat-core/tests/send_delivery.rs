@@ -306,7 +306,7 @@ fn a_send_ghostex_refused_stays_in_the_chat_and_says_why() {
     assert_eq!(rows[0].1["state"], "failed");
     assert_eq!(
         rows[0].1["errorMessage"],
-        "Not sent. The session no longer exists."
+        "Not sent. This chat was closed somewhere else. Pick another one in the sidebar."
     );
     let prompt_id = rows[0].1["promptId"].as_str().unwrap().to_string();
     assert!(prompt_id.starts_with("unsent:"));

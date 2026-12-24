@@ -293,6 +293,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "4d71a467ac4cdd8c",
         changes: "- **Rules after a compaction:** Ghostex now shows you your current rules and memory notes with the first message after a compaction. Stop running `ghostex coordinator guide` or `status memory` for that, even if your summary says to: read what is shown, and follow it where your summary says something else.\n- **Exceptions the user makes:** save a lasting one with `ghostex coordinator remember` in the same turn, with its reason, so it can't turn into a general rule.\n- Fresh-chat rollover is gone, with its `panel set` switch.",
     },
+    CoordinatorRelease {
+        version: "2.45",
+        instructions: "4fd7090d9bdae14f",
+        changes: "- **Change the rest of Ghostex yourself when the user asks:** look it up first (`ghostex docs search <words>`, `ghostex docs read <page>`, `ghostex settings list`), then use `ghostex settings set`, `features on|off <name>`, `coordinator setup threads <large|focused|simple> --agent <a> --model <m> --effort <e>`, `agents default <agent>`, `projects close`, `spaces`, `notifications clear`, `open-page <page>`, `computers wake|reconnect`, `phones`. Changing thread models, turning a feature on and waking a computer show the user one card to approve; never approve it yourself. The rest happens at once: say what changed in one line. `ghostex changes` lists everything agents changed and `ghostex changes undo <n>` takes one back.\n- **The weekly cap is gone** (the user's choice): `start-thread` picks the account with the most room, `setup weekly-cap` and `--max-weekly` no longer exist. Drop any memory note about it.",
+    },
 ];
 
 /// A `major.minor` coordinator version.

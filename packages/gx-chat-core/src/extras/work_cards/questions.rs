@@ -234,6 +234,11 @@ pub(super) fn snoozed_question_rows(state: &ChatState, now_ms: i64) -> Vec<(i64,
             // When it is back, in the age's place.
             row["age"] = json!(back_in(back, now_ms));
             row["unsnooze"] = json!({ "type": "questionForLater", "id": id, "later": false });
+            // One that asks nothing keeps the actions it has under Review or Finished.
+            if row["seenOnly"] == true {
+                row["seen"] = row["dismiss"].clone();
+                crate::extras::inbox_review::mark(state, &mut row, None);
+            }
             (back, row)
         })
         .collect()
@@ -271,8 +276,9 @@ fn question_rows_of(
                 // next message (server/src/session_chat_dismissed.rs).
                 //
                 // CDXC:Coordinators 2026-11-25 DECISION:
-                // User (Q4918): the Inbox's Archive says "Seen" on a page and "Not needed" on a
-                // to-do, lives only in the row's menu and the phone's swipe (Q4917). Its small
+                // User (Q4918): the Inbox's Archive says "Seen" on a page (a to-do's word is Dismiss
+                // since 2026-12-24, inbox_menu.rs), lives only in the row's menu and the phone's
+                // swipe (Q4917). Its small
                 // Undo toast went on 2026-12-08 (extras/actions.rs). Statuses (pages that
                 // ask nothing) are the exception since 2026-12-06: their Seen is the row's own
                 // check and they have no menu or swipe (inbox_statuses.rs, Q706).
@@ -447,11 +453,6 @@ fn question_rows_of(
                             "title": title,
                         },
                     });
-                    row["withdraw"] = json!({
-                        "type": "withdrawPage",
-                        "id": asker.id,
-                        "title": title,
-                    });
                 }
                 // Reference in chat and Copy reference name the page itself, or a form's questions
                 // (`item_references.rs`); `mention` above stays the Reply box's name for it.
@@ -465,8 +466,6 @@ fn question_rows_of(
                 };
                 row["mention"] = json!(pointed);
                 row["reference"] = json!(copied);
-                // Its title linked to its page, with its open tags: Copy as Markdown's heading.
-                row["titleLink"] = json!(mention);
             }
             (at, row)
         })

@@ -607,7 +607,7 @@ pub(crate) fn retire_held_messages_of_closed_session_with_actor(
     let resolved_thread_close = close_actor.is_some_and(|actor| {
         matches!(
             actor.close_source.as_str(),
-            "server.threadMarkedDone" | "server.coordinatorClosed"
+            "server.threadMarkedDone" | "server.coordinatorClosed" | "server.workerFinished"
         )
     });
     if resolved_thread_close {

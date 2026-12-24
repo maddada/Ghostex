@@ -53,6 +53,16 @@ impl GhostexGpuiApp {
         self.gx_store_activate_project_starting(project_id, NewProjectStart::Default, cx)
     }
 
+    /// Whether opening the project goes to a session it already has, instead of starting one.
+    pub(crate) fn gx_store_project_has_a_session(&self, project: &ProjectKey) -> bool {
+        let remembered = Self::gx_store_read_remembered_session(project);
+        let machine = self.gx_store.core.presentation().machine(&project.machine);
+        machine
+            .and_then(|machine| machine.to_snapshot())
+            .and_then(|snapshot| plan_project_activation(&snapshot, project, remembered.as_deref()))
+            .is_some_and(|plan| !matches!(plan, ProjectActivation::Empty))
+    }
+
     /// A project Add Project's New project form just made: opened like any added project, and
     /// started with what the form's Start picked instead of the default agent.
     pub(crate) fn gx_store_activate_new_project(

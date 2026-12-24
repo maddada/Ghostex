@@ -101,6 +101,12 @@ impl PresentationStore {
             .effective_session(&key.project_id, &key.session_id)
     }
 
+    /// What is being done to a session right now ([`crate::RowWork`]).
+    pub(crate) fn row_work(&self, key: &SessionKey) -> Option<crate::RowWork> {
+        let said = &self.machine(&key.machine)?.overlays.row_work;
+        said.get(&key.project_id, &key.session_id).copied()
+    }
+
     /// The project row, or `None` when it does not exist or is hidden locally.
     pub fn project(&self, key: &ProjectKey) -> Option<&PresentationProject> {
         let machine = self.machine(&key.machine)?;
@@ -183,7 +189,8 @@ impl PresentationStore {
                 continue;
             }
             if session.coordinator_project_id.as_deref() != Some(coordinator.project_id.as_str())
-                || session.coordinator_session_id.as_deref() != Some(coordinator.session_id.as_str())
+                || session.coordinator_session_id.as_deref()
+                    != Some(coordinator.session_id.as_str())
             {
                 continue;
             }
@@ -240,14 +247,15 @@ impl PresentationStore {
                     .map(str::trim)
                     .filter(|value| !value.is_empty())
                     .map(str::to_string);
-                out.items.push(crate::sidebar_view::CoordinatorMergedWorktree {
-                    sidebar_session_id: key.to_sidebar_session_id(),
-                    key,
-                    branch,
-                    pr_number: work.pull_request.as_ref().map(|pr| pr.number),
-                    kept_reason,
-                    kept_detail,
-                });
+                out.items
+                    .push(crate::sidebar_view::CoordinatorMergedWorktree {
+                        sidebar_session_id: key.to_sidebar_session_id(),
+                        key,
+                        branch,
+                        pr_number: work.pull_request.as_ref().map(|pr| pr.number),
+                        kept_reason,
+                        kept_detail,
+                    });
             }
             if let Some(auto) = work.auto_cleaned.as_ref() {
                 out.auto_cleaned = out.auto_cleaned.saturating_add(1);

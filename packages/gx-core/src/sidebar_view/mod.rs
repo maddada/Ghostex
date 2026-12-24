@@ -38,6 +38,7 @@ pub(crate) mod membership;
 pub(crate) mod merged;
 pub(crate) mod merged_order;
 mod model;
+pub(crate) mod narrow_column;
 pub(crate) mod ordering;
 mod placed_chats;
 mod program_status;
@@ -131,6 +132,10 @@ pub use machine_tab_layout::{
 };
 pub use merged_order::MergedProjectRow;
 pub use model::{SidebarUpdateWork, SidebarViewModel};
+pub use narrow_column::{
+    column_entries, column_last_chat_at_home, column_space_at_home, column_status_of_home,
+    inputs_in_space, ColumnEntry,
+};
 pub use ordering::session_is_snoozed;
 pub use project_drop_landing::{ProjectDropLanding, ProjectDropRow};
 pub use project_tooltip::{
