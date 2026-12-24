@@ -311,7 +311,9 @@ pub(crate) fn question_counts_in(
         .filter(|question| {
             super::cards::is_sent(record, &question.key)
                 || match draft.and_then(|draft| draft.get(&question.key)) {
-                    None => false,
+                    // A draft carried from an earlier version holds only the reader's own
+                    // answers; the page keeps its suggestions for the rest.
+                    None => super::draft_carry::has_suggestion(question),
                     Some(serde_json::Value::String(value)) => value != "skipped",
                     Some(_) => true,
                 }
@@ -708,5 +710,14 @@ mod tests {
         let mut noted = kept.clone();
         noted["b (note)"] = json!("why?");
         assert_eq!(count(json!({ "kit": noted })), (2, 4));
+        let mut row_noted = kept.clone();
+        row_noted["b \u{b7} x (note)"] = json!("why?");
+        assert_eq!(count(json!({ "kit": row_noted })), (2, 4));
+        let mut cleared = kept.clone();
+        cleared["b"] = json!("skipped");
+        assert_eq!(count(json!({ "kit": cleared })), (1, 4));
+
+        // One carried from an earlier version holds only the reader's own answers.
+        assert_eq!(count(json!({ "kit": { "c": "y" } })), (3, 4));
     }
 }

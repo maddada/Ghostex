@@ -166,13 +166,30 @@ fn edits_in(kit: &Map<String, Value>, questions: &[PageQuestion]) -> (Vec<Edit>,
     (edits, notes)
 }
 
-/// The questions a kit draft holds the reader's own answer to, not the page's suggestion.
+/// The questions of a kit draft the reader changed: an answer that is not the page's suggestion, a
+/// suggestion they cleared, or a note on one of the question's rows.
 pub(super) fn own_answer_keys(kit: &Map<String, Value>, questions: &[PageQuestion]) -> Vec<String> {
-    edits_in(kit, questions)
-        .0
-        .into_iter()
-        .map(|edit| edit.key)
+    let edits = edits_in(kit, questions).0;
+    questions
+        .iter()
+        .filter(|question| {
+            let cleared = kit.get(&question.key).and_then(Value::as_str) == Some(SKIPPED)
+                && has_suggestion(question);
+            cleared
+                || edits.iter().any(|edit| edit.key == question.key)
+                || kit.iter().any(|(key, value)| {
+                    *key != question.key
+                        && super::cards::belongs_to(key, &question.key)
+                        && string_of(Some(value)).is_some()
+                })
+        })
+        .map(|question| question.key.clone())
         .collect()
+}
+
+/// Whether the question opens with a suggested pick.
+pub(super) fn has_suggestion(question: &PageQuestion) -> bool {
+    !prefill(question).is_empty()
 }
 
 /// The one issue number a title names (`#812 · Fix reconnect spinner`), if exactly one.
