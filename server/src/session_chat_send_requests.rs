@@ -431,8 +431,19 @@ pub(crate) async fn interrupted_send_arrived(
     since_ms: i64,
     needles: &[String],
 ) -> bool {
+    interrupted_send_recorded(paths, server_id, key, since_ms, needles).await == Some(true)
+}
+
+/// As `interrupted_send_arrived`, with `None` where it cannot tell.
+pub(crate) async fn interrupted_send_recorded(
+    paths: &GxserverPaths,
+    server_id: &str,
+    key: &SendRequestKey,
+    since_ms: i64,
+    needles: &[String],
+) -> Option<bool> {
     if needles.is_empty() {
-        return false;
+        return None;
     }
     let paths = paths.clone();
     let server_id = server_id.to_string();
@@ -453,7 +464,6 @@ pub(crate) async fn interrupted_send_arrived(
     .await
     .ok()
     .flatten()
-        == Some(true)
 }
 
 /// CDXC:SessionChat 2026-10-05 WHY:

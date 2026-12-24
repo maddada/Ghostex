@@ -6292,6 +6292,14 @@ pub fn chat_replies(text: &str) -> Vec<(i64, String, String)> {
     replies
 }
 
+/// Whether `text` answers a question by its tag: "W7 Q12: words", or the "Q12: words" an answer in the Inbox is sent as.
+pub fn answers_question(text: &str) -> bool {
+    text.trim_start()
+        .split_once(':')
+        .is_some_and(|(head, _)| question_tag(head).is_some())
+        || !chat_replies(text).is_empty()
+}
+
 /// Settles the open asks the user answered in a message that reached the coordinator ("W7 Q12:
 /// words"), as the dock's Reply records them (`reply` above), and says whether any changed. An
 /// answer already recorded (the dock's Send answer records before its message goes) is left as it
