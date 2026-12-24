@@ -24,6 +24,7 @@ pub(crate) mod general;
 pub(crate) mod grok_bot;
 pub(crate) mod hotkeys;
 pub(crate) mod integrations;
+pub(crate) mod mac_permissions;
 pub(crate) mod machine_picker;
 pub(crate) mod media_gen;
 pub(crate) mod open_forms;
@@ -106,6 +107,7 @@ pub(crate) fn settings_tab_view(
         SettingsTabId::Accounts => accounts::accounts_tab_view(store, window, cx),
         SettingsTabId::Coordinators => coordinators::coordinators_tab_view(store, window, cx),
         SettingsTabId::Permissions => permissions::permissions_tab_view(store, cx),
+        SettingsTabId::MacPermissions => mac_permissions::mac_permissions_tab_view(store, cx),
         SettingsTabId::Autopilot => autopilot::autopilot_tab_view(store, cx),
         SettingsTabId::Boosts => boosts::boosts_tab_view(store, cx),
         SettingsTabId::Collab => collab::collab_tab_view(store, cx),

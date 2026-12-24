@@ -17,6 +17,29 @@ pub(super) fn dock_row_opens_directly(row: &Value) -> bool {
 }
 
 impl NativeChatView {
+    /// The bar's "to review" count: opens the Inbox with Review unfolded.
+    pub(super) fn open_inbox_at_review(&mut self, cx: &mut Context<Self>) {
+        if self.effective_dock_hidden() {
+            self.set_optimistic_dock_hidden(false, cx);
+        }
+        if self.board.dock_folded_for_room {
+            self.board.dock_peeked = true;
+        }
+        let folded = self.snapshot["workDock"]["statuses"]["sections"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|section| section["id"] == "review" && section["folded"] == true);
+        if folded && !self.effective_dock_section_open("statuses:review", false) {
+            self.toggle_optimistic_dock_section("statuses:review", false, cx);
+            self.invoke(
+                serde_json::json!({ "type": "inboxStatuses", "op": "unfold", "section": "review" }),
+                cx,
+            );
+        }
+        self.notify_composer(cx);
+    }
+
     /// The blocked chip's click.
     ///
     /// CDXC:Coordinators 2026-12-07 DECISION:

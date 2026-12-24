@@ -121,8 +121,8 @@ impl GhostexGpuiApp {
         true
     }
 
-    /// The Export Transcript dialog's commands: its include toggles, the agent it picked, and the
-    /// request id that ties them to the open dialog.
+    /// The Export Transcript dialog's commands: its include toggles, how much history,
+    /// and the request id that ties them to the open dialog.
     pub(crate) fn forward_gpui_export_transcript_modal_command_to_sidebar(
         &mut self,
         command_type: &str,
@@ -138,11 +138,6 @@ impl GhostexGpuiApp {
         {
             message.insert("requestId".to_string(), json!(request_id));
         }
-        copy_strings(
-            command,
-            &mut message,
-            &["agentId", "targetMachineId", "targetProjectId"],
-        );
         copy_bools(
             command,
             &mut message,
@@ -150,7 +145,7 @@ impl GhostexGpuiApp {
                 "includeCommands",
                 "includePatches",
                 "includeReasoning",
-                "includeMarkdown",
+                "finalAnswerOnly",
             ],
         );
         if let Some(last_turns) = command.get("lastTurns").and_then(Value::as_u64) {

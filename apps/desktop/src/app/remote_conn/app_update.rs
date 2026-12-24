@@ -280,6 +280,14 @@ impl GhostexGpuiApp {
                 "type": "remoteMachineConnectStates",
                 "states": states,
                 "thisComputer": this_computer,
+                // The computers whose macOS permissions can be looked at from here
+                // (window/settings_modal/tabs/mac_permissions.rs).
+                "macs": self
+                    .remote_machine_systems()
+                    .into_iter()
+                    .filter(|(_, system)| *system == "macos")
+                    .map(|(machine_id, _)| machine_id)
+                    .collect::<Vec<_>>(),
                 "messages": self.remote_machine_status_messages,
                 // The connected computers with Remote screen on: their dialog shows Open screen.
                 "remoteScreen": self

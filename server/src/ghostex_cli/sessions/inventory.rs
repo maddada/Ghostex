@@ -13,7 +13,7 @@ use super::*;
 
 pub fn fetch_gxserver_state(flags: &Flags) -> CliResult<Value> {
     let projects_result = call_gxserver_rpc("/api/listProjects", &json!({}), flags)?;
-    let sessions_result = fetch_gxserver_session_list(flags)?;
+    let sessions_result = fetch_gxserver_session_list(flags, ListParts::Sessions)?;
     let projects = match projects_result.get("projects") {
         Some(value) if !value.is_null() => value.clone(),
         _ => json!([]),
@@ -30,8 +30,34 @@ pub fn fetch_gxserver_state(flags: &Flags) -> CliResult<Value> {
     }))
 }
 
-pub fn fetch_gxserver_session_list(flags: &Flags) -> CliResult<Value> {
-    match fetch_live_gxserver_session_list(flags) {
+/// What the caller of the session list reads.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ListParts {
+    /// Only the session rows. The rest of the answer isn't filled in.
+    Sessions,
+    /// The projects with their icons, the Spaces and the groups as well.
+    Everything,
+}
+
+impl ListParts {
+    /// CDXC:StateSync 2026-12-24 WHY:
+    /// `ghostex agents list --computer` got every project's icon as a data URL and printed none:
+    /// 4.9 of 6.6 MB on a computer with 513 projects (each worktree repeats its repository's
+    /// icon), too big for the link between two computers. A caller that reads only the rows asks
+    /// for only the rows. `iconRefs` is for a gxserver from before `sessionsOnly`, which ignores
+    /// that one and would send the icons.
+    fn snapshot_params(self, only_sessions: Vec<Value>, icon_refs: bool) -> Value {
+        json!({
+            "onlySessions": only_sessions,
+            "slim": true,
+            "iconRefs": icon_refs || self == Self::Sessions,
+            "sessionsOnly": self == Self::Sessions,
+        })
+    }
+}
+
+pub fn fetch_gxserver_session_list(flags: &Flags, parts: ListParts) -> CliResult<Value> {
+    match fetch_live_gxserver_session_list(flags, parts) {
         Ok(result) => Ok(result),
         Err(error) => {
             if let Some(fallback) = read_persisted_gxserver_session_list(&error, flags) {
@@ -43,24 +69,18 @@ pub fn fetch_gxserver_session_list(flags: &Flags) -> CliResult<Value> {
 }
 
 /// The session list as the running gxserver reports it, with no fallback to its persisted state.
-pub fn fetch_live_gxserver_session_list(flags: &Flags) -> CliResult<Value> {
-    fetch_live_gxserver_session_list_for(flags, None)
+pub fn fetch_live_gxserver_session_list(flags: &Flags, parts: ListParts) -> CliResult<Value> {
+    fetch_live_gxserver_session_list_with_caller(flags, parts, None).map(|(list, _)| list)
 }
 
-/// `fetch_live_gxserver_session_list` narrowed to the sessions `only` names (project id, session
-/// id), for a caller that needs one known row (agents/identity.rs); `None` lists every session.
-pub fn fetch_live_gxserver_session_list_for(
-    flags: &Flags,
-    only: Option<&[(String, String)]>,
-) -> CliResult<Value> {
-    fetch_live_gxserver_session_list_with_caller(flags, only).map(|(list, _)| list)
-}
-
-/// Like [`fetch_live_gxserver_session_list_for`], also returning the token-proven
+/// [`fetch_live_gxserver_session_list`] narrowed to the sessions `only` names (project id, session
+/// id), for a caller that needs one known row (agents/identity.rs; `None` lists every session),
+/// also returning the token-proven
 /// `(projectId, sessionId)` gxserver reported in `callerSession` when the request used a
 /// session's `gxs_` token.
 pub fn fetch_live_gxserver_session_list_with_caller(
     flags: &Flags,
+    parts: ListParts,
     only: Option<&[(String, String)]>,
 ) -> CliResult<(Value, Option<(String, String)>)> {
     let projects_response =
@@ -95,6 +115,7 @@ pub fn fetch_live_gxserver_session_list_with_caller(
         &projects_response,
         Some(&recent_projects_response),
         &sessions_response,
+        parts,
         only,
     )?;
     Ok((list, caller_session))
@@ -121,8 +142,15 @@ pub fn fetch_selector_candidates(selector: &str, flags: &Flags) -> Option<Vec<Va
     let projects_response =
         call_gxserver_rpc("/api/listProjects", &json!({ "slim": true }), flags).ok()?;
     let sessions_response = json!({ "sessions": rows, "requestId": found.get("requestId") });
-    let result =
-        cli_session_list_from(flags, &projects_response, None, &sessions_response, None).ok()?;
+    let result = cli_session_list_from(
+        flags,
+        &projects_response,
+        None,
+        &sessions_response,
+        ListParts::Sessions,
+        None,
+    )
+    .ok()?;
     result.get("sessions").and_then(Value::as_array).cloned()
 }
 
@@ -133,6 +161,7 @@ fn cli_session_list_from(
     projects_response: &Value,
     recent_projects_response: Option<&Value>,
     sessions_response: &Value,
+    parts: ListParts,
     only: Option<&[(String, String)]>,
 ) -> CliResult<Value> {
     let empty = Vec::new();
@@ -206,11 +235,7 @@ fn cli_session_list_from(
     // summary swaps the icons itself (icon_refs.rs).
     let presentation_response = call_gxserver_rpc(
         "/api/readPresentationSnapshot",
-        &json!({
-            "onlySessions": only_sessions,
-            "slim": true,
-            "iconRefs": flags.truthy("iconRefs"),
-        }),
+        &parts.snapshot_params(only_sessions, flags.truthy("iconRefs")),
         flags,
     )?;
     let snapshot = presentation_response.get("snapshot");
@@ -542,4 +567,24 @@ pub(super) fn should_include_stopped_gxserver_sessions(flags: &Flags) -> bool {
 
 pub(super) fn is_stopped_gxserver_session(session: &Value) -> bool {
     js_string(session.get("lifecycleState")) == "stopped"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_list_that_shows_only_rows_never_asks_for_the_projects_icons() {
+        let rows = ListParts::Sessions.snapshot_params(vec![], false);
+        assert_eq!(
+            (&rows["sessionsOnly"], &rows["iconRefs"]),
+            (&json!(true), &json!(true))
+        );
+        // `sessions --json --full` and the phone's summary carry the projects.
+        for icon_refs in [false, true] {
+            let all = ListParts::Everything.snapshot_params(vec![], icon_refs);
+            assert_eq!(all["sessionsOnly"], json!(false));
+            assert_eq!(all["iconRefs"], json!(icon_refs));
+        }
+    }
 }
