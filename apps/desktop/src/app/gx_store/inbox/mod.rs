@@ -6,6 +6,7 @@
 //! `inboxChanged`. A click on a row leaves the list at once; gxserver waits out the Undo and sends
 //! the answer, so closing the app never loses it.
 
+mod asked;
 mod machines;
 
 use std::collections::BTreeMap;
@@ -17,6 +18,8 @@ use ghostex_gx_core::{
 };
 use serde_json::{Value, json};
 use web_time::{Duration, Instant};
+
+pub(crate) use asked::PageAsk;
 
 use super::gx_rpc;
 use crate::GhostexGpuiApp;
@@ -50,6 +53,7 @@ pub(crate) struct InboxHost {
     calls: u64,
     /// The items a click just answered, gone from the list before gxserver says so.
     leaving: Vec<InboxItemRef>,
+    asked: Vec<asked::AskedPage>,
     held: Vec<HeldInboxAnswer>,
     /// The computers and whether each was online, as the last join saw them.
     machines: Vec<(MachineId, bool)>,
@@ -87,7 +91,7 @@ impl InboxHost {
         }
     }
 
-    /// `list` without the rows a click just answered.
+    /// `list` without the rows a click just answered and the pages just asked to be changed.
     fn without_leaving(&self, machine: &MachineId, list: &Value) -> Value {
         let mut list = list.clone();
         for project in list["projects"].as_array_mut().into_iter().flatten() {
@@ -103,7 +107,7 @@ impl InboxHost {
                             && project_id == leaving.session.project_id.as_str()
                             && row["sessionId"] == leaving.session.session_id.as_str()
                             && row["id"] == leaving.item.as_str()
-                    })
+                    }) && !self.is_asked(machine, row)
                 });
                 if field == "pings" {
                     unread = rows.iter().filter(|row| row["unread"] == true).count();
@@ -153,6 +157,7 @@ impl GhostexGpuiApp {
             .iter()
             .map(|(machine, _, online)| (machine.clone(), *online))
             .collect();
+        store.inbox.settle_asked();
         let inputs = &store.sidebar_list.last_inputs;
         let parts: Vec<(Option<Value>, Vec<String>)> = machines
             .iter()

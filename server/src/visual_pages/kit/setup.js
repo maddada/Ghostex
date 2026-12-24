@@ -162,8 +162,9 @@ function setup(root){
     });
   }
   changeSend.addEventListener("click",submitChangeRequest);
-  /* Stopped here, or the page's own Cmd/Ctrl+Enter would send the answers as well. */
+  /* Stopped here, or the page's own Cmd/Ctrl+Enter would act on it as well. That one also sends the change while this box is open, wherever the focus is, and never the answers. */
   changeDrawer.addEventListener("keydown",function(e){
+    if(changeDrawer.hidden)return;
     if(e.key==="Enter"&&(e.ctrlKey||e.metaKey)&&!e.shiftKey&&!e.altKey&&!e.isComposing){e.preventDefault();e.stopPropagation();submitChangeRequest();}
     else if(e.key==="Escape"){e.preventDefault();e.stopPropagation();hideChangeDrawer();}
   });
@@ -594,7 +595,7 @@ function setup(root){
   button.addEventListener("click",pressSend);
   document.addEventListener("keydown",function(e){
     if(e.key!=="Enter"||e.isComposing||button.disabled)return;
-    if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&!e.altKey){e.preventDefault();if(!e.repeat)pressSend();}
+    if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&!e.altKey){e.preventDefault();if(e.repeat)return;if(changeDrawer&&!changeDrawer.hidden)submitChangeRequest();else pressSend();}
   });
   /* The app's question keys (issue #1069, CDXC:Hotkeys 2026-12-03 DECISION in packages/settings-catalog/src/hotkey_definitions.rs): the page's window catches them before the page and calls `step` with next, back, up, down, pick or note. Next walks the questions, then "Anything else?", then Send; Back walks back; Up and Down move between the focused question's answers; Pick picks (or ticks, on a pick-any question) the answer in focus, types in a text question, and on Send sends; Note puts the keyboard in the focused question's note box (or "Anything else?"). The focused question and answer wear an outline that moves, never a fill. `stepKeys` gets the keys' labels for the Send button's tooltip. */
   var stepAt=-1,stepAnswer=-1,stepOn=null;

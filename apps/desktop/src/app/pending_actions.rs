@@ -29,7 +29,9 @@ use gpui::{App, AsyncApp, Entity, Global, Task, WeakEntity};
 use serde_json::{Value, json};
 
 use crate::GhostexGpuiApp;
-use crate::app::gx_store::{RecordStore, gx_rpc, remove_record, scan_record_raw, write_record};
+use crate::app::gx_store::{
+    PageAsk, RecordStore, gx_rpc, remove_record, scan_record_raw, write_record,
+};
 use crate::app::model::GpuiRemoteGxserverRequestTarget;
 use crate::app::native_chat::state::NativeChatView;
 use crate::app::native_sidebar::pending_actions::{PendingActionCommand, SidebarPendingActions};
@@ -224,6 +226,26 @@ fn notify_chats_for_page_action(action: &PendingAction, phase: PageActionPhase<'
     let Some(page_id) = page_id_of(action) else {
         return;
     };
+    if action.kind == PendingActionKind::PageChange {
+        let ask = match phase {
+            PageActionPhase::Pending => PageAsk::OnItsWay,
+            PageActionPhase::Settled => PageAsk::Taken,
+            PageActionPhase::Failed(_) => PageAsk::NotSent,
+        };
+        let apps = cx
+            .try_global::<PendingActions>()
+            .map(|queue| queue.apps.clone())
+            .unwrap_or_default();
+        let page_id = page_id.to_string();
+        // Deferred, as `publish` is: the app may be what is being updated right now.
+        cx.defer(move |cx| {
+            for app in apps.iter().filter_map(WeakEntity::upgrade) {
+                app.update(cx, |app, cx| {
+                    app.gx_store_inbox_page_asked(&page_id, ask, cx)
+                });
+            }
+        });
+    }
     let seen_only = action.kind == PendingActionKind::PageArchive;
     let chats: Vec<Entity<NativeChatView>> = cx
         .try_global::<PendingActions>()
