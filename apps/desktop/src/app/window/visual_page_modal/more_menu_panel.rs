@@ -16,7 +16,7 @@ use ghostex_gx_core::menu_letters::{MenuLabel, MenuLetter, menu_letters};
 use ghostex_gx_protocol::snooze::{CUSTOM_LABEL, SNOOZE_CHOICES};
 use gpui::{
     AnyElement, App, BoxShadow, Div, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, div, point, px, svg,
+    Stateful, StatefulInteractiveElement as _, Styled as _, div, point, px, svg,
 };
 use std::rc::Rc;
 
