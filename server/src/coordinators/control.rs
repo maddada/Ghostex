@@ -366,7 +366,9 @@ pub(crate) fn handle(
     if op == "stamp" {
         let row = read_metadata(db, &storage(&k))?;
         let pending = read_metadata(db, &format!("{}/pending", storage(&k)))?;
-        return Ok(json!({"stamp": direct::stamp(&read(db, &k)?, &row, &pending, db, &k)?}));
+        let defaults = super::playbook::panel_defaults(db, repo, &state.paths, &k)?;
+        let stamp = direct::stamp(&read(db, &k)?, &row, &pending, &defaults, db, &k)?;
+        return Ok(json!({ "stamp": stamp }));
     }
     let agents = super::settings::agents_here(repo)?;
     let (setup, stored) = super::settings::shared_setup_as_saved(db, &agents)?;
@@ -460,7 +462,7 @@ pub(crate) fn handle(
                     }
                 }
                 let mut answer = applied.answer.clone();
-                match direct::settle_pending(&pending, &current, &applied, &defaults, &rev) {
+                match direct::settle_pending(&pending, &current, &applied, &rev) {
                     direct::Pending::Clear => {
                         write_metadata(db, &pending_key, &json!({}))?;
                         answer["clearedProposal"] = json!(true);
@@ -642,7 +644,7 @@ pub(crate) fn handle(
             "changes": direct::changes_view(db, &k, &current.config)?,
         });
         if !k.1.is_empty() {
-            response["stamp"] = json!(direct::stamp(&current, &row, &pending, db, &k)?);
+            response["stamp"] = json!(direct::stamp(&current, &row, &pending, &defaults, db, &k)?);
         }
         if own {
             response["profiles"] = profiles;

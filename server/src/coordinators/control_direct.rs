@@ -146,9 +146,15 @@ fn read_changes(db: &Connection, k: &SessionKey) -> Result<Vec<Change>> {
 }
 
 fn write_changes(db: &Connection, k: &SessionKey, mut changes: Vec<Change>) -> Result<()> {
-    // What the user turned back stays, or enough other changes would let the coordinator repeat it.
+    // The newest change of each switch each way stays: it says whether the user turned that back
+    // (`refusal`). There are fewer of those than are kept, so an older one always goes instead.
     while changes.len() > CHANGES_KEPT {
-        let Some(oldest) = changes.iter().position(|c| c.undone_by != BY_USER) else {
+        let repeated = |at: usize, change: &Change| {
+            changes[at + 1..]
+                .iter()
+                .any(|later| later.setting == change.setting && later.is_on == change.is_on)
+        };
+        let Some(oldest) = (0..changes.len()).find(|at| repeated(*at, &changes[*at])) else {
             break;
         };
         changes.remove(oldest);
@@ -259,6 +265,7 @@ pub(super) fn stamp(
     current: &Draft,
     row: &Value,
     pending: &Value,
+    defaults: &Value,
     db: &Connection,
     k: &SessionKey,
 ) -> Result<String> {
@@ -269,6 +276,7 @@ pub(super) fn stamp(
             row["nonce"],
             pending["id"],
             pending["revision"],
+            settings_view(&current.config, defaults),
             changes
         ])
         .to_string(),
@@ -508,6 +516,16 @@ fn apply(
             }
             answer["undone"] = json!(number);
         } else {
+            let turned_back = standing(&changes, switch, config)
+                .filter(|last| own && last.by == BY_COORDINATOR && was_on != is_on)
+                .map(|last| last.number);
+            for change in changes
+                .iter_mut()
+                .filter(|change| Some(change.number) == turned_back)
+            {
+                change.undone_at = now_iso();
+                change.undone_by = BY_USER.into();
+            }
             let number = changes.last().map_or(0, |change| change.number) + 1;
             changes.push(Change {
                 number,
@@ -577,7 +595,6 @@ pub(super) fn settle_pending(
     pending: &Value,
     before: &Draft,
     applied: &Applied,
-    defaults: &Value,
     old_revision: &str,
 ) -> Pending {
     let Ok(proposed) = serde_json::from_value::<Draft>(pending["draft"].clone()) else {
@@ -603,7 +620,12 @@ pub(super) fn settle_pending(
                 && (!fresh || proposed.memory == before.memory)
         }
     };
-    if only_this && switch.is_on(&proposed.config, defaults) == applied.is_on {
+    // One that asks to follow the default is met only by following it, not by the same value now.
+    let met = match switch.own(&proposed.config) {
+        Some(on) => on == applied.is_on,
+        None => switch.own(&applied.config).is_none(),
+    };
+    if only_this && met {
         return Pending::Clear;
     }
     if !applied.changed || !fresh {

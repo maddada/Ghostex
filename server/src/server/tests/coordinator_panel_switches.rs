@@ -410,3 +410,61 @@ async fn a_fresh_chat_keeps_what_the_user_turned_back() {
         .expect_err("still the user's");
     assert!(refused.contains("The user turned"), "{refused}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_the_user_sets_back_themselves_stays_theirs() {
+    let panel = Panel::new();
+    let me = panel.agent(&panel.coordinator);
+    let user = panel.state.auth_token.clone();
+    let setting = "fresh-chat-rollover";
+    panel.set(&me, setting, "on").await.expect("set");
+    panel.set(&user, setting, "off").await.expect("the user");
+    let refused = panel
+        .set(&me, setting, "on")
+        .await
+        .expect_err("the user's own off holds");
+    assert!(refused.contains("The user turned"), "{refused}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_history_keeps_the_newest_change() {
+    let panel = Panel::new();
+    let user = panel.state.auth_token.clone();
+    let setting = "fresh-chat-rollover";
+    for _ in 0..22 {
+        panel.set(&user, setting, "on").await.expect("set");
+        panel.call(&user, "undo", json!({})).await.expect("undo");
+    }
+    let last = panel.set(&user, setting, "on").await.expect("set")["number"].clone();
+    let next = panel.set(&user, setting, "off").await.expect("set")["number"].clone();
+    assert!(
+        next.as_u64() > last.as_u64(),
+        "a number is never used twice"
+    );
+    panel
+        .call(&user, "undo", json!({ "number": next }))
+        .await
+        .expect("the newest can always be undone");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_proposal_to_follow_the_default_waits_for_just_that() {
+    let panel = Panel::new();
+    let me = panel.agent(&panel.coordinator);
+    let user = panel.state.auth_token.clone();
+    let setting = "fresh-chat-rollover";
+    panel.set(&me, setting, "on").await.expect("set");
+    let view = panel.call(&me, "show", json!({})).await.expect("show");
+    panel
+        .call(
+            &me,
+            "propose",
+            json!({"revision": view["revision"], "patch": {"config": {"freshChatRollover": null}}}),
+        )
+        .await
+        .expect("propose");
+    let answer = panel.set(&user, setting, "off").await.expect("set");
+    assert_ne!(answer["clearedProposal"], true, "off is not the default");
+    let answer = panel.set(&user, setting, "default").await.expect("set");
+    assert_eq!(answer["clearedProposal"], true);
+}

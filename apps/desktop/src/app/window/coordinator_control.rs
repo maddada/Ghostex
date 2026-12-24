@@ -233,7 +233,22 @@ fn rebase(old: &Value, draft: &Value, new: &Value) -> Value {
             .collect::<serde_json::Map<_, _>>()
             .into();
     }
-    if draft == old { new } else { draft }.clone()
+    if draft == old {
+        return new.clone();
+    }
+    // A list both changed: the user's, without what was taken out meanwhile and with what was added.
+    if let (Some(was), Some(mine), Some(latest)) =
+        (old.as_array(), draft.as_array(), new.as_array())
+    {
+        let kept = mine
+            .iter()
+            .filter(|item| latest.contains(item) || !was.contains(item));
+        let added = latest
+            .iter()
+            .filter(|item| !was.contains(item) && !mine.contains(item));
+        return kept.chain(added).cloned().collect();
+    }
+    draft.clone()
 }
 
 /// "24 Dec, 14:05" on this computer's clock.
@@ -408,7 +423,8 @@ impl ControlPanel {
         if self.proposal && !same_proposal {
             // The proposal under review was applied, dismissed or no longer needed.
             self.proposal = false;
-            self.draft = latest["draft"].clone();
+            // What the user edited on top of it stays.
+            self.draft = rebase(&self.data["pending"]["draft"], &before, &latest["draft"]);
             self.go("");
         } else if self.proposal && before == self.data["pending"]["draft"] {
             self.draft = latest["pending"]["draft"].clone();
