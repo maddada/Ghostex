@@ -252,6 +252,9 @@ fn main() {
     // `…/Contents/MacOS/ghostex <verb>` is this app on a Mac's case-blind disk: run the CLI.
     #[cfg(target_os = "macos")]
     cli_argument_forward::run_cli_instead_of_app();
+    // Ghostex asking itself what macOS allows now (app/mac_permissions/read.rs): prints and ends.
+    #[cfg(target_os = "macos")]
+    crate::app::mac_permissions::answer_permission_probe_instead_of_app();
     cap_malloc_arenas();
     support_logs::note_launch();
     #[cfg(unix)]

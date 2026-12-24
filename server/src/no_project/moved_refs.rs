@@ -96,6 +96,40 @@ pub(crate) fn record(
             params![old_ref, to, new_id],
         )?;
     }
+    store(db, all)
+}
+
+/// Records that the chat `refs` named on other computers goes on here as `project_id` +
+/// `session_id` (joined_chat/computer.rs, which lists the refs on the row). A pair this gxserver
+/// has a row of its own for keeps naming that row, such as the closed one a chat left behind here
+/// before it came back: deleting it must not reach the chat.
+pub(crate) fn record_from_elsewhere(
+    db: &Connection,
+    refs: &[String],
+    project_id: &str,
+    session_id: &str,
+) -> rusqlite::Result<()> {
+    let mut all = read_stored(db);
+    for old in refs {
+        let mut parts = old.split(':').skip(1).map(str::to_string);
+        let (Some(project), Some(session), None) = (parts.next(), parts.next(), parts.next())
+        else {
+            continue;
+        };
+        let taken = db
+            .prepare_cached("SELECT 1 FROM sessions WHERE projectId = ?1 AND sessionId = ?2")?
+            .exists([&project, &session])?;
+        if !taken {
+            all.insert(
+                (project, session),
+                (project_id.to_string(), session_id.to_string()),
+            );
+        }
+    }
+    store(db, all)
+}
+
+fn store(db: &Connection, mut all: HashMap<Pair, Pair>) -> rusqlite::Result<()> {
     // A session moved back to where it was (home_threads.rs) leaves no ref pointing at itself.
     all.retain(|from, to| from != to);
     let stored: Map<String, Value> = all

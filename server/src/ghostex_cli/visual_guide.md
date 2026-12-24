@@ -1027,7 +1027,7 @@ and `data-choice` (first bullet below), which gives it a Pick button:
   "Add a note (optional)" once a choice is picked; typing with no pick sends
   `"Other"` with that text, or adds a note to a pick) under every choice
   question, ends the page with
-  an "Anything else?" box (the reader can type there and paste images), and adds
+  an "Anything else?" box (the reader can type there and paste or attach images), and adds
   the send bar: a row at the top of the page on a computer, flat on the bottom
   edge on a phone (above the keyboard while the reader types). It covers nothing, so leave no space for it. Nothing is preselected
   unless you mark it `recommended` or `picked` (the reader can also click a
@@ -1044,7 +1044,7 @@ and `data-choice` (first bullet below), which gives it a Pick button:
   answers arrive as the next user message, which the chat shows as an answers
   card while the page's card reads Answered. A note arrives under the
   question's key plus ` (note)`, and the "Anything else?" box, when filled
-  in, arrives last as `"Additional notes"`. A pasted image arrives as an
+  in, arrives last as `"Additional notes"`. A pasted or attached image arrives as an
   `[Image #N](path)` reference you can open:
 
   ```text
