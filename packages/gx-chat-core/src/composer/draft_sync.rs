@@ -59,6 +59,7 @@ pub const VOICE_DRAFT_CLIENT_ID: &str = "gxserver-voice-agent";
 /// (`server/src/session_chat_draft_versions.rs`, `MOVED_DRAFT_CLIENT_ID`): it was in this chat's
 /// box before, so an empty box takes it.
 pub const MOVED_DRAFT_CLIENT_ID: &str = "gxserver-chat-move";
+
 /// The `originClientId` of the unsent text gxserver brings along when a closed chat is opened
 /// again (`server/src/session_chat_draft_versions.rs`, `RESTORED_DRAFT_CLIENT_ID`).
 pub const RESTORED_DRAFT_CLIENT_ID: &str = "gxserver-restore";
