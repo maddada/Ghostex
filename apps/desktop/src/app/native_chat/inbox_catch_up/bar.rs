@@ -23,7 +23,7 @@ impl NativeChatView {
                 let card = value["card"].clone();
                 let key = text(&card, "key");
                 if self.catch_up_snoozing(&key) {
-                    left = self.catch_up_snooze_lengths(&card["snooze"], p, cx);
+                    left = self.catch_up_snooze_lengths(&card["snooze"], fills, p, cx);
                 } else {
                     left.push(key_button(
                         "inbox-catch-up-later",
