@@ -184,7 +184,7 @@ pub struct SessionChatDetectedSelection {
     /// Session-local provider inventory supplied by agents with a model API.
     pub model_catalog: Option<Value>,
     /// A Native Claude chat's guess at the user's next message, until the next turn starts
-    /// (CDXC:SessionChat 2026-12-03 in acp/driver_claude.rs).
+    /// (CDXC:SessionChat 2026-12-03 in acp/driver_claude/launch.rs).
     pub prompt_suggestion: Option<String>,
     /// Claude's Ultracode switch as its input box shows it: `Some(true)` on, `Some(false)` off,
     /// `None` when no input box is on screen (asleep, a dialog, an approval, a turn running), which
