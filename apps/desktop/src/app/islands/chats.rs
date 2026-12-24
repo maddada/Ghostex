@@ -77,11 +77,13 @@ pub(super) struct News {
     gone: Vec<ContentId>,
     /// Those whose session turned out to be of the other kind.
     turned: Vec<Content>,
+    /// A popup's session is known now, so it can be shown there.
+    pops_out: bool,
 }
 
 impl News {
     pub(super) fn is_empty(&self) -> bool {
-        self.gone.is_empty() && self.turned.is_empty()
+        self.gone.is_empty() && self.turned.is_empty() && !self.pops_out
     }
 }
 
@@ -138,16 +140,19 @@ impl GhostexGpuiApp {
     }
 
     /// The sessions of the strip that can be read, so what they finished counts as seen: not the
-    /// small ones of the overview, or on the way there.
+    /// small ones of the overview, or on the way there. A popup says so itself of the ones in it.
     pub(crate) fn island_keys_read(&self, cx: &gpui::App) -> Vec<SessionKey> {
         let stage = self.islands.stage.as_ref().map(|stage| stage.read(cx));
         if stage.is_none_or(|stage| stage.scene.away_from_lane()) {
             return Vec::new();
         }
-        self.island_keys_on_screen()
+        let popped = |key: &SessionKey| self.popped_out_shell_session(key).is_some();
+        let mut keys = self.island_keys_on_screen();
+        keys.retain(|key| !popped(key));
+        keys
     }
 
-    /// The sessions on screen in the strip, for the shown-sessions report.
+    /// The sessions on screen in the strip and from it in popups, for the shown-sessions report.
     pub(crate) fn island_keys_on_screen(&self) -> Vec<SessionKey> {
         let mut keys = self.island_chat_keys_on_screen();
         keys.extend(self.island_terminal_keys_on_screen());
@@ -156,19 +161,17 @@ impl GhostexGpuiApp {
 
     /// Those that show their chat, for the chat grid report.
     pub(crate) fn island_chat_keys_on_screen(&self) -> Vec<SessionKey> {
-        if !self.islands_on() {
-            return Vec::new();
-        }
         self.islands
             .chats
             .iter()
-            .filter(|(_, chat)| chat.shown)
+            .filter(|(id, chat)| chat.shown && (self.islands_on() || self.is_popped_out(**id)))
             .filter_map(|(id, _)| self.islands.contents.key(*id).cloned())
             .collect()
     }
 
     pub(crate) fn island_chat_on_screen(&self, shell: TerminalSessionId) -> bool {
-        self.islands_on() && self.island_chat(shell).is_some_and(|chat| chat.shown)
+        let there = self.islands_on() || content_id(shell).is_some_and(|id| self.is_popped_out(id));
+        there && self.island_chat(shell).is_some_and(|chat| chat.shown)
     }
 
     /// The focused island's session, which has the keyboard while Islands is on; `None` for a page.
@@ -210,6 +213,14 @@ impl GhostexGpuiApp {
         self.islands.unseen.retain(|id| !pages.contains(id));
         let unseen = self.islands.unseen.iter().copied();
         let (mut open, mut kept) = (open, pages.clone());
+        let mut terminals = terminals;
+        for (id, popped) in &self.islands.popped {
+            open.push(*id);
+            if popped.kind == ContentKind::Terminal {
+                terminals.insert(*id);
+            }
+        }
+        let popped = self.popped_out_on_screen();
         open.extend(unseen.clone());
         kept.extend(unseen);
         // Before its session is forgotten: letting go of a terminal asks for it.
@@ -226,12 +237,14 @@ impl GhostexGpuiApp {
         }
         if self.islands_on() {
             let zoomed = stage.read(cx).scene.away_from_lane();
+            let mut shown = shown;
+            shown.extend(&popped);
             let (terminals, shown): (_, BTreeSet<_>) =
                 shown.into_iter().partition(|id| terminals.contains(id));
             let (pages, chats): (BTreeSet<_>, BTreeSet<_>) =
                 shown.into_iter().partition(|id| pages.contains(id));
-            let nearest = stage.read(cx).nearest_first();
-            let first = nearest.into_iter().filter(|id| chats.contains(id));
+            let nearest = popped.into_iter().chain(stage.read(cx).nearest_first());
+            let first = nearest.filter(|id| chats.contains(id));
             self.ensure_island_chats(first, zoomed, cx);
             for (id, chat) in &mut self.islands.chats {
                 chat.show(chats.contains(id), cx);
@@ -247,6 +260,10 @@ impl GhostexGpuiApp {
             self.islands_note_visit(cx);
             self.islands_put_message_box(cx);
             self.flush_asked_of_chats_on_screen(cx);
+        } else if !self.islands.popped.is_empty() {
+            let chats = popped.iter().copied().filter(|id| !terminals.contains(id));
+            self.ensure_island_chats(chats, false, cx);
+            self.show_popped_out_only(&popped, cx);
         }
         self.islands_list_lone_pages(cx);
         self.islands.saved = super::saved::to_json(&super::saved::Strip {
@@ -261,14 +278,24 @@ impl GhostexGpuiApp {
     }
 
     /// Islands left the screen: its chats keep what they hold and stop working, and its terminals say
-    /// that nobody sees them.
+    /// that nobody sees them. Those in popups go on.
     pub(super) fn islands_rest(&mut self, cx: &mut Context<Self>) {
         self.islands.focused = None;
-        for chat in self.islands.chats.values_mut() {
-            chat.show(false, cx);
-        }
-        self.show_island_terminals(&BTreeSet::new(), cx);
+        let popped = self.popped_out_on_screen();
+        self.show_popped_out_only(&popped, cx);
         self.rest_island_pages(cx);
+    }
+
+    fn show_popped_out_only(&mut self, popped: &BTreeSet<ContentId>, cx: &mut Context<Self>) {
+        for (id, chat) in &mut self.islands.chats {
+            chat.show(popped.contains(id), cx);
+        }
+        let terminal = |id: &&ContentId| {
+            let popped = self.islands.popped.get(*id);
+            popped.is_some_and(|popped| popped.kind == ContentKind::Terminal)
+        };
+        let terminals = popped.iter().filter(terminal).copied().collect();
+        self.show_island_terminals(&terminals, cx);
     }
 
     pub(super) fn islands_focus_moved(&mut self, cx: &mut Context<Self>) {
@@ -399,6 +426,8 @@ impl GhostexGpuiApp {
                             this.cache_session_chat_presentation(key, &message["params"]["state"]);
                         }
                     }
+                    // A popup keeps its keyboard, and the strip its focus.
+                    NativeChatEvent::ComposerFocused if this.is_popped_out(id) => {}
                     NativeChatEvent::ComposerFocused => {
                         this.reclaim_gpui_root_for_chrome_input_focus();
                         if let Some(stage) = &this.islands.stage {
@@ -493,9 +522,16 @@ impl GhostexGpuiApp {
             return news;
         };
         let kinds = stage.read(cx).scene.lanes.contents();
-        let kinds = kinds
+        let mut kinds = kinds
             .map(|content| (content.id, content.kind))
             .collect::<HashMap<_, _>>();
+        let popped = self.islands.popped.iter();
+        kinds.extend(popped.map(|(id, popped)| (*id, popped.kind)));
+        news.pops_out = self
+            .session_popups
+            .iter()
+            .flat_map(|popup| popup.keys_in_order())
+            .any(|key| self.pops_out_now(&key));
         for id in self.islands.contents.ids() {
             if let Some(page) = self.islands.contents.page(id) {
                 if self.island_page_tab(page).is_none() {
@@ -540,6 +576,12 @@ impl GhostexGpuiApp {
                 stage.update(cx, |stage, cx| stage.remove_contents(&news.gone, cx));
             });
         }
+        for id in news.gone {
+            self.popped_out_ended(id, cx);
+        }
+        if news.pops_out {
+            self.session_popup_settle(cx);
+        }
         for content in news.turned {
             self.islands_show_as(content, cx);
         }
@@ -560,6 +602,8 @@ impl GhostexGpuiApp {
                 let chat = self.islands.chats.get(&id);
                 let chat = chat.map(|chat| Body::Chat(chat.view.clone()));
                 let body = chat.or_else(|| self.island_terminal_pane(id).map(Body::Terminal));
+                // The popup draws it, also while its island still fades.
+                let body = body.filter(|_| !self.is_popped_out(id));
                 Some((id, self.island_face(key, body)))
             })
             .collect()

@@ -630,6 +630,7 @@ impl GhostexGpuiApp {
                     // The page Claude's sidebar button opened over the sessions closes first, so the
                     // session shows (CDXC:Extensions 2026-10-25 in app/claude_web/header_buttons.rs).
                     if mode == "focus" { app.close_sidebar_extension_view(window, cx); }
+                    if mode == "focus" && modifiers.alt && app.open_session_popup_beside_lanes(&session_id, cx) { return; }
                     app.dispatch_native_sidebar_ui(json!({"type": "selectSession", "sessionId": session_id, "mode": mode}), cx);
                     if mode == "focus" {
                         let is_pending = ghostex_gx_core::SessionKey::parse_sidebar_session_id(&session_id)
