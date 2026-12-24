@@ -56,7 +56,16 @@ pub(super) fn for_machine(
     machine_id: Option<&str>,
 ) -> SessionComputer {
     match machine_id {
-        Some(machine_id) => computers.get(machine_id).cloned().unwrap_or_default(),
+        // Before the app has published its machines, a chat on another one is still on another one:
+        // told "not remote", its where pill showed this computer's icon and Open folder.
+        Some(machine_id) => computers
+            .get(machine_id)
+            .cloned()
+            .unwrap_or_else(|| SessionComputer {
+                remote: true,
+                machine_id: Some(machine_id.to_string()),
+                ..SessionComputer::default()
+            }),
         None => SessionComputer {
             name: crate::host_name::local_computer_name(),
             ..SessionComputer::default()
