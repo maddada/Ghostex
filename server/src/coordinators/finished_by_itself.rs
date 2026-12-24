@@ -84,10 +84,9 @@ pub fn finished_by_itself_still_holds(
     Ok(done_at.is_some() && mark["doneAt"].as_str() == done_at.as_deref())
 }
 
-/// The marked threads whose session has not closed yet, in a steady order.
+/// The marked threads whose session has not closed yet.
 pub fn list_finished_by_itself(db: &Connection) -> Vec<SessionKey> {
-    let Ok(mut statement) =
-        db.prepare("SELECT key FROM metadata WHERE key >= ?1 AND key < ?2 ORDER BY key")
+    let Ok(mut statement) = db.prepare("SELECT key FROM metadata WHERE key >= ?1 AND key < ?2")
     else {
         return Vec::new();
     };

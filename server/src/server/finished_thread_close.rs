@@ -26,6 +26,7 @@ use crate::session_git_status::{
     cached_session_git_status, effective_session_git_cwd, run_git_probe_command,
     run_git_probe_command_with_status, PullRequestState,
 };
+use crate::session_links::{stored_session_links, SessionLinkKind, SessionLinkRef};
 use crate::storage::open_gxserver_database;
 use crate::work_mode::{cleaned_thread_holds_place, presentation_session_work};
 
@@ -87,6 +88,7 @@ async fn run_once(state: &Arc<AppState>, last_looked_at: &mut Option<SessionKey>
     else {
         return;
     };
+    marked.sort();
     if let Some(last) = last_looked_at.as_ref() {
         let next = marked.partition_point(|key| key <= last);
         marked.rotate_left(next);
@@ -200,6 +202,7 @@ fn judge(state: &AppState, key: &SessionKey, may_look: bool) -> Option<Verdict> 
         }
     }
     if merged_worktree_answer_pending(&project, &session)
+        || has_open_pull_request(&session)
         || user_wrote_in(state, project_id, session_id)
         || has_unsaved_work(&project, &session)
     {
@@ -225,6 +228,29 @@ fn merged_worktree_answer_pending(project: &Value, session: &Value) -> bool {
                 .pointer("/pullRequest/state")
                 .and_then(Value::as_str)
                 .is_some_and(|pull_request| !matches!(pull_request, "merged" | "closed"))
+    })
+}
+
+/// Whether a pull request linked to the thread is open as last read, or was never read. Kept with
+/// the thread, so it answers right after a start and when the thread's folder is gone.
+fn has_open_pull_request(session: &Value) -> bool {
+    let links = stored_session_links(session);
+    links.items.iter().any(|item| {
+        let key = item.link.key();
+        let read = links.read.get(&key);
+        let is_pull_request = matches!(
+            item.link,
+            SessionLinkRef::Github {
+                kind: SessionLinkKind::PullRequest,
+                ..
+            } | SessionLinkRef::Gitlab { .. }
+        );
+        is_pull_request
+            && !links.is_removed(&key)
+            && read.is_none_or(|read| {
+                read["finished"] != true
+                    && !matches!(read["state"].as_str(), Some("merged" | "closed"))
+            })
     })
 }
 
