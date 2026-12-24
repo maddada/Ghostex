@@ -206,10 +206,13 @@ async fn delete_session_folder(
             .into_iter()
             .find(|repo| repo.uncommitted.is_none())
         {
-            return Err(DomainStateError::bad_request(format!(
-                "Could not read the changes in {}, so nothing was deleted.",
-                repo.name
-            )));
+            return Err(DomainStateError {
+                code: "changesUnreadable",
+                message: format!(
+                    "Couldn't check {} for uncommitted changes, so nothing was deleted. Make sure Git works in its folder, then try again.",
+                    repo.name
+                ),
+            });
         }
         crate::multi_repo::session_folder::remove(&root, false, true)
             .map_err(DomainStateError::bad_request)?;
