@@ -107,7 +107,6 @@ impl GpuiVisualPageModalWindow {
                 let counts = question_counts(&status);
                 let session = page_session(&status);
                 let starred = status["starred"].as_bool();
-                let created = status["createdAtMs"].as_i64();
                 if status["refreshable"] != true && questions_left.is_none() {
                     return;
                 }
@@ -116,10 +115,6 @@ impl GpuiVisualPageModalWindow {
                     let mut menu_changed = false;
                     if session.is_some() && this.page_session != session {
                         this.page_session = session;
-                        menu_changed = true;
-                    }
-                    if created.is_some() && this.page_created_ms != created {
-                        this.page_created_ms = created;
                         menu_changed = true;
                     }
                     if starred.is_some() && this.page_starred != starred {

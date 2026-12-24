@@ -835,6 +835,13 @@ impl NativeChatView {
             }
             waiting.push(prompt.into_any_element());
         }
+        if let Some(card) = self.render_safety_stop(p, cx) {
+            let scope = card_scope("card:safety-stop", &["safetyStop"], &self.snapshot);
+            waiting.push(
+                self.selection_scope_row(&scope, card, cx)
+                    .into_any_element(),
+            );
+        }
         if let Some(note) = self.render_note(p, window, cx) {
             waiting.push(note.into_any_element());
         }

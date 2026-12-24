@@ -12,6 +12,7 @@ pub mod codex_workers;
 pub mod computer_ssh_key;
 pub mod durable_file;
 pub mod folder_below;
+pub mod git_safety;
 pub mod home_layout;
 pub mod loopback_connect;
 pub mod loopback_owner;

@@ -48,6 +48,8 @@ pub struct CloudSpendLine {
     pub provider: CloudProviderId,
     #[serde(default, deserialize_with = "crate::de::null_as_default")]
     pub usd: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub today_usd: Option<f64>,
     pub scope: CloudSpendScope,
     /// When the figure was read from the provider (ISO-8601).
     #[serde(default, skip_serializing_if = "Option::is_none")]

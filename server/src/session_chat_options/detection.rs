@@ -371,7 +371,17 @@ fn acp_terminal_notice(
             // error, since none of the words below were in it and the stream row's `rate_limit`
             // code never reached `code`. Recovery then retried it on the full account for hours
             // instead of switching. The words are now the ones the transcript scan calls a limit.
-            let (kind, title, detail) = if lower_code.contains("usagelimit")
+            // CDXC:SessionChat 2026-12-24 WHY:
+            // A reply a safety check stopped is no temporary error. As an `agentError` it was drawn twice, and account recovery sent "Continue the unfinished task" a few minutes later, past a stop only the user may answer (Q2705).
+            let (kind, title, detail) = if lower_code
+                == ghostex_gx_chat_core::transcript::api_errors::REFUSAL_API_ERROR_CODE
+            {
+                (
+                    crate::session_chat_notice::SESSION_CHAT_NOTICE_API_REFUSAL,
+                    ghostex_gx_chat_core::transcript::api_errors::REFUSAL_TITLE.to_string(),
+                    ghostex_gx_chat_core::transcript::api_errors::REFUSAL_BODY.to_string(),
+                )
+            } else if lower_code.contains("usagelimit")
                 || lower_code.contains("rate_limit")
                 || lower_msg.contains("rate limit")
                 || crate::session_chat_notice_progress::usage_limit_error_message(message)

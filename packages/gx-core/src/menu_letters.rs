@@ -16,11 +16,13 @@ use serde_json::Value;
 const COMMON_ACTIONS: &[(&[&str], &str)] = &[
     // What the user named, and what every list of things to handle has.
     (&["snooze", "unsnooze"], "s"),
-    (&["dismiss", "dismiss the decision", "not needed"], "d"),
+    (&["dismiss", "dismiss the decision"], "d"),
     (&["seen"], "e"),
     (&["archive"], "v"),
     (&["done", "mark done", "mark thread done"], "dn"),
     (&["mark answered"], "a"),
+    // Never in one menu with Mark answered: Review's and Pings' own.
+    (&["approve"], "a"),
     (&["mark unread", "mark as unread"], "u"),
     (&["mark read", "mark as read"], "r"),
     // The clipboard and text.
@@ -33,6 +35,7 @@ const COMMON_ACTIONS: &[(&[&str], &str)] = &[
             "copy url",
             "copy link address",
             "copy address",
+            "copy command",
         ],
         "c",
     ),
@@ -122,7 +125,6 @@ const COMMON_ACTIONS: &[(&[&str], &str)] = &[
     (&["reference in chat", "reference in session"], "i"),
     (&["show in chat", "add to chat"], "h"),
     (&["ask for changes", "ask the agent"], "k"),
-    (&["withdraw page"], "w"),
     (&["export page"], "e"),
     (&["share link"], "l"),
     (&["reset zoom"], "r"),
@@ -432,26 +434,24 @@ mod tests {
     fn an_inbox_row_has_a_letter_on_every_action() {
         assert_eq!(
             marked(&[
-                "Show in chat",
-                "Mark answered",
-                "Dismiss",
-                "Snooze",
+                "Reply…",
                 "Ask for changes…",
-                "Withdraw page",
-                "Copy as Markdown",
+                "Mark answered",
+                "Snooze",
+                "Dismiss",
+                "Copy command",
+                "Show in chat",
                 "Copy reference",
-                "Reference in chat",
             ]),
             [
-                "S[h]ow in chat",
-                "Mark [a]nswered",
-                "[D]ismiss",
-                "[S]nooze",
+                "[R]eply…",
                 "As[k] for changes…",
-                "[W]ithdraw page",
-                "Copy as [M]arkdown",
+                "Mark [a]nswered",
+                "[S]nooze",
+                "[D]ismiss",
+                "[C]opy command",
+                "S[h]ow in chat",
                 "Cop[y] reference",
-                "Reference [i]n chat",
             ]
         );
     }

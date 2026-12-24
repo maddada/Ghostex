@@ -647,12 +647,6 @@ impl GhostexGpuiApp {
                 });
                 return;
             }
-            VisualPageModalCommand::ReferenceInChat { owner, text } => {
-                if let Some(session) = self.shell_session_for_page_owner(&owner, cx) {
-                    self.append_to_session_chat_composer(session, &text, cx);
-                }
-                return;
-            }
             VisualPageModalCommand::OpenInBrowser { url } => {
                 self.close_native_app_modal_from_bridge(cx);
                 let _ = gpui_open_external_http_url(&url);

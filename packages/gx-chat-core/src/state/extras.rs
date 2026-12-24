@@ -161,7 +161,7 @@ pub struct PanelsState {
     /// Status note ids (lowercased) optimistically marked unread here (`mark_note_seen(..., false)`),
     /// overriding server `seenAt` until the server clears it or the RPC fails.
     pub status_note_reopening: std::collections::BTreeSet<String>,
-    /// Live page submissions (`Send to agent`, `Submit`, `Skip all`, `Seen`, `Archive`) started on
+    /// Live page submissions (`Send to agent`, `Submit`, `Seen`, `Archive`) started on
     /// this client, keyed by lowercased `pageId`: hides the page across Inbox, Work panel, Catch
     /// up, Open Questions, and transcript in the same frame and holds until server confirms or
     /// rolls back cleanly on terminal failure.
@@ -187,6 +187,10 @@ pub struct PanelsState {
     /// of that same attempt and cleared once delivered (or rejected before recording) so a later
     /// completion after reopening gets a fresh delivery id.
     pub board_answer_delivery_ids: std::collections::BTreeMap<String, String>,
+    /// The bubble each card's answer is drawn as from the press until its message is delivered:
+    /// its id in `pending.sends`, or `None` for one that belongs in another chat
+    /// (`coordinator_board::draw_answers`).
+    pub board_answer_bubbles: std::collections::BTreeMap<String, Option<String>>,
     /// Monotonic counter for disambiguating successive `work-done:` deliveries on the same item.
     pub board_answer_generation: u64,
     /// The parameters of each board answer call in flight (its record or its message), by RPC id,
@@ -228,7 +232,7 @@ pub struct PanelsState {
     pub board_focus: Option<(String, u64)>,
     /// The Work panel group briefly highlighted when a count in the Inbox header was clicked (Q4681).
     pub board_focus_group: Option<String>,
-    /// What the last Seen, Not needed or Clear Inbox press cleared, kept for its Undo toast so Undo
+    /// What the last Seen, Dismiss or Clear Inbox press cleared, kept for its Undo toast so Undo
     /// brings back exactly those (`extras::actions`, `MarkAllInboxRead`).
     pub last_mark_all_read: Option<MarkAllReadUndo>,
     /// The Autopilot pill's save in flight, and what it showed before it flipped
@@ -290,6 +294,7 @@ impl Default for PanelsState {
             board_answer_sends: Default::default(),
             board_answer_unsent: Default::default(),
             board_answer_delivery_ids: Default::default(),
+            board_answer_bubbles: Default::default(),
             board_answer_generation: 0,
             board_answer_calls: Default::default(),
             board_answer_waiting: Default::default(),
@@ -324,7 +329,7 @@ pub struct PendingSecretCall {
     pub kind: String,
 }
 
-/// An optimistic Live page submission (Send to agent, Submit, Skip all, Seen/Archive).
+/// An optimistic Live page submission (Send to agent, Submit, Seen/Archive).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingPageSubmit {
     pub seen_only: bool,
@@ -390,9 +395,6 @@ pub enum PendingBoardChange {
     Approve,
     UndoApprove,
     ReviewOpened,
-    NothingToCheck {
-        id_lower: String,
-    },
     MarkNoteSeen {
         key: String,
         id_lower: String,
@@ -472,7 +474,7 @@ impl PanelsState {
     }
 }
 
-/// What one Seen, Not needed or Clear Inbox press cleared, so its Undo toast restores exactly
+/// What one Seen, Dismiss or Clear Inbox press cleared, so its Undo toast restores exactly
 /// those: each page with the name the agent was going to be told (`later::dismissal_name`), and
 /// each to-do by its tag.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

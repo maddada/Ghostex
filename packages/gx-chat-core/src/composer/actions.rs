@@ -194,6 +194,10 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
         ActionKind::EditUnsent => {
             crate::composer::delivery::edit_unsent(state, string_param(action, "promptId"))
         }
+        ActionKind::ToggleDeliveryDetails => {
+            crate::composer::delivery_card::toggle_details(state, string_param(action, "promptId"));
+            Vec::new()
+        }
         ActionKind::RetryQueue
             if crate::composer::delivery::is_unsent(string_param(action, "promptId")) =>
         {
@@ -748,7 +752,9 @@ pub(super) fn submit_now(
     }
     let interrupt = action.param("interrupt") == Some(&Value::Bool(true));
     let mode = match action.kind {
-        ActionKind::Queue => SubmissionMode::Queue,
+        ActionKind::Queue if !crate::questions::model_switch::is_open(state) => {
+            SubmissionMode::Queue
+        }
         ActionKind::Compact => SubmissionMode::Compact,
         _ if !interrupt
             && action.param("sendNow") != Some(&Value::Bool(true))

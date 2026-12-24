@@ -307,6 +307,10 @@ pub(super) fn normalize_agent_activity_state(
             .and_then(Value::as_bool)
             .filter(|value| *value),
         quiet_while_viewing,
+        waits_on_user: record
+            .get("waitsOnUser")
+            .and_then(Value::as_bool)
+            .filter(|value| *value),
     }
 }
 

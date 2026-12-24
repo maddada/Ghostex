@@ -225,12 +225,7 @@ impl RelayCall {
             Err(error) => {
                 let timed_out = matches!(error, ureq::Error::Timeout(_));
                 let (outcome, message) = if crate::http_agent::never_connected(error) {
-                    (
-                        "unreachable",
-                        format!(
-                            "{name} didn't answer. Ghostex reconnects it on its own, so try again in a moment."
-                        ),
-                    )
+                    ("unreachable", unreachable_message(name))
                 } else if timed_out {
                     (
                         "computerTimeout",
@@ -367,6 +362,15 @@ pub(crate) async fn relay(
             .is_none_or(|d| d.agent_access && d.waiting.is_none())
         && super::pairs::allowed(forwarded);
     let Some(computer) = (if use_pair { pair } else { direct }) else {
+        // Linked, but off just now: nothing for the user to set up.
+        if let Some(name) = crate::remote_access::server_link_dialer::linked_name(paths, server_id)
+        {
+            return call.refuse(
+                StatusCode::BAD_GATEWAY,
+                "computerUnreachable",
+                unreachable_message(&name),
+            );
+        }
         return call.refuse(
             StatusCode::NOT_FOUND,
             "computerNotConnected",
@@ -617,6 +621,11 @@ pub(crate) async fn relay(
             user_header,
             bytes.to_vec(),
         );
+        // A grant the other computer no longer knows (it restarted) or a tunnel that didn't answer:
+        // a server link renews now, not at its next minute.
+        if !matches!(&result, Ok((status, _, _)) if *status != 401) {
+            crate::remote_access::server_link_dialer::renew_early(&call.server_id);
+        }
         if let Ok((status, _, body)) = &result {
             note_subworker(subworker_opener.as_ref(), &call, *status, body);
         }
@@ -717,6 +726,10 @@ pub(crate) async fn relay(
             )
         }
     }
+}
+
+fn unreachable_message(name: &str) -> String {
+    format!("{name} didn't answer. Ghostex reconnects it on its own, so try again in a moment.")
 }
 
 /// One of [`super::coordinator_calls::ANSWERED_HERE`], answered on this computer.
@@ -850,17 +863,25 @@ pub(crate) fn relayed_user_header(
 }
 
 /// Sends one call over the approved link to `server_id`. One link per call: a call that may have
-/// arrived is never sent again another way.
+/// arrived is never sent again another way (only a read is asked twice, older_link.rs).
 pub(super) fn send_over_link(
     server_id: &str,
     path: &str,
     body: &[u8],
 ) -> anyhow::Result<super::pairs::Reply> {
-    if super::mesh::usable_link(server_id) {
-        super::mesh::send(server_id, path, body)
-    } else {
-        super::pairs::send(server_id, path, body)
-    }
+    let name = || {
+        super::find(server_id).map_or_else(
+            || "the other computer".to_string(),
+            |computer| computer.name,
+        )
+    };
+    super::older_link::send_or_ask_for_update(path, body, name, |path, body| {
+        if super::mesh::usable_link(server_id) {
+            super::mesh::send(server_id, path, body)
+        } else {
+            super::pairs::send(server_id, path, body)
+        }
+    })
 }
 
 // A busy agent can take three five-minute waits to accept a message.

@@ -71,7 +71,11 @@ fn pick_provider(
     {
         return Ok(provider);
     }
-    for provider in [CloudProviderId::Instabox, CloudProviderId::Boat] {
+    for provider in [
+        CloudProviderId::Instabox,
+        CloudProviderId::Boat,
+        CloudProviderId::Agent37,
+    ] {
         if super::connect::provider_key(&state.paths, &provider).is_ok() {
             return Ok(provider);
         }
@@ -80,7 +84,7 @@ fn pick_provider(
         return Ok(CloudProviderId::Local);
     }
     Err(params::not_connected(
-        "Connect Instabox or Boat in Settings › Cloud Boxes to start a Cloud Box.",
+        "Connect Instabox, Boat or Agent 37 in Settings › Cloud Boxes to start a Cloud Box.",
     ))
 }
 
@@ -375,6 +379,10 @@ pub(super) async fn create(
         })
         .await;
         let Some(provider_box_id) = created else {
+            if ops.provider() == CloudProviderId::Agent37 {
+                remove_incomplete(&task_state, &target_box, ops).await;
+                return;
+            }
             // A Ghostex machine the provider still counts (one this computer lost track of)
             // shows in Your boxes, where Delete frees it.
             let reconcile_state = task_state.clone();
@@ -392,12 +400,67 @@ pub(super) async fn create(
             box_id: target_box,
             provider_box_id,
         };
-        finish_boot(&task_state, ops, target, ticket, context, true).await;
+        finish_boot(
+            &task_state,
+            ops.clone(),
+            target.clone(),
+            ticket,
+            context,
+            true,
+        )
+        .await;
+        if ops.provider() == CloudProviderId::Agent37 {
+            remove_incomplete(&task_state, &target.box_id, ops).await;
+        }
     });
     Ok(CreateResult {
         cloud_box: first,
         reused: false,
     })
+}
+
+// A stopped Agent 37 instance still bills for disk. Only the fresh-create path owns
+// this rollback. A failed resume or a second chat must never remove an existing box.
+async fn remove_incomplete(state: &Arc<AppState>, box_id: &str, ops: Ops) {
+    let Ok(row) = registry::row(&state.paths, box_id) else {
+        return;
+    };
+    let Some(error) = row.progress.and_then(|p| p.error) else {
+        return;
+    };
+    let Some(provider_box_id) = row.provider_box_id else {
+        return;
+    };
+    if !row.sessions.is_empty() {
+        return;
+    }
+    let target = Target {
+        box_id: box_id.into(),
+        provider_box_id,
+    };
+    let removed =
+        params::blocking(move || ops.delete(&target).or_else(|_| ops.delete(&target))).await;
+    let deleted = matches!(removed, Ok(Ok(())));
+    let detail = if deleted {
+        error
+    } else {
+        format!(
+            "{error} Agent 37 may still charge for this box. Delete it in Settings > Cloud Boxes."
+        )
+    };
+    if deleted {
+        super::box_link::drop_link(box_id);
+    }
+    let _ = registry::update(&state.paths, box_id, |stored| {
+        if deleted {
+            stored.row.provider_box_id = None;
+            stored.token_sealed = None;
+            stored.row.tailcat_address = None;
+        }
+        stored.row.state = CloudBoxState::Failed;
+        stored.row.state_detail = Some(detail);
+    });
+    push(state, box_id).await;
 }
 
 /// `create` with `reuseBoxId`: the draft's session starts on an existing box, in its own worktree.

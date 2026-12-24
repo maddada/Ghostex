@@ -23,7 +23,7 @@ impl GhostexGpuiApp {
         let mut left = Vec::new();
         let mut stays = false;
         for id in lane.contents().map(|content| content.id) {
-            if contents.page(id).is_none() {
+            if contents.page(id).is_none() && contents.view(id).is_none() {
                 // Nobody can say yet where this session goes, so its lane stays as it is.
                 stays |= row_of(id).is_none();
                 continue;

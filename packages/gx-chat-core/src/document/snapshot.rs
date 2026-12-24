@@ -248,6 +248,9 @@ pub struct Document {
 
     // ---- questions and notices -------------------------------------------
     pub question_card: QuestionCard,
+    /// The card a safety check's stop leaves above the chat box (`questions/model_switch.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub safety_stop: Option<crate::questions::model_switch::SafetyStop>,
     pub async_questions: AsyncQuestions,
     /// The question forms (```questions blocks) by id, with the reader's picks or the sent answers
     /// (`questions/forms.rs`); the transcript's Markdown names each by id where it is drawn.

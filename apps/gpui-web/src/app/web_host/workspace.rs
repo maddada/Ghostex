@@ -164,7 +164,21 @@ impl GhostexGpuiApp {
         let session = SessionKey::local(message.project_id.as_str(), message.session_id.as_str());
         let terminal = self.web_surface_is_terminal(&session, message.preferred_interface);
         self.web_open_session_in_work_area(session.clone(), terminal, cx);
-        if !terminal {
+        if terminal {
+            if !message.keep_sleeping {
+                self.web_wake_shown_terminal(&session, cx);
+                self.defer_in_main_window(cx, Self::sidebar_keyboard_active_surface);
+            }
+        } else {
+            // The box takes the typing at once, as the desktop's launch does (native_chat/launch.rs).
+            if !message.keep_sleeping
+                && let Some((_, view)) = self.native_chats.get(&session).cloned()
+            {
+                view.update(cx, |view, cx| {
+                    view.focus_requested = true;
+                    cx.notify();
+                });
+            }
             self.web_claim_session_chat_launch_draft(session, cx);
         }
     }

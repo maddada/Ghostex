@@ -6,6 +6,8 @@ use gpui::{
     img, px,
 };
 
+use ghostex_gx_core::flow_lanes::LaneTile;
+
 use super::{appearance::SidebarAppearance, model::NativeSidebarSession};
 use crate::app::{consts::*, helpers::*};
 
@@ -27,7 +29,10 @@ pub(crate) enum RowDragIdentity {
     },
     /// A lane of Ghostex Flow's list (flow/lane_header.rs).
     #[cfg_attr(ghostex_web, allow(dead_code))]
-    Lane,
+    Lane {
+        /// `None` for a chat on a line of its own in Ghostex Classic (own_line.rs).
+        tile: Option<LaneTile>,
+    },
     /// A web page of that list (flow/page_row.rs).
     #[cfg(not(ghostex_web))]
     Page {
@@ -137,7 +142,7 @@ impl RowDragPreview {
                         .justify_center()
                         .child(super::icons::session_drag_icon(session, appearance)),
                 ),
-            RowDragIdentity::Lane => row
+            RowDragIdentity::Lane { tile } => row
                 .h(px(super::session_list::SESSION_HEIGHT * scale))
                 .pl(px(5.0 * scale))
                 .pr(px(6.0 * scale))
@@ -146,11 +151,15 @@ impl RowDragPreview {
                 .bg(session_backing)
                 .opacity(opacity)
                 .text_color(chrome_color(0xd8d8d8, 0x292929))
-                .child(titlebar_svg_icon(
-                    super::threads::COORDINATOR_ROW_ICON,
-                    15.0 * scale,
-                    appearance.muted,
-                )),
+                .child(match tile {
+                    Some(tile) => super::own_line::lane_tile(tile, scale),
+                    None => titlebar_svg_icon(
+                        super::threads::COORDINATOR_ROW_ICON,
+                        15.0 * scale,
+                        appearance.muted,
+                    )
+                    .into_any_element(),
+                }),
             #[cfg(not(ghostex_web))]
             RowDragIdentity::Page { image, fetch } => row
                 .h(px(super::session_list::SESSION_HEIGHT * scale))
