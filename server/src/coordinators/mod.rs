@@ -105,7 +105,7 @@ pub use auto_sleep::*;
 pub use board::*;
 pub use brief::*;
 pub(crate) use card_wake::*;
-pub(crate) use clear_yes::{is_clear_yes, page_is_clear_yes};
+pub(crate) use clear_yes::{approval_in, approval_on_page, Approval};
 pub use close::*;
 pub use coming_pages::*;
 pub use compaction_policy::*;

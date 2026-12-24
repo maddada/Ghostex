@@ -1,13 +1,13 @@
-//! "After your approval" standing rules: the user's clear yes starts them, and any other answer of
-//! theirs leaves the work on a card in the coordinator's Inbox ("Work waits for your yes") with a
-//! Start button for each thing that waits (coordinators/clear_yes.rs says what a clear yes is and
-//! holds the user's decision).
+//! "After your approval" standing rules: the user's clear yes starts them. When they hold something
+//! back, the work waits on a card in the coordinator's Inbox ("Work waits for your yes") with a
+//! Start button for each thing that waits; any other answer does nothing here
+//! (coordinators/clear_yes.rs says which is which and holds the user's decision).
 //!
-//! CDXC:Coordinators 2026-12-24 WHY:
+//! CDXC:Coordinators 2026-12-25 WHY:
 //! The card is an ordinary Inbox question, so the desktop, the web app, the CLI and phones already
-//! installed show it and can start the work with nothing new in them. One card lists what waits
-//! instead of one card per answer, because a coordinator with such a rule may get dozens of answers
-//! a day that approve nothing. It makes no sound: the user has just answered.
+//! installed show it and can start the work with nothing new in them. A coordinator has at most one
+//! open card, which collects what waits, also while it is snoozed: a card per answer would fill the
+//! Inbox. It makes no sound: the user has just answered.
 //!
 //! CDXC:Coordinators 2026-12-24 SEE-ALSO:
 //! Every way to answer comes here: visual_pages/answers.rs (a Live page, whole or card by card),
@@ -19,7 +19,7 @@ use serde_json::{json, Value};
 use super::coordinator_active_sends::{enqueue_active_send, PendingActiveSend};
 use super::coordinator_runtime::resolve_live_report_target_with_db;
 use super::AppState;
-use crate::coordinators::{self, RuleTrigger, SessionKey};
+use crate::coordinators::{self, Approval, RuleTrigger, SessionKey};
 use crate::domain::DomainRepository;
 use crate::session_needs_you::{self, GhostexQuestion};
 
@@ -27,9 +27,11 @@ pub(crate) const CARD_TITLE: &str = "Work waits for your yes";
 /// Told to an agent that tries to answer the card or put it away.
 pub(crate) const ONLY_THE_USER: &str = "Only the user starts work that waits for their approval, or puts it away. Its card is in their Inbox.";
 const START_PREFIX: &str = "Start: ";
-/// One card's Start buttons: what a to-do offers at most (session_needs_you/store.rs
-/// `MAX_ANSWERS`). What waits after that goes on a card of its own.
-const MAX_ON_CARD: usize = 6;
+/// The card's Start buttons: what a to-do offers at most (session_needs_you/store.rs
+/// `MAX_ANSWERS`). The newest ones have them; the card counts the others, which move up.
+const MAX_STARTS: usize = 6;
+/// What one card keeps; the oldest goes first.
+const MAX_WAITING: usize = 30;
 const MAX_LABEL_CHARS: usize = 60;
 /// Cards remembered per coordinator, the put-away ones included, so an Undo still finds its work.
 const KEPT_CARDS: usize = 20;
@@ -45,10 +47,10 @@ pub(crate) struct Subject<'a> {
 /// What an answer did to the rules that wait for the user's approval.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AfterApproval {
-    /// No such rule.
+    /// No such rule, or an answer that neither approves nor holds back.
     None,
     Started,
-    /// Not a clear yes: the work is on the card.
+    /// The user held it back: the work is on the card.
     Waits,
 }
 
@@ -79,7 +81,15 @@ struct Card {
     tag: String,
     /// Whose rules start. The card is on its successor's chat once it handed over.
     coordinator: SessionKey,
+    /// Oldest first.
     waiting: Vec<Waiting>,
+}
+
+impl Card {
+    /// What has a Start button, newest first.
+    fn offered(&self) -> impl Iterator<Item = &Waiting> {
+        self.waiting.iter().rev().take(MAX_STARTS)
+    }
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -115,15 +125,18 @@ fn cards_lock() -> std::sync::MutexGuard<'static, ()> {
 
 /// BLOCKING. The user answered `subject` in `(project_id, session_id)`, a v2 coordinator or one of
 /// its threads: starts the coordinator's confirmed "After your approval" rules on a clear yes, and
-/// keeps the work waiting on its card otherwise.
+/// puts the work on its card when the user held it back.
 pub(crate) fn note_answer(
     state: &AppState,
     db: &rusqlite::Connection,
     project_id: &str,
     session_id: &str,
     subject: Subject<'_>,
-    clear_yes: bool,
+    approval: Approval,
 ) -> AfterApproval {
+    if approval == Approval::Neither {
+        return AfterApproval::None;
+    }
     let coordinator = if coordinators::read_coordinator(db, project_id, session_id)
         .ok()
         .flatten()
@@ -147,7 +160,7 @@ pub(crate) fn note_answer(
         title: subject.title.trim().to_string(),
     };
     let _lock = cards_lock();
-    if clear_yes {
+    if approval == Approval::Yes {
         forget(state, db, &chat, &one.key);
         return if start(db, &coordinator, &chat, &one, None) {
             AfterApproval::Started
@@ -210,9 +223,9 @@ fn start(
 }
 
 /// The words on a Start button; two things with one title are told apart by number.
-fn labels(waiting: &[Waiting]) -> Vec<String> {
+fn labels(card: &Card) -> Vec<String> {
     let mut labels: Vec<String> = Vec::new();
-    for one in waiting {
+    for one in card.offered() {
         let title = one.title.split_whitespace().collect::<Vec<_>>().join(" ");
         let title = if title.is_empty() {
             one.reference.clone()
@@ -234,13 +247,18 @@ fn labels(waiting: &[Waiting]) -> Vec<String> {
     labels
 }
 
-fn detail(db: &rusqlite::Connection, coordinator: &SessionKey) -> String {
-    let rules: Vec<String> = rules_of(db, coordinator)
+fn detail(db: &rusqlite::Connection, card: &Card) -> String {
+    let rules: Vec<String> = rules_of(db, &card.coordinator)
         .into_iter()
         .map(|rule| format!("- {rule}"))
         .collect();
+    let more = match card.waiting.len().saturating_sub(MAX_STARTS) {
+        0 => String::new(),
+        1 => "\n\n1 older one waits too. It shows here once you start another.".to_string(),
+        more => format!("\n\n{more} older ones wait too. They show here once you start others."),
+    };
     format!(
-        "Your answer was not a clear yes, so this has not started. Press Start when you want it.\n\nWhat starts:\n{}",
+        "You held this back, so it has not started. Press Start when you want it.{more}\n\nWhat starts:\n{}",
         rules.join("\n")
     )
 }
@@ -248,8 +266,8 @@ fn detail(db: &rusqlite::Connection, coordinator: &SessionKey) -> String {
 /// Files `card` in the chat, or brings the open one up to date. Returns whether it is there.
 fn show(state: &AppState, db: &rusqlite::Connection, chat: &SessionKey, card: &mut Card) -> bool {
     let repository = DomainRepository::new(db, state.metadata.server_id.as_str());
-    let detail = detail(db, &card.coordinator);
-    let answers = labels(&card.waiting);
+    let detail = detail(db, card);
+    let answers = labels(card);
     if !card.tag.is_empty() {
         return session_needs_you::update_ghostex_question(
             state,
@@ -288,12 +306,12 @@ fn show(state: &AppState, db: &rusqlite::Connection, chat: &SessionKey, card: &m
     }
 }
 
-fn is_showing(state: &AppState, db: &rusqlite::Connection, chat: &SessionKey, tag: &str) -> bool {
+fn is_open(state: &AppState, db: &rusqlite::Connection, chat: &SessionKey, tag: &str) -> bool {
     DomainRepository::new(db, state.metadata.server_id.as_str())
         .get_session(&chat.0, &chat.1)
         .ok()
         .flatten()
-        .is_some_and(|session| session_needs_you::ghostex_item_in_sight(&session, tag))
+        .is_some_and(|session| session_needs_you::ghostex_item_open(&session, tag))
 }
 
 fn keep_waiting(
@@ -304,14 +322,16 @@ fn keep_waiting(
     one: Waiting,
 ) {
     let mut cards = read_cards(db, chat);
-    let open = cards.cards.iter_mut().rev().find(|card| {
-        card.coordinator == *coordinator
-            && card.waiting.len() < MAX_ON_CARD
-            && is_showing(state, db, chat, &card.tag)
-    });
+    let open = cards
+        .cards
+        .iter_mut()
+        .rev()
+        .find(|card| card.coordinator == *coordinator && is_open(state, db, chat, &card.tag));
     if let Some(card) = open {
         card.waiting.retain(|known| known.key != one.key);
         card.waiting.push(one);
+        let extra = card.waiting.len().saturating_sub(MAX_WAITING);
+        card.waiting.drain(..extra);
         show(state, db, chat, card);
     } else {
         let mut card = Card {
@@ -390,14 +410,16 @@ pub(crate) fn answer_card(
         .cards
         .iter()
         .position(|card| card.tag.eq_ignore_ascii_case(tag.trim()))?;
-    let picked = labels(&cards.cards[at].waiting)
+    let card = &cards.cards[at];
+    let Some(one) = labels(card)
         .iter()
-        .position(|label| label == answer.trim());
-    let Some(picked) = picked else {
+        .position(|label| label == answer.trim())
+        .and_then(|picked| card.offered().nth(picked).cloned())
+    else {
         return Some(false);
     };
     let mut card = cards.cards.remove(at);
-    let one = card.waiting.remove(picked);
+    card.waiting.retain(|known| known.key != one.key);
     let started = start(db, &card.coordinator, &chat, &one, Some(&card.tag));
     if !card.waiting.is_empty() {
         card.tag = String::new();

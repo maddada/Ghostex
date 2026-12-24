@@ -1468,14 +1468,6 @@ pub(crate) fn update_ghostex_question(
     Ok(true)
 }
 
-/// Whether the to-do `tag` is open on the session and not snoozed, so the user sees it.
-pub(crate) fn ghostex_item_in_sight(session: &Value, tag: &str) -> bool {
-    NeedsYouRecord::of(session).open.iter().any(|item| {
-        item.tag.eq_ignore_ascii_case(tag)
-            && !store::is_snooze_active(item.snoozed_until.as_deref())
-    })
-}
-
 /// Whether the to-do `tag` is still open on the session (the user has not pressed Done).
 pub(crate) fn ghostex_item_open(session: &Value, tag: &str) -> bool {
     NeedsYouRecord::of(session)
@@ -1797,7 +1789,7 @@ pub(crate) fn route_board_answer(
                 reference: &tag,
                 title: &open_title,
             },
-            crate::coordinators::is_clear_yes(&open_title, &words),
+            crate::coordinators::approval_in(&open_title, &words),
         )
         .note_in(&mut reply);
     }

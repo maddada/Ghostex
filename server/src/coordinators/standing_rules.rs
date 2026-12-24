@@ -48,7 +48,7 @@ pub enum RuleTrigger {
     /// Wakes the coordinator whenever any work item finishes (code or non-code).
     AfterDone,
     /// Wakes the coordinator when the user's answer to a Live page or ask is a clear yes
-    /// (clear_yes.rs); after any other answer the work waits on a card in its Inbox.
+    /// (clear_yes.rs); work they hold back waits on a card in its Inbox.
     AfterApproval,
     /// Surfaced as a checklist right before closing work items (`status` / `item done`).
     BeforeDone,

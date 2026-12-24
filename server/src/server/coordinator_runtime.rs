@@ -6076,7 +6076,7 @@ fn note_item_answer(
             reference: reference.trim(),
             title: &title,
         },
-        coordinators::is_clear_yes(&title, said),
+        coordinators::approval_in(&title, said),
     );
     noted.note_in(result);
 }

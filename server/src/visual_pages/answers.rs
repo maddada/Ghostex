@@ -329,7 +329,7 @@ pub(super) fn note_answered(record: &Value, id: &str, seen_only: bool) {
 }
 
 /// Starts what waits for the user's approval on this page when all they sent is a clear yes, and
-/// keeps it waiting where they can see it otherwise.
+/// keeps it waiting where they can see it when they held something back.
 pub(super) async fn note_after_approval(
     state: &Arc<AppState>,
     record: &Value,
@@ -359,8 +359,8 @@ pub(super) async fn note_after_approval(
             title: record["title"].as_str().unwrap_or("Live page"),
         };
         // The record holds every answer, those of cards sent on their own too (cards.rs).
-        let clear_yes = crate::coordinators::page_is_clear_yes(&record["answers"], &questions);
-        note_answer(&state, &db, &project, &session, subject, clear_yes)
+        let approval = crate::coordinators::approval_on_page(&record["answers"], &questions);
+        note_answer(&state, &db, &project, &session, subject, approval)
     })
     .await
     .unwrap_or(AfterApproval::None)
