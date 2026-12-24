@@ -896,7 +896,7 @@ pub struct ReadSessionChatResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub switchable_agents: Option<Value>,
     /// The agents a chat with a conversation can go on with in the same chat, in the shape
-    /// `available_agents` has; absent when this chat keeps its agent, and from an older gxserver.
+    /// `available_agents` has; empty when this chat keeps its agent, absent from an older gxserver.
     /// Its own field because phones that predate it switch an `available_agents` chat as an empty
     /// draft.
     #[serde(default, skip_serializing_if = "Option::is_none")]

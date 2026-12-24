@@ -192,11 +192,16 @@ pub(crate) fn resolve_session_chat_read_state(
     let starting_history = crate::chat_import::continued::history_while_starting(&session)
         .or_else(|| joined.as_ref().map(|joined| joined.history.clone().into()));
     // The agents a chat with a conversation can continue with, in place. Its own field: a phone
-    // that predates it switches an `availableAgents` chat as an empty draft.
-    let chat_agents = project
-        .as_ref()
-        .filter(|_| !no_conversation && crate::joined_chat::switch::offered(&db, &session))
-        .map(crate::agents::available_draft_agents);
+    // that predates it switches an `availableAgents` chat as an empty draft. Empty for a chat that
+    // keeps its agent, so a client tells it from a gxserver that can't switch any chat, which
+    // sends nothing (gx-chat-core menus/chat_switch.rs `hands_off`).
+    let chat_agents = project.as_ref().filter(|_| !no_conversation).map(|project| {
+        if crate::joined_chat::switch::offered(&db, &session) {
+            crate::agents::available_draft_agents(project)
+        } else {
+            json!([])
+        }
+    });
     drop(session);
     drop(repository);
     drop(db);

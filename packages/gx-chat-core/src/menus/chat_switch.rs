@@ -8,8 +8,15 @@
 //! picker ui", and (Q2392) "when working": picking another agent's model switches an idle chat with
 //! that one click, and asks first ("Stop and switch" or Cancel) only while the agent is working.
 //! Supersedes the Handoff dialog a pick opened (2026-09-21) and the handoff mark on other agents'
-//! tabs (2026-09-24). A chat whose gxserver does not offer it (`chatAgents` absent: an older
-//! computer, a coordinator and its threads, a GBot, a chat in a box) lists its own agent's models.
+//! tabs (2026-09-24). A chat that keeps its agent (`chatAgents` empty: a coordinator and its
+//! threads, a GBot, a chat in a box) lists its own agent's models.
+//!
+//! CDXC:SessionChat 2026-12-24 DECISION:
+//! User, after the phone lost the Handoff sheet while its computers were on 14.1.0 and picking
+//! another agent's model did nothing: "on a computer that can't move chats yet (14.1.0 and older),
+//! the phone keeps the old Handoff sheet". Such a computer sends no `chatAgents`; there a pick is
+//! the `handoffToModel` host action again, for a host that has the sheet
+//! (`StartConfig::handoff_sheet`). The desktop has none, so it lists the chat's own agent there.
 //! SEE-ALSO: extras/composer_cards.rs (draws the cards' document), menus/actions.rs (the switch
 //! itself, shared with a new chat's).
 
@@ -59,12 +66,35 @@ pub fn agents(state: &ChatState) -> Option<&Value> {
         .session
         .available_agents
         .as_ref()
-        .or(state.session.chat_agents.as_ref())
+        .or(chat_agents(state))
+}
+
+/// A started chat's agents, when it has any to go on with.
+fn chat_agents(state: &ChatState) -> Option<&Value> {
+    state
+        .session
+        .chat_agents
+        .as_ref()
+        .filter(|agents| agents.as_array().is_some_and(|agents| !agents.is_empty()))
+}
+
+/// A started chat on a computer that can't switch it in place, on a host with the Handoff sheet:
+/// another agent's model opens that sheet. Only once a read has answered, so a chat that is still
+/// loading never looks like an older computer's.
+pub fn hands_off(state: &ChatState) -> bool {
+    state.session.agents_read
+        && state.session.available_agents.is_none()
+        && state.session.chat_agents.is_none()
+        && state
+            .session
+            .boot_config
+            .as_ref()
+            .is_some_and(|config| config.handoff_sheet)
 }
 
 /// A started chat that switches in place.
 pub fn in_place(state: &ChatState) -> bool {
-    state.session.available_agents.is_none() && state.session.chat_agents.is_some()
+    state.session.available_agents.is_none() && chat_agents(state).is_some()
 }
 
 fn agent(state: &ChatState, agent_id: &str) -> Option<DraftAgent> {

@@ -169,6 +169,7 @@ pub fn tabs(
         icon: agent.icon.clone(),
         name: agent.name.clone(),
         active: open_agent == Some(agent.agent_id.as_str()),
+        handoff: false,
     }));
     row
 }

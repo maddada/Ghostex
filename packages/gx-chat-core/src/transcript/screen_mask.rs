@@ -137,6 +137,7 @@ pub fn mask_document(document: &mut crate::document::Document, kept: &mut Masked
         composer_placeholder,
         composer_next_message,
         draft_kept_on_device,
+        hands_off: _,
         send_will_queue: _,
         send_blocked_reason,
         send_hold_reason,
