@@ -703,7 +703,7 @@ fn note_replaced(gxserver_state_dir: &Path, old: &str, new: &str) {
         Some(fields.remove("changeUnsent"))
     });
     if let Some(words) = unsent.flatten() {
-        super::change_send::carry_unsent(gxserver_state_dir, words, new);
+        super::change_send::add_unsent(gxserver_state_dir, new, old, words);
     }
 }
 

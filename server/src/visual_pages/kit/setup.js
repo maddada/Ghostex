@@ -152,8 +152,9 @@ function setup(root){
     withPictures(function(pictures){
       var collected=collect(),picked={};
       questions.forEach(function(q){
-        if(!q.el.classList.contains("gx-has-answer"))return;
         var v=collected[q.key];
+        /* A picture still being saved into an empty box has not marked its question answered yet. */
+        if(!q.el.classList.contains("gx-has-answer")&&!(typeof v==="string"&&/\[Image #\d+\]\(/.test(v)&&savingImages.some(function(b){return q.el.contains(b.area);})))return;
         if(v==null||v===SKIPPED||(Array.isArray(v)&&!v.length))return;
         picked[q.tag||q.key]=v;
       });

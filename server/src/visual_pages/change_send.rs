@@ -12,7 +12,10 @@ use serde_json::{json, Value};
 use super::{
     delivery::{self, Delivery},
     store::{is_page_id, read_record, update_record},
-    user_actions::{bump_and_emit_chats, chats_for_page, deliver_change_once, resolve_page_target},
+    user_actions::{
+        bump_and_emit_chats, chats_for_page, deliver_change_once, resolve_page_target,
+        CHANGE_NOTE_MAX_CHARS,
+    },
 };
 use crate::server::AppState;
 
@@ -66,6 +69,7 @@ pub(super) fn add_job(
 ) {
     let mut job = Delivery::new(message, true);
     job.change_note = Some(note.to_string());
+    job.change_id = id.map(str::to_string);
     record["answerDeliveries"][job_key(requested_at_ms)] = json!(job);
     if let Some(id) = id {
         let mut taken = record["changeIds"].as_array().cloned().unwrap_or_default();
@@ -101,7 +105,19 @@ fn replaced_by(record: &Value) -> Option<&str> {
         .filter(|id| is_page_id(id))
 }
 
-/// Forgets a job whose page moved on before it went out.
+/// Why a request whose page takes no more changes was not sent, for the words it leaves behind;
+/// `None` when the page was answered, which settles it.
+pub(super) fn overtaken(record: &Value) -> Option<&'static str> {
+    if super::questions::answered_in(record) {
+        None
+    } else if replaced_by(record).is_some() {
+        Some("A newer version of the page came first.")
+    } else {
+        Some("The agent took the page back first.")
+    }
+}
+
+/// Forgets the job of a page that was answered before it went out.
 pub(super) fn drop_job(state: &AppState, id: &str, key: &str) {
     let _ = update_record(&state.paths.root_dir, id, |record| {
         record["answerDeliveries"]
@@ -146,18 +162,32 @@ pub(super) fn note_sent(state: &AppState, id: &str, key: &str) {
     emit(state, id, record);
 }
 
-/// The request could not be sent: the page waits on the user again, with their words.
-pub(super) fn put_back(state: &AppState, id: &str, key: &str, note: Option<&str>, reason: &str) {
+/// The request could not be sent: the page the reader finds next waits on them with their words,
+/// and takes the same request again. Safe to run twice, as after a stop halfway.
+pub(super) fn put_back(state: &AppState, id: &str, key: &str, job: &Delivery, reason: &str) {
     let ms = requested_at(key);
-    let record = update_record(&state.paths.root_dir, id, |record| {
+    let dir = &state.paths.root_dir;
+    let record = update_record(dir, id, |record| {
         if record["changeRequest"]["requestedAtMs"].as_i64() == Some(ms) {
             record.as_object_mut()?.remove("changeRequest");
         }
-        if let Some(note) = note {
-            record["changeUnsent"] = unsent(note, reason);
+        let taken = record.get_mut("changeIds").and_then(Value::as_array_mut);
+        if let (Some(id), Some(taken)) = (&job.change_id, taken) {
+            taken.retain(|known| known.as_str() != Some(id));
         }
         Some(record.clone())
     });
+    if let Some((page, words)) = job
+        .change_note
+        .as_deref()
+        .zip(newest(dir, id))
+        .map(|(note, (page, _))| (page, unsent(note, reason)))
+    {
+        let kept = add_unsent(dir, &page, id, words);
+        if page != id {
+            emit(state, &page, kept);
+        }
+    }
     if let (Some(record), Ok(db)) = (
         &record,
         crate::storage::open_gxserver_database(&state.paths),
@@ -199,6 +229,11 @@ pub(super) fn keep_refused(gxserver_state_dir: &Path, id: &str, note: &str, reas
     let Some((page, _)) = newest(gxserver_state_dir, id) else {
         return;
     };
+    if page != id {
+        add_unsent(gxserver_state_dir, &page, id, unsent(note, reason));
+        return;
+    }
+    // What this page's box held is what the reader just sent.
     update_record(gxserver_state_dir, &page, |record| {
         if !still_wanted(record) {
             return None;
@@ -208,26 +243,66 @@ pub(super) fn keep_refused(gxserver_state_dir: &Path, id: &str, note: &str, reas
     });
 }
 
-/// Whether the page the reader finds next has these words in its box.
-pub(super) fn has_unsent(gxserver_state_dir: &Path, id: &str, note: &str) -> bool {
-    newest(gxserver_state_dir, id).is_some_and(|(_, record)| {
-        unsent_words(&record).is_some_and(|words| {
-            words["note"]
-                .as_str()
-                .is_some_and(|kept| !kept.is_empty() && note.starts_with(kept))
-        })
+/// The page that has these words in its box: the one the reader finds next, if it took them.
+pub(super) fn page_with_unsent(
+    gxserver_state_dir: &Path,
+    id: &str,
+    note: &str,
+) -> Option<(String, Value)> {
+    let sent: String = note.trim().chars().take(CHANGE_NOTE_MAX_CHARS).collect();
+    newest(gxserver_state_dir, id).filter(|(_, record)| {
+        !sent.is_empty()
+            && still_wanted(record)
+            && unsent_words(record).is_some_and(|words| {
+                words["note"]
+                    .as_str()
+                    .is_some_and(|kept| kept.contains(sent.trim()))
+            })
     })
 }
 
-/// Moves words that were never sent onto the page that replaces the one they were written on.
-pub(super) fn carry_unsent(gxserver_state_dir: &Path, words: Value, new: &str) {
-    update_record(gxserver_state_dir, new, |record| {
-        if record.get("changeUnsent").is_some() {
+/// Adds words that were never sent on `from` to the box of `page`, under any it already holds: they
+/// come from another request, or from another page this one replaces. They remember the page they
+/// come from, whose notice goes with them (`forget_unsent`).
+pub(super) fn add_unsent(
+    gxserver_state_dir: &Path,
+    page: &str,
+    from: &str,
+    mut words: Value,
+) -> Option<Value> {
+    update_record(gxserver_state_dir, page, |record| {
+        if !still_wanted(record) {
             return None;
         }
+        let kept = unsent_words(record).unwrap_or(Value::Null);
+        let mut pages = [pages_of(&kept), pages_of(&words)].concat();
+        if from != page {
+            pages.push(from.to_string());
+        }
+        pages.sort();
+        pages.dedup();
+        let note = words["note"].as_str().unwrap_or_default();
+        let before = kept["note"].as_str().unwrap_or_default();
+        words["note"] = json!(if before.is_empty() {
+            note.to_string()
+        } else if before.contains(note) {
+            before.to_string()
+        } else {
+            format!("{before}\n\n{note}")
+        });
+        words["from"] = json!(pages);
         record["changeUnsent"] = words;
-        Some(())
-    });
+        Some(record.clone())
+    })
+}
+
+fn pages_of(words: &Value) -> Vec<String> {
+    words["from"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|page| page.as_str().map(str::to_string))
+        .collect()
 }
 
 /// The words of a request that was not sent, for the page's own box.
@@ -238,24 +313,30 @@ pub(super) fn unsent_words(record: &Value) -> Option<Value> {
         .cloned()
 }
 
-/// The reader sent, answered or let go of what was not sent: its words and its notice go.
+/// The reader sent, answered or let go of what was not sent: its words and its notices go.
 pub(super) fn forget_unsent(state: &AppState, id: &str) {
-    let dropped = update_record(&state.paths.root_dir, id, |record| {
-        let had = record.as_object_mut()?.remove("changeUnsent").is_some();
-        let mut failed = Vec::new();
-        if let Some(jobs) = record["answerDeliveries"].as_object_mut() {
-            jobs.retain(|key, job| {
-                let gone = is_change_job(key) && !job["failure"].is_null();
-                if gone {
-                    failed.push((key.clone(), job.clone()));
-                }
-                !gone
-            });
-        }
-        (had || !failed.is_empty()).then_some(failed)
+    let words = update_record(&state.paths.root_dir, id, |record| {
+        record.as_object_mut()?.remove("changeUnsent")
     });
-    for (key, job) in dropped.unwrap_or_default() {
-        delivery::clear_notice(state, id, &key, serde_json::from_value(job).ok());
+    let mut pages = words.as_ref().map(pages_of).unwrap_or_default();
+    pages.push(id.to_string());
+    for page in pages {
+        let failed = update_record(&state.paths.root_dir, &page, |record| {
+            let mut failed = Vec::new();
+            record["answerDeliveries"]
+                .as_object_mut()?
+                .retain(|key, job| {
+                    let gone = is_change_job(key) && !job["failure"].is_null();
+                    if gone {
+                        failed.push((key.clone(), job.clone()));
+                    }
+                    !gone
+                });
+            (!failed.is_empty()).then_some(failed)
+        });
+        for (key, job) in failed.unwrap_or_default() {
+            delivery::clear_notice(state, &page, &key, serde_json::from_value(job).ok());
+        }
     }
 }
 

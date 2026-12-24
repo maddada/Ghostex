@@ -43,6 +43,9 @@ pub(super) struct Delivery {
     /// sent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub change_note: Option<String>,
+    /// The id its sender gave the request, free again once it failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change_id: Option<String>,
     #[serde(skip)]
     pub delivered: bool,
 }
@@ -67,6 +70,7 @@ impl Delivery {
             ping: None,
             held: false,
             change_note: None,
+            change_id: None,
             delivered: false,
         }
     }
@@ -177,10 +181,14 @@ async fn run(state: Arc<AppState>, guard: Active) {
         .ok()
         .flatten();
         let Some((record, job)) = job else { return };
-        if let Some(reason) = job.failure {
+        if let Some(reason) = &job.failure {
             if !job.notice_raised {
-                let state = state.clone();
+                let (state, reason) = (state.clone(), reason.clone());
                 let _ = tokio::task::spawn_blocking(move || {
+                    // gxserver stopped between the failure and what follows it.
+                    if change_send::is_change_job(&key) {
+                        change_send::put_back(&state, &id, &key, &job, &reason);
+                    }
                     ensure_notice(&state, &record, &id, &key, &reason)
                 })
                 .await;
@@ -188,8 +196,24 @@ async fn run(state: Arc<AppState>, guard: Active) {
             return;
         }
         if change_send::is_change_job(&key) && !change_send::still_wanted(&record) {
-            let _ =
-                tokio::task::spawn_blocking(move || change_send::drop_job(&state, &id, &key)).await;
+            let Some(reason) = change_send::overtaken(&record) else {
+                let _ =
+                    tokio::task::spawn_blocking(move || change_send::drop_job(&state, &id, &key))
+                        .await;
+                return;
+            };
+            let root = state.paths.root_dir.clone();
+            let (page_id, delivery_id) = (id.clone(), key.clone());
+            let failed = tokio::task::spawn_blocking(move || {
+                update_answer_delivery(&root, &page_id, &delivery_id, |job| {
+                    job.failure = Some(reason.to_string());
+                    true
+                })
+            })
+            .await;
+            if matches!(failed, Ok(Ok(Some(_)))) {
+                continue;
+            }
             return;
         }
         let wait = job.next_at - chrono::Utc::now().timestamp_millis();
@@ -223,8 +247,7 @@ async fn run(state: Arc<AppState>, guard: Active) {
                 let change = change_send::is_change_job(&delivery_id);
                 if let Some(reason) = &job.failure {
                     if change {
-                        let note = job.change_note.as_deref();
-                        change_send::put_back(&saving, &page_id, &delivery_id, note, reason);
+                        change_send::put_back(&saving, &page_id, &delivery_id, job, reason);
                     }
                     ensure_notice(&saving, &record, &page_id, &delivery_id, reason);
                 } else if job.delivered && change {
@@ -674,12 +697,14 @@ pub(super) fn refresh(state: &AppState, record: &Value) {
 }
 
 /// What the notice of a send that failed says.
-fn notice_words(key: &str, reason: &str) -> (&'static str, String) {
+/// `unkept` holds the words of a change request that no page could take back.
+fn notice_words(key: &str, reason: &str, unkept: Option<&str>) -> (&'static str, String) {
     if change_send::is_change_job(key) {
-        return (
-            "Change request not sent",
-            format!("{reason} What you wrote is kept on the page: open it and send it again."),
-        );
+        let next = match unkept {
+            Some(note) => format!("You wrote: \u{201c}{note}\u{201d}"),
+            None => "What you wrote is kept on the page: open it and send it again.".to_string(),
+        };
+        return ("Change request not sent", format!("{reason} {next}"));
     }
     (
         "Page answers not sent",
@@ -703,19 +728,24 @@ fn ensure_notice(state: &AppState, record: &Value, id: &str, key: &str, reason: 
                 && repo.get_session(project, session).ok().flatten().is_some()
         })
         .or_else(|| crate::chief::chief_key(&state.paths));
-    let (title, body) = notice_words(key, reason);
+    let note = record["answerDeliveries"][key]["changeNote"].as_str();
+    // The page to open: the newest version, when the words went there.
+    let kept = note.and_then(|note| change_send::page_with_unsent(&state.paths.root_dir, id, note));
+    let unkept = note.filter(|_| kept.is_none());
+    let page = kept.as_ref().map_or(id, |(page, _)| page.as_str());
+    let (title, body) = notice_words(key, reason, unkept);
     let ping = target.and_then(|(project_id, session_id)| {
         // A page whose change was not sent waits in its chat's Inbox again, which hides a to-do that
         // links to a page it lists (gx-chat-core work_cards/dock.rs): this one names the page.
         let listed = change_send::is_change_job(key)
             && own_chat.as_ref() == Some(&(project_id.clone(), session_id.clone()))
-            && super::questions::stored_page_asks(&state.paths.root_dir, id) == Some(true);
+            && super::questions::stored_page_asks(&state.paths.root_dir, page) == Some(true);
         let detail = if listed {
-            let page = record["title"].as_str().unwrap_or("Live page");
-            format!("\u{201c}{page}\u{201d}: {body}")
+            let title = record["title"].as_str().unwrap_or("Live page");
+            format!("\u{201c}{title}\u{201d}: {body}")
         } else {
             let port = state.config.listeners.local.port;
-            format!("{body} [Open page](http://127.0.0.1:{port}/visual/{id})")
+            format!("{body} [Open page](http://127.0.0.1:{port}/visual/{page})")
         };
         let tag = crate::session_needs_you::add_ghostex_item(
             state,
