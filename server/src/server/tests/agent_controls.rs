@@ -6,7 +6,7 @@ use crate::notification_feed::store::{
     insert_row_superseding_nothing, NewNotificationFeedRow, NOTIFICATION_FEED_KIND_FINISHED,
     NOTIFICATION_FEED_KIND_NEEDS_INPUT, NOTIFICATION_FEED_KIND_SECURITY,
 };
-use crate::security::SessionRole;
+use crate::security::{Principal, SessionRole};
 
 struct Controls {
     _temp: tempfile::TempDir,
