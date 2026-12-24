@@ -65,6 +65,8 @@ pub(crate) struct Islands {
     pub(super) closed: Vec<Closed>,
     /// The Inbox while it is in the strip's place.
     pub(super) inbox: Option<Entity<InboxPage>>,
+    /// Where it is (`islands_ground_cards`).
+    pub(super) inbox_ground: crate::app::element::GroundCards,
     /// The focused session, as the rest of the app was last told.
     pub(super) focused: Option<ContentId>,
     /// The last island that had the focus: it is nobody's while the overview has the keyboard.
@@ -103,6 +105,7 @@ impl Islands {
             terminals_due: None,
             closed: Vec::new(),
             inbox: None,
+            inbox_ground: Default::default(),
             focused: None,
             last_focused: None,
             keyboard_left_behind: false,
