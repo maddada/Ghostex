@@ -1,0 +1,28 @@
+name: Microphone check
+on: push
+permissions: {}
+jobs:
+  mic:
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1
+          brew install --cask blackhole-2ch blackhole-16ch 2>&1 | tail -3
+          sudo killall coreaudiod; sleep 4
+          clang -fobjc-arc -w -o dev dev.m -framework Foundation -framework CoreAudio
+          for v in new; do [ -f $v.m ] && clang -fobjc-arc -w -o t-$v t.m $v.m -framework Foundation -framework AVFoundation -framework AppKit -framework AudioToolbox -framework CoreAudio; done
+          python3 -c "
+          import wave,math,struct
+          w=wave.open('tone.wav','wb'); w.setparams((1,2,48000,0,'NONE','')); w.writeframes(b''.join(struct.pack('<h',int(9000*math.sin(i*.06))) for i in range(48000*200)))"
+          ./dev out 'BlackHole 2ch'; (afplay tone.wav &) ; sleep 1
+          for v in new; do [ -f t-$v ] || continue
+            echo "=== $v: named, and it is the default"; ./dev in 'BlackHole 2ch'; ./t-$v 'BlackHole 2ch' | head -14
+            echo "=== $v: named, another one is the default"; ./dev in 'BlackHole 16ch'; ./t-$v 'BlackHole 2ch' | head -14
+            echo "=== $v: named, default has another rate"; ./dev rate 'BlackHole 16ch' 44100; ./t-$v 'BlackHole 2ch' | head -14; ./dev rate 'BlackHole 16ch' 48000
+            echo "=== $v: not named"; ./dev in 'BlackHole 2ch'; ./t-$v - | head -14
+            echo "=== $v: the other one becomes the default while open"; (sleep 3; ./dev in 'BlackHole 16ch') & ./t-$v 'BlackHole 2ch' | head -14; wait
+            echo "=== $v: which one it would listen with"; ./dev in 'BlackHole 2ch'; ./t-$v '?' | tail -1
+            echo "=== $v: named, its rate changes while open"; (sleep 3; ./dev rate 'BlackHole 2ch' 44100; sleep 2; ./dev rate 'BlackHole 2ch' 48000) & ./t-$v 'BlackHole 2ch' 2>&1 | head -30; wait
+          done

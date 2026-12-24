@@ -1,0 +1,6 @@
+// dev in|out <name>: makes it the default device. dev rate <name> <hz>
+#import <Foundation/Foundation.h>
+#include <CoreAudio/CoreAudio.h>
+static int argc_dummy_eq(CFStringRef n,NSString*w){return n&&[(__bridge NSString*)n isEqualToString:w];}
+static AudioDeviceID named(NSString*w){AudioObjectPropertyAddress a={kAudioHardwarePropertyDevices,kAudioObjectPropertyScopeGlobal,0};UInt32 s=0;AudioObjectGetPropertyDataSize(1,&a,0,0,&s);AudioDeviceID d[64];AudioObjectGetPropertyData(1,&a,0,0,&s,d);for(int i=0;i<s/4;i++){CFStringRef n=0;UInt32 z=8;AudioObjectPropertyAddress b={kAudioObjectPropertyName,kAudioObjectPropertyScopeGlobal,0};AudioObjectGetPropertyData(d[i],&b,0,0,&z,&n);if(argc_dummy_eq(n,w))return d[i];}return 0;}
+int main(int c,char**v){@autoreleasepool{AudioDeviceID d=named(@(v[2]));OSStatus r;if(!strcmp(v[1],"rate")){Float64 hz=atof(v[3]);AudioObjectPropertyAddress a={kAudioDevicePropertyNominalSampleRate,kAudioObjectPropertyScopeGlobal,0};r=AudioObjectSetPropertyData(d,&a,0,0,8,&hz);}else{AudioObjectPropertyAddress a={!strcmp(v[1],"in")?kAudioHardwarePropertyDefaultInputDevice:kAudioHardwarePropertyDefaultOutputDevice,kAudioObjectPropertyScopeGlobal,0};r=AudioObjectSetPropertyData(1,&a,0,0,4,&d);}printf("%s %s -> device %u, %d\n",v[1],v[2],d,(int)r);}}
