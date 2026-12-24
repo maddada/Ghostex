@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Regenerate the Google Play listing graphics.
+"""Build the Google Play listing graphics from real screenshots of the Android app.
 
-Phone screenshots combine the shared React Native app UI captured for the iOS
-App Store listing with real Pixel emulator system chrome and Gboard pixels.
-The app content is not a new Android capture. OS-only regions are replaced.
+`source/phone/NN-*.png` are untouched 1080 x 1920 screenshots of the released
+Android app on a virtual Android phone, with made-up projects (README.md says
+how they were taken). This script only adds the caption above them.
 
 Outputs (24-bit PNG, no alpha, except the 512 icon which is 32-bit):
 
@@ -14,6 +14,7 @@ Outputs (24-bit PNG, no alpha, except the 512 icon which is 32-bit):
 Usage, from the repository root or from this directory:
 
   python3 tooling/release-mobile/play-store/graphics/compose.py
+  python3 tooling/release-mobile/play-store/graphics/compose.py --plain   # no captions
   python3 tooling/release-mobile/play-store/graphics/compose.py --check
 
 Requires Pillow (pip install pillow).
@@ -29,25 +30,14 @@ from PIL import Image, ImageCms, ImageDraw, ImageFilter, ImageFont
 
 HERE = Path(__file__).resolve().parent
 PLAY = HERE.parent
-ROOT = PLAY.parents[2]
-IOS_PHONE = ROOT / "tooling/release-mobile/app-store/screenshots/iphone-6.9"
-CAPTIONS = ROOT / "tooling/release-mobile/app-store/screenshots/captions.json"
 ICON_SOURCE = HERE / "source/icon.png"
-STATUS_SOURCE = HERE / "source/pixel-status.png"
-NAV_SOURCE = HERE / "source/pixel-gesture-nav.png"
-KEYBOARD_SOURCES = {
-    "04-terminal.png": HERE / "source/pixel-gboard-enter.png",
-    "07-find.png": HERE / "source/pixel-gboard-search.png",
-}
+SCREENS = HERE / "source/phone"
+CAPTIONS = HERE / "captions.json"
 
 PHONE_SIZE = (1080, 1920)
-# The rounded phone bitmap inside each 1320x2868 iOS store image, from compose.py.
-IOS_FRAME = (107, 426, 1213, 2831)
-# Drop the iOS status bar (clock and icons end near y=98) and the home-indicator curve.
-CROP_TOP = 108
-CROP_BOTTOM = 28
-STATUS_H = 56
-NAV_H = 36
+# Google asks for captions on at most a fifth of the picture (384 px).
+CAPTION_H = 288
+ALT_LIMIT = 140
 
 LIMITS = {
     "name": 30,
@@ -64,6 +54,7 @@ def font_path(weight: str) -> Path:
         Path(f"/usr/share/fonts/truetype/macos/Inter-{weight}.ttf"),
         Path(f"/Library/Fonts/Inter-{weight}.ttf"),
         Path(f"/System/Library/Fonts/Supplemental/Inter-{weight}.ttf"),
+        *(Path(f"/usr/share/fonts/{folder}/Inter-{weight}.{kind}") for folder in ("inter", "OTF", "TTF") for kind in ("otf", "ttf")),
     ]
     fallback = {
         "Regular": "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
@@ -85,8 +76,18 @@ def font_path(weight: str) -> Path:
     return Path(fallback[weight])
 
 
+# One file with every weight, drawn from Inter (Arch, Fedora and GNOME ship it).
+VARIABLE_FONT = Path("/usr/share/fonts/Adwaita/AdwaitaSans-Regular.ttf")
+VARIABLE_WEIGHTS = {"Regular": 400, "Medium": 500, "SemiBold": 600, "Bold": 700}
+
+
 def font(weight: str, size: int) -> ImageFont.FreeTypeFont:
-    return ImageFont.truetype(str(font_path(weight)), size)
+    path = font_path(weight)
+    if "Inter" in path.name or not VARIABLE_FONT.is_file():
+        return ImageFont.truetype(str(path), size)
+    face = ImageFont.truetype(str(VARIABLE_FONT), size)
+    face.set_variation_by_axes([VARIABLE_WEIGHTS[weight] if axis["name"] == b"Weight" else axis["default"] for axis in face.get_variation_axes()])
+    return face
 
 
 def save_rgb(image: Image.Image, path: Path) -> None:
@@ -114,25 +115,6 @@ def vertical_gradient(size: tuple[int, int], top: tuple[int, int, int], bottom: 
     return image
 
 
-def store_background(size: tuple[int, int]) -> Image.Image:
-    """Same near-black field as the iOS store screenshots."""
-    width, height = size
-    image = Image.new("RGB", size)
-    draw = ImageDraw.Draw(image)
-    for y in range(height):
-        t = y / height
-        draw.line((0, y, width, y), fill=(int(18 + 5 * t), int(24 + 4 * t), int(25 + 3 * t)))
-    return image
-
-
-def tracked_text(draw: ImageDraw.ImageDraw, origin: tuple[int, int], text: str, face: ImageFont.FreeTypeFont,
-                 fill: str, tracking: int) -> None:
-    x, y = origin
-    for character in text:
-        draw.text((x, y), character, font=face, fill=fill)
-        x += draw.textbbox((0, 0), character, font=face)[2] + tracking
-
-
 def render_icon() -> Path:
     with Image.open(ICON_SOURCE) as opened:
         source = opened.convert("RGB")
@@ -143,135 +125,70 @@ def render_icon() -> Path:
     return output
 
 
-def render_feature() -> Path:
-    image = vertical_gradient((1024, 500), (43, 96, 190), (10, 36, 92))
-    with Image.open(ICON_SOURCE) as opened:
-        tile = opened.convert("RGB").resize((392, 392), Image.Resampling.LANCZOS)
-    mask = Image.new("L", tile.size, 0)
-    ImageDraw.Draw(mask).rounded_rectangle((0, 0, tile.width - 1, tile.height - 1), radius=86, fill=255)
-    shadow = Image.new("RGBA", image.size, (0, 0, 0, 0))
-    shadow_draw = ImageDraw.Draw(shadow)
-    left, top = 48, 54
-    shadow_draw.rounded_rectangle((left, top + 8, left + tile.width, top + tile.height + 8), radius=86, fill=(0, 0, 0, 90))
-    shadow = shadow.filter(ImageFilter.GaussianBlur(16))
-    image = Image.alpha_composite(image.convert("RGBA"), shadow).convert("RGB")
-    image.paste(tile, (left, top), mask)
+def rounded(image: Image.Image, radius: int) -> Image.Image:
+    mask = Image.new("L", image.size, 0)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, image.width - 1, image.height - 1), radius=radius, fill=255)
+    out = image.convert("RGBA")
+    out.putalpha(mask)
+    return out
 
+
+def place(canvas: Image.Image, piece: Image.Image, at: tuple[int, int], radius: int) -> Image.Image:
+    """Lay a rounded screenshot on the background with a soft shadow and a hairline. No phone frame: Google advises against device pictures."""
+    x, y = at
+    box = (x, y, x + piece.width, y + piece.height)
+    shadow = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+    ImageDraw.Draw(shadow).rounded_rectangle(box, radius=radius, fill=(0, 0, 0, 120))
+    out = Image.alpha_composite(canvas.convert("RGBA"), shadow.filter(ImageFilter.GaussianBlur(20)))
+    out.alpha_composite(rounded(piece, radius), at) if box[2] <= canvas.width and box[3] <= canvas.height else out.paste(piece, at, rounded(piece, radius))
+    ImageDraw.Draw(out).rounded_rectangle((box[0] - 1, box[1] - 1, box[2], box[3]), radius=radius, outline=(255, 255, 255, 60), width=2)
+    return out.convert("RGB")
+
+
+def screen(name: str) -> Image.Image:
+    with Image.open(SCREENS / name) as opened:
+        image = opened.convert("RGB")
+    if image.size != PHONE_SIZE:
+        raise SystemExit(f"{name} is {image.size}, expected 1080x1920")
+    return image
+
+
+def render_feature(row: dict) -> Path:
+    """The words on the left, a real piece of one screenshot on the right. The app icon stays out: Play shows it beside this picture."""
+    image = vertical_gradient((1024, 500), (43, 96, 190), (10, 36, 92))
+    piece = screen(row["file"]).crop(tuple(row["crop"]))
+    piece = piece.resize((row["width"], round(piece.height * row["width"] / piece.width)), Image.Resampling.LANCZOS)
+    image = place(image, piece, (1024 - row["width"] - 48, (500 - piece.height) // 2), 22)
     draw = ImageDraw.Draw(image)
-    label = font("Bold", 22)
-    title = font("SemiBold", 64)
-    line = font("Regular", 30)
-    text_x = 480
-    tracked_text(draw, (text_x, 132), "GHOSTEX", label, "#9ee8d6", 3)
-    draw.text((text_x, 176), "AI coding", font=title, fill="#f4f7fb")
-    draw.text((text_x, 252), "agents", font=title, fill="#f4f7fb")
-    draw.text((text_x, 348), "Your agents, from your pocket.", font=line, fill="#d5e2f2")
+    y = row["top"]
+    for line in row["headline"]:
+        draw.text((48, y), line, font=font("SemiBold", 50), fill="#f4f7fb")
+        y += 62
+    for line in row["subline"]:
+        draw.text((48, y + 16), line, font=font("Regular", 26), fill="#d5e2f2")
+        y += 36
     output = HERE / "feature-graphic.png"
     save_rgb(image, output)
     return output
 
 
-def app_pixels(path: Path) -> Image.Image:
-    with Image.open(path) as opened:
-        image = opened.convert("RGB")
-    if image.size != (1320, 2868):
-        raise SystemExit(f"{path.name} is {image.size}, expected 1320x2868")
-    framed = image.crop(IOS_FRAME)
-    height = framed.height - CROP_TOP - CROP_BOTTOM
-    content = framed.crop((0, CROP_TOP, framed.width, CROP_TOP + height))
-    # The iPhone Dynamic Island can extend just below the cropped status band.
-    # This region is blank app background on every source screen.
-    draw = ImageDraw.Draw(content)
-    draw.rectangle((0, 0, content.width, 35), fill=content.getpixel((20, 40)))
-    if path.name == "07-find.png":
-        # The source Find header has an iOS back-button capsule. Android uses
-        # a plain back arrow beside the same screen title.
-        draw.rectangle((0, 0, content.width, 174), fill="#000000")
-        draw.line(((104, 75), (76, 102), (104, 129)), fill="#f1f1f1", width=6, joint="curve")
-        draw.line(((78, 102), (130, 102)), fill="#f1f1f1", width=6)
-        draw.text((192, 69), "Find Prompts", font=font("SemiBold", 43), fill="#f1f1f1")
-    elif path.name == "06-docs.png":
-        # The iOS stack header uses a circular chevron control here.
-        draw.rectangle((38, 38, 170, 168), fill=content.getpixel((190, 100)))
-        draw.line(((108, 76), (80, 104), (108, 132)), fill="#f1f1f1", width=6, joint="curve")
-        draw.line(((82, 104), (136, 104)), fill="#f1f1f1", width=6)
-    return content
-
-
-def chrome_color(content: Image.Image, top: bool) -> tuple[int, int, int]:
-    y = 2 if top else content.height - 3
-    pixels = [content.getpixel((x, y)) for x in range(20, content.width, 40)]
-    pixels.sort()
-    return pixels[len(pixels) // 2]
-
-
-def frame_phone(content: Image.Image, width: int, file_name: str) -> Image.Image:
-    scale = width / content.width
-    height = round(content.height * scale)
-    scaled = content.resize((width, height), Image.Resampling.LANCZOS)
-    phone = Image.new("RGB", (width, STATUS_H + height + NAV_H), chrome_color(scaled, True))
-    phone.paste(scaled, (0, STATUS_H))
-    with Image.open(STATUS_SOURCE) as opened:
-        status = opened.convert("RGB").resize((width, STATUS_H), Image.Resampling.LANCZOS)
-    phone.paste(status, (0, 0))
-    with Image.open(NAV_SOURCE) as opened:
-        nav = opened.convert("RGB").resize((width, NAV_H), Image.Resampling.LANCZOS)
-    phone.paste(nav, (0, STATUS_H + height))
-    if keyboard_source := KEYBOARD_SOURCES.get(file_name):
-        with Image.open(keyboard_source) as opened:
-            keyboard = opened.convert("RGB")
-        keyboard_height = round(keyboard.height * width / keyboard.width)
-        keyboard = keyboard.resize((width, keyboard_height), Image.Resampling.LANCZOS)
-        phone.paste(keyboard, (0, phone.height - keyboard_height))
-    return phone
-
-
-def wrap_headline(draw: ImageDraw.ImageDraw, text: str, face: ImageFont.FreeTypeFont, limit: int) -> list[str]:
-    if draw.textbbox((0, 0), text, font=face)[2] <= limit:
-        return [text]
-    words = text.split()
-    pairs = [(" ".join(words[:split]), " ".join(words[split:])) for split in range(1, len(words))]
-    return list(min(pairs, key=lambda pair: max(draw.textbbox((0, 0), line, font=face)[2] for line in pair)))
-
-
-def render_phone(row: dict[str, str]) -> Path:
-    content = app_pixels(IOS_PHONE / row["file"])
-    canvas = store_background(PHONE_SIZE)
-    draw = ImageDraw.Draw(canvas)
-    left = 72
-    label = font("Bold", 20)
-    headline_face = font("SemiBold", 54)
-    subline_face = font("Regular", 28)
-    tracked_text(draw, (left, 48), "GHOSTEX", label, "#71ddc6", 2)
-    lines = wrap_headline(draw, row["headline"], headline_face, PHONE_SIZE[0] - 2 * left)
-    y = 92
-    for line in lines:
-        draw.text((left, y), line, font=headline_face, fill="#f5f8f6")
-        y += 64
-    draw.text((left, y + 6), row["subline"], font=subline_face, fill="#acb9b6")
-
-    top = y + 78
-    max_height = PHONE_SIZE[1] - top - 36
-    # Width follows the height budget so the tall UI stays inside 9:16.
-    width_budget = PHONE_SIZE[0] - 120
-    phone_width = min(width_budget, round(content.width * (max_height - STATUS_H - NAV_H) / content.height))
-    phone = frame_phone(content, phone_width, row["file"])
-    if phone.height > max_height:
-        raise SystemExit(f"{row['file']} phone is {phone.size}, taller than {max_height}")
-    x = (PHONE_SIZE[0] - phone.width) // 2
-    shadow = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
-    ImageDraw.Draw(shadow).rounded_rectangle(
-        (x - 4, top - 4, x + phone.width + 4, top + phone.height + 4), radius=36, fill=(0, 0, 0, 100)
-    )
-    shadow = shadow.filter(ImageFilter.GaussianBlur(18))
-    canvas = Image.alpha_composite(canvas.convert("RGBA"), shadow).convert("RGB")
-    mask = Image.new("L", phone.size, 0)
-    ImageDraw.Draw(mask).rounded_rectangle((0, 0, phone.width - 1, phone.height - 1), radius=32, fill=255)
-    canvas.paste(phone, (x, top), mask)
-    border = ImageDraw.Draw(canvas)
-    border.rounded_rectangle((x - 1, top - 1, x + phone.width, top + phone.height), radius=33, outline="#495450", width=2)
+def render_phone(row: dict, plain: bool) -> Path:
+    shot = screen(row["file"])
     output = HERE / "phone" / row["file"]
-    save_rgb(canvas, output)
+    if plain:
+        save_rgb(shot, output)
+        return output
+    canvas = vertical_gradient(PHONE_SIZE, (43, 96, 190), (10, 36, 92))
+    draw = ImageDraw.Draw(canvas)
+    face = font("SemiBold", 62)
+    for text, text_face, fill, y in ((row["headline"], face, "#f4f7fb", 78), (row["subline"], font("Regular", 36), "#d5e2f2", 168)):
+        width = draw.textbbox((0, 0), text, font=text_face)[2]
+        if width > PHONE_SIZE[0] - 96:
+            raise SystemExit(f"{row['file']}: \"{text}\" is too wide")
+        draw.text(((PHONE_SIZE[0] - width) // 2, y), text, font=text_face, fill=fill)
+    height = PHONE_SIZE[1] - CAPTION_H - 40
+    small = shot.resize((round(PHONE_SIZE[0] * height / PHONE_SIZE[1]), height), Image.Resampling.LANCZOS)
+    save_rgb(place(canvas, small, ((PHONE_SIZE[0] - small.width) // 2, CAPTION_H), 36), output)
     return output
 
 
@@ -304,9 +221,10 @@ def check_images() -> list[str]:
         HERE / "icon-512.png": (512, 512, "RGBA"),
         HERE / "feature-graphic.png": (1024, 500, "RGB"),
     }
-    captions = json.loads(CAPTIONS.read_text())
-    for row in captions["iphone-6.9"]:
+    for row in json.loads(CAPTIONS.read_text())["phone"]:
         expected[HERE / "phone" / row["file"]] = (*PHONE_SIZE, "RGB")
+        if len(row["alt"]) > ALT_LIMIT:
+            problems.append(f"{row['file']} alt text is {len(row['alt'])} characters; Google asks for {ALT_LIMIT} or less")
     for path, (width, height, mode) in expected.items():
         if not path.is_file():
             problems.append(f"missing {path.relative_to(PLAY)}")
@@ -343,13 +261,11 @@ def main() -> None:
     if not check_only:
         if not ICON_SOURCE.is_file():
             raise SystemExit(f"missing icon source {ICON_SOURCE}")
-        if not IOS_PHONE.is_dir():
-            raise SystemExit(f"missing iOS screenshots {IOS_PHONE}")
-        render_icon()
-        render_feature()
         captions = json.loads(CAPTIONS.read_text())
-        for row in captions["iphone-6.9"]:
-            render_phone(row)
+        render_icon()
+        render_feature(captions["feature"])
+        for row in captions["phone"]:
+            render_phone(row, "--plain" in sys.argv)
     problems = check_text() + check_images()
     report()
     if problems:
