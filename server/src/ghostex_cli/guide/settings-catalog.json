@@ -16271,7 +16271,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "currentMachine",
-      "sectionTitle": "The computer you're on",
+      "sectionTitle": "This computer",
       "type": "ui",
       "agentWritable": false
     },
