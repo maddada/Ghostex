@@ -22,17 +22,18 @@ function steadyPage(){
   }
   function edge(node,side){return{node:node,side:side};}
   function at(e){return e.node.getBoundingClientRect()[e.side];}
-  /* Which card edge holds still: the first one in sight, else the end of the card that fills the window, else the end of the one above it. */
-  function cardEdge(see){
-    var over=null,above=null;
+  /* Which card edge holds still: the first one in sight in the box that scrolls, else the end of the card that fills the window, else the end of the one above it. */
+  function cardEdge(see,s){
+    var over=null,above=null,first=null;
     for(var i=0;i<folds.length;i++){
       var f=folds[i],r=f.node.getBoundingClientRect(),down=f.move&&f.move.side==="bottom";
-      if(!r.height)continue;
+      if(!s.contains(f.node))continue;
+      first=first||f;if(!r.height)continue;
       if(!down&&r.top>=see.top&&r.top<=see.low)return edge(f.node,"top");
       if(r.bottom>=see.top&&r.bottom<=see.low)return edge(f.node,"bottom");
       if(r.top<see.top){if(r.bottom>see.low)over=edge(f.node,"bottom");else above=edge(f.node,"bottom");}
     }
-    return over||above||edge(folds[0].node,"top");
+    return over||above||edge((first||folds[0]).node,"top");
   }
   /* For a change that can be anywhere on the page: what is in sight from the top down, and the first of it that is still there afterwards holds still. */
   function inSight(s,see){
@@ -126,12 +127,14 @@ function steadyPage(){
   function keep(work,opt){
     if(depth){work();return null;}
     opt=opt||{};
-    var s=scrollerOf(opt.at?opt.at.node:!opt.anywhere&&folds.length?folds[0].node:null),see=sight(s);
+    var about=opt.at||opt.show||(opt.anywhere?null:folds[0]);
+    /* Ghostex's answer comes while the pressed card still moves: its panel goes on being the one that holds. */
+    var s=lead&&!opt.at&&!opt.show&&!opt.anywhere?lead.s:scrollerOf(about&&about.node),see=sight(s);
     /* A reader at the very top sees what is added there. */
     if((opt.anywhere||!folds.length)&&!opt.at&&s.scrollTop<1&&!moving.length){work();folds.forEach(rest);return null;}
     /* While cards move, what holds still already goes on holding still. */
     var on=lead&&!opt.at&&lead.s===s&&lead.node.getClientRects().length&&at(lead)>=see.top-1&&at(lead)<=see.low+1?lead:null;
-    var list=opt.at?[opt.at]:on?[on]:opt.anywhere||!folds.length?inSight(s,see):[cardEdge(see)],from=list.map(at),was=folds.map(box),seen=new Map();
+    var list=opt.at?[opt.at]:on?[on]:opt.anywhere||!folds.length?inSight(s,see):[cardEdge(see,s)],from=list.map(at),was=folds.map(box),seen=new Map();
     if(!list.length){work();folds.forEach(rest);return null;}
     own(true);if(s===page())reach(s.scrollTop+innerHeight);
     moving.forEach(function(m){Array.prototype.forEach.call(m.fold.node.children,function(c){seen.set(c,getComputedStyle(c).opacity);});still(m);undress(m);});

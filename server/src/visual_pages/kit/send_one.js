@@ -8,8 +8,8 @@ function sendOne(questions,host){
   if(!api||api.exported||api.shared)return null;
   var known=api.sentCards||{},cards=known,going=[],earlier={},place=host.place;
   if(!Object.keys(cards).length&&(questions.length<ONE_MIN||window.__gxReadOnly||api.answered||api.withdrawn))return null;
-  /* `reopened`: sent cards the reader opened for a change, kept in the draft. `until`: when a held card goes, on this device's clock. `asked` counts the presses, so an answer to an older look never undoes what a press just did. */
-  var reopened={},until={},locked={},closed=false,previewing=false,asked=0,pressedAt=-1000,looking=false,timer=0,ticker=0,wait=0,queue=Promise.resolve(),units=[],folds=[];
+  /* `reopened`: sent cards the reader opened for a change, kept in the draft. `until`: when a held card goes, on this device's clock. `told`: the same as Ghostex put it, to notice when a card sent on another device starts the wait again. `missed` counts the presses that failed. `asked` counts the presses, so an answer to an older look never undoes what a press just did. */
+  var reopened={},until={},told={},missed=0,locked={},closed=false,previewing=false,asked=0,pressedAt=-1000,looking=false,timer=0,ticker=0,wait=0,queue=Promise.resolve(),units=[],folds=[];
   questions.forEach(function(q){
     /* Questions with the same `together="<word>"` go in one press. */
     var word=(q.el.getAttribute("together")||"").trim(),unit=word&&units.filter(function(u){return u.word===word;})[0];
@@ -156,11 +156,14 @@ function sendOne(questions,host){
     next=next||{};
     if(flat(next)!==flat(known))wait=0;
     known=next;lay();
+    var pressing=going.some(function(g){return g.op!=="unsend";});
     Object.keys(until).concat(Object.keys(next)).forEach(function(k){
-      var c=next[k],at=c&&typeof c.leftMs==="number"?Date.now()+c.leftMs:0;
+      var c=next[k],longer=!!c&&!!told[k]&&told[k]!==c.untilMs,at=c&&typeof c.leftMs==="number"?Date.now()+c.leftMs:0;
       /* The countdown started on the click, and never goes back up for the time the way there took. */
-      if(at){if(!(until[k]&&at>until[k]&&at-until[k]<1500))until[k]=at;}else if(!(cards[k]&&cards[k].sending))delete until[k];
+      if(at){if(longer||!(until[k]&&at>until[k]&&at-until[k]<1500))until[k]=at;}else if(!(cards[k]&&cards[k].sending))delete until[k];
     });
+    /* A press of this device still on its way starts the wait again by itself. */
+    told={};if(!pressing)Object.keys(next).forEach(function(k){told[k]=next[k].untilMs;});
     Object.keys(reopened).forEach(function(k){if(!cards[k])delete reopened[k];});
     /* Someone else's answers are on show: the reader's own come back with `start` when that ends. */
     if(previewing)return;
@@ -206,6 +209,8 @@ function sendOne(questions,host){
     queue=turn.catch(function(){});
     return{turn:turn,moved:moved};
   }
+  /* The reader pressed the same cards again before the first press failed: only the later one counts. */
+  function pressedAgain(unit){return going.some(function(g){return g.unit===unit&&g.op!=="unsend";});}
   function idle(){return queue.then(function(){return going.length?idle():null;});}
   /* The keyboard goes along with the card, unless the reader is somewhere else by now. */
   function focusIn(fold){
@@ -232,13 +237,14 @@ function sendOne(questions,host){
     unit.error="";
     unit.qs.forEach(function(q){given[q.key]=own(q);shown[q.key]={state:"held",answers:given[q.key],atMs:now,changed:op==="change",sending:true};if(op==="change"){earlier[q.key]=cards[q.key];delete reopened[q.key];}});
     /* Cards sent within the same seconds go together, so a new one starts the wait again for all of them. */
-    Object.keys(cards).filter(function(k){return cards[k].state==="held";}).concat(Object.keys(shown)).forEach(function(k){until[k]=now+ONE_HOLD;});
+    Object.keys(cards).filter(function(k){return cards[k].state==="held";}).concat(Object.keys(shown)).forEach(function(k){until[k]=now+ONE_HOLD;});told={};
     pressedAt=performance.now();
-    var sent=ask({op:op,body:{op:op,cards:given},cards:shown,
+    var sent=ask({op:op,unit:unit,body:{op:op,cards:given},cards:shown,
       first:last?function(){return host.saved().then(function(ok){if(!ok)throw new Error("Your notes aren't saved yet. Try again in a moment.");});}:null,
       good:function(){keepReopened();host.save();},
       bad:function(message){
-        unit.error=message;if(op==="change")unit.qs.forEach(function(q){if(known[q.key])reopened[q.key]=true;});keepReopened();
+        if(pressedAgain(unit))return null;
+        missed++;unit.error=message;if(op==="change")unit.qs.forEach(function(q){if(known[q.key])reopened[q.key]=true;});keepReopened();
         if(!seen(fold)){host.say(name+" was not sent. "+message);return null;}
         return Object.assign(backAgain(fold),{focus:fold});
       }},{show:fold,focus:fold});
@@ -246,13 +252,20 @@ function sendOne(questions,host){
     sent.turn.catch(function(){});
   }
   function unsend(fold){
-    var unit=fold.unit,shown={},mine=[];
+    var unit=fold.unit,shown={};
     /* An unsent change is open again as it was typed; the agent still has the earlier one. */
-    unit.qs.forEach(function(q){var c=cards[q.key];shown[q.key]=c&&c.changed?earlier[q.key]||{state:"sent",answers:{},atMs:0}:null;if(shown[q.key]&&!reopened[q.key]){reopened[q.key]=true;mine.push(q.key);}});
+    unit.qs.forEach(function(q){var c=cards[q.key];shown[q.key]=c&&c.changed?earlier[q.key]||{state:"sent",answers:{},atMs:0}:null;if(shown[q.key])reopened[q.key]=true;});
     unit.error="";
-    ask({op:"unsend",body:{op:"unsend",keys:unit.qs.map(function(q){return q.key;})},cards:shown,
+    ask({op:"unsend",unit:unit,body:{op:"unsend",keys:unit.qs.map(function(q){return q.key;})},cards:shown,
       good:function(next){unit.qs.forEach(function(q){if(next[q.key])reopened[q.key]=true;});keepReopened();},
-      bad:function(message){mine.forEach(function(k){delete reopened[k];});if(unit.qs.some(function(q){return !!known[q.key];}))unit.error=message;return{show:fold};}
+      bad:function(message){
+        if(pressedAgain(unit))return null;
+        /* A card that holds something else than what was sent stays open, or that edit would be gone: typed since, or a change that failed just before this. During a preview the page shows someone else's answers. */
+        if(!previewing)unit.qs.forEach(function(q){if(cards[q.key]&&flat(own(q))!==flat(cards[q.key].answers))reopened[q.key]=true;else delete reopened[q.key];});
+        keepReopened();
+        if(unit.qs.some(function(q){return !!known[q.key];})&&!(unit.error&&unit.qs.some(edited)))unit.error=message;
+        return{show:fold};
+      }
     },Object.assign(backAgain(fold),{focus:fold})).turn.catch(function(){});
   }
   function again(fold,card){
@@ -289,8 +302,8 @@ function sendOne(questions,host){
       settle(true,{still:true});if(Object.keys(cards).length)look();
     },
     preview:function(on){previewing=on;place.keep(draw,{still:true});if(!on)plan();},
-    /* A press Ghostex has not answered yet: Submit and Skip all wait for it, or they would send that card a second time. */
-    going:function(){return going.length?idle():null;},
+    /* A press Ghostex has not answered yet: Submit and Skip all wait for it, or they would send that card a second time. Promises whether every one of them went through. */
+    going:function(){var before=missed;return going.length?idle().then(function(){return missed===before;}):null;},
     /* Submit sends what is left. A card open for a change goes first, or its edit would be lost: the rest leaves it out. */
     changes:function(){
       var self=this;

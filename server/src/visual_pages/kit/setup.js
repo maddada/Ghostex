@@ -204,9 +204,8 @@ function setup(root){
     /* Never clear picks, notes or typed text on the page; the draft keeps them until the user really sends. */
     var wait=one&&one.going();if(!wait){send(out);return;}
     /* A card still on its way that then fails was meant to be sent, not skipped. */
-    function open(){var n=one.left();return n==null?questions.length:n;}
-    var before=open();button.disabled=true;say("Sending\u2026");
-    wait.then(function(){button.disabled=false;if(open()>before)say("Nothing skipped yet",null,"A card you sent did not go through, so nothing was skipped. Send it again, or press Skip all once more.",true);else send(out);});
+    button.disabled=true;say("Sending\u2026");
+    wait.then(function(went){button.disabled=false;if(!went)say("Nothing skipped yet",null,"A card you sent did not go through, so nothing was skipped. Send it again, or press Skip all once more.",true);else send(out);});
   }
   var canShowAskChanges=!seen&&!(window.ghostex&&(ghostex.exported||ghostex.shared))&&!window.__gxReadOnly;
   button.type="button";if(seen){var archiveText=root.getAttribute("submit")||"Seen";button.classList.add("gx-send-seen");button.setAttribute("data-gx-mode","archive");button.setAttribute("aria-label",archiveText);archiveState=el("span","gx-btn-state gx-btn-archive");archiveState.insertAdjacentHTML("afterbegin",'<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>');archiveLabel=el("span",null,archiveText);archiveState.append(archiveLabel);sendState=el("span","gx-btn-state gx-btn-send");sendLabel=el("span",null,"Send to agent");sendState.append(sendLabel);sendState.setAttribute("aria-hidden","true");button.append(archiveState,sendState);status.append(info);bar.append(status,button);}else{button.append(label);bar.append(sendCount,status,info);if(canShowAskChanges)bar.append(askChanges);bar.append(skipAll,button);}if(notesCard)root.append(notesCard);
