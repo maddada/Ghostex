@@ -583,10 +583,10 @@ pub(super) fn answers(message: &Value) -> Vec<Value> {
             "type": "computerIcons",
             "picked": picked,
             "defaultAssets": {
-                "local": "titlebar/brand-apple.svg",
-                "remote-1": "titlebar/brand-arch.svg",
+                "local": "titlebar/computers/brand-apple.svg",
+                "remote-1": "titlebar/computers/brand-arch.svg",
             },
-            "localDefaultAsset": "titlebar/brand-apple.svg",
+            "localDefaultAsset": "titlebar/computers/brand-apple.svg",
             "connected": ["remote-1"],
         })];
     }

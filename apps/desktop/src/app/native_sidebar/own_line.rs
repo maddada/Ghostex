@@ -66,7 +66,7 @@ impl GhostexGpuiApp {
     }
 
     /// Opens the chat as a click on its row does (sessions.rs).
-    fn open_own_line(
+    pub(super) fn open_own_line(
         &mut self,
         session_id: &str,
         window: &mut gpui::Window,

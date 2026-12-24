@@ -29,6 +29,8 @@ use gpui::{
 use serde_json::{Value, json};
 use std::time::Duration;
 
+mod agent_changes;
+
 const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 const REFRESH_EVERY: Duration = Duration::from_secs(10);
 const SHOWN_ENTRIES: u64 = 200;
@@ -50,6 +52,8 @@ pub(crate) struct SecurityTab {
     /// The newest entries, newest first: read only while the log's dialog is open.
     entries: Option<std::sync::Arc<Vec<Value>>>,
     error: Option<String>,
+    /// What agents changed in Ghostex, newest first (agent_changes.rs).
+    changes: agent_changes::AgentChanges,
     was_active: bool,
     /// The log's dialog while it is open. Plain view state: closed each time Settings opens, and
     /// opened by a deep link to the log (the bell's security rows).
@@ -151,6 +155,7 @@ impl SecurityTab {
             check: None,
             entries: None,
             error: None,
+            changes: Default::default(),
             was_active: true,
             log_dialog: None,
             _refresh: Some(refresh),
@@ -165,6 +170,7 @@ impl SecurityTab {
             cx.notify();
             return;
         }
+        self.reload_agent_changes(cx);
         let this = cx.weak_entity();
         let limit = if self.log_dialog.is_some() {
             SHOWN_ENTRIES
@@ -519,6 +525,11 @@ impl SecurityTab {
         };
         let mut blocks: Vec<PageBlock> = Vec::new();
         self.open_log_for_deep_link(window, cx);
+        if shown("agentChanges")
+            && let Some(section) = self.agent_changes_section(p, cx)
+        {
+            blocks.push(PageBlock::section("agentChanges", section));
+        }
         if shown("approvals")
             && let Some(section) = self.approvals_section(p, cx)
         {

@@ -1389,6 +1389,34 @@ pub fn refresh_coordinator_panels(
     refresh_coordinator_panels_inner(db, repository, true, None, &mut sessions)
 }
 
+/// The database the panels were last built from; `None` until the first rebuild after a start.
+fn panels_built_from() -> &'static Mutex<Option<String>> {
+    static FROM: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+    FROM.get_or_init(Mutex::default)
+}
+
+/// Builds the panels when nothing has yet since gxserver started, for a reader that would take a
+/// missing panel for a coordinator with nothing open (inbox_list/read.rs). Returns the coordinators
+/// whose panel is new, for the caller to publish: the supervisor's first tick then finds them
+/// unchanged.
+pub(crate) fn build_missing_coordinator_panels(
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+) -> Vec<SessionKey> {
+    let built = panels_built_from()
+        .lock()
+        .is_ok_and(|from| from.is_some() && from.as_deref() == db.path());
+    if built {
+        return Vec::new();
+    }
+    // As the supervisor does before its first panels: the relayed account cards list these.
+    if !crate::accounts::store::loaded() {
+        let _ = crate::accounts::store::read(db);
+    }
+    let mut sessions = TickSessionCache::new(db, repository);
+    refresh_coordinator_panels_inner(db, repository, false, None, &mut sessions)
+}
+
 fn refresh_coordinator_panels_inner(
     db: &Connection,
     repository: &DomainRepository<'_>,
@@ -2114,6 +2142,9 @@ fn rebuild_coordinator_panels(
         }
     }
     *panels = next;
+    if let Ok(mut from) = panels_built_from().lock() {
+        *from = db.path().map(str::to_string);
+    }
     if let Ok(mut inputs) = panel_inputs().lock() {
         *inputs = next_inputs;
     }

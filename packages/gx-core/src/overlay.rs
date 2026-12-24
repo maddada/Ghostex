@@ -6,7 +6,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use ghostex_gx_protocol::{LifecycleState, PresentationSession, SessionActivity, SessionKind};
+use ghostex_gx_protocol::{
+    LifecycleState, PresentationProject, PresentationSession, SessionActivity, SessionKind,
+};
 use serde::{Deserialize, Serialize};
 
 /// How long a renamed session shows its new name before the daemon has to have published it.
@@ -31,6 +33,8 @@ pub struct SessionPatch {
     /// and what a presentation row then models as an ABSENT field. Collapsing the two made a
     /// clear look like a no-op.
     pub session_tag: Option<Option<String>>,
+    /// Until when the session is snoozed, three states as the tag has: `Some(None)` wakes it.
+    pub snoozed_until: Option<Option<String>>,
     /// The name the user just gave the session, shown until the daemon publishes it (a gxserver
     /// that shows a pending rename does so within one round trip) or the patch expires.
     pub title: Option<String>,
@@ -57,6 +61,7 @@ impl SessionPatch {
             is_parked: None,
             is_favorite: None,
             session_tag: None,
+            snoozed_until: None,
             title: None,
             expires_at_ms,
         }
@@ -113,6 +118,45 @@ impl SessionPatch {
         self
     }
 
+    pub fn with_snoozed_until(mut self, snoozed_until: Option<String>) -> Self {
+        self.snoozed_until = Some(snoozed_until);
+        self
+    }
+
+    /// This patch on top of `earlier`, whose own answer is still on its way: a chat pinned and then
+    /// parked right after shows both. The title and the activity are left out, because they end
+    /// sooner than this patch does.
+    pub(crate) fn over(mut self, earlier: &SessionPatch) -> Self {
+        self.lifecycle_state = self
+            .lifecycle_state
+            .or_else(|| earlier.lifecycle_state.clone());
+        self.is_pinned = self.is_pinned.or(earlier.is_pinned);
+        self.is_parked = self.is_parked.or(earlier.is_parked);
+        self.is_favorite = self.is_favorite.or(earlier.is_favorite);
+        self.session_tag = self.session_tag.or_else(|| earlier.session_tag.clone());
+        self.snoozed_until = self.snoozed_until.or_else(|| earlier.snoozed_until.clone());
+        self
+    }
+
+    /// What is left of this patch once the request that showed `refused` failed. A value the user
+    /// changed again since stays.
+    pub(crate) fn without(mut self, refused: &SessionPatch) -> Self {
+        fn take<T: PartialEq>(shown: &mut Option<T>, refused: &Option<T>) {
+            if refused.is_some() && shown == refused {
+                *shown = None;
+            }
+        }
+        take(&mut self.lifecycle_state, &refused.lifecycle_state);
+        take(&mut self.activity, &refused.activity);
+        take(&mut self.is_pinned, &refused.is_pinned);
+        take(&mut self.is_parked, &refused.is_parked);
+        take(&mut self.is_favorite, &refused.is_favorite);
+        take(&mut self.session_tag, &refused.session_tag);
+        take(&mut self.snoozed_until, &refused.snoozed_until);
+        take(&mut self.title, &refused.title);
+        self
+    }
+
     pub fn is_empty(&self) -> bool {
         self.lifecycle_state.is_none()
             && self.activity.is_none()
@@ -120,6 +164,7 @@ impl SessionPatch {
             && self.is_parked.is_none()
             && self.is_favorite.is_none()
             && self.session_tag.is_none()
+            && self.snoozed_until.is_none()
             && self.title.is_none()
     }
 
@@ -148,6 +193,9 @@ impl SessionPatch {
         }
         if let Some(session_tag) = &self.session_tag {
             session.session_tag = session_tag.clone();
+        }
+        if let Some(snoozed_until) = &self.snoozed_until {
+            session.snoozed_until = snoozed_until.clone();
         }
         if let Some(title) = &self.title {
             session.title = title.clone();
@@ -186,6 +234,7 @@ pub(crate) struct StoredPatch {
     base_is_parked: bool,
     base_is_favorite: bool,
     base_session_tag: Option<String>,
+    base_snoozed_until: Option<String>,
     base_title: String,
 }
 
@@ -207,6 +256,7 @@ impl StoredPatch {
             base_is_parked: server.is_parked,
             base_is_favorite: server.is_favorite,
             base_session_tag: server.session_tag.clone(),
+            base_snoozed_until: server.snoozed_until.clone(),
             base_title: server.title.clone(),
         }
     }
@@ -257,6 +307,14 @@ impl StoredPatch {
         if let Some(session_tag) = &self.patch.session_tag {
             if *session_tag != server.session_tag {
                 if server.session_tag != self.base_session_tag {
+                    return PatchVerdict::ServerMovedOn;
+                }
+                pending = true;
+            }
+        }
+        if let Some(snoozed_until) = &self.patch.snoozed_until {
+            if *snoozed_until != server.snoozed_until {
+                if server.snoozed_until != self.base_snoozed_until {
                     return PatchVerdict::ServerMovedOn;
                 }
                 pending = true;
@@ -445,12 +503,34 @@ pub(crate) struct Overlays {
     pub(crate) hidden_sessions: ProjectSessionMap<()>,
     /// Projects removed locally (close to recent) before the daemon's removal arrives.
     pub(crate) hidden_projects: BTreeSet<String>,
+    /// Names the user just gave projects, until their computer publishes them.
+    pub(crate) project_renames: BTreeMap<String, ProjectRename>,
     pub(crate) session_patches: ProjectSessionMap<StoredPatch>,
     /// Sessions created locally before the daemon's response and delta arrive.
     pub(crate) pending_sessions: ProjectSessionMap<PendingSession>,
 }
 
+/// A project's new name, and the one its computer still sends.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ProjectRename {
+    pub(crate) title: String,
+    pub(crate) base_title: String,
+}
+
 impl Overlays {
+    /// Puts a name on its way onto the row a computer just sent. A row that already says it, or says
+    /// something newer than the rename, ends it.
+    pub(crate) fn rename_arriving_project(&mut self, project: &mut PresentationProject) {
+        let Some(rename) = self.project_renames.get(&project.project_id) else {
+            return;
+        };
+        if project.title == rename.base_title {
+            project.title = rename.title.clone();
+        } else {
+            self.project_renames.remove(&project.project_id);
+        }
+    }
+
     pub(crate) fn is_session_hidden(&self, project_id: &str, session_id: &str) -> bool {
         self.hidden_projects.contains(project_id)
             || self.hidden_sessions.contains(project_id, session_id)
@@ -458,6 +538,7 @@ impl Overlays {
 
     pub(crate) fn clear_project(&mut self, project_id: &str) {
         self.hidden_projects.remove(project_id);
+        self.project_renames.remove(project_id);
         self.hidden_sessions.remove_project(project_id);
         self.session_patches.remove_project(project_id);
         self.pending_sessions.remove_project(project_id);

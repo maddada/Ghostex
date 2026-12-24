@@ -171,6 +171,7 @@ mod page_bridge;
 mod page_first_paint;
 mod page_keep_awake;
 mod page_screenshot;
+mod page_sound;
 mod page_swipe;
 mod page_target_id;
 mod remote_browser;

@@ -217,6 +217,45 @@ pub(crate) fn notify_coordinator_worker_ask(
     );
 }
 
+/// One alert for the questions Ghostex just asked for itself in a chat (accounts/reset_asks/): the
+/// same bell row, sound, banner and phone push as a worker's. Returns the row's id.
+pub(crate) fn notify_ghostex_questions(
+    state: &AppState,
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+    chat: &SessionKey,
+    first_tag: &str,
+    first_title: &str,
+    count: usize,
+) -> Option<String> {
+    let session = repository.get_session(&chat.0, &chat.1).ok()??;
+    let (title, subtitle) = session_row_heading(repository, &chat.0, &session).ok()?;
+    let row = insert_notification_feed_row(
+        db,
+        NewNotificationFeedRow {
+            project_id: chat.0.clone(),
+            session_id: chat.1.clone(),
+            kind: NOTIFICATION_FEED_KIND_NEEDS_INPUT,
+            title,
+            subtitle,
+            body: format_worker_ask_body(first_title, count, false),
+            agent_name: notification_agent_icon(&session),
+            attention_event_id: Some(format!("{WORKER_ASK_NOTIFICATION_PREFIX}{first_tag}")),
+        },
+    )
+    .ok()?;
+    broadcast_notification_feed_changed(state);
+    crate::push::announce_feed_row_as(
+        state,
+        repository,
+        &session,
+        &row,
+        crate::push::message::AlertKind::Question,
+        crate::push::PushRoute::default(),
+    );
+    row["id"].as_str().map(str::to_string)
+}
+
 /// Clears any unread worker-ask feed row on `coordinator` once it has no open unsnoozed work-item
 /// asks left (e.g. after the user answers or dismisses the last ask, or a 60s Ping withdraws).
 pub(crate) fn clear_coordinator_worker_ask_if_none_open(

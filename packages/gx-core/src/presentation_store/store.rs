@@ -140,6 +140,19 @@ impl MachinePresentation {
         self.overlays.pending_sessions.project(project_id)
     }
 
+    pub(super) fn loaded_project_mut(
+        &mut self,
+        project_id: &str,
+    ) -> Option<&mut ghostex_gx_protocol::PresentationProject> {
+        let PresentationState::Loaded(loaded) = &mut self.state else {
+            return None;
+        };
+        loaded
+            .projects
+            .iter_mut()
+            .find(|project| project.project_id == project_id)
+    }
+
     pub fn is_project_hidden(&self, project_id: &str) -> bool {
         self.overlays.hidden_projects.contains(project_id)
     }

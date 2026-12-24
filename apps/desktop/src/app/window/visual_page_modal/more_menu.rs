@@ -24,6 +24,7 @@ use crate::app::window::frosted_host::{
     FrostedHostKind, hide_frosted_host, host_windows_blur, show_frosted_host,
 };
 use futures::FutureExt as _;
+use ghostex_gx_core::pending_actions::PendingActionKind;
 use ghostex_gx_protocol::snooze::{SNOOZE_CHOICES, SnoozeFor};
 use gpui::{Bounds, Context, Pixels, Window, point, px, size};
 use serde_json::json;
@@ -498,39 +499,45 @@ impl GpuiVisualPageModalWindow {
         }
     }
 
-    /// Withdraws the page right away (reversible for 10 seconds from the chat's Undo toast or
-    /// Recent row), then closes this window.
+    /// Withdraws the page (reversible for 10 seconds from the chat's Undo toast or Recent row).
     fn withdraw_page(&mut self, cx: &mut Context<Self>) {
         let Some(page_id) = self.page_id.clone() else {
             return;
         };
         self.flush_draft(cx);
-        let remote = self.remote.clone();
+        self.hand_over_and_close(
+            PendingActionKind::PageWithdraw,
+            "/api/withdrawVisualPage",
+            json!({ "pageId": page_id }),
+            cx,
+        );
+    }
+
+    /// Queues what the menu asks the page's gxserver for and closes this window right away; the
+    /// queue tries again on its own and says so in the sidebar when it really failed.
+    fn hand_over_and_close(
+        &mut self,
+        kind: PendingActionKind,
+        route: &str,
+        body: serde_json::Value,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(page_id) = self.page_id.clone() else {
+            return;
+        };
+        let machine_id = self.remote.as_ref().map(|remote| remote.machine_id.clone());
+        crate::app::pending_actions::enqueue_page_menu_call(
+            kind,
+            &page_id,
+            self.title.clone(),
+            machine_id,
+            route,
+            &body,
+            cx,
+        );
         let own_window = self.window_handle;
         cx.spawn(async move |this, cx| {
-            let answer = gx_rpc(
-                remote,
-                "/api/withdrawVisualPage",
-                json!({ "pageId": page_id }),
-            )
-            .await;
-            match answer {
-                Ok(_) => {
-                    super::fade_out_and_close(this, own_window, cx).await;
-                }
-                Err(error) => {
-                    let _ = this.update(cx, |this, cx| {
-                        (this.host)(
-                            VisualPageModalCommand::Notice {
-                                level: "warning",
-                                title: "Could not withdraw page".to_string(),
-                                message: error.message,
-                            },
-                            cx,
-                        );
-                    });
-                }
-            }
+            super::fade_out_and_close(this, own_window, cx).await;
         })
         .detach();
     }
@@ -597,24 +604,14 @@ impl GpuiVisualPageModalWindow {
         if let Some(params) = request.as_object_mut() {
             length.write(params, chrono::Utc::now().timestamp_millis());
         }
-        let remote = self.remote.clone();
         // Saved first, so the page keeps what the reader picked for when it comes back.
         self.flush_draft(cx);
-        cx.spawn(async move |this, cx| {
-            let answer = gx_rpc(remote, "/api/answerSessionChatPrompt", request).await;
-            let _ = this.update(cx, |this, cx| match answer {
-                Ok(_) => (this.host)(VisualPageModalCommand::Close, cx),
-                Err(error) => (this.host)(
-                    VisualPageModalCommand::Notice {
-                        level: "warning",
-                        title: "The page was not snoozed".to_string(),
-                        message: error.message,
-                    },
-                    cx,
-                ),
-            });
-        })
-        .detach();
+        self.hand_over_and_close(
+            PendingActionKind::PageSnooze,
+            "/api/answerSessionChatPrompt",
+            request,
+            cx,
+        );
     }
 
     /// Import answers: the `.json` an exported copy of a page gave goes to the page's gxserver

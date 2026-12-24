@@ -27,16 +27,26 @@ pub enum PendingActionKind {
     /// A share link for a Live page or a port (the Share link popover's Create): `url` is the
     /// `/api/sharing` route and `body` its params, sent as an authenticated gxserver call.
     ShareLink,
+    /// Withdraw page in a Live page's ⋯ menu.
+    ///
+    /// CDXC:PendingActions 2026-12-24 DECISION: User, on the page "What else can feel instant", picked "Use a Live page's menu": Withdraw and Snooze close the window on the press. If it fails, the page is still in the Inbox and this row says why. Before, the window stayed until gxserver had answered.
+    PageWithdraw,
+    /// Snooze in the same menu; `body` holds the time it ends, so a later try changes nothing.
+    PageSnooze,
 }
 
 impl PendingActionKind {
     /// Sent as an authenticated gxserver call (`url` is the route) rather than a plain POST to a
     /// page's address.
     pub fn is_gxserver_call(self) -> bool {
-        matches!(self, Self::ShareLink)
+        matches!(
+            self,
+            Self::ShareLink | Self::PageWithdraw | Self::PageSnooze
+        )
     }
 
-    /// Sent from a Live page, which its id ends with.
+    /// Hands over what the reader did on a Live page, which its id ends with: the page's chat shows
+    /// it as sent meanwhile.
     pub fn is_page(self) -> bool {
         matches!(self, Self::PageSend | Self::PageArchive | Self::PageChange)
     }
@@ -115,7 +125,9 @@ pub fn pending_action_outcome(
         404 => PendingActionOutcome::Failed(match kind {
             PendingActionKind::PageSend
             | PendingActionKind::PageArchive
-            | PendingActionKind::PageChange => "The page is no longer on its computer.".to_string(),
+            | PendingActionKind::PageChange
+            | PendingActionKind::PageWithdraw
+            | PendingActionKind::PageSnooze => "The page is no longer on its computer.".to_string(),
             PendingActionKind::ShareLink => failed_default(kind),
         }),
         408 | 429 => PendingActionOutcome::TryAgain(
@@ -136,6 +148,8 @@ fn failed_default(kind: PendingActionKind) -> String {
         PendingActionKind::PageArchive => "Ghostex did not archive the page.",
         PendingActionKind::PageChange => "Ghostex did not take the change request.",
         PendingActionKind::ShareLink => "Ghostex could not create the link.",
+        PendingActionKind::PageWithdraw => "Ghostex did not withdraw the page.",
+        PendingActionKind::PageSnooze => "Ghostex did not snooze the page.",
     }
     .to_string()
 }
@@ -237,6 +251,10 @@ pub fn pending_action_row(action: &PendingAction) -> PendingActionRow {
         (PendingActionKind::PageChange, true) => "Change request not sent",
         (PendingActionKind::ShareLink, false) => "Creating share link",
         (PendingActionKind::ShareLink, true) => "Share link not created",
+        (PendingActionKind::PageWithdraw, false) => "Withdrawing page",
+        (PendingActionKind::PageWithdraw, true) => "Page not withdrawn",
+        (PendingActionKind::PageSnooze, false) => "Snoozing page",
+        (PendingActionKind::PageSnooze, true) => "Page not snoozed",
     };
     let subject = action.subject.trim();
     PendingActionRow {
@@ -247,7 +265,9 @@ pub fn pending_action_row(action: &PendingAction) -> PendingActionRow {
                 PendingActionKind::ShareLink => "Share link",
                 PendingActionKind::PageSend
                 | PendingActionKind::PageArchive
-                | PendingActionKind::PageChange => "Live page",
+                | PendingActionKind::PageChange
+                | PendingActionKind::PageWithdraw
+                | PendingActionKind::PageSnooze => "Live page",
             }
             .to_string()
         } else {

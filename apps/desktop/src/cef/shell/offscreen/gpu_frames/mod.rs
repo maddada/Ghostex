@@ -16,7 +16,7 @@
 //! it is off.
 //!
 //! CDXC:Browser 2026-12-09 WHY:
-//! A CPU frame costs a BGRA copy out of Chromium's GPU process and an upload into GPUI every paint (about 8 MB per 1080p frame, 0.5 GB/s at 60 fps), so pages take Chromium's GPU buffer instead, as opencode-rune does (docs/2026-12-09/chat-extensions/rune-cef-gpui.txt): zero-copy on macOS, one GPU-to-GPU copy on Linux and Windows (CEF takes the dmabuf or shared texture back when the callback returns). CEF calls either `OnPaint` or `OnAcceleratedPaint` for a page's whole life, chosen by `shared_texture_enabled` when it is made, so the choice is made before a page exists. On Linux a 16x16 linear ARGB buffer is allocated with GBM before CEF starts (only then does Chromium get its Vulkan switches), then imported into GPUI's device and read back before the first windowless page is made; an import that fails or reads back all zeros (drivers without dmabuf import, such as some NVIDIA ones, no X server, software Vulkan) keeps every page on CPU frames. A frame that fails later turns GPU frames off for pages made after it and is dropped. `GHOSTEX_CEF_GPU_FRAMES=0` forces CPU frames on every OS.
+//! A CPU frame costs a BGRA copy out of Chromium's GPU process and an upload into GPUI every paint (about 8 MB per 1080p frame, 0.5 GB/s at 60 fps), so pages take Chromium's GPU buffer instead, as opencode-rune does (docs/2026-12-09/chat-extensions/rune-cef-gpui.txt): zero-copy on macOS, one GPU-to-GPU copy on Linux and Windows (CEF takes the dmabuf or shared texture back when the callback returns). CEF calls either `OnPaint` or `OnAcceleratedPaint` for a page's whole life, chosen by `shared_texture_enabled` when it is made, so the choice is made before a page exists. On Linux a 16x16 linear ARGB buffer is allocated with GBM before CEF starts (only then does Chromium get its Vulkan switches), then imported into GPUI's device and read back before the first windowless page is made; an import that fails or reads back all zeros (drivers without dmabuf import, such as some NVIDIA ones, no X server, software Vulkan) keeps every page on CPU frames. A frame that fails later turns GPU frames off for pages made after it and is dropped, and the page it failed on is opened again with CPU frames (app/element/blank_page.rs). `GHOSTEX_CEF_GPU_FRAMES=0` forces CPU frames on every OS.
 //! SEE-ALSO: .dependencies/zed crates/gpui_wgpu/src/fast/external_texture.rs (the dmabuf import), crates/gpui_apple/src/metal_renderer.rs `draw_surfaces` (the BGRA surface), docs/2026-12-09/chat-extensions/WINDOWLESS.md (the seam).
 
 #[cfg(target_os = "windows")]
@@ -220,6 +220,7 @@ fn accelerated_paint(
             if platform::disable_for_new_pages() {
                 eprintln!("Ghostex: a GPU frame failed; new web pages use CPU frames: {error:#}");
             }
+            slot.note_lost_frame();
             false
         }
     }
