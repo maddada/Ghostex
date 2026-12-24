@@ -289,13 +289,18 @@ impl PendingClaudeRequest {
                                         .collect::<Vec<_>>()
                                 })
                                 .unwrap_or_default();
-                            json!({
+                            let mut asked = json!({
                                 "question": q.get("question").and_then(Value::as_str).unwrap_or("Choose an option."),
                                 "header": q.get("header").and_then(Value::as_str).unwrap_or("Question"),
                                 "multiSelect": q.get("multiSelect").and_then(Value::as_bool).unwrap_or(false),
                                 "allowCustom": q.get("allowCustom").and_then(Value::as_bool).unwrap_or(true),
                                 "options": options,
-                            })
+                            });
+                            // The safety check card's main button (model_switch_question.rs).
+                            if let Some(index) = q.get("recommended") {
+                                asked["recommended"] = index.clone();
+                            }
+                            asked
                         })
                         .collect::<Vec<_>>()
                 })
