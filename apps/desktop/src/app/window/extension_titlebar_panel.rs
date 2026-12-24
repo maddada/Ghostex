@@ -51,6 +51,7 @@ impl GpuiTitlebarExtensionPanel {
             None,
             None,
             None,
+            cef::windowless_pages(),
         )?);
         browser.set_visible(false);
         Ok(browser)

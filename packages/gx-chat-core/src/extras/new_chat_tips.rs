@@ -33,6 +33,37 @@ pub struct NewChatTip {
     /// The systems the tip is true on (`macos`, `windows`, `linux`); every system when absent.
     #[serde(default)]
     pub platforms: Option<Vec<String>>,
+    /// What it says in Ghostex Flow, which has lanes and chats where Classic has projects and
+    /// sessions; the same words when absent.
+    #[serde(default)]
+    pub flow: Option<NewChatTipInFlow>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(untagged)]
+pub enum NewChatTipInFlow {
+    /// `false`: it is about something only Classic has.
+    Shown(bool),
+    /// Its own title or body; what is absent is as in Classic.
+    Words {
+        #[serde(default)]
+        title: Option<String>,
+        #[serde(default)]
+        body: Option<String>,
+    },
+}
+
+impl NewChatTip {
+    /// The title and the body, or `None` for a tip that is not for Flow.
+    pub fn words(&self, in_flow: bool) -> Option<(&str, &str)> {
+        let own = self.flow.as_ref().filter(|_| in_flow);
+        let (title, body) = match own {
+            Some(NewChatTipInFlow::Shown(false)) => return None,
+            Some(NewChatTipInFlow::Words { title, body }) => (title.as_deref(), body.as_deref()),
+            Some(NewChatTipInFlow::Shown(true)) | None => (None, None),
+        };
+        Some((title.unwrap_or(&self.title), body.unwrap_or(&self.body)))
+    }
 }
 
 #[derive(Deserialize)]

@@ -1276,6 +1276,14 @@ fn main() {
         .file(manifest_dir.join("native/macos/GpuiDocsDrawer.m"))
         .compile("ghostex_gpui_cef_appkit_hooks");
 
+    let gpui_cef_malloc_zone = manifest_dir.join("native/macos/GpuiCefMallocZone.c");
+    println!("cargo:rerun-if-changed={}", gpui_cef_malloc_zone.display());
+    cc::Build::new()
+        .file(gpui_cef_malloc_zone)
+        .flag("-Wno-unused-parameter")
+        .flag(GPUI_MACOS_DEPLOYMENT_TARGET_FLAG)
+        .compile("ghostex_gpui_cef_malloc_zone");
+
     /*
     CDXC:Terminal 2026-07-12:
     Compile hide-while-typing cursor concealment as its own library. The

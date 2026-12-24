@@ -158,6 +158,13 @@ pub(crate) struct NativeChatConfig {
     pub(crate) parent_native_view: *mut std::ffi::c_void,
     pub(crate) initial_snapshot: Option<Value>,
     pub(crate) initial_presentation: Option<Value>,
+    /// The chat is an island of Ghostex Flow (app/islands/chats.rs). It says lane and chat where
+    /// Classic says session, and leaves the project, folder, branch and worktree out of what it
+    /// shows; it works in the same folder as ever.
+    ///
+    /// CDXC:Islands 2026-12-23 DECISION:
+    /// User: "the concept or folders/git branches doesn't matter. we don't need to display it in the ui honestly. agent should manage it for the user automatically."
+    pub(crate) in_flow: bool,
 }
 
 #[derive(Clone)]
@@ -1218,6 +1225,12 @@ impl NativeChatView {
         self.composer_painted_focused.get()
     }
 
+    /// For who had the chat painted into a picture, which takes no input.
+    #[cfg_attr(any(ghostex_web, not(target_os = "macos")), allow(dead_code))]
+    pub(crate) fn set_composer_painted_focused(&self, focused: bool) {
+        self.composer_painted_focused.set(focused);
+    }
+
     #[cfg_attr(ghostex_web, allow(dead_code))]
     pub(crate) fn composer_focus_handle(&self, cx: &gpui::App) -> Option<gpui::FocusHandle> {
         self.input
@@ -1801,6 +1814,33 @@ impl NativeChatView {
         cx.notify();
     }
 
+    /// What another view of this chat now holds in its box, unless this one was typed in since.
+    /// Never takes the keyboard: the user is typing in the other one.
+    fn take_draft_of_another_view(&mut self, params: &Value, cx: &mut Context<Self>) {
+        if params["previous"].as_str() != Some(self.draft.as_str()) {
+            return;
+        }
+        let version = &params["version"];
+        // A box the other view's send emptied starts a draft of its own here too.
+        self.draft_id = match version["draftId"].as_str() {
+            Some(id) => id.to_owned(),
+            None => crate::app::helpers::gpui_random_uuid_string()
+                .unwrap_or_else(|_| self.draft_id.clone()),
+        };
+        self.draft_revision = version["revision"].as_u64().unwrap_or(1);
+        let content = params["content"].as_str().unwrap_or_default();
+        if content == self.draft {
+            return;
+        }
+        let was_empty = self.draft.is_empty();
+        self.draft = content.to_owned();
+        self.input_needs_sync = true;
+        if was_empty != self.draft.is_empty() {
+            cx.emit(NativeChatEvent::DraftState(self.draft.is_empty()));
+        }
+        self.notify_if_shown_immediate(cx);
+    }
+
     pub(crate) fn persist_draft(&mut self, cx: &mut Context<Self>) {
         self.persist_draft_with_caret(None, cx);
     }
@@ -2215,6 +2255,12 @@ impl NativeChatView {
                 Some("submissionFailed") => {
                     self.pending_send = false;
                     self.invoke(json!({"type":"restoreSubmission","text":request["params"]["text"],"current":self.draft}),cx);
+                }
+                Some("draftReceived")
+                    if request["method"]
+                        == ghostex_gx_chat_core::composer::view_drafts::FROM_ANOTHER_VIEW =>
+                {
+                    self.take_draft_of_another_view(&request["params"], cx);
                 }
                 Some("draftReceived") => {
                     if request["params"]["previous"].as_str() == Some(self.draft.as_str()) {

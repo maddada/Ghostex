@@ -17,8 +17,8 @@ use super::sections::{project_session_sections, SectionLayout};
 use super::tags::matches_session_filters;
 use super::threads::{nest_threads, thread_drawn_apart};
 use super::view::{
-    FoldedWorktree, GroupActionTarget, GroupCore, GroupSummary, NeedsYou, ProjectContextView,
-    RemoteMachineView, SessionRow, SessionView, ThreadTally, WorktreeView,
+    FoldedWorktree, GroupActionTarget, GroupCore, GroupSummary, GroupView, NeedsYou,
+    ProjectContextView, RemoteMachineView, SessionRow, SessionView, ThreadTally, WorktreeView,
 };
 
 /// Where a group's rows come from.
@@ -155,6 +155,22 @@ pub(crate) struct GroupBuild {
 impl GroupBuild {
     pub(crate) fn contains_focused_session(&self) -> bool {
         self.store_rows.iter().any(|session| session.is_focused)
+    }
+}
+
+/// Gives a group that ended up as it was the record it had. `assemble` writes into copies of the
+/// built records (a quiet project is marked inactive in each new list), and a host keeps a group's
+/// menu for as long as the group's record is the same one.
+pub(crate) fn keep_same_groups(before: &[GroupView], groups: &mut [GroupView]) {
+    let before: HashMap<&str, &Arc<GroupCore>> = before
+        .iter()
+        .map(|group| (group.core.group_id.as_str(), &group.core))
+        .collect();
+    for group in groups {
+        let known = before.get(group.core.group_id.as_str());
+        if let Some(known) = known.filter(|known| **known == &group.core) {
+            group.core = Arc::clone(known);
+        }
     }
 }
 
@@ -314,6 +330,7 @@ fn project_context_view(project: &ProjectContextInput) -> ProjectContextView {
         extra_folders: project.extra_folders.clone(),
         missing_extra_folders: project.missing_extra_folders.clone(),
         git_remote_origin_url: project.git_remote_origin_url.clone(),
+        git_repository_root_path: project.git_repository_root_path.clone(),
         git_provider: project.git_provider,
         git_work_tree: project.git_work_tree,
         bot_profile: project.bot_profile.clone(),
