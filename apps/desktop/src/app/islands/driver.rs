@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use gpui::{Context, Window};
 
 use super::body::Body;
-use super::stage::{IslandsStage, SlideEnded};
+use super::stage::{CameToRest, IslandsStage, SlideEnded};
 
 pub(super) struct Driver {
     start: Instant,
@@ -15,6 +15,8 @@ pub(super) struct Driver {
     /// A frame is asked for.
     asked: bool,
     pub(super) moving: bool,
+    /// The islands were drawn since they came to rest, so where they were last drawn is where they are.
+    pub(super) drawn_at_rest: bool,
 }
 
 impl Driver {
@@ -24,6 +26,7 @@ impl Driver {
             clock: 0.0,
             asked: false,
             moving: false,
+            drawn_at_rest: true,
         }
     }
 
@@ -51,6 +54,7 @@ impl IslandsStage {
     /// Asks for a frame at the next display refresh.
     pub(super) fn wake(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.driver.moving = true;
+        self.driver.drawn_at_rest = false;
         if !std::mem::replace(&mut self.driver.asked, true) {
             let stage = cx.weak_entity();
             window.on_next_frame(move |window, cx| {
@@ -62,6 +66,7 @@ impl IslandsStage {
     /// The same where the window is not at hand: drawing the stage asks for the frame.
     pub(super) fn nudge(&mut self, cx: &mut Context<Self>) {
         self.driver.moving = true;
+        self.driver.drawn_at_rest = false;
         cx.notify();
     }
 
@@ -76,12 +81,27 @@ impl IslandsStage {
             self.wake(window, cx);
         } else {
             self.wait(cx);
+            let stage = cx.weak_entity();
+            window.on_next_frame(move |_, cx| {
+                let _ = stage.update(cx, |stage, cx| stage.came_to_rest(cx));
+            });
         }
         self.hush_while_sliding(cx);
         self.hold_sizes_while_busy(cx);
         self.tell_when_still(cx);
         self.announce(cx);
         cx.notify();
+    }
+
+    /// This frame's picture is on screen: what the app opens over an island finds it in its place.
+    fn came_to_rest(&mut self, cx: &mut Context<Self>) {
+        if !self.driver.moving && !std::mem::replace(&mut self.driver.drawn_at_rest, true) {
+            cx.emit(CameToRest);
+        }
+    }
+
+    pub(super) fn at_rest(&self) -> bool {
+        self.driver.drawn_at_rest && !self.scene.under_way()
     }
 
     /// Nothing moves, but the name of the lane that came into view goes away by itself.

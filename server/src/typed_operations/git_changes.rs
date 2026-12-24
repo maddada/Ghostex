@@ -667,8 +667,9 @@ fn parse_status_paths(stdout: &str) -> (Vec<String>, Vec<String>) {
         }
         let code = &entry[..2];
         let path = entry[3..].to_string();
-        if code.starts_with('R') || code.starts_with('C') {
-            // The original path follows as its own entry.
+        if code.contains(['R', 'C']) {
+            // The original path follows as its own entry, for a rename the index holds (`R `) and
+            // for one only the worktree has (` R`, after `git add -N`).
             entries.next();
         }
         if code == "??" {

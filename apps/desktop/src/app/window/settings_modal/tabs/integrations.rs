@@ -1,6 +1,6 @@
 //! The Integrations page (packages/core-ui/settings-modal/tabs/integrations.tsx (deleted 2026-10-01) and
 //! integration-skills.tsx (deleted 2026-10-01)): the Ghostex CLI, the bundled agent skills, one section per
-//! computer or browser tool with its install, skills and system permissions (tool_sections.rs), the
+//! computer or browser tool with its install and skills (tool_sections.rs), the
 //! Tools and App Shots. Every action posts the message the React page posted
 //! (`installGhostexCli`, `install*Skill`, `*CuaDriver`, `uninstallBundledAgentSkill(s)`, ...) and
 //! the app answers each with a fresh `ghostexCliStatus`, which ends the page's checking state.
@@ -38,8 +38,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 mod gemini_api;
+mod mac_permissions_line;
 mod open_code_browse;
-mod permissions;
 mod remote_machine;
 mod skill_agents;
 mod spaceo;
@@ -371,8 +371,8 @@ pub(crate) struct IntegrationsTab {
     copied_task: Option<Task<()>>,
     /// The Tools section (tools.rs).
     managed: tools::ManagedToolsState,
-    /// The permission rows' live re-checks (permissions.rs).
-    permissions: permissions::PermissionPolling,
+    /// Keeps the macOS permissions line current (mac_permissions_line.rs).
+    _mac_permissions: Option<Task<()>>,
     /// The remote machine the page shows (the machine picker's pick); `None` is this computer.
     shown_machine: Option<String>,
     shown_machine_name: Option<String>,
@@ -436,14 +436,14 @@ impl IntegrationsTab {
             copied: None,
             copied_task: None,
             managed: tools::ManagedToolsState::default(),
-            permissions: permissions::PermissionPolling::default(),
+            _mac_permissions: None,
             shown_machine: None,
             shown_machine_name: None,
             remote: remote_machine::RemoteIntegrations::default(),
             trycua_info_open: false,
             trycua_info_trigger: Rc::new(Cell::new(None)),
         };
-        page.start_permission_polling(cx);
+        page._mac_permissions = page.watch_mac_permissions(cx);
         page
     }
 
@@ -1513,7 +1513,6 @@ fn save(
 
 impl Render for IntegrationsTab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.observe_permission_window(window, cx);
         let tab = self.tab;
         let (p, search, matching, status) = {
             let store = self.store.read(cx);
@@ -1616,7 +1615,7 @@ impl IntegrationsTab {
     }
 
     /// Settings > Computer Use: Fast Computer Use and SpaceO, each with its install rows
-    /// and its macOS permissions (tool_sections.rs).
+    /// (tool_sections.rs), then one line about their macOS permissions (mac_permissions_line.rs).
     fn computer_use_blocks(
         &mut self,
         p: &SettingsPalette,
@@ -1631,38 +1630,24 @@ impl IntegrationsTab {
             return;
         }
         let show_driver = search.row_visible(section, "cuaDriver");
-        // Accessibility and Screen Recording are macOS grants; Fast Computer Use needs none on Windows or Linux.
-        let show_permissions =
-            cfg!(target_os = "macos") && search.row_visible(section, "cuaPermissions");
         // SpaceO runs only on Apple Silicon Macs with macOS 14 or later; the status says when this one can't.
         let spaceo_possible =
             cfg!(target_os = "macos") && flag(status, "spaceoSupported") != Some(false);
         let show_spaceo = spaceo_possible && search.row_visible(section, "spaceo");
-        let show_spaceo_permissions =
-            spaceo_possible && search.row_visible(section, "spaceoPermissions");
         blocks.extend(
-            self.computer_browser_use_section(
-                p,
-                status,
-                checking,
-                show_driver,
-                show_permissions,
-                cx,
-            )
-            .map(|element| PageBlock::section("computerBrowserUse", element)),
+            self.computer_browser_use_section(p, status, checking, show_driver, cx)
+                .map(|element| PageBlock::section("computerBrowserUse", element)),
         );
         blocks.extend(
-            self.hidden_screen_section(
-                p,
-                status,
-                checking,
-                show_spaceo,
-                show_driver,
-                show_spaceo_permissions,
-                cx,
-            )
-            .map(|element| PageBlock::section("hiddenScreen", element)),
+            self.hidden_screen_section(p, status, checking, show_spaceo, show_driver, cx)
+                .map(|element| PageBlock::section("hiddenScreen", element)),
         );
+        if search.row_visible(section, "computerUsePermissions") {
+            blocks.extend(
+                self.mac_permissions_line(p, cx)
+                    .map(|element| PageBlock::section("macPermissions", element)),
+            );
+        }
     }
 
     /// Settings > Browser Use: OpenCode Browse (your own Chrome, open_code_browse.rs) and the

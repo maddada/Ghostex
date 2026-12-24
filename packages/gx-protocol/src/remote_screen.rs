@@ -336,6 +336,15 @@ pub struct RemoteScreenStatus {
     pub idle_timeout_secs: Option<u64>,
     /// Why the most recent session stopped, and when.
     pub last_stop_reason: Option<RemoteScreenStopReason>,
+    /// The screen helper ended by itself (`helperExited`): what failed, with its report, and when
+    /// (this gxserver's clock, as `started_at_ms`). Absent from an older gxserver.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stop_problem: Option<RemoteScreenProblem>,
+    #[serde(
+        deserialize_with = "crate::de::lenient_opt_u64",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub stop_problem_at_ms: Option<u64>,
     /// Active capture scope (whole display or single window).
     #[serde(default, deserialize_with = "deserialize_opt_scope")]
     pub scope: Option<RemoteScreenScope>,

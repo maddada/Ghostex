@@ -89,8 +89,8 @@ hotkeys Every shortcut and its default binding
   bottom; each opens its page with no list beside it. The groups are **Interface** (Themes, Text &
   Fonts, Size & Zoom, Window & Layout, Sidebar, Sessions, Broadcast Mode), **Working** (Chat, Chat Box, Chat Transcript, Boosts, Terminal,
   Files & Links, Browser, Browser Profiles, Projects), **Input** (Hotkeys, Dictation, Voice Agent), **Agents** (Agents,
-  Background model, Coordinators, Permissions, Autopilot, Secrets, Integrations, Browser Use, Computer Use, Grok Bot), **Connect** / **Connections** (Devices, Sync,
-  Shared Chats, Share Links), **System** (Notifications, Power & Sleep) and **Extensions** (the
+  Background model, Coordinators, Agent Permissions, Autopilot, Secrets, Integrations, Browser Use, Computer Use, Grok Bot), **Connect** / **Connections** (Devices, Sync,
+  Shared Chats, Share Links), **System** (macOS Permissions on a Mac, Notifications, Power & Sleep) and **Extensions** (the
   Extensions catalog first, followed by each enabled extension's page: Workspaces, Cloud Boxes,
   Connectors, Actions, Open In, Beads, Storage, Grok Bot Embed, Freefall, Default Apps and
   Debugging while each is turned on). A

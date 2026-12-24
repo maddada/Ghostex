@@ -10,18 +10,21 @@
 //! CDXC:Freefall 2026-12-15 DECISION: User: "show it as a new button in the rail i can click to activate this mode (similar ui to the voice agent we already have)"; Q1656 (note): "do both default to live allow switching to the non-live mode anytime from the dialog (should be a smal dropdown or setting button that shows dropdown there". The panel is drawn inside the main window (CDXC:Theming 2026-11-29), at the voice panel's place; its menu holds the Live/Ask switch and the input mode.
 //! SEE-ALSO: server/src/freefall/mod.rs (the user's decisions on install and platform), packages/settings-catalog/src/pages/freefall.rs, packages/gx-core/src/sidebar_rail.rs (`freefall`).
 
+mod cua_driver;
 mod driver;
 pub(crate) mod panel;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use crate::app::mac_permissions::WalkFrom;
 use futures::StreamExt as _;
 use ghostex_gx_core::FreefallCommandOp;
 use ghostex_gx_protocol::freefall::{
     FreefallConfirm as WireConfirm, FreefallDesktopReport, FreefallDesktopState,
     FreefallError as WireError, FreefallRow as WireRow,
 };
+use ghostex_gx_protocol::mac_permissions::MacPermissionId;
 use gpui::{AppContext as _, Entity};
 use serde_json::{Value, json};
 
@@ -195,6 +198,8 @@ pub(crate) struct Freefall {
     pub(crate) missing_permissions: Vec<&'static str>,
     pub(crate) level: f32,
     pub(crate) confirm: Option<FreefallConfirm>,
+    /// Redraws the panel when the Cua driver notice changes (cua_driver.rs).
+    cua_driver_shared: Option<gpui::Subscription>,
     /// Why Live can't start (its model's provider has no key), from gxserver.
     live_key_missing: Option<String>,
     /// The task last shown, so the repeated updates of one task add one line.
@@ -237,6 +242,7 @@ impl Default for Freefall {
             missing_permissions: Vec::new(),
             level: 0.0,
             confirm: None,
+            cua_driver_shared: None,
             live_key_missing: None,
             last_task: None,
             driver: None,
@@ -258,6 +264,11 @@ impl Default for Freefall {
 impl Freefall {
     pub(crate) fn active(&self) -> bool {
         self.phase != FreefallPhase::Off
+    }
+
+    /// It is on, and macOS still refused something when its helper started.
+    pub(crate) fn waits_for_macos(&self) -> bool {
+        self.phase == FreefallPhase::On && !self.missing_permissions.is_empty()
     }
 
     fn push(&mut self, kind: RowKind, text: impl Into<String>) {
@@ -564,6 +575,19 @@ impl GhostexGpuiApp {
         .detach();
     }
 
+    /// The panel's Allow, on a Mac: what macOS still refuses Freefall.
+    pub(crate) fn allow_freefall_on_mac(&mut self, cx: &mut gpui::Context<Self>) {
+        let missing = &self.freefall.missing_permissions;
+        let mut ids = Vec::new();
+        if missing.iter().any(|name| *name != "Microphone") {
+            ids.push(MacPermissionId::Freefall);
+        }
+        if missing.contains(&"Microphone") {
+            ids.push(MacPermissionId::Microphone);
+        }
+        self.allow_mac_permissions(ids, WalkFrom::Notice(MacPermissionId::Freefall), cx);
+    }
+
     /// The panel's Try again.
     pub(crate) fn retry_freefall(&mut self, cx: &mut gpui::Context<Self>) {
         if let Some(driver) = self.freefall.driver.take() {
@@ -803,6 +827,7 @@ impl GhostexGpuiApp {
             _ => return,
         }
         if connected_now {
+            self.check_cua_driver(cx);
             // A Start sent again while it was starting, after the start read the first one.
             if let Some(mode) = self.freefall.input_mode_override.take()
                 && mode != self.freefall.input_mode

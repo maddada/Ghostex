@@ -502,6 +502,13 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         / session / agent ids the daemon itself published.
         */
         | "/api/switchDraftAgent"
+        // Same reasoning: a chat with a conversation gets another of the computer's own agents
+        // (joined_chat/switch.rs); it takes ids and a model.
+        | "/api/switchChatAgent"
+        | "/api/packChatMove"
+        | "/api/unpackChatMove"
+        | "/api/finishChatMove"
+        | "/api/cancelChatMove"
         | "/api/moveDraftSession"
         // CDXC:AgentBox 2026-10-01 WHY: same reasoning as switchDraftAgent above; where a draft
         // runs is decided by the daemon that owns the row and runs its CLI.
@@ -1252,6 +1259,9 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // that computer's relay: like machineExtensions, remote_screen/switch.rs checks the caller
         // (CDXC:RemoteScreen 2026-12-14 there).
         crate::remote_screen::REMOTE_SCREEN_SWITCH_ENDPOINT => remote_allowed(path),
+        // Settings > macOS Permissions with this Mac picked on another computer, and the phone's
+        // read-only list; mac_permissions.rs checks who may do more than read.
+        ghostex_gx_protocol::mac_permissions::MAC_PERMISSIONS_ENDPOINT => remote_allowed(path),
         // CDXC:AgentProviders 2026-12-03 WHY: Settings > Agents' Memory group with this computer
         // picked on another computer's app reads and writes Claude's and Codex's own settings files
         // here; like machineExtensions above, every request reaches the router as a local one, so
