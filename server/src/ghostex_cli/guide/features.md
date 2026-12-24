@@ -10078,8 +10078,8 @@ finishes, an attention state on the session card, system notifications
 (macOS banners, Windows toasts, and Linux desktop notifications; clicking one on
 macOS or Windows opens the session), the tray icon with the number of agents
 working (see Tray icon below), and terminal bell detection. On iPhone and
-Android, paired computers can also send push notifications through the Expo Push
-Service while Ghostex is in the background or closed (see the phone notification
+Android, paired computers can also send push notifications
+while Ghostex is in the background or closed (see the phone notification
 settings below); on Android an ongoing notification also lists your sessions
 while the app runs.
 Claude progress updates do not trigger completion notifications while Claude
