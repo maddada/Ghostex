@@ -202,6 +202,18 @@ pub(crate) struct StatusNote {
     /// clients ignore it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) action: Option<StatusAction>,
+    /// What the agent asked the user to check (`--review`), and why the status is under Review now
+    /// (review.rs `settle_why`). Additive: an older gxserver drops them.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub(crate) review: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub(crate) review_why: String,
+    /// The user said there is nothing to check, so it stays under Finished.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) review_cleared: bool,
+    /// The pull requests it links, which keep it under Review while one is open.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) pull_requests: Vec<String>,
 }
 
 impl StatusNote {
@@ -246,6 +258,14 @@ pub(crate) struct NeedsYouRecord {
     /// The highest status number given (`S3` is 3).
     #[serde(skip_serializing_if = "is_zero")]
     pub(crate) status_last: u64,
+    /// The Inbox's Review section (review.rs): what was opened there, the pages moved to Finished
+    /// with "Nothing to check", and the approvals on their way to the agent.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) review_opened: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) review_cleared_pages: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) approvals: Vec<super::review::Approval>,
 }
 
 fn is_zero(value: &u64) -> bool {
@@ -948,6 +968,8 @@ pub(crate) fn frame_value(record: &NeedsYouRecord) -> Value {
                 ("item", &note.item),
                 ("availability", &note.availability),
                 ("details", &note.details),
+                ("review", &note.review),
+                ("reviewWhy", &note.review_why),
             ] {
                 if !words.is_empty() {
                     value[key] = json!(words);
@@ -975,5 +997,11 @@ pub(crate) fn frame_value(record: &NeedsYouRecord) -> Value {
             }
             value
         }).collect::<Vec<_>>(),
+        // This gxserver keeps the Inbox's Review section (review.rs); an older one never says so
+        // and its clients offer no Approve.
+        "review": {
+            "opened": record.review_opened,
+            "clearedPages": record.review_cleared_pages,
+        },
     })
 }
