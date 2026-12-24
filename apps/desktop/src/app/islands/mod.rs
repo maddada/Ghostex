@@ -10,7 +10,7 @@
 //! `lone_pages` (the pages the sidebar has a row for),
 //! `stage` with `driver`, `pointer`, `element`, `bar`, `menu` and `overview` (what is on screen),
 //! `picture` and `bar_picture` (how a chat and its bar are drawn while they move or are small),
-//! `doorstep` (typing into a chat that is not drawn yet), `inbox` (the Inbox in the strip's place), `keys`, and `control` (tests).
+//! `popouts` (the chats and terminals in windows of their own), `doorstep` (typing into a chat that is not drawn yet), `inbox` (the Inbox in the strip's place), `keys`, and `control` (tests).
 //!
 //! CDXC:Islands 2026-12-23 DECISION:
 //! The user calls today's window "Ghostex Classic" and this one "Ghostex Flow", so that is what people read: Classic and Flow (beta) on the rail's buttons, Ghostex Flow in Settings, the guide and `TERMS.md`. In code it stays Islands (`islandsEnabled` is saved in people's settings); an island is one panel of it.
@@ -66,6 +66,7 @@ mod pages;
 #[cfg_attr(not(target_os = "macos"), path = "picture_live.rs")]
 mod picture;
 mod pointer;
+mod popouts;
 mod saved;
 mod stage;
 mod switch;

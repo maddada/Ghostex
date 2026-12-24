@@ -34,6 +34,28 @@ pub enum SessionLinkPlace {
     NotKnown { unconnected: Vec<String> },
 }
 
+/// The chat a ref named before it moved, on any computer that can answer: its new row lists the
+/// refs it had (`movedFromRefs`), so an old link opens it with its first computer off.
+fn moved_session(store: &PresentationStore, target: &GlobalSessionRef<'_>) -> Option<SessionKey> {
+    let old = format!(
+        "{}:{}:{}",
+        target.server_id, target.project_id, target.session_id
+    );
+    store
+        .machines()
+        .filter_map(|(machine, _)| Some((machine, store.loaded_live(machine)?)))
+        .find_map(|(machine, loaded)| {
+            loaded
+                .server_sessions()
+                .find(|session| session.moved_from_refs.contains(&old))
+                .map(|session| SessionKey {
+                    machine: machine.clone(),
+                    project_id: session.project_id.clone(),
+                    session_id: session.session_id.clone(),
+                })
+        })
+}
+
 /// Finds the machine a ref names. `machines` are the host's tabs; `launching` says the app has just
 /// started, when a machine that reads `disconnected` may not have begun connecting yet.
 pub fn place_session_link(
@@ -49,6 +71,9 @@ pub fn place_session_link(
     let Some(local_server) = local_server else {
         return SessionLinkPlace::Waiting;
     };
+    if let Some(moved) = moved_session(store, target) {
+        return SessionLinkPlace::Reachable(moved);
+    }
     let key_on = |machine: MachineId| SessionKey {
         machine,
         project_id: target.project_id.to_string(),

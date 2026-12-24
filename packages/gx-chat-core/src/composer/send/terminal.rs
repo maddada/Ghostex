@@ -208,7 +208,8 @@ pub fn interrupt(state: &mut ChatState, context: &ChatContext, confirm: bool) ->
         state.core.request_publish();
     }
     // Stop: a message still waiting out its Unsend never leaves, so it is the chat box's again.
-    let unsent = crate::composer::unsend::unsend_all(state);
+    let mut unsent = crate::composer::unsend::unsend_all(state);
+    unsent.extend(crate::composer::unsend::drop_leaving_copies(state));
     let mut parked = false;
     if let Some(submission) = state.composer.submitting.as_mut() {
         submission.cancelled = true;

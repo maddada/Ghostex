@@ -165,6 +165,7 @@ impl GhostexGpuiApp {
             } else {
                 panel.items.as_slice()
             };
+            let letters = panel.letters();
             for (item_index, item) in rows.iter().enumerate() {
                 if item["separator"] == true {
                     content = content.child(
@@ -237,7 +238,10 @@ impl GhostexGpuiApp {
                                         .line_clamp(2)
                                         .text_size(px(11.0 * scale))
                                         .line_height(px(14.0 * scale))
-                                        .child(label),
+                                        .child(lettered_label(
+                                            label,
+                                            letters.letter(item_index, Some(button_index)),
+                                        )),
                                 )
                                 .on_click(cx.listener(move |app, _, window, cx| {
                                     cx.stop_propagation();
@@ -256,6 +260,9 @@ impl GhostexGpuiApp {
                     continue;
                 }
                 // An armed row asks in its own place, its icon kept (gx-core confirm_in_place.rs).
+                let letter = letters
+                    .letter(item_index, None)
+                    .filter(|_| !panel.row_confirm_is_armed(item));
                 let label = menu_text(if panel.row_confirm_is_armed(item) {
                     ghostex_gx_core::confirm_in_place::CONFIRM_IN_PLACE_LABEL
                 } else {
@@ -439,7 +446,7 @@ impl GhostexGpuiApp {
                                                 .when(item["suffix"].is_string(), |label| {
                                                     label.flex_shrink_0()
                                                 })
-                                                .child(label),
+                                                .child(lettered_label(label, letter)),
                                         )
                                         // A row's small chip ("New" on Import Chats...), in the
                                         // onboarding New chip's look: neutral, never a colour.

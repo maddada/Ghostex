@@ -27,9 +27,10 @@ pub struct ModelMenuAgentTab {
     pub provider: Option<ModelPickerProvider>,
 }
 
-/// A new chat's agent list, in its order (Settings > Agents); empty outside a new chat.
+/// The agents this chat can start or go on with, in their order (Settings > Agents); empty for a
+/// started chat that keeps its agent (`menus/chat_switch.rs`).
 pub fn agent_tabs(state: &ChatState) -> Vec<ModelMenuAgentTab> {
-    DraftAgent::list(state.session.available_agents.as_ref())
+    DraftAgent::list(crate::menus::chat_switch::agents(state))
         .unwrap_or_default()
         .into_iter()
         .map(|agent| {
@@ -174,13 +175,28 @@ pub fn tabs(
 }
 
 /// The one row of an agent whose models chat cannot list. It has no star: favorites hold models.
-pub fn start_row(agent: &ModelMenuAgentTab, selected: bool) -> Value {
+/// `draft` is a new chat; a started one goes on with the agent.
+pub fn start_row(agent: &ModelMenuAgentTab, selected: bool, draft: bool) -> Value {
+    let (label, description) = if draft {
+        (
+            format!("Start with {}", agent.name),
+            format!("Starts {} on its own default model.", agent.name),
+        )
+    } else {
+        (
+            format!("Switch to {}", agent.name),
+            format!(
+                "Continues this chat with {} on its own default model.",
+                agent.name
+            ),
+        )
+    };
     json!({
         "icon": agent.icon.clone().unwrap_or_default(),
         "agentName": agent.name,
         "value": "",
-        "label": format!("Start with {}", agent.name),
-        "description": format!("Starts {} on its own default model.", agent.name),
+        "label": label,
+        "description": description,
         "variants": [],
         "key": format!("{START_ROW_KEY_PREFIX}{}", agent.agent_id),
         "favorite": false,

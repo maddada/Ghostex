@@ -153,6 +153,10 @@ impl GhostexGpuiApp {
             Some((row_id(&view.rows[*index])?, hit))
         });
         let probed: Vec<_> = probed.collect();
+        let pointer = window.mouse_position();
+        let pointed = probed.iter().find(|(_, row)| row.contains(&pointer));
+        let pointed = self.native_sidebar.flow.pointed.replace(pointed.cloned());
+        let left_its_place = pointed.is_some_and(|known| !probed.contains(&known));
         let has_tooltip = |id: &str| id.starts_with(PAGE_ROW) || id.starts_with(LANE_ROW);
         for (id, bounds) in probed.iter().filter(|(id, _)| has_tooltip(id)) {
             // How wide its tooltip is.
@@ -221,9 +225,13 @@ impl GhostexGpuiApp {
         }
         self.trim_drawn_flow_chats(rows.len());
         self.keep_flow_timers_ticking(counting, cx);
-        if layout.is_moving() {
-            // A row that slides past under a resting pointer would leave its tooltip there.
+        // A row that slides past under a resting pointer would leave its tooltip there, and so would
+        // one that a scroll or a jump to another lane took away: its tooltip only sees the pointer
+        // leave the place it was shown for (gpui-component's `request_hide_for`).
+        if layout.is_moving() || left_its_place {
             gpui_component::Root::hide_tooltip(window, cx);
+        }
+        if layout.is_moving() {
             window.request_animation_frame();
             self.notify_native_sidebar(cx);
         }
@@ -248,7 +256,7 @@ impl GhostexGpuiApp {
             FlowRow::Older(older) => self.render_flow_older_row(older, appearance, cx),
             FlowRow::Page(page) => self.render_flow_page_row(page, hud, appearance, cx),
             FlowRow::Nothing => self.render_flow_nothing_row(appearance),
-            FlowRow::Chat(chat) => match self.drawn_flow_chat(&chat.chat, &chat.nesting, 1) {
+            FlowRow::Chat(chat) => match self.drawn_flow_chat(chat, 1) {
                 Some((session, group)) => self.render_native_sidebar_session(
                     &group,
                     &session,

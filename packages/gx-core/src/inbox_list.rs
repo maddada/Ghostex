@@ -42,6 +42,9 @@ pub struct InboxProject {
     /// The pings the reader has not marked read.
     pub unread: usize,
     pub pings: Vec<Value>,
+    /// The finished items the user should look at (gx-chat-core `inbox_review`), under their own
+    /// words between the pings and the rest of what is finished.
+    pub review: Vec<Value>,
     pub finished: Vec<Value>,
     pub snoozed: Vec<Value>,
 }
@@ -57,7 +60,7 @@ impl InboxProject {
     }
 
     pub fn open(&self) -> usize {
-        self.pings.len() + self.finished.len()
+        self.pings.len() + self.review.len() + self.finished.len()
     }
 }
 
@@ -79,20 +82,31 @@ pub struct InboxStop {
     /// The chat's name, for a project with more than one.
     pub chat: String,
     pub pings: usize,
+    pub review: usize,
     pub finished: usize,
 }
 
+/// The number of a list's kind, in the order the list shows them.
+#[derive(Clone, Copy)]
+enum Waits {
+    Ping,
+    Review,
+    Finished,
+}
+
 impl InboxStop {
-    /// "1 ping, 2 finished".
+    /// "1 ping, 1 to review, 2 finished".
     pub fn waits(&self) -> String {
         let pings = match self.pings {
             0 => None,
             1 => Some("1 ping".to_string()),
             count => Some(format!("{count} pings")),
         };
+        let review = (self.review > 0).then(|| format!("{} to review", self.review));
         let finished = (self.finished > 0).then(|| format!("{} finished", self.finished));
         pings
             .into_iter()
+            .chain(review)
             .chain(finished)
             .collect::<Vec<_>>()
             .join(", ")
@@ -112,14 +126,15 @@ impl InboxStop {
 
 impl InboxList {
     /// The chats a Catch up goes through: project by project as the list shows them, and in each
-    /// the chats with pings before those that only finished something.
+    /// the chats with pings, then those with something to review, then the rest.
     pub fn stops(&self) -> Vec<InboxStop> {
         let mut stops: Vec<InboxStop> = Vec::new();
         for project in self.shown() {
             let first = stops.len();
-            let rows = (project.pings.iter().map(|row| (row, true)))
-                .chain(project.finished.iter().map(|row| (row, false)));
-            for (row, ping) in rows {
+            let rows = (project.pings.iter().map(|row| (row, Waits::Ping)))
+                .chain(project.review.iter().map(|row| (row, Waits::Review)))
+                .chain(project.finished.iter().map(|row| (row, Waits::Finished)));
+            for (row, waits) in rows {
                 let id = row["sessionId"].as_str().unwrap_or_default();
                 if id.is_empty() {
                     continue;
@@ -138,14 +153,15 @@ impl InboxList {
                             project: project.name.clone(),
                             chat: row["chat"].as_str().unwrap_or_default().to_string(),
                             pings: 0,
+                            review: 0,
                             finished: 0,
                         });
                         stops.len() - 1
                     });
-                if ping {
-                    stops[at].pings += 1;
-                } else {
-                    stops[at].finished += 1;
+                match waits {
+                    Waits::Ping => stops[at].pings += 1,
+                    Waits::Review => stops[at].review += 1,
+                    Waits::Finished => stops[at].finished += 1,
                 }
             }
         }
@@ -168,6 +184,10 @@ impl InboxList {
         self.shown().map(|project| project.pings.len()).sum()
     }
 
+    pub fn review(&self) -> usize {
+        self.shown().map(|project| project.review.len()).sum()
+    }
+
     pub fn finished(&self) -> usize {
         self.shown().map(|project| project.finished.len()).sum()
     }
@@ -188,14 +208,17 @@ impl InboxList {
             .flat_map(|project| project.snoozed.iter().map(move |row| (project, row)))
     }
 
-    /// "8 need you, 5 finished".
+    /// "8 need you, 2 to review, 5 finished".
     pub fn summary(&self) -> String {
-        let (pings, finished) = (self.pings(), self.finished());
+        let (pings, review, finished) = (self.pings(), self.review(), self.finished());
         let mut parts = Vec::new();
         match pings {
             0 => {}
             1 => parts.push("1 needs you".to_string()),
             _ => parts.push(format!("{pings} need you")),
+        }
+        if review > 0 {
+            parts.push(format!("{review} to review"));
         }
         if finished > 0 {
             parts.push(format!("{finished} finished"));
@@ -242,20 +265,27 @@ pub fn joined_inbox(machines: &[MachineInbox<'_>]) -> InboxList {
             .as_array()
             .into_iter()
             .flatten()
-            .map(|project| InboxProject {
-                machine: computer.machine.clone(),
-                computer: (!computer.machine.is_local()).then(|| computer.machine_name.to_string()),
-                project_id: project["projectId"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_string(),
-                name: project["name"].as_str().unwrap_or_default().to_string(),
-                muted: project["muted"] == true,
-                left_out: project["leftOut"] == true,
-                unread: project["unread"].as_u64().unwrap_or(0) as usize,
-                pings: rows(project, "pings"),
-                finished: rows(project, "finished"),
-                snoozed: rows(project, "snoozed"),
+            .map(|project| {
+                let (review, finished) = rows(project, "finished")
+                    .into_iter()
+                    .partition(|row| row["review"].is_object());
+                InboxProject {
+                    machine: computer.machine.clone(),
+                    computer: (!computer.machine.is_local())
+                        .then(|| computer.machine_name.to_string()),
+                    project_id: project["projectId"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_string(),
+                    name: project["name"].as_str().unwrap_or_default().to_string(),
+                    muted: project["muted"] == true,
+                    left_out: project["leftOut"] == true,
+                    unread: project["unread"].as_u64().unwrap_or(0) as usize,
+                    pings: rows(project, "pings"),
+                    review,
+                    finished,
+                    snoozed: rows(project, "snoozed"),
+                }
             })
             .collect();
         if !computer.online {
