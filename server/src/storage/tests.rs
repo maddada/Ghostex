@@ -64,7 +64,6 @@ fn initializes_sqlite_with_current_migrations_and_schema_layout() {
             "idx_gbots_bots_name".to_string(),
             "idx_gbots_changes_at".to_string(),
             "idx_global_sidebar_commands_order".to_string(),
-            "idx_subworker_links_opener".to_string(),
             "idx_id_allocations_kind_parent".to_string(),
             "idx_lead_links_lead".to_string(),
             "idx_notification_feed_read".to_string(),
@@ -93,6 +92,7 @@ fn initializes_sqlite_with_current_migrations_and_schema_layout() {
             "idx_stashed_prompt_tag_links_tag".to_string(),
             "idx_stashed_prompts_agent_session".to_string(),
             "idx_stashed_prompts_updated".to_string(),
+            "idx_subworker_links_opener".to_string(),
             "session_chat_draft_handoffs_session".to_string(),
         ]
     );
