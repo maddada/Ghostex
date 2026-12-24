@@ -277,6 +277,16 @@ pub(super) async fn route_sessions_http(
                     &session,
                     Some((*state).clone()),
                 );
+                if !is_coordinator && crate::agents::subworker_links::create_makes_subworker(params) {
+                    crate::server::worktree_ops::note_subworker(
+                        &state,
+                        db,
+                        repository,
+                        &caller,
+                        &project_id,
+                        &session_id,
+                    );
+                }
                 restore_parked_project_for_new_session(&state, db, repository, &project_id)?;
                 schedule_presentation_session_delta(
                     &state,
@@ -1048,6 +1058,20 @@ pub(super) async fn route_sessions_http(
                         }
                     }
                     Ok(output.result)
+                },
+            ).await
+        }
+        crate::agents::subworker_links::SUBWORKER_SESSIONS_ENDPOINT => {
+            let caller = caller.clone();
+            handle_domain_http(
+                &state,
+                endpoint.path,
+                request_id,
+                &body_json,
+                |repository, _, params, _| {
+                    crate::agents::subworker_links::handle_subworker_sessions(
+                        &caller, repository, params,
+                    )
                 },
             ).await
         }

@@ -670,6 +670,8 @@ fn relayed_thread(
     ))
 }
 
+use crate::agents::subworker_links::is_subworker_under;
+
 /// Whether `thread` (on this computer or another) is a thread of `coordinator` or a worker
 /// linked under a local lead (`lead_links`).
 fn thread_of(
@@ -682,11 +684,13 @@ fn thread_of(
             .is_some_and(|record| record.coordinator_key() == *coordinator)
             || crate::agents::lead_links::read_lead_link(db, &thread.1, &thread.2)?
                 .is_some_and(|link| link.lead_key() == *coordinator)
+            || is_subworker_under(db, "", &thread.1, &thread.2, coordinator)
     } else {
         super::read_remote_thread(db, thread)?
             .is_some_and(|record| record.coordinator_key() == *coordinator)
             || crate::agents::lead_links::read_remote_lead_link(db, &thread.0, &thread.1, &thread.2)
                 .is_some_and(|link| link.lead_key() == *coordinator)
+            || is_subworker_under(db, &thread.0, &thread.1, &thread.2, coordinator)
     })
 }
 

@@ -68,6 +68,7 @@ pub use hotkeys::{
 pub use intros::page_intro;
 pub use json::{Json, ToJson, J};
 pub use layout::{general_group, general_navigation, GeneralGroup, NavItem, GENERAL_GROUPS};
+pub use pages::{devices_page_title, DEVICES_PAGES};
 pub use rows::{Page, RuntimeOptions, Section, SettingOption, SettingRow};
 
 /// The desktop platform a catalog is built for: shortcut labels and a few rows differ.

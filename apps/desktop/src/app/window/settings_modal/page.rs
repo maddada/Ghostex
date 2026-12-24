@@ -196,9 +196,9 @@ pub(crate) fn settings_page_pinned(
     }
     let (blocks, header) = if pinned.is_some() {
         (blocks, Some(page_header(tab, p, intro)))
-    } else if tab == SettingsTabId::Remote && store.read(cx).request().preview_state.is_none() {
-        // Outside a preview, the section renders only inside the Devices page's tabs, whose top
-        // bar already says Devices and the open tab. A second title there repeated it.
+    } else if tab.is_devices_page() && store.read(cx).request().preview_state.is_none() {
+        // Outside a preview the page is drawn under the app's Devices bar, and the list beside it
+        // names the page. A second title there repeated it.
         (blocks, None)
     } else if matches!(tab, SettingsTabId::Accounts | SettingsTabId::MacPermissions)
         && !blocks.is_empty()
