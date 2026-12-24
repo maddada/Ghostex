@@ -1311,6 +1311,8 @@ and threads can go too. The notice after it has Undo, and a drop on the chat's o
 project, or **Back to** with that project's name in its right-click menu, puts it
 back. The menu has **Its own line** as well. To make a chat work in another project,
 use **Move to project** in that menu.
+The phone's list has every chat in the same place. Long-press a chat there for **Back to**
+and **Its own line**, with Undo; dragging a chat to another project is on the computer.
 Click a project header (or the chevron beside it) or a group header to expand
 or collapse it; rename a group from its right-click menu.
 Sessions groups gather some of a project's sessions under a header of their
@@ -1618,7 +1620,8 @@ Go to Space 1-9 in Settings > Hotkeys.
 **Home** is always the first Space, with a house as its icon, and can't be removed.
 Ghostex AI is there, with a row for each computer, and so is No project with the
 chats that belong to no project. It takes no projects of yours: they stay in your
-other Spaces, whose places and hotkeys don't change. With Spaces turned off,
+other Spaces, whose places and hotkeys don't change. It is the first Space on the phone
+too. With Spaces turned off,
 Ghostex AI and No project are at the top of the list.
 **Active projects** is the star at the start of the Space row, before your
 Spaces. Click it to see, in one list, the projects you are working on from

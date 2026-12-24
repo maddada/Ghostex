@@ -22,6 +22,9 @@ pub(super) struct Loaded {
     pub(super) computers: BTreeMap<String, String>,
     /// The connected computers whose chats are missing, and why.
     pub(super) missing: Vec<String>,
+    /// The server ids of the ones among them that are away. One that agents may not reach is not:
+    /// its chats stay out of their hands.
+    pub(super) away: Vec<String>,
 }
 
 /// The saved lanes alone, as this computer's gxserver holds them.
@@ -44,6 +47,7 @@ pub(super) fn load() -> CliResult<Loaded> {
         crate::connected_computers::this_computer_name(),
     )]);
     let mut missing = Vec::new();
+    let mut away = Vec::new();
     let mut sidebars = vec![ComputerSidebar {
         snapshot: read(&local)?,
         server_id,
@@ -81,7 +85,10 @@ pub(super) fn load() -> CliResult<Loaded> {
                 });
                 computers.insert(computer.server_id, computer.name);
             }
-            Err(_) => missing.push(format!("{} (it did not answer)", computer.name)),
+            Err(_) => {
+                missing.push(format!("{} (it did not answer)", computer.name));
+                away.push(computer.server_id);
+            }
         }
     }
     let settings = crate::ghostex_cli::settings::read_settings_file().unwrap_or_default();
@@ -97,6 +104,7 @@ pub(super) fn load() -> CliResult<Loaded> {
         list,
         computers,
         missing,
+        away,
     })
 }
 

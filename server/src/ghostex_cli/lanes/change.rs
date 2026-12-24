@@ -205,7 +205,20 @@ pub(super) fn own(parsed: &ParsedArgs) -> CliResult<()> {
     let to_space = to_space.map(|space| loaded.space(space)).transpose()?;
     let token = uuid::Uuid::new_v4().simple().to_string();
     let lane = ghostex_gx_core::flow_lanes::made_lane_id(&token);
-    let edits = loaded.list.own_lane(&chat, lane, target).ok_or_else(|| {
+    // The chat of a computer that is away is known by its full ref alone, as the app takes it from
+    // the list it still shows; without `--above` or `--below` nothing else is needed.
+    let is_away = chat
+        .split_once(':')
+        .is_some_and(|(server, _)| loaded.away.iter().any(|away| away == server));
+    let unseen = (is_away && target.is_none()).then(|| {
+        vec![FlowEdit::Own {
+            chat: chat.clone(),
+            lane: Some(lane.clone()),
+            space: None,
+        }]
+    });
+    let edits = loaded.list.own_lane(&chat, lane, target);
+    let edits = edits.or(unseen).ok_or_else(|| {
         CliError::Other(
             "That chat is not in the lanes right now, so it can't get one of its own.".to_string(),
         )
