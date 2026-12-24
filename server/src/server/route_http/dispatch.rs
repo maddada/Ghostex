@@ -133,6 +133,10 @@ async fn route_http_unboxed(
         .await;
     }
 
+    if method == Method::POST && crate::visual_pages::is_video_check_route(&path) {
+        return crate::visual_pages::check_page_video(state.clone(), path, body).await;
+    }
+
     // `GET /visual/<id>/asset/<hash>` is a picture split out of the page as it is served
     // (assets.rs).
     if method == Method::GET && crate::visual_pages::is_asset_route(&path) {

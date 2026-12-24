@@ -62,6 +62,9 @@ pub(crate) struct PreparedWorktreeCheckout {
     /// False when an existing worktree was adopted: rollback must never remove a
     /// checkout this request did not create.
     pub(crate) created: bool,
+    /// Whether this request made `branch` too, so a rollback may delete it. A branch that was there
+    /// before may hold commits nobody pushed.
+    pub(crate) created_branch: bool,
     pub(crate) path: String,
 }
 
@@ -499,6 +502,7 @@ pub(crate) async fn prepare_worktree_session_checkout(
         return Ok(PreparedWorktreeCheckout {
             branch,
             created: false,
+            created_branch: false,
             path: requested,
         });
     }
@@ -590,6 +594,7 @@ pub(crate) async fn prepare_worktree_session_checkout(
             &PreparedWorktreeCheckout {
                 branch: branch.clone(),
                 created: true,
+                created_branch: true,
                 path: path.clone(),
             },
         )
@@ -605,6 +610,7 @@ pub(crate) async fn prepare_worktree_session_checkout(
     let prepared = PreparedWorktreeCheckout {
         branch,
         created: true,
+        created_branch: true,
         path,
     };
 
@@ -764,7 +770,7 @@ pub(crate) async fn rollback_worktree_session_checkout(
     let _ =
         run_project_worktree_action(&context.projects, "prune", &context.parent_path, Map::new())
             .await;
-    if worktree_sessions::is_managed_worktree_branch(&prepared.branch) {
+    if prepared.created_branch && worktree_sessions::is_managed_worktree_branch(&prepared.branch) {
         let mut branch_params = Map::new();
         branch_params.insert("branch".to_string(), Value::String(prepared.branch.clone()));
         let _ = run_project_git_action(

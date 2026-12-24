@@ -70,8 +70,8 @@ pub fn carry_coordinator_to_restored_session(
         super::playbook::carry_guide_records(&transaction, from, to)?;
         super::v2_rollout::carry_rollout_records(&transaction, from, to)?;
         let _ = super::control::carry(&transaction, from, to);
-        super::active_pipeline::carry_item_outcomes(&transaction, from, to);
-        super::standing_rules::carry_standing_rules(&transaction, from, to);
+        super::active_pipeline::carry_item_outcomes(&transaction, from, to)?;
+        super::standing_rules::carry_standing_rules(&transaction, from, to)?;
     }
     // CDXC:LeadLinks 2026-11-20 FIX: Opus review of #678, finding 7: a restored lead lost every
     // link and a restored linked session left its link on the deleted id for good (agents/lead_links,

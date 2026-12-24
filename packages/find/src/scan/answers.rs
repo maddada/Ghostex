@@ -20,8 +20,7 @@ use crate::agent::Agent;
 
 use super::{
     clean_title, field, mtime_seconds, parse_iso8601_seconds, parse_line, read_dir_sorted,
-    string_field, tagged_text, timestamp_from_object, visible_user_prompt, Meta, Record,
-    RecordKind,
+    starts_a_turn, string_field, tagged_text, timestamp_from_object, Meta, Record, RecordKind,
 };
 
 const MAX_ANSWER_BYTES: usize = 64 * 1024;
@@ -650,7 +649,7 @@ fn extract_claude_answers(source: &TranscriptSource) -> Vec<Record> {
                         acc.on_interrupted();
                         return;
                     }
-                    if visible_user_prompt(&text).is_some() {
+                    if starts_a_turn(&text) {
                         acc.on_user_turn();
                     }
                 }
@@ -694,7 +693,7 @@ fn extract_codex_answers(source: &TranscriptSource) -> Vec<Record> {
                     match ev_type {
                         "user_message" => {
                             if let Some(msg) = string_field(payload, "message") {
-                                if visible_user_prompt(msg).is_some() {
+                                if starts_a_turn(msg) {
                                     acc.on_user_turn();
                                 }
                             }
@@ -724,7 +723,7 @@ fn extract_codex_answers(source: &TranscriptSource) -> Vec<Record> {
                         if role == "user" {
                             if let Some(content) = field(payload, "content") {
                                 if let Some(text) = super::content_text(content) {
-                                    if visible_user_prompt(&text).is_some() {
+                                    if starts_a_turn(&text) {
                                         acc.on_user_turn();
                                     }
                                 }
@@ -763,7 +762,7 @@ fn extract_antigravity_answers(source: &TranscriptSource) -> Vec<Record> {
                         }
                     }
                     let text = tagged_text(content, "USER_REQUEST").unwrap_or(content);
-                    if visible_user_prompt(text).is_some() {
+                    if starts_a_turn(text) {
                         acc.on_user_turn();
                     }
                 }
@@ -800,7 +799,7 @@ fn extract_cursor_answers(source: &TranscriptSource) -> Vec<Record> {
         match role {
             "user" => {
                 if let Some(text) = content.and_then(super::content_text) {
-                    if visible_user_prompt(&text).is_some() {
+                    if starts_a_turn(&text) {
                         acc.on_user_turn();
                     }
                 }
@@ -845,7 +844,7 @@ fn extract_pi_answers(source: &TranscriptSource) -> Vec<Record> {
         match role {
             "user" => {
                 if let Some(text) = content.and_then(super::content_text) {
-                    if visible_user_prompt(&text).is_some() {
+                    if starts_a_turn(&text) {
                         acc.on_user_turn();
                     }
                 }
@@ -870,7 +869,7 @@ fn extract_grok_answers(source: &TranscriptSource) -> Vec<Record> {
         match role {
             "user" => {
                 if let Some(text) = content.and_then(super::content_text) {
-                    if visible_user_prompt(&text).is_some() {
+                    if starts_a_turn(&text) {
                         acc.on_user_turn();
                     }
                 }
@@ -895,7 +894,7 @@ fn extract_copilot_answers(source: &TranscriptSource) -> Vec<Record> {
         match kind {
             "user.message" => {
                 if let Some(msg) = data.and_then(|d| string_field(d, "content")) {
-                    if visible_user_prompt(msg).is_some() {
+                    if starts_a_turn(msg) {
                         acc.on_user_turn();
                     }
                 }

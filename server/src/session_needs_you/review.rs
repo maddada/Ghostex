@@ -210,7 +210,10 @@ pub(crate) fn settle_pull_requests(state: &AppState) {
     *watched() = links;
 }
 
-fn records_holding(db: &rusqlite::Connection, like: &str) -> Vec<(String, String, NeedsYouRecord)> {
+pub(super) fn records_holding(
+    db: &rusqlite::Connection,
+    like: &str,
+) -> Vec<(String, String, NeedsYouRecord)> {
     let Ok(mut statement) = db.prepare(&format!(
         "SELECT projectId, sessionId, json_extract(runtimeSettingsJson, '$.{RUNTIME_KEY}') FROM sessions WHERE runtimeSettingsJson LIKE ?1"
     )) else {
@@ -592,6 +595,7 @@ pub(crate) fn resume(state: Arc<AppState>) {
     tokio::spawn(async move {
         let paths = state.paths.clone();
         let jobs = tokio::task::spawn_blocking(move || {
+            super::review_old::sort_once(&state);
             let Ok(db) = crate::storage::open_gxserver_database(&paths) else {
                 return Vec::new();
             };
