@@ -2735,8 +2735,9 @@ Ghostex Capture editor (crop, arrows, text, rectangles). **Save** puts the
 marked-up picture in place of the one in the chat box; a picture from the chat
 itself (a sent message or an agent's reply) comes back as a new attachment with
 **Add to chat box**. **Discard** or Escape leaves everything as it was. On the
-phone, tap the picture in the chat box and then the pencil (**Mark up**): crop,
-arrows, rectangles and text, with Undo, Discard and Save. The phone marks up
+phone, tap the picture in the chat box and then **Mark up** at the bottom: crop,
+arrows, rectangles and text (tap the picture where the words belong and type them
+right there), with Undo, Discard and Save. The phone marks up
 pictures in the chat box only, not ones already sent. Mark up is not available
 in a browser.
 When the agent opens a picture file (Claude's Read, Codex's view image,
@@ -2748,7 +2749,8 @@ and the card counts them ("3 images") beside its tool calls. Other closed folds
 the fold. The thumbnails sit on one row; when there are more than fit, scroll
 it sideways with the mouse wheel or a sideways trackpad swipe (swipe on the
 phone). Clicking one opens the picture viewer, and the arrows step through them
-with the chat's other pictures. The picture is read from the computer the
+with the chat's other pictures; on the phone, swipe to the next one, and Copy,
+Save, Share and Copy path stand at the bottom. The picture is read from the computer the
 session runs on, so it works for remote sessions and on the phone; a file that
 has since been deleted shows a small missing-picture square. A picture you
 already pasted or attached in your own message stays out of a closed fold's
@@ -9214,16 +9216,21 @@ agents, a connection from either side is enough.
   decides whether a tap on the terminal brings up the keyboard. Older versions
   of the iPhone app still bring it up on a tap.
   To browse a project's files on the phone, long-press the project and choose
-  **Files**, or choose Files from a session's ⋯ menu. It is a read-only browser of
-  the whole project: tap folders to open them, search across the project, or use
-  **Filter by file type** (All files, Markdown, HTML, Excalidraw, Image, Video).
-  Under the search box, **Names** finds files by their name and **Text** finds the
+  **Files**, or choose Files from a session's ⋯ menu. It shows the whole project:
+  tap folders to open them, or tap the search button at the top. Under the search
+  box, **File names** finds files by their name and **Words in files** finds the
   words inside them: it lists each file with its matching lines, and tapping a line
-  opens the file there. Text skips files Git ignores and copied-in code. Recently changed Markdown and HTML files stay at the top. The Files
-  menu offers **Refresh** and **Show Hidden Files**, remembered on the phone.
+  opens the file there. Words in files skips files Git ignores and copied-in code.
+  Recently changed Markdown and HTML files stay at the top. The ⋯ menu offers
+  **Refresh**, **Show Hidden Files** (remembered on the phone) and **Show only**,
+  which lists only the kinds of file you tick (Markdown, HTML, Excalidraw, Image,
+  Video).
   Markdown and HTML open as pages; other text up to 2 MB opens as numbered
-  source. Pictures (up to 12 MB), video and audio open in the same reader, and
-  Excalidraw drawings open in the Web preview, where edits save back. Files the phone
+  source. Pictures (up to 12 MB) open in the same reader. Videos and sounds open
+  in a player with a large play button, jumps of 10 seconds and a line you can
+  drag; videos also go full screen. An Excalidraw drawing opens to look at: move
+  and zoom it with your fingers, or tap the pencil to edit it, which saves back to
+  the file. Files the phone
   cannot show and text over 2 MB show their name, size and why they cannot be
   previewed, with Copy Full Path and Share….
   Hold a file or folder for **Copy Full Path**; a file also offers **Share…**,
@@ -9235,10 +9242,9 @@ agents, a connection from either side is enough.
   the Agentation annotation tool (the pen button hides it); its copy button puts
   your notes on the phone's clipboard, ready to paste into a session.
   Tapping a link to a file on the computer in a chat or terminal opens it in
-  the same reader: Markdown, HTML, text and code files, pictures, video and audio.
-  A PDF or ZIP file opens in one of the phone's own apps, and an Excalidraw drawing
-  in the Web preview (any other file shows its path, copied, since the phone cannot
-  preview it).
+  the same reader: Markdown, HTML, text and code files, pictures, video, audio and
+  Excalidraw drawings. A PDF or ZIP file opens in one of the phone's own apps (any
+  other file shows its path, copied, since the phone cannot preview it).
   A picture opens at the screen's width and scrolls down like a page; pinch to
   zoom, and double-tap to switch between that and its actual size.
 
@@ -13298,8 +13304,10 @@ daily cap ask for confirmation first.
 Your keys, defaults, spending ledger, and unified gallery live on your **main computer** (by
 default the main computer of Settings > Sync). Secondary computers and your phone forward Media Gen
 setup and generations there automatically, so you only configure providers once and see every
-generation from every computer in one gallery. On the phone, **Add picture** picks the photo to edit
-or to start a video from, and a gallery picture opens at its full size with Save and Share. Agents use `ghostex media image|edit|video|models|status|history|defaults` (`ghostex media guide`).
+generation from every computer in one gallery. On the phone, Media Gen shows the gallery with a box at
+the bottom, like the chat box: write what you want, pick New picture, Edit or Video and the model under
+it, and add the photo to edit or to start a video from. Tap a picture in the gallery for Edit, Reuse words,
+Copy path and Delete, or to open it at its full size. Agents use `ghostex media image|edit|video|models|status|history|defaults` (`ghostex media guide`).
 
 Related settings: Settings > Media Gen, `ghostex media --help`.
 
