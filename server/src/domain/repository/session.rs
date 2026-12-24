@@ -1291,12 +1291,12 @@ impl<'a> DomainRepository<'a> {
 
     /// CDXC:SessionIdentity 2026-12-23 WHY:
     /// The phone finds a session by its id alone, so a new id must be free in every project here.
-    /// Each candidate is looked up, since an import would otherwise load every id for each session.
+    /// Each candidate is looked up, since an import would otherwise load every id on the computer for each session.
     pub(crate) fn create_unique_session_id(&self, project_id: &str) -> DomainResult<String> {
-        let existing = self.existing_session_ids(project_id)?;
+        let given_out = self.given_out_session_ids(project_id)?;
         for _ in 0..MAX_ID_GENERATION_ATTEMPTS {
             let candidate = create_session_id();
-            if !existing.contains(&candidate) && !self.session_id_in_use(&candidate)? {
+            if !given_out.contains(&candidate) && !self.session_id_in_use(&candidate)? {
                 return Ok(candidate);
             }
         }
@@ -1313,15 +1313,14 @@ impl<'a> DomainRepository<'a> {
             .map_err(sql_error)
     }
 
-    fn existing_session_ids(&self, project_id: &str) -> DomainResult<HashSet<String>> {
+    /// Every id this project gave out, also for sessions that are gone.
+    fn given_out_session_ids(&self, project_id: &str) -> DomainResult<HashSet<String>> {
         let mut statement = self
             .db
-            .prepare("SELECT sessionId AS id FROM sessions WHERE projectId = ?1 UNION SELECT id FROM id_allocations WHERE kind = 'session' AND parentId = ?2")
+            .prepare("SELECT id FROM id_allocations WHERE kind = 'session' AND parentId = ?1")
             .map_err(sql_error)?;
         let ids = statement
-            .query_map(params![project_id, project_id], |row| {
-                row.get::<_, String>(0)
-            })
+            .query_map([project_id], |row| row.get::<_, String>(0))
             .map_err(sql_error)?
             .collect::<std::result::Result<HashSet<_>, _>>()
             .map_err(sql_error)?;
