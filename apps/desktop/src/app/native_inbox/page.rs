@@ -8,12 +8,12 @@ use ghostex_gx_core::{
 };
 use gpui::{
     AnyElement, Context, FocusHandle, IntoElement as _, KeyDownEvent, ScrollHandle, Styled as _,
-    WeakEntity, Window, img, px,
+    WeakEntity, Window, img,
 };
 use serde_json::Value;
 use web_time::{Duration, Instant};
 
-use super::parts::letter_tile;
+use super::parts::{at, letter_tile};
 use super::run::RunView;
 use crate::GhostexGpuiApp;
 use crate::app::gx_store::InboxItemRef;
@@ -127,7 +127,7 @@ impl InboxPage {
             project_sidebar_icon_data_url(presentation.machine(machine)?, project_id)
         });
         match icon.as_deref().and_then(sidebar_image) {
-            Some(image) => img(image).size(px(16.0)).flex_shrink_0().into_any_element(),
+            Some(image) => img(image).size(at(16.0)).flex_shrink_0().into_any_element(),
             None => letter_tile(name, p).into_any_element(),
         }
     }

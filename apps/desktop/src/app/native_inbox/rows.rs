@@ -16,10 +16,10 @@ use serde_json::Value;
 
 use super::menus::item_menu;
 use super::page::{InboxPage, row_key, session_of};
-use super::parts::{ROW_TEXT, SMALL_TEXT, age, small_button};
+use super::parts::{COMMAND_TEXT, PILL_TEXT, ROW_TEXT, age, at, icon_at, small_button};
 use crate::app::native_sidebar::status::{APPROVAL_COLOR, QUESTION_COLOR};
 use crate::app::screenshot_mode::{masked_command, masked_string};
-use crate::app::window::native_modal_kit::{ModalPalette, hsla, modal_icon, ui_hover_wash};
+use crate::app::window::native_modal_kit::{ModalPalette, hsla, ui_hover_wash};
 
 /// A command longer than this shows its start and says there is more.
 const SHORT_LINES: usize = 3;
@@ -106,7 +106,7 @@ impl InboxPage {
             .id(SharedString::from(format!("inbox-row-{key}")))
             .group(group.clone())
             .w_full()
-            .rounded(px(8.0))
+            .rounded(at(8.0))
             .hover(move |row| row.bg(hsla(wash)))
             .on_mouse_down(
                 gpui::MouseButton::Right,
@@ -118,10 +118,10 @@ impl InboxPage {
             .child(
                 h_flex()
                     .w_full()
-                    .min_h(px(36.0))
-                    .pl(px(30.0))
-                    .pr(px(8.0))
-                    .gap(px(10.0))
+                    .min_h(at(36.0))
+                    .pl(at(30.0))
+                    .pr(at(8.0))
+                    .gap(at(10.0))
                     .child(
                         h_flex()
                             .id(SharedString::from(format!("inbox-open-{key}")))
@@ -130,10 +130,10 @@ impl InboxPage {
                             .tab_index(0)
                             .flex_1()
                             .min_w_0()
-                            .h(px(36.0))
-                            .gap(px(9.0))
+                            .h(at(36.0))
+                            .gap(at(10.0))
                             .cursor_pointer()
-                            .rounded(px(6.0))
+                            .rounded(at(6.0))
                             .focus_visible({
                                 let ring = p.focus_border;
                                 move |line| {
@@ -144,12 +144,12 @@ impl InboxPage {
                                     )
                                 }
                             })
-                            .child(modal_icon(icon, 15.0, color))
+                            .child(icon_at(icon, 15.0, color))
                             .child(
                                 div()
                                     .min_w_0()
                                     .truncate()
-                                    .text_size(px(ROW_TEXT))
+                                    .text_size(at(ROW_TEXT))
                                     .text_color(hsla(if quiet { p.muted } else { p.foreground }))
                                     .child(title.clone()),
                             )
@@ -165,11 +165,11 @@ impl InboxPage {
                         line.child(
                             div()
                                 .flex_shrink_0()
-                                .px(px(8.0))
+                                .px(at(8.0))
                                 .rounded_full()
                                 .bg(hsla(p.raised))
-                                .text_size(px(SMALL_TEXT))
-                                .line_height(px(20.0))
+                                .text_size(at(PILL_TEXT))
+                                .line_height(at(20.0))
                                 .text_color(hsla(p.muted))
                                 .child(pill),
                         )
@@ -178,9 +178,9 @@ impl InboxPage {
                         line.child(
                             div()
                                 .flex_shrink_0()
-                                .max_w(px(180.0))
+                                .max_w(at(180.0))
                                 .truncate()
-                                .text_size(px(SMALL_TEXT))
+                                .text_size(at(ROW_TEXT))
                                 .text_color(hsla(p.muted))
                                 .child(masked_string(project.name.clone())),
                         )
@@ -191,10 +191,10 @@ impl InboxPage {
                         h_flex()
                             .relative()
                             .flex_shrink_0()
-                            .w(px(AGE_WIDTH))
-                            .h(px(26.0))
+                            .w(at(AGE_WIDTH))
+                            .h(at(26.0))
                             .justify_end()
-                            .text_size(px(SMALL_TEXT))
+                            .text_size(at(ROW_TEXT))
                             .text_color(hsla(p.muted))
                             .child(
                                 div()
@@ -214,10 +214,10 @@ impl InboxPage {
             .when(!refused.is_empty(), |row| {
                 row.child(
                     div()
-                        .pl(px(54.0))
-                        .pr(px(8.0))
-                        .pb(px(8.0))
-                        .text_size(px(SMALL_TEXT))
+                        .pl(at(55.0))
+                        .pr(at(8.0))
+                        .pb(at(8.0))
+                        .text_size(at(COMMAND_TEXT))
                         .text_color(hsla(p.destructive))
                         .child(masked_string(refused)),
                 )
@@ -245,29 +245,29 @@ impl InboxPage {
         let shown = if whole { code.to_string() } else { start };
         let line = |words: &str| {
             div()
-                .text_size(px(SMALL_TEXT))
-                .line_height(px(17.0))
+                .text_size(at(COMMAND_TEXT))
+                .line_height(at(17.0))
                 .text_color(hsla(p.muted))
                 .child(masked_string(words))
         };
         let toggle_key = key.to_string();
         Some(
             v_flex()
-                .when(!alone, |column| column.ml(px(54.0)).mr(px(8.0)).mb(px(8.0)))
-                .gap(px(4.0))
+                .when(!alone, |column| column.ml(at(55.0)).mr(at(8.0)).mb(at(8.0)))
+                .gap(at(4.0))
                 .when(!text(allows, "path").is_empty(), |column| {
                     column.child(line(text(allows, "path")))
                 })
                 .when(!shown.is_empty(), |column| {
                     column.child(
                         div()
-                            .px(px(9.0))
-                            .py(px(6.0))
-                            .rounded(px(6.0))
+                            .px(at(9.0))
+                            .py(at(6.0))
+                            .rounded(at(6.0))
                             .bg(hsla(p.raised))
                             .font_family(crate::app::native_chat::fonts::CHAT_MONO)
-                            .text_size(px(SMALL_TEXT))
-                            .line_height(px(18.0))
+                            .text_size(at(COMMAND_TEXT))
+                            .line_height(at(18.0))
                             .text_color(hsla(p.foreground))
                             .child(masked_command(shown)),
                     )
@@ -277,7 +277,7 @@ impl InboxPage {
                         div()
                             .id(SharedString::from(format!("inbox-whole-{key}")))
                             .role(gpui::Role::Button)
-                            .text_size(px(SMALL_TEXT))
+                            .text_size(at(COMMAND_TEXT))
                             .text_color(hsla(p.muted))
                             .cursor_pointer()
                             .hover({
@@ -319,7 +319,7 @@ impl InboxPage {
             buttons.push(
                 div()
                     .flex_shrink_0()
-                    .text_size(px(SMALL_TEXT))
+                    .text_size(at(ROW_TEXT))
                     .text_color(hsla(p.muted))
                     .child("Sending\u{2026}")
                     .into_any_element(),

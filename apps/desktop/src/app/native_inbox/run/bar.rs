@@ -5,7 +5,7 @@ use ghostex_gx_core::{InboxRun, InboxRunStep, InboxStepId};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AppContext as _, Context, IntoElement as _, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 use gpui_component::input::{InputEvent, TextareaState};
 use gpui_component::{ElementExt as _, h_flex};
@@ -14,12 +14,14 @@ use serde_json::{Value, json};
 use super::ReplyBox;
 use super::parts::{Look, RunButton, key_of};
 use crate::app::native_chat::card_deck::CARD_WIDTH;
+use crate::app::native_chat::zoom::chat_scale;
 use crate::app::native_inbox::menus::snooze_menu;
 use crate::app::native_inbox::page::InboxPage;
+use crate::app::native_inbox::parts::{ROW_TEXT, at, icon_at};
 use crate::app::native_sidebar::menus::{press_position, record_menu_owner};
 use crate::app::screenshot_mode::masked_string;
 use crate::app::window::native_modal_kit::{
-    ModalFieldSkin, ModalPalette, hsla, modal_icon, modal_text_area_skinned,
+    ModalFieldSkin, ModalPalette, hsla, modal_text_area_skinned,
 };
 
 const REPLY_ROWS: usize = 7;
@@ -36,14 +38,14 @@ impl InboxPage {
             h_flex()
                 .flex_shrink_0()
                 .w_full()
-                .max_w(px(CARD_WIDTH + 48.0))
+                .max_w(at(CARD_WIDTH + 48.0))
                 .mx_auto()
-                .h(px(38.0))
-                .px(px(24.0))
-                .gap(px(8.0))
-                .text_size(px(13.0))
+                .h(at(38.0))
+                .px(at(24.0))
+                .gap(at(8.0))
+                .text_size(at(ROW_TEXT))
                 .text_color(hsla(p.muted))
-                .child(modal_icon("titlebar/check.svg", 14.0, p.muted))
+                .child(icon_at("titlebar/check.svg", 14.0, p.muted))
                 .child(
                     div()
                         .flex_1()
@@ -74,14 +76,14 @@ impl InboxPage {
             h_flex()
                 .flex_shrink_0()
                 .w_full()
-                .max_w(px(CARD_WIDTH + 48.0))
+                .max_w(at(CARD_WIDTH + 48.0))
                 .mx_auto()
-                .min_h(px(52.0))
+                .min_h(at(52.0))
                 .justify_center()
-                .px(px(24.0))
-                .pt(px(4.0))
-                .pb(px(14.0))
-                .gap(px(8.0))
+                .px(at(24.0))
+                .pt(at(4.0))
+                .pb(at(14.0))
+                .gap(at(8.0))
         };
         if gone {
             return bar()
@@ -108,9 +110,9 @@ impl InboxPage {
                         background: p.raised,
                         border: p.hairline,
                         focus_border: p.muted,
-                        text_size: 14.0,
+                        text_size: ROW_TEXT * chat_scale(),
                     },
-                    44.0,
+                    44.0 * chat_scale(),
                     false,
                     None,
                     window,
@@ -144,7 +146,7 @@ impl InboxPage {
             return bar()
                 .child(
                     div()
-                        .text_size(px(13.0))
+                        .text_size(at(ROW_TEXT))
                         .text_color(hsla(p.muted))
                         .child("Sending\u{2026}"),
                 )

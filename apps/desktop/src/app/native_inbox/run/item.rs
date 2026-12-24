@@ -6,7 +6,6 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, ClipboardItem, Context, FontWeight, InteractiveElement as _, IntoElement as _,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    px,
 };
 use gpui_component::{ElementExt as _, h_flex, v_flex};
 use serde_json::Value;
@@ -17,16 +16,18 @@ use super::kind_label;
 use super::list::row_age;
 use super::parts::{Look, RunButton, key_cap, key_of, tick_box};
 use crate::app::native_chat::card_deck::{CARD_WIDTH, CardDeck as _, PageCard};
+use crate::app::native_chat::zoom::chat_scale;
 use crate::app::native_inbox::menus::item_menu;
 use crate::app::native_inbox::page::InboxPage;
-use crate::app::native_inbox::parts::{SMALL_TEXT, age, icon_button};
+use crate::app::native_inbox::parts::{
+    COMMAND_TEXT, PILL_TEXT, ROW_TEXT, age, at, icon_at, icon_button,
+};
 use crate::app::native_inbox::rows::text;
 use crate::app::native_sidebar::menus::{press_position, record_menu_owner};
 use crate::app::native_sidebar::status::QUESTION_COLOR;
 use crate::app::screenshot_mode::{masked_command, masked_string};
 use crate::app::window::native_modal_kit::{
-    MarkdownBox, ModalPalette, hsla, modal_icon, neutral_button_fills, ui_focus_ring_inset,
-    ui_hover_wash,
+    MarkdownBox, ModalPalette, hsla, neutral_button_fills, ui_focus_ring_inset, ui_hover_wash,
 };
 
 /// The narrowest room beside the list whose card has a line for all of its head.
@@ -58,13 +59,13 @@ impl InboxPage {
                     .child(
                         div()
                             .w_full()
-                            .pt(px(10.0))
-                            .pl(px(22.0))
-                            .pr(px(12.0))
+                            .pt(at(10.0))
+                            .pl(at(22.0))
+                            .pr(at(12.0))
                             .child(self.run_item_head(run, &step, gone, p, cx)),
                     )
                     .when(gone, |card| {
-                        card.child(div().px(px(22.0)).pt(px(8.0)).child(gone_note(p)))
+                        card.child(div().px(at(22.0)).pt(at(8.0)).child(gone_note(p)))
                     })
                     .child(words);
                 let card = self.catch_up_deck_card(card.into_any_element(), &deck_colors(p), cx);
@@ -135,9 +136,9 @@ impl InboxPage {
         h_flex()
             .flex_1()
             .min_w_0()
-            .min_h(px(32.0))
-            .gap(px(8.0))
-            .text_size(px(13.0))
+            .min_h(at(32.0))
+            .gap(at(8.0))
+            .text_size(at(ROW_TEXT))
             .child(self.run_tile(project, p, cx))
             .child(
                 div()
@@ -153,8 +154,8 @@ impl InboxPage {
                     line.child(
                         h_flex()
                             .flex_shrink_0()
-                            .gap(px(4.0))
-                            .text_size(px(SMALL_TEXT))
+                            .gap(at(4.0))
+                            .text_size(at(ROW_TEXT))
                             .text_color(hsla(p.muted))
                             .child(
                                 crate::app::gx_chat::session_directory::machine_icon(
@@ -262,8 +263,8 @@ impl InboxPage {
         (!words.is_empty() && !gone).then(|| {
             div()
                 .flex_shrink_0()
-                .text_size(px(13.0))
-                .line_height(px(18.0))
+                .text_size(at(ROW_TEXT))
+                .line_height(at(18.0))
                 .text_color(hsla(p.destructive))
                 .child(masked_string(words))
                 .into_any_element()
@@ -280,8 +281,8 @@ impl InboxPage {
         let row = &entry.row;
         let small = |words: String| {
             div()
-                .text_size(px(13.0))
-                .line_height(px(19.0))
+                .text_size(at(ROW_TEXT))
+                .line_height(at(19.0))
                 .text_color(hsla(p.muted))
                 .child(words)
         };
@@ -293,18 +294,18 @@ impl InboxPage {
         let why = &row["why"];
         v_flex()
             .w_full()
-            .px(px(22.0))
-            .pt(px(10.0))
-            .pb(px(22.0))
-            .gap(px(10.0))
+            .px(at(22.0))
+            .pt(at(10.0))
+            .pb(at(22.0))
+            .gap(at(10.0))
             .child(
                 v_flex()
                     .w_full()
-                    .gap(px(3.0))
+                    .gap(at(3.0))
                     .child(
                         div()
-                            .text_size(px(20.0))
-                            .line_height(px(28.0))
+                            .text_size(at(20.0))
+                            .line_height(at(28.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(hsla(p.foreground))
                             .child(masked_string(text(row, "title"))),
@@ -321,14 +322,14 @@ impl InboxPage {
                         body.to_string(),
                         p,
                     )
-                    .text_size(14.0),
+                    .text_size(ROW_TEXT * chat_scale()),
                 )
             })
             .when(body.is_empty() && !detail.is_empty(), |column| {
                 column.child(
                     div()
-                        .text_size(px(14.0))
-                        .line_height(px(22.0))
+                        .text_size(at(14.0))
+                        .line_height(at(22.0))
                         .text_color(hsla(p.foreground))
                         .child(masked_string(detail)),
                 )
@@ -337,10 +338,10 @@ impl InboxPage {
                 column.child(
                     v_flex()
                         .w_full()
-                        .pt(px(4.0))
-                        .gap(px(2.0))
-                        .text_size(px(14.0))
-                        .line_height(px(22.0))
+                        .pt(at(4.0))
+                        .gap(at(2.0))
+                        .text_size(at(14.0))
+                        .line_height(at(22.0))
                         .text_color(hsla(p.foreground))
                         .child(div().font_weight(FontWeight::MEDIUM).child("What to check"))
                         .child(masked_string(to_check)),
@@ -353,13 +354,13 @@ impl InboxPage {
                 column.child(
                     v_flex()
                         .w_full()
-                        .pt(px(4.0))
+                        .pt(at(4.0))
                         .child(small(text(why, "label").to_string()))
                         .child(
                             div()
                                 .line_clamp(4)
-                                .text_size(px(13.0))
-                                .line_height(px(19.0))
+                                .text_size(at(ROW_TEXT))
+                                .line_height(at(19.0))
                                 .text_color(hsla(p.muted))
                                 .child(masked_string(text(why, "text"))),
                         ),
@@ -422,7 +423,7 @@ impl InboxPage {
             lines.push(
                 h_flex()
                     .w_full()
-                    .pt(px(2.0))
+                    .pt(at(2.0))
                     .justify_end()
                     .child(
                         RunButton::new("Send")
@@ -471,16 +472,16 @@ impl InboxPage {
             .id("inbox-run-answers")
             .flex_shrink_0()
             .w_full()
-            .max_h(px(330.0))
+            .max_h(at(330.0))
             .overflow_y_scroll()
-            .px(px(24.0))
-            .pb(px(16.0))
+            .px(at(24.0))
+            .pb(at(16.0))
             .child(
                 v_flex()
                     .w_full()
-                    .max_w(px(CARD_WIDTH))
+                    .max_w(at(CARD_WIDTH))
                     .mx_auto()
-                    .gap(px(6.0))
+                    .gap(at(6.0))
                     .children(refused)
                     .children(lines),
             )
@@ -512,17 +513,17 @@ impl InboxPage {
             .focus_visible(move |line| line.shadow(ui_focus_ring_inset(ring)))
             .flex_shrink_0()
             .w_full()
-            .min_h(px(44.0))
-            .px(px(12.0))
-            .py(px(7.0))
-            .gap(px(11.0))
-            .rounded(px(8.0))
+            .min_h(at(44.0))
+            .px(at(12.0))
+            .py(at(7.0))
+            .gap(at(11.0))
+            .rounded(at(8.0))
             .bg(hsla(fills.rest))
             .hover(move |line| line.bg(hsla(fills.hover)))
             .active(move |line| line.bg(hsla(fills.pressed)))
             .cursor_pointer()
-            .text_size(px(14.0))
-            .line_height(px(20.0))
+            .text_size(at(14.0))
+            .line_height(at(20.0))
             .text_color(hsla(p.foreground))
             .when(!key.is_empty(), |line| line.child(key_cap(&key, p)))
             .when_some(ticked, |line, ticked| line.child(tick_box(ticked, p)))
@@ -534,8 +535,8 @@ impl InboxPage {
                     .when(!more.is_empty(), |words| {
                         words.child(
                             div()
-                                .text_size(px(12.5))
-                                .line_height(px(17.0))
+                                .text_size(at(12.5))
+                                .line_height(at(17.0))
                                 .text_color(hsla(p.muted))
                                 .child(more),
                         )
@@ -545,7 +546,7 @@ impl InboxPage {
                 line.child(
                     div()
                         .flex_shrink_0()
-                        .text_size(px(SMALL_TEXT))
+                        .text_size(at(PILL_TEXT))
                         .text_color(hsla(p.muted))
                         .child("Recommended"),
                 )
@@ -562,28 +563,28 @@ impl InboxPage {
         let wash = ui_hover_wash(p.foreground);
         let ring = p.focus_border;
         let count = entries.len();
-        let lines = entries.iter().enumerate().map(|(at, entry)| {
+        let lines = entries.iter().enumerate().map(|(index, entry)| {
             let done = entry.mark.is_some() || entry.gone;
             let title = masked_string(text(&entry.row, "title"));
             let id = InboxStepId::One(entry.key.clone());
             h_flex()
-                .id(("inbox-run-finished-line", at))
+                .id(("inbox-run-finished-line", index))
                 .role(gpui::Role::Button)
                 .aria_label(title.clone())
                 .tab_index(0)
                 .focus_visible(move |line| line.shadow(ui_focus_ring_inset(ring)))
                 .w_full()
-                .min_h(px(38.0))
-                .px(px(12.0))
-                .gap(px(10.0))
+                .min_h(at(38.0))
+                .px(at(12.0))
+                .gap(at(10.0))
                 .cursor_pointer()
                 .hover(move |line| line.bg(hsla(wash)))
-                .when(at + 1 < count, |line| {
+                .when(index + 1 < count, |line| {
                     line.border_b_1().border_color(hsla(p.hairline))
                 })
-                .text_size(px(14.0))
+                .text_size(at(14.0))
                 .text_color(hsla(if done { p.muted } else { p.foreground }))
-                .child(modal_icon(
+                .child(icon_at(
                     "titlebar/circle-check.svg",
                     15.0,
                     if done { p.muted } else { p.success },
@@ -597,14 +598,14 @@ impl InboxPage {
         });
         v_flex()
             .w_full()
-            .px(px(22.0))
-            .pt(px(10.0))
-            .pb(px(22.0))
-            .gap(px(12.0))
+            .px(at(22.0))
+            .pt(at(10.0))
+            .pb(at(22.0))
+            .gap(at(12.0))
             .child(
                 div()
-                    .text_size(px(20.0))
-                    .line_height(px(28.0))
+                    .text_size(at(20.0))
+                    .line_height(at(28.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(hsla(p.foreground))
                     .child(format!("{count} finished")),
@@ -612,7 +613,7 @@ impl InboxPage {
             .child(
                 v_flex()
                     .w_full()
-                    .rounded(px(8.0))
+                    .rounded(at(8.0))
                     .overflow_hidden()
                     .border_1()
                     .border_color(hsla(p.hairline))
@@ -628,19 +629,19 @@ fn run_command(command: String, p: &ModalPalette, cx: &mut Context<InboxPage>) -
     h_flex()
         .w_full()
         .items_start()
-        .gap(px(8.0))
-        .px(px(10.0))
-        .py(px(7.0))
-        .rounded(px(6.0))
+        .gap(at(8.0))
+        .px(at(10.0))
+        .py(at(7.0))
+        .rounded(at(6.0))
         .bg(hsla(p.raised))
         .child(
             div()
                 .flex_1()
                 .min_w_0()
-                .py(px(4.0))
+                .py(at(4.0))
                 .font_family(crate::app::native_chat::fonts::CHAT_MONO)
-                .text_size(px(SMALL_TEXT))
-                .line_height(px(18.0))
+                .text_size(at(COMMAND_TEXT))
+                .line_height(at(18.0))
                 .text_color(hsla(p.foreground))
                 .child(masked_command(command)),
         )

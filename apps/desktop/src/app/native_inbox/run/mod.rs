@@ -33,10 +33,12 @@ use serde_json::{Value, json};
 use web_time::{Duration, Instant};
 
 use super::page::InboxPage;
+use super::parts::at;
 use super::rows::text;
 use crate::app::gx_store::InboxWrite;
 use crate::app::native_chat::card_deck::CardDeck as _;
 use crate::app::native_chat::keyboard::matches_configured_inbox_hotkey as bound;
+use crate::app::native_chat::zoom::chat_scale;
 use crate::app::native_sidebar::menus::MenuOwner;
 use crate::app::window::native_modal_kit::{ModalPalette, hsla};
 
@@ -87,10 +89,11 @@ impl InboxPage {
         self.app.upgrade()?.read(cx).inbox_run()
     }
 
+    /// The page's width in lengths of its own (`at`): larger text leaves it less room.
     pub(super) fn page_width(&self) -> f32 {
-        self.page_bounds
-            .get()
-            .map_or(f32::MAX, |bounds| f32::from(bounds.size.width))
+        self.page_bounds.get().map_or(f32::MAX, |bounds| {
+            f32::from(bounds.size.width) / chat_scale()
+        })
     }
 
     fn is_narrow(&self) -> bool {
@@ -139,7 +142,7 @@ impl InboxPage {
             div()
                 .flex_shrink_0()
                 .h_full()
-                .ml(px(-self.run_list_width() * (1.0 - share)))
+                .ml(at(-self.run_list_width() * (1.0 - share)))
                 .child(self.render_run_list(run, p, cx))
         });
         v_flex()
@@ -165,7 +168,7 @@ impl InboxPage {
                     .items_stretch()
                     .overflow_hidden()
                     .children(list)
-                    .child(v_flex().flex_1().min_w_0().h_full().pt(px(8.0)).child(pane)),
+                    .child(v_flex().flex_1().min_w_0().h_full().pt(at(8.0)).child(pane)),
             )
             .children(self.catch_up_pulse())
             .into_any_element()

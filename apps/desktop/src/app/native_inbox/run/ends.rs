@@ -4,7 +4,7 @@ use ghostex_gx_core::InboxRun;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
+    SharedString, StatefulInteractiveElement as _, Styled as _, div,
 };
 use gpui_component::{h_flex, v_flex};
 
@@ -12,10 +12,11 @@ use super::deck::deck_colors;
 use super::parts::{Look, RunButton, key_cap};
 use crate::app::native_chat::card_deck::CardDeck as _;
 use crate::app::native_inbox::page::InboxPage;
+use crate::app::native_inbox::parts::{ROW_TEXT, at, icon_at};
 use crate::app::screenshot_mode::masked_string;
 use crate::app::window::native_modal_kit::{
-    ModalPalette, hsla, modal_icon, neutral_button_fills, primary_button_fills_for,
-    ui_focus_ring_inset, ui_hover_wash,
+    ModalPalette, hsla, neutral_button_fills, primary_button_fills_for, ui_focus_ring_inset,
+    ui_hover_wash,
 };
 
 const START_WIDTH: f32 = 400.0;
@@ -39,34 +40,34 @@ impl InboxPage {
         let card = v_flex()
             .w_full()
             .items_center()
-            .px(px(24.0))
-            .pt(px(26.0))
-            .pb(px(20.0))
+            .px(at(24.0))
+            .pt(at(26.0))
+            .pb(at(20.0))
             .child(
                 v_flex()
                     .w_full()
-                    .max_w(px(START_WIDTH))
+                    .max_w(at(START_WIDTH))
                     .child(
                         div()
-                            .text_size(px(21.0))
-                            .line_height(px(28.0))
+                            .text_size(at(21.0))
+                            .line_height(at(28.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(hsla(p.foreground))
                             .child(masked_string(run.start_title())),
                     )
                     .child(
                         div()
-                            .pt(px(5.0))
-                            .pb(px(18.0))
-                            .text_size(px(14.0))
-                            .line_height(px(20.0))
+                            .pt(at(5.0))
+                            .pb(at(18.0))
+                            .text_size(at(14.0))
+                            .line_height(at(20.0))
                             .text_color(hsla(p.muted))
                             .child(run.start_line()),
                     )
                     .children(
                         ticks
                             .filter(|ticks| !ticks.is_empty())
-                            .map(|ticks| v_flex().w_full().pb(px(16.0)).children(ticks)),
+                            .map(|ticks| v_flex().w_full().pb(at(16.0)).children(ticks)),
                     )
                     .child(
                         h_flex()
@@ -75,15 +76,15 @@ impl InboxPage {
                             .aria_label("Start")
                             .flex_shrink_0()
                             .w_full()
-                            .h(px(44.0))
-                            .gap(px(8.0))
+                            .h(at(44.0))
+                            .gap(at(8.0))
                             .justify_center()
-                            .rounded(px(8.0))
+                            .rounded(at(8.0))
                             .bg(hsla(fills.rest))
-                            .text_size(px(15.0))
+                            .text_size(at(15.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(hsla(p.foreground))
-                            .child(modal_icon("titlebar/player-play.svg", 15.0, p.foreground))
+                            .child(icon_at("titlebar/player-play.svg", 15.0, p.foreground))
                             .child("Start")
                             .child(key_cap("\u{21b5}", p))
                             .when(!ready, |go| go.opacity(0.45))
@@ -101,35 +102,35 @@ impl InboxPage {
                     .when(!parts.is_empty(), |column| {
                         column.child(
                             div()
-                                .pt(px(24.0))
-                                .pb(px(6.0))
-                                .text_size(px(13.0))
+                                .pt(at(24.0))
+                                .pb(at(6.0))
+                                .text_size(at(ROW_TEXT))
                                 .text_color(hsla(p.muted))
                                 .child("Or just a part"),
                         )
                     })
-                    .children(parts.into_iter().enumerate().map(|(at, (part, count))| {
+                    .children(parts.into_iter().enumerate().map(|(index, (part, count))| {
                         let hint = part.hint();
                         h_flex()
-                            .id(("inbox-run-part", at))
+                            .id(("inbox-run-part", index))
                             .role(gpui::Role::Button)
                             .aria_label(SharedString::from(format!("{}, {count}", part.label())))
                             .tab_index(0)
                             .focus_visible(move |row| row.shadow(ui_focus_ring_inset(ring)))
                             .flex_shrink_0()
                             .w_full()
-                            .min_h(px(44.0))
-                            .mb(px(6.0))
-                            .px(px(12.0))
-                            .py(px(5.0))
-                            .gap(px(11.0))
-                            .rounded(px(8.0))
+                            .min_h(at(44.0))
+                            .mb(at(6.0))
+                            .px(at(12.0))
+                            .py(at(5.0))
+                            .gap(at(11.0))
+                            .rounded(at(8.0))
                             .bg(hsla(rest))
                             .cursor_pointer()
                             .hover(move |row| row.bg(hsla(wash)))
-                            .text_size(px(14.0))
+                            .text_size(at(14.0))
                             .text_color(hsla(p.foreground))
-                            .child(key_cap(&(at + 1).to_string(), p))
+                            .child(key_cap(&(index + 1).to_string(), p))
                             .child(
                                 v_flex()
                                     .flex_1()
@@ -140,8 +141,8 @@ impl InboxPage {
                                     .when(!hint.is_empty(), |words| {
                                         words.child(
                                             div()
-                                                .text_size(px(12.0))
-                                                .line_height(px(16.0))
+                                                .text_size(at(12.0))
+                                                .line_height(at(16.0))
                                                 .text_color(hsla(p.muted))
                                                 .child(hint),
                                         )
@@ -172,8 +173,8 @@ impl InboxPage {
         let more = run.rest() > 0;
         let line = |words: String| {
             div()
-                .text_size(px(14.0))
-                .line_height(px(20.0))
+                .text_size(at(14.0))
+                .line_height(at(20.0))
                 .text_color(hsla(p.muted))
                 .child(words)
         };
@@ -181,24 +182,24 @@ impl InboxPage {
             .w_full()
             .items_center()
             .text_center()
-            .gap(px(8.0))
-            .px(px(24.0))
-            .py(px(34.0))
+            .gap(at(8.0))
+            .px(at(24.0))
+            .py(at(34.0))
             .child(
                 div()
-                    .size(px(48.0))
+                    .size(at(48.0))
                     .flex()
                     .items_center()
                     .justify_center()
                     .rounded_full()
                     .bg(hsla(neutral_button_fills(p.light).rest))
-                    .child(modal_icon("titlebar/circle-check.svg", 22.0, p.foreground)),
+                    .child(icon_at("titlebar/circle-check.svg", 22.0, p.foreground)),
             )
             .child(
                 div()
-                    .pt(px(6.0))
-                    .text_size(px(19.0))
-                    .line_height(px(26.0))
+                    .pt(at(6.0))
+                    .text_size(at(19.0))
+                    .line_height(at(26.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(hsla(p.foreground))
                     .child(title),
@@ -207,8 +208,8 @@ impl InboxPage {
             .when(!kept.is_empty(), |column| column.child(line(kept)))
             .child(
                 h_flex()
-                    .pt(px(12.0))
-                    .gap(px(8.0))
+                    .pt(at(12.0))
+                    .gap(at(8.0))
                     .when(more, |buttons| {
                         buttons.child(
                             RunButton::new("Back to the Inbox")

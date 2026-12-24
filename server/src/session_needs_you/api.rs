@@ -1584,7 +1584,7 @@ pub(crate) fn route_board_answer(
         }
         "restore" => {
             // Clear Inbox's Undo and Recent's Mark as unread: the to-do is open again. The agent
-            // was going to be told of a Not needed with its next message; an undone one is never
+            // was going to be told of a Dismiss with its next message; an undone one is never
             // told.
             let settled_card = record
                 .settled_of(&tag)
@@ -1944,7 +1944,7 @@ pub(crate) fn withdraw_todos_with(
     Ok(withdrawn)
 }
 
-/// How the agent is told of a to-do marked Not needed ("Q61 \"Sign in\" (marked read)").
+/// How the agent is told of a to-do the user dismissed ("Q61 \"Sign in\" (marked read)").
 fn dismissed_name(record: &NeedsYouRecord, tag: &str) -> String {
     let title: String = record
         .settled_of(tag)

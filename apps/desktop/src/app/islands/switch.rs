@@ -20,10 +20,11 @@ use super::pages::IslandPage;
 use super::popouts::PoppedOut;
 use super::saved::{self, Contents};
 use super::stage::{
-    CameToRest, CloseAsked, IslandsStage, KeyboardLeft, OtherViewAsked, Place, PopOutAsked,
-    SlideEnded, StageChanged,
+    AddTabAsked, CameToRest, CloseAsked, IslandsStage, KeyboardLeft, OtherViewAsked, Place,
+    PopOutAsked, SlideEnded, StageChanged,
 };
 use super::terminals::IslandTerminal;
+use super::view_pane::ViewPane;
 use crate::GhostexGpuiApp;
 use crate::app::helpers::GpuiTerminalRuntimeOscState;
 use crate::app::model::{
@@ -49,6 +50,7 @@ pub(crate) struct Islands {
     pub(super) chats: HashMap<ContentId, IslandChat>,
     pub(super) terminals: HashMap<ContentId, IslandTerminal>,
     pub(super) pages: HashMap<ContentId, IslandPage>,
+    pub(super) views: HashMap<ContentId, Entity<ViewPane>>,
     /// The chats and terminals that are in a popup instead of a lane.
     pub(super) popped: HashMap<ContentId, PoppedOut>,
     /// Pages agents opened, which run in no island until the user asks to see them.
@@ -98,6 +100,7 @@ impl Islands {
             chats: HashMap::new(),
             terminals: HashMap::new(),
             pages: HashMap::new(),
+            views: HashMap::new(),
             popped: HashMap::new(),
             unseen: BTreeSet::new(),
             lone_pages: Vec::new(),
@@ -323,6 +326,10 @@ impl GhostexGpuiApp {
         .detach();
         cx.subscribe(&stage, |this, _, asked: &LaneAsked, cx| {
             this.islands_lane_asked(asked, cx);
+        })
+        .detach();
+        cx.subscribe(&stage, |this, _, asked: &AddTabAsked, cx| {
+            this.islands_add_view_tab(asked.0, cx);
         })
         .detach();
         self.islands.stage = Some(stage.clone());

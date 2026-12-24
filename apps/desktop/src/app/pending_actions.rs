@@ -137,7 +137,7 @@ fn pending_chat_action(action: &PendingAction, page_id: &str) -> Option<Value> {
             "atMs": action.created_at_ms,
         })),
         PendingActionKind::ShareLink
-        | PendingActionKind::PageWithdraw
+        | PendingActionKind::PageDismiss
         | PendingActionKind::PageSnooze => None,
     }
 }
@@ -155,7 +155,7 @@ pub(crate) fn enqueue_page_menu_call(
     let machine = machine_id
         .as_deref()
         .unwrap_or(ghostex_gx_core::LOCAL_MACHINE_ID);
-    // Snoozed after a Withdraw that failed, or the other way round: the last choice stands.
+    // Snoozed after a Dismiss that failed, or the other way round: the last choice stands.
     let id = format!("pageMenu\u{1f}{machine}\u{1f}{page_id}");
     let action = PendingAction {
         id,
@@ -813,7 +813,7 @@ fn landed(action: &PendingAction, reply: &Value, cx: &mut App) {
         PendingActionKind::PageSend
         | PendingActionKind::PageArchive
         | PendingActionKind::PageChange
-        | PendingActionKind::PageWithdraw
+        | PendingActionKind::PageDismiss
         | PendingActionKind::PageSnooze => {}
     }
 }

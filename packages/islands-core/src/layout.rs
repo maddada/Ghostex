@@ -93,6 +93,7 @@ impl Room {
 fn weight(kind: ContentKind) -> f32 {
     match kind {
         ContentKind::Page => 1.35,
+        ContentKind::View => 1.2,
         ContentKind::Chat | ContentKind::Terminal => 1.0,
     }
 }

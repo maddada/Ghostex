@@ -8,7 +8,7 @@ use futures::StreamExt as _;
 use ghostex_gx_core::SessionKey;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement as _, KeyDownEvent,
-    ParentElement as _, Styled as _, Task, Window, div, px,
+    ParentElement as _, Styled as _, Task, Window, div,
 };
 use gpui_component::v_flex;
 use serde_json::Value;
@@ -17,11 +17,12 @@ use crate::GhostexGpuiApp;
 use crate::app::gx_store::PageAsk;
 use crate::app::native_chat::card_deck::CardDeck as _;
 use crate::app::native_inbox::page::InboxPage;
+use crate::app::native_inbox::parts::{at, icon_at};
 use crate::app::page_change_box::{
     ChangeBoxSlot, ChangeBoxState, ChangePage, PageChangeHost, is_change_box_message,
 };
 use crate::app::web_page;
-use crate::app::window::native_modal_kit::{ModalPalette, hsla, modal_icon};
+use crate::app::window::native_modal_kit::{ModalPalette, hsla};
 
 #[derive(Default)]
 pub(in crate::app::native_inbox) struct LivePage {
@@ -238,11 +239,11 @@ fn away(words: String, p: &ModalPalette) -> AnyElement {
         .size_full()
         .items_center()
         .justify_center()
-        .gap(px(6.0))
-        .px(px(24.0))
-        .text_size(px(14.0))
+        .gap(at(6.0))
+        .px(at(24.0))
+        .text_size(at(14.0))
         .text_color(hsla(p.muted))
-        .child(modal_icon("titlebar/file.svg", 22.0, p.muted))
+        .child(icon_at("titlebar/file.svg", 22.0, p.muted))
         .child(
             div()
                 .font_weight(gpui::FontWeight::SEMIBOLD)

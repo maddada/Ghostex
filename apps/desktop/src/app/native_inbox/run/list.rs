@@ -17,17 +17,16 @@ use web_time::Duration;
 use super::parts::tick_box;
 use super::{LIST_WIDTH, LIST_WIDTH_NARROW};
 use crate::app::element::count_badge;
+use crate::app::native_chat::zoom::chat_scale;
 use crate::app::native_inbox::page::InboxPage;
-use crate::app::native_inbox::parts::{SMALL_TEXT, age, urgent_tile};
+use crate::app::native_inbox::parts::{ROW_TEXT, age, at, icon_at, urgent_tile};
 use crate::app::native_inbox::rows::{mark, text};
 use crate::app::native_sidebar::status::QUESTION_COLOR;
 use crate::app::screenshot_mode::masked_string;
 use crate::app::window::native_modal_kit::{
-    ModalPalette, app_vertical_scrollbar, hsla, modal_icon, rgba_of, ui_focus_ring_inset,
-    ui_hover_wash,
+    ModalPalette, app_vertical_scrollbar, hsla, rgba_of, ui_focus_ring_inset, ui_hover_wash,
 };
 
-const TEXT: f32 = 13.0;
 const HEAD: f32 = 32.0;
 const ROW: f32 = 30.0;
 /// The list moves aside in this time.
@@ -51,13 +50,13 @@ impl InboxPage {
         let width = self.run_list_width();
         let sections = run.sections();
         let count = sections.len();
-        let mut column = v_flex().w_full().px(px(8.0)).py(px(4.0));
-        for (at, section) in sections.iter().enumerate() {
+        let mut column = v_flex().w_full().px(at(8.0)).py(at(4.0));
+        for (index, section) in sections.iter().enumerate() {
             column = column.child(
                 v_flex()
                     .w_full()
-                    .py(px(5.0))
-                    .when(at + 1 < count, |section| {
+                    .py(at(5.0))
+                    .when(index + 1 < count, |section| {
                         section.border_b_1().border_color(hsla(p.hairline))
                     })
                     .children(self.run_section(run, section, p, cx)),
@@ -81,12 +80,12 @@ impl InboxPage {
             )
             .child(app_vertical_scrollbar(&self.run_view.list_scroll));
         if still {
-            return list.w(px(width)).into_any_element();
+            return list.w(at(width)).into_any_element();
         }
         list.with_animation(
             "inbox-run-list-in",
             Animation::new(MOVES_IN).with_easing(gpui::ease_out_quint()),
-            move |list, at| list.w(px(from + (width - from) * at)),
+            move |list, share| list.w(at(from + (width - from) * share)),
         )
         .into_any_element()
     }
@@ -139,7 +138,7 @@ impl InboxPage {
             div()
                 .min_w_0()
                 .truncate()
-                .text_size(px(TEXT))
+                .text_size(at(ROW_TEXT))
                 .font_weight(if quiet {
                     FontWeight::MEDIUM
                 } else {
@@ -158,8 +157,8 @@ impl InboxPage {
             parts.push(
                 h_flex()
                     .min_w_0()
-                    .gap(px(4.0))
-                    .text_size(px(SMALL_TEXT))
+                    .gap(at(4.0))
+                    .text_size(at(ROW_TEXT))
                     .text_color(hsla(p.muted))
                     .child(
                         crate::app::gx_chat::session_directory::machine_icon(
@@ -210,7 +209,9 @@ impl InboxPage {
         ]
         .into_iter()
         .filter(|(count, _)| *count > 0)
-        .map(|(count, color)| count_badge(count.to_string(), hsla(color), 1.0).into_any_element())
+        .map(|(count, color)| {
+            count_badge(count.to_string(), hsla(color), chat_scale()).into_any_element()
+        })
         .collect()
     }
 
@@ -242,10 +243,10 @@ impl InboxPage {
         h_flex()
             .group(group.clone())
             .w_full()
-            .h(px(HEAD))
-            .pl(px(8.0))
-            .pr(px(4.0))
-            .gap(px(8.0))
+            .h(at(HEAD))
+            .pl(at(8.0))
+            .pr(at(4.0))
+            .gap(at(8.0))
             .when(section.project.is_none(), |head| head.child(urgent_tile()))
             .children(self.run_name(section.project, false, p, cx))
             .child(div().flex_1())
@@ -261,11 +262,11 @@ impl InboxPage {
                                 .aria_label("Skip this project")
                                 .tab_index(0)
                                 .focus_visible(move |skip| skip.shadow(ui_focus_ring_inset(ring)))
-                                .px(px(7.0))
-                                .rounded(px(6.0))
+                                .px(at(7.0))
+                                .rounded(at(6.0))
                                 .cursor_pointer()
-                                .text_size(px(SMALL_TEXT))
-                                .line_height(px(22.0))
+                                .text_size(at(ROW_TEXT))
+                                .line_height(at(22.0))
                                 .text_color(hsla(p.muted))
                                 .hover(move |skip| skip.bg(hsla(wash)).text_color(hsla(ink)))
                                 .child("Skip")
@@ -310,10 +311,10 @@ impl InboxPage {
             .tab_index(0)
             .focus_visible(move |head| head.shadow(ui_focus_ring_inset(ring)))
             .w_full()
-            .h(px(HEAD))
-            .px(px(8.0))
-            .gap(px(8.0))
-            .rounded(px(8.0))
+            .h(at(HEAD))
+            .px(at(8.0))
+            .gap(at(8.0))
+            .rounded(at(8.0))
             .cursor_pointer()
             .hover(move |head| head.bg(hsla(wash)))
             .when(!on, |head| head.opacity(0.5))
@@ -375,17 +376,17 @@ impl InboxPage {
         h_flex()
             .id(SharedString::from(format!("inbox-run-fold-{name}")))
             .w_full()
-            .h(px(HEAD))
-            .px(px(8.0))
-            .gap(px(8.0))
-            .rounded(px(8.0))
-            .child(modal_icon(icon, 14.0, p.muted))
+            .h(at(HEAD))
+            .px(at(8.0))
+            .gap(at(8.0))
+            .rounded(at(8.0))
+            .child(icon_at(icon, 14.0, p.muted))
             .children(self.run_name(section.project, true, p, cx))
             .child(div().flex_1())
             .child(
                 div()
                     .flex_shrink_0()
-                    .text_size(px(SMALL_TEXT))
+                    .text_size(at(ROW_TEXT))
                     .text_color(hsla(p.muted))
                     .child(words.unwrap_or_else(|| "Skipped".to_string())),
             )
@@ -459,11 +460,11 @@ impl InboxPage {
             .id(SharedString::from(name))
             .relative()
             .w_full()
-            .h(px(ROW))
-            .px(px(8.0))
-            .gap(px(8.0))
-            .rounded(px(8.0))
-            .text_size(px(TEXT))
+            .h(at(ROW))
+            .px(at(8.0))
+            .gap(at(8.0))
+            .rounded(at(8.0))
+            .text_size(at(ROW_TEXT))
             .when(dim, |row| row.opacity(0.45))
             .when(on, |row| row.bg(hsla(rgba_of(p.foreground, 0.1))))
             .when(opens, |row| {
@@ -488,8 +489,8 @@ impl InboxPage {
                                 return;
                             }
                             let view = scroll.bounds();
-                            let over = view.top() + px(44.0) - bounds.top();
-                            let under = bounds.bottom() + px(44.0) - view.bottom();
+                            let over = view.top() + at(44.0) - bounds.top();
+                            let under = bounds.bottom() + at(44.0) - view.bottom();
                             let mut offset = scroll.offset();
                             if over > px(0.0) {
                                 offset.y = (offset.y + over).min(px(0.0));
@@ -525,7 +526,7 @@ impl InboxPage {
         let quiet = done || (entry.part == InboxPart::Finished) || review["opened"] == true;
         let dim = !done && !run.in_scope(entry);
         self.run_line(run, id, on, dim, title.clone(), p, cx)
-            .child(modal_icon(icon, 14.0, color))
+            .child(icon_at(icon, 14.0, color))
             .child(
                 div()
                     .flex_1()
@@ -538,11 +539,11 @@ impl InboxPage {
                 row.child(
                     div()
                         .flex_shrink_0()
-                        .px(px(7.0))
+                        .px(at(7.0))
                         .rounded_full()
                         .bg(hsla(rgba_of(p.foreground, 0.14)))
-                        .text_size(px(11.0))
-                        .line_height(px(18.0))
+                        .text_size(at(11.0))
+                        .line_height(at(18.0))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(hsla(p.foreground))
                         .child("New"),
@@ -577,7 +578,7 @@ impl InboxPage {
         let dim = !done && entries.iter().all(|entry| !run.in_scope(entry));
         let label = format!("{} finished", entries.len());
         self.run_line(run, id, on, dim, label.clone(), p, cx)
-            .child(modal_icon(icon, 14.0, color))
+            .child(icon_at(icon, 14.0, color))
             .child(
                 div()
                     .flex_1()
@@ -590,13 +591,13 @@ impl InboxPage {
     }
 }
 
-pub(super) fn row_age(at: Option<i64>, p: &ModalPalette) -> AnyElement {
+pub(super) fn row_age(since: Option<i64>, p: &ModalPalette) -> AnyElement {
     div()
         .flex_shrink_0()
-        .min_w(px(28.0))
+        .min_w(at(28.0))
         .text_right()
-        .text_size(px(SMALL_TEXT))
+        .text_size(at(ROW_TEXT))
         .text_color(hsla(p.muted))
-        .child(age(at))
+        .child(age(since))
         .into_any_element()
 }

@@ -8,7 +8,7 @@ use std::{cell::RefCell, rc::Rc};
 use ghostex_gx_core::SessionKey;
 use gpui::{
     AnyElement, Context, Entity, InteractiveElement as _, IntoElement as _, KeyDownEvent,
-    ParentElement as _, Styled as _, Task, Window, div, px,
+    ParentElement as _, Styled as _, Task, Window, div,
 };
 use gpui_component::v_flex;
 use serde_json::{Value, json};
@@ -17,10 +17,11 @@ use crate::app::element::CefSurface;
 use crate::app::helpers::{GpuiRemoteProjectReference, cef_parent_native_view};
 use crate::app::native_chat::card_deck::{CardDeck as _, PageBehind};
 use crate::app::native_inbox::page::InboxPage;
+use crate::app::native_inbox::parts::{at, icon_at};
 use crate::app::page_change_box::{ChangeBoxSlot, ChangeBoxState, ChangePage, PageChangeHost};
 use crate::app::page_find_bar::{PageFind, PageFindCommand};
 use crate::app::visual_page_modal_lifecycle::{ResolvedVisualPageUrl, visual_page_reader_url};
-use crate::app::window::native_modal_kit::{ModalPalette, hsla, modal_icon};
+use crate::app::window::native_modal_kit::{ModalPalette, hsla};
 use crate::app::window::visual_page_modal::{
     PAGE_SUBMIT_SCRIPT, VISUAL_PAGE_CEF_PROFILE_ID, page_id,
 };
@@ -486,11 +487,11 @@ fn away(words: String, p: &ModalPalette) -> AnyElement {
         .size_full()
         .items_center()
         .justify_center()
-        .gap(px(6.0))
-        .px(px(24.0))
-        .text_size(px(14.0))
+        .gap(at(6.0))
+        .px(at(24.0))
+        .text_size(at(14.0))
         .text_color(hsla(p.muted))
-        .child(modal_icon("titlebar/file.svg", 22.0, p.muted))
+        .child(icon_at("titlebar/file.svg", 22.0, p.muted))
         .child(
             div()
                 .font_weight(gpui::FontWeight::SEMIBOLD)
