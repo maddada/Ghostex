@@ -106,6 +106,30 @@ mod tests {
         assert_ne!(prompt_digest(&sent), prompt_digest("Fix the flaky tests"));
     }
 
+    /// A joined chat's new agent gets the conversation so far in a note before the message
+    /// (joined_chat/lead_in.rs), and the mark goes under it.
+    #[test]
+    fn the_mark_holds_with_a_lead_in_before_the_message() {
+        use ghostex_gx_chat_core::session::appended_notes::{
+            with_leading_system_notes, with_system_notes,
+        };
+        use ghostex_gx_chat_core::transcript::internal_wake::shown_words;
+        let source = SessionChatMessageSource::AutomaticQueue;
+        let brief =
+            crate::coordinators::orchestrator_first_message("claude", "Fix the photo gallery.");
+        for (text, kept) in [
+            (crate::coordinators::CARRY_ON_AFTER_RESTART, ""),
+            (brief.as_str(), "Fix the photo gallery."),
+        ] {
+            let led = with_leading_system_notes(text, &["You are taking over the chat."]);
+            assert_eq!(shown_words(&led), kept, "without the mark: {text}");
+            let mark = note(&led, source, false).unwrap();
+            assert_eq!(Some(&mark), note(text, source, false).as_ref());
+            let sent = with_system_notes(&led, &[&mark]);
+            assert_eq!(shown_words(&sent), kept, "with the mark: {text}");
+        }
+    }
+
     #[test]
     fn whole_messages_are_known() {
         for text in [
