@@ -318,7 +318,7 @@ function setup(root){
         if(notesTitleEl)notesTitleEl.textContent=entry.by+"'s note";
         if(notesCard)notesCard.hidden=!notes.value.trim();
       }
-        setPreviewHidden(bar,true);
+      setPreviewHidden(bar,true);
       setPreviewHidden(document.getElementById("gx-answered"),true);
       if(!outsideBanner){
         outsideBanner=el("div","gx-outside-banner");
