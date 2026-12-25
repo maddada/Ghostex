@@ -25,8 +25,11 @@ use gpui::{
 /// Where the rail hangs, measured from the left edge of the row that owns it.
 #[derive(Clone, Copy)]
 pub(super) enum DisclosureRail {
-    /// A body opened by a heading whose chevron sits in the transcript's marker
-    /// column: the completed-work log, a reasoning row, a tool group's toggle.
+    /// A body opened by a line of words, which starts at the row's own left edge and has its
+    /// arrow behind it (words_arrow.rs): a reply's or a thought's tool calls, a tool group. The
+    /// line stands under the first letter.
+    Words,
+    /// A body opened by a header with a glyph slot at its left: a card, a folded tool run.
     /// React's `.ghostex-chat-expansion` with no override.
     Marker,
     /// One tool row's own detail, indented past the tool rows around it.
@@ -41,8 +44,17 @@ impl DisclosureRail {
     /// as they were so moving the line never moves the content.
     fn content_x(self) -> f32 {
         match self {
+            Self::Words => 8.0,
             Self::Marker => 17.0,
             Self::ToolDetail => 29.5,
+        }
+    }
+
+    /// The centre of the line, from the left edge of the row that owns the rail.
+    fn line_x(self) -> f32 {
+        match self {
+            Self::Words => RAIL_LINE_WIDTH / 2.0,
+            Self::Marker | Self::ToolDetail => SLOT_CENTRE,
         }
     }
 }
@@ -59,10 +71,9 @@ const RAIL_LINE_WIDTH: f32 = 1.0;
 /// How much of the foreground colour a disclosure rail's line shows at rest.
 const RAIL_LINE_OPACITY: f32 = 0.1;
 
-/// The centre of the line, from the left edge of the row that owns the rail: the
-/// centre of the chevron or glyph slot that opens the body (`MARKER_INSET` 2 plus half of the
-/// 16-pixel `MARKER_SLOT`; the chevron rows in transcript.rs and tool_run.rs and the tool row's
-/// glyph all use that slot). One value for every depth, so each line runs straight down from
+/// The centre of the line under a header with a glyph slot, from the left edge of the row that owns
+/// the rail: the centre of that slot (an inset of 2 plus half of its 16 pixels). One value for
+/// every depth, so each line runs straight down from
 /// the middle of the icon above it; React's lines sat at 2.5 and 15, 7.5 left and 5 right of it.
 const SLOT_CENTRE: f32 = 2.0 + 16.0 / 2.0;
 
@@ -96,8 +107,8 @@ pub(super) fn disclosure_body(
     div()
         .flex()
         .min_w_0()
-        .ml(px((SLOT_CENTRE - RAIL_BOX / 2.0) * s))
-        .gap(px((rail.content_x() - SLOT_CENTRE - RAIL_BOX / 2.0) * s))
+        .ml(px((rail.line_x() - RAIL_BOX / 2.0) * s))
+        .gap(px((rail.content_x() - rail.line_x() - RAIL_BOX / 2.0) * s))
         .child(
             div()
                 .id(SharedString::from(format!("rail:{key}")))
