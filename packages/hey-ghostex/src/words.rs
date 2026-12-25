@@ -196,6 +196,20 @@ pub fn ending_with(text: &str, alone: bool) -> Ending<'_> {
     }
 }
 
+/// Whether `text` says yes to the chat that is picked, and nothing else.
+///
+/// CDXC:HeyGhostex 2026-12-26 DECISION: User: "if I see it's the correct one, I just say send it and it will send it to the correct one automatically".
+pub fn goes_ahead(text: &str) -> bool {
+    const YES: [&str; 6] = ["send", "over", "yes", "yeah", "ok", "okay"];
+    const WITH: [&str; 7] = ["it", "that", "this", "now", "please", "there", "go"];
+    let said = words(text);
+    said.iter().any(|word| YES.contains(&word.letters.as_str()))
+        && said.iter().all(|word| {
+            let word = word.letters.as_str();
+            YES.contains(&word) || WITH.contains(&word)
+        })
+}
+
 /// How many words `text` has: a circle remembers this many words had been said when it was drawn.
 pub fn count(text: &str) -> usize {
     words(text).len()

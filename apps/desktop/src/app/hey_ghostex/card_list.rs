@@ -21,9 +21,15 @@ const NUMBERED: usize = 9;
 const RUNNING: u32 = 0x34c759;
 
 impl Card<'_> {
-    pub(super) fn choosing(&self, talk: &Talk, targets: &[Target], why: &Why) -> Div {
+    pub(super) fn choosing(
+        &self,
+        talk: &Talk,
+        targets: &[Target],
+        picked: usize,
+        why: &Why,
+    ) -> Div {
         let how = if talk.recording.is_some() {
-            "Say its name or its number, or click it"
+            "Say \u{201c}send it\u{201d}, a name or a number"
         } else {
             "Click one"
         };
@@ -56,10 +62,10 @@ impl Card<'_> {
                 .child(self.detail(&said).min_w_0().truncate())
                 .child(self.detail(how).flex_none())
         });
-        let rows = targets
-            .iter()
-            .enumerate()
-            .map(|(index, target)| self.choice(index, target, talk.looks.get(&target.id)));
+        let rows = targets.iter().enumerate().map(|(index, target)| {
+            let look = talk.looks.get(&target.id);
+            self.choice(index, target, look, index == picked)
+        });
         div()
             .child(head.child(self.cancel()))
             .children(where_to)
@@ -75,7 +81,13 @@ impl Card<'_> {
             )
     }
 
-    fn choice(&self, index: usize, target: &Target, look: Option<&Look>) -> AnyElement {
+    fn choice(
+        &self,
+        index: usize,
+        target: &Target,
+        look: Option<&Look>,
+        picked: bool,
+    ) -> AnyElement {
         let to = target.clone();
         let place = look.map_or(target.project.as_str(), |look| look.place.as_str());
         let number = div()
@@ -103,6 +115,8 @@ impl Card<'_> {
         .w_full()
         .px(px(8.0))
         .gap(px(10.0))
+        // The one "send it" sends to.
+        .when(picked, |row| row.bg(self.c.hairline))
         .child(number)
         .child(self.mark(look.map(|look| &look.mark)))
         .child(

@@ -417,7 +417,12 @@ impl Card<'_> {
                     "Click the number to send it now",
                 ))
             }
-            Stage::Choosing { targets, why, .. } => self.choosing(talk, targets, why),
+            Stage::Choosing {
+                targets,
+                picked,
+                why,
+                ..
+            } => self.choosing(talk, targets, *picked, why),
             Stage::Going { message, at } => {
                 let left = at.saturating_duration_since(Instant::now());
                 let countdown = self.countdown(left, talk.wait);

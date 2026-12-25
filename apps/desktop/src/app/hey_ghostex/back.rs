@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ghostex_hey_ghostex::words;
+use ghostex_hey_ghostex::{guess, words};
 use gpui::{AppContext as _, Context, RenderImage, Task};
 use serde_json::{Value, json};
 
@@ -258,13 +258,14 @@ impl GhostexGpuiApp {
             Why::Moving(from) => Some(from.target.clone()),
             _ => None,
         };
-        let targets: Vec<_> = talk
+        let (targets, used): (Vec<_>, Vec<_>) = talk
             .targets
             .iter()
-            .filter(|target| Some(&target.id) != had_it.as_ref())
-            .take(MOST_LISTED)
             .cloned()
-            .collect();
+            .zip(talk.used.iter().copied())
+            .filter(|(target, _)| Some(&target.id) != had_it.as_ref())
+            .take(MOST_LISTED)
+            .unzip();
         if targets.is_empty() {
             return self.hey_ghostex_note(
                 "There is no chat to send it to",
@@ -272,6 +273,13 @@ impl GhostexGpuiApp {
                 cx,
             );
         }
+        let guess = guess::guess(&message.text, &targets, &used, talk.on_screen.as_deref());
+        // Change: it was the wrong one, so another one is picked.
+        let picked = guess
+            .map(|guess| guess.index)
+            .filter(|index| targets[*index].id != message.target)
+            .or_else(|| targets.iter().position(|other| other.id != message.target))
+            .unwrap_or(0);
         let (text, pictures) = (message.text.clone(), message.pictures.clone());
         talk.shown = Some(Shown {
             text,
@@ -279,6 +287,7 @@ impl GhostexGpuiApp {
         });
         talk.stage = Stage::Choosing {
             targets,
+            picked,
             message,
             since: Instant::now(),
             why,

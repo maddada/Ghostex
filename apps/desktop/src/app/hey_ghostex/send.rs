@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use ghostex_gx_chat_core::composer::unsend;
 use ghostex_gx_core::{MachineId, SessionKey};
+use ghostex_hey_ghostex::guess;
 use ghostex_hey_ghostex::words::{self, Ending, Target};
 use gpui::{Context, Task, WeakEntity};
 use image::RgbaImage;
@@ -115,7 +116,10 @@ impl GhostexGpuiApp {
         if talk.pick.as_ref().is_some_and(|pick| pick.words == words) {
             return;
         }
-        let answer = match (words::named(words, &talk.targets), talk.targets.as_slice()) {
+        let sure = guess::guess(words, &talk.targets, &talk.used, talk.on_screen.as_deref())
+            .filter(|guess| guess.sure)
+            .and_then(|guess| talk.targets.get(guess.index));
+        let answer = match (sure, talk.targets.as_slice()) {
             (Some(target), _) => Some(Picked::One(target.clone())),
             (None, [only]) => Some(Picked::One(only.clone())),
             // Only circles: there is nothing to pick by.
@@ -202,7 +206,9 @@ impl GhostexGpuiApp {
         }
         let request = Request::new(&said, talk);
         // Asked already with the words as they were spoken; a name that only the final words have counts.
-        let named = words::named(&said, &talk.targets).cloned();
+        let named = guess::guess(&said, &talk.targets, &talk.used, None)
+            .filter(|guess| guess.sure)
+            .and_then(|guess| talk.targets.get(guess.index).cloned());
         let asked = talk.pick.is_some();
         match (named, asked) {
             (None, true) => {}
@@ -260,15 +266,16 @@ impl GhostexGpuiApp {
         let Some(talk) = self.hey_ghostex.talk.as_mut() else {
             return;
         };
-        let (Stage::Finishing { message }, Some(picked)) = (
-            &mut talk.stage,
-            talk.pick.as_ref().and_then(|pick| pick.answer.clone()),
-        ) else {
+        let Stage::Finishing { message } = &mut talk.stage else {
             return;
         };
         let Some(message) = message.take() else {
             return;
         };
+        // The words name no chat, and the small model hasn't answered yet: nobody waits for it, since
+        // the list is there with the best guess picked.
+        let picked = talk.pick.as_ref().and_then(|pick| pick.answer.clone());
+        let picked = picked.unwrap_or(Picked::Ask);
         match picked {
             Picked::One(target) => self.send_hey_ghostex_to(target, message, cx),
             Picked::Ask => self.ask_where_hey_ghostex_goes(message, Why::Unsure, cx),

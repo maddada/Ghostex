@@ -13,6 +13,7 @@ use serde_json::json;
 
 use super::card;
 use super::card_window::CardWindow;
+use super::chats::Chats;
 use super::floating::Redraw;
 use super::front_window;
 use super::listening::{Event, Listening};
@@ -332,7 +333,14 @@ impl GhostexGpuiApp {
         cx: &mut Context<Self>,
     ) {
         let now = Instant::now();
-        let (targets, looks) = self.hey_ghostex_chats();
+        let Chats {
+            targets,
+            looks,
+            used,
+            open,
+        } = self.hey_ghostex_chats();
+        // Ghostex's own window has the keyboard: the chat in it is what the user looks at.
+        let on_screen = open.filter(|_| cx.active_window().is_some());
         self.hey_ghostex.talk = Some(Talk {
             stage,
             recording: None,
@@ -352,6 +360,8 @@ impl GhostexGpuiApp {
             front,
             targets,
             looks,
+            used,
+            on_screen,
             shown: None,
             pick: None,
             screens: Vec::new(),
@@ -501,10 +511,16 @@ impl GhostexGpuiApp {
             {
                 self.stop_hey_ghostex_choice(cx);
             }
-            Stage::Choosing { targets, .. } => {
+            Stage::Choosing {
+                targets, picked, ..
+            } => {
                 if words::ending(&talk.words) == Ending::Cancel && quiet >= CANCEL_PAUSE {
                     self.cancel_hey_ghostex(cx);
                 } else if quiet < CHOICE_PAUSE {
+                } else if words::goes_ahead(&talk.words) {
+                    if let Some(target) = targets.get(*picked).cloned() {
+                        self.choose_hey_ghostex_target(target, false, cx);
+                    }
                 } else if let Some(target) = words::chosen(&talk.words, targets)
                     .or_else(|| words::called(&talk.words, &talk.targets))
                     .or_else(|| words::named(&talk.words, &talk.targets))

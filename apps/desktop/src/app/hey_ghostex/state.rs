@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use ghostex_hey_ghostex::guess::Used;
 use ghostex_hey_ghostex::words::{self, Ending, Target};
 use gpui::{Entity, Pixels, Point, RenderImage, Task};
 use image::RgbaImage;
@@ -114,6 +115,10 @@ pub(super) struct Talk {
     /// each.
     pub(super) targets: Vec<Target>,
     pub(super) looks: HashMap<String, Look>,
+    /// When each of `targets` was last used.
+    pub(super) used: Vec<Used>,
+    /// The chat that was open when Ghostex itself was in front.
+    pub(super) on_screen: Option<String>,
     /// The message the user picks a chat for.
     pub(super) shown: Option<Shown>,
     pub(super) pick: Option<Pick>,
@@ -214,6 +219,8 @@ pub(super) enum Stage {
     /// The user says or clicks which one.
     Choosing {
         targets: Vec<Target>,
+        /// The one "send it" sends to.
+        picked: usize,
         message: Outgoing,
         since: Instant,
         why: Why,
