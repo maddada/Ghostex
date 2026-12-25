@@ -542,7 +542,7 @@ impl NativeChatView {
 
     /// A dock row's right end: its age, and over it while the row (`hover`, closed or opened) is
     /// hovered the ⋯ that opens its menu (`row_menu`), as a board card's age and ⋯
-    /// (coordinator_board.rs `age_slot`). The ⋯ stays while its menu is open. The slot keeps one
+    /// (coordinator_board/card.rs `age_slot`). The ⋯ stays while its menu is open. The slot keeps one
     /// width and height either way, so nothing moves when they swap.
     pub(in crate::app::native_chat) fn row_age_menu(
         &self,

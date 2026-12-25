@@ -289,7 +289,7 @@ impl NativeChatView {
             .bg(p.foreground.opacity(if expanded { 0.055 } else { 0.035 }))
             .when(clickable, |this| this.chat_cursor_pointer())
             // Closed, the whole card lights up under the pointer; opened, only its title line,
-            // the part that shuts it (work_cards.rs `dock_row_press`, CDXC:Coordinators 2026-11-12).
+            // the part that shuts it (work_cards/row.rs `dock_row_press`, CDXC:Coordinators 2026-11-12).
             .when(clickable && !expanded, |this| {
                 this.hover(|style| style.bg(p.foreground.opacity(0.06)))
             })
@@ -414,7 +414,7 @@ impl NativeChatView {
                                             )
                                             .child(answered_by)
                                     });
-                                    // A page's name, then how much it still asks (work_cards.rs
+                                    // A page's name, then how much it still asks (work_cards/
                                     // `page_count`); the name gives way first.
                                     element.child(
                                         div()
@@ -444,7 +444,7 @@ impl NativeChatView {
             );
         if expanded {
             // Opened, only the title line opens and shuts the card (and drags it): a press under
-            // it stops here, so the text takes it, a drag selects and Cmd+C copies (work_cards.rs
+            // it stops here, so the text takes it, a drag selects and Cmd+C copies (work_cards/
             // `dock_row`, CDXC:Coordinators 2026-11-12). A plain click there opens what the card
             // points to (gx-chat-core `go`, CDXC:Coordinators 2026-11-18); its buttons, links and
             // answers stop their own clicks.
@@ -470,7 +470,7 @@ impl NativeChatView {
                 .flex_col()
                 .gap(px(6.0 * s))
                 // The question card's space from the title to the text, and from the text to the
-                // answers (work_cards.rs `OPENED_ROW_GAP`, with the card's own 6).
+                // answers (work_cards/sizes.rs `OPENED_ROW_GAP`, with the card's own 6).
                 .mt(px((super::work_cards::OPENED_ROW_GAP - 6.0) * s))
                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation());
             // Q635 Option A: show where a finished item landed right under its title when open.
@@ -493,7 +493,7 @@ impl NativeChatView {
                 );
             }
             // A work ask's longer explanation under its short title, in the quieter colour, whole
-            // (work_cards.rs `ask_markdown`).
+            // (work_cards/row_parts.rs `ask_markdown`).
             let body = text(row, "body");
             if !body.is_empty() {
                 inner = inner.child(self.ask_markdown(
@@ -809,7 +809,7 @@ impl NativeChatView {
     }
 
     /// A Needs you card: its dock row (`BoardRow::dock`, gx-chat-core), drawn by the dock row's
-    /// own code wrapped over as many lines as it needs (work_cards.rs `dock_row_look`), in the
+    /// own code wrapped over as many lines as it needs (work_cards/row.rs `dock_row_look`), in the
     /// card's glass. A click opens what it points to (`go`); the card keeps its age with the ⋯
     /// menu, its right-click menu, its drag and its × badge. A thread waiting on a relayed
     /// approval shows that approval's buttons in the answers' place.
@@ -829,7 +829,7 @@ impl NativeChatView {
             })
             .and_then(|session| self.relayed_card_for_thread(&session));
         // A thread's approval is decided from what it would run: its whole command shows on the
-        // card as the chat's own approval row draws it (work_cards.rs `dock_command_block`: its
+        // card as the chat's own approval row draws it (work_cards/command.rs `dock_command_block`: its
         // first lines, "Show N more lines", a click copies it), with the agent's warning under the
         // title, not only in its buttons' tooltip (gx-chat-core `work_cards::details_fields`'
         // decision; the security review's finding 2 on the dock approval rows).
@@ -891,7 +891,7 @@ impl NativeChatView {
         let (dock, relayed) = self.enrich_board_dock(row);
         let go = Some(row["go"].clone()).filter(Value::is_object);
         // A page's count follows its draft while the card is drawn, as the dock's row's
-        // does (work_cards.rs `dock_row`).
+        // does (work_cards/ `dock_row`).
         if row["dock"]["page"] == true {
             if let Some(page_id) = row["dock"]["pageId"].as_str() {
                 self.refresh_page_counts(page_id, cx);
@@ -1049,7 +1049,7 @@ impl NativeChatView {
         let mut column = div().w_full().min_w_0().flex().flex_col().gap(px(6.0 * s));
         if !answers.is_empty() {
             // One line, never wrapped: past the card's width the answers fold into one dropdown
-            // beside Reply, as on the dock's rows (work_cards.rs `dock_row`), measured against
+            // beside Reply, as on the dock's rows (work_cards/ `dock_row`), measured against
             // the line's width at its last paint.
             let (choices, replies): (Vec<Value>, Vec<Value>) = answers
                 .iter()
@@ -1080,7 +1080,7 @@ impl NativeChatView {
                 .sum();
             let need = super::work_cards::buttons_width(&widths) + reply_width;
             let picked = answers.iter().any(|answer| answer["picked"] == true);
-            // The item pills lead the answers, as on the dock's opened rows (work_cards.rs
+            // The item pills lead the answers, as on the dock's opened rows (work_cards/
             // `item_pill_elements`): the answers fold first, then the pills drop their ids, then
             // they become one "+N" pill.
             let pills: Vec<Value> = row["itemPills"].as_array().cloned().unwrap_or_default();
@@ -1104,7 +1104,7 @@ impl NativeChatView {
             let pill_fit = room.map_or(super::work_cards::PillFit::Full, |room| {
                 super::work_cards::pill_fit(pill_room, room - used)
             });
-            // The item pills at the left, the answers and Reply at the right edge (work_cards.rs
+            // The item pills at the left, the answers and Reply at the right edge (work_cards/
             // `dock_row`, CDXC:Coordinators 2026-11-12).
             let mut buttons = self.item_pill_elements(&key, &pills, pill_fit, p, cx);
             buttons.push(div().flex_1().min_w_0().into_any_element());

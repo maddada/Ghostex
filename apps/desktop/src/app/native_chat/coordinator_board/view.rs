@@ -41,13 +41,13 @@ pub(crate) struct CoordinatorBoardView {
     /// The card whose menu is open (a right-click, or its ⋯), and where.
     pub(super) menu: Option<BoardCardMenu>,
     /// Where a count on the dock's status line was clicked: the next focus opens the panel as its
-    /// floating card there, over the chat, even where it could dock (work_cards.rs).
+    /// floating card there, over the chat, even where it could dock (work_cards/).
     pub(in crate::app::native_chat) float_at: Option<gpui::Bounds<gpui::Pixels>>,
     /// The dock's top edge at its last paint, `None` while it is not drawn: the work items list
-    /// its header's button opens sits above the dock instead of over it (work_cards.rs).
+    /// its header's button opens sits above the dock instead of over it (work_cards/).
     pub(in crate::app::native_chat) dock_top: std::rc::Rc<std::cell::Cell<Option<gpui::Pixels>>>,
     /// The dock's rows' width at its last paint (unscaled), 0 before the first: what decides
-    /// whether a row's answers fit beside its question (work_cards.rs `dock_row`).
+    /// whether a row's answers fit beside its question (work_cards/ `dock_row`).
     pub(in crate::app::native_chat) dock_width: std::rc::Rc<std::cell::Cell<f32>>,
     /// The dock's rows' scroll position.
     pub(in crate::app::native_chat) dock_scroll: gpui::ScrollHandle,
@@ -119,12 +119,12 @@ pub(crate) struct CoordinatorBoardView {
         std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
     /// Clears the panel when its window is closed from outside (the main window going away).
     pub(in crate::app::native_chat) dock_modal_closed: Option<gpui::Subscription>,
-    /// When each page row last asked its gxserver for its counts (work_cards.rs
+    /// When each page row last asked its gxserver for its counts (work_cards/
     /// `refresh_page_counts`), by page id.
     pub(in crate::app::native_chat) page_counts_asked:
         std::cell::RefCell<std::collections::HashMap<String, web_time::Instant>>,
     /// The dock row whose ⋯ menu was opened last, and that menu: the row's ⋯ stays shown over its
-    /// age while that menu is open, the pointer being on the menu and off the row (work_cards.rs
+    /// age while that menu is open, the pointer being on the menu and off the row (work_cards/
     /// `row_age_menu`).
     pub(in crate::app::native_chat) dock_menu_row: Option<(String, gpui::EntityId)>,
     /// Each opened card's answers line width at its last paint (unscaled), by card key: what
@@ -201,7 +201,7 @@ impl NativeChatView {
         }
     }
 
-    /// The dock header's work items button (work_cards.rs) was clicked: in the list view the
+    /// The dock header's work items button (work_cards/) was clicked: in the list view the
     /// docked column comes or goes where there is room, else the floating card opens or shuts; in
     /// the columns view the overlay does.
     pub(in crate::app::native_chat) fn toggle_coordinator_board(

@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// A status's glyph and colour, the board's (coordinator_board.rs `group_look`), so a card reads as
+/// A status's glyph and colour, the board's (coordinator_board/look.rs `group_look`), so a card reads as
 /// its row in the Work panel does.
 pub(in crate::app::native_chat) fn status_look(
     status: &str,

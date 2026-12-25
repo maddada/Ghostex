@@ -14,7 +14,7 @@ pub(in crate::acp) struct HostArgs {
     pub(in crate::acp) model: Option<String>,
     pub(in crate::acp) effort: Option<String>,
     pub(in crate::acp) channel_secret_file: Option<String>,
-    /// Open a resumed conversation now instead of at the first message (`driver_codex.rs`).
+    /// Open a resumed conversation now instead of at the first message (`driver_codex/`).
     pub(in crate::acp) open_now: bool,
     pub(in crate::acp) profile: AcpLaunchProfile,
 }

@@ -55,7 +55,7 @@ pub(super) const HEAD_GAP: f32 = 2.0;
 pub(super) const HEAD_CHIP_PAD: f32 = 4.0;
 
 /// How a dock row is drawn (`dock_row_look`): the dock's own (the default), or a Work panel Needs
-/// you card's (coordinator_board.rs `board_dock_card`).
+/// you card's (coordinator_board/card.rs `board_dock_card`).
 #[derive(Default)]
 pub(in crate::app::native_chat) struct DockRowLook {
     /// The row's width (unscaled) with its sides; `None` for the dock's.

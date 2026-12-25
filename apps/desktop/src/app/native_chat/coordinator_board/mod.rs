@@ -1,7 +1,7 @@
 //! A coordinator's board beside its chat: the Board pill opens it as its own column docked on the
 //! right when the pane has room, else as a floating card over the chat box like the other pill
 //! menus. Groups, rows, tags, folds and counts come from the core
-//! (packages/gx-chat-core/src/extras/coordinator_board.rs, where the user's decision lives); this
+//! (packages/gx-chat-core/src/extras/coordinator_board/, where the user's decision lives); this
 //! decides where the board goes and draws it.
 //!
 //! The same board also opens as columns over the chat, one per group with its rows as cards: a

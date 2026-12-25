@@ -12,7 +12,7 @@
 //! item, its PR with a CI dot, its release, its computer, untested); and "keep this board light":
 //! a few rows per group with "N more", Done for today only and folded. A row opens its thread, its
 //! question card or its link. The user's words on the groups are in server/src/coordinators/board.rs.
-//! SEE-ALSO: apps/desktop/src/app/native_chat/coordinator_board.rs (the side panel),
+//! SEE-ALSO: apps/desktop/src/app/native_chat/coordinator_board/ (the side panel),
 //! apps/mobile/app/src/chat/native/cards/CoordinatorBoard.tsx (the phone's sheet).
 
 use serde::{Deserialize, Serialize};

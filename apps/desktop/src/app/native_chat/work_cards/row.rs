@@ -73,7 +73,7 @@ impl NativeChatView {
         // User (Q479): the Needs you row of a thread that waits on an approval or anything else
         // its card relays answers in the coordinator's chat instead of opening the thread: the
         // relayed card's own buttons take "Open approval"'s place, as on the Work panel's Needs
-        // you card (coordinator_board.rs `board_dock_card`).
+        // you card (coordinator_board/card.rs `board_dock_card`).
         if text(row, "kind") == "threadWait" {
             let relayed = Some(text(&row["open"], "sessionId"))
                 .filter(|session| !session.is_empty())
@@ -113,7 +113,7 @@ impl NativeChatView {
     }
 
     /// A dock row drawn as `look` says: in the dock (one line), or as a Work panel Needs you card
-    /// (coordinator_board.rs `board_dock_card`): the same mark, title, answers and Open, with the
+    /// (coordinator_board/card.rs `board_dock_card`): the same mark, title, answers and Open, with the
     /// title wrapping over as many lines as it needs and the answers on the line under it.
     pub(in crate::app::native_chat) fn dock_row_look(
         &self,
