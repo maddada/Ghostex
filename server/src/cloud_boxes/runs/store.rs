@@ -63,13 +63,10 @@ pub(super) struct RunBox {
     /// When commands ran on it, for what it cost.
     #[serde(default)]
     pub(super) uses: Vec<Span>,
-    /// Ghostex stopped it (Boat, which has no pause of its own).
-    #[serde(default)]
-    pub(super) stopped: bool,
     /// When it last woke; 0: when it was made.
     #[serde(default)]
     pub(super) awake_since_ms: i64,
-    /// A command keeps it awake until then at the latest; 0: it sleeps soon after its last use.
+    /// The service keeps it awake until then; 0: it sleeps soon after its last use.
     #[serde(default)]
     pub(super) awake_until_ms: i64,
 }
@@ -120,12 +117,16 @@ pub(super) struct Run {
     pub(super) max_minutes: u64,
     /// The caller said how long it may take, so the box stays awake for all of it.
     pub(super) planned: bool,
+    /// Its command was handed to the box, which may have begun it.
+    pub(super) launched: bool,
     /// What Ghostex did, one line each.
     pub(super) steps: Vec<String>,
     pub(super) started_ms: i64,
     pub(super) ended_ms: Option<i64>,
-    /// How much of the box's log is here.
+    /// How much of the box's log was read.
     pub(super) seen: u64,
+    /// Not all of it is in the log here.
+    pub(super) log_cut: bool,
     pub(super) exit_code: Option<i64>,
     /// Why it ended early: `memory`, `disk`, `late`, `stopped`, `limit`, or why it never ran.
     pub(super) why: Option<String>,

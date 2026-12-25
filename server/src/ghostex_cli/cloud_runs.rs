@@ -30,7 +30,8 @@ USAGE
   ghostex cloud guide
 
   run copies the project as it is now (files git ignores, .env files and keys stay here), runs the
-  command in the folder you are in and ends with its exit code; 75 means it could not run there.
+  command in the folder you are in and ends with its exit code; 75 means there is no result: it
+  could not run there, was stopped, or the box ran out of time, memory or disk.
   look opens an app or a page on the box's own screen, does the steps and brings pictures back.
   Steps, in order: --click x,y --double-click x,y --right-click x,y --move x,y --drag x,y,x,y
   --scroll x,y,lines --type <text> --key <key> --wait <seconds> --shot <name>
@@ -340,7 +341,12 @@ fn finish(run_id: &str, run: &Value, get: &[Get]) -> CliResult<()> {
         line.push_str(&format!(" {brought} {files} came back."));
     }
     line.push_str(&format!(
-        " Whole output: {}",
+        " {}: {}",
+        if run["logCut"] == true {
+            "Its output, not all of it"
+        } else {
+            "Whole output"
+        },
         run["logPath"].as_str().unwrap_or("-")
     ));
     eprintln!("{line}");
@@ -384,11 +390,7 @@ fn put_files(run: &Value, get: &[Get]) -> CliResult<usize> {
         let put = to
             .parent()
             .map_or(Ok(()), std::fs::create_dir_all)
-            // A program that runs can't be written over, only replaced.
-            .and_then(|()| match std::fs::remove_file(&to) {
-                Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
-                _ => std::fs::copy(from.join(file), &to).map(|_| ()),
-            });
+            .and_then(|()| replace(&from.join(file), &to));
         put.map_err(|error| {
             wrong(format!(
                 "Couldn't write {}: {error}. The files are in {}.",
@@ -399,6 +401,19 @@ fn put_files(run: &Value, get: &[Get]) -> CliResult<usize> {
         count += 1;
     }
     Ok(count)
+}
+
+/// Puts a copy of `from` in the place of `to`, which stays as it was until the whole copy is there. A
+/// program that runs can't be written over, only replaced.
+fn replace(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut name = to.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".ghostex-{}", std::process::id()));
+    let beside = to.with_file_name(name);
+    let put = std::fs::copy(from, &beside).and_then(|_| std::fs::rename(&beside, to));
+    if put.is_err() {
+        let _ = std::fs::remove_file(&beside);
+    }
+    put
 }
 
 fn other(verb: &str, args: &[String]) -> CliResult<()> {
@@ -427,10 +442,13 @@ fn other(verb: &str, args: &[String]) -> CliResult<()> {
         "limit" => {
             let mut params = json!({});
             if let Some(usd) = first {
-                params["usd"] = json!(usd
+                let usd = usd
                     .trim_start_matches('$')
                     .parse::<f64>()
-                    .map_err(|_| wrong("Give the daily limit in dollars, such as 20."))?);
+                    .map_err(|_| wrong("Give the daily limit in dollars, such as 20."))?;
+                let now = call("runLimit", json!({}))?["limitUsd"].as_f64();
+                params["usd"] = json!(usd);
+                params["raise"] = json!(now.is_some_and(|now| usd > now));
             }
             let result = call("runLimit", params)?;
             if !json_output {

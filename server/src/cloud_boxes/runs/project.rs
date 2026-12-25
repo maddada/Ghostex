@@ -79,6 +79,8 @@ pub(super) fn of_folder(cwd: &str) -> Answer<Project> {
     })
 }
 
+pub(super) const SECURITY_WORK: &str = "Nothing was sent: this worktree's or branch's name says it is work on a security hole, and that stays on this computer until it is public. Run the command here.";
+
 /// Work on a security hole nobody may read about yet stays on this computer. Its worktree or branch
 /// is named after it, which is all there is to see.
 pub(super) fn is_security_work(project: &Project) -> bool {
@@ -87,17 +89,17 @@ pub(super) fn is_security_work(project: &Project) -> bool {
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
-    [folder.as_str(), project.branch.as_deref().unwrap_or("")]
+    names_security_work(&folder) || project.branch.as_deref().is_some_and(names_security_work)
+}
+
+pub(super) fn names_security_work(name: &str) -> bool {
+    let name = name.to_lowercase();
+    ["vuln", "ghsa", "cve-", "advisory", "embargo"]
         .iter()
-        .any(|name| {
-            let name = name.to_lowercase();
-            ["vuln", "ghsa", "cve-", "advisory", "embargo"]
-                .iter()
-                .any(|word| name.contains(word))
-                || name
-                    .split(|c: char| !c.is_alphanumeric())
-                    .any(|word| word == "security" || word == "cve")
-        })
+        .any(|word| name.contains(word))
+        || name
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|word| word == "security" || word == "cve")
 }
 
 /// The services a run can use, in the order they are tried.
@@ -135,16 +137,17 @@ pub(crate) fn approval_for(
             }
             let project = of_folder(params.get("cwd").and_then(Value::as_str)?).ok()?;
             let services = connected(paths);
-            if services.is_empty()
-                || is_security_work(&project)
+            // A run that is refused anyway asks nothing. Allowing the project always does.
+            let refused = services.is_empty() || is_security_work(&project);
+            if (action == "runStart" && refused)
                 || store::project(paths, &project.key).ok()?.is_some()
             {
                 return None;
             }
-            let services: Vec<&str> = services
-                .iter()
-                .map(|stored| stored.row.id.label())
-                .collect();
+            let services: Vec<&str> = match services.as_slice() {
+                [] => vec!["the service you connect"],
+                some => some.iter().map(|stored| stored.row.id.label()).collect(),
+            };
             Some(
                 ActionRequest::new(
                     SensitiveAction::UseCloudBoxes,
@@ -163,7 +166,8 @@ pub(crate) fn approval_for(
         "runLimit" => {
             let usd = params.get("usd").and_then(Value::as_f64)?;
             let now = super::limits::daily_limit(paths);
-            (usd > now).then(|| {
+            // Whatever the limit is now: `limits::set_daily_limit` refuses a raise that doesn't say so.
+            (params.get("raise") == Some(&json!(true))).then(|| {
                 ActionRequest::new(
                     SensitiveAction::UseCloudBoxes,
                     format!("Raise the daily limit of your cloud boxes to ${usd:.2}"),

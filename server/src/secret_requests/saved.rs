@@ -2,7 +2,7 @@
 //! in the file's keep record; the value is never read here.
 //!
 //! CDXC:Secrets 2026-12-25 DECISION:
-//! User: "and also fix the issue that we don't know what a secret that was saved is for pls". A saved file keeps the label and the reason from its card, the chat that asked and when, for as long as the file exists; a secret attached in the chat box keeps the name it was given. A file saved before this shows the label of its card when the chat's line about it still says so (same moment), else nothing until someone names it (`describe`).
+//! User: "and also fix the issue that we don't know what a secret that was saved is for pls". A saved file keeps the label and the reason from its card, the chat that asked and when, for as long as the file exists; a secret attached in the chat box keeps the name it was given. A file saved before this shows the label of its card when the chat's line about it still says so (same moment), else nothing until someone names it (`describe`). That guess is only a name to show: it never says whose file it is, so it gives no chat the path or the right to rename it.
 //!
 //! CDXC:Secrets 2026-12-25 WHY:
 //! Every session may read what the saved secrets are for, but learns a file's path only when the 2026-12-22 reuse rule would hand it that file (its own, or its coordinator's in the same project), so the 2026-11-08 rule that nobody else collects a saved answer still holds. Whoever already has a path may ask what it is.
@@ -165,11 +165,13 @@ pub(super) fn list(
         .map(|id| {
             let record = store::read_saved_record(&dir, id);
             let written = store::written_at_ms(&dir.join(id));
-            let about = record
-                .as_ref()
-                .and_then(|record| record.about.clone())
-                .or_else(|| lines.get(id).cloned())
-                .unwrap_or_default();
+            let known = record.as_ref().and_then(|record| record.about.clone());
+            let theirs = known.as_ref().is_some_and(|about| {
+                own_chats.iter().any(|(project, session)| {
+                    *project == about.project_id && *session == about.session_id
+                })
+            });
+            let about = known.or_else(|| lines.get(id).cloned()).unwrap_or_default();
             let chat = repository
                 .get_session(&about.project_id, &about.session_id)
                 .ok()
@@ -181,9 +183,6 @@ pub(super) fn list(
                 "chat": chat,
                 "savedAtMs": if about.saved_at_ms > 0 { about.saved_at_ms } else { written },
                 "expiresAtMs": record.and_then(|record| record.kept.expires_at_ms),
-            });
-            let theirs = own_chats.iter().any(|(project, session)| {
-                *project == about.project_id && *session == about.session_id
             });
             if yours || theirs || only.is_some() {
                 row["file"] = json!(dir.join(id).to_string_lossy());
@@ -218,7 +217,12 @@ pub(super) fn describe(
         .take()
         .or_else(|| {
             let db = open_gxserver_database(&state.paths).ok()?;
-            from_lines(&db, &dir).remove(&id)
+            let line = from_lines(&db, &dir).remove(&id)?;
+            Some(About {
+                project_id: String::new(),
+                session_id: String::new(),
+                ..line
+            })
         })
         .unwrap_or_default();
     let own = matches!(caller, Principal::Session { project_id, session_id, .. }

@@ -1206,7 +1206,8 @@ Never print, echo, copy or commit the value. The user may answer with a 1Passwor
 
 list, about, describe: Ghostex keeps the label and the reason of every secret with its file, and
 the chat that asked. list shows them all, and the file of those you may use: your own and your
-coordinator's in this project. Older files may have no name; describe gives one its name.
+coordinator's in this project. Older files may have no name; describe gives one its name,
+except the oldest, which are deleted soon and have to be asked for again.
 
 providers: the 1Password accounts Ghostex reads saved keys and tokens from (Settings >
 Secrets). They need the 1Password CLI (op) signed in on this computer. check reads one

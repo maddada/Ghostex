@@ -89,6 +89,9 @@ pub struct CloudRunsParams {
 pub struct CloudRunLimitParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usd: Option<f64>,
+    /// The caller means to raise it. Without this only a lower one is taken.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub raise: bool,
 }
 
 /// `runGuide`.

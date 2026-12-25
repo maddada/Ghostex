@@ -150,7 +150,11 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
                 status.insert("connectId".into(), result["connectId"].clone());
                 result = request("connectStatus", status)?;
             }
-            if let Some(purpose) = flags.string_value("for") {
+            // A sign-in that failed leaves the key that was there, and what it is for.
+            let purpose = flags
+                .string_value("for")
+                .filter(|_| result["state"] == "connected");
+            if let Some(purpose) = purpose {
                 let mut params = Map::new();
                 params.insert("provider".into(), json!(arg(1, "a provider")?));
                 params.insert("purpose".into(), json!(purpose));

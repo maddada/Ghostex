@@ -69,7 +69,8 @@ service, and say what the user wants it used for, in their words.
   this project come with their file; for another one, ask with
   `ghostex secret request`.
 - `ghostex secret describe '<file>' --label "…" --reason "…"`: names an older
-  file that has no name.
+  file that has no name. One saved by a much older Ghostex can't be named and is
+  deleted soon: ask for it again with `ghostex secret request`.
 
 None of them shows a value.
 

@@ -1,6 +1,8 @@
 //! Talking to one run box: commands, the box's script (`box_side.sh`), and files both ways. The
 //! services differ in how much one call may carry; everything larger goes in parts, side by side.
 
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -44,10 +46,22 @@ pub(super) struct Followed {
 
 /// SHA-256 in hex, as `sha256sum` on the box prints it.
 pub(super) fn checksum(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    hex(&Sha256::digest(bytes))
+}
+
+fn hex(digest: &[u8]) -> String {
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn file_checksum(path: &Path) -> std::io::Result<String> {
+    let mut file = std::fs::File::open(path)?;
+    let (mut hasher, mut buffer) = (Sha256::new(), vec![0; 1024 * 1024]);
+    loop {
+        match file.read(&mut buffer)? {
+            0 => return Ok(hex(&hasher.finalize())),
+            read => hasher.update(&buffer[..read]),
+        }
+    }
 }
 
 fn decode(text: &str) -> Answer<Vec<u8>> {
@@ -284,13 +298,15 @@ impl Remote {
         patiently(|| self.side(&["stop", run_id], 60)).map(|_| ())
     }
 
-    /// The asked files as one `.tar.gz`, and the ones that aren't there.
+    /// Writes the asked files to `into` as one `.tar.gz`, part by part, since they may be larger than
+    /// this computer's memory. Whether there are any, and the ones that aren't there.
     pub(super) fn files(
         &self,
         run_id: &str,
         folder: &str,
         wanted: &[String],
-    ) -> Answer<(Vec<u8>, Vec<String>)> {
+        into: &Path,
+    ) -> Answer<(bool, Vec<String>)> {
         let mut args = vec!["files", run_id, folder];
         args.extend(wanted.iter().map(String::as_str));
         let said = self.side(&args, 600)?;
@@ -307,11 +323,13 @@ impl Remote {
             .parse()
             .map_err(|_| "The box sent an unreadable answer.")?;
         if size == 0 {
-            return Ok((Vec::new(), missing));
+            return Ok((false, missing));
         }
         let (path, part_size) = (format!("{}/out/{run_id}.tgz", self.root), self.part_down());
-        let bytes = side_by_side(size.div_ceil(part_size), |part| {
-            patiently(|| {
+        let unwritten = |error: std::io::Error| format!("Couldn't save the files: {error}");
+        let file = Mutex::new(std::fs::File::create(into).map_err(unwritten)?);
+        side_by_side(size.div_ceil(part_size), |part| {
+            let bytes = patiently(|| {
                 decode(&self.side(
                     &[
                         "part",
@@ -321,12 +339,15 @@ impl Remote {
                     ],
                     120,
                 )?)
-            })
-        })?
-        .concat();
-        if checksum(&bytes) != sum.trim() {
+            })?;
+            let mut file = file.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            file.seek(SeekFrom::Start((part * part_size) as u64))
+                .and_then(|_| file.write_all(&bytes))
+                .map_err(unwritten)
+        })?;
+        if file_checksum(into).map_err(unwritten)? != sum.trim() {
             return Err("The files didn't arrive whole.".to_string());
         }
-        Ok((bytes, missing))
+        Ok((true, missing))
     }
 }
