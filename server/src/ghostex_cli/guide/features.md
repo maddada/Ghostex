@@ -28,11 +28,13 @@ the row asks "Are you sure?", press Enter or click it. The arrow keys, Enter and
 Escape work as before, and menus with a search box still take what you type as a
 search. The letters are fixed and need no setup.
 
-Hotkeys are drawn as small key icons side by side everywhere in the app. On
-Windows and Linux, Ctrl is an outlined key with a C, Alt an outlined key with an A, and
-the Windows or Super key four panes; a spark is Ctrl, Alt, Shift and Super held
-together. On a Mac they are the usual Mac symbols. Settings > Hotkeys writes each
-hotkey in words beside its icons, and searching it for "ctrl" or "alt" works.
+Hotkeys are drawn as small keys side by side everywhere in the app, with no plus
+between them. On Windows and Linux, Ctrl and Alt are the letters CTRL and ALT, and
+Tab, Space, Delete, Caps Lock, Home, End, Page Up, Page Down and Insert are
+words too; the Windows or Super key is four panes, and a spark is Ctrl, Alt, Shift and
+Super held together. On a Mac they are the usual Mac symbols, also in the browser version.
+Escape is the letters ESC on every computer. Settings > Hotkeys writes a hotkey that has
+a symbol in it in words too, and searching it for "ctrl" or "alt" works.
 
 ## Views (tabs in the view panel)
 
@@ -302,7 +304,8 @@ Whole branch otherwise (Session details opens Whole branch); **VS Code** opens t
 VS Code view. When the chosen view is turned off the other one opens, and when both
 are off a notice says so, with a button to the views' settings. Opening a file to
 edit it keeps following the other File opening settings. In
-Ghostex Web the right-panel button in the header shows Changes beside the chat.
+Ghostex Web the side panel button in the header opens the same **Open a view** picker, with
+Changes and, when it is on, Beads.
 Hide it with `changesViewTabHidden`; give it a key with the **Switch to Changes**
 hotkey (`switchChangesView`).
 On the phone, **Changes** in a session's ⋯ menu or its long-press menu opens the
@@ -1002,11 +1005,14 @@ If a chat is deleted and Ghostex still has your waiting reply, look for **Answer
 in the project’s Inbox. This excludes automatic answers and answers from outside Ghostex. Select **Copy answer** to paste it where you choose. Copying
 leaves the saved answer in place. Ghostex never forwards it to a different chat.
 
-On the phone the Inbox is a card above the bottom bar, one item at a time, project by project. Swipe
-it left or right for the next one or the one before, answer right on it, or swipe
-it down to tuck it into one line and tap that line to open it again. **Open Live page** shows the page
-full screen, and closing it brings you back. **See all** opens the whole list, which is also under
-**Inbox** in the ☰ menu. Nothing shows when nothing waits.
+On the phone the Inbox is a card above the bottom bar, one item at a time, project by project. Answer
+right on it, or swipe it left to skip it: it stays away from the card, and still waits under **See all**
+and on your computer. Swipe right for the one before. The **✕** on a card dismisses it on every device,
+with **Undo** for a moment; an approval has none, it waits for your answer. Drag the card down to fold it
+into one line, and tap that line or drag it up to open it again. Once you skipped every card it folds by
+itself; opening it goes through them again, and something new opens it on that item. **Open Live page**
+shows the page full screen, and closing it brings you back. **See all** opens the whole list, which is
+also under **Inbox** in the ☰ menu. Nothing shows when nothing waits.
 
 - **Catch up on every project**: the play button on the Inbox row, or **Catch up** at the top of the
   list. The list moves to the side and stays there. Beside it you see how much there is: untick the
@@ -1341,9 +1347,8 @@ Drop it between two projects, at the edge of one or in the empty space under the
 list, and it stands on a line of its own, with the threads it started. Coordinators
 and threads can go too. The notice after it has Undo, and a drop on the chat's own
 project, or **Back to** with that project's name in its right-click menu, puts it
-back. The same menu has **Show under project**, a list of your projects and No project
-to put the chat with, and **Its own line**. To make a chat work in another project, use
-**Move to project** in that menu.
+back. To make a chat work in another project, use **More > Move to Project** in that
+menu.
 Click a project header (or the chevron beside it) or a group header to expand
 or collapse it; rename a group from its right-click menu.
 Sessions groups gather some of a project's sessions under a header of their
@@ -1440,7 +1445,7 @@ supports Codex asynchronous questions (`highlightPendingQuestions`).
 Ctrl+Tab and Ctrl+Shift+Tab (also Cmd+Shift+] and Cmd+Shift+[ on Mac) move to
 the next or previous session shown in the sidebar, the same keys Chrome uses
 to switch tabs. Sessions inside collapsed projects or sections are skipped. Sleeping sessions are included; turn on "Skip
-sleeping sessions" (Settings > Hotkeys > Power User Flags) to jump over them. In Ghostex Flow they go through the chats that are open, across all lanes of the Space.
+sleeping sessions" (Settings > Hotkeys > Power User Flags) to jump over them. In Ghostex Flow they go through the chats that are open, across all projects of the Space.
 To switch tabs inside a split pane instead,
 use Cmd+Alt+] and Cmd+Alt+[ (Ctrl+Alt+] and Ctrl+Alt+[ on Windows and Linux).
 Shortcuts: `focusNextSession`, `focusPreviousSession`, `focusNextPaneTab`,
@@ -1797,12 +1802,12 @@ where they are while you open, change and close views.
   (`sidebarDefaultWidthPx`). Cmd+B collapses it.
 - When the sidebar is closed (`sidebarWhenClosed`, in Settings > Sidebar and in the menu
   that opens when you right-click Toggle sidebar): **Keep a narrow column** leaves Home and a
-  tile for each lane in Ghostex Flow, or each project in Ghostex Classic, beside the rail.
+  tile for each project beside the rail.
   A dot on a tile shows what needs you there. Click a tile to go to the chat you last used
-  there (in Flow, a lane with a coordinator opens the coordinator); with no chat to open, the full
+  there; with no chat to open, the full
   list slides out instead. A click never starts an agent. Rest the pointer on the column to
   slide the full list out. The column shows the Space you are in; with Home picked it keeps the
-  lanes or projects of the Space you had before. **Hide it fully**, the default, leaves
+  projects of the Space you had before. **Hide it fully**, the default, leaves
   only the rail. In a window too narrow for the sidebar, Classic hides the column too, and Flow
   keeps it. The web app always hides the sidebar fully.
 - Reveal active session: the hollow-circle header button expands its section and scrolls
@@ -2011,11 +2016,15 @@ where they are while you open, change and close views.
 - "Claude switched to Sonnet 5.6" with "Your organization doesn't allow Opus 5.6." under it
   (with whichever models they are) means your organization's Claude settings don't allow
   the model you picked, so Claude uses another one. Only your administrator can change that.
-- "Claude switched to Opus 4.8" in a chat (with whichever model it was) means Claude Code
-  moved the chat to another model by itself, after its safety check stopped a reply. The
-  line under it says why. The chat stays on that model; pick the old one again in the
-  chat's model menu to go back. New chats and new coordinators still start on the model
-  you picked.
+- "Model changed from Opus 5.6 to Haiku 5.5" in a chat (with whichever models they were)
+  shows where the chat's model changed, whoever changed it: a pick in the model list,
+  `/model` in the terminal, a usage limit or the agent itself. **Go back to Opus 5.6** on
+  that line puts the old model and its effort back (on the phone it is under the line).
+  When a safety check made Claude Code change it, the line under it says so; new chats and
+  new coordinators still start on the model you picked.
+  In a coordinator's chat the line also warns when the new model is less than Sonnet or Terra
+  at High effort, the least a coordinator should run on; Opus or Sol does best. The coordinator
+  carries on.
 - A red dot on a working session can also mean it is not moving: it has shown
   no new output (no new chat row and no change on its screen) for 8 minutes, so
   it may be stuck on a hung command. Hovering it says "Not moving", Ghostex adds
@@ -2248,8 +2257,7 @@ falls back to the next enabled and installed supported agent so background jobs 
 working across machines. Use the Test button to verify the model right away, check the
 quiet daily activity line under the row for run count and any recent error, or toggle
 individual jobs (Auto-name sessions & coordinators, Name untitled board items, GBot
-memory reflection, Git commit messages, and with Ghostex Flow on Let Flow keep lanes
-organized) without turning off on-demand Generate name or
+memory reflection, Git commit messages) without turning off on-demand Generate name or
 Catch Me Up. Picking Off stops everything at once. Each computer has its own
 background model: to change another computer's, open Settings > Background model on
 that computer, or turn on Settings > Sync > Agent defaults to use one choice
@@ -2257,7 +2265,7 @@ everywhere. Settings:
 `sessionTitleGenerationAgent`, `sessionTitleGenerationModel`,
 `sessionTitleGenerationEffort`, `customSessionTitleGenerationCommand`,
 `backgroundModelAutoNameSessions`, `backgroundModelNameBoardItems`,
-`backgroundModelGbotMemory`, `backgroundModelCommitMessages`, `backgroundModelFlowLanes`.
+`backgroundModelGbotMemory`, `backgroundModelCommitMessages`.
 In a Hermes chat, `/rename <name>` is sent as Hermes' own `/title <name>`.
 A renamed agent session shows its new name right away, on the computer and the
 phone, while the agent saves it. If the agent has not taken the name within 8
@@ -2577,12 +2585,6 @@ first, and repeats send only turns added since the last Bring back:
   like "Last 10 turns · Messages only". Export remembers all of this for next time.
   On a computer running a Ghostex from before History, it is hidden and the file has
   the whole conversation.
-- Drag a session onto another project in the Project sidebar to move the chat there.
-  The project's header lights up while you drag (or the session group's, and the chat
-  joins that group). If the agent is still working, Ghostex asks before it stops it. A
-  draft, a terminal, a browser tab, a coordinator and its threads can't be dragged
-  there, so they light nothing. Only the row you drag moves, also when several are
-  selected.
 
 Related settings: `autoSleep*`, `keepViewsLoaded`, `clickToWakeSleepingSessions`,
 `dimSleepingSessions`, `dimInactiveProjects`, `wakeSleepingSessionsOnSelect`,
@@ -2960,7 +2962,7 @@ to use the mouse in your apps again, and the pen to draw again. End with "over":
 goes out after three quiet seconds, and "over" in the middle of a sentence changes
 nothing. Say "cancel" or press ✕ to stop. If the name was heard by mistake, the card
 goes away by itself after a few seconds and nothing is sent. Name a chat and your
-words and pictures go there: a chat by its name, a lane or a project (the coordinator
+words and pictures go there: a chat by its name, a project (the coordinator
 that leads it gets them), or any thread with "send this to …". When you name none, or
 it isn't clear which you mean, the card asks "Who is this for?" with a list of your
 agent chats on all your computers, the running ones first and then the most recent.
@@ -3233,9 +3235,10 @@ is crowded, the other pills drop their labels first, then this pill shortens its
 texts and then drops the project. A new chat shows its worktree tray instead.
 The phone has the same pill: tap the branch half for the list, and the project
 half (or hold either half) for the details. In Ghostex Flow the pill names the computer and the
-chat's lane instead, without the project and the branch, also on a phone whose list is set to Ghostex Flow.
-On the computer its details leave the folder and the branch out; on the phone tap the computer for the details, or the lane
-for its coordinator, projects, chats, threads and computers, and to move the chat to another lane.
+project, or its worktree, without the branch, and its details leave the folder and the branch out. On a phone whose
+list is set to Ghostex Flow it names the computer and the chat's lane: tap the computer for the
+details, or the lane for its coordinator, projects, chats, threads and computers, and to move the
+chat to another lane.
 Claude panels such as `/status` and `/usage` show as clickable tabs, tables and
 usage meters instead of terminal text.
 Claude Code's permission mode (Full permissions, Auto, Manual, Accept edits or
@@ -3553,7 +3556,9 @@ with suggested replies and a note box; Image Gen, which tells the agent to gener
 computers, models and parallelism in a form, tracks each item in requirement files and a
 tracker, and runs parallel worktree pull requests while watching machine load; Auto balance,
 which spreads threads across reachable computers by picking the least busy one; Try
-it in a worktree; Ship it, which commits the work on a branch,
+it in a worktree; Heavy work on a box, where the agent stays on your computer and its builds,
+tests and test copies of the app run on your cloud box (it needs a service connected in
+Settings > Cloud Boxes, see "Heavy work on a cloud box" below); Ship it, which commits the work on a branch,
 pushes it and opens a pull request, never merging it; Save to Docs; Steps for me, which lists
 what only you can do under Needs you; Add to Pings, which files a Ping about the
 message with context and a Done button or choices; Inbox it!, where the agent answers on your Needs you
@@ -3662,7 +3667,7 @@ holds up clearing its conversation. A page with
 questions shows "N of M answered" in its send bar: at the top on a computer, across
 from the window's round buttons, and flat on the bottom edge on a phone, right above the
 keyboard while you type. Submit is always in reach: on a computer it floats at the
-bottom right of the page, with a row of its own below the last answer, and on a phone
+bottom, in line with the right edge of the cards, with a row of its own below the last answer, and on a phone
 it is in that bar, so one press sends (the count
 reads "N suggested" until you change something, then "1 answered · 21 suggested",
 counting the cards you touched yourself and the suggested picks you kept above
@@ -3671,8 +3676,8 @@ counts the same), along with **Ask for changes**.
 In a narrow window, what does not fit moves into the ⋯ menu.
 The window's ⋯ menu is sorted like an Inbox row's: Off my list (Snooze, Dismiss), Use elsewhere
 (Copy reference, Share link…, Open in browser), then **More** with Star page, Export page, Import
-answers and a Light theme switch. The phone's open page has the same rows, with Ask for changes and
-without Open in browser. Versions before this one listed them all in one long menu.
+answers and Light theme, which turns the page light (Dark theme while it is light). The phone's open
+page has the same rows, with Ask for changes and without Open in browser. Versions before this one listed them all in one long menu.
 You can also pick **Ask for changes…** (to send a note with your picks so far so the
 agent publishes a replacement in its place; the page closes as soon as you send it and
 the note goes out in the background, and if it can't be sent the page is back in your
@@ -3828,10 +3833,10 @@ stays in the chat, for when you ask). When a coordinator or its thread ends a lo
 Ghostex builds the same kind of page from the reply itself, and shows it only
 when it passes the same checks as `ghostex show` (its text shows, nothing
 overflows, and its title says what happened rather than the session's name).
-The reader switches a page between dark
-and light with **More > Light theme** in the ⋯ menu of the floating page window and of the
-phone's open page, or in the ⋯ menu of the Files view's page header (in a browser, the switch stays
-beside the page's title).
+The reader turns a page light with **More > Light theme**,
+and dark again with **More > Dark theme**, in the ⋯ menu of the floating page window and of the
+phone's open page; the same button is in the ⋯ menu of the Files view's page header. In a browser,
+and beside the list in the Inbox and Catch up, Dark and Light are next to the page's title.
 
 **Exported pages.** Any Live page can go to someone who doesn't use Ghostex.
 Choose Export page in the ⋯ menu at the top right of the page's card in the chat,
@@ -4598,6 +4603,9 @@ On the phone, More actions > More > Stash Prompt with an empty chat box opens
 Saved prompts for this project: tap one to put it in the chat box, or delete it
 with its trash button. Tags and editing stay on the computer.
 Click the model pill (or, on the phone, the context ring) to open it; hovering does not open either control.
+In the model list, click a model, or move to it with the arrow keys and press Enter. Enter
+never picks a model the mouse is only resting on, and if you click the pill in the middle
+of a message, what you type next still goes into the message.
 Hover the model pill to see the configured Model & Effort Picker shortcut
 (Option+P by default on macOS). Hover the Session Details ring in the
 header to see how much of the context is used.
@@ -6464,9 +6472,8 @@ version of the Projects features in Cursor and Claude Code.
   read). Ghostex puts something under Review when it is a new Live page, has
   pictures, or belongs to a pull request that is not merged yet, and an agent
   can put anything else there with a line saying what to check. Each Review row
-  has a blue icon, a tag that says why it is there (**Page**, **Pictures**,
-  **Not merged** or **To check**) and one button: **Open**, which turns into
-  **Approve** once you opened it. An opened one stays, dimmed, until you press
+  has a blue icon and one button: **Open**, which turns into **Approve** once you
+  opened it. Work that is not in the app yet also says **Not merged**. An opened one stays, dimmed, until you press
   **Approve**. Approving means go ahead: the agent is told, and merges what was
   waiting for you. A row's ⋯ menu (point at the row, or
   right-click it; long press on the phone) has **Approve**, **Reply…**, **Snooze**,
@@ -7262,12 +7269,15 @@ session id where it can (`S90:P5nmc:G0ns9`). The old ref keeps working: a
 coordinator's threads, linked work items, Grok Bot relays and anyone messaging
 it by the old ref still reach it, and `ghostex` commands find it by either ref.
 
-**Move to project**: a chat can move into another of your projects
-on the same computer: right-click it in the sidebar (on the phone, long press)
-and pick **Move to project**, then the project. It moves at once and opens in that
+**Move to Project**: a chat can move into another of your projects
+on the same computer: right-click it in the sidebar and pick **More > Move to
+Project**, then the project. A chat in No project has **Move to Project** in the menu
+itself (on the phone, long press it), and the project pill above the chat box moves a
+chat too. Ghostex asks once: it says how many unfinished changes stay behind, or that
+the agent is still working and would be stopped. Then the chat opens in that
 project's folder under a new session ref, as the same chat: a line says it moved, and
-everything above it stays. Files the chat made stay where they are in
-your home folder; nothing is copied.
+everything above it stays. Files stay where they are; nothing is copied. The notice
+after it has **Undo**, which takes the chat back to the project and folder it came from.
 
 While Ghostex works on a chat, its row says so in place of the time: **Moving…**,
 **Going to sleep…**, **Being made…** (a fork) or **Opening…** (a closed chat you
@@ -7279,7 +7289,8 @@ chat in No project, `ghostex create-session --no-project` a terminal there,
 `ghostex agents create <agent> --no-project` and `ghostex coordinator
 start-thread --no-project` an agent or a coordinator's thread there, and
 `ghostex move-session-to-project <session> --to <project id, name or folder>`
-moves a chat out of No project. `ghostex settings set noProjectChatsFolder
+moves a chat to another project (a working agent is stopped; with `--if-idle` the chat
+stays where it is instead). `ghostex settings set noProjectChatsFolder
 ~/Scratch` sets the folder new No project chats start in (`""` puts back the
 home folder).
 
@@ -8932,7 +8943,11 @@ agents, a connection from either side is enough.
   Without the app, the link opens a ghostex.dev page that says how to install
   it. An older phone app can't read the new code with its own scanner: update
   the app first.
-  The Android app is the `ghostex-android.apk` on the GitHub release, built
+  The Android app is on Google Play
+  (https://play.google.com/store/apps/details?id=io.ghostex) and the iPhone app
+  on the App Store (https://apps.apple.com/app/id6771707394). For a phone
+  without Google Play, https://ghostex.dev/android downloads the
+  `ghostex-android.apk` from the GitHub release, built
   for 64-bit (arm64) phones. If Android says "App not installed as package
   appears to be invalid", uninstall any other Ghostex build first (one you
   built yourself is signed differently) and install the latest release's APK;
@@ -9242,6 +9257,12 @@ agents, a connection from either side is enough.
   says where to approve "Let <this computer> manage <that computer>?". A
   computer this one isn't connected to right now is named, to reconnect it
   first.
+  From a phone: Settings > Devices > the computer > Manage > Connect to another
+  computer. You confirm on the phone and nothing has to be clicked on the
+  computers; a computer shows its own question only when the phone hasn't
+  answered within half a minute. Each try ends with what happened and Try
+  again. When only one direction was made, the row says which, and you can let
+  the other one in or undo it there.
   Each computer approves letting the other's agents in, so the other computer
   asks first and then the one you ran it on asks to be linked back; when the
   Ghostex app you approve the first ask in also owns the computer you ran it
@@ -9661,8 +9682,8 @@ agents, a connection from either side is enough.
   without sessions, Group working sessions, session parking, Pinned order, the
   Project sidebar's Session order, the Unified sidebar's Moving section, Session order, Group by project, Group
   sessions by tags and project order, your Session Tags (the tags you made
-  and the tag list's order, including where the status entries stand), and Ghostex
-  Flow's lanes on the computers that have it on. A change
+  and the tag list's order, including where the status entries stand), and where
+  you show a chat. A change
   shows on your other computers within a minute, without a restart. A project
   one computer doesn't have keeps its place and shows there once you add it.
   The sidebar's width, animations, tooltips, card details and hover buttons,
@@ -10183,6 +10204,23 @@ choice in a new chat's setup bar shows once you've connected a provider
   monthly cap), and the phone can chat with, wake, stop and delete boxes.
   Connecting providers, the first snapshot and picking secrets stay on the
   computer.
+- **Heavy work on a cloud box**: an agent on this computer can send a build, a
+  test suite, a benchmark or a test copy of an app to a box and go on working
+  here: the agent and its files stay on your computer. Agents do it when you
+  ask, or when you add the Heavy work on a box Boost to your message (it is in
+  the Boost menu once a service is connected). The box gets the project as it is at that moment, without the files git ignores,
+  `.env` files, keys or databases, and the output comes back into the chat. It
+  can also open the app on the box's own screen, click through it and bring
+  back pictures, so nothing opens on yours. The first time an agent wants a box
+  in a project, Ghostex asks you once; the answer holds for that project. Boxes
+  sleep after 5 minutes without work and are deleted after 3 hours without use.
+  All of them together stop at a daily limit, $5 unless you change it with
+  `ghostex cloud limit <dollars>`. It works with Instabox, Boat and Agent 37,
+  whichever you connected.
+- **What a service is for**: tell Ghostex why you added a service and every
+  agent that asks how to use your boxes gets your words, e.g.
+  `ghostex cloud purpose instabox "heavy builds, never client work"`, or `--for
+  "…"` when you connect it with `ghostex cloud connect`.
 - **More providers (agentbox)**: under Advanced on Settings > Cloud Boxes,
   boxes run through agentbox, a free open-source command line tool
   (https://github.com/madarco/agentbox), on this computer with Docker, on
@@ -10202,6 +10240,10 @@ Related settings: `cloudBoxesEnabled` (off by default),
 `cloudBoxesPhoneStartEnabled` (default off), `agentboxDefaultLocation` (where
 new agentbox threads run unless you pick another place; default `local`). CLI:
 `ghostex cloud providers`, `ghostex cloud list`, `ghostex cloud spend`,
+`ghostex cloud run -- <command>` and `ghostex cloud look` (heavy work on a box;
+`ghostex cloud guide` explains both), `ghostex cloud runs` (boxes, latest runs
+and today's cost), `ghostex cloud limit`, `ghostex cloud projects` (which
+projects may use boxes; `remove` takes this one back), `ghostex cloud purpose`,
 `ghostex cloud attach <box-id> <project-id> <session-id>` (a box session's
 terminal in any terminal; the ids are the box's own, from `ghostex cloud show`),
 `ghostex agentbox status`, `ghostex agentbox list`,
@@ -10302,6 +10344,12 @@ card, and within an hour of your answer it gets the same file back without a
 new card (also a coordinator's threads, for what the coordinator was given).
 If what you typed was wrong, tell the agent to ask again with `--ask-again`.
 
+Ghostex keeps what each saved secret is for: the card's title and reason, the chat
+that asked and when. `ghostex secret list` shows them, never a value, so you or an
+agent can still tell months later which file is which. A secret saved before
+Ghostex kept this may show no name; `ghostex secret describe <file> --label "…"`
+gives it one.
+
 Settings > Secrets lists the 1Password accounts Ghostex reads keys from, adds
 one (a name and the 1Password account, such as my.1password.com) and removes
 one. It needs the 1Password CLI (`op`, from 1Password or `brew install
@@ -10331,6 +10379,8 @@ Guests and agents cannot do either.
 
 Settings page: Secrets (`ghostex settings open --tab secrets`). CLI:
 `ghostex secret request --label text --reason text`,
+`ghostex secret list`, `ghostex secret about <file>`,
+`ghostex secret describe <file> --label text --reason text`,
 `ghostex secret providers list`,
 `ghostex secret providers add --name Personal --account my.1password.com`,
 `ghostex secret providers remove <id>` and
@@ -12117,9 +12167,8 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   T3 Code, and the ChatGPT and Codex apps), pick Last 7 days, Last 30 days or
   All time, and Import brings them in from every account signed in on this
   computer, each into its project folder, the same as Import Chats. Ghostex on
-  your phone: Get the app… shows a code for the App Store or, for Android, the
-  app from GitHub, with both links (the Android app is also on Google Play:
-  https://play.google.com/store/apps/details?id=io.ghostex); Pair… opens Connect a Phone as soon as setup ends (once an
+  your phone: Get the app… shows a code for the App Store or Google Play, with
+  both links (the code only gets the app); Pair opens Connect a Phone as soon as setup ends (once an
   agent first replies, when there is no project yet). You're all set: three
   keys from your own keymap (Quick Access, Recent sessions, New chat), the
   anonymous usage data switch (see "Usage analytics" below), Start chatting
@@ -12215,7 +12264,7 @@ open again with their tabs at the next launch. Browser tabs stay in the main
 window. A popup shows sessions of the project the main window is on; a session
 of another project shows a card until the main window switches to its project.
 Popups stay open when you go from Classic to Ghostex Flow and back. In Flow a
-popup shows its sessions whichever lane or project you are in (see **Popout in
+popup shows its sessions whichever project you are in (see **Popout in
 Flow** there).
 
 Hotkey: Session: Popout (`popOutPane`) pops the focused pane's session out, or
@@ -12224,85 +12273,41 @@ brings it back when it is already in a popup.
 ## Ghostex Flow (beta, macOS, off by default)
 
 Ghostex Flow is an early version of a new way to work: your chats, terminals and web pages
-sit side by side as islands, in lanes, in the place of the work area. A lane is whatever you are
-working on. Every project is a lane of its own from the start, and you put lanes together
-when several projects are one piece of work. Turn it on in
+sit side by side as islands in the place of the work area. Every project in the sidebar has a strip
+of its own with what you opened of it. Turn it on in
 Settings > Extensions > Beta. Two buttons then sit at the top of the rail: **Classic**
 is the window you know, and **Flow (beta)** is the new one. Switching between them
 changes nothing in either, and each window remembers what was open in it. The first time,
 Flow opens with the chat you had open in Classic.
 
-Lanes in the sidebar: Flow lists the lanes of the Space you picked, the same Spaces as in
-Classic, each with its chats under it. Every project is a lane, also one in a Group, and Groups
-themselves are not shown. They come in the order Classic has their projects until you drag one.
-The chats of a computer that is not connected stay in the list, faded, and can't be opened until
-it is back. In front of a lane stands a square with two letters of its name, in a colour that tells
-it from the other lanes of its Space; another computer with the same lanes shows the same ones. A
-lane's row is its coordinator: a
-click on it goes to the lane and opens the coordinator. A lane without one opens an empty
-chat, and your first message there starts its coordinator. Other coordinators in the lane are listed
-among its chats, with a white crown. Point at the square and click the
-arrow to fold a lane; folded, it shows the most urgent state of its chats and the mark of an
-unsent message. When two lanes have the same name, rest the pointer on one to see its folder.
-An open lane has its pinned chats under **Pinned** and the others under **Chats**. The threads its
-coordinator started are under **Threads** on top, folded until you click it, with how many work or
-wait for you; the older ones are behind a row at its end, as in Classic. A lane with nothing pinned
-and no threads lists its chats without headings. All its chats are listed, however old, and the ones
-you park or snooze have headings of their own, as in Classic.
+The sidebar is the same in both, with the same projects, groups, rows, menus and dragging. In
+Flow a click on a chat or a terminal goes to it, or opens it in the strip of its project beside what
+is open there. A click on a project goes to its strip the way you left it; when you are there
+already, or nothing of it is open, the click folds or unfolds the project as in Classic. A new chat or
+terminal opens in the strip of its project. Closing an island never closes its chat, and what you
+closed is one click away in the sidebar. Hiding a project or a group in the sidebar closes nothing
+either: what is open of it keeps its strip.
 
-The rest of the list works as in Classic too. Drag a chat to change its place in its lane, or onto
-Pinned to pin it. **Sort & Filter** in the sidebar's ☰ menu has Session order, Pinned order and the
-tags, and, with other computers connected, **Show only computers** to list the chats of some
-computers alone. **Collapse All**, below it, folds every lane. Cmd-click or Shift-click chats to
-select several, then right-click one for what to do with all of them. A lane's name stays in view
-while you scroll through its chats, its arrow beside the new chat button picks what to start in the
-lane, and its right-click menu has **Sleep Inactive** and **Close Inactive**.
+Chats without a project share one strip, **No project**, and Ghostex AI's chats share another. A chat
+with a line of its own in the sidebar has a strip of its own. With a Space picked, the strips are the
+projects of that Space, and No project is at Home.
 
-**Home**, the first Space (see Spaces), holds what is in no lane: Flow's own row, **Ghostex AI** with
-a row for each computer, and under **No project** the chats without a lane, listed as in Classic,
-and under **Web pages** the pages open in no lane. Point at a lane or at No project and click **+** for a new
-chat there. **New chat** in another Space starts one in the project you are in.
+If you put projects together in lanes with 14.2.0 or older: each project is a strip of its own again and
+every chat is with its project. Nothing was deleted, and an older Ghostex still shows your lanes.
 
-**New pane**, right under New chat at the top of the Flow sidebar, opens a movable view island next
-to your chats where you can pick Files, Changes, Project Board or Automate. They show the project of
-the chat you are in, and follow you to the next one. A website opens as a page
-of its own in a lane, and the Code view and extensions open in Classic. Use **+** in the island's bar
-to add more views as tabs inside that same island, drag a tab out to split it into its own island, or
-drag the island anywhere in the lane or to another lane.
+Drag an island to another project's strip in the overview (below) to show that chat under that
+project, as dragging it there in the sidebar does. That changes only where it is shown: it keeps
+working in its own project. The note after it has **Undo**.
 
-The rail's **Hermes**, **GBots** and **Autopilot** buttons work as in Classic: their list takes the
-place of the lanes, and a chat you click there opens as an island. The same button again, or the
-**Flow (beta)** button, brings the lanes back.
-
-Putting lanes together: drag a lane onto another one and they become one lane with the chats
-of both. Drop it between two lanes to move it, or on a Space's button to put it in that Space.
-Drag a chat onto a lane to put it there. That changes only its place: it keeps working in its own
-project, whose name stands beside it in grey. Drop it between two lanes, at the edge of one or in the
-empty space under the list, and it gets **a lane of its own**, which is that chat's one row; the
-threads it started go along, later ones too. To drop it in another Space, hold it over that Space's
-button until it opens. To put it back, drop it on its project or right-click it and choose
-**Back to** with the project's name. Escape cancels a drag,
-and the note after a change has **Undo** (Cmd+Z does the same while it shows). A lane's
-right-click menu has New chat here, Rename, Move to Space, **Split back into projects** for one made
-of several, **Delete lane** for one you made (its chats go back to their projects' lanes) and
-**Hide**, which takes the lane off the list with its chats and closes nothing. **Show Hidden** in
-the sidebar's ☰ menu lists hidden lanes again, faded, and **Unhide** in such a lane's menu
-brings it back. Classic keeps showing its projects. A project you hid in Classic is no lane here;
-Show Hidden lists it too. A chat's menu has **Move to lane**, with **Its own lane** and **New lane**.
-
-On the phone: Settings > Sessions > **Ghostex Flow**, under Layout, lists your chats in the same lanes
+On the phone: Settings > Sessions > **Ghostex Flow**, under Layout, lists your chats in lanes, where projects can be put together
 (off by default, and each phone's own choice, whether or not Flow is on in the computer's window). Home comes
 first in the Space row. Tap a lane to open its coordinator, or its crown to fold it, and hold it for
-New chat here, Rename and its coordinator's own menu. Hold a chat for **Move to lane**, which has the lanes, **Its own
+New chat here, Rename and its coordinator's own menu. Hold a chat for **Move to Lane**, which has the lanes, **Its own
 lane** and **New lane**, with **Undo** after a move. The computer needs a Ghostex that can send its lanes; with an
 older one the phone keeps its Classic list. With the switch off the phone lists your projects, and a
 chat you moved in Flow stays with its own project there.
 
-**New lane** is the button beside the ☰ at the top of the sidebar, where Classic has Add project;
-in Flow **Add Project** is in the ☰ menu. It asks what you are working on. As you type it offers the projects and
-chats that fit, ticked; untick what does not belong and press Return.
-
-What a Space's chats use: right-click a Space's button in Flow and choose **Accounts and
+What a Space's chats use: right-click a Space's button and choose **Accounts and
 connectors**. Under **Accounts**, tick the saved Claude and Codex accounts its chats use. With none
 ticked they use any account, as always. With some ticked, new chats, chats that wake up and
 automatic switches stay on those, and when none has room the chat asks you: go on once with another
@@ -12313,64 +12318,37 @@ kind. Under **Connectors**, while Connectors is on, tick the connected apps its 
 others are not offered to them and are refused. **Connect something** connects an app for this Space
 alone: on here, off in your other Spaces. Under **Browser**, choose whose sign-ins its web pages
 open with: the shared ones, its own (you sign in there once, apart from your other Spaces) or one of
-your browser profiles. A chat follows the Space its lane is in, and one in no lane follows Home. The
+your browser profiles. A chat follows the Space its project is in, and one without a project follows Home. A chat from 14.2.0 or
+older whose lane was in another Space than its project keeps what that Space gave it, until you take the
+chat or its project to another Space. The
 choices are the same on all your computers and count in Classic too, while Ghostex Flow is on in
 Settings. Agents can change them too, and can move a chat to a Space with other accounts or apps, so
 these choices keep things tidy and don't lock an agent out. In a terminal:
 `ghostex lanes holds <space>`.
 
-Lanes and projects: the same project on two computers is one lane. A chat you put in a lane by hand
-stays there whatever happens to its project. Nothing done to a lane changes a project or a group
-in Classic. The lanes are the same on all your computers while Settings > Sync > Sidebar
-organization is on.
-
-Flow, the agent that keeps lanes organized: a chat that belongs to no project goes to the lane it
-clearly belongs to, a moment after it gets its title, and a note beside that lane says so, with
-**Undo**. When Flow is not sure, the chat stays at Home, under No project. It never moves a chat you placed
-yourself, and a chat you move back stays where you put it. While you name a new lane, Flow also
-looks for projects and chats that are about it, beyond the ones that share its words; what it finds
-joins the list, ticked only when it is sure.
-
-Now and then Flow suggests lanes that belong together, in a card under the lanes called **These look
-like they belong together**. Untick what you want apart and click **Merge ticked**: the ticked lanes
-become one, and what you unticked is not suggested again on any of your computers. The × on a row
-(**Keep apart**) says no to that one alone. **Not now** closes the card, and it comes back another
-day. Nothing is merged until you say so.
-
-**Flow**, the row on top of the lanes, opens a chat with it: "put everything about popups in one
-lane", "what did you move today?", "undo that". Its menu has **New chat** and your **Earlier chats**
-with it. This chat is not in Classic, on the phone or in any lane. Flow only changes lanes: it never
-deletes one and never closes, renames or archives a chat, here or on your other computers.
-Everything it moves is in the lanes' history under its name, and can be undone. It uses the
-Background model, and reads the names of your lanes and projects, chat titles and the start of a new
-chat's first message, nothing else. To stop the filing and the suggestions, turn off **Let Flow keep
-lanes organized** in Settings > Background model; its chat and New lane work either way.
-In a terminal: `ghostex lanes history`, `ghostex lanes undo <change>` and
-`ghostex lanes suggestions`.
-
-One lane fills the window. Pinch two fingers together, or press Cmd+Option+O, for the
-overview, which shows every lane that has something open, small. There, **New lane**
-makes one, a click on a lane's name renames it, and you drag islands from lane to lane or
-onto New lane. Click an island, spread two
-fingers or press Escape to go back in; the arrow keys and Return work there too. An
-island's right-click menu moves it as well, under Move to lane. To go from
-lane to lane, swipe up or down with two fingers between or around the islands, or
-press Cmd+Option+1 to 9, which count the lanes as the sidebar lists them. With a Space picked,
+One project fills the window. Pinch two fingers together, or press Cmd+Option+O, for the
+overview, which shows every project that has something open, small. There you drag islands from
+strip to strip. Click an island, spread two
+fingers or press Escape to go back in; the arrow keys and Return work there too. To go from
+project to project, swipe up or down with two fingers between or around the islands, or
+press Cmd+Option+1 to 9, which count the projects as the sidebar lists them. With a Space picked,
 all of this stays inside that Space.
 
+**New pane** in the sidebar, or in the right-click menu of an island's bar, opens a view island next to your chats where you can
+pick Files, Changes, Project Board or Automate. They show the project of the strip, or the worktree of
+the chat you are in, so a commit made in Changes there goes to that one. Use **+** in the island's bar to add more views as tabs inside that same
+island, drag a tab out to split it into its own island, or drag the island anywhere in the strip or to
+another one. The Code view and extensions open in Classic.
+
 Hold Option and swipe with two fingers to move around Flow from anywhere, over a chat, a
-terminal or a web page too, which then stay where they are: up or down between lanes,
-sideways along the lane. With a mouse, hold Option and turn the wheel to go from lane to
-lane, one for each notch, or Option and Shift to go sideways. Pick other keys, or Off, in
+terminal or a web page too, which then stay where they are: up or down between projects,
+sideways along the strip. With a mouse, hold Option and turn the wheel to go from project to
+project, one for each notch, or Option and Shift to go sideways. Pick other keys, or Off, in
 Settings > Hotkeys > Swipe and scroll (`flowSwipeKeys`, `flowSidewaysWheelKeys`).
 
 After a click on the empty ground nothing has the keyboard,
-and swiping up or down goes from lane to lane from anywhere; just type, or click an
+and swiping up or down goes from project to project from anywhere; just type, or click an
 island, to go on writing.
-
-Click a chat or a terminal in the sidebar to go to it, or to open it in its lane beside what is
-open there. One without a lane opens by itself, full size. A new chat or terminal opens in the
-lane you are in, beside the island you are using.
 
 Web pages: a link in a chat or a terminal opens its page beside it, and **Browser** in the
 sidebar's ☰ menu opens a new one beside the island you are using. The page's bar has back,
@@ -12380,52 +12358,44 @@ something in the page, and Cmd and plus, minus or 0 change its size. Right-click
 pages are the tabs of the project's Browser in Classic, with the same sign-ins and the same
 history, so closing one closes it there too. A page that has been out of view for its Browser
 sleeps after time sleeps, as in Classic, and loads again when you come back to it. A
-page goes along when the chat it was opened from moves to another lane, unless you moved the page
+page goes along when the chat it was opened from moves to another strip, unless you moved the page
 yourself. Swiping sideways over a page that can scroll that way scrolls it first; at its edge the
-lane moves. Flow always draws pages inside its window, whatever Settings > Browser > Pages > Draw
+strip moves. Flow always draws pages inside its window, whatever Settings > Browser > Pages > Draw
 web pages in the window says, which is for Classic. A page that can't be drawn says so and offers
 to open in Classic.
 
 An agent opens in the view you chose in Settings > Chat (Default view for compatible agents), and its island's right-click
 menu has **Terminal View** and **Chat View** to change over. A terminal in an island works
 as it does in Classic: two fingers up or down scroll its history, and sideways they move
-the lane. The same terminal can be open in Classic too; the window you use sets its size.
+the strip. The same terminal can be open in Classic too; the window you use sets its size.
 
-Inside a lane, swipe sideways with two fingers to move along it, one island a swipe; click a
+Inside a strip, swipe sideways with two fingers to move along it, one island a swipe; click a
 slice at the edge to bring that island in. Drag an island by its bar to move it, above or below
 another one too, or onto another one to join them as tabs. Drag the gap between two
 islands to make one wider and the other narrower, or double-click it to even them out. The buttons
-on an island's bar fill the window with it or close it. Closing an island never closes its
-chat. A terminal without a chat ends with its island, as with a tab in Classic, and
+on an island's bar fill the window with it or close it. A terminal without a chat ends with its island, as with a tab in Classic, and
 `confirmSessionClose` decides whether Ghostex asks first. When you close a chat itself and take
 that back with **Undo** (Cmd+Z), its island comes back where it was, as a tab again if it was one.
 With Animations (Settings > Window & Layout > Panels) set to Off, islands go straight to their place.
 
 Keys: the Focus Left, Right, Up and Down hotkeys move between islands, and up and down
-between lanes at a lane's edge; Shift with them moves the island
+between projects at a strip's edge; Shift with them moves the island
 (Cmd+Option+Shift+arrows), Cmd+Option+Return fills the window, Cmd+Option+M joins the
 island as a tab with the one above or before it, and Close Tab closes it. Back and Forward
 (Cmd+[ and Cmd+]) go through the chats and terminals you were in, in Flow and in Classic each on
 their own; in a web page they go through that page's own history.
 
-Lanes from a terminal, or by asking any agent: `ghostex lanes` lists the lanes with their
-chats, `ghostex lanes merge "Site" --into "Shop"` puts one in another, and `new`,
-`rename`, `split`, `delete`, `move`, `add`, `remove`, `coordinator`, `hide` and `unhide` do the rest
-(`ghostex lanes --help`). Every change says how to take it back: `ghostex lanes undo`
-undoes the last one, and `ghostex lanes history` shows who made which change, you, Flow or
-another agent, and when. The list of lanes also says who put a chat where it is.
-
-The Inbox works in Flow too: its row under **New chat** opens it in the strip's place, and a
+The Inbox works in Flow too: its row under **New session** and **New pane** opens it in the strip's place, and a
 click on one of its rows opens it beside the list. **Catch up** goes through all of it there too.
 
-**Popout in Flow** moves a chat or a terminal out of its lane into a small window of its own,
+**Popout in Flow** moves a chat or a terminal out of its strip into a small window of its own,
 the same one as in Classic, with its tabs, Keep on Top and Bring Back. Right-click an island's
 bar or a session in the sidebar and choose **Popout**, Option-click the session, or use the
 Session: Popout hotkey (`popOutPane`) for the island you are in. The window has nothing to do
-with lanes: going to another lane or Space, zooming out and closing islands leave it as it is.
+with the strips: going to another project or Space, zooming out and closing islands leave it as it is.
 Clicking the session in the sidebar brings its window to the front. **Bring Back** shows it as an
-island in its lane again; closing the window puts it back there too, without moving you. Web
-pages stay in the lanes.
+island in its strip again; closing the window puts it back there too, without moving you. Web
+pages stay in the strips.
 
 The views, browser tabs, the Commands pane, Claude cloud sessions and Cloud Boxes still
 open in Classic, and opening a view from the rail or a link switches back to it.

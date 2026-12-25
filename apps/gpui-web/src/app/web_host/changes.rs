@@ -1,28 +1,24 @@
 //! The page's side of the Changes view (the desktop's `app/native_changes/`, compiled here
-//! unchanged): a panel beside the chat that the header's right-panel button shows, and the page's
+//! unchanged): a view of the side panel (`side_panel.rs`), and the page's
 //! answers to what the view asks for. Comments go into the open chat's composer; opening a file in
 //! Files or its folder needs the desktop, so those answer with a toast.
 
-use gpui::{
-    AnyElement, AppContext as _, Context, IntoElement, ParentElement as _, Styled as _, Window,
-    div, px,
-};
+use gpui::{AnyElement, AppContext as _, Context, IntoElement, Window};
 
 use crate::GhostexGpuiApp;
 use crate::app::native_changes::{
     ChangesHostFn, ChangesHostInfo, ChangesPreset, ChangesRequest, ChangesView,
 };
+use crate::app::window::toast::{
+    GPUI_APP_TOAST_DEFAULT_DURATION_MS, GpuiAppToast, GpuiAppToastAction, GpuiAppToastLevel,
+};
 
 impl GhostexGpuiApp {
-    /// The Changes panel, when the header's button has it open.
-    pub(crate) fn render_web_changes_panel(
+    pub(crate) fn render_web_changes_view(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        if !self.changes_open {
-            return None;
-        }
+    ) -> AnyElement {
         let view = match self.native_changes.clone() {
             Some(view) => view,
             None => {
@@ -51,18 +47,11 @@ impl GhostexGpuiApp {
             git_provider: self.git_active_provider(),
         };
         let target = self.changes_target_for_active_project();
-        let preset = self.native_changes_preset.take();
+        // It waits until the project it is about is the one shown.
+        let is_for = |preset: &mut ChangesPreset| preset.is_for(target.as_ref());
+        let preset = self.native_changes_preset.take_if(is_for);
         view.update(cx, |view, cx| view.sync(target, info, preset, window, cx));
-        Some(
-            div()
-                .h_full()
-                .w(px(self.changes_width))
-                .flex_none()
-                .border_l_1()
-                .border_color(crate::app::helpers::titlebar_popup_menu_border_color())
-                .child(view)
-                .into_any_element(),
-        )
+        view.into_any_element()
     }
 
     /// What the Git entry points call on the desktop to open the Changes tab.
@@ -71,14 +60,28 @@ impl GhostexGpuiApp {
         preset: Option<ChangesPreset>,
         cx: &mut Context<Self>,
     ) {
-        self.native_changes_preset = preset;
-        self.changes_open = true;
-        cx.notify();
-    }
-
-    pub(crate) fn web_toggle_changes(&mut self, cx: &mut Context<Self>) {
-        self.changes_open = !self.changes_open;
-        cx.notify();
+        if self.web_open_view(crate::app::model::TitlebarMode::Changes, cx) {
+            self.native_changes_preset = preset;
+        } else {
+            // As the desktop's `reviewChanges` says it when no view is on to show them.
+            self.upsert_gpui_app_toast(
+                GpuiAppToast {
+                    id: "gpui-file-changes-no-view".to_string(),
+                    level: GpuiAppToastLevel::Info,
+                    title: "No view to show file changes in".to_string(),
+                    description: Some(
+                        "Turn on the Changes view in Settings > Extensions.".to_string(),
+                    ),
+                    copy_text: None,
+                    loading: false,
+                    persistent: false,
+                    duration_ms: GPUI_APP_TOAST_DEFAULT_DURATION_MS,
+                    action: Some(GpuiAppToastAction::OpenViewSettings),
+                    epoch: 0,
+                },
+                cx,
+            );
+        }
     }
 
     fn web_handle_changes_request(

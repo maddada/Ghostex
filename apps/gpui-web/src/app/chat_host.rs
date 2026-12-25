@@ -995,6 +995,7 @@ impl GhostexGpuiApp {
                 Some(crate::app::native_changes::ChangesPreset {
                     scope: crate::app::native_changes::ChangesScope::AgainstMain,
                     action: None,
+                    project_key: None,
                     reveal: message["paths"]
                         .as_array()
                         .and_then(|paths| paths.first())
@@ -1199,12 +1200,13 @@ impl GhostexGpuiApp {
             }
             // The where pill's project and computer lists (gx_store/chat_move.rs).
             Some("moveChat") => {
-                let from = session.clone();
+                // Held until the answer: a chat that moved has closed its view by then.
+                let held = self.native_chats.get(session).cloned();
                 self.gx_store_move_chat(
                     session.clone(),
                     message,
-                    move |app, answer, cx| {
-                        if let Some((_, chat)) = app.native_chats.get(&from).cloned() {
+                    move |_, answer, cx| {
+                        if let Some((_, chat)) = held {
                             chat.update(cx, |chat, cx| chat.invoke(answer, cx));
                         }
                     },

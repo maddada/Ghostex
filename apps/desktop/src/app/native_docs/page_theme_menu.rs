@@ -1,7 +1,8 @@
-//! The ⋯ menu of a Live page open in the Files view: the page's Dark and Light, which the page no
-//! longer draws itself when the Files view loads it (`native_docs_page_surface_url`,
+//! The ⋯ menu of a Live page open in the Files view: the one row that switches the page's theme,
+//! which the page no longer draws itself when the Files view loads it (`native_docs_page_surface_url`,
 //! CDXC:SessionChat 2026-12-06 DECISION in server/src/visual_pages/kit.rs). The floating page
-//! window's ⋯ menu has the same rows (window/visual_page_modal/more_menu.rs).
+//! window's ⋯ menu has the same row (window/visual_page_modal/more_menu_panel.rs `page_theme_row`,
+//! CDXC:SessionChat 2026-12-25 there).
 
 use std::cell::Cell;
 use std::time::Duration;
@@ -13,7 +14,7 @@ use serde_json::json;
 use crate::GhostexGpuiApp;
 use crate::app::context_menu::GpuiContextMenu;
 use crate::app::window::visual_page_modal::{
-    READ_PAGE_THEME, set_page_theme_script, switchable_theme,
+    READ_PAGE_THEME, page_theme_row, set_page_theme_script, switchable_theme,
 };
 
 thread_local! {
@@ -25,9 +26,9 @@ thread_local! {
 const READ_TIMEOUT: Duration = Duration::from_secs(1);
 
 impl GhostexGpuiApp {
-    /// The page header's ⋯ button: asks the page for its theme, then opens Dark and Light below
-    /// the button, ticked on the page's theme. A page that sets its own colours (or an older
-    /// gxserver's page) cannot be switched, so its rows show greyed out.
+    /// The page header's ⋯ button: asks the page for its theme, then opens Dark theme or
+    /// Light theme, the one the page is not on, below the button. A page that sets its own colours
+    /// (or an older gxserver's page) cannot be switched, so its row shows greyed out.
     pub(crate) fn native_docs_show_page_theme_menu(
         &mut self,
         window: &mut Window,
@@ -56,19 +57,16 @@ impl GhostexGpuiApp {
             };
             let theme = answer.as_deref().and_then(switchable_theme);
             let _ = this.update_in(cx, |this, window, cx| {
-                let mut menu = GpuiContextMenu::new();
-                for (label, icon, value) in [
-                    ("Dark", "modals/settings/moon.svg", "dark"),
-                    ("Light", "modals/settings/sun.svg", "light"),
-                ] {
-                    menu = menu.menu_with_icon_and_check(
-                        label,
-                        icon,
-                        theme == Some(value),
-                        theme.is_none(),
-                        super::actions::action(json!({ "type": "pageTheme", "theme": value })),
-                    );
-                }
+                let light = theme == Some("light");
+                let (label, icon) = page_theme_row(light);
+                let next = if light { "dark" } else { "light" };
+                let menu = GpuiContextMenu::new().menu_with_icon_and_check(
+                    label,
+                    icon,
+                    false,
+                    theme.is_none(),
+                    super::actions::action(json!({ "type": "pageTheme", "theme": next })),
+                );
                 let trigger = PAGE_MORE_MENU_ANCHOR.with(|cell| cell.get());
                 this.native_docs_show_menu(menu, trigger, true, window, cx);
             });
@@ -76,7 +74,7 @@ impl GhostexGpuiApp {
         .detach();
     }
 
-    /// Dark or Light from the page's ⋯ menu.
+    /// Dark theme or Light theme from the page's ⋯ menu.
     pub(crate) fn native_docs_set_page_theme(&mut self, theme: &str, cx: &mut Context<Self>) {
         let Some(surface) = self
             .native_docs

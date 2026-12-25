@@ -45,6 +45,8 @@ struct PendingUndo {
     steps: Vec<SidebarUndoStep>,
     /// A change to Ghostex Flow's lanes, which gxserver takes back (gx_store/flow_lanes.rs).
     lanes: Option<String>,
+    /// Its notice has words of its own, so no later action joins it.
+    alone: bool,
     last_at: Instant,
     shown_at: Option<Instant>,
     /// A key was typed since the action: Cmd+Z belongs to the text again.
@@ -97,9 +99,10 @@ impl crate::GhostexGpuiApp {
         let row = step.sidebar_session_id.clone();
         let Some((id, title)) = STATE.with(|state| {
             let mut state = state.borrow_mut();
-            let merges = state.pending.as_ref().is_some_and(|pending| {
-                pending.lanes.is_none() && pending.last_at.elapsed() < MERGE_WINDOW
-            });
+            let merges = state
+                .pending
+                .as_ref()
+                .is_some_and(|pending| !pending.alone && pending.last_at.elapsed() < MERGE_WINDOW);
             if !merges {
                 state.next_id += 1;
                 let id = state.next_id;
@@ -107,6 +110,7 @@ impl crate::GhostexGpuiApp {
                     id,
                     steps: Vec::new(),
                     lanes: None,
+                    alone: false,
                     last_at: Instant::now(),
                     shown_at: None,
                     typed: false,
@@ -134,14 +138,46 @@ impl crate::GhostexGpuiApp {
         row: Option<String>,
         cx: &mut gpui::Context<Self>,
     ) {
+        self.record_one_undo(Vec::new(), Some(change), text, row, cx);
+    }
+
+    /// The notice for a chat that went to another project (move_to_project.rs): `back` is the
+    /// message that takes it back, and `row` its row there.
+    pub(crate) fn moved_chat_undo_record(
+        &mut self,
+        back: Value,
+        text: String,
+        row: String,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let step = SidebarUndoStep {
+            sidebar_session_id: row.clone(),
+            title: String::new(),
+            verb: None,
+            reverse: vec![back],
+            reopen: None,
+        };
+        self.record_one_undo(vec![step], None, text, Some(row), cx);
+    }
+
+    /// One action with a notice of its own words.
+    fn record_one_undo(
+        &mut self,
+        steps: Vec<SidebarUndoStep>,
+        lanes: Option<String>,
+        text: String,
+        row: Option<String>,
+        cx: &mut gpui::Context<Self>,
+    ) {
         let id = STATE.with(|state| {
             let mut state = state.borrow_mut();
             state.next_id += 1;
             let id = state.next_id;
             state.pending = Some(PendingUndo {
                 id,
-                steps: Vec::new(),
-                lanes: Some(change),
+                steps,
+                lanes,
+                alone: true,
                 last_at: Instant::now(),
                 shown_at: Some(Instant::now()),
                 typed: false,
@@ -232,7 +268,7 @@ impl crate::GhostexGpuiApp {
             return false;
         };
         if let Some(change) = &pending.lanes {
-            self.gx_store_undo_flow_change(Some(change), cx);
+            self.gx_store_undo_chat_place(change, cx);
         }
         STATE.with(|state| state.borrow_mut().replaying = true);
         for step in pending.steps.iter().rev() {

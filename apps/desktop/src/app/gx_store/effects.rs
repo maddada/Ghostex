@@ -164,8 +164,8 @@ impl GhostexGpuiApp {
                     self.flow_space_connectors_changed(cx);
                 }
             }
-            // Ghostex Flow's lanes changed here or on another computer.
-            Effect::FlowLanesChanged => self.gx_store_refresh_flow_lanes(cx),
+            // Where a chat was put changed here or on another computer.
+            Effect::FlowLanesChanged => self.gx_store_read_chat_places(cx),
             effect @ (Effect::ArmAttentionAcknowledge { .. }
             | Effect::ReportAgentActivity { .. }
             | Effect::AcknowledgeCoordinatorThreads { .. }
@@ -185,7 +185,7 @@ impl GhostexGpuiApp {
                 if machine.is_local() {
                     self.navigation_history_refresh(cx);
                     self.gx_store_refresh_cloud_boxes(cx);
-                    self.gx_store_refresh_flow_lanes(cx);
+                    self.gx_store_read_chat_places(cx);
                     self.gx_store_check_security_upgrade_notice(cx);
                     self.check_easy_connect_helper_notice(cx);
                 }

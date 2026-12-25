@@ -590,7 +590,6 @@ impl GhostexGpuiApp {
             self.islands_reconcile(cx);
         }
         if changed {
-            self.islands_list_lone_pages(cx);
             cx.notify();
         }
     }

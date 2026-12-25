@@ -60,6 +60,8 @@ pub struct ActionRequest {
     pub pin: Option<String>,
     /// What a phone asks to change in the mesh, for the app's card.
     pub mesh_change: Option<MeshChange>,
+    /// Until when a paired phone answers this itself ([`ActionRequest::phone_answers_until`]).
+    pub phone_answers_until_ms: Option<u64>,
 }
 
 impl ActionRequest {
@@ -76,6 +78,7 @@ impl ActionRequest {
             nonce: None,
             pin: None,
             mesh_change: None,
+            phone_answers_until_ms: None,
         }
     }
 
@@ -83,6 +86,13 @@ impl ActionRequest {
     pub fn mesh_change(mut self, change: MeshChange) -> Self {
         self.params = serde_json::to_value(&change).unwrap_or_default();
         self.mesh_change = Some(change);
+        self
+    }
+
+    /// A paired phone that is connecting two computers answers this one itself until `until_ms`:
+    /// a hint for the desktop's card, never part of what is approved or by whom.
+    pub fn phone_answers_until(mut self, until_ms: Option<u64>) -> Self {
+        self.phone_answers_until_ms = until_ms;
         self
     }
 
@@ -388,6 +398,7 @@ impl ApprovalStore {
             decided_understanding: Vec::new(),
             pin: action.pin.clone(),
             mesh_change: action.mesh_change.clone(),
+            phone_answers_until_ms: action.phone_answers_until_ms,
         };
         let mut replaced = Vec::new();
         if replace_key.is_some() {

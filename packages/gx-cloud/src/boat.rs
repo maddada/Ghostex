@@ -20,7 +20,7 @@ pub const API_BASE: &str = "https://boat.dev/api/v1";
 const LABEL: &str = "Boat";
 pub const CLAIM_GRANT: &str = "urn:workos:agent-auth:grant-type:claim";
 
-fn url(path: &str) -> String {
+pub(crate) fn url(path: &str) -> String {
     format!("{API_BASE}{path}")
 }
 

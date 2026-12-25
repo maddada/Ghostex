@@ -10,10 +10,7 @@ pub(crate) struct NativeSidebarState {
     /// The Unified sidebar, installed only while Settings › Sidebar selects it
     /// (gx_store/unified_sidebar.rs); the classic snapshot below is still built and kept.
     pub(crate) unified: Option<Arc<super::unified::model::UnifiedSidebarSnapshot>>,
-    /// The lanes of Ghostex Flow while the window shows it (gx_store/lane_list.rs), listed in the
-    /// projects' place (listed.rs).
-    pub(crate) lanes: Option<Arc<NativeSidebarSnapshot>>,
-    /// What stands around that list (gx_store/flow_sidebar.rs, native_sidebar/flow/).
+    /// What only Ghostex Flow has in it (native_sidebar/flow/).
     #[cfg(not(ghostex_web))]
     pub(crate) flow: super::flow::FlowListState,
     /// A dragged project header is over this group, and below its middle when `true`.

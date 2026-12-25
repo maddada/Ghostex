@@ -266,13 +266,17 @@ fn pill(
             .flex_shrink_0()
             .text_color(appearance.primary),
     );
-    item.on_click(cx.listener(move |chat, _, window, cx| {
-        if merged {
-            chat.show_model_menu(bounds.get(), window, cx);
-        } else if kind != "options" || !loading {
-            chat.show_option_menu(kind, bounds.get(), window, cx);
-        }
-    }))
+    item.on_click(
+        cx.listener(move |chat, event: &gpui::ClickEvent, window, cx| {
+            chat.menu_from_pill = !event.is_keyboard();
+            if merged {
+                chat.show_model_menu(bounds.get(), window, cx);
+            } else if kind != "options" || !loading {
+                chat.show_option_menu(kind, bounds.get(), window, cx);
+            }
+            chat.menu_from_pill = false;
+        }),
+    )
     // The pill's own box, which its menu lines up with (4px away, right edges equal). Pinned with
     // insets rather than `size_full`: an absolute child without insets sits at the content start,
     // which equals the pill's edge here only because the pill centres its content; the working

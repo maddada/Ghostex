@@ -411,7 +411,7 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // Settings > Agents' Default model pickers, which only project the model picker for the
         // agent and pick the caller sends (server/agent_default_model_menu.rs).
         "/api/agentDefaultModelMenu" => remote_allowed(path),
-        // The Boost pill's prompt editor and hint on the phone and on a desktop connected to this
+        // The Boost pill's prompt editor on the phone and on a desktop connected to this
         // computer: the prompts this computer adds under its sessions' messages (boosts.rs).
         crate::boosts::BOOSTS_ENDPOINT => remote_allowed(path),
         // CDXC:GhostexDocs 2026-12-18 WHY: the public docs' page list, search and text (docs_site/mod.rs); a desktop or phone connected to this computer reads them like the desktop does.
@@ -485,6 +485,7 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/relocateProject"
         // Move to project takes a chat out of No project (no_project/move_chat.rs): project and session ids and the target project's id.
         | "/api/moveSessionToProject"
+        | "/api/checkProjectMove"
         | "/api/forkSession"
         // Bring back a fork's new turns to its parent conversation (Q5394).
         | "/api/bringBackFork"
@@ -1285,6 +1286,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         "/api/createSecretRequest"
         | "/api/waitSecretRequest"
         | "/api/cancelSecretRequest"
+        | "/api/listSavedSecrets"
+        | "/api/describeSavedSecret"
         | "/api/readSecretProviders"
         | "/api/saveSecretProvider"
         | "/api/removeSecretProvider"

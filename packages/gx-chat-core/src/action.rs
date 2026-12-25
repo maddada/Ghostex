@@ -118,7 +118,6 @@ action_kinds! {
     SetBoostTab => "setBoostTab",
     RefreshBoosts => "refreshBoosts",
     SaveAsBoost => "saveAsBoost",
-    DismissBoostHint => "dismissBoostHint",
     DismissNativeSwitchOffer => "dismissNativeSwitchOffer",
     SetCoordinatorQualityCollapsed => "setCoordinatorQualityCollapsed",
     // A new chat's Coordinator switch, `{on}` (menus/draft_coordinator.rs).
@@ -305,6 +304,8 @@ action_kinds! {
     SwitchToTerminal => "switchToTerminal",
     SelectForkBranch => "selectForkBranch",
     BringBackFork => "bringBackFork",
+    // The way back on a model change's row (`transcript/model_change.rs`).
+    GoBackToModel => "goBackToModel",
 
     // Context.
     ContextEdit => "contextEdit",

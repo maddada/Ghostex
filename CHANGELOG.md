@@ -2,8 +2,18 @@
 
 ## Unreleased
 
+- **Ghostex Flow has Classic's sidebar, and every project its own strip.** The lanes are gone. The sidebar is the same in both windows, with your projects, groups, menus and dragging. Click a chat to open it in its project's strip, and click a project to go back to what you had open there. Every chat is still there, with its project. Closing an island never closes its chat.
+- **Files, Changes, the Board and Automate in Ghostex Flow stay with the strip's project.** In a worktree's chat they show the worktree, and what you commit in Changes goes there. Commit, Push and Create PR no longer take you out of Flow.
+- **A chat you move to another project stays open in Ghostex Flow** and goes to that project's strip.
+- **A commit message you typed stays with its project** when Changes turns to another one.
+- **Ghostex Flow's pill names the project.** Above the chat box it shows the computer and the project the chat works in, or its worktree.
+- **Hiding a project or a group closes nothing in Ghostex Flow.** What you have open of it keeps its strip.
+- **Submit on a Live page sits with the content.** On the computer it floats in line with the right edge of the cards instead of in the window's corner. It keeps the same spot while you scroll, and the page leaves room for it at the end.
 - **Tips on a Live page's top bar can be read.** The page hid most of them, such as the one on the (i) beside Ask for changes. In the Inbox and Catch up, tips no longer cover the button beside them.
+- **A chat's model no longer changes by accident.** Enter could pick the model the mouse was resting on. Now it picks only one you reached with the arrow keys or by typing. The effort, permission and other lists in the message box work the same way.
+- **You see every model change in the chat.** One line says "Model changed from Opus 5.6 to Haiku 5.5", whoever changed it, with a button to go back. In a coordinator's chat it also warns when the new model is too small for the job.
 - **Files and Changes in Ghostex Flow follow the chat you are in.** They showed the project selected in Ghostex Classic's sidebar. The Project Board and Automate follow it too.
+- **New pane in Ghostex Flow always opens a new pane.** After you quit and opened Ghostex again, it could go to an empty pane you still had, and of two panes with the same view only one came back.
 - **The pink dot goes when you answer from the Inbox or Catch up.** On a chat you had open before, it stayed until you opened that chat again.
 - **Inbox cards say what they ask.** When a finished worker closes, its last lines no longer become cards; its coordinator reads them and asks you only what is still open, in plain words with choices. Cards already made that way leave the Inbox. A question you haven't answered for a day comes back itself, with its choices or its page, and one that is answered or gone never does. Agents that write an unclear card are told how to write it better.
 - **"After your approval" work starts only on a clear yes.** After No, Skip, "Not yet" or a yes with a condition, a coordinator's work now waits on one quiet Inbox card, **Work waits for your yes**. Press **Start** there when you want it. Other answers, like picking a colour or pressing Done, start nothing.
@@ -12,6 +22,9 @@
 - **Windows: text files stay as they were.** Files keeps a file's line ends and encoding when it saves, opens files made by PowerShell, and shows the marks beside changed lines. Text you type in PowerShell is readable on light themes, and chats use Ghostex's own font.
 - **Changes: files with a space in their name can be left out of a commit.** They had no tick box. If Git isn't installed, Changes now says so.
 - **Change Agent access from your phone.** Under Agent access, flip a computer's switch, or add or remove a computer. The change waits until you press Approve in Ghostex on one of your computers. Switches on the phone also show clearly in light and dark themes.
+- **A Live page's theme is one button.** **More > Light theme** in its three-dot menu turns the page light, and reads Dark theme while it is light. It was a switch.
+- **Review rows in the Inbox show no labels like Pictures or Page.** The title has that room now. Only **Not merged** is left, because approving there means the work can go in.
+- **Ghostex in a browser opens Changes and Beads from the side panel button,** as the app does, with a tab for each. The Beads and shield icons at the top are gone. Beads shows when it is on, and the analytics switch is in Settings > About.
 
 ## 14.2.0 - 2026-12-25
 

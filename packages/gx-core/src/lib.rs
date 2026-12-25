@@ -116,8 +116,7 @@ pub use crate::focus::{
     ExternalFocusUpdate, FocusField, FocusOutcome, FocusState,
 };
 pub use crate::inbox_list::{
-    joined_inbox, InboxList, InboxProject, MachineInbox, INBOX_READ_ENDPOINT,
-    INBOX_UPDATE_ENDPOINT,
+    joined_inbox, InboxList, InboxProject, MachineInbox, INBOX_READ_ENDPOINT, INBOX_UPDATE_ENDPOINT,
 };
 pub use crate::inbox_run::{
     InboxMark, InboxPart, InboxRun, InboxRunEntry, InboxRunPhase, InboxRunProject, InboxRunSection,
@@ -245,15 +244,15 @@ pub use crate::sidebar_drag::{
     plan_added_project_placement, plan_added_project_space_membership, plan_manual_order_seed,
     plan_merged_project_move, plan_merged_project_order_write, plan_new_project_placement,
     plan_new_project_space_membership, plan_order_write, plan_pinned_reorder, plan_project_move,
-    plan_project_order_write, plan_section_move, plan_session_drop, plan_session_move,
-    plan_session_place, project_body_drop_command, project_drop_command, project_drop_landing,
-    project_list_end_drop_command, session_place_menu, sidebar_group_membership,
+    plan_project_order_write, plan_section_move, plan_session_drop, plan_session_home,
+    plan_session_move, project_body_drop_command, project_drop_command, project_drop_landing,
+    project_list_end_drop_command, session_place_back_to, sidebar_group_membership,
     sidebar_project_group_order, sidebar_project_order, AddedProjectPlacement,
     NewProjectPlaceChoice, NewProjectPlacement, OrderWrite, OrderWritePlan, PinnedReorder,
     ProjectMovePlan, ProjectWrite, SessionDrop, SessionMovePlan, SessionPlace, SessionPlaceCheck,
-    SessionPlaceLands, SessionPlaceMenu, SessionPlaceProject, SessionPlaceTo,
-    ORDER_WRITE_MESSAGE_TYPES, PROJECT_MOVE_COMMAND_TYPES, PROJECT_ORDER_MESSAGE_TYPE,
-    SESSION_DROP_ZONE_ABOVE, SESSION_DROP_ZONE_BELOW, SESSION_DROP_ZONE_LIST_END,
+    SessionPlaceLands, ORDER_WRITE_MESSAGE_TYPES, PROJECT_MOVE_COMMAND_TYPES,
+    PROJECT_ORDER_MESSAGE_TYPE, SESSION_DROP_ZONE_ABOVE, SESSION_DROP_ZONE_BELOW,
+    SESSION_DROP_ZONE_LIST_END,
 };
 pub use crate::sidebar_menu::{
     agent_launcher_items, agent_launcher_items_with_accounts, agent_logo_color, agent_logo_icons,
@@ -266,8 +265,8 @@ pub use crate::sidebar_menu::{
     MenuSplit, SessionActions, SidebarMenus, ADD_PROJECT_ACTION, CLONE_PROJECT_ON_MACHINE,
     COLLAPSE_ALL_ICON, COMMANDS_ACTION, EXPAND_ALL_ICON, MENU_PANEL_DEV_SERVERS,
     MENU_PANEL_EXTENSIONS, MENU_PANEL_HELP, MENU_PANEL_MESSAGE_TYPE, MENU_PANEL_RESOURCES,
-    NEW_COORDINATOR_ACTION, NEW_ORCHESTRATOR_BENEFITS, SHOW_ONLY_COMPUTERS_LABEL,
-    SHOW_ONLY_TAGGED_LABEL, UNIFIED_TOGGLE_GROUPS_ACTION,
+    NEW_COORDINATOR_ACTION, NEW_ORCHESTRATOR_BENEFITS, SHOW_ONLY_TAGGED_LABEL,
+    UNIFIED_TOGGLE_GROUPS_ACTION,
 };
 /// The one session menu the sidebar row, the chat box ⋯ and the phone's menus all show, and the
 /// project menu built by the same rules (sidebar_menu/layout.rs).

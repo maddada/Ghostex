@@ -15,6 +15,7 @@ use axum::http::StatusCode;
 use serde_json::{json, Map, Value};
 
 use super::lines;
+use super::saved::{self, About};
 use super::store::{
     self, ForwardedSecretTarget, NewSecretRequest, SecretAnswer, SecretKeep, SecretRequestError,
     SecretRequestStatus, SecretReuse,
@@ -32,6 +33,8 @@ pub(crate) const SECRET_REQUEST_ENDPOINTS: &[&str] = &[
     "/api/waitSecretRequest",
     "/api/cancelSecretRequest",
     "/api/answerSecretRequest",
+    saved::LIST_ENDPOINT,
+    saved::DESCRIBE_ENDPOINT,
 ];
 
 /// One `waitSecretRequest` holds the HTTP call at most this long; the CLI asks again until the
@@ -166,7 +169,7 @@ async fn republish(
 /// Resolves the live coordinator chat that owns `(project_id, session_id)`, when it is an open
 /// worker thread, or else the local Lead chat it is linked under (`ghostex lead link`), so a
 /// linked worker's card reaches its Lead the same way a thread's reaches its coordinator. Runs in `spawn_blocking` on request creation so frame emission stays pure in-memory.
-fn resolve_forwarded_target(
+pub(super) fn resolve_forwarded_target(
     paths: &crate::paths::GxserverPaths,
     server_id: &str,
     project_id: &str,
@@ -441,7 +444,18 @@ async fn answer(
         let SecretAnswer::Save(value, keep) = reply else {
             unreachable!()
         };
-        let file = tokio::task::spawn_blocking(move || store::attach(&paths, &value, keep))
+        let about = About {
+            // The name the user gave it; an older app sends none.
+            label: answer
+                .get("label")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            project_id,
+            session_id,
+            ..Default::default()
+        };
+        let file = tokio::task::spawn_blocking(move || store::attach(&paths, &value, keep, about))
             .await
             .map_err(|_| request_error(SecretRequestError::StoreFailed))?
             .map_err(request_error)?;
@@ -526,6 +540,23 @@ pub(crate) async fn handle_secret_request_http(
         "/api/waitSecretRequest" => wait(state, caller, params).await,
         "/api/cancelSecretRequest" => cancel(state, caller, &params).await,
         "/api/answerSecretRequest" => answer(state, caller, params).await,
+        saved::LIST_ENDPOINT | saved::DESCRIBE_ENDPOINT => {
+            let (state, caller) = (state.clone(), caller.clone());
+            let list = endpoint_path == saved::LIST_ENDPOINT;
+            tokio::task::spawn_blocking(move || {
+                if list {
+                    saved::list(&state, &caller, &params)
+                } else {
+                    saved::describe(&state, &caller, &params)
+                }
+            })
+            .await
+            .unwrap_or_else(|_| {
+                Err(DomainStateError::corrupt_state(
+                    "Reading the saved secrets stopped unexpectedly.",
+                ))
+            })
+        }
         _ => Err(DomainStateError::not_found(
             "Unknown secret request endpoint.",
         )),

@@ -19,7 +19,5 @@ pub const OVERVIEW_ROW: f32 = 18.0;
 /// a hairline there.
 pub const OVERVIEW_GAP: f32 = 30.0;
 pub const OVERVIEW_PAD: f32 = 28.0;
-/// The button for one more lane, under the lanes the user made in the overview.
-pub const NEW_LANE_H: f32 = 28.0;
 /// Between two ungrouped chats beside each other in the overview.
 pub const OVERVIEW_CELL_GAP: f32 = 16.0;

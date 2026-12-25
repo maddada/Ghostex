@@ -117,6 +117,10 @@ open_string_enum! {
         /// project's secret files onto a box (`/api/cloudBoxes` `create`, `setAgentLogin` with
         /// `allowed: true`, `projectSettings` with `settings`).
         CloudBoxShareLogins => "cloudBoxShareLogins",
+        /// Run a project's heavy commands on the user's cloud boxes (`ghostex cloud run`, the
+        /// first time in a project; the target is the repository's folder), or raise the daily
+        /// limit of those boxes (the target is `limit`).
+        UseCloudBoxes => "useCloudBoxes",
         // What agents change for the user (server/src/agent_controls/)
         /// Change which agent, model and effort new threads use, or what they do when one runs low.
         ChangeThreadModels => "changeThreadModels",
@@ -265,6 +269,15 @@ pub const STILL_ASKS: &[(SensitiveAction, AsksWhen, &str)] = &[
         AsksWhen::Always,
         "A phone asking to change your mesh or a computer’s Agent access",
     ),
+    /*
+    CDXC:CloudBoxes 2026-12-25 DECISION:
+    User, on which projects an agent may run on the cloud boxes: "ask per project". This line adds to the 2026-11-10 list of what still asks.
+    */
+    (
+        SensitiveAction::UseCloudBoxes,
+        AsksWhen::AgentAsks,
+        "An agent running a project's commands on your cloud boxes (once for each project), or raising their daily limit",
+    ),
 ];
 
 /// The line under the list: what doesn't ask.
@@ -392,6 +405,11 @@ pub struct ApprovalRequest {
     /// ignore it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mesh_change: Option<MeshChange>,
+    /// Until when a paired phone that is connecting two computers answers this itself
+    /// (CDXC:RemotePairing 2026-12-25 in server/src/remote_access/pairing_code.rs): the desktop
+    /// holds its card back until then. It says nothing about who may approve. Older apps ignore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phone_answers_until_ms: Option<u64>,
 }
 
 /// An app that words a server link's ask as one ("Let B link its agents with A?") says so when it

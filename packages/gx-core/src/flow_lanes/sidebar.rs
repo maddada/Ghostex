@@ -37,7 +37,7 @@ impl FlowScope {
 
     /// Whether the picked Space has `lane`, hidden or not. The Active projects tile has every lane,
     /// so opening a chat while it is picked never switches the Space (as in Classic).
-    fn holds(&self, list: &FlowList, lane: &str) -> bool {
+    pub fn holds(&self, list: &FlowList, lane: &str) -> bool {
         self.picked(list).any(|known| known.id == lane)
     }
 

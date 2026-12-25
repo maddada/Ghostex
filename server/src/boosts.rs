@@ -1,5 +1,5 @@
 //! Boosts on gxserver: the prompts the user edited, the user's own Boosts, whether Boosts are on,
-//! the one-time callout, `/api/boosts`, and the block each Boost's prompt adds under a message on
+//! `/api/boosts`, and the block each Boost's prompt adds under a message on
 //! its way to the agent.
 //!
 //! Ghostex's Boosts (names, icons, the prompts Ghostex ships) are gx-chat-core's (`extras::boosts`),
@@ -29,13 +29,16 @@ use crate::domain::DomainStateError;
 use crate::paths::GxserverPaths;
 
 /// `/api/boosts`. Boost operations return the catalog: `{on, hintSeen, boosts: [{id, label,
-/// category, description, prompt, edited, default}], custom: [{id, label, icon, prompt}], icons}`.
+/// category, description, prompt, edited, default, hidden}], custom: [{id, label, icon, prompt}], icons}`.
 /// `op`: `list` (the default), `set` (`id`, `prompt`: a Boost's prompt, Ghostex's or the user's),
 /// `reset` (`id`), `hintSeen`, `setOn` (`on`), `addCustom` (`label`, `icon`, `prompt`; answers the
 /// new one's id as `added`), `updateCustom` (`id`, any of `label`, `icon`, `prompt`),
 /// `deleteCustom` (`id`) and `moveCustom` (`id`, `to`: its new index).
 /// `getTriageSources`, `setTriageSources` (`sources`), and `markTriageRead` (`source`,
 /// `timestamp` in Unix seconds) return `{sources, lastRead}` for the requested `workspace`.
+///
+/// CDXC:Boosts 2026-12-25 WHY:
+/// The one-time Boosts hint was removed (the user's words are in gx-chat-core `extras/boosts.rs`), but an app or phone from before then still draws it unless the answer says it was seen, and still sends `hintSeen` when it is closed. So every answer says `hintSeen: true` and that `op` changes nothing. The value saved in boosts.json is not read, only written back as it was.
 pub const BOOSTS_ENDPOINT: &str = "/api/boosts";
 
 const LEGACY_TRIAGE: &str = "triage-messages";
@@ -47,7 +50,8 @@ struct Saved {
     prompts: Map<String, Value>,
     custom: Vec<CustomBoost>,
     off: bool,
-    hint_seen: bool,
+    /// The removed hint's saved value, carried through writes untouched.
+    old_hint_seen: Option<Value>,
     triage_sources: Vec<String>,
     triage_last_read: BTreeMap<String, BTreeMap<String, u64>>,
     /// The number the next user's Boost's id ended with before ids were random; kept in the file
@@ -110,7 +114,7 @@ fn saved_from(value: Value) -> Saved {
             .unwrap_or(custom.len() as u64 + 1),
         custom,
         off: value.get("on") == Some(&Value::Bool(false)),
-        hint_seen: value.get("hintSeen") == Some(&Value::Bool(true)),
+        old_hint_seen: value.get("hintSeen").cloned(),
         triage_sources: value
             .get("triageSources")
             .and_then(|sources| serde_json::from_value(sources.clone()).ok())
@@ -127,17 +131,19 @@ fn saved_from(value: Value) -> Saved {
 }
 
 fn write(paths: &GxserverPaths, saved: &Saved) -> std::io::Result<()> {
-    let text = serde_json::to_string_pretty(&json!({
+    let mut contents = json!({
         "prompts": saved.prompts,
         "custom": saved.custom,
         "on": !saved.off,
-        "hintSeen": saved.hint_seen,
         "next": saved.next,
         "triageSources": saved.triage_sources,
         "triageLastRead": saved.triage_last_read,
         "aliases": saved.aliases,
-    }))
-    .unwrap_or_default();
+    });
+    if let Some(seen) = &saved.old_hint_seen {
+        contents["hintSeen"] = seen.clone();
+    }
+    let text = serde_json::to_string_pretty(&contents).unwrap_or_default();
     let path = file(paths);
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
@@ -285,8 +291,10 @@ pub(crate) fn mention_choices(paths: &GxserverPaths) -> Vec<Value> {
     if saved.off {
         return Vec::new();
     }
+    let boxes = crate::cloud_boxes::can_run(paths);
     BOOSTS
         .iter()
+        .filter(|boost| !hidden(boost, boxes))
         .map(|boost| {
             json!({
                 "label": boost.label,
@@ -306,10 +314,19 @@ pub(crate) fn mention_choices(paths: &GxserverPaths) -> Vec<Value> {
         .collect()
 }
 
-fn listing(saved: &Saved) -> Value {
+/// The Boosts that need a cloud box service (gx-chat-core's `boosts.rs`).
+const CLOUD_BOX_BOOSTS: [&str; 1] = ["cloud-box"];
+
+/// Whether a Boost can't do anything here now, so no menu shows it.
+fn hidden(boost: &Boost, boxes: bool) -> bool {
+    !boxes && CLOUD_BOX_BOOSTS.contains(&boost.id)
+}
+
+fn listing(paths: &GxserverPaths, saved: &Saved) -> Value {
+    let boxes = crate::cloud_boxes::can_run(paths);
     json!({
         "on": !saved.off,
-        "hintSeen": saved.hint_seen,
+        "hintSeen": true,
         "boosts": BOOSTS.iter().map(|boost| {
             let prompt = edited(saved, boost);
             json!({
@@ -321,6 +338,7 @@ fn listing(saved: &Saved) -> Value {
                 "prompt": prompt.as_deref().unwrap_or(boost.prompt),
                 "edited": prompt.is_some(),
                 "default": boost.prompt,
+                "hidden": hidden(boost, boxes),
             })
         }).collect::<Vec<_>>(),
         "custom": saved.custom,
@@ -425,7 +443,7 @@ pub(crate) fn handle(
     })?;
     let mut added = None;
     match op {
-        "list" => return Ok(listing(&saved)),
+        "list" => return Ok(listing(paths, &saved)),
         "getTriageSources" => return Ok(triage_state(&saved, workspace)),
         "setTriageSources" => {
             let sources = params
@@ -495,11 +513,9 @@ pub(crate) fn handle(
                 saved.prompts.remove(LEGACY_TRIAGE);
             }
         }
-        "hintSeen" => saved.hint_seen = true,
+        "hintSeen" => {}
         "setOn" => {
             saved.off = params.get("on") != Some(&Value::Bool(true));
-            // Turning Boosts off is a choice about them: the callout has nothing to point at.
-            saved.hint_seen = true;
         }
         "addCustom" => {
             let boost = CustomBoost {
@@ -549,7 +565,7 @@ pub(crate) fn handle(
     if matches!(op, "setTriageSources" | "markTriageRead") {
         return Ok(triage_state(&saved, workspace));
     }
-    let mut answer = listing(&saved);
+    let mut answer = listing(paths, &saved);
     if let Some(id) = added {
         answer["added"] = json!(id);
     }

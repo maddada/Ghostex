@@ -120,7 +120,8 @@ pub(crate) fn parse_process_rows(ps_output: &str) -> Vec<ProcessRow> {
     rows
 }
 
-/// PID of the daemon that owns `session_name`, read from the process table.
+/// PID of this gxserver's daemon that owns `session_name`, read from the process table. A process of
+/// the same name that is another gxserver's is passed over (process_owner.rs).
 ///
 /// CDXC:ZmxWireGeneration 2026-08-23: `zmx run <name> -d` keeps its argv across
 /// daemonization, so the owning process identifies itself without answering any
@@ -131,7 +132,10 @@ pub(crate) fn parse_process_rows(ps_output: &str) -> Vec<ProcessRow> {
 pub(crate) fn find_zmx_daemon_process_id(ps_output: &str, session_name: &str) -> Option<i64> {
     zmx_daemon_processes(ps_output)
         .into_iter()
-        .find_map(|(pid, name)| (name == session_name).then_some(pid))
+        .find_map(|(pid, name)| {
+            (name == session_name && !super::process_owner::belongs_to_another_server(pid))
+                .then_some(pid)
+        })
 }
 
 /// Every `zmx run <name>` daemon in the process table as (pid, session name), whichever zmx binary started it.

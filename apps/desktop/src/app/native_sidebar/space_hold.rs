@@ -59,12 +59,8 @@ impl GhostexGpuiApp {
         cx.notify();
     }
 
-    /// Whether `source` is a chat, or the lane that is just one.
+    /// Whether `source` is a chat.
     fn opens_held_space(&self, source: &SidebarDrag) -> bool {
-        #[cfg(not(ghostex_web))]
-        if source.kind == super::flow::LANE_DRAG {
-            return self.gx_store_flow_lane_is_own(&source.id);
-        }
         source.kind == "session" && !source.panes_only
     }
 

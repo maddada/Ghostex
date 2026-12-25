@@ -405,15 +405,6 @@ impl GhostexGpuiApp {
         if !self.gx_store_sidebar_list_ready() {
             return;
         }
-        // Ghostex Flow brings the row of a chat made here on screen itself (flow_new_chats.rs).
-        #[cfg(not(ghostex_web))]
-        if self.islands_on() {
-            let arrivals = &mut self.gx_store.draft_arrivals;
-            arrivals.unified.reset();
-            arrivals.project.reset();
-            arrivals.project_created.reset();
-            return;
-        }
         let now_ms = web_time::SystemTime::now()
             .duration_since(web_time::UNIX_EPOCH)
             .map(|elapsed| elapsed.as_millis() as u64)

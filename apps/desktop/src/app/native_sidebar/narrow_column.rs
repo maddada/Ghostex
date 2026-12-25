@@ -2,7 +2,6 @@
 //! project in Classic (gx_store/narrow_column.rs), and the body row's sidebar while it opens and
 //! shuts, in which the column turns into the list.
 
-use ghostex_gx_core::flow_lanes::flow_lane_of_group;
 use ghostex_gx_core::{FoldedStatus, HOME_SPACE_ID, ProjectKey};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -288,28 +287,6 @@ impl GhostexGpuiApp {
             }
             Entry::Group(group) => group,
         };
-        if let Some(lane) = flow_lane_of_group(&group).map(str::to_string) {
-            let list = self.gx_store_flow_list();
-            let chat = list.as_ref().and_then(|list| {
-                let lane = list.lane(&lane)?;
-                let row = |chat: &ghostex_gx_core::flow_lanes::FlowChat| {
-                    Some(chat.row.as_ref()?.sidebar_session_id.clone())
-                };
-                let last = || {
-                    let chats = lane.chats.iter().filter(|chat| chat.row.is_some());
-                    row(chats.max_by_key(|chat| chat.last_used_ms)?)
-                };
-                lane.coordinator.as_ref().and_then(row).or_else(last)
-            });
-            if let Some(list) = &list {
-                self.gx_store_show_flow_lane(list, Some(&lane), cx);
-            }
-            match chat {
-                Some(chat) => self.open_column_chat(&chat, window, cx),
-                None => self.float_sidebar_list_at(Some(group), cx),
-            }
-            return;
-        }
         self.gx_store_leave_home_for_column(cx);
         let own_line = self.gx_store.sidebar_list.model().view().group(&group);
         let own_line = own_line.and_then(|group| {

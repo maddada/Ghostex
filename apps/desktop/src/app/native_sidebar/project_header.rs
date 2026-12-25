@@ -20,8 +20,7 @@ pub(super) const PROJECT_HEADER_CHEVRON_GUTTER: f32 = 18.0;
 /// How far the header box reaches left of where its parent places a row: the chevron slot minus the old 3px side margin, so the icon and name stay where they were.
 pub(super) const PROJECT_HEADER_CHEVRON_INSET: f32 = PROJECT_HEADER_CHEVRON_GUTTER - 3.0;
 
-/// What the header of a lane of Ghostex Flow (flow/lane_header.rs) or of a chat on its own line
-/// (own_line.rs) has that a project's has not.
+/// What the header of a chat on its own line (own_line.rs) has that a project's has not.
 pub(super) struct LaneHeader {
     pub(super) view: Arc<ghostex_gx_core::LaneView>,
     /// The session the header stands for, a sidebar session id.
@@ -105,11 +104,7 @@ impl GhostexGpuiApp {
             .as_ref()
             .map(|_| super::chief_row_view::HOME_LABEL.to_string());
         let hovered = self.native_sidebar.hovered_group.as_ref() == Some(&id);
-        #[cfg(not(ghostex_web))]
-        let of_flow = self.lane_header(group, hovered, appearance, cx);
-        #[cfg(ghostex_web)]
-        let of_flow: Option<LaneHeader> = None;
-        let mut lane = of_flow.or_else(|| self.own_line_header(group, hovered, appearance, cx));
+        let mut lane = self.own_line_header(group, hovered, appearance, cx);
         // None at all in a Space whose tile shows its first project's icon, so the names line up
         // at the left, as with Project icons off (CDXC:Spaces 2026-12-22 in gx-protocol space_icon.rs).
         // What a lane has instead is its tile; Home's two rows in Ghostex Flow have Classic's.
@@ -403,6 +398,7 @@ impl GhostexGpuiApp {
             .map(|lane| std::mem::replace(&mut lane.mark, div().into_any_element()));
         let lane_menu = lane.as_ref().map(|lane| lane.menu.clone());
         let open_lane = lane.as_ref().map(|lane| lane.open.clone());
+        let is_folded = group.collapsed;
         // Where this header (or its pinned copy) was painted: its menus hang below it (menus.rs).
         let header_bounds = Rc::new(Cell::new(None::<gpui::Bounds<gpui::Pixels>>));
         // CDXC:Projects 2026-09-18 DECISION:
@@ -773,17 +769,7 @@ impl GhostexGpuiApp {
                                             );
                                         } else if let Some(command) = &command {
                                             let command = command.clone();
-                                            if command["type"] == "flowMenu" {
-                                                app.handle_native_sidebar_action(
-                                                    &super::actions::NativeSidebarAction {
-                                                        command,
-                                                    },
-                                                    window,
-                                                    cx,
-                                                );
-                                            } else {
-                                                app.dispatch_native_sidebar_ui(command, cx);
-                                            }
+                                            app.dispatch_native_sidebar_ui(command, cx);
                                         }
                                     },
                                 ))
@@ -818,6 +804,10 @@ impl GhostexGpuiApp {
                 cx.listener(move |app, event: &gpui::ClickEvent, window, cx| {
                     cx.stop_propagation();
                     let Some(open) = &open_lane else {
+                        #[cfg(not(ghostex_web))]
+                        if app.islands_go_to_project(&id, cx) && !is_folded {
+                            return;
+                        }
                         let toggle = json!({"type": "toggleGroup", "groupId": id});
                         app.dispatch_native_sidebar_ui(toggle, cx);
                         return;

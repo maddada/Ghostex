@@ -60,7 +60,9 @@ impl GhostexGpuiApp {
             git_provider: self.git_active_provider(),
         };
         let target = self.changes_target_for_active_project();
-        let preset = self.native_changes_preset.take();
+        // It waits until the project it is about is the one shown.
+        let is_for = |preset: &mut ChangesPreset| preset.is_for(target.as_ref());
+        let preset = self.native_changes_preset.take_if(is_for);
         let changed = view.update(cx, |view, cx| view.sync(target, info, preset, window, cx));
         if changed {
             window.render_view_this_frame(view.entity_id());
@@ -133,6 +135,7 @@ impl GhostexGpuiApp {
                 scope: crate::app::native_changes::ChangesScope::AgainstMain,
                 action: None,
                 reveal: paths.first().cloned(),
+                project_key: None,
             }),
             cx,
         );

@@ -1,13 +1,12 @@
 //! Where the user put chats in Ghostex Classic's list: read from this computer's gxserver, handed to
-//! gx-core with the rest of the list's inputs, and changed there. While the window shows Ghostex
-//! Flow its lanes have the same places (flow_lanes.rs) and this rests.
+//! gx-core with the rest of the list's inputs, and changed there. The strips of Ghostex Flow are
+//! worked out from the same places (flow_lanes.rs).
 
 use std::sync::Arc;
 
 use ghostex_gx_core::flow_lanes::{FlowDocument, FlowEditContext};
 use ghostex_gx_core::{
-    SessionPlace, SessionPlaceLands, SessionPlaceMenu, SessionPlaceTo, plan_session_drop,
-    plan_session_place, session_place_menu,
+    SessionPlace, SessionPlaceLands, plan_session_drop, plan_session_home, session_place_back_to,
 };
 use serde_json::{Value, json};
 
@@ -60,17 +59,14 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         #[cfg(not(ghostex_web))]
-        {
-            self.gx_store_sign_ins_read(answer, cx);
-            if self.gx_store.flow_lanes.running() {
-                return;
-            }
-        }
+        self.gx_store_sign_ins_read(answer, cx);
         let wire = answer.get("flowLanes");
         let is_newest = self.gx_store.chat_places.request == request;
         if let Some(wire) = wire.filter(|_| is_newest) {
             self.gx_store_set_chat_places(Some(FlowDocument::from_wire(wire)), cx);
         }
+        #[cfg(not(ghostex_web))]
+        self.flow_space_read_accounts(cx);
     }
 
     pub(super) fn gx_store_set_chat_places(
@@ -83,6 +79,8 @@ impl GhostexGpuiApp {
             return;
         }
         host.chat_places = places.map(Arc::new);
+        #[cfg(not(ghostex_web))]
+        self.gx_store_flow_places_changed(cx);
         // The list may be in the middle of being built.
         self.gx_store.sidebar_list.mark_dirty();
         cx.spawn(async move |this, cx| {
@@ -100,18 +98,34 @@ impl GhostexGpuiApp {
             token: "shown",
             ..FlowEditContext::default()
         };
+        // Said before the list changes: once the chat is home there is no way home.
+        let says = self.gx_store_chat_place_words(&place);
         match places.apply(&place.edits, &place.names, &context) {
             Ok(applied) => self.gx_store_set_chat_places(Some(applied.document), cx),
             Err(reason) => return self.gx_store_chat_not_moved(&reason, cx),
         }
         let change = json!({ "edits": place.edits, "names": place.names });
-        // gxserver's words are Ghostex Flow's, and there are no lanes here.
-        let own_line = !matches!(place.lands, SessionPlaceLands::On(_));
-        let says = own_line.then(|| ghostex_i18n::tr("On its own line").to_string());
-        self.gx_store_send_chat_place(change, Some((place.row, says)), cx);
+        self.gx_store_send_chat_place(change, Some((Some(place.row), says)), cx);
     }
 
-    fn gx_store_chat_places(&self) -> Option<Arc<FlowDocument>> {
+    /// What the notice says. gxserver's words are Ghostex Flow's, and there are no lanes here.
+    ///
+    /// CDXC:Sidebar 2026-12-25 DECISION: User (Q2817): dragging says "Shown under" instead of "Moved to", because the chat keeps working in its own project.
+    fn gx_store_chat_place_words(&self, place: &SessionPlace) -> Option<String> {
+        let SessionPlaceLands::On(group) = &place.lands else {
+            return Some(ghostex_i18n::tr("On its own line").to_string());
+        };
+        let title = self.gx_store.sidebar_list.model().group_title(group)?;
+        let home = self.gx_store_chat_home(&place.row);
+        let words = if home.is_some_and(|home| home.lands == place.lands) {
+            ghostex_i18n::tr_args("Back in {project}", &[("project", title)])
+        } else {
+            ghostex_i18n::tr_args("Shown under {project}", &[("project", title)])
+        };
+        Some(words)
+    }
+
+    pub(super) fn gx_store_chat_places(&self) -> Option<Arc<FlowDocument>> {
         let inputs = &self.gx_store.sidebar_list.last_inputs;
         inputs.host.chat_places.clone()
     }
@@ -121,10 +135,12 @@ impl GhostexGpuiApp {
         self.gx_store_send_chat_place(json!({ "undo": id }), None, cx);
     }
 
-    fn gx_store_send_chat_place(
+    /// `undo_beside`: the change is undone from a notice beside this sidebar row, which says this or
+    /// what gxserver calls the change.
+    pub(super) fn gx_store_send_chat_place(
         &mut self,
         change: Value,
-        undo_beside: Option<(String, Option<String>)>,
+        undo_beside: Option<(Option<String>, Option<String>)>,
         cx: &mut gpui::Context<Self>,
     ) {
         let request = self.gx_store.chat_places.next_request();
@@ -137,7 +153,7 @@ impl GhostexGpuiApp {
                     if let (Some((row, says)), Some(id), Some(said)) =
                         (undo_beside, text("edit"), text("text"))
                     {
-                        this.lanes_undo_record(id, says.unwrap_or(said), Some(row), cx);
+                        this.lanes_undo_record(id, says.unwrap_or(said), row, cx);
                     }
                 }
                 Err(error) => {
@@ -149,7 +165,7 @@ impl GhostexGpuiApp {
         .detach();
     }
 
-    fn gx_store_chat_not_moved(&mut self, reason: &str, cx: &mut gpui::Context<Self>) {
+    pub(super) fn gx_store_chat_not_moved(&mut self, reason: &str, cx: &mut gpui::Context<Self>) {
         self.dispatch_gpui_workspace_action_toast("error", "Couldn't move the chat", reason, cx);
     }
 
@@ -173,93 +189,50 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// The menu's `{type: "placeSession", sessionId, group}` for Show under project, `ownLine` in
-    /// place of `group` for its own line, and neither for Back to.
+    /// The menu's `{type: "placeSession", sessionId}`: back with its own project.
     pub(crate) fn gx_store_place_session(&mut self, command: &Value, cx: &mut gpui::Context<Self>) {
-        let list = &self.gx_store.sidebar_list;
-        let to = match (command["group"].as_str(), command["ownLine"] == true) {
-            (Some(group), _) => SessionPlaceTo::Under(group),
-            (None, true) => SessionPlaceTo::OwnLine,
-            (None, false) => SessionPlaceTo::Home,
-        };
-        let place = command["sessionId"].as_str().and_then(|session_id| {
-            plan_session_place(
-                &self.gx_store.core,
-                &list.last_inputs,
-                list.model(),
-                session_id,
-                to,
-            )
-        });
+        let place = command["sessionId"]
+            .as_str()
+            .and_then(|session_id| self.gx_store_chat_home(session_id));
         if let Some(place) = place {
             self.gx_store_put_chat(place, cx);
         }
     }
 
-    /// A chat's menu with where else it can stand: with another project, on a line of its own, or
-    /// back with its own project.
+    fn gx_store_chat_home(&self, session_id: &str) -> Option<SessionPlace> {
+        let list = &self.gx_store.sidebar_list;
+        let core = &self.gx_store.core;
+        plan_session_home(core, &list.last_inputs, list.model(), session_id)
+    }
+
+    /// The menu of a chat that was dragged elsewhere, with Back to its own project.
     ///
-    /// CDXC:Sidebar 2026-12-24 WHY: Move to project, the row above, really moves the chat, and these only change where it stands. So they are a part of the menu of their own and the page of projects says it. Ghostex Flow has Move to lane instead.
-    /// SEE-ALSO: apps/mobile/app/src/contract/chatPlaces.ts and the phone's long press.
+    /// CDXC:ContextMenus 2026-12-25 DECISION: User (Q2823, "Only Move to project, inside More"), of Show under project and Its own line: "I feel there's too many options now". Both went; dragging still does them, and Back to shows after a drag. Supersedes the rows of 2026-12-24.
     pub(crate) fn gx_store_with_place_rows(
         &self,
         session_id: &str,
         mut rows: Vec<Value>,
     ) -> Vec<Value> {
-        #[cfg(not(ghostex_web))]
-        if self.gx_store.flow_lanes.running() {
-            return rows;
-        }
         if rows.is_empty() {
             return rows;
         }
         let list = &self.gx_store.sidebar_list;
-        let SessionPlaceMenu {
-            projects,
-            back_to,
-            can_have_own_line,
-        } = session_place_menu(
-            &self.gx_store.core,
-            &list.last_inputs,
-            list.model(),
-            session_id,
-        );
-        let row = |label: String, icon: &str, own_line: bool| {
-            let command =
-                json!({ "type": "placeSession", "sessionId": session_id, "ownLine": own_line });
-            json!({ "label": label, "icon": icon, "command": command })
-        };
-        let under = projects.into_iter().map(|project| {
-            let command = json!({ "type": "placeSession", "sessionId": session_id, "group": project.group_id });
-            json!({ "label": project.title, "suffix": project.computer, "icon": "folder", "command": command })
-        });
-        let mut page =
-            vec![json!({ "label": ghostex_i18n::tr("Changes only its place"), "heading": true })];
-        page.extend(under);
-        let under = (page.len() > 1).then(|| {
-            json!({
-                "label": ghostex_i18n::tr("Show under project"),
-                "icon": "corner-down-right",
-                "presentation": "page",
-                "children": page,
-            })
-        });
-        let back = back_to.map(|to| {
-            let label = ghostex_i18n::tr_args("Back to {lane}", &[("lane", &to)]);
-            row(label, "arrow-back-up", false)
-        });
-        let own =
-            can_have_own_line.then(|| row("Its own line".to_string(), "layout-board-split", true));
-        let after = |name: &str| rows.iter().position(|row| row["label"] == name);
-        let park = after("Move to project").or_else(|| after("Park"));
-        let at = park.or_else(|| after("Unpark"));
-        let at = at.map_or(rows.len(), |at| at + 1);
-        let mut places: Vec<Value> = back.into_iter().chain(under).chain(own).collect();
-        if places.is_empty() {
+        let core = &self.gx_store.core;
+        let Some(home) = session_place_back_to(core, &list.last_inputs, list.model(), session_id)
+        else {
             return rows;
-        }
+        };
+        let after = |name: &str| rows.iter().position(|row| row["label"] == name);
+        let above = ["Move to Project", "Park", "Unpark"];
+        let at = above.into_iter().find_map(after);
+        let at = at.map_or(rows.len(), |at| at + 1);
         let line = json!({ "separator": true });
-        places.insert(0, line.clone());
+        let back = json!({
+            "label": ghostex_i18n::tr_args("Back to {lane}", &[("lane", &home)]),
+            "icon": "arrow-back-up",
+            "command": { "type": "placeSession", "sessionId": session_id },
+        });
+        let mut places = vec![line.clone(), back];
         if rows.get(at).is_some_and(|next| next["separator"] != true) {
             places.push(line);
         }
