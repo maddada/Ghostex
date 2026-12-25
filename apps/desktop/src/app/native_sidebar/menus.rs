@@ -1,4 +1,5 @@
 mod panels;
+mod row_hint;
 
 use super::{
     actions::NativeSidebarAction,
@@ -590,8 +591,9 @@ impl GhostexGpuiApp {
                         previous_focus,
                         trigger: toggle.map(|(trigger, _)| trigger),
                         scale,
-                        // CDXC:Tooltips 2026-10-17 DECISION: User (2026-09-15): no tooltip may show while a context menu is open; the suppression is held for as long as the menu is. The one exception, the user's choice on 2026-10-17 ("real tooltip"): the (i) beside New Orchestrator… shows its benefits as a real tooltip while the menu is open, so the suppression is lifted only while the pointer is on that (i) (`set_native_sidebar_menu_info_hover` in agent_launcher_menu.rs). Every other tooltip stays hidden while a menu is open.
+                        // CDXC:Tooltips 2026-10-17 DECISION: User (2026-09-15): no tooltip may show while a context menu is open; the suppression is held for as long as the menu is. The one exception, the user's choice on 2026-10-17 ("real tooltip"): the (i) beside New Orchestrator… shows its benefits as a real tooltip while the menu is open, so the suppression is lifted only while the pointer is on that (i) (`set_native_sidebar_menu_info_hover` in agent_launcher_menu.rs). A row's own hint is the other (CDXC:Tooltips 2026-12-26 in menus/row_hint.rs). Every other tooltip stays hidden while a menu is open.
                         tooltips: Some(Root::suppress_tooltips(window, cx)),
+                        hinted: None,
                         region,
                         rail,
                         opened_at: web_time::Instant::now(),
@@ -659,6 +661,9 @@ impl GhostexGpuiApp {
         if let Some(menu) = self.native_sidebar.menu.take() {
             cx.defer(move |cx| {
                 let _ = menu.window.update(cx, |_, window, cx| {
+                    if menu.hinted.is_some() {
+                        Root::hide_tooltip(window, cx);
+                    }
                     if let Some(focus) = menu.previous_focus {
                         focus.focus(window, cx);
                     }
@@ -674,6 +679,9 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         if let Some(menu) = self.native_sidebar.menu.take() {
+            if menu.hinted.is_some() {
+                Root::hide_tooltip(window, cx);
+            }
             if let Some(focus) = menu.previous_focus {
                 focus.focus(window, cx);
             }
