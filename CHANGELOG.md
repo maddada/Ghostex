@@ -10,6 +10,7 @@
 - **Automations, reminders and Spaces on the phone.** Create, edit and delete automations and Spaces there, and cancel the reminders agents set. Red and grey texts have their colors again, and the Codex logo shows on light themes.
 - **Windows: text files stay as they were.** Files keeps a file's line ends and encoding when it saves, opens files made by PowerShell, and shows the marks beside changed lines. Text you type in PowerShell is readable on light themes, and chats use Ghostex's own font.
 - **Changes: files with a space in their name can be left out of a commit.** They had no tick box. If Git isn't installed, Changes now says so.
+- **Change Agent access from your phone.** Under Agent access, flip a computer's switch, or add or remove a computer. The change waits until you press Approve in Ghostex on one of your computers. Switches on the phone also show clearly in light and dark themes.
 
 ## 14.2.0 - 2026-12-25
 
