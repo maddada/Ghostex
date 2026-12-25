@@ -3163,8 +3163,8 @@ Code. From the CLI: `ghostex side-chat start
 "<question>" --session <session>`, `ghostex side-chat list`, `ghostex side-chat
 bring-back --session <side chat>` and `ghostex side-chat delete --session <side chat>`.
 On the desktop, the left end of that strip shows where a running chat's session
-runs: one pill with the computer's icon and short name and the project on its left and
-the branch on its right (a fork icon in a worktree). Hover it for the details, headed
+runs: one pill with the computer's icon and the project on its left and the
+branch on its right (a fork icon in a worktree). Hover it for the details, headed
 by the project and the computer's icon and name (every computer goes by its own
 name, the one you're on too, or Cloud Box): the Cloud Box, the worktree, the
 branch with its lines changed, uncommitted files, commits ahead and behind, the
@@ -3184,10 +3184,11 @@ within a second or two, also after a `git switch` in a terminal. A folder that
 is on no branch (a detached HEAD) reads "No branch" there, and the list brings
 it back onto one. When the strip
 is crowded, the other pills drop their labels first, then this pill shortens its
-texts and then drops the computer's name and the project. A new chat shows its worktree tray
-instead. The phone has the same pill: tap the branch half for the list, and the project
-half (or hold either half) for the details. While the phone's list is set to Ghostex Flow, the pill
-names the computer and the chat's lane instead: tap the computer for the same details, or the lane
+texts and then drops the project. A new chat shows its worktree tray instead.
+The phone has the same pill: tap the branch half for the list, and the project
+half (or hold either half) for the details. In Ghostex Flow the pill names the computer and the
+chat's lane instead, without the project and the branch, also on a phone whose list is set to Ghostex Flow.
+On the computer its details leave the folder and the branch out; on the phone tap the computer for the details, or the lane
 for its coordinator, projects, chats, threads and computers, and to move the chat to another lane.
 Claude panels such as `/status` and `/usage` show as clickable tabs, tables and
 usage meters instead of terminal text.

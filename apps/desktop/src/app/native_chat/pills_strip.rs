@@ -773,7 +773,9 @@ impl NativeChatView {
     /// Whether the strip is up with the where pill naming the project: a tier that keeps the
     /// project (`WhereTier::Icon` drops it) and a project to name.
     pub(super) fn where_pill_project_in_strip(&self) -> bool {
-        self.pills_strip_shown()
+        // In Ghostex Flow the pill names the lane.
+        !self.config.in_flow
+            && self.pills_strip_shown()
             && self.pills_strip.plan.borrow().where_tier != super::where_pill::WhereTier::Icon
             && self.where_pill().is_some_and(|pill| {
                 pill["project"]

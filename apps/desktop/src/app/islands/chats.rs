@@ -15,7 +15,9 @@ use super::saved::Listing;
 use super::stage::Face;
 use crate::app::helpers::*;
 use crate::app::model::*;
-use crate::app::native_chat::state::{NativeChatConfig, NativeChatEvent, NativeChatView};
+use crate::app::native_chat::state::{
+    FlowPillLane, NativeChatConfig, NativeChatEvent, NativeChatView,
+};
 use crate::app::native_sidebar::status::{
     APPROVAL_COLOR, ATTENTION_COLOR, QUESTION_COLOR, WORKING_COLOR, background_work_color,
 };
@@ -494,6 +496,39 @@ impl GhostexGpuiApp {
                 shown: false,
             },
         );
+        self.name_lane_of_chat(id, cx);
+    }
+
+    /// Tells every chat the lane it is in, for its where pill.
+    pub(super) fn islands_name_lanes(&mut self, cx: &mut Context<Self>) {
+        for id in self.islands.chats.keys().copied().collect::<Vec<_>>() {
+            self.name_lane_of_chat(id, cx);
+        }
+    }
+
+    fn name_lane_of_chat(&self, id: ContentId, cx: &mut Context<Self>) {
+        let Some((chat, session)) = self
+            .islands
+            .chats
+            .get(&id)
+            .zip(self.islands.contents.key(id))
+        else {
+            return;
+        };
+        let list = self.gx_store_flow_list();
+        let lane = self
+            .gx_store_flow_lane_of(session)
+            .flatten()
+            .and_then(|lane| {
+                let lane = list.as_ref()?.lane(&lane)?;
+                let lead = lane.coordinator.as_ref();
+                Some(FlowPillLane {
+                    name: lane.name.clone(),
+                    has_coordinator: lead.is_some_and(|lead| lead.is_coordinator),
+                })
+            });
+        chat.view
+            .update(cx, |view, cx| view.set_flow_lane(lane, cx));
     }
 
     /// An island chat's host action. Most go through the Agents chat's own switch, which resolves
