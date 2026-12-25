@@ -4,7 +4,10 @@ use super::mesh::{Shown, Target, call, group_of};
 use super::*;
 use crate::app::{
     model::GpuiRemoteGxserverRequestTarget,
-    owner_security::{mesh_sign::change_saved_note, re_added},
+    owner_security::{
+        mesh_sign::{SavedNote, change_saved_note},
+        re_added,
+    },
 };
 use std::{
     collections::HashSet,
@@ -40,7 +43,6 @@ pub(super) struct Saved {
 /// This run's part of what [`remember`] notes.
 #[derive(Default)]
 struct Run {
-    looked: bool,
     connected: HashSet<String>,
     uninvited: HashSet<String>,
 }
@@ -51,53 +53,89 @@ fn run() -> std::sync::MutexGuard<'static, Run> {
     RUN.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// The user connected `machine` here.
-pub(super) fn connected_here(machine: &str) {
-    let mut run = run();
-    run.uninvited.remove(machine);
-    run.connected.insert(machine.to_owned());
+/// The user added or connected `machine` here. Every way of adding one in this app says so: an
+/// entry nobody said it of came by itself.
+pub(crate) fn connected_here(machine: &str, cx: &gpui::App) {
+    {
+        let mut run = run();
+        run.uninvited.remove(machine);
+        run.connected.insert(machine.to_owned());
+    }
+    let machine = machine.to_owned();
+    note_saved(cx, move |note| {
+        note.uninvited.retain(|one| *one != machine);
+        if let Some(known) = &mut note.known
+            && !known.contains(&machine)
+        {
+            known.push(machine);
+        }
+    });
 }
 
 /// `machine` asked to be saved here, and nobody approved that in this app.
-pub(super) fn came_by_itself(machine: &str) {
-    let mut run = run();
-    if !run.connected.contains(machine) {
+pub(super) fn came_by_itself(machine: &str, cx: &gpui::App) {
+    {
+        let mut run = run();
+        if run.connected.contains(machine) {
+            return;
+        }
         run.uninvited.insert(machine.to_owned());
     }
+    let machine = machine.to_owned();
+    note_saved(cx, move |note| {
+        if !note.uninvited.contains(&machine) {
+            note.uninvited.push(machine);
+        }
+    });
 }
 
-/// Notes the computers saved now, and returns those that asked to be here by themselves. The ones
-/// from before this was noted count as the user's. Reads the OS key store.
+/// Kept at once, so it still holds when the app closes before the next look.
+fn note_saved(cx: &gpui::App, change: impl FnOnce(&mut SavedNote) + Send + 'static) {
+    cx.background_executor()
+        .spawn(async move {
+            if let Err(error) = change_saved_note(change) {
+                log::warn!("could not note a saved computer: {error}");
+            }
+        })
+        .detach();
+}
+
+/// Notes the computers `saved` now, and which of them came by themselves: each one that nobody
+/// added in this app (`connected` in this run), whenever it turned up. The ones from before this
+/// was noted count as the user's.
+fn sort_out(
+    note: &mut SavedNote,
+    saved: &HashSet<String>,
+    connected: &HashSet<String>,
+    uninvited: HashSet<String>,
+) {
+    let new = |machine: &&String| {
+        let known = note.known.as_ref();
+        known.is_some_and(|known| !known.contains(machine))
+    };
+    let mut by_itself: Vec<String> = saved.iter().filter(new).cloned().collect();
+    by_itself.extend(uninvited);
+    by_itself.append(&mut note.uninvited);
+    by_itself.retain(|machine| saved.contains(machine) && !connected.contains(machine));
+    by_itself.sort();
+    by_itself.dedup();
+    note.uninvited = by_itself;
+    let mut known: Vec<String> = saved.iter().cloned().collect();
+    known.sort();
+    note.known = Some(known);
+}
+
+/// The computers saved now that came by themselves ([`sort_out`]). Reads the OS key store.
 pub(super) fn remember() -> Vec<String> {
     let Some(saved) = re_added::configured_machine_ids() else {
         return vec![];
     };
-    let (looked, connected, uninvited) = {
+    let (connected, uninvited) = {
         let run = run();
-        (run.looked, run.connected.clone(), run.uninvited.clone())
+        (run.connected.clone(), run.uninvited.clone())
     };
-    let noted = change_saved_note(|note| {
-        // While the app was closed only gxserver saved computers.
-        let new = |machine: &&String| {
-            let known = note.known.as_ref();
-            !looked && known.is_some_and(|known| !known.contains(machine))
-        };
-        let mut by_itself: Vec<String> = saved.iter().filter(new).cloned().collect();
-        by_itself.extend(uninvited);
-        by_itself.append(&mut note.uninvited);
-        by_itself.retain(|machine| saved.contains(machine) && !connected.contains(machine));
-        by_itself.sort();
-        by_itself.dedup();
-        note.uninvited = by_itself;
-        let mut known: Vec<String> = saved.iter().cloned().collect();
-        known.sort();
-        note.known = Some(known);
-    });
-    match noted {
-        Ok(note) => {
-            run().looked = true;
-            note.uninvited
-        }
+    match change_saved_note(|note| sort_out(note, &saved, &connected, uninvited)) {
+        Ok(note) => note.uninvited,
         Err(error) => {
             log::warn!("could not note the saved computers: {error}");
             run().uninvited.iter().cloned().collect()
@@ -237,5 +275,32 @@ impl GhostexGpuiApp {
             });
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_computer_nobody_added_here_came_by_itself_whenever_it_turns_up() {
+        let set = |all: &[&str]| {
+            all.iter()
+                .map(|one| (*one).to_owned())
+                .collect::<HashSet<_>>()
+        };
+        let mut note = SavedNote::default();
+        // Those from before this was noted count as the user's.
+        sort_out(&mut note, &set(&["old"]), &set(&[]), set(&[]));
+        assert!(note.uninvited.is_empty());
+        // Later in the same run: one the user added, and one that only turned up.
+        let saved = set(&["old", "added", "slipped-in"]);
+        sort_out(&mut note, &saved, &set(&["added"]), set(&[]));
+        assert_eq!(note.uninvited, ["slipped-in"]);
+        // It stays that way until the user connects it.
+        sort_out(&mut note, &saved, &set(&[]), set(&[]));
+        assert_eq!(note.uninvited, ["slipped-in"]);
+        sort_out(&mut note, &saved, &set(&["slipped-in"]), set(&[]));
+        assert!(note.uninvited.is_empty());
     }
 }

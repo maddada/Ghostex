@@ -173,6 +173,8 @@ impl GhostexGpuiApp {
                     },
                     cx,
                 );
+                // The user pasted its code. What brings it in comes once it signed in (BringIn).
+                crate::app::native_sidebar::device_checks::mesh_saved::connected_here(&id, cx);
                 self.update_connect_window_in(cx, |modal, window, cx| {
                     if existing {
                         modal.keep_saved_direction();

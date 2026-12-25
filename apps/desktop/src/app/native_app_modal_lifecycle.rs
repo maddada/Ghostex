@@ -621,6 +621,10 @@ impl GhostexGpuiApp {
             return;
         }
         self.native_app_modal = None;
+        #[cfg(not(ghostex_web))]
+        if kind == GpuiAppModalKind::MainComputer {
+            self.main_card_closed(cx);
+        }
         self.sync_app_modal_over_chat(cx);
         self.restore_keyboard_focus_after_app_modal(cx);
     }
@@ -682,6 +686,10 @@ impl GhostexGpuiApp {
         if modal.kind == GpuiAppModalKind::TerminalPasteConfirm {
             self.pending_terminal_paste_confirmation = None;
             self.terminal_paste_confirmation_dialog_open = false;
+        }
+        #[cfg(not(ghostex_web))]
+        if modal.kind == GpuiAppModalKind::MainComputer {
+            self.main_card_closed(cx);
         }
         // Quick Access keeps a live controller (quick_access/host.rs); tell it to
         // stop publishing when its window is replaced or dismissed.

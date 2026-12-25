@@ -171,6 +171,17 @@ fn a_computer_with_others_only_comes_over_when_that_was_said() {
     assert_eq!(way(&group, &group, &connected), Way::Asks);
     assert_eq!(way(&group, &group, &told), Way::Here);
     assert_eq!(way(&group, &alone, &connected), Way::Here);
+    // One that joined that group after the click wasn't on the card.
+    let behind = |server: &str| Behind {
+        server: server.into(),
+        name: "C".into(),
+    };
+    let saw = Wanted {
+        saw: vec!["S2".into()],
+        ..told.clone()
+    };
+    assert!(!unseen(&[behind("S2")], &saw));
+    assert!(unseen(&[behind("S2"), behind("S3")], &saw));
     // Both apps answer the same for one connecting, seen from their own side.
     for (ours, theirs) in [(&group, &alone), (&alone, &group), (&alone, &alone)] {
         let sides = (way(ours, theirs, &connected), way(theirs, ours, &asked));

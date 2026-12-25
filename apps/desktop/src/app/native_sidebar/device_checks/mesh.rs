@@ -18,6 +18,7 @@
 //! that a program that took over gxserver could then get its own computer approved. Which mesh is
 //! the user's is theirs to say too, with its computers in view: the next version took the first
 //! one gxserver showed when a computer was paired, and added that computer to it.
+use super::mesh_answer::{note_main, note_wish};
 use super::mesh_saved::{DIFFERENT, shut_there};
 use super::*;
 use crate::app::{
@@ -34,7 +35,7 @@ use std::{
         Arc, LazyLock,
         atomic::{AtomicU64, Ordering},
     },
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 pub(super) type Target = Option<GpuiRemoteGxserverRequestTarget>;
@@ -61,7 +62,7 @@ pub(super) struct Panel {
 pub(super) enum Ask {
     /// Add it to the mesh, with its Agent access switch, and whom it leaves behind when it has
     /// others of its own (known once that computer answered).
-    Add(Candidate, bool, Option<Vec<String>>),
+    Add(Candidate, bool, Option<Vec<Behind>>),
     /// Which computer is the main one, with the one picked in the dialog.
     Main(MemberId),
     Remove(MemberId),
@@ -80,8 +81,8 @@ pub(super) struct Candidate {
 
 #[derive(Clone)]
 pub(super) enum Operation {
-    /// With its Agent access switch, and whether the user read that it leaves others behind.
-    Add(Candidate, bool, bool),
+    /// With its Agent access switch, and the others the user read that it leaves behind.
+    Add(Candidate, bool, Option<Vec<Behind>>),
     /// A computer that was to join when it connects doesn't have to any more.
     Forget(String),
     Remove(MemberId),
@@ -93,14 +94,22 @@ pub(super) enum Operation {
     Local(Value),
 }
 
+/// A computer that stays in its group when another one leaves it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Behind {
+    pub(super) server: String,
+    pub(super) name: String,
+}
+
 /// What came of bringing a computer in.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Came {
-    In,
+    /// With the names of those whose Agent access is off now, although nobody chose that here.
+    In(Vec<String>),
     /// It has others and this computer has none: its own app brings this one in.
     TheyDo,
     /// Both have others. It comes over only when the user was told so; these stay behind.
-    Asks(Vec<String>),
+    Asks(Vec<Behind>),
     /// The wish doesn't count any more.
     No,
 }
@@ -372,7 +381,7 @@ fn way(ours: &Value, theirs: &Value, wish: &Wanted) -> Way {
 
 /// The computers in the group of `status`'s computer that stay behind when only that one comes
 /// into the group of `ours`.
-pub(super) fn left_behind(status: &Value, ours: &Shown) -> Vec<String> {
+pub(super) fn left_behind(status: &Value, ours: &Shown) -> Vec<Behind> {
     let here = |server: &str| {
         let mut members = ours.mesh.iter().flat_map(|mesh| mesh.members());
         members.any(|m| m.member.end.server_id == server)
@@ -385,8 +394,26 @@ pub(super) fn left_behind(status: &Value, ours: &Shown) -> Vec<String> {
             && end.server_id != ours.server()
             && !here(&end.server_id)
     })
-    .map(|end| end.name.clone())
+    .map(|end| Behind {
+        server: end.server_id.clone(),
+        name: end.name.clone(),
+    })
     .collect()
+}
+
+/// Whether one of `left` came into that group after the user said it can be left.
+fn unseen(left: &[Behind], wish: &Wanted) -> bool {
+    left.iter().any(|one| !wish.saw.contains(&one.server))
+}
+
+/// What to say of computers whose Agent access went off, if there are any.
+pub(super) fn access_off(names: &[String]) -> Option<String> {
+    (!names.is_empty()).then(|| {
+        ghostex_i18n::tr_args(
+            "Agent access is off for {names}. You can turn it on in Settings › Devices.",
+            &[("names", &super::mesh_card::names(names))],
+        )
+    })
 }
 
 /// The records that keep the computers `status`'s computer took out or switched off that way in
@@ -680,13 +707,18 @@ impl Change {
             theirs.is_some() && self.shown.mesh.as_ref().map(|m| m.id()) == theirs.as_deref();
         if here && !known.is_empty() {
             self.keep(wish, |_| false).await?;
-            return Ok(Came::In);
+            return Ok(Came::In(vec![]));
         }
         let old = there(json!({"action":"status"})).await?;
         let leaves = theirs.is_some() && !here;
         if !here {
             match way(&self.shown.status, &old, wish) {
-                Way::Here => {}
+                Way::Here => {
+                    let left = left_behind(&old, &self.shown);
+                    if wish.moves && unseen(&left, wish) {
+                        return Ok(Came::Asks(left));
+                    }
+                }
                 Way::There => return Ok(Came::TheyDo),
                 Way::Asks => return Ok(Came::Asks(left_behind(&old, &self.shown))),
             }
@@ -731,14 +763,18 @@ impl Change {
             let mut after = Mesh::clone(&mesh);
             after.preview(&records).map_err(|error| error.to_string())?;
             let shut = keep_shut(&after, &me, &old)?;
-            let more = !shut.is_empty();
+            let went_off = shut.iter().filter_map(|record| match record {
+                Record::Switch { who, .. } => Some(after.member(who)?.member.end.name.clone()),
+                _ => None,
+            });
+            let went_off: Vec<String> = went_off.collect();
             records.extend(shut);
-            Ok::<_, String>((place, records, more))
+            Ok::<_, String>((place, records, went_off))
         };
         // There is room for it here before it leaves the others.
-        let (mut place, mut records, more) = place_for(&ready)?;
+        let (mut place, mut records, mut off) = place_for(&ready)?;
         // An approved ask does what its card said and no more.
-        if more && self.card.is_some() {
+        if !off.is_empty() && self.card.is_some() {
             return Ok(Came::Asks(left_behind(&old, &self.shown)));
         }
         if leaves {
@@ -755,7 +791,11 @@ impl Change {
             if ready["mesh"].is_string() {
                 return Err(CHANGED.into());
             }
-            (place, records, _) = place_for(&ready)?;
+            (place, records, off) = place_for(&ready)?;
+        }
+        // The dialog with its switch said that already.
+        if !on && !(wish.picked && !wish.on) {
+            off.insert(0, new.name.clone());
         }
         let after = self.apply(&mesh, &records).await?;
         if self.card.is_some() {
@@ -787,7 +827,7 @@ impl Change {
                     .is_ok_and(|now| now["mesh"]["me"] == place)
             {
                 self.keep(wish, |_| false).await?;
-                return Ok(Came::In);
+                return Ok(Came::In(off));
             }
             if let Err(error) = answer {
                 log::warn!("a computer that was added didn't join: {error}");
@@ -810,31 +850,37 @@ impl Change {
     }
 
     /// Remembers that the user wants `new` in: [`Self::add`] does it now, or when it connects and
-    /// once the user says the mesh is theirs. `like` carries how it was chosen.
-    pub(super) async fn want(&self, new: &Candidate, like: Wanted) -> Result<Wanted, String> {
+    /// once the user says the mesh is theirs. `like` carries how it was chosen, and a no said
+    /// after `asked` wins.
+    pub(super) async fn want(
+        &self,
+        new: &Candidate,
+        like: Wanted,
+        asked: Instant,
+    ) -> Result<Wanted, String> {
         let unconfirmed = self.shown.unconfirmed();
         if self.shown.mesh.is_some() && !unconfirmed {
             self.mine().await?;
         }
         let want = self.wish(new, like);
         let wish = want.clone();
-        self.note(move |note| {
-            note.wanted.retain(|w| w.server != want.server);
-            note.wanted.push(want);
-        })
-        .await?;
+        self.note(move |note| note_wish(note, want, asked)).await?;
         if unconfirmed {
             return Err(UNCONFIRMED.into());
         }
         Ok(wish)
     }
 
-    /// Remembers the main computer the user picked.
-    pub(super) async fn want_main(&self, server: Option<String>) -> Result<(), String> {
+    /// Remembers the main computer the user picked at `asked`.
+    pub(super) async fn want_main(
+        &self,
+        server: Option<String>,
+        asked: Instant,
+    ) -> Result<(), String> {
         let mesh = self.shown.mesh.as_ref().map(|mesh| mesh.id().to_owned());
         match server {
             Some(server) => self
-                .note(move |note| note.set_main(Some(server), mesh))
+                .note(move |note| note_main(note, server, mesh, asked))
                 .await
                 .map(drop),
             None => Ok(()),
@@ -874,21 +920,25 @@ impl Change {
     pub(super) async fn run(&self, op: Operation) -> Result<Done, String> {
         match &op {
             Operation::Local(_) => return Err(CHANGED.into()),
-            Operation::Add(new, on, moves) => {
+            Operation::Add(new, on, leaves) => {
+                let saw = leaves.iter().flatten().map(|one| one.server.clone());
                 let like = Wanted {
                     on: *on,
-                    moves: *moves,
+                    moves: leaves.is_some(),
+                    saw: saw.collect(),
                     picked: true,
                     ..Default::default()
                 };
                 // An approved ask that fails here changed nothing, so nothing is left to finish.
                 let wish = match &self.card {
                     Some(_) => self.wish(new, like),
-                    None => self.want(new, like).await?,
+                    None => self.want(new, like, Instant::now()).await?,
                 };
                 if new.target.is_some() {
                     match self.add(new, &wish).await? {
-                        Came::In => {}
+                        Came::In(off) => {
+                            return Ok(Done::Said(access_off(&off).unwrap_or_default()));
+                        }
                         Came::No => return Err(CHANGED.into()),
                         // Nobody may be connecting this one there, so the click decides it.
                         Came::TheyDo => {
@@ -975,7 +1025,7 @@ pub(super) enum Done {
     /// It is done, with what to say about it.
     Said(String),
     /// That computer has others of its own, and the user wasn't told: these stay behind.
-    Asks(Vec<String>),
+    Asks(Vec<Behind>),
 }
 
 /// A computer's answer to "prepare", as the member it becomes.

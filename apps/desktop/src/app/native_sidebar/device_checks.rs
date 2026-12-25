@@ -21,6 +21,8 @@ mod menu;
 #[cfg(not(ghostex_web))]
 mod mesh;
 #[cfg(not(ghostex_web))]
+mod mesh_answer;
+#[cfg(not(ghostex_web))]
 pub(crate) mod mesh_asked;
 #[cfg(not(ghostex_web))]
 mod mesh_card;
@@ -29,7 +31,7 @@ mod mesh_dialog;
 #[cfg(not(ghostex_web))]
 pub(crate) mod mesh_join;
 #[cfg(not(ghostex_web))]
-mod mesh_saved;
+pub(crate) mod mesh_saved;
 mod picker;
 mod removal;
 mod selected;

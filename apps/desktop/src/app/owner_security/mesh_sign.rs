@@ -29,6 +29,9 @@ pub(crate) struct Wanted {
     /// The user was told that it comes over from a group of its own, and clicked.
     #[serde(default, skip_serializing_if = "is_unset")]
     pub(crate) moves: bool,
+    /// The computers the user saw then, by server id. It leaves no other behind unasked.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) saw: Vec<String>,
     /// The connecting was started on that computer, and approved in this app.
     #[serde(default, skip_serializing_if = "is_unset")]
     pub(crate) approved: bool,

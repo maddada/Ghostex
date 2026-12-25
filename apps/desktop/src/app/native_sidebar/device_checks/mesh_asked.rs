@@ -112,7 +112,7 @@ impl AskedMeshChange {
                 Operation::Remove(gone)
             }
             (MeshChangeKind::Add, Some(on)) => {
-                Operation::Add(candidate(&asked, self.connected)?, on, false)
+                Operation::Add(candidate(&asked, self.connected)?, on, None)
             }
             _ => return Err(NOT_HERE.into()),
         };

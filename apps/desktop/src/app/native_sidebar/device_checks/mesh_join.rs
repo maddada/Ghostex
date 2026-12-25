@@ -7,7 +7,7 @@
 //! or the card that names it (main_card.rs). gxserver also adds saved computers on its own word
 //! (`addRemoteMachine`), and a program that took it over could add its own that way, so those alone
 //! never count: they are on the card, or wait in Settings › Devices.
-use super::mesh::{Came, Candidate, Change, NOT_OWNER, Target, UNCONFIRMED, look};
+use super::mesh::{Came, Candidate, Change, NOT_OWNER, Target, UNCONFIRMED, access_off, look};
 use super::mesh_saved::{DIFFERENT, Others, TOOK_OUT, came_by_itself, connected_here};
 use super::*;
 use crate::app::{
@@ -178,6 +178,13 @@ impl GhostexGpuiApp {
             }
             let answer = look(&executor, background).await;
             let _ = this.update(cx, |app, cx| {
+                let mut off: Vec<String> = vec![];
+                for one in &joined {
+                    if let Ok(Came::In(went_off)) = &one.done {
+                        connected_here(&one.machine, cx);
+                        off.extend(went_off.iter().cloned());
+                    }
+                }
                 let panel = &mut app.native_sidebar.checks.mesh;
                 if let Ok(answer) = answer {
                     panel.shown = Some(answer);
@@ -194,6 +201,15 @@ impl GhostexGpuiApp {
                     None => {}
                 }
                 app.connect_window_joined(&joined, cx);
+                // The open card says so itself.
+                if let Some(line) = access_off(&off).filter(|_| !app.main_card_is_open()) {
+                    app.dispatch_gpui_workspace_action_toast(
+                        "info",
+                        "Your computers are connected",
+                        &line,
+                        cx,
+                    );
+                }
                 let mut asks = joined
                     .iter()
                     .filter(|j| matches!(j.done, Ok(Came::Asks(_))));
@@ -216,7 +232,7 @@ impl GhostexGpuiApp {
 
     /// The user connected `machine_id` with its code or its SSH details here.
     pub(crate) fn join_after_connecting(&mut self, machine_id: &str, cx: &mut Context<Self>) {
-        connected_here(machine_id);
+        connected_here(machine_id, cx);
         self.join_once_registered(machine_id, false, cx);
     }
 
@@ -230,10 +246,10 @@ impl GhostexGpuiApp {
     ) {
         self.main_card.connecting(machine_id);
         if asking_key.is_some_and(take_approved) {
-            connected_here(machine_id);
+            connected_here(machine_id, cx);
             self.join_once_registered(machine_id, true, cx);
         } else {
-            came_by_itself(machine_id);
+            came_by_itself(machine_id, cx);
         }
     }
 
@@ -277,7 +293,7 @@ impl GhostexGpuiApp {
                     ..Default::default()
                 };
                 let change = Change::new(shown, &executor, false).await?;
-                change.want(&new, like).await
+                change.want(&new, like, started).await
             }
             .await;
             let _ = this.update(cx, |app, cx| match wanted {
@@ -301,7 +317,7 @@ impl GhostexGpuiApp {
     fn connect_window_joined(&mut self, joined: &[Joined], cx: &mut Context<Self>) {
         for one in joined {
             let done = match &one.done {
-                Ok(Came::In) => Ok(true),
+                Ok(Came::In(_)) => Ok(true),
                 Ok(Came::TheyDo) => Ok(false),
                 Ok(Came::Asks(_)) => Err(HAS_OTHERS.to_owned()),
                 Ok(Came::No) => Err(TRY_AGAIN.to_owned()),

@@ -43,12 +43,13 @@ fn words(ask: &Ask, shown: Option<&Shown>, busy: bool) -> Option<Words> {
             };
             if let Some(left) = leaves {
                 line += " ";
+                let left: Vec<String> = left.iter().map(|one| one.name.clone()).collect();
                 line += &if left.is_empty() {
                     "It leaves its own group for that.".to_owned()
                 } else {
                     ghostex_i18n::tr_args(
                         "It leaves {names} behind for that.",
-                        &[("names", &names(left))],
+                        &[("names", &names(&left))],
                     )
                 };
             }
@@ -269,7 +270,7 @@ impl GhostexGpuiApp {
         let focus = panel.focus.as_ref()?;
         let busy = panel.busy;
         let op = match ask {
-            Ask::Add(new, on, leaves) => Operation::Add(new.clone(), *on, leaves.is_some()),
+            Ask::Add(new, on, leaves) => Operation::Add(new.clone(), *on, leaves.clone()),
             Ask::Main(id) => Operation::Hub(id.clone()),
             Ask::Remove(id) => Operation::Remove(id.clone()),
             Ask::StartAgain => Operation::Local(json!({"action":"forget"})),
