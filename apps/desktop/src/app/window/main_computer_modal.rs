@@ -348,6 +348,13 @@ impl Render for GpuiMainComputerModalWindow {
                 .child(note)
                 .into_any_element()
         });
+        // The window is fitted to a header and one body.
+        let body = v_flex()
+            .w_full()
+            .gap(px(14.0))
+            .child(list)
+            .children(note)
+            .into_any_element();
         let go = self.go();
         let rests = self.busy || self.ticked().is_empty();
         let footer = modal_footer(vec![
@@ -393,10 +400,7 @@ impl Render for GpuiMainComputerModalWindow {
             &self.focus_handle,
             &self.fit,
             Self::on_key_down,
-            [Some(header), Some(list), note]
-                .into_iter()
-                .flatten()
-                .collect(),
+            vec![header, body],
             footer,
             None,
             cx,

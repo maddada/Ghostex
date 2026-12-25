@@ -384,6 +384,8 @@ impl GhostexGpuiApp {
     fn main_card_may_open(&self, cx: &mut Context<Self>) -> bool {
         self.native_app_modal_kind().is_none()
             && !self.has_open_app_modal()
+            // An Approve waiting for an answer comes first: the card would cover it.
+            && self.app_notices.window.is_none()
             && crate::app::window_activation::may_take_keyboard(cx)
             && !crate::app::gx_store::client_presence::typed_within(QUIET_FOR)
             && !crate::app::remote_screen_state::this_screen_is_viewed()
@@ -717,6 +719,10 @@ impl GhostexGpuiApp {
                 continue;
             };
             let at = (found.joins.iter()).position(|join| join.new.server == row.server);
+            // Before the card's click only what came in changes a row.
+            if found.clicks == 0 && one.done != Ok(Came::In) {
+                continue;
+            }
             row.failed = false;
             match (&one.done, at) {
                 (Ok(Came::In), at) => {
@@ -780,6 +786,9 @@ impl GhostexGpuiApp {
         }
         let away: Vec<String> = found.coming().map(|join| join.new.name.clone()).collect();
         self.main_card.open = None;
+        // Whoever a computer left behind for this may come in next.
+        self.main_card.looked.clear();
+        self.schedule_main_card(cx);
         if self.native_app_modal_kind() == Some(GpuiAppModalKind::MainComputer) {
             self.close_native_app_modal_from_bridge(cx);
         }
