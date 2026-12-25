@@ -7,6 +7,7 @@ use ghostex_gx_protocol::approval::{ApprovalRequest, SensitiveAction};
 
 use super::Transport;
 use crate::GhostexGpuiApp;
+use crate::app::native_sidebar::device_checks::mesh_asked::ON_THE_CARD;
 use crate::app::window::toast::{GpuiAppToast, GpuiAppToastAction, GpuiAppToastLevel};
 
 // CDXC:Security 2026-12-21 WHY: #2006. A request can arrive before the connection or
@@ -85,6 +86,12 @@ fn now_ms() -> u64 {
 
 /// The notice's title: what the person is asked to approve.
 fn approval_title(request: &ApprovalRequest) -> &'static str {
+    if request.action == SensitiveAction::RaiseCloudLimit {
+        return match request.target.as_deref() {
+            Some(ghostex_gx_protocol::approval::CLOUD_BOX_WITHOUT_PRICE) => "Start a cloud box?",
+            _ => "Raise the cloud box limit?",
+        };
+    }
     if request.action != SensitiveAction::PairingApproveDevice {
         return "Approval needed";
     }
@@ -136,7 +143,9 @@ impl GhostexGpuiApp {
                     .as_deref()
                     .and_then(|machine| self.gpui_remote_gxserver_request_target(machine))
                 {
-                    super::note_owner_key_approved(&Transport::Remote(target));
+                    super::note_owner_key_approved(&Transport::Remote(target.clone()));
+                    #[cfg(not(ghostex_web))]
+                    self.finish_joins_once_let_in(target, cx);
                     // Its requests that were notices ("Approve on …") can be approved here now.
                     self.owner_security_show_pending_requests(machine_id.clone(), cx);
                 }
@@ -733,6 +742,19 @@ impl GhostexGpuiApp {
         machine_id: Option<&str>,
         cx: &mut gpui::Context<Self>,
     ) {
+        self.owner_security_decision(request, deny, machine_id, cx)
+            .detach();
+    }
+
+    /// The same, done once that computer has answered. The card's other way to say yes is picked
+    /// in the request's `decided_choice`.
+    pub(crate) fn owner_security_decision(
+        &mut self,
+        request: &ApprovalRequest,
+        deny: bool,
+        machine_id: Option<&str>,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::Task<()> {
         let transport = match machine_id {
             None => Transport::Local,
             Some(machine) => match self.gpui_remote_gxserver_request_target(machine) {
@@ -744,7 +766,7 @@ impl GhostexGpuiApp {
                         "Connect to that computer again, then approve.",
                         cx,
                     );
-                    return;
+                    return gpui::Task::ready(());
                 }
             },
         };
@@ -859,6 +881,8 @@ impl GhostexGpuiApp {
                 } else if let Err(Decided::Gone(why)) = outcome {
                     this.remove_gpui_app_toast(&card, cx);
                     this.dispatch_gpui_workspace_action_toast("info", "No longer waiting", &why, cx);
+                } else if matches!(&outcome, Err(Decided::Failed(error)) if error == ON_THE_CARD) {
+                    this.main_card_due(cx);
                 } else if let Err(Decided::Failed(error)) = outcome {
                     // Another owner there: name both computers and the card that lets this app in.
                     let error = match computer.as_deref() {
@@ -883,7 +907,6 @@ impl GhostexGpuiApp {
                 }
             });
         })
-        .detach();
     }
 
     fn owner_security_show_card_again(

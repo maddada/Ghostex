@@ -124,6 +124,41 @@ pub struct CloudBoxSize {
     pub is_default: bool,
 }
 
+/// What a service charges, from its own price page (`packages/gx-cloud` `prices::price_list`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudPrices {
+    pub provider: CloudProviderId,
+    /// Smallest first.
+    pub sizes: Vec<CloudPrice>,
+    /// What there is to pay beside the hours.
+    pub plan: String,
+    /// What a new account gets for nothing.
+    pub free: String,
+    /// The day the page was read, `YYYY-MM-DD`.
+    pub as_of: String,
+    pub url: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudPrice {
+    /// `<vcpus>x<memGiB>`, as in [`CloudBoxSize::id`].
+    pub id: String,
+    pub vcpus: u64,
+    pub mem_mib: u64,
+    /// "4 CPU · 8 GB".
+    pub label: String,
+    pub usd_per_hour: f64,
+    /// The box for builds and tests: 1 is the size asked for first, 2 the next when the plan or the
+    /// service has no room for it. None: only a box an agent itself runs on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heavy_work: Option<u8>,
+    /// The plan it needs, when not every plan has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs: Option<String>,
+}
+
 impl CloudBoxSize {
     /// The `<vcpus>x<memGiB>` id of a size.
     pub fn id_for(vcpus: u64, mem_mib: u64) -> String {

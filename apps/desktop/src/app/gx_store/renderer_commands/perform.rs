@@ -275,6 +275,7 @@ impl GhostexGpuiApp {
                 easy_connect_address,
                 ssh_user,
                 ssh_port,
+                asking_key,
             } => {
                 let id = self.save_easy_connect_machine(
                     &crate::app::remote_conn::easy_connect_machines::EasyConnectMachine {
@@ -285,6 +286,7 @@ impl GhostexGpuiApp {
                     },
                     cx,
                 );
+                self.join_after_connecting_back(&id, asking_key.as_deref(), cx);
                 Ok(json!({ "ok": true, "remoteMachineId": id }))
             }
             #[cfg(ghostex_web)]

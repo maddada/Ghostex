@@ -15,15 +15,23 @@ mod controls;
 mod evidence;
 mod link_pair;
 mod look;
+#[cfg(not(ghostex_web))]
+pub(crate) mod main_card;
 mod menu;
 #[cfg(not(ghostex_web))]
 mod mesh;
 #[cfg(not(ghostex_web))]
-mod mesh_asked;
+mod mesh_answer;
+#[cfg(not(ghostex_web))]
+pub(crate) mod mesh_asked;
 #[cfg(not(ghostex_web))]
 mod mesh_card;
 #[cfg(not(ghostex_web))]
 mod mesh_dialog;
+#[cfg(not(ghostex_web))]
+pub(crate) mod mesh_join;
+#[cfg(not(ghostex_web))]
+pub(crate) mod mesh_saved;
 mod picker;
 mod removal;
 mod selected;

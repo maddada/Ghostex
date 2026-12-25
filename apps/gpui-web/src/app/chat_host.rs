@@ -301,7 +301,8 @@ impl GhostexGpuiApp {
                         command,
                         action == "runInTerminal",
                         cx,
-                    );
+                    )
+                    .detach();
                 }
             }
             // A fork picker branch: that branch's chat, woken first when it is stopped, as the
@@ -1133,7 +1134,7 @@ impl GhostexGpuiApp {
     /// Close After Done, Fork, Full Reload, Export, Switch Account): the commands the sidebar row's menu sends for the same session, through
     /// the same store handlers, as the desktop's terminal bar does
     /// (`gx_store/terminal_lifecycle/runtime_actions.rs`).
-    fn web_chat_session_control(
+    pub(super) fn web_chat_session_control(
         &mut self,
         session: &SessionKey,
         message: &Value,

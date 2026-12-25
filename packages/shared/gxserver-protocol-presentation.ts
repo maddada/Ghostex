@@ -309,6 +309,8 @@ its cards exactly as it does for a session with no `gitStatus` at all.
 export interface GxserverPresentationCapabilities {
   /** The daemon publishes `awaitingAnswer` on its sessions; absent means it cannot say whether a question card waits. */
   awaitingAnswer?: boolean;
+  /** The daemon numbered its rows for Manual, so a Session order nobody saved is Manual on it. */
+  manualSessionOrder?: boolean;
   sessionGitStatus?: boolean;
   sessionSettlement: boolean;
   sessionSnooze: boolean;

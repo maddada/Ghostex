@@ -33,6 +33,8 @@ pub(crate) const ENDPOINT: &str = "/api/meshChangeRequests";
 
 const PHONES_ONLY: &str = "Only a paired phone can ask for this.";
 const UPDATE: &str = "Update Ghostex on this computer to use this.";
+/// These two are matched word for word by phones that are out already (src/copy/mesh.ts there), which
+/// show their own words for them.
 const NO_MESH: &str = "Add your computers to a mesh in Ghostex on a computer first.";
 const CHANGED: &str = "Your mesh just changed. Check it and ask again.";
 const ON_A_COMPUTER: &str = "Do this in Ghostex on a computer: Settings › Devices.";
@@ -43,7 +45,7 @@ const NOT_ASKED: &str = "This isn’t the change the phone asked for. Nothing wa
 
 /// Why an ask ended before anyone answered, as the security log says it.
 const CANCELLED: &str = "the phone cancelled it";
-const MESH_CHANGED: &str = "the mesh changed";
+const MESH_CHANGED: &str = "your computers changed";
 const PHONE_REMOVED: &str = "the phone isn't paired any more";
 
 /// How many asks one phone may make in [`ASKS_WITHIN_MS`], so it can't keep putting up cards.
@@ -129,6 +131,7 @@ fn view(
                 "online":here || state.online(&m.id),
                 // Only its own app can turn it on again.
                 "offByItself":m.off_by_itself && !here,
+                "main":mesh.hub_chosen() && m.id == mesh.hub(),
             }));
         }
         can_add = connected
@@ -262,8 +265,8 @@ fn ask(
 fn summary(asked: &MeshChange) -> String {
     let name = &asked.name;
     match (&asked.change, asked.on) {
-        (MeshChangeKind::Add, _) => format!("Add {name} to your mesh"),
-        (MeshChangeKind::Remove, _) => format!("Remove {name} from your mesh"),
+        (MeshChangeKind::Add, _) => format!("Connect {name} to all your computers"),
+        (MeshChangeKind::Remove, _) => format!("Take {name} out of all your computers"),
         (_, Some(true)) => format!("Turn on Agent access for {name}"),
         _ => format!("Turn off Agent access for {name}"),
     }
@@ -359,7 +362,7 @@ pub(super) fn approve(
         };
         if (asked.mesh.clone(), asked.version.clone()) != named(before) {
             end(security, id, MESH_CHANGED);
-            bail!("Your mesh changed after the phone asked. Ask again from the phone.");
+            bail!("Your computers changed after the phone asked. Ask again from the phone.");
         }
         if phone(paths, &by)?.is_none() {
             end(security, id, PHONE_REMOVED);

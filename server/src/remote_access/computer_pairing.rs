@@ -98,6 +98,9 @@ fn close_abandoned_pairings(now: Instant) {
 pub struct AddMachine {
     pub user: String,
     pub ssh_port: u16,
+    /// The id of the pairing key the other computer signed its ask to connect back with; none
+    /// when a phone or the owner's app asked. Its app matches it with the Approve it gave.
+    pub asking_key: Option<String>,
 }
 
 fn outgoing() -> &'static Mutex<HashMap<String, OutgoingPairing>> {
@@ -592,6 +595,7 @@ pub fn computer_pairing_status(paths: &GxserverPaths, pending_id: &str) -> Resul
             "sshUser": answer.get("user").and_then(Value::as_str).unwrap_or(&machine.user),
             "sshPort": machine.ssh_port,
             "sshKeyInstalled": ssh_key_installed,
+            "askingKey": machine.asking_key,
         })
     });
     let mut result = json!({

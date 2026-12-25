@@ -34,6 +34,7 @@ fn item(
         copy_text: copy.map(str::to_string),
         hint: None,
         middle_label: None,
+        middle_lasts: false,
         pairing: None,
     }
 }
@@ -86,6 +87,7 @@ fn case(state: &str) -> NoticeModalItem {
             source: Vec::new(),
             message: Some("It can then open your chats and terminals on M7-Desktop.".to_string()),
             middle_label: None,
+            middle_lasts: false,
             pairing: Some(NoticeModalPairing {
                 name: String::new(),
                 kind_label: String::new(),
@@ -111,6 +113,7 @@ fn case(state: &str) -> NoticeModalItem {
                     .to_string(),
             ),
             middle_label: None,
+            middle_lasts: false,
             pairing: Some(NoticeModalPairing {
                 name: String::new(),
                 kind_label: String::new(),
@@ -159,6 +162,7 @@ fn case(state: &str) -> NoticeModalItem {
                     .to_string(),
             ),
             middle_label: None,
+            middle_lasts: false,
             pairing: Some(NoticeModalPairing {
                 name: String::new(),
                 kind_label: String::new(),
@@ -180,6 +184,7 @@ fn case(state: &str) -> NoticeModalItem {
         "remote-screen-ask" => NoticeModalItem {
             deny_label: Some("Decline".to_string()),
             middle_label: Some("Allow once".to_string()),
+            middle_lasts: false,
             ..item(
                 "remote-screen-ask",
                 Approval,
@@ -201,6 +206,7 @@ fn case(state: &str) -> NoticeModalItem {
         // 2026-12-09): Pick another agent beside Install Codex, no Close.
         "agent-not-installed" => NoticeModalItem {
             middle_label: Some("Pick another agent".to_string()),
+            middle_lasts: false,
             ..item(
                 "agent-not-installed",
                 Warning,

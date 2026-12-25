@@ -44,7 +44,7 @@ fn approved_by(by: &Principal, understands: &[&str]) -> ApprovalRequest {
     );
     let understands: Vec<String> = understands.iter().map(|word| word.to_string()).collect();
     store
-        .approve_plain_understanding(&created.request.id, by, NOW + 1, false, &understands)
+        .approve_plain_understanding(&created.request.id, by, NOW + 1, false, &understands, None)
         .expect("the store takes the approval")
 }
 

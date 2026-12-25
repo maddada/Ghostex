@@ -10,6 +10,7 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::app::helpers::*;
+use crate::app::titlebar::account_reset::{BOX_TOKEN_ENDS_PREFIX, SIGN_IN_ENDS_PREFIX};
 use crate::*;
 
 use super::GpuiNotificationFeedState;
@@ -46,7 +47,7 @@ impl GhostexGpuiApp {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_secs() as i64);
-        let (fresh_reset, fresh_pool, fresh_hub_google, fresh_storage) = {
+        let (fresh_reset, fresh_pool, fresh_hub_google, fresh_storage, fresh_sign_in) = {
             let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
             let first_read = seen.is_none();
             let seen = seen.get_or_insert_with(HashSet::new);
@@ -54,6 +55,7 @@ impl GhostexGpuiApp {
             let mut fresh_pool = Vec::new();
             let mut fresh_hub_google = Vec::new();
             let mut fresh_storage = Vec::new();
+            let mut fresh_sign_in = Vec::new();
             for item in state.items.iter() {
                 // CDXC:Storage 2026-12-16 WHY: the bell is off by default, so a computer running
                 // low on space (server/src/storage_extension/notices.rs) also shows as a system
@@ -105,7 +107,12 @@ impl GhostexGpuiApp {
                         // `low:` is the early warning before an account runs out with no other
                         // account to move to (server/src/accounts/usage_warning.rs).
                         .is_some_and(|id| id.starts_with("pool:") || id.starts_with("low:"));
-                if !is_reset && !is_pool {
+                // A sign-in or cloud box token that ends within the week, said once
+                // (server/src/accounts/sign_in_ends.rs).
+                let is_sign_in = item.account_id.as_deref().is_some_and(|id| {
+                    id.starts_with(SIGN_IN_ENDS_PREFIX) || id.starts_with(BOX_TOKEN_ENDS_PREFIX)
+                });
+                if !is_reset && !is_pool && !is_sign_in {
                     continue;
                 }
                 // On the first feed snapshot after app launch, do not replay pool-limit sound or
@@ -134,17 +141,25 @@ impl GhostexGpuiApp {
                     },
                     icon_data_url: None,
                 };
-                if is_reset {
+                if is_sign_in {
+                    fresh_sign_in.push(candidate);
+                } else if is_reset {
                     fresh_reset.push(candidate);
                 } else {
                     fresh_pool.push(candidate);
                 }
             }
             seen.retain(|id| state.items.iter().any(|item| &item.id == id));
-            (fresh_reset, fresh_pool, fresh_hub_google, fresh_storage)
+            (
+                fresh_reset,
+                fresh_pool,
+                fresh_hub_google,
+                fresh_storage,
+                fresh_sign_in,
+            )
         };
         if gpui_macos_attention_notifications_enabled() {
-            for candidate in fresh_storage {
+            for candidate in fresh_storage.into_iter().chain(fresh_sign_in) {
                 self.deliver_gpui_macos_session_attention_notification(candidate, cx);
             }
         }

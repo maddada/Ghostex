@@ -317,18 +317,27 @@ impl GhostexGpuiApp {
     ) {
     }
 
-    /// Routes focused-chat hotkeys (Focus Session Inbox, Focus Chat Box) to the open chat pane.
+    /// Runs a hotkey that acts on a chat on the one the page shows (the desktop's
+    /// `focused_chat_hotkeys.rs`). False while it shows a terminal, whose keys these then stay.
     pub(crate) fn run_focused_chat_hotkey(
         &mut self,
         action_id: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(open) = self.web_visible_session() else {
+        let Some(view) = self.web_focused_chat() else {
             return false;
         };
-        let Some((_, view)) = self.native_chats.get(open).cloned() else {
-            return false;
+        if let Some(step) = crate::app::hotkeys::gpui_question_step_for_action(action_id) {
+            return view.update(cx, |view, cx| {
+                view.question_step_from_hotkey(step, window, cx)
+            });
+        }
+        let invoke = |action: &str, cx: &mut Context<Self>| {
+            view.update(cx, |view, cx| {
+                view.invoke(serde_json::json!({ "type": action }), cx)
+            });
+            true
         };
         match action_id {
             "focusChatComposer" => {
@@ -343,6 +352,42 @@ impl GhostexGpuiApp {
                 view.update(cx, |view, cx| view.step_prompt_from_hotkey(true, cx))
             }
             "nextChatPrompt" => view.update(cx, |view, cx| view.step_prompt_from_hotkey(false, cx)),
+            "copyLastChatCodeBlock" => {
+                view.update(cx, |view, cx| view.copy_last_reply_from_hotkey(true, cx))
+            }
+            "copyLastChatReply" => {
+                view.update(cx, |view, cx| view.copy_last_reply_from_hotkey(false, cx))
+            }
+            "toggleChatSummaryMode" => invoke("toggleSummary", cx),
+            "toggleChatFilesLinks" => invoke("filesLinks", cx),
+            "readAloudLastReply" => invoke("readAloudLastReply", cx),
+            "toggleChatComposerMaximized" => {
+                view.update(cx, |view, cx| view.toggle_maximized(window, cx));
+                true
+            }
+            "stashPrompt" => view.update(cx, |view, cx| view.stash_prompt_from_hotkey(cx)),
+            "stashedPrompts" => {
+                let Some(open) = self.web_visible_session().cloned() else {
+                    return false;
+                };
+                self.open_app_modal_from_bridge(
+                    serde_json::json!({
+                        "type": "open",
+                        "modal": "stashedPrompts",
+                        "projectId": open.project_id,
+                        "sessionId": open.to_sidebar_session_id(),
+                    }),
+                    cx,
+                );
+                true
+            }
+            "attachFileOrFolder" => view.update(cx, |view, cx| view.attach_from_hotkey(window, cx)),
+            "toggleAgentActions" => {
+                view.update(cx, |view, cx| {
+                    view.toggle_more_actions_from_hotkey(window, cx)
+                });
+                true
+            }
             _ => false,
         }
     }
@@ -362,13 +407,23 @@ impl GhostexGpuiApp {
             .map_or(0, |(_, view)| view.read(cx).waiting_inbox_count())
     }
 
-    /// The desktop's model picker hotkey; the chat's own model pill opens the picker here.
+    /// Opens the model picker of the chat on screen (the desktop's `session_chat_model_picker.rs`).
     pub(crate) fn request_focused_session_model_picker(
         &mut self,
-        _window: &mut Window,
-        _cx: &mut Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> bool {
-        false
+        let Some(chat) = self.web_focused_chat() else {
+            return false;
+        };
+        let handle = gpui::Window::window_handle(window);
+        // Deferred: the window is the one handling this key.
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                chat.update(cx, |chat, cx| chat.toggle_model_menu(None, window, cx));
+            });
+        });
+        true
     }
 
     pub(crate) fn react_to_native_sidebar_session_click(

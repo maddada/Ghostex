@@ -373,6 +373,7 @@ pub mod session_lifecycle;
 pub mod session_links;
 pub mod session_native_release;
 pub mod session_needs_you;
+mod session_order_start;
 pub(crate) mod session_own_limits;
 pub mod session_parking;
 pub mod session_reply_drafts;
