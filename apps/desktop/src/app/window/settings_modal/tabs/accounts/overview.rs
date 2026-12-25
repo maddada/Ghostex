@@ -890,12 +890,19 @@ impl AccountsTab {
             .min_h(px(72.0))
             .px(px(16.0))
             .py(px(13.0))
+            .flex_wrap()
             .gap(px(14.0))
             .items_center()
             .child(mark)
             .child(identity)
             .child(usage)
-            .child(h_flex().flex_shrink_0().gap(px(6.0)).children(actions))
+            .child(
+                h_flex()
+                    .flex_shrink_0()
+                    .ml_auto()
+                    .gap(px(6.0))
+                    .children(actions),
+            )
             .into_any_element()
     }
 

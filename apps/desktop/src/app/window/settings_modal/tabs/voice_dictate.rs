@@ -445,6 +445,8 @@ impl VoiceAgentTab {
             format_hotkey_label(&chord)
         };
         let control = h_flex()
+            .flex_wrap()
+            .justify_end()
             .gap(px(8.0))
             .items_center()
             .child(

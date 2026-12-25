@@ -697,9 +697,17 @@ impl VoiceAgentTab {
             .child(
                 h_flex()
                     .w_full()
+                    .flex_wrap()
                     .gap(px(8.0))
                     .items_center()
-                    .child(settings_text_input(p, &input, None, true, window, cx))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_1()
+                            .flex_basis(px(120.0))
+                            .min_w_0()
+                            .child(settings_text_input(p, &input, None, true, window, cx)),
+                    )
                     .child(settings_button(
                         p,
                         save_id,
