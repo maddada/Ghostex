@@ -81,15 +81,14 @@ const ABANDONED_AFTER: Duration = Duration::from_secs(15 * 60);
 
 /// Closes the tunnels of pairings whose asker went away without cancelling.
 fn close_abandoned_pairings(now: Instant) {
-    let abandoned: Vec<String> = outgoing()
+    let abandoned: Vec<OutgoingPairing> = outgoing()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .iter()
-        .filter(|(_, pairing)| now.duration_since(pairing.last_asked) >= ABANDONED_AFTER)
-        .map(|(id, _)| id.clone())
+        .extract_if(|_, pairing| now.duration_since(pairing.last_asked) >= ABANDONED_AFTER)
+        .map(|(_, pairing)| pairing)
         .collect();
-    for id in abandoned {
-        cancel_computer_pairing(&id);
+    for pairing in abandoned {
+        pairing.tunnel.stop();
     }
 }
 

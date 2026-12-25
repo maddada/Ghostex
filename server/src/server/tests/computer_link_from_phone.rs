@@ -147,17 +147,21 @@ async fn a_paired_phone_reads_which_computers_are_saved_here() {
     let phone = paired_phone(&state);
     let settings = crate::shared_settings_file::shared_settings_path(&state.paths);
     std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
-    std::fs::write(
-        settings,
-        json!({ "remoteMachines": [
-            { "id": "remote-1", "name": "Laptop", "computerServerId": "S90" },
-            { "id": "remote-2", "name": "Off", "computerServerId": "S8g", "disabled": true },
-            { "id": "remote-3", "name": "Never connected" },
-        ] })
-        .to_string(),
-    )
-    .unwrap();
+    let mut machines = vec![
+        json!({ "id": "remote-1", "name": "Laptop", "computerServerId": "S90" }),
+        json!({ "id": "remote-2", "name": "Off", "disabled": true }),
+    ];
+    let save = |machines: &[serde_json::Value]| {
+        std::fs::write(&settings, json!({ "remoteMachines": machines }).to_string()).unwrap();
+    };
+    save(&machines);
     let (status, body) = post(&state, "/api/listConnectedComputers", &phone, json!({})).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["result"]["savedServerIds"], json!(["S90"]));
+
+    // One whose id isn't known yet could be any computer, so nothing is claimed.
+    machines.push(json!({ "id": "remote-3", "name": "Never connected" }));
+    save(&machines);
+    let (_, body) = post(&state, "/api/listConnectedComputers", &phone, json!({})).await;
+    assert_eq!(body["result"]["savedServerIds"], serde_json::Value::Null);
 }
