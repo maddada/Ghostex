@@ -43,18 +43,21 @@ pub const SESSION_ACP_APPROVAL_LEVEL_KEPT_KEY: &str = "acpApprovalLevelKept";
 /// GitHub #1835, user answer Q1926 "Follow the level": a Native Antigravity chat kept asking about every command after its project was set to Skip permissions, because the chat had first started on Ask for risky things and its saved level won at every later start (agy without its sandbox, as on Ubuntu 24.04, asks about every command in its own Auto mode). A saved level now counts only when the person picked it (the chat's Mode menu, phone or CLI), when a GBot names it, or when it was carried over from a Terminal-based chat or set to Ask by an agent's switch; every other chat starts on its project's or computer's current level, and its saved level is brought in line before its host starts (`follow_settings_level`). Read-only threads, side chats and GBot API chats still always start in Ask (`resume_plan.rs` `force_ask`).
 pub(crate) fn saved_level_counts(runtime_settings: &Map<String, Value>) -> bool {
     let flag = |key: &str| runtime_settings.get(key).and_then(Value::as_bool) == Some(true);
-    flag(SESSION_ACP_APPROVAL_LEVEL_PICKED_KEY)
-        || flag(SESSION_ACP_APPROVAL_LEVEL_KEPT_KEY)
-        || runtime_settings
+    if flag(SESSION_ACP_APPROVAL_LEVEL_PICKED_KEY) || flag(SESSION_ACP_APPROVAL_LEVEL_KEPT_KEY) {
+        return true;
+    }
+    // A GBot that follows the computer names no level (gbots/level.rs).
+    !crate::gbots::chat_follows(runtime_settings)
+        && (runtime_settings
             .get("gbot")
             .and_then(|gbot| gbot.get("botId"))
             .and_then(Value::as_str)
             .is_some_and(|id| !id.trim().is_empty())
-        || runtime_settings
-            .get("gbotHome")
-            .and_then(|home| home.get("approval"))
-            .and_then(Value::as_str)
-            .is_some()
+            || runtime_settings
+                .get("gbotHome")
+                .and_then(|home| home.get("approval"))
+                .and_then(Value::as_str)
+                .is_some())
 }
 
 /// Saves `launched` (the `--approval-level` of the `acp-host` command about to start, `None` for

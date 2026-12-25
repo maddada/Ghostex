@@ -33,6 +33,7 @@ const NOTICES: &[&[&str]] = &[
         "Ghostex active pipeline check: scheduled wait(s) are now due:",
         "Resume, finish, or reschedule each item.",
     ],
+    &["Ghostex active pipeline check: points are open that nobody has asked the user about. They are listed in the note with this message."],
     &[
         "Ghostex active trigger: ",
         " settled (",

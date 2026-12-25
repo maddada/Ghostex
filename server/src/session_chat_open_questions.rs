@@ -3886,8 +3886,22 @@ fn refresh_with_session(
             })
             .cloned()
             .collect();
+        // One the coordinator's work has waited a day on comes back as a reminder too
+        // (coordinators/question_waits.rs).
+        let waited_on = if is_coordinator && !open.is_empty() {
+            crate::coordinators::questions_waited_a_day_on(
+                db,
+                &(project_id.to_string(), session_id.to_string()),
+            )
+        } else {
+            Default::default()
+        };
         for asker in &open {
-            if ended.contains(&asker.id) && !next_reminded.contains(&asker.id) {
+            let waited = asker
+                .tags
+                .iter()
+                .any(|tag| waited_on.contains(&tag.to_ascii_uppercase()));
+            if (waited || ended.contains(&asker.id)) && !next_reminded.contains(&asker.id) {
                 next_reminded.push(asker.id.clone());
             }
         }
