@@ -449,6 +449,8 @@ pub struct ProjectContextView {
     pub project_id: String,
     pub path: String,
     pub icon_data_url: Option<String>,
+    /// The letter or icon chosen for it, which its row draws in place of that picture.
+    pub icon_tile: Option<ghostex_gx_protocol::ProjectIconTile>,
     pub discovered_icon_data_url: Option<String>,
     pub diff_stats: ProjectDiffStats,
     pub worktree: Option<WorktreeView>,

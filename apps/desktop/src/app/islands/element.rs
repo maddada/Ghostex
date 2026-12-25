@@ -307,7 +307,7 @@ impl IslandsStage {
         let bar_picture = (scale != 1.0 && turned < 1.0)
             .then(|| {
                 let whole = size(px(content.w), px(HEADER_H));
-                let look = self.bar_look(tile);
+                let look = self.bar_look(tile, cx);
                 let bar = || {
                     let bar = div().w(whole.width).h(whole.height);
                     self.bar(bar, content.w, tile, window, cx)

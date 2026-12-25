@@ -144,7 +144,10 @@ fn print_status(status: &Value) {
     }
     if status["installed"] != true {
         println!("agentbox is not installed.");
-        println!("Install it with: npm install -g @madarco/agentbox && agentbox install");
+        println!(
+            "The user installs it in Settings › Cloud Boxes, or with: {}",
+            text(status, "installCommand")
+        );
         return;
     }
     println!(

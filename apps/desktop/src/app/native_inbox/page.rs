@@ -5,20 +5,19 @@ use std::rc::Rc;
 
 use ghostex_gx_core::{
     InboxList, InboxProject, MachineId, SessionKey, project_sidebar_icon_data_url,
+    project_sidebar_icon_tile,
 };
-use gpui::{
-    AnyElement, Context, FocusHandle, IntoElement as _, KeyDownEvent, ScrollHandle, Styled as _,
-    WeakEntity, Window, img,
-};
+use gpui::{AnyElement, Context, FocusHandle, KeyDownEvent, ScrollHandle, WeakEntity, Window};
 use serde_json::Value;
 use web_time::{Duration, Instant};
 
 use super::motion::SplitMotion;
-use super::parts::{at, letter_tile};
+use super::parts::at;
 use super::run::RunView;
 use crate::GhostexGpuiApp;
 use crate::app::gx_store::InboxItemRef;
 use crate::app::native_sidebar::images::sidebar_image;
+use crate::app::native_sidebar::project_tile::{ProjectMark, project_icon_element};
 use crate::app::window::native_modal_kit::ModalPalette;
 
 /// How long answers stay still after the rows moved, so a click meant for one row never lands on
@@ -136,14 +135,17 @@ impl InboxPage {
         p: &ModalPalette,
         cx: &gpui::App,
     ) -> AnyElement {
-        let icon = self.app.upgrade().and_then(|app| {
+        let mark = self.app.upgrade().and_then(|app| {
             let presentation = app.read(cx).gx_store.core.presentation();
-            project_sidebar_icon_data_url(presentation.machine(machine)?, project_id)
+            let machine = presentation.machine(machine)?;
+            match project_sidebar_icon_tile(machine, project_id) {
+                Some(tile) => Some(ProjectMark::Tile(tile)),
+                None => project_sidebar_icon_data_url(machine, project_id)
+                    .and_then(|url| sidebar_image(&url))
+                    .map(ProjectMark::Picture),
+            }
         });
-        match icon.as_deref().and_then(sidebar_image) {
-            Some(image) => img(image).size(at(16.0)).flex_shrink_0().into_any_element(),
-            None => letter_tile(name, p).into_any_element(),
-        }
+        project_icon_element(mark.as_ref(), name, p.light, at(1.0).as_f32())
     }
 
     /// Notes the rows this draw shows; whether they moved since the last one.

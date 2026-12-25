@@ -155,15 +155,10 @@ impl MenuCommand {
         Self(json!({ "type": "renameGroup", "groupId": group_id }))
     }
 
-    /// `{ type: 'renameProject', groupId }`: opens the name field on the project's header, which
-    /// saves through gxserver's `/api/renameProject`.
+    /// `{ type: 'renameProject', groupId }`: opens the Edit Project window (its name and icon),
+    /// which saves through gxserver's `/api/renameProject` and `/api/setProjectIcon`.
     pub(crate) fn rename_project(group_id: &str) -> Self {
         Self(json!({ "type": "renameProject", "groupId": group_id }))
-    }
-
-    /// Whether this is the project header's Rename (`rename_project`).
-    pub fn is_rename_project(&self) -> bool {
-        self.0.get("type").and_then(Value::as_str) == Some("renameProject")
     }
 
     pub(crate) fn rename_collection(collection_id: &str) -> Self {

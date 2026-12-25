@@ -1331,7 +1331,7 @@ the agent you pick (`newSessionAgentScope`: `project`, `space` or `everywhere`).
 The phone app remembers its own picks for each project's agent button the same
 way and follows this setting of the computer it shows.
 The ⋯ button, or a right-click on the project,
-opens the project menu. Its top row has three buttons: Rename Project, Add
+opens the project menu. Its top row has three buttons: Edit Project, Add
 Worktree and New Terminal (on a sidebar too narrow for them, they show as
 ordinary rows instead). Below them are Copy (Copy Path, Copy Remote
 URL), Folders (extra folders), Organise (Project Group, Spaces, Move to Workspace) and Hide. More holds
@@ -1405,14 +1405,24 @@ the active session, Ghostex stays in the current Space and switches to an awake
 session of the next project in the list. On the phone, long-press a project (in the
 Unified list, hold a project group's header) and choose Close Project, then tap it
 again to confirm. Recent Projects reopens it.
-To change a project's name, choose Rename Project in its right-click menu in the Project sidebar (on the
-phone, long-press the project) and type the new name, or run `ghostex rename-project` with `--project-id`, `--path` or
-`--name` and the new name (`--computer <name>` renames a project on a connected
+To change a project's name or icon, choose Edit Project in its right-click menu (on the
+phone, long-press the project). For the name alone, `ghostex rename-project` with `--project-id`, `--path` or
+`--name` and the new name does the same (`--computer <name>` renames a project on a connected
 computer). Only the name changes: the folder on disk, the project's sessions,
 history, groups, board and settings stay. Each computer keeps its own name for
 a project, and the Unified sidebar shows the repository's name instead. A
 worktree is renamed with Rename Worktree, which also renames its folder and
 branch.
+A project's icon is Automatic until you change it: the logo Ghostex finds in the
+project's folder (a favicon or logo file first, then an app's own icon, such as an
+Xcode, Tauri, Electron or Expo app's), or else the first letter of its name on clear glass.
+In Edit Project, pick Letter, Icon (59 to choose from) or Picture (your own file)
+instead, with a color for a letter or icon. Automatic goes back to the found logo and says which file it is;
+Look again finds one you just added. The icon is the same in every list and on
+the phone, the project's worktrees show it too, and nothing in the project's folder changes. From the CLI:
+`ghostex project-icon --project-id <id>` with `automatic`, `letter`, an icon's name
+such as `rocket`, or `--picture <file>`, and `--color <#rrggbb>`; with nothing it
+looks again and says what it found.
 A project can cover several folders: its main folder, where its chats start,
 and extra folders beside it (another repo the work also touches, a shared
 library). Open the project's right-click menu and choose Folders › Add Folder…
@@ -1730,6 +1740,20 @@ makes macOS ask once to let "Ghostex Server" read it: that is Ghostex's own
 background service, and Add Project says so before macOS asks. Allow it, or
 your agents can't work in that folder (System Settings > Privacy & Security >
 Files and Folders changes it later).
+To get a project by asking for it, press Ask an agent at the top of Add Project,
+beside Clone a repo, and say which one you want, such as "Get the pricing site".
+The window closes and a chat with your default agent opens on the computer
+picked there. The agent looks at that computer first, then at your other
+connected computers and your GitHub. If the project is only on GitHub, it clones
+it into your projects folder. If it is only on another computer, it clones it
+here too and gives you a link that opens it there; it asks first when something
+on that computer isn't pushed yet. When several fit, or none, it asks you, and it
+never overwrites a folder. Then the project is in the sidebar and the same chat
+goes on inside it, with the work you asked for if you asked for some. If the
+chat can't move, for example because a background job still runs, a card says why
+and offers Move anyway or Leave it here. The chat asks for permission as your
+other chats do. For agents: `ghostex projects find`, and `ghostex projects open` in
+such a chat.
 To start a brand-new project, open Add Project and press New project.
 Type the project's name; the rows under it show what happens, and each can be
 changed before you press Enter (or Create): Folder is where the project's
@@ -10283,7 +10307,8 @@ choice in a new chat's setup bar shows once you've connected a provider
   back pictures, so nothing opens on yours. The first time an agent wants a box
   in a project, Ghostex asks you once; the answer holds for that project. Boxes
   sleep after 5 minutes without work and are deleted after 3 hours without use.
-  It works with Instabox, Boat and Agent 37, whichever you connected.
+  It works with Instabox, Boat and Agent 37, whichever you connected, and with
+  AgentBox below when you or your agent ask for it by name.
 - **The daily limit of those boxes**: all of them together stop at $20 a day.
   Change it in Settings > Cloud Boxes > Daily limit. An agent that needs more
   asks you with `ghostex cloud limit <dollars> --why "<reason>"`: you get a
@@ -10306,13 +10331,32 @@ choice in a new chat's setup bar shows once you've connected a provider
   agent that asks how to use your boxes gets your words, e.g.
   `ghostex cloud purpose instabox "heavy builds, never client work"`, or `--for
   "…"` when you connect it with `ghostex cloud connect`.
+- **AgentBox: free boxes in Docker**: AgentBox (agent-box.sh) is a free,
+  open-source command that makes boxes in Docker, on this computer or on a
+  server of your own, with no account or key. Install it with one click in
+  Settings > Cloud Boxes > Providers, which shows the exact command first; no
+  agent installs it for you unless you press Set It Up for Me. Then
+  `ghostex cloud run --on agentbox -- <command>` runs heavy work in a box here,
+  with up to half of this computer's processors and memory, and
+  `--on agentbox:<server>` runs it on a server you added under Advanced > Your
+  own server (SSH). Ghostex never picks AgentBox by itself and asks you once per
+  project. It is free here and outside the daily limit and the monthly cap; on
+  a server you pay what the server costs, which Ghostex doesn't know or count.
+  A box for heavy work gets none of your sign-ins, keys or agent settings. A
+  chat's box gets that agent's settings, sign-in and API keys, and can push
+  with your git sign-in. Use it only for code you trust: a harmful program could
+  get out of a box in Docker and into the computer it runs on, which a cloud box
+  isn't. The first box can
+  take some minutes, while AgentBox gets its image (about 3 GB). Its boxes
+  can't be saved with `--save`, and they are deleted after 3 hours without use
+  while this computer is on. It needs AgentBox 0.38.0 or newer, and macOS or
+  Linux.
 - **More providers (agentbox)**: under Advanced on Settings > Cloud Boxes,
-  boxes run through agentbox, a free open-source command line tool
-  (https://github.com/madarco/agentbox), on this computer with Docker, on
+  chats in boxes run through the same AgentBox, on this computer with Docker, on
   Hetzner, Vercel, Daytona, E2B or DigitalOcean, or on your own server over
   SSH (macOS and Linux; on Windows, use Ghostex inside WSL). "Set It Up for Me"
   starts an agent that installs agentbox and sets up the providers you want,
-  asking before anything that costs money; or Install agentbox, then Set Up for
+  asking before anything that costs money; or Install in the AgentBox row, then Set Up for
   Docker, or Log In and Prepare for a cloud; Add Server registers your own
   server. Pick a box under More providers in a new chat's Cloud Box pick (the setup bar's last part, Option+B),
   or choose **Run in a Box** in a project header's chat menu; right-click a box session for Open Box Web App,
@@ -10406,14 +10450,19 @@ Older Ghostex apps and phones keep working with a computer on this version: thei
 ## Secrets (passwords, API keys and 1Password)
 
 When an agent needs a password, an API key or a token from you, it asks in a
-private card above the chat box instead of in the chat: the card says what it
-needs and why, and has a hidden field with Save privately and Decline. What you
+private card instead of in the chat: the card says what it needs and why, and
+has a hidden field with Save privately, Decline and Reply. It is the first of
+your Pings, above every other one (the oldest first when several agents ask), in
+the chat's Inbox, in Catch up and in the full Inbox, where Enter secret opens it.
+A thread's card shows in its coordinator's Pings. What you
 type never shows in the chat, the transcript or the agent's context: Ghostex
 writes it to a private file that only that agent's commands can read. The
 card's Keep menu sets how long that file is kept: No expiry (the default), 1
 week or 1 month. This works for every agent Ghostex runs
 (Claude, Codex, OpenCode and the rest), in the chat on the computer and on the
-phone, and covers a sudo password too. The card closes on its own when the
+phone, and covers a sudo password too. Reply writes back to the agent ("where
+do I find this key?") and the card stays open until you save or decline; words
+that look like the key itself are not sent. The card closes on its own when the
 agent stops waiting (10 minutes unless it asked for longer). Once you save or
 decline, the card goes away on all your devices and one line in the chat says
 what happened, such as "Secret saved: SSH password" or "Secret declined: SSH
@@ -10465,6 +10514,7 @@ Guests and agents cannot do either.
 
 Settings page: Secrets (`ghostex settings open --tab secrets`). CLI:
 `ghostex secret request --label text --reason text`,
+`ghostex secret withdraw <id>` (an agent takes back its own request),
 `ghostex secret list`, `ghostex secret about <file>`,
 `ghostex secret describe <file> --label text --reason text`,
 `ghostex secret providers list`,
@@ -12420,8 +12470,11 @@ project to project, swipe up or down with two fingers between or around the isla
 press Cmd+Option+1 to 9, which count the projects as the sidebar lists them. With a Space picked,
 all of this stays inside that Space.
 
-Flow has no Start, Open and Commit buttons yet; commit from **Changes**. An Action you start with its
-hotkey opens as a terminal in the strip, beside the island you are in, with the Action's name. Start
+**Start**, **Open** and **Commit** are in the bar of the island you are in, as icons left of its other
+buttons, with the menus they have in Classic. They work in that island's project, or its worktree. A
+chat you brought from another project's strip doesn't have them, nor does a chat without a project. In a
+narrow island Commit is the last to go. An Action you
+start opens as a terminal in the strip, beside the island you are in, with the Action's name. Start
 it again and it starts over in that same terminal; close the terminal and it ends. A web page that an
 Action opens comes beside your chats. **Run in terminal**
 in a chat uses a terminal of the strip that is not busy, or opens a new one beside the chat.

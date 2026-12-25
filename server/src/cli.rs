@@ -329,6 +329,9 @@ const ENDPOINT_CAPABILITIES: [&str; 32] = [
     // `/api/freefallCommand` and `/api/events?stream=freefall` (CDXC:Freefall 2026-12-21 in
     // freefall/remote.rs): watch Freefall live and send instructions or confirm steps remotely.
     crate::freefall::CAPABILITY_FREEFALL_REMOTE,
+    // `/api/startProjectChat` (project_chat/): the phone shows Ask an agent in Add Project only for
+    // a computer that lists this.
+    crate::project_chat::PROJECT_CHAT_CAPABILITY,
 ];
 
 /// `gxserver endpoint` (`ghostex server endpoint`): the running daemon's local port and bearer token
@@ -1474,6 +1477,7 @@ mod tests {
                 Value::from("noProjectChatsFolder"),
                 Value::from("questionAnswerBinding"),
                 Value::from("freefallRemote"),
+                Value::from("projectChat"),
                 #[cfg(unix)]
                 Value::from("terminalPause"),
                 #[cfg(target_os = "macos")]

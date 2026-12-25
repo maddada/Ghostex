@@ -392,9 +392,18 @@ pub(crate) fn grid_card(p: &SettingsPalette, spec: GridCardSpec) -> AnyElement {
             .text_color(hsla(color))
             .child(text)
     };
+    // One line tall: in a narrow card what doesn't fit beside the name goes to a second line, which
+    // is cut off, so the badge gives way and never the name.
     let title_line = h_flex()
         .w_full()
         .min_w_0()
+        .h(px(if spec.source_url.is_some() {
+            22.0
+        } else {
+            20.0
+        }))
+        .flex_wrap()
+        .overflow_hidden()
         .items_center()
         .gap(px(6.0))
         .child(
@@ -404,6 +413,7 @@ pub(crate) fn grid_card(p: &SettingsPalette, spec: GridCardSpec) -> AnyElement {
                     spec.id
                 )))
                 .min_w_0()
+                .max_w_full()
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()

@@ -239,7 +239,7 @@ impl ProjectPlaces<'_, '_> {
         }
         let command = MenuCommand::command;
         match place {
-            // CDXC:Projects 2026-11-19 WHY: a project had no way to change its name but remove + add, which lost its session records. Rename Project edits the name in place on the header (native_sidebar/rename.rs) and changes the name only. A bot's name comes from its profile and a stale machine's project can't be reached, so neither gets the tile; a worktree has Rename Worktree.
+            // CDXC:Projects 2026-11-19 WHY: a project had no way to change its name but remove + add, which lost its session records. Edit Project (the user's Q151 A, CDXC:Icons 2026-12-25 in gx-protocol project_icon.rs) changes the name and the icon in one window and took Rename Project's place; the command keeps its old id for the phones that know it. A bot's name comes from its profile and a stale machine's project can't be reached, so neither gets the tile; a worktree has Rename Worktree.
             "renameProject" if !bot && !group.is_stale => vec![entry_row(
                 "renameProject",
                 false,
@@ -419,24 +419,6 @@ impl ProjectPlaces<'_, '_> {
             .into_iter()
             .collect()
     }
-}
-
-/// `menu` without the Rename Project tile, for a project menu shown away from the project's
-/// header (the Unified sidebar names a row by its repository, and an extension panel draws no
-/// header), where the name field it opens has nowhere to show.
-pub fn without_project_rename(menu: &mut Vec<MenuItem>) {
-    let is_rename = |item: &MenuItem| {
-        item.command
-            .as_ref()
-            .is_some_and(MenuCommand::is_rename_project)
-    };
-    menu.retain(|item| !is_rename(item));
-    for item in menu.iter_mut() {
-        if let Some(tiles) = item.quick.as_mut() {
-            tiles.retain(|tile| !is_rename(tile));
-        }
-    }
-    menu.retain(|item| item.quick.as_ref().is_none_or(|tiles| !tiles.is_empty()));
 }
 
 /// The Delete Worktree row: it opens the Delete Worktree dialog for the worktree project

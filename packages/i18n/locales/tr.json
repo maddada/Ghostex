@@ -9207,5 +9207,19 @@
  "{agent}'s service had a problem. Ghostex tried again once.": "{agent} hizmetinde bir sorun oluştu. Ghostex bir kez daha denedi.",
  "{agent}'s service had a problem. Ghostex tried again {count} times.": "{agent} hizmetinde bir sorun oluştu. Ghostex {count} kez daha denedi.",
  "{agent} couldn't answer. Ghostex tried again once.": "{agent} yanıt veremedi. Ghostex bir kez daha denedi.",
- "{agent} couldn't answer. Ghostex tried again {count} times.": "{agent} yanıt veremedi. Ghostex {count} kez daha denedi."
+ "{agent} couldn't answer. Ghostex tried again {count} times.": "{agent} yanıt veremedi. Ghostex {count} kez daha denedi.",
+ "Choose picture": "Resim seç",
+ "Edit Project": "Projeyi düzenle",
+ "Found: {file}": "Bulundu: {file}",
+ "Letter": "Harf",
+ "Look again": "Yeniden ara",
+ "Looking for a logo in the project's folder…": "Proje klasöründe logo aranıyor…",
+ "No logo found, so it shows its first letter.": "Logo bulunamadı, bu yüzden ilk harfi gösteriliyor.",
+ "Replace picture": "Resmi değiştir",
+ "Shows the logo in the project's folder, or else its first letter.": "Proje klasöründeki logoyu, yoksa ilk harfini gösterir.",
+ "This kind of folder has its own icon.": "Bu tür klasörün kendi simgesi var.",
+ "Could not change the icon": "Simge değiştirilemedi",
+ "Could not open the project": "Proje açılamadı",
+ "That computer's Ghostex is too old for this. Update it, then try again.": "O bilgisayardaki Ghostex bunun için çok eski. Güncelleyip yeniden deneyin.",
+ "Choose Edit Project again to retry.": "Yeniden denemek için tekrar Projeyi düzenle'yi seçin."
 }

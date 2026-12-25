@@ -253,6 +253,12 @@ pub(super) struct QuestionReply {
     /// What Add to prompt puts before the words for a `send` Reply: Read message's Mention gives
     /// the message's pill (gx-chat-core extras/being_built_reading.rs).
     pill: Option<String>,
+    /// Its words can only be sent, not put in the chat box: they go to a command that waits for
+    /// them, maybe in another chat (a secret request's, gx-chat-core extras/secret_requests.rs).
+    send_only: bool,
+    /// Said instead of sending or keeping words that hold a key, which a secret request's private
+    /// field is for.
+    refuse_keys: Option<String>,
     /// What its box calls it: a page's or form's title, a question's words (gx-chat-core
     /// `reply_name`), never its tags; empty when the opener has no name for it.
     ///
@@ -383,7 +389,9 @@ impl NativeChatView {
         }
         // Keys typed while the card's window is on its way are kept as the draft, so the card reads
         // it again once it is built.
-        let reread = typed_first.map(|_| self.kept_reply_key(SESSION_REPLY_ROW));
+        let typing = self.reply_takes_first_keys(window, cx);
+        let reread =
+            (typing || typed_first.is_some()).then(|| self.kept_reply_key(SESSION_REPLY_ROW));
         if let Some((key, row, seen)) = &kept {
             if typed.is_empty() {
                 typed = kept_replies()
@@ -522,7 +530,10 @@ impl NativeChatView {
             let _ = chat.update(cx, |chat, cx| {
                 chat.reply_popover.opening = false;
                 match result {
-                    Ok(handle) => chat.reply_popover.handle = Some(handle),
+                    Ok(handle) => {
+                        chat.reply_popover.handle = Some(handle);
+                        cx.notify();
+                    }
                     Err(error) => {
                         chat.error = Some(
                             crate::app::native_chat::child_window::window_open_failed(error),
@@ -1089,6 +1100,10 @@ pub(super) fn question_reply_of(command: &Value) -> Option<QuestionReply> {
                 .as_str()
                 .filter(|pill| !pill.is_empty())
                 .map(str::to_owned),
+            send_only: command["question"]["sendOnly"] == true,
+            refuse_keys: command["question"]["refuseKeys"]
+                .as_str()
+                .map(str::to_owned),
             name: command["question"]["name"]
                 .as_str()
                 .unwrap_or_default()
@@ -1301,6 +1316,11 @@ impl ReplyPopover {
                 if let (InputEvent::Change, Some((key, row, seen))) = (event, &popover.kept) {
                     let had = kept_replies().contains_key(key);
                     let value = input.read(cx).value();
+                    // A key pasted here by mistake is never kept, not even as a draft.
+                    let value = match popover.holds_key(&value, cx) {
+                        true => Default::default(),
+                        false => value,
+                    };
                     keep_reply(key, &value, *seen);
                     let has = !value.trim().is_empty();
                     let row = row.clone();
@@ -1427,11 +1447,40 @@ impl ReplyPopover {
         crate::app::window_activation::activate_window_if_frontmost(window, cx, "reply popover");
     }
 
+    /// Whether these words hold a key this Reply must not carry: one that looks like a key, or what
+    /// is typed in a secret request's private field.
+    fn holds_key(&self, words: &str, cx: &gpui::App) -> bool {
+        self.question
+            .as_ref()
+            .is_some_and(|question| question.refuse_keys.is_some())
+            && (ghostex_gx_chat_core::extras::secret_requests::reply_holds_key(words)
+                || self
+                    .chat
+                    .upgrade()
+                    .is_some_and(|chat| chat.read(cx).holds_typed_secret(words, cx)))
+    }
+
     /// Closes the card, then hands the reply to the chat for `action` (none for Escape or a click
     /// away). `to_chat` gives the chat's window the keyboard back, which a click away already did.
     fn close(&mut self, action: Option<ReplyAction>, to_chat: bool, cx: &mut Context<Self>) {
         if self.closed {
             return;
+        }
+        if action.is_some() {
+            let only_sent = self.question.as_ref().is_some_and(|q| q.send_only);
+            if only_sent && action == Some(ReplyAction::AddToPrompt) {
+                return;
+            }
+            let words = self.input.read(cx).value();
+            if self.holds_key(&words, cx) {
+                self.error = self
+                    .question
+                    .as_ref()
+                    .and_then(|question| question.refuse_keys.clone())
+                    .unwrap_or_default();
+                cx.notify();
+                return;
+            }
         }
         self.closed = true;
         let reply = self.input.read(cx).value().to_string();
@@ -2094,6 +2143,9 @@ impl Render for ReplyPopover {
         let s = p.scale;
         let (_, edge) = menu_ink_washes(p.light);
         let error_color = p.error();
+        // A refused send adds the error's line.
+        self.sync_window_height(window, cx);
+        let send_only = self.question.as_ref().is_some_and(|q| q.send_only);
         self.sync_references(cx);
         self.sync_mention_menu(window, cx);
         let menu_open = self.mention_menu.is_some();
@@ -2239,17 +2291,21 @@ impl Render for ReplyPopover {
                                     .child(crate::app::screenshot_mode::masked_string(status))
                             }),
                     )
-                    .child(self.action_button(
-                        "chat-reply-add",
-                        action_labels(self.question.is_some()).0,
-                        ReplyAction::AddToPrompt,
-                        cx,
-                    ))
+                    .when(!send_only, |row| {
+                        row.child(self.action_button(
+                            "chat-reply-add",
+                            action_labels(self.question.is_some()).0,
+                            ReplyAction::AddToPrompt,
+                            cx,
+                        ))
+                    })
                     .child(self.action_button(
                         "chat-reply-send",
                         // Read message's Mention answers nothing: its words just go.
                         if self.question.as_ref().is_some_and(|q| q.pill.is_some()) {
                             "Send"
+                        } else if send_only {
+                            "Send reply"
                         } else {
                             action_labels(self.question.is_some()).1
                         },
