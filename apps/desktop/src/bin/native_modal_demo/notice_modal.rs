@@ -3,7 +3,8 @@
 //! `approval-presence` (Settings > Permissions' switch on), `approval-pairing` (a computer joining,
 //! "Let m7-arch connect to M7-Desktop?"), `approval-link` (a server link, "Let m7-arch link its
 //! agents with this Mac?", opening with Deny focused; `GHOSTEX_NATIVE_MODAL_DEMO_KEYS=tab` shows
-//! Approve focused), `approval-phone` ("Add iPhone 17 to this Mac?"), `account`,
+//! Approve focused), `approval-phone` ("Add iPhone 17 to this Mac?"), `approval-mesh-on`, `-off`,
+//! `-add` and `-remove` (a phone asking to change the mesh, worded by `plain_ask`), `account`,
 //! `setup-failed` (a failed install: Retry and Copy details), `agent-not-installed` (Pick another agent and Install Codex), `views-off`, `files-off`, `sync-undo`, `chief-undo`, `homebrew`, `remote-copy-path`,
 //! `file-too-big`, `display-scale`, `linux-update`, `terminal-error`, `terminal-folder-missing`, `terminal-gone`,
 //! `terminal-unreachable`, `git-error`, `gxserver-failed`, `queue`
@@ -127,6 +128,29 @@ fn case(state: &str) -> NoticeModalItem {
                 None,
             )
         },
+        "approval-mesh-on" | "approval-mesh-off" | "approval-mesh-add" | "approval-mesh-remove" => {
+            let kind = state.rsplit('-').next().unwrap_or_default();
+            let change = match kind {
+                "add" | "remove" => kind,
+                _ => "access",
+            };
+            let request = serde_json::from_value(serde_json::json!({
+                "id":state, "action":"meshChange", "summary":"", "paramsDigest":"", "nonce":"",
+                "requestedBy":{"kind":"device","label":"Mo’s iPhone"},
+                "createdAtMs":0, "expiresAtMs":0, "status":"pending",
+                "meshChange":{"phone":"Mo’s iPhone", "change":change, "serverId":"S2", "name":"MacBook",
+                    "on":(kind != "remove").then_some(kind != "off"), "mesh":"", "version":""},
+            }));
+            let ask = request.ok().and_then(|request| {
+                ghostex_gx_protocol::plain_ask::plain_ask(&request, "this computer")
+            });
+            let ask = ask.expect("a mesh change is worded");
+            let body = ask.body.unwrap_or_default();
+            NoticeModalItem {
+                source: Vec::new(),
+                ..item(state, Approval, &ask.question, &body, Some("Approve"), None)
+            }
+        }
         // A phone asking to pair here.
         "approval-phone" => NoticeModalItem {
             source: Vec::new(),

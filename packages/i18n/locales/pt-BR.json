@@ -8971,5 +8971,18 @@
  "Mute tab": "Silenciar aba",
  "Unmute tab": "Reativar som da aba",
  "A safety check stopped a helper": "Uma verificação de segurança parou um ajudante",
- "Its part of the work may be missing. Check the answer before you use it.": "A parte dele do trabalho pode estar faltando. Confira a resposta antes de usá-la."
+ "Its part of the work may be missing. Check the answer before you use it.": "A parte dele do trabalho pode estar faltando. Confira a resposta antes de usá-la.",
+ "Add {name} to your mesh?": "Adicionar {name} ao seu mesh?",
+ "Remove {name} from your mesh?": "Remover {name} do seu mesh?",
+ "Turn on Agent access for {name}?": "Ativar o acesso de agentes para {name}?",
+ "Turn off Agent access for {name}?": "Desativar o acesso de agentes para {name}?",
+ "Your phone {phone} asked for this. Agent access stays off for that computer.": "Seu celular {phone} pediu isso. O acesso de agentes continua desativado para esse computador.",
+ "Your phone {phone} asked for this. Agents there and on your other computers can then read, message and start chats on each other.": "Seu celular {phone} pediu isso. Os agentes desse computador e dos seus outros computadores poderão ler, enviar mensagens e iniciar chats uns nos outros.",
+ "Your phone {phone} asked for this. Agents there and on your other computers can’t reach each other then.": "Seu celular {phone} pediu isso. Os agentes desse computador e dos seus outros computadores não poderão mais se comunicar.",
+ "Your phone {phone} asked for this. Every computer in your mesh then cuts that computer off.": "Seu celular {phone} pediu isso. Todos os computadores do seu mesh cortarão então o acesso desse computador.",
+ "Someone is using this computer’s screen from another device. Stop sharing it, then approve.": "Alguém está usando a tela deste computador em outro dispositivo. Pare de compartilhar e depois aprove.",
+ "That computer has another name here. Add it in Settings › Devices.": "Esse computador tem outro nome aqui. Adicione-o em Configurações › Dispositivos.",
+ "This computer can’t change your mesh. Check Settings › Devices.": "Este computador não pode mudar o seu mesh. Confira Configurações › Dispositivos.",
+ "Your mesh changed after the phone asked. Ask again from the phone.": "O seu mesh mudou depois do pedido do celular. Peça de novo pelo celular.",
+ "Your mesh just changed. Try again in a minute, or ask again from the phone.": "O seu mesh acabou de mudar. Tente de novo em um minuto ou peça de novo pelo celular."
 }

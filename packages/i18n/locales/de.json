@@ -8969,5 +8969,18 @@
  "Mute tab": "Tab stummschalten",
  "Unmute tab": "Stummschaltung des Tabs aufheben",
  "A safety check stopped a helper": "Eine Sicherheitsprüfung hat einen Helfer gestoppt",
- "Its part of the work may be missing. Check the answer before you use it.": "Sein Teil der Arbeit fehlt vielleicht. Prüfe die Antwort, bevor du sie verwendest."
+ "Its part of the work may be missing. Check the answer before you use it.": "Sein Teil der Arbeit fehlt vielleicht. Prüfe die Antwort, bevor du sie verwendest.",
+ "Add {name} to your mesh?": "{name} zu Ihrem Mesh hinzufügen?",
+ "Remove {name} from your mesh?": "{name} aus Ihrem Mesh entfernen?",
+ "Turn on Agent access for {name}?": "Agent-Zugriff für {name} einschalten?",
+ "Turn off Agent access for {name}?": "Agent-Zugriff für {name} ausschalten?",
+ "Your phone {phone} asked for this. Agent access stays off for that computer.": "Ihr Telefon {phone} hat darum gebeten. Der Agent-Zugriff bleibt für diesen Computer aus.",
+ "Your phone {phone} asked for this. Agents there and on your other computers can then read, message and start chats on each other.": "Ihr Telefon {phone} hat darum gebeten. Agents dort und auf Ihren anderen Computern können dann gegenseitig Chats lesen, starten und einander schreiben.",
+ "Your phone {phone} asked for this. Agents there and on your other computers can’t reach each other then.": "Ihr Telefon {phone} hat darum gebeten. Agents dort und auf Ihren anderen Computern erreichen einander dann nicht mehr.",
+ "Your phone {phone} asked for this. Every computer in your mesh then cuts that computer off.": "Ihr Telefon {phone} hat darum gebeten. Jeder Computer in Ihrem Mesh sperrt diesen Computer dann aus.",
+ "Someone is using this computer’s screen from another device. Stop sharing it, then approve.": "Jemand nutzt den Bildschirm dieses Computers von einem anderen Gerät aus. Beenden Sie die Freigabe und geben Sie dann frei.",
+ "That computer has another name here. Add it in Settings › Devices.": "Dieser Computer hat hier einen anderen Namen. Fügen Sie ihn unter Einstellungen › Geräte hinzu.",
+ "This computer can’t change your mesh. Check Settings › Devices.": "Dieser Computer kann Ihr Mesh nicht ändern. Sehen Sie unter Einstellungen › Geräte nach.",
+ "Your mesh changed after the phone asked. Ask again from the phone.": "Ihr Mesh hat sich nach der Anfrage geändert. Fragen Sie auf dem Telefon erneut an.",
+ "Your mesh just changed. Try again in a minute, or ask again from the phone.": "Ihr Mesh hat sich gerade geändert. Versuchen Sie es in einer Minute erneut oder fragen Sie auf dem Telefon noch einmal an."
 }

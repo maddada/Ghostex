@@ -8975,5 +8975,18 @@
  "Mute tab": "タブをミュート",
  "Unmute tab": "タブのミュートを解除",
  "A safety check stopped a helper": "安全チェックがヘルパーを停止しました",
- "Its part of the work may be missing. Check the answer before you use it.": "担当していた作業が抜けている可能性があります。使う前に回答を確認してください。"
+ "Its part of the work may be missing. Check the answer before you use it.": "担当していた作業が抜けている可能性があります。使う前に回答を確認してください。",
+ "Add {name} to your mesh?": "{name}をメッシュに追加しますか？",
+ "Remove {name} from your mesh?": "{name}をメッシュから削除しますか？",
+ "Turn on Agent access for {name}?": "{name}のエージェントアクセスをオンにしますか？",
+ "Turn off Agent access for {name}?": "{name}のエージェントアクセスをオフにしますか？",
+ "Your phone {phone} asked for this. Agent access stays off for that computer.": "スマートフォン{phone}からのリクエストです。そのコンピューターのエージェントアクセスはオフのままです。",
+ "Your phone {phone} asked for this. Agents there and on your other computers can then read, message and start chats on each other.": "スマートフォン{phone}からのリクエストです。そのコンピューターと他のコンピューターのエージェントが、互いにチャットを読み、メッセージを送り、チャットを開始できるようになります。",
+ "Your phone {phone} asked for this. Agents there and on your other computers can’t reach each other then.": "スマートフォン{phone}からのリクエストです。そのコンピューターと他のコンピューターのエージェントは、互いにアクセスできなくなります。",
+ "Your phone {phone} asked for this. Every computer in your mesh then cuts that computer off.": "スマートフォン{phone}からのリクエストです。メッシュ内のすべてのコンピューターが、そのコンピューターとの接続を断ちます。",
+ "Someone is using this computer’s screen from another device. Stop sharing it, then approve.": "別のデバイスからこのコンピューターの画面が使われています。共有を停止してから承認してください。",
+ "That computer has another name here. Add it in Settings › Devices.": "そのコンピューターはここでは別の名前です。「設定」›「デバイス」で追加してください。",
+ "This computer can’t change your mesh. Check Settings › Devices.": "このコンピューターではメッシュを変更できません。「設定」›「デバイス」を確認してください。",
+ "Your mesh changed after the phone asked. Ask again from the phone.": "スマートフォンからのリクエスト後にメッシュが変更されました。スマートフォンからもう一度リクエストしてください。",
+ "Your mesh just changed. Try again in a minute, or ask again from the phone.": "メッシュがたった今変更されました。1分後にもう一度試すか、スマートフォンからもう一度リクエストしてください。"
 }

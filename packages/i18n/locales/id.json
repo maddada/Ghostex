@@ -8970,5 +8970,18 @@
  "Mute tab": "Bisukan tab",
  "Unmute tab": "Bunyikan tab",
  "A safety check stopped a helper": "Pemeriksaan keamanan menghentikan satu pembantu",
- "Its part of the work may be missing. Check the answer before you use it.": "Bagian pekerjaannya mungkin hilang. Periksa jawabannya sebelum dipakai."
+ "Its part of the work may be missing. Check the answer before you use it.": "Bagian pekerjaannya mungkin hilang. Periksa jawabannya sebelum dipakai.",
+ "Add {name} to your mesh?": "Tambahkan {name} ke mesh Anda?",
+ "Remove {name} from your mesh?": "Hapus {name} dari mesh Anda?",
+ "Turn on Agent access for {name}?": "Aktifkan akses agen untuk {name}?",
+ "Turn off Agent access for {name}?": "Nonaktifkan akses agen untuk {name}?",
+ "Your phone {phone} asked for this. Agent access stays off for that computer.": "Ponsel Anda {phone} memintanya. Akses agen tetap nonaktif untuk komputer itu.",
+ "Your phone {phone} asked for this. Agents there and on your other computers can then read, message and start chats on each other.": "Ponsel Anda {phone} memintanya. Agen di sana dan di komputer Anda yang lain lalu dapat saling membaca, mengirim pesan, dan memulai chat.",
+ "Your phone {phone} asked for this. Agents there and on your other computers can’t reach each other then.": "Ponsel Anda {phone} memintanya. Agen di sana dan di komputer Anda yang lain lalu tidak dapat saling menjangkau.",
+ "Your phone {phone} asked for this. Every computer in your mesh then cuts that computer off.": "Ponsel Anda {phone} memintanya. Setiap komputer di mesh Anda lalu memutus komputer itu.",
+ "Someone is using this computer’s screen from another device. Stop sharing it, then approve.": "Seseorang memakai layar komputer ini dari perangkat lain. Hentikan berbagi, lalu setujui.",
+ "That computer has another name here. Add it in Settings › Devices.": "Komputer itu memakai nama lain di sini. Tambahkan di Pengaturan › Perangkat.",
+ "This computer can’t change your mesh. Check Settings › Devices.": "Komputer ini tidak dapat mengubah mesh Anda. Periksa Pengaturan › Perangkat.",
+ "Your mesh changed after the phone asked. Ask again from the phone.": "Mesh Anda berubah setelah ponsel meminta. Minta lagi dari ponsel.",
+ "Your mesh just changed. Try again in a minute, or ask again from the phone.": "Mesh Anda baru saja berubah. Coba lagi sebentar lagi, atau minta lagi dari ponsel."
 }

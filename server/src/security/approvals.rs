@@ -2,6 +2,8 @@
 //! approval on the one call it was made for. Saved in `gxserver/auth/approval-requests.json`, so a
 //! request still waiting after a gxserver restart keeps its id, words and expiry.
 
+mod mesh;
+
 use std::{
     collections::HashMap,
     path::PathBuf,
@@ -11,7 +13,7 @@ use std::{
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 pub use ghostex_gx_protocol::approval::{expired_message, GONE_MESSAGE};
 use ghostex_gx_protocol::approval::{
-    ApprovalRequest, ApprovalRequester, ApprovalStatus, SensitiveAction,
+    ApprovalRequest, ApprovalRequester, ApprovalStatus, MeshChange, SensitiveAction,
 };
 use rand::Rng;
 use serde::{Deserialize, Serialize};
@@ -56,6 +58,8 @@ pub struct ActionRequest {
     pub nonce: Option<String>,
     /// 4-character match PIN shown on both screens (CDXC:Security 2026-12-17, Q1837).
     pub pin: Option<String>,
+    /// What a phone asks to change in the mesh, for the app's card.
+    pub mesh_change: Option<MeshChange>,
 }
 
 impl ActionRequest {
@@ -71,7 +75,15 @@ impl ActionRequest {
             replaces: None,
             nonce: None,
             pin: None,
+            mesh_change: None,
         }
+    }
+
+    /// A phone's ask to change the mesh.
+    pub fn mesh_change(mut self, change: MeshChange) -> Self {
+        self.params = serde_json::to_value(&change).unwrap_or_default();
+        self.mesh_change = Some(change);
+        self
     }
 
     /// Sets the 4-character match PIN shown on both screens.
@@ -375,6 +387,7 @@ impl ApprovalStore {
             decided_by_kind: None,
             decided_understanding: Vec::new(),
             pin: action.pin.clone(),
+            mesh_change: action.mesh_change.clone(),
         };
         let mut replaced = Vec::new();
         if replace_key.is_some() {
@@ -582,6 +595,9 @@ impl ApprovalStore {
             ApprovalStatus::Pending => {}
             ApprovalStatus::Expired => return Err(lapsed(stored)),
             other => return Err(ApprovalError::NotPending(other.clone())),
+        }
+        if stored.request.action == SensitiveAction::MeshChange {
+            return Err(ApprovalError::BadPayload(mesh::SIGNED_ONLY.to_string()));
         }
         if stored.request.action.is_executor_setup() {
             if verified != Some(&stored.request)

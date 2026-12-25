@@ -124,6 +124,7 @@ fn policy_approval(
         decided_by_kind: Some("policy".to_string()),
         decided_understanding: Vec::new(),
         pin: action.pin.clone(),
+        mesh_change: action.mesh_change.clone(),
     }
 }
 

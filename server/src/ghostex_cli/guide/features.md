@@ -9179,6 +9179,13 @@ agents, a connection from either side is enough.
   To change the mesh from a computer that was added to it, check the list there
   once and click Yes, use this mesh. The ⓘ beside Agent access says what the
   switch allows and what removing a computer does.
+  From your phone you can ask for such a change: open the computer's page, then
+  Your mesh under More, and turn a computer's Agent access on or off, or add or
+  remove a computer. Nothing changes until you press Approve on the card in
+  Ghostex on one of your computers; a phone can't approve it. The phone's page
+  says that it waits, with Cancel, and then whether it was approved, declined or
+  not answered within ten minutes. The row shows once that computer is in a mesh
+  and its Ghostex is new enough.
   Server links link two computers' Ghostex servers directly, with no app
   holding the link (two headless servers, say): run `ghostex computers add
   <code>` on one with the code `ghostex computer-code` prints on the other.
