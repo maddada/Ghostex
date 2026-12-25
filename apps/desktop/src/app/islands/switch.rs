@@ -20,8 +20,8 @@ use super::pages::IslandPage;
 use super::popouts::PoppedOut;
 use super::saved::{self, Contents};
 use super::stage::{
-    AddTabAsked, CameToRest, ChatMenuAsked, CloseAsked, IslandsStage, KeyboardLeft, OtherViewAsked,
-    Place, PopOutAsked, SlideEnded, StageChanged,
+    AddTabAsked, CameToRest, CloseAsked, IslandsStage, KeyboardLeft, OtherViewAsked, Place,
+    PopOutAsked, SlideEnded, StageChanged,
 };
 use super::terminals::IslandTerminal;
 use super::top_row::TOP_ROW_HEIGHT;
@@ -321,13 +321,6 @@ impl GhostexGpuiApp {
         .detach();
         cx.subscribe(&stage, |this, _, asked: &PopOutAsked, cx| {
             this.islands_pop_out(asked.0, cx);
-        })
-        .detach();
-        cx.subscribe(&stage, |this, _, asked: &ChatMenuAsked, cx| {
-            let asked = asked.clone();
-            this.defer_in_main_window(cx, move |app, window, cx| {
-                app.islands_open_chat_menu(&asked, window, cx);
-            });
         })
         .detach();
         cx.subscribe(&stage, |this, _, taken: &TakenAway, cx| {

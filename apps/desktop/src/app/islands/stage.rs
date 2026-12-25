@@ -13,7 +13,7 @@ use ghostex_islands_core::{
 };
 use gpui::{
     Bounds, Context, EventEmitter, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, Point, Render, SharedString, Styled as _, Window, div,
+    Pixels, Render, SharedString, Styled as _, Window, div,
 };
 
 use super::body::Body;
@@ -80,18 +80,6 @@ pub(crate) struct OtherViewAsked(pub(super) ContentId);
 /// A menu row wants the session in a window of its own.
 pub(crate) struct PopOutAsked(pub(super) ContentId);
 
-/// The three-dot menu button on a chat island's bar was pressed.
-#[derive(Clone)]
-pub(crate) struct ChatMenuAsked {
-    pub(super) tile: TileId,
-    pub(super) content: ContentId,
-    pub(super) both: bool,
-    pub(super) button: Option<Bounds<Pixels>>,
-    pub(super) press: Option<Point<Pixels>>,
-    pub(super) position: Point<Pixels>,
-    pub(super) room: Bounds<Pixels>,
-}
-
 /// The `+` button in a view island's bar wants a new tab added inside that same island.
 pub(crate) struct AddTabAsked(pub(super) TileId);
 
@@ -157,7 +145,6 @@ impl EventEmitter<KeyboardLeft> for IslandsStage {}
 impl EventEmitter<CloseAsked> for IslandsStage {}
 impl EventEmitter<OtherViewAsked> for IslandsStage {}
 impl EventEmitter<PopOutAsked> for IslandsStage {}
-impl EventEmitter<ChatMenuAsked> for IslandsStage {}
 impl EventEmitter<PageAsked> for IslandsStage {}
 impl EventEmitter<AddTabAsked> for IslandsStage {}
 
@@ -309,8 +296,17 @@ impl IslandsStage {
 
     /// Runs a key's or a button's action. Returns whether it did anything.
     pub(super) fn act(&mut self, action: Action, cx: &mut Context<Self>) -> bool {
+        self.change(|scene| scene.act(action), cx)
+    }
+
+    /// The same on an island that may not have the focus yet.
+    pub(super) fn act_on(&mut self, id: TileId, action: Action, cx: &mut Context<Self>) -> bool {
+        self.change(|scene| scene.act_on(id, action), cx)
+    }
+
+    fn change(&mut self, change: impl FnOnce(&mut Scene) -> bool, cx: &mut Context<Self>) -> bool {
         self.catch_up();
-        let did = self.scene.act(action);
+        let did = change(&mut self.scene);
         if did {
             self.note_change();
             self.nudge(cx);

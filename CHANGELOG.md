@@ -4,6 +4,7 @@
 
 - **Ghostex Flow has Classic's sidebar, and every project its own strip.** The lanes are gone. The sidebar is the same in both windows, with your projects, groups, menus and dragging. Click a chat to open it in its project's strip, and click a project to go back to what you had open there. Every chat is still there, with its project. Closing an island never closes its chat.
 - **Start, Open and Commit in Ghostex Flow.** A slim row over each strip names its project, and its computer when that is another one, and has New pane, Start, Open and Commit for it. In a worktree's chat they work in the worktree. Commands that Start runs still need Classic.
+- **The three dots on a pane in Ghostex Flow hold only what belongs to the pane.** Move left, Move right, Join as a tab, Popout, and for a web page its History and address. Every pane has them now, and a right-click on its bar opens the same menu. The chat's own menu is still in the chat box.
 - **A chat you move to another project stays open in Ghostex Flow** and goes to that project's strip.
 - **A commit message you typed stays with its project** when Changes turns to another one.
 - **Ghostex Flow's pill names the project.** Above the chat box it shows the computer and the project the chat works in, or its worktree.

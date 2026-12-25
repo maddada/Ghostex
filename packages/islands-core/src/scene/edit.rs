@@ -257,6 +257,32 @@ impl Scene {
         n > 1
     }
 
+    /// The same action on an island that may not have the focus yet, which it gets, without leaving
+    /// the overview.
+    pub fn act_on(&mut self, id: TileId, action: Action) -> bool {
+        self.focus_tile(id) && self.act(action)
+    }
+
+    /// Whether `MoveLeft` (`dir` -1) or `MoveRight` (1) does something to the island: it goes past
+    /// its neighbour, or out of its stack or tabs into a column of its own.
+    pub fn can_move_h(&self, id: TileId, dir: i32) -> bool {
+        let Some((lane, at)) = self.lanes.lane_of(id).and_then(|l| Some((l, l.find(id)?))) else {
+            return false;
+        };
+        let tabs = lane.tile(id).map_or(0, |t| t.tabs.len());
+        let to = at.col as i32 + dir;
+        tabs > 1
+            || lane.columns[at.col].tiles.len() > 1
+            || (to >= 0 && (to as usize) < lane.columns.len())
+    }
+
+    /// Whether `Merge` finds an island to join it to.
+    pub fn can_merge(&self, id: TileId) -> bool {
+        let lane = self.lanes.lane_of(id);
+        let at = lane.and_then(|l| Some((l, l.find(id)?)));
+        at.is_some_and(|(lane, at)| at.tile > 0 || lane.columns.len() > 1)
+    }
+
     fn move_h(&mut self, dir: i32) -> bool {
         let Some(lane) = self.lanes.current() else {
             return false;

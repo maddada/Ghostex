@@ -3,7 +3,7 @@
 
 use ghostex_islands_core::{Action, ContentId, ContentKind, DragSource, Tile, TileId, Width};
 use gpui::{
-    AnyElement, Bounds, ClickEvent, Context, Div, Hsla, InteractiveElement as _, IntoElement as _,
+    AnyElement, ClickEvent, Context, Div, Hsla, InteractiveElement as _, IntoElement as _,
     MouseButton, MouseDownEvent, ParentElement as _, Role, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
     relative,
@@ -11,12 +11,12 @@ use gpui::{
 use gpui_component::ElementExt as _;
 
 use super::page_bar::{PAGE_CONTROLS_LEAST, PageAsked, PageFace, PageWish};
-use super::stage::{AddTabAsked, ChatMenuAsked, CloseAsked, Face, Favicon, IslandsStage};
+use super::stage::{AddTabAsked, CloseAsked, Face, Favicon, IslandsStage};
 use super::tabs::{BETWEEN, readable};
 use crate::app::consts::{TITLEBAR_ICON_DOTS, TITLEBAR_ICON_TERMINAL};
 use crate::app::helpers::*;
 use crate::app::model::TabSound;
-use crate::app::native_sidebar::menus::{MenuOwner, press_position, record_menu_owner};
+use crate::app::native_sidebar::menus::{MenuOwner, record_menu_owner};
 
 pub(super) const TEXT: f32 = 13.5;
 const BUTTON: f32 = 26.0;
@@ -33,13 +33,10 @@ const END: f32 = 6.0;
 const LEAST: f32 = 0.2;
 const BAR_GROUP: &str = "island-bar";
 
-/// CDXC:Islands 2026-12-24 DECISION:
-/// User: "also please for the actual chat island on the top right show a 3 dot menu next to the x button pls".
-/// Chat islands show a three-dot menu button right next to the close button, opening the chat's
-/// session menu via the sidebar's native menu builder (`islands_open_chat_menu`) without
-/// duplicating the bar's fill or close buttons.
-pub(super) fn chat_menu_trigger(id: TileId) -> String {
-    format!("island-chat-menu:{}", id.0)
+/// CDXC:Islands 2026-12-25 DECISION:
+/// User: "what i wanted to show in these 3 dots at the top is the stuff related to the pane itself only (i saw these appear when i right clicked on the pane basically)" and "the 3 dots at the top need to come after the maximise/tile button there (from the left)". So every island with something to offer has them, between fill and close, and they open the very menu a right-click on the bar does (`menu_items` in menu.rs). Supersedes 2026-12-24, when a chat's opened the chat's own menu.
+pub(super) fn menu_trigger(id: TileId) -> String {
+    format!("island-menu:{}", id.0)
 }
 
 #[derive(Clone, PartialEq)]
@@ -206,8 +203,7 @@ impl IslandsStage {
             ("titlebar/maximize.svg", "Fill the window")
         };
         let content = tile.content().id;
-        let is_chat = tile.content().kind == ContentKind::Chat;
-        let both = self.face(content).is_some_and(|face| face.both);
+        let has_menu = self.menu_items(DragSource::Tile(id)).is_some();
         let page = self.face(content).and_then(|face| face.page.as_ref());
         let has_view = tile
             .tabs
@@ -215,11 +211,11 @@ impl IslandsStage {
             .any(|tab| tab.content.kind == ContentKind::View);
         let alone = tile.tabs.len() == 1;
         let start = if alone { 14.0 } else { 8.0 };
-        let button_count = 1 + usize::from(fills) + usize::from(is_chat);
+        let button_count = 1 + usize::from(fills) + usize::from(has_menu);
         let buttons = button_count as f32 * BUTTON + (button_count - 1) as f32 * GAP;
         let add_tab_room = if has_view { BUTTON + GAP } else { 0.0 };
         let menu_open =
-            is_chat && self.open_menu_trigger.as_deref() == Some(chat_menu_trigger(id).as_str());
+            has_menu && self.open_menu_trigger.as_deref() == Some(menu_trigger(id).as_str());
         let room = width - 2.0 - start - END;
         let add_tab_btn = has_view.then(|| {
             button("add-tab", "titlebar/plus.svg", 13.5, BUTTON, "Add tab", "").on_click(
@@ -317,21 +313,13 @@ impl IslandsStage {
                             stage.act(Action::ToggleFill, cx);
                         })))
                     })
-                    .when(is_chat, |buttons| {
+                    .when(has_menu, |buttons| {
                         let button_owner = MenuOwner::default();
                         let anchor = button_owner.clone();
                         let more = button("more", TITLEBAR_ICON_DOTS, 15.0, BUTTON, "More", "")
                             .when(menu_open, |more| more.bg(titlebar_button_hover_color()))
-                            .on_click(cx.listener(move |stage, event: &ClickEvent, _, cx| {
-                                cx.emit(ChatMenuAsked {
-                                    tile: id,
-                                    content,
-                                    both,
-                                    button: anchor.get(),
-                                    press: press_position(event),
-                                    position: event.position(),
-                                    room: Bounds::new(stage.origin, stage.size),
-                                });
+                            .on_click(cx.listener(move |stage, event: &ClickEvent, window, cx| {
+                                stage.show_button_menu(id, anchor.get(), event, window, cx);
                             }))
                             .on_prepaint(record_menu_owner(&button_owner));
                         buttons.child(more)
