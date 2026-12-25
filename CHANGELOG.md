@@ -10,7 +10,7 @@
 - **A chat you move to another project stays open in Ghostex Flow** and goes to that project's strip.
 - **A commit message you typed stays with its project** when Changes turns to another one.
 - **Dev servers opens the right computer in Ghostex Flow.** A site of another computer could open as this computer's own localhost, and so could a new window of such a page or a visit from History. Opening a site from the panel no longer quits Ghostex; that also happened in Ghostex Classic with Draw web pages in the window on.
-- **Closing a chat in the Resources panel works in Ghostex Flow.** Nothing happened before. The usage panel of an account now takes the height of what it shows there too. Both also happened in Ghostex Classic with Draw web pages in the window on.
+- **Closing a chat in the Resources panel works in Ghostex Flow.** Nothing happened before, also in Ghostex Classic with Draw web pages in the window on.
 - **Ghostex Flow's pill names the project.** Above the chat box it shows the computer and the project the chat works in, or its worktree.
 - **Hiding a project or a group closes nothing in Ghostex Flow.** What you have open of it keeps its strip.
 - **Delayed Send works in Ghostex Flow.** Saving it from a chat there closed the window and set nothing. Close After Done from the same window works there too, and the chat box shows the countdown.
