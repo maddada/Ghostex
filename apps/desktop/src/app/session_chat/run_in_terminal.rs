@@ -65,7 +65,8 @@ impl GhostexGpuiApp {
             command.to_string(),
             submit,
             cx,
-        );
+        )
+        .detach();
     }
 
     /// Whether the Commands panel shown now is the session's project's: the panel follows the

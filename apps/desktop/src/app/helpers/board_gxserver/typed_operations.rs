@@ -193,7 +193,16 @@ fn gxserver_post_typed_operation_once(
     timeout: Duration,
     restart_wait: Duration,
 ) -> Result<(u16, String), GxserverPostFailure> {
-    match gxserver_post_typed_operation_on_connection(path, params, timeout, restart_wait, true) {
+    // A command for a terminal at its prompt may have run although its kept connection closed without
+    // an answer, so it never goes out on one.
+    let may_use_kept = params["atPromptOnly"] != true;
+    match gxserver_post_typed_operation_on_connection(
+        path,
+        params,
+        timeout,
+        restart_wait,
+        may_use_kept,
+    ) {
         // A kept connection gxserver closed just as the request went out: nothing reached it, so
         // the request goes once more on a new connection (keep_alive.rs).
         Err(GxserverPostAttempt::KeptConnectionGone) => {
