@@ -1345,9 +1345,8 @@ Drop it between two projects, at the edge of one or in the empty space under the
 list, and it stands on a line of its own, with the threads it started. Coordinators
 and threads can go too. The notice after it has Undo, and a drop on the chat's own
 project, or **Back to** with that project's name in its right-click menu, puts it
-back. The same menu has **Show under project**, a list of your projects and No project
-to put the chat with, and **Its own line**. To make a chat work in another project, use
-**Move to project** in that menu.
+back. To make a chat work in another project, use **More > Move to Project** in that
+menu.
 Click a project header (or the chevron beside it) or a group header to expand
 or collapse it; rename a group from its right-click menu.
 Sessions groups gather some of a project's sessions under a header of their
@@ -2585,12 +2584,6 @@ first, and repeats send only turns added since the last Bring back:
   like "Last 10 turns · Messages only". Export remembers all of this for next time.
   On a computer running a Ghostex from before History, it is hidden and the file has
   the whole conversation.
-- Drag a session onto another project in the Project sidebar to move the chat there.
-  The project's header lights up while you drag (or the session group's, and the chat
-  joins that group). If the agent is still working, Ghostex asks before it stops it. A
-  draft, a terminal, a browser tab, a coordinator and its threads can't be dragged
-  there, so they light nothing. Only the row you drag moves, also when several are
-  selected.
 
 Related settings: `autoSleep*`, `keepViewsLoaded`, `clickToWakeSleepingSessions`,
 `dimSleepingSessions`, `dimInactiveProjects`, `wakeSleepingSessionsOnSelect`,
@@ -7272,12 +7265,15 @@ session id where it can (`S90:P5nmc:G0ns9`). The old ref keeps working: a
 coordinator's threads, linked work items, Grok Bot relays and anyone messaging
 it by the old ref still reach it, and `ghostex` commands find it by either ref.
 
-**Move to project**: a chat can move into another of your projects
-on the same computer: right-click it in the sidebar (on the phone, long press)
-and pick **Move to project**, then the project. It moves at once and opens in that
+**Move to Project**: a chat can move into another of your projects
+on the same computer: right-click it in the sidebar and pick **More > Move to
+Project**, then the project. A chat in No project has **Move to Project** in the menu
+itself (on the phone, long press it), and the project pill above the chat box moves a
+chat too. Ghostex asks once: it says how many unfinished changes stay behind, or that
+the agent is still working and would be stopped. Then the chat opens in that
 project's folder under a new session ref, as the same chat: a line says it moved, and
-everything above it stays. Files the chat made stay where they are in
-your home folder; nothing is copied.
+everything above it stays. Files stay where they are; nothing is copied. The notice
+after it has **Undo**, which takes the chat back to the project and folder it came from.
 
 While Ghostex works on a chat, its row says so in place of the time: **Moving…**,
 **Going to sleep…**, **Being made…** (a fork) or **Opening…** (a closed chat you
@@ -7289,7 +7285,8 @@ chat in No project, `ghostex create-session --no-project` a terminal there,
 `ghostex agents create <agent> --no-project` and `ghostex coordinator
 start-thread --no-project` an agent or a coordinator's thread there, and
 `ghostex move-session-to-project <session> --to <project id, name or folder>`
-moves a chat out of No project. `ghostex settings set noProjectChatsFolder
+moves a chat to another project (a working agent is stopped; with `--if-idle` the chat
+stays where it is instead). `ghostex settings set noProjectChatsFolder
 ~/Scratch` sets the folder new No project chats start in (`""` puts back the
 home folder).
 
@@ -12328,12 +12325,12 @@ of several, **Delete lane** for one you made (its chats go back to their project
 **Hide**, which takes the lane off the list with its chats and closes nothing. **Show Hidden** in
 the sidebar's ☰ menu lists hidden lanes again, faded, and **Unhide** in such a lane's menu
 brings it back. Classic keeps showing its projects. A project you hid in Classic is no lane here;
-Show Hidden lists it too. A chat's menu has **Move to lane**, with **Its own lane** and **New lane**.
+Show Hidden lists it too. A chat's menu has **Move to Lane**, with **Its own lane** and **New lane**.
 
 On the phone: Settings > Sessions > **Ghostex Flow**, under Layout, lists your chats in the same lanes
 (off by default, and each phone's own choice, whether or not Flow is on in the computer's window). Home comes
 first in the Space row. Tap a lane to open its coordinator, or its crown to fold it, and hold it for
-New chat here, Rename and its coordinator's own menu. Hold a chat for **Move to lane**, which has the lanes, **Its own
+New chat here, Rename and its coordinator's own menu. Hold a chat for **Move to Lane**, which has the lanes, **Its own
 lane** and **New lane**, with **Undo** after a move. The computer needs a Ghostex that can send its lanes; with an
 older one the phone keeps its Classic list. With the switch off the phone lists your projects, and a
 chat you moved in Flow stays with its own project there.
@@ -12393,7 +12390,7 @@ overview, which shows every lane that has something open, small. There, **New la
 makes one, a click on a lane's name renames it, and you drag islands from lane to lane or
 onto New lane. Click an island, spread two
 fingers or press Escape to go back in; the arrow keys and Return work there too. An
-island's right-click menu moves it as well, under Move to lane. To go from
+island's right-click menu moves it as well, under Move to Lane. To go from
 lane to lane, swipe up or down with two fingers between or around the islands, or
 press Cmd+Option+1 to 9, which count the lanes as the sidebar lists them. With a Space picked,
 all of this stays inside that Space.
