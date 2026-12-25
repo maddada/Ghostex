@@ -465,6 +465,8 @@ impl GhostexGpuiApp {
             {
                 return false;
             }
+            let selected = machine_id.clone();
+            self.reset_link_backoff(&selected, cx);
         }
         // A machine switch first remembers the session it leaves (machine_switch.rs).
         self.gx_store_remember_machine_switch_session(&intent, cx);

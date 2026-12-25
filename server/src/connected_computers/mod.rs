@@ -13,6 +13,7 @@ mod older_link;
 pub(crate) mod pairs;
 mod peer_listener;
 pub(crate) mod probe;
+pub(crate) mod reachability;
 mod registry;
 mod relay;
 mod relay_watch;

@@ -11,6 +11,17 @@ use std::{collections::BTreeMap, time::Duration};
 
 const PREFIX: &str = "remote-link-";
 const TIMEOUT: Duration = Duration::from_secs(5);
+/// Per-link exponential polling backoff (seconds) after consecutive unanswered snapshot reads.
+const LINK_BACKOFF_SECS: &[u64] = &[3, 6, 12, 30, 60];
+
+fn link_backoff_for_failures(consecutive_failures: u32) -> Duration {
+    let index = consecutive_failures.saturating_sub(1) as usize;
+    let secs = LINK_BACKOFF_SECS
+        .get(index)
+        .copied()
+        .unwrap_or(*LINK_BACKOFF_SECS.last().unwrap_or(&60));
+    Duration::from_secs(secs)
+}
 
 pub(crate) fn server(id: &str) -> Option<&str> {
     id.strip_prefix(PREFIX).filter(|s| {
@@ -32,15 +43,33 @@ pub(crate) fn target(id: &str) -> Option<GpuiRemoteGxserverRequestTarget> {
     })
 }
 
-#[derive(Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default)]
 pub(super) struct Link {
     pub name: String,
     pub allowed: bool,
     platform: Option<&'static str>,
+    direction: Option<&'static str>,
     registered: bool,
     revision: Option<i64>,
     last_snapshot: Option<std::time::Instant>,
+    consecutive_failures: u32,
+    next_poll_at: Option<std::time::Instant>,
+    was_focused: bool,
+    probe_now: bool,
 }
+
+impl PartialEq for Link {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name
+            && self.allowed == other.allowed
+            && self.platform == other.platform
+            && self.registered == other.registered
+            && self.revision == other.revision
+            && self.last_snapshot == other.last_snapshot
+    }
+}
+
+impl Eq for Link {}
 
 fn links(answer: &Value, saved: &Value) -> BTreeMap<String, Link> {
     let mut rows: BTreeMap<_, _> = answer["computers"]
@@ -71,9 +100,18 @@ fn links(answer: &Value, saved: &Value) -> BTreeMap<String, Link> {
                         Some("windows") => Some("windows"),
                         _ => None,
                     },
+                    direction: match v["direction"].as_str() {
+                        Some("outbound") => Some("outbound"),
+                        Some("inbound") => Some("inbound"),
+                        _ => None,
+                    },
                     registered: true,
                     revision: None,
                     last_snapshot: None,
+                    consecutive_failures: 0,
+                    next_poll_at: None,
+                    was_focused: false,
+                    probe_now: false,
                 },
             ))
         })
@@ -209,6 +247,19 @@ impl GhostexGpuiApp {
 
     fn refresh_links(&mut self, mut next: BTreeMap<String, Link>, cx: &mut gpui::Context<Self>) {
         let mut changed = false;
+        let selected_machine = self.gx_store.sidebar_ui.selected_machine_id().to_string();
+        let focused_machine = self
+            .gx_store
+            .core
+            .focus()
+            .focused_session
+            .as_ref()
+            .and_then(|session| session.machine.remote_id())
+            .map(str::to_owned);
+        for (id, row) in &mut next {
+            row.was_focused =
+                selected_machine == *id || focused_machine.as_deref() == Some(id.as_str());
+        }
         let previous = std::mem::take(&mut self.gx_store.remote.links);
         for (id, old) in &previous {
             if let Some(row) = next.get_mut(id) {
@@ -216,6 +267,19 @@ impl GhostexGpuiApp {
                 if old.allowed && row.allowed {
                     row.revision = old.revision;
                     row.last_snapshot = old.last_snapshot;
+                    if old.registered && row.registered && old.direction == row.direction {
+                        // Reset backoff immediately when the user focuses/selects this computer.
+                        if row.was_focused
+                            && !old.was_focused
+                            && (old.consecutive_failures > 0 || old.next_poll_at.is_some())
+                        {
+                            row.probe_now = true;
+                        } else {
+                            row.consecutive_failures = old.consecutive_failures;
+                            row.next_poll_at = old.next_poll_at;
+                            row.probe_now = old.probe_now;
+                        }
+                    }
                 }
                 if row.allowed {
                     if !row.registered && old.registered {
@@ -255,33 +319,89 @@ impl GhostexGpuiApp {
             self.gx_store_after_pump(true, cx);
             cx.notify();
         }
-        for (id, row) in &self.gx_store.remote.links {
-            if !row.allowed
-                || !row.registered
-                || !self.gx_store.remote.reading_links.insert(id.clone())
-            {
-                continue;
-            }
-            let id = id.clone();
-            let Some(remote) = target(&id) else { continue };
-            cx.spawn(async move |this, cx| {
-                let snapshot = gx_rpc_with_timeout(
-                    Some(remote),
-                    "/api/readPresentationSnapshot",
-                    json!({}),
-                    TIMEOUT,
-                )
-                .await
-                .ok()
-                .and_then(|mut v| {
-                    serde_json::from_value::<PresentationSnapshot>(v["snapshot"].take()).ok()
-                });
-                let _ = this.update(cx, |app, cx| {
-                    app.gx_store.remote.reading_links.remove(&id);
-                    app.apply_link(&id, snapshot, cx);
-                });
+        let now = std::time::Instant::now();
+        let to_poll: Vec<(String, bool)> = self
+            .gx_store
+            .remote
+            .links
+            .iter_mut()
+            .filter_map(|(id, row)| {
+                if !row.allowed || !row.registered {
+                    return None;
+                }
+                if !row.probe_now && row.next_poll_at.is_some_and(|at| now < at) {
+                    return None;
+                }
+                if !self.gx_store.remote.reading_links.insert(id.clone()) {
+                    return None;
+                }
+                let probe = std::mem::take(&mut row.probe_now);
+                Some((id.clone(), probe))
             })
-            .detach();
+            .collect();
+        for (id, probe) in to_poll {
+            self.spawn_link_poll(id, probe, cx);
+        }
+    }
+
+    fn spawn_link_poll(&mut self, id: String, probe: bool, cx: &mut gpui::Context<Self>) {
+        let Some(remote) = target(&id) else {
+            self.gx_store.remote.reading_links.remove(&id);
+            return;
+        };
+        let params = if probe {
+            json!({ "probe": true })
+        } else {
+            json!({})
+        };
+        cx.spawn(async move |this, cx| {
+            let snapshot = gx_rpc_with_timeout(
+                Some(remote),
+                "/api/readPresentationSnapshot",
+                params,
+                TIMEOUT,
+            )
+            .await
+            .ok()
+            .and_then(|mut v| {
+                serde_json::from_value::<PresentationSnapshot>(v["snapshot"].take()).ok()
+            });
+            let _ = this.update(cx, |app, cx| {
+                app.gx_store.remote.reading_links.remove(&id);
+                app.apply_link(&id, snapshot, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Resets offline polling backoff for `id` and probes it immediately when the user focuses or
+    /// selects that linked computer.
+    pub(crate) fn reset_link_backoff(&mut self, id: &str, cx: &mut gpui::Context<Self>) {
+        if server(id).is_none() {
+            return;
+        }
+        let should_poll = if let Some(row) = self.gx_store.remote.links.get_mut(id) {
+            if row.allowed
+                && row.registered
+                && (row.consecutive_failures > 0 || row.next_poll_at.is_some())
+            {
+                row.consecutive_failures = 0;
+                row.next_poll_at = None;
+                if self.gx_store.remote.reading_links.insert(id.to_string()) {
+                    row.probe_now = false;
+                    true
+                } else {
+                    row.probe_now = true;
+                    false
+                }
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        if should_poll {
+            self.spawn_link_poll(id.to_string(), true, cx);
         }
     }
 
@@ -328,6 +448,9 @@ impl GhostexGpuiApp {
         let mut events = Vec::new();
         if let Some(snapshot) = snapshot {
             row.last_snapshot = Some(std::time::Instant::now());
+            row.consecutive_failures = 0;
+            row.next_poll_at = None;
+            row.probe_now = false;
             if !transition && row.revision == Some(snapshot.revision) {
                 return;
             }
@@ -337,6 +460,12 @@ impl GhostexGpuiApp {
                 server_id: server(id).unwrap_or_default().to_owned(),
                 snapshot: Box::new(snapshot),
             });
+        } else {
+            let now = std::time::Instant::now();
+            if row.next_poll_at.is_none_or(|at| now >= at) {
+                row.consecutive_failures = row.consecutive_failures.saturating_add(1);
+                row.next_poll_at = Some(now + link_backoff_for_failures(row.consecutive_failures));
+            }
         }
         if transition {
             events.push(Event::Connection {

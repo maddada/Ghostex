@@ -26,8 +26,8 @@ const READ_EVERY_ACTIVE: Duration = Duration::from_secs(5);
 const READ_EVERY_IDLE_STEP: Duration = Duration::from_secs(10);
 /// Steady idle polling cap for an unchanged remote computer with no working/waiting sessions.
 const READ_EVERY_IDLE_MAX: Duration = Duration::from_secs(15);
-/// A computer that did not answer is asked again after this long.
-const RETRY_AFTER: Duration = Duration::from_secs(15);
+/// Exponential retry backoff steps (seconds) for an unreachable connected computer.
+const RETRY_BACKOFF_SECS: &[u64] = &[15, 30, 60, 120];
 /// Per-request timeout matching `crate::server::remote_rpc`.
 const REMOTE_READ_TIMEOUT: Duration = Duration::from_secs(15);
 /// Safety cap on a remote presentation snapshot HTTP body.
@@ -77,6 +77,8 @@ struct Entry {
     result_fingerprint: Option<ResultFingerprint>,
     revision: Option<i64>,
     unchanged_streak: u32,
+    failure_streak: u32,
+    last_recovery_epoch: u64,
 }
 
 fn cache() -> MutexGuard<'static, HashMap<String, Entry>> {
@@ -87,9 +89,18 @@ fn cache() -> MutexGuard<'static, HashMap<String, Entry>> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-fn next_read_interval(read: &Read, unchanged_streak: u32) -> Duration {
+fn retry_interval(failure_streak: u32) -> Duration {
+    let index = failure_streak.saturating_sub(1) as usize;
+    let secs = RETRY_BACKOFF_SECS
+        .get(index)
+        .copied()
+        .unwrap_or(*RETRY_BACKOFF_SECS.last().unwrap_or(&120));
+    Duration::from_secs(secs)
+}
+
+fn next_read_interval(read: &Read, unchanged_streak: u32, failure_streak: u32) -> Duration {
     match read {
-        Read::Unavailable(_) => RETRY_AFTER,
+        Read::Unavailable(_) => retry_interval(failure_streak),
         Read::Grouped(grouped) => {
             if grouped.working > 0 || grouped.needs_you > 0 || unchanged_streak == 0 {
                 READ_EVERY_ACTIVE
@@ -126,6 +137,8 @@ pub(super) fn connected(broadcast: bool) -> Vec<(ConnectedComputer, Read)> {
     let mut listed = Vec::new();
     for computer in computers {
         let stamp = ConnectionStamp::of(&computer);
+        let current_epoch =
+            crate::connected_computers::reachability::recovery_epoch(&computer.server_id);
         let entry = entries
             .entry(computer.server_id.clone())
             .or_insert_with(|| Entry {
@@ -137,6 +150,8 @@ pub(super) fn connected(broadcast: bool) -> Vec<(ConnectedComputer, Read)> {
                 result_fingerprint: None,
                 revision: None,
                 unchanged_streak: 0,
+                failure_streak: 0,
+                last_recovery_epoch: current_epoch,
             });
         // A read whose titles were masked for the other Broadcast mode state is not shown: the
         // computer waits for its next read, as one not read yet does.
@@ -149,18 +164,48 @@ pub(super) fn connected(broadcast: bool) -> Vec<(ConnectedComputer, Read)> {
             entry.unchanged_streak = 0;
         }
         let connection_changed = entry.connection_stamp != stamp;
-        if connection_changed {
+        let recovered = entry.failure_streak > 0 && entry.last_recovery_epoch != current_epoch;
+        if connection_changed || recovered {
             entry.connection_stamp = stamp;
             entry.result_fingerprint = None;
             entry.revision = None;
             entry.unchanged_streak = 0;
+            entry.failure_streak = 0;
+            entry.last_recovery_epoch = current_epoch;
+        }
+        // Tray polls direct HTTP endpoints (`computer.base_url`): mesh/pair-only entries without
+        // a direct tunnel URL cannot be read here, so settle them immediately without spawning.
+        let needs_network = computer.agent_access && computer.waiting_message().is_none();
+        if needs_network && computer.base_url.is_empty() {
+            entry.read = Some(Read::Unavailable("Can't be reached"));
+            entry.at = Instant::now();
+            if let Some(read) = entry.read.clone() {
+                listed.push((computer, read));
+            }
+            continue;
+        }
+        let in_cooldown = needs_network
+            && !connection_changed
+            && !recovered
+            && crate::connected_computers::reachability::in_cooldown(&computer.server_id);
+        if in_cooldown {
+            if entry.read.is_none() {
+                entry.read = Some(Read::Unavailable("Can't be reached"));
+                entry.at = Instant::now();
+            }
+            if let Some(read) = entry.read.clone() {
+                listed.push((computer, read));
+            }
+            continue;
         }
         let due = broadcast_changed
             || connection_changed
+            || recovered
             || match &entry.read {
                 None => true,
                 Some(read) => {
-                    entry.at.elapsed() >= next_read_interval(read, entry.unchanged_streak)
+                    entry.at.elapsed()
+                        >= next_read_interval(read, entry.unchanged_streak, entry.failure_streak)
                 }
             };
         if due && !entry.reading {
@@ -193,6 +238,8 @@ pub(super) fn connected(broadcast: bool) -> Vec<(ConnectedComputer, Read)> {
                 };
                 let outcome = read_cached(&reading, effective_prev_fp, read_broadcast);
                 let current_broadcast = super::broadcast::broadcast_on();
+                let settled_epoch =
+                    crate::connected_computers::reachability::recovery_epoch(&reading.server_id);
                 if let Some(entry) = cache().get_mut(&reading.server_id) {
                     entry.reading = false;
                     // Drop stale results if connectivity or Broadcast mode changed while the
@@ -202,9 +249,11 @@ pub(super) fn connected(broadcast: bool) -> Vec<(ConnectedComputer, Read)> {
                         && current_broadcast == read_broadcast
                     {
                         entry.at = Instant::now();
+                        entry.last_recovery_epoch = settled_epoch;
                         match outcome {
                             ReadOutcome::Unchanged => {
                                 entry.unchanged_streak = entry.unchanged_streak.saturating_add(1);
+                                entry.failure_streak = 0;
                             }
                             ReadOutcome::Updated {
                                 grouped,
@@ -221,6 +270,7 @@ pub(super) fn connected(broadcast: bool) -> Vec<(ConnectedComputer, Read)> {
                                 } else {
                                     0
                                 };
+                                entry.failure_streak = 0;
                                 entry.revision = revision;
                                 entry.result_fingerprint = fingerprint;
                                 entry.read = Some(Read::Grouped(grouped));
@@ -230,6 +280,7 @@ pub(super) fn connected(broadcast: bool) -> Vec<(ConnectedComputer, Read)> {
                                 entry.result_fingerprint = None;
                                 entry.revision = None;
                                 entry.unchanged_streak = 0;
+                                entry.failure_streak = entry.failure_streak.saturating_add(1);
                             }
                         }
                     }
@@ -330,7 +381,7 @@ fn fetch_remote_snapshot_bytes(computer: &ConnectedComputer) -> FetchSnapshot {
     let body = format!(
         r#"{{"params":{{"iconRefs":true}},"protocolVersion":{GXSERVER_PROTOCOL_VERSION}}}"#
     );
-    let Ok(response) = crate::http_agent::answering_agent()
+    let response = match crate::http_agent::answering_agent()
         .post(format!(
             "{}/api/readPresentationSnapshot",
             computer.base_url
@@ -346,8 +397,19 @@ fn fetch_remote_snapshot_bytes(computer: &ConnectedComputer) -> FetchSnapshot {
         .http_status_as_error(false)
         .build()
         .send(body)
-    else {
-        return FetchSnapshot::Failed;
+    {
+        Ok(response) => {
+            crate::connected_computers::reachability::record_success(&computer.server_id);
+            response
+        }
+        Err(error) => {
+            if crate::http_agent::never_connected(&error) {
+                crate::connected_computers::reachability::record_transport_failure(
+                    &computer.server_id,
+                );
+            }
+            return FetchSnapshot::Failed;
+        }
     };
     if response.status().as_u16() == 404 {
         return FetchSnapshot::Fallback;

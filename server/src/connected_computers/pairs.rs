@@ -1582,11 +1582,32 @@ pub(super) fn exchange_call(
         body: body.to_vec(),
         bytes: true,
     })?;
+    let peer_server_id = pair
+        .ends
+        .iter()
+        .find(|end| *end != &me.public)
+        .map(|end| end.server_id.clone());
     let pair = for_tests_block_direct(pair, me)?;
     let (route, reply) = match ghostex_pair_route::exchange(&pair, me, &request, backup) {
-        Ok(result) => result,
-        Err(e) if e.is::<ghostex_pair_route::AccessOff>() => return access_off_reply(access_off),
+        Ok(result) => {
+            if let Some(peer) = peer_server_id.as_deref() {
+                super::reachability::record_success(peer);
+            }
+            result
+        }
+        Err(e) if e.is::<ghostex_pair_route::AccessOff>() => {
+            // Peer answered with AccessOff: it is reachable, so never enter offline cooldown.
+            if let Some(peer) = peer_server_id.as_deref() {
+                super::reachability::record_success(peer);
+            }
+            return access_off_reply(access_off);
+        }
         Err(e) => {
+            if e.downcast_ref::<NoAnswer>().is_none() {
+                if let Some(peer) = peer_server_id.as_deref() {
+                    super::reachability::record_transport_failure(peer);
+                }
+            }
             let why = no_answer_message(&e, no_answer);
             return Err(e.context(why));
         }
@@ -1782,6 +1803,8 @@ impl Handler for Incoming {
         Ok(())
     }
     fn handle(&self, id: &Id, sender: &str, request: Vec<u8>) -> Result<Vec<u8>> {
+        // Mutual TLS already authenticated `sender`: receiving a call proves the peer is reachable.
+        super::reachability::record_success(sender);
         let call: Call = serde_json::from_slice(&request)?;
         let permitted = if super::mesh::is_mesh_link(id) {
             super::mesh::authorizes(id, sender).is_some()

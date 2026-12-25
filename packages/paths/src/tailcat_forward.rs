@@ -12,7 +12,7 @@
 use std::{
     collections::HashMap,
     io::{BufRead, BufReader, Read, Write},
-    net::{Shutdown, TcpListener, TcpStream},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream},
     path::PathBuf,
     process::{Child, Command, Stdio},
     sync::{
@@ -24,9 +24,8 @@ use std::{
 };
 
 const FORWARD_HOST: &str = "127.0.0.1";
-/// How long the accept loop sleeps between non-blocking accepts; this is also the worst-case
-/// delay before the listener is released after a stop.
-const ACCEPT_POLL_INTERVAL: Duration = Duration::from_millis(25);
+/// Maximum wait for the loopback wake-on-stop self-connect that unblocks `accept_loop`.
+const ACCEPT_WAKE_TIMEOUT: Duration = Duration::from_millis(100);
 const PIPE_BUFFER_BYTES: usize = 32 * 1024;
 /// How long an accepted connection waits for the tailcat client to be listening.
 const CLIENT_READY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -185,6 +184,8 @@ impl Health {
 
 struct Shared {
     shutdown: AtomicBool,
+    /// Set once `accept_loop` has exited and is about to drop the listener.
+    accept_exited: AtomicBool,
     /// The owner asked for a fresh client.
     refresh: AtomicBool,
     probe: ForwardProbe,
@@ -220,7 +221,7 @@ impl Shared {
 
 /// A running link. Dropping it does not stop it: call [`TailcatForward::stop`].
 pub struct TailcatForward {
-    local_port: u16,
+    local_addr: SocketAddr,
     shared: Arc<Shared>,
     accept_thread: Option<JoinHandle<()>>,
     supervisor_thread: Option<JoinHandle<()>>,
@@ -234,12 +235,13 @@ impl TailcatForward {
         client_key: ClientKeyProvider,
         events: ForwardEventSink,
     ) -> std::io::Result<Self> {
-        let local_port = listener.local_addr()?.port();
-        // Non-blocking accepts are what let the loop observe the stop flag and release the port
-        // instead of parking forever inside `accept`.
-        listener.set_nonblocking(true)?;
+        let local_addr = listener.local_addr()?;
+        // Blocking `accept()` avoids polling latency on fresh connections; `stop()` wakes it
+        // immediately with a loopback self-connect.
+        listener.set_nonblocking(false)?;
         let shared = Arc::new(Shared {
             shutdown: AtomicBool::new(false),
+            accept_exited: AtomicBool::new(false),
             refresh: AtomicBool::new(false),
             probe: spec.probe,
             connections: Mutex::new(HashMap::new()),
@@ -260,7 +262,7 @@ impl TailcatForward {
             thread::spawn(move || accept_loop(listener, shared, speaks_first))
         };
         Ok(Self {
-            local_port,
+            local_addr,
             shared,
             accept_thread: Some(accept_thread),
             supervisor_thread: Some(supervisor_thread),
@@ -268,7 +270,7 @@ impl TailcatForward {
     }
 
     pub fn local_port(&self) -> u16 {
-        self.local_port
+        self.local_addr.port()
     }
 
     /// How many connections the link carries right now.
@@ -299,9 +301,9 @@ impl TailcatForward {
     }
 
     /// Ends the link: its tailcat client and every connection it carries. Returns at once; the
-    /// listener is released within one accept poll.
+    /// blocking accept loop is woken immediately to release the listener.
     pub fn stop(&self) {
-        self.shared.shutdown.store(true, Ordering::SeqCst);
+        let already_stopping = self.shared.shutdown.swap(true, Ordering::SeqCst);
         /*
         The tailcat client is killed here, synchronously: it does not exit by itself while its
         tunnel link stays up, and when `stop` runs during process exit the supervisor thread never
@@ -317,6 +319,11 @@ impl TailcatForward {
                 let _ = connection.client.shutdown(Shutdown::Both);
                 let _ = connection.upstream.shutdown(Shutdown::Both);
             }
+        }
+        // Wake the blocking `accept()` immediately so the listener closes without polling delay.
+        if !already_stopping && !self.shared.accept_exited.load(Ordering::SeqCst) {
+            let wake = wake_addr(self.local_addr);
+            let _ = crate::loopback_connect::connect_timeout(&wake, ACCEPT_WAKE_TIMEOUT);
         }
     }
 
@@ -909,6 +916,7 @@ fn probe_client_with_timeout(
         // The client no longer listens: it is exiting, which the supervisor sees by itself.
         return ProbeOutcome::Aborted;
     };
+    let _ = stream.set_nodelay(true);
     if let ForwardProbe::HttpGet(path) = probe {
         let request =
             format!("GET {path} HTTP/1.1\r\nHost: {FORWARD_HOST}\r\nConnection: close\r\n\r\n");
@@ -988,34 +996,52 @@ fn wait_for_client_timeout(shared: &Shared, timeout: Duration) -> Option<u16> {
     }
 }
 
+fn wake_addr(bound: SocketAddr) -> SocketAddr {
+    match bound.ip() {
+        IpAddr::V4(ip) if ip.is_unspecified() => {
+            SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), bound.port())
+        }
+        IpAddr::V6(ip) if ip.is_unspecified() => {
+            SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), bound.port())
+        }
+        _ => bound,
+    }
+}
+
 fn accept_loop(listener: TcpListener, shared: Arc<Shared>, speaks_first: bool) {
     let mut next_id: u64 = 0;
     loop {
         if shared.stopping() {
-            return;
+            break;
         }
         match listener.accept() {
             Ok((stream, _)) => {
+                if shared.stopping() {
+                    drop(stream);
+                    break;
+                }
                 let id = next_id;
                 next_id = next_id.wrapping_add(1);
                 let shared = Arc::clone(&shared);
                 thread::spawn(move || serve_connection(id, stream, shared, speaks_first));
             }
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                thread::sleep(ACCEPT_POLL_INTERVAL);
-            }
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(_) => return,
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                thread::sleep(Duration::from_millis(1));
+            }
+            Err(_) => break,
         }
     }
+    shared.accept_exited.store(true, Ordering::SeqCst);
 }
 
 fn serve_connection(id: u64, stream: TcpStream, shared: Arc<Shared>, speaks_first: bool) {
-    // Accepted sockets inherit the listener's non-blocking mode on macOS, so the pumps must put
-    // this one back into blocking mode before reading.
+    // Accepted sockets inherit the listener's mode on macOS, so ensure blocking mode before reading.
     if stream.set_nonblocking(false).is_err() {
         return;
     }
+    // Disable Nagle on both hops so small HTTP/SSH frames never hit the ~40 ms delayed-ACK stall.
+    let _ = stream.set_nodelay(true);
     let Some(port) = wait_for_client(&shared) else {
         let _ = stream.shutdown(Shutdown::Both);
         return;
@@ -1026,6 +1052,7 @@ fn serve_connection(id: u64, stream: TcpStream, shared: Arc<Shared>, speaks_firs
         let _ = stream.shutdown(Shutdown::Both);
         return;
     };
+    let _ = upstream.set_nodelay(true);
     let (Ok(registered_client), Ok(registered_upstream)) =
         (stream.try_clone(), upstream.try_clone())
     else {

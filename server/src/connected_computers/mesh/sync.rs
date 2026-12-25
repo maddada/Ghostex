@@ -263,18 +263,25 @@ fn message(state: &State, with_bundle: bool) -> Option<Message> {
 fn sync_with(member: &str) -> Result<()> {
     let mut with_bundle = false;
     for _ in 0..3 {
-        let (pair, backup, me, ask) = {
+        let (pair, backup, me, ask, peer_server_id) = {
             let guard = mesh();
             let state = guard.as_ref().context("No mesh.")?;
             let joined = state.saved.joined.as_ref().context("No mesh.")?;
-            joined.mesh.member(member).context("Not in the mesh.")?;
+            let peer = joined.mesh.member(member).context("Not in the mesh.")?;
             let (pair, backup) = state.pair_with(member).context("No mesh.")?;
             let ask = message(state, with_bundle).context("No mesh.")?;
-            (pair, backup, joined.me.clone(), ask)
+            (
+                pair,
+                backup,
+                joined.me.clone(),
+                ask,
+                peer.member.end.server_id.clone(),
+            )
         };
         let pair = super::pairs::for_tests_block_direct(pair, &me)?;
         let (route, reply) =
             ghostex_pair_route::exchange_mesh(&pair, &me, &serde_json::to_vec(&ask)?, backup)?;
+        crate::connected_computers::reachability::record_success(&peer_server_id);
         let reply: Message = serde_json::from_slice(&reply).context("Unreadable mesh reply.")?;
         if let Some(bundle) = &reply.bundle {
             take_in(member, bundle)?;
@@ -331,7 +338,13 @@ pub(in crate::connected_computers) fn answer(id: &Id, request: &[u8]) -> Result<
     let mut guard = mesh();
     let state = guard.as_mut().context("No mesh.")?;
     let mesh = state.mesh().context("No mesh.")?;
-    mesh.member(&sender).context("Not in the mesh.")?;
+    let sender_server_id = mesh
+        .member(&sender)
+        .context("Not in the mesh.")?
+        .member
+        .end
+        .server_id
+        .clone();
     let version = mesh.version();
     // Which way it came isn't known here, so keep what this computer's own round found.
     let direct = state.heard.get(&sender).is_none_or(|h| h.direct);
@@ -344,6 +357,8 @@ pub(in crate::connected_computers) fn answer(id: &Id, request: &[u8]) -> Result<
         },
     );
     let reply = message(state, version != request.version).context("No mesh.")?;
+    drop(guard);
+    crate::connected_computers::reachability::record_success(&sender_server_id);
     Ok(serde_json::to_vec(&reply)?)
 }
 
