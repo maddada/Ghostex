@@ -546,9 +546,17 @@ impl Render for SharingTab {
             blocks.push(PageBlock::plain(
                 h_flex()
                     .w_full()
+                    .flex_wrap()
+                    .justify_end()
                     .gap(px(12.0))
                     .items_center()
-                    .child(div().flex_1().min_w_0().child(static_note(&p, error, true)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .flex_basis(px(200.0))
+                            .min_w_0()
+                            .child(static_note(&p, error, true)),
+                    )
                     .child(retry),
             ));
         }

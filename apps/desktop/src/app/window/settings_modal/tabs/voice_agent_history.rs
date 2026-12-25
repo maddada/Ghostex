@@ -662,17 +662,19 @@ impl Render for DictationHistory {
                     .w_full()
                     .px(px(16.0))
                     .pt(px(12.0))
+                    .flex_wrap()
                     .gap(px(10.0))
                     .items_center()
                     .child(
                         div()
                             .flex_1()
+                            .flex_basis(px(150.0))
                             .min_w_0()
                             .text_size(px(12.5))
                             .text_color(hsla(p.muted))
                             .child(summary),
                     )
-                    .child(div().w(px(220.0)).child(settings_text_input(
+                    .child(div().w(px(220.0)).max_w_full().child(settings_text_input(
                         &p,
                         &self.search,
                         None,

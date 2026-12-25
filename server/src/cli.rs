@@ -234,7 +234,7 @@ pub async fn run(args: Vec<String>) -> Result<()> {
 /// CDXC:VoiceMode 2026-10-20 SEE-ALSO: `voiceAgent` means `/api/voice` (conversation and dictation) and `/api/readVoiceAgent` exist (docs/2026-10-20/voice-mode/voice-agent-client-contract.md).
 /// CDXC:Notifications 2026-10-31 SEE-ALSO: `notificationStream` means `/api/events?stream=notifications` carries only notification feed changes and the daemon's start and stop (`notification_event_matches` in server/src/server/ws.rs); an older daemon would send that socket its whole hub, so the phone opens it only behind this flag and otherwise polls the feed.
 /// CDXC:Notifications 2026-11-01 SEE-ALSO: `pushNotifications` means `/api/registerPushToken` exists and this daemon pushes finished, needs-input and failed notices and agent starts to the registered phones (server/src/push/); the phone shows its push switches only behind this flag, since an older daemon has no such route.
-const ENDPOINT_CAPABILITIES: [&str; 31] = [
+const ENDPOINT_CAPABILITIES: [&str; 32] = [
     "sendRequestLedger",
     "voiceAgent",
     ghostex_gx_protocol::GXSERVER_ENDPOINT_CAPABILITY_NOTIFICATION_STREAM,
@@ -326,6 +326,9 @@ const ENDPOINT_CAPABILITIES: [&str; 31] = [
     // `/api/freefallCommand` and `/api/events?stream=freefall` (CDXC:Freefall 2026-12-21 in
     // freefall/remote.rs): watch Freefall live and send instructions or confirm steps remotely.
     crate::freefall::CAPABILITY_FREEFALL_REMOTE,
+    // `/api/startProjectChat` (project_chat/): the phone shows Ask an agent in Add Project only for
+    // a computer that lists this.
+    crate::project_chat::PROJECT_CHAT_CAPABILITY,
 ];
 
 /// `gxserver endpoint` (`ghostex server endpoint`): the running daemon's local port and bearer token
@@ -1470,6 +1473,7 @@ mod tests {
                 Value::from("noProjectChatsFolder"),
                 Value::from("questionAnswerBinding"),
                 Value::from("freefallRemote"),
+                Value::from("projectChat"),
                 #[cfg(unix)]
                 Value::from("terminalPause"),
                 #[cfg(target_os = "macos")]

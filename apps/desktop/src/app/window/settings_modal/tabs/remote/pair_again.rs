@@ -40,6 +40,8 @@ pub(super) fn pair_again_line(
     h_flex()
         .w_full()
         .items_center()
+        .justify_end()
+        .flex_wrap()
         .gap(px(12.0))
         .px(px(14.0))
         .py(px(10.0))
@@ -49,6 +51,7 @@ pub(super) fn pair_again_line(
         .child(
             div()
                 .flex_1()
+                .flex_basis(px(150.0))
                 .min_w_0()
                 .text_size(px(13.0))
                 .line_height(px(19.5))

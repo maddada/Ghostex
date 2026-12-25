@@ -205,6 +205,14 @@ impl GhostexGpuiApp {
                     );
                 }
             }
+            // A link to a project (gx_store/chat_follow.rs).
+            Some("openProject") => {
+                let id = |key: &str| {
+                    let id = message[key].as_str().or(message["params"][key].as_str());
+                    id.unwrap_or_default()
+                };
+                self.gx_store_open_linked_project(id("serverId"), id("projectId"), cx);
+            }
             // A side chat opens in the panel beside the chat (`web_host/side_chat.rs`), the
             // desktop's side panel tab; a deleted one's panel closes.
             Some(action @ ("openSideChat" | "sideChatDeleted")) => {
