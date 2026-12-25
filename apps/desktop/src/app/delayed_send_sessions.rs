@@ -20,11 +20,7 @@ impl GhostexGpuiApp {
             self.dispatch_gpui_sidebar_host_message(Value::Object(command.clone()), cx);
             return;
         }
-        let Some(session_id) = self.gpui_agents_delayed_send_session_id_from_command(command)
-        else {
-            return;
-        };
-        let Some(key) = self.local_workspace_key_for_shell_session(session_id) else {
+        let Some((key, _)) = self.gpui_delayed_send_session_from_command(command) else {
             return;
         };
         let params = json!({
@@ -81,8 +77,10 @@ impl GhostexGpuiApp {
             self.gpui_remote_gxserver_request_target(&reference.remote_machine_id)
         });
         let local_key = if remote.is_none() {
-            self.gpui_titlebar_resource_shell_session_id(session_id)
-                .and_then(|session_id| self.local_workspace_key_for_shell_session(session_id))
+            let command = message.as_object();
+            command
+                .and_then(|command| self.gpui_delayed_send_session_from_command(command))
+                .map(|(key, _)| key)
         } else {
             None
         };

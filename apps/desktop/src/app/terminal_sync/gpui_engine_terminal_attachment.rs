@@ -508,6 +508,22 @@ impl GhostexGpuiApp {
         if content.is_empty() {
             return false;
         }
+        // In Ghostex Flow the chat or terminal is in its strip, whatever tab Classic has of it.
+        let session = ghostex_gx_core::SessionKey::parse_sidebar_session_id(combined_session_id);
+        if let Some(island) = session.and_then(|session| self.island_shell_session(&session)) {
+            if self.island_chat_view_for_shell_session(island).is_some() {
+                return match preserve_existing {
+                    true => self.append_recovered_prompt_into_session_chat(island, content, cx),
+                    false => self.insert_prompt_into_session_chat(island, content, cx),
+                };
+            }
+            let Some(terminal) = self.agents_terminal_record(island) else {
+                return false;
+            };
+            let view = terminal.view.clone();
+            view.update(cx, |view, cx| view.paste_text(content, cx));
+            return true;
+        }
         let Some(shell_session_id) =
             self.local_workspace_session_mappings
                 .iter()
