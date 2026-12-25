@@ -519,8 +519,7 @@ impl Render for NativeChatView {
         let account_switch_card = self.render_account_switch_card(&p, cx);
         // The transcript that places the floating controls' own windows is not drawn while
         // covered, and outside window glass the scroll-bottom pill is drawn in the pane
-        // (scroll_bottom.rs). The Boost callout has no in-window fallback, so it stays owned by
-        // its own overlay window regardless of glass.
+        // (scroll_bottom.rs).
         if covered {
             self.hide_frosted_overlays(cx);
         } else if !(glass && crate::app::window::frosted_host::frosted_hosting_active()) {

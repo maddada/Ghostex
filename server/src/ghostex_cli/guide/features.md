@@ -3669,7 +3669,7 @@ holds up clearing its conversation. A page with
 questions shows "N of M answered" in its send bar: at the top on a computer, across
 from the window's round buttons, and flat on the bottom edge on a phone, right above the
 keyboard while you type. Submit is always in reach: on a computer it floats at the
-bottom right of the page, with a row of its own below the last answer, and on a phone
+bottom, in line with the right edge of the cards, with a row of its own below the last answer, and on a phone
 it is in that bar, so one press sends (the count
 reads "N suggested" until you change something, then "1 answered · 21 suggested",
 counting the cards you touched yourself and the suggested picks you kept above
@@ -8941,7 +8941,11 @@ agents, a connection from either side is enough.
   Without the app, the link opens a ghostex.dev page that says how to install
   it. An older phone app can't read the new code with its own scanner: update
   the app first.
-  The Android app is the `ghostex-android.apk` on the GitHub release, built
+  The Android app is on Google Play
+  (https://play.google.com/store/apps/details?id=io.ghostex) and the iPhone app
+  on the App Store (https://apps.apple.com/app/id6771707394). For a phone
+  without Google Play, https://ghostex.dev/android downloads the
+  `ghostex-android.apk` from the GitHub release, built
   for 64-bit (arm64) phones. If Android says "App not installed as package
   appears to be invalid", uninstall any other Ghostex build first (one you
   built yourself is signed differently) and install the latest release's APK;
@@ -12125,9 +12129,8 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   T3 Code, and the ChatGPT and Codex apps), pick Last 7 days, Last 30 days or
   All time, and Import brings them in from every account signed in on this
   computer, each into its project folder, the same as Import Chats. Ghostex on
-  your phone: Get the app… shows a code for the App Store or, for Android, the
-  app from GitHub, with both links (the Android app is also on Google Play:
-  https://play.google.com/store/apps/details?id=io.ghostex); Pair… opens Connect a Phone as soon as setup ends (once an
+  your phone: Get the app… shows a code for the App Store or Google Play, with
+  both links (the code only gets the app); Pair… opens Connect a Phone as soon as setup ends (once an
   agent first replies, when there is no project yet). You're all set: three
   keys from your own keymap (Quick Access, Recent sessions, New chat), the
   anonymous usage data switch (see "Usage analytics" below), Start chatting
