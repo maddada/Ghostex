@@ -31,7 +31,7 @@ search. The letters are fixed and need no setup.
 Hotkeys are drawn as small key icons side by side everywhere in the app. On
 Windows and Linux, Ctrl is an outlined key with a C, Alt an outlined key with an A, and
 the Windows or Super key four panes; a spark is Ctrl, Alt, Shift and Super held
-together. On a Mac they are the usual Mac symbols. Settings > Hotkeys writes each
+together. On a Mac they are the usual Mac symbols. Escape is the letters ESC on every computer. Settings > Hotkeys writes each
 hotkey in words beside its icons, and searching it for "ctrl" or "alt" works.
 
 ## Views (tabs in the view panel)
