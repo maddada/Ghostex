@@ -816,8 +816,8 @@ fn computer_icon(
     let content = v_flex()
         .items_center()
         .gap(z(1.5))
-        // As large as the sidebar draws it, in a 12px line (`ComputerGlyph`).
-        .child(div().my(z(-3.6)).child(icon(path, 19.2, ink.dim)))
+        // As large as the sidebar draws it, in a 12px line (project_header.rs).
+        .child(div().my(z(-1.0)).child(icon(path, 14.0, ink.dim)))
         .child(
             div()
                 .size(z(3.0))

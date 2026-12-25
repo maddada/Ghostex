@@ -33,11 +33,16 @@ use crate::storage::open_gxserver_database;
 const STORE_FILE: &str = "cloud-box-logins.json";
 /// How long `claude setup-token` may wait for the browser approval.
 const SETUP_TOKEN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
-const CLAUDE_TOKEN_PREFIX: &str = "sk-ant-oat01-";
+/// `sk-ant-oat01-…`, and `oat02-` since Claude Code 2.1.332.
+const CLAUDE_TOKEN_PREFIX: &str = "sk-ant-oat";
+/// `claude setup-token` makes a token that works for one year.
+const CLAUDE_TOKEN_DAYS: i64 = 365;
 /// How much of `claude setup-token`'s raw output is kept to find the page's link in.
 const RAW_OUTPUT_LIMIT: usize = 256 * 1024;
 const CLAUDE_READY_DETAIL: &str =
     "Boxes use a one-year box token, so this computer stays signed in. claude.ai connectors and Remote Control don't work on a box.";
+const TOKEN_ENDED_DETAIL: &str =
+    "The one-year box token ended, so boxes no longer use this account. Try again to make a new one.";
 const CODEX_READY_DETAIL: &str =
     "Boxes get a fresh copy of this login at boot and send refreshed sign-ins back to this computer.";
 /// A Codex account's row while Don't allow is chosen on Settings › Accounts.
@@ -218,6 +223,7 @@ pub(super) fn list(state: &AppState) -> Result<AgentLoginsResult, DomainStateErr
                 auth_url: None,
                 detail: None,
                 allowed_at: saved.map(|saved| saved.allowed_at.clone()),
+                ends_at: saved.and_then(token_end).map(|at| at.to_rfc3339()),
                 account_id: account_id.clone(),
             };
             match (runs.get(&account_id), saved) {
@@ -225,7 +231,14 @@ pub(super) fn list(state: &AppState) -> Result<AgentLoginsResult, DomainStateErr
                     row.state = CloudAgentLoginState::Waiting;
                     row.auth_url = auth_url.clone();
                 }
-                (_, Some(saved)) if provider == Provider::Codex || saved.sealed_token.is_some() => {
+                (None, Some(saved)) if token_ended(saved) => {
+                    row.state = CloudAgentLoginState::Error;
+                    row.detail = Some(TOKEN_ENDED_DETAIL.to_string());
+                }
+                (_, Some(saved))
+                    if provider == Provider::Codex
+                        || (saved.sealed_token.is_some() && !token_ended(saved)) =>
+                {
                     row.state = CloudAgentLoginState::Ready;
                     row.detail = Some(
                         match provider {
@@ -235,6 +248,7 @@ pub(super) fn list(state: &AppState) -> Result<AgentLoginsResult, DomainStateErr
                         .to_string(),
                     );
                 }
+                // A failed try says why, also while an ended token is still saved.
                 (Some(Run::Failed(message)), _) => {
                     row.state = CloudAgentLoginState::Error;
                     row.detail = Some(message.clone());
@@ -536,7 +550,7 @@ fn run_setup_token(
     outcome
 }
 
-/// The `sk-ant-oat01-…` token `claude setup-token` prints when the approval is done.
+/// The `sk-ant-oat…` token `claude setup-token` prints when the approval is done.
 fn box_token(screen: &str) -> Option<String> {
     let start = screen.find(CLAUDE_TOKEN_PREFIX)?;
     let token: String = screen[start..]
@@ -580,7 +594,11 @@ pub(crate) fn injected_claude_accounts(state: &AppState) -> Vec<BoxInjectedAccou
         .into_iter()
         .filter(|(_, provider, _)| *provider == Provider::Claude)
         .filter_map(|(account_id, _, name)| {
-            let sealed = store.logins.get(&account_id)?.sealed_token.as_ref()?;
+            let login = store.logins.get(&account_id)?;
+            if token_ended(login) {
+                return None;
+            }
+            let sealed = login.sealed_token.as_ref()?;
             let value = crate::vault::unseal(&state.paths, sealed).ok()?;
             Some(BoxInjectedAccount {
                 account_id,
@@ -590,6 +608,28 @@ pub(crate) fn injected_claude_accounts(state: &AppState) -> Vec<BoxInjectedAccou
                 value,
             })
         })
+        .collect()
+}
+
+fn token_end(login: &StoredLogin) -> Option<chrono::DateTime<chrono::Utc>> {
+    login.sealed_token.as_ref()?;
+    let made = chrono::DateTime::parse_from_rfc3339(&login.allowed_at).ok()?;
+    Some(made.with_timezone(&chrono::Utc) + chrono::Duration::days(CLAUDE_TOKEN_DAYS))
+}
+
+fn token_ended(login: &StoredLogin) -> bool {
+    token_end(login).is_some_and(|at| at <= chrono::Utc::now())
+}
+
+/// Every box token's account id and the day it ends, for the reminder
+/// (server/src/accounts/sign_in_ends.rs).
+pub(crate) fn box_tokens_end(
+    paths: &GxserverPaths,
+) -> Vec<(String, chrono::DateTime<chrono::Utc>)> {
+    read_store(paths)
+        .logins
+        .iter()
+        .filter_map(|(account_id, login)| Some((account_id.clone(), token_end(login)?)))
         .collect()
 }
 

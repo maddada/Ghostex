@@ -481,6 +481,7 @@ fn discover_row(home: &Path, provider: Provider, row: &Value) -> Option<Discover
             Provider::Claude => crate::telemetry::settings_snapshot::claude_plan(&row["plan"]),
             Provider::Codex => crate::telemetry::settings_snapshot::codex_plan(&row["plan"]),
         },
+        login_ends_at: None,
     };
     if provider == Provider::Claude {
         account.identity = format!("{}:{}", email.to_lowercase(), text(row, "organizationUuid"));
@@ -572,6 +573,7 @@ fn discover_row(home: &Path, provider: Provider, row: &Value) -> Option<Discover
         }
         account.usage_updated_at = fetched_at.as_str().map(str::to_string);
         if account.status == "ready" {
+            account.login_ends_at = row["loginExpiresAt"].as_str().map(str::to_string);
             match super::claude_resets::cached(home, &account.selector) {
                 Ok(Some(credits)) => {
                     account.reset_credits = Some(credits.len() as u64);

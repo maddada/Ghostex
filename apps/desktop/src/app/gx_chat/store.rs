@@ -160,7 +160,13 @@ impl Retained {
     /// 4 MB), or as the oldest of 12, so leaving the session and coming back opened a new core and
     /// the message was gone from the chat while the terminal still showed it queued. Such a chat
     /// is kept as if a view watched it, for at most [`UNRECORDED_SEND_HOLD`] after the send.
+    ///
+    /// So is one whose Dismiss all waits out its Undo (gx-chat-core `inbox_dismiss_all`): its
+    /// timer is all that sends the dismissals.
     pub(super) fn holds_unrecorded_send(&self) -> bool {
+        if (self.core.state().extras.panels.inbox_dismiss_all).is_some() {
+            return true;
+        }
         let now_ms = super::platform::now_millis();
         let hold_ms = UNRECORDED_SEND_HOLD.as_millis() as i64;
         self.core.state().pending.sends.iter().any(|send| {

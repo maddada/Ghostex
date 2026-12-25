@@ -1037,16 +1037,19 @@ impl GpuiAddProjectModalWindow {
     }
 
     fn repo_list_footer(&self, skin: &AddProjectSkin, status: String) -> AnyElement {
-        let key = |label: &'static str| {
+        let key = |key: &'static str| {
+            let label = crate::hotkey_label::key_cap_label(key);
+            let spaced = crate::hotkey_label::is_spaced_label(&label);
             div()
                 .flex_shrink_0()
-                .px(px(4.0))
-                .rounded(px(4.0))
-                .bg(hsla(skin.p.raised))
+                .when(!spaced, |cap| {
+                    cap.px(px(4.0)).rounded(px(4.0)).bg(hsla(skin.p.raised))
+                })
                 .text_color(hsla(skin.fg()))
                 .text_size(px(11.0))
                 .line_height(px(16.0))
-                .child(label)
+                // A Mac's Enter stays the word it was here.
+                .child(if spaced { label } else { key.to_string() })
         };
         h_flex()
             .flex_wrap()
@@ -1058,8 +1061,15 @@ impl GpuiAddProjectModalWindow {
             .border_color(hsla(skin.p.menu_border))
             .text_size(px(11.0))
             .text_color(hsla(skin.muted()))
-            .child(key("↑"))
-            .child(key("↓"))
+            .map(|row| {
+                // Spaced keys carry their own gap; caps need the row's.
+                if crate::hotkey_label::is_spaced_label(&crate::hotkey_label::key_cap_label("↑↓"))
+                {
+                    row.child(key("↑↓"))
+                } else {
+                    row.child(key("↑")).child(key("↓"))
+                }
+            })
             .child(div().mr(px(6.0)).child("move"))
             .child(key("Enter"))
             .child(div().child("pick"))

@@ -1,7 +1,7 @@
 //! The error card a failed API call becomes, and the automatic retry it shows.
 //!
 //! CDXC:SessionChat 2026-10-15 DECISION:
-//! User: "make errors like this one have a nice design please" (the plain "API Error: Can't reach the API server … (ENOTFOUND)" line a Claude turn ended with) and "i noticed you didn't retry when i got this error please fix! should've retried!". A connection or server failure the agent recorded is drawn as a compact card: an icon, a short human title, a plain sentence under it with the agent's own words behind Details (`kind_body`, 2026-11-03), and the retry gxserver runs for it (waiting for the network, the countdown, the hourly tries after the quick ones, stopped). Retry now and Stop retrying sit on the card. Once anything follows the failed row (the continuation, or the user's own message) the card collapses to one quiet line.
+//! User: "make errors like this one have a nice design please" (the plain "API Error: Can't reach the API server … (ENOTFOUND)" line a Claude turn ended with) and "i noticed you didn't retry when i got this error please fix! should've retried!". A connection or server failure the agent recorded is drawn as a compact card: an icon, a short human title, a plain sentence under it with the agent's own words behind Details (`kind_body`, 2026-11-03), and the retry gxserver runs for it (waiting for the network, the countdown, the hourly tries after the quick ones, stopped). Retry now and Stop retrying sit on the card. Once anything follows the failed row (the continuation, or the user's own message) the card collapses to one quiet line, one for all tries of a failure (2026-12-25, api_error_tries.rs).
 //! SEE-ALSO: server/src/accounts/api_errors.rs (detection, the quick tries and `apiRetry`), apps/desktop/src/app/native_chat/api_error_card.rs and apps/mobile/app/src/chat/native/cards/ApiErrorCard.tsx (the two renderers).
 
 use crate::state::ChatRow;
@@ -102,7 +102,7 @@ fn kind_icon(kind: &str) -> &'static str {
     }
 }
 
-fn message_text(message: &ChatMessage) -> String {
+pub(crate) fn message_text(message: &ChatMessage) -> String {
     message
         .blocks
         .iter()
@@ -116,7 +116,7 @@ fn message_text(message: &ChatMessage) -> String {
         .to_string()
 }
 
-fn is_transient(message: &ChatMessage) -> bool {
+pub(crate) fn is_transient(message: &ChatMessage) -> bool {
     message.role == ChatRole::Assistant
         && message.api_error.as_deref() == Some(TRANSIENT_API_ERROR_CODE)
 }
@@ -343,6 +343,13 @@ pub(crate) fn unrecorded_failure(state: &ChatState, transcript: &[ChatRow]) -> O
     if text.is_empty() {
         return None;
     }
+    // The retry names its last try, not when that failed, and a first failure has none: ordered by
+    // that alone, or without a time, the card stood above the whole chat. It follows the last row.
+    let last_row = transcript
+        .iter()
+        .rev()
+        .find_map(|row| row.timestamp)
+        .map(|at| at + 1);
     Some(ChatMessage {
         id: UNRECORDED_FAILURE_ID.to_string(),
         role: ChatRole::Assistant,
@@ -353,7 +360,8 @@ pub(crate) fn unrecorded_failure(state: &ChatState, transcript: &[ChatRow]) -> O
         timestamp: retry["lastAttemptAt"]
             .as_str()
             .and_then(crate::jstime::parse_iso_millis_utc)
-            .map(|at| at as i64),
+            .map(|at| at as i64)
+            .max(last_row),
         source: ghostex_gx_protocol::ChatSource::Hook,
         turn_id: None,
         byte_offset: None,

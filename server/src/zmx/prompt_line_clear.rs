@@ -41,3 +41,12 @@ pub(crate) fn plain_shell_text_step(text: &str) -> SessionChatSendStep {
     }
     SessionChatSendStep::Write(text.to_string())
 }
+
+/// The text for a prompt the shell was interrupted at (`atPromptOnly`, shell_prompt.rs), with its
+/// line cleared once more.
+///
+/// CDXC:Terminal 2026-12-25 WHY: a shell can keep its line through the interrupt (bash with `trap '' INT`, zsh with a `TRAPINT` that returns 0) while something else changes the screen, and the command then joined the old text. Ctrl+U clears that line, except for what is right of the cursor in bash and in zsh's vi mode. The space is there because bash rings the bell for Ctrl+U on an empty line.
+pub(crate) fn interrupted_prompt_text(text: &str) -> String {
+    let text = text.strip_prefix(CTRL_U).unwrap_or(text);
+    format!(" {CTRL_U}{text}")
+}
