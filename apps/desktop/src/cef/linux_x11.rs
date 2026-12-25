@@ -275,7 +275,7 @@ async fn drive_message_pump(
 /// owns calloop privately without exposing glib fd integration, so they keep the 33 ms cap while
 /// pointer focus and scroll handoffs in `linux_x11_pointer_focus.rs` nudge the pump immediately.
 fn pump_max_timer_delay_ms() -> i64 {
-    if !super::shell::context_initialized() {
+    if !super::shell::context_initialized() || super::shell::pump_may_have_leftover_work() {
         return PUMP_ACTIVE_MAX_TIMER_DELAY_MS;
     }
     let counts = super::shell::pump_page_counts();
@@ -288,6 +288,8 @@ fn pump_max_timer_delay_ms() -> i64 {
     }
 }
 
+/// CDXC:CefRuntime 2026-12-25 WHY:
+/// A new delay never moves pending work later. Immediate work waits out a 1 ms backoff after a burst, and Chromium's own next timer used to replace it. Chromium asks for immediate work only once until it has run, so nothing asked again: with the old 33 ms cap that cost a frame, and with the relaxed caps it could cost 30 seconds.
 fn on_schedule_message_pump_work(
     deadline: &mut Option<Instant>,
     delay_ms: i64,
@@ -303,8 +305,8 @@ fn on_schedule_message_pump_work(
     }
 
     let now = Instant::now();
+    let pending = deadline.take();
     PUMP_WORK_PENDING.store(false, Ordering::SeqCst);
-    *deadline = None;
 
     if delay_ms <= 0 {
         if now.saturating_duration_since(*immediate_window_start) >= Duration::from_millis(1) {
@@ -324,7 +326,8 @@ fn on_schedule_message_pump_work(
     *immediate_burst = 0;
     let clamped_delay_ms = delay_ms.min(pump_max_timer_delay_ms());
     PUMP_WORK_PENDING.store(true, Ordering::SeqCst);
-    *deadline = Some(now + Duration::from_millis(clamped_delay_ms as u64));
+    let asked = now + Duration::from_millis(clamped_delay_ms as u64);
+    *deadline = Some(pending.map_or(asked, |pending| pending.min(asked)));
 }
 
 fn run_scheduled_message_pump_work() {
@@ -352,7 +355,7 @@ fn perform_message_loop_work() -> bool {
     PUMP_REENTRANCY_DETECTED.store(false, Ordering::SeqCst);
     PUMP_WORK_ACTIVE.store(true, Ordering::SeqCst);
     dispatch_pending_glib_main_context_sources();
-    cef::do_message_loop_work();
+    super::shell::run_pump_step();
     dispatch_pending_glib_main_context_sources();
     PUMP_WORK_ACTIVE.store(false, Ordering::SeqCst);
 
