@@ -244,9 +244,14 @@ impl NativeChatView {
         )
     }
 
-    pub(super) fn render_toolbar(&self, p: &ChatAppearance, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn render_toolbar(
+        &self,
+        p: &ChatAppearance,
+        window: &gpui::Window,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         if self.is_page_box() {
-            return self.page_box_toolbar(p, cx);
+            return self.page_box_toolbar(p, window, cx);
         }
         // A Ghostex Collab guest's chat box: how their message is handled, and Send. Nothing the
         // owner's chat box does to the agent, its model or this computer.
@@ -266,7 +271,7 @@ impl NativeChatView {
                         .truncate()
                         .children(self.collab_guest_note()),
                 )
-                .child(self.render_send_control(p, cx))
+                .child(self.render_send_control(p, window, cx))
                 .into_any_element();
         }
         let mut toolbar = div()
@@ -306,7 +311,7 @@ impl NativeChatView {
             toolbar = toolbar.child(self.host_button("dictate", icon, p, cx));
         }
         toolbar
-            .child(self.render_send_control(p, cx))
+            .child(self.render_send_control(p, window, cx))
             .into_any_element()
     }
 

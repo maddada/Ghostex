@@ -11,14 +11,19 @@
 
 use super::cursor::ChatCursor as _;
 use super::{appearance::ChatAppearance, state::NativeChatView};
+use crate::app::helpers::ThrottledAnimationExt as _;
 use ghostex_gx_chat_core::extras::chief_welcome::{ChiefWelcome, WelcomePrompt};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, Context, FontWeight, Hsla, InteractiveElement as _,
-    IntoElement, ParentElement as _, StatefulInteractiveElement as _, Styled as _, div, img, px,
-    rgb, svg,
+    AnyElement, Context, FontWeight, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div, img, px, rgb,
+    svg,
 };
 use std::time::Duration;
+
+/// 20 FPS for the 4px bob, discrete 4-frame arm wave, and blink: smooth on Retina while avoiding
+/// display-rate (up to 240 FPS) redraws, and coalesced onto the window's shared indicator timer.
+const CHIEF_GHOST_FRAME_INTERVAL: Duration = Duration::from_millis(50);
 
 /// The card's widest column.
 const COLUMN: f32 = 440.0;
@@ -91,9 +96,9 @@ fn ghost(size: f32, still: bool) -> AnyElement {
         .top_0()
         .left_0()
         .size(px(size))
-        .with_animation(
+        .with_throttled_animation(
             "chief-ghost-wave",
-            Animation::new(Duration::from_millis(4_000)).repeat(),
+            Duration::from_millis(4_000),
             move |this, delta| {
                 let phase = (delta / 0.1).floor() as i32;
                 let within = (delta / 0.1).fract();
@@ -104,16 +109,18 @@ fn ghost(size: f32, still: bool) -> AnyElement {
                 };
                 this.child(arm(((swing * 3.0).round() as usize).min(3)))
             },
-        );
+        )
+        .frame_interval(CHIEF_GHOST_FRAME_INTERVAL)
+        .pause_after(0.4);
     // The blink: closed for a moment at the end of a 4.6s beat.
     let blinking = div()
         .absolute()
         .top_0()
         .left_0()
         .size(px(size))
-        .with_animation(
+        .with_throttled_animation(
             "chief-ghost-blink",
-            Animation::new(Duration::from_millis(4_600)).repeat(),
+            Duration::from_millis(4_600),
             move |this, delta| {
                 this.child(eyes(match delta {
                     d if d < 0.9 => "open",
@@ -121,7 +128,9 @@ fn ghost(size: f32, still: bool) -> AnyElement {
                     _ => "closed",
                 }))
             },
-        );
+        )
+        .frame_interval(CHIEF_GHOST_FRAME_INTERVAL)
+        .pause_before(0.9);
     // The float: up 4px and back over 3.4s.
     frame
         .child(
@@ -132,14 +141,15 @@ fn ghost(size: f32, still: bool) -> AnyElement {
                 .child(waving)
                 .child(body())
                 .child(blinking)
-                .with_animation(
+                .with_throttled_animation(
                     "chief-ghost-float",
-                    Animation::new(Duration::from_millis(3_400)).repeat(),
+                    Duration::from_millis(3_400),
                     |this, delta| {
                         let lift = (1.0 - (delta * std::f32::consts::TAU).cos()) * 0.5;
                         this.top(px(-4.0 * lift))
                     },
-                ),
+                )
+                .frame_interval(CHIEF_GHOST_FRAME_INTERVAL),
         )
         .into_any_element()
 }
@@ -162,13 +172,14 @@ impl NativeChatView {
         &mut self,
         welcome: &ChiefWelcome,
         p: &ChatAppearance,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let s = p.scale;
         let room = (self.bounds.get().size.width.as_f32() - 48.0 * s).max(0.0);
         let new_user = welcome.card == "newUser";
         let column = (if new_user { COLUMN } else { SET_UP_COLUMN } * s).min(room);
-        let still = cx.reduce_motion();
+        let still = cx.reduce_motion() || !window.is_window_active();
         let mut region = div()
             .flex_1()
             .w_full()

@@ -503,6 +503,10 @@ fn main() {
         #[cfg(target_os = "linux")]
         linux_display_scale_watch::start(cx);
         gpui_component::init(cx);
+        gpui_component::Theme::update(cx, |theme| {
+            theme.cursor_blink = gpui_component::input::CursorBlink::default()
+                .with_idle_timeout(std::time::Duration::from_secs(10));
+        });
         // A session pill's tooltip is its hover card (native_chat/session_card.rs).
         crate::app::native_chat::session_card::install(cx);
         crate::app::helpers::install_tooltip_backdrop(cx);

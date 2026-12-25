@@ -172,6 +172,11 @@ pub fn run() -> Result<(), JsValue> {
             ghostex_settings_catalog::key_icons::use_mac_keyboard();
         }
         gpui_component::init(cx);
+        cx.set_reduce_motion(app::helpers::gpui_macos_reduce_motion_enabled());
+        gpui_component::Theme::update(cx, |theme| {
+            theme.cursor_blink = gpui_component::input::CursorBlink::default()
+                .with_idle_timeout(std::time::Duration::from_secs(10));
+        });
         // A session pill's tooltip is its hover card (native_chat/session_card.rs).
         crate::app::native_chat::session_card::install(cx);
         crate::app::helpers::install_tooltip_backdrop(cx);
