@@ -267,7 +267,7 @@ pub(crate) fn stderr_head_text(stderr_head: &Mutex<Vec<String>>) -> String {
 /// CDXC:AgentProviders 2026-11-28 WHY:
 /// GitHub #789: a thread whose worktree folder was gone failed with "Claude Code couldn't start"
 /// while the real error (`bwrap: Can't find source path`) sat only in the host's spool. GitHub
-/// #782 had done this for Codex (driver_codex.rs); every Native driver now reports it.
+/// #782 had done this for Codex (driver_codex/); every Native driver now reports it.
 pub(crate) fn startup_failure_message(
     agent_name: &str,
     init_error: &str,
@@ -502,7 +502,7 @@ pub(crate) fn agent_label(family: &str) -> &'static str {
 }
 
 /// How the failed-start message of a Codex too old for Ghostex's sandbox check ends
-/// (`spawn_and_init_codex` in driver_codex.rs writes it): the card for it has a title of its own.
+/// (`spawn_and_init_codex` in driver_codex/process.rs writes it): the card for it has a title of its own.
 pub(crate) const CODEX_TOO_OLD_TAIL: &str = "Update Codex to start it.";
 
 /// The title of a Native chat's card for an agent that isn't signed in, when the chat can't sign it
