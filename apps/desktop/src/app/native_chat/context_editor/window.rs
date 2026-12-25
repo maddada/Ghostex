@@ -109,6 +109,7 @@ impl NativeChatView {
                 match result {
                     Ok(handle)=> {
                         chat.context_editor_window.handle=Some(handle);
+                        cx.notify();
                         let weak=cx.weak_entity();
                         chat.context_editor_window.subscription=Some(cx.on_window_closed(move |cx,id| {
                             let _=weak.update(cx,|chat,cx| {

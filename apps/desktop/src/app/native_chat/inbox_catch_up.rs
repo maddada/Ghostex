@@ -99,7 +99,7 @@ fn page_head(meta: String, why: Option<AnyElement>, p: &ChatAppearance) -> AnyEl
 }
 
 impl NativeChatView {
-    fn inbox_catch_up(&self) -> &Value {
+    pub(super) fn inbox_catch_up(&self) -> &Value {
         &self.snapshot["workDock"]["catchUp"]
     }
 
@@ -317,7 +317,7 @@ impl NativeChatView {
                 if !Self::row_reply_key_open(&row) {
                     return false;
                 }
-                if self.snapshot["inboxReplyInChat"] == true {
+                if self.snapshot["inboxReplyInChat"] == true && row["reply"]["sendOnly"] != true {
                     self.invoke(value["close"].clone(), cx);
                 }
                 return self.reply_to_row_from_key(&row, window, cx);
@@ -577,7 +577,25 @@ impl NativeChatView {
             cx,
         );
         let mut foot = None;
-        let body = if let Some((row, from, age, answers, item)) = row_card {
+        let secret = row_card
+            .as_ref()
+            .filter(|(row, ..)| row["kind"] == "secret")
+            .and_then(|(row, from, age, ..)| {
+                let card = self.secret_request_row(row, false, p, cx)?;
+                Some(catch_up_row_card(
+                    row,
+                    from,
+                    age,
+                    div(),
+                    None,
+                    vec![card],
+                    p,
+                ))
+            });
+        let body = if let Some(content) = secret {
+            foot = Some((Vec::new(), Vec::new()));
+            self.catch_up_deck_card(content, p, cx)
+        } else if let Some((row, from, age, answers, item)) = row_card {
             let parts = self.dock_row_card_parts(
                 &row,
                 super::dock_row_card::RowCardLook {

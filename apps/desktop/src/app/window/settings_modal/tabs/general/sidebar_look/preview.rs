@@ -24,6 +24,8 @@ const SCALE: f32 = 0.86;
 /// The preview's width and height, before the scale.
 pub(super) const WIDTH: f32 = 340.0;
 const HEIGHT: f32 = 600.0;
+/// The drawn height of the whole preview.
+pub(super) const FULL_HEIGHT: f32 = HEIGHT * SCALE;
 
 fn z(size: f32) -> Pixels {
     px(size * SCALE)
@@ -177,7 +179,14 @@ fn hover_only(content: gpui::Div, look: Look, on_hover: bool, group: &SharedStri
 
 /// CDXC:Settings 2026-12-10 DECISION:
 /// User, of this preview: "please make it not bluish make it match the current theme more pleease". The preview takes the real sidebar's fill (helpers/window_glass.rs `sidebar_chrome_fill`) and, on an art theme, the artwork behind it (helpers/space_tint.rs `sidebar_preview_chrome`), instead of the Settings window's colours with a fixed blue Space tint; the Space tint row fades in the selected Space's own colour, none when it has none.
-pub(super) fn preview(p: &SettingsPalette, state: &PreviewState, cx: &mut App) -> AnyElement {
+///
+/// `height` up to [`FULL_HEIGHT`]: less shows the top of the sidebar.
+pub(super) fn preview(
+    p: &SettingsPalette,
+    state: &PreviewState,
+    height: f32,
+    cx: &mut App,
+) -> AnyElement {
     let ink = Ink::new(p);
     let (art, top, bottom) =
         crate::app::helpers::sidebar_preview_chrome(state.look(Part::SpaceTint).size, cx);
@@ -190,7 +199,8 @@ pub(super) fn preview(p: &SettingsPalette, state: &PreviewState, cx: &mut App) -
         .id("sidebar-look-preview")
         .relative()
         .w(px(WIDTH))
-        .h(z(HEIGHT))
+        .max_w_full()
+        .h(px(height))
         .flex_shrink_0()
         .items_stretch()
         .rounded(z(14.0))
@@ -806,8 +816,8 @@ fn computer_icon(
     let content = v_flex()
         .items_center()
         .gap(z(1.5))
-        // As large as the sidebar draws it, in a 12px line (`ComputerGlyph`).
-        .child(div().my(z(-3.6)).child(icon(path, 19.2, ink.dim)))
+        // As large as the sidebar draws it, in a 12px line (project_header.rs).
+        .child(div().my(z(-1.0)).child(icon(path, 14.0, ink.dim)))
         .child(
             div()
                 .size(z(3.0))

@@ -222,15 +222,15 @@ impl State {
         // Reading the mesh checks every record in it again.
         let saved: Saved = match std::fs::read(&path) {
             Ok(bytes) => {
-                serde_json::from_slice(&bytes).context("Could not read the saved mesh.")?
+                serde_json::from_slice(&bytes).context("Could not read the saved computers.")?
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Saved::default(),
-            Err(e) => return Err(e).context("Could not read the saved mesh."),
+            Err(e) => return Err(e).context("Could not read the saved computers."),
         };
         if let Some(joined) = &saved.joined {
             ensure!(
                 joined.me.public.server_id == server_id && joined.listed().is_some(),
-                "This mesh membership belongs to a different computer."
+                "These saved computers belong to a different computer."
             );
         }
         let mut state = Self {

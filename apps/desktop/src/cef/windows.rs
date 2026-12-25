@@ -79,6 +79,9 @@ static PUMP_DISPATCH_PENDING: AtomicBool = AtomicBool::new(false);
 static PUMP_DISPATCH_DELAY_MS: Mutex<i64> = Mutex::new(PUMP_PLACEHOLDER_DELAY_MS);
 
 thread_local! {
+    /// When the pump's pending one-shot timer is due (main thread).
+    static PUMP_TIMER_DUE: std::cell::Cell<Option<std::time::Instant>> =
+        const { std::cell::Cell::new(None) };
     /// When the current run of back-to-back immediate pump steps began (main thread).
     static PUMP_IMMEDIATE_BURST_START: std::cell::Cell<Option<std::time::Instant>> =
         const { std::cell::Cell::new(None) };
@@ -345,6 +348,7 @@ pub(super) fn invalidate_message_pump() {
         unsafe {
             KillTimer(hwnd, PUMP_TIMER_ID);
         }
+        PUMP_TIMER_DUE.set(None);
     }
 }
 
@@ -1065,6 +1069,7 @@ unsafe extern "system" fn pump_window_proc(
             unsafe {
                 KillTimer(hwnd, PUMP_TIMER_ID);
             }
+            PUMP_TIMER_DUE.set(None);
             if PUMP_INSTALLED.load(Ordering::SeqCst) && PUMP_WORK_PENDING.load(Ordering::SeqCst) {
                 PUMP_WORK_PENDING.store(false, Ordering::SeqCst);
                 run_scheduled_message_pump_work();
@@ -1083,7 +1088,7 @@ unsafe extern "system" fn pump_window_proc(
 /// frames, so the fallback placeholder cap can safely relax to 1 s while pages are visible and
 /// 30 s when zero pages are visible (adapted from OpenCode commit 866cfb0858).
 fn pump_max_timer_delay_ms() -> i64 {
-    if !super::shell::context_initialized() {
+    if !super::shell::context_initialized() || super::shell::pump_may_have_leftover_work() {
         return PUMP_STARTUP_MAX_TIMER_DELAY_MS;
     }
     let counts = super::shell::pump_page_counts();
@@ -1107,6 +1112,7 @@ fn on_schedule_message_pump_work(hwnd: HWND, delay_ms: i64) {
 
     // Unlike dispatch_after on macOS, a pending SetTimer is cancellable, so
     // the generation counter from the AppKit shim is unnecessary here.
+    let pending = PUMP_TIMER_DUE.take();
     PUMP_WORK_PENDING.store(false, Ordering::SeqCst);
     unsafe {
         KillTimer(hwnd, PUMP_TIMER_ID);
@@ -1130,9 +1136,15 @@ fn on_schedule_message_pump_work(hwnd: HWND, delay_ms: i64) {
     } else {
         delay_ms.min(pump_max_timer_delay_ms())
     };
+    // A new delay never moves pending work later (CDXC:CefRuntime 2026-12-25 in linux_x11.rs).
+    let now = std::time::Instant::now();
+    let asked = now + std::time::Duration::from_millis(clamped_delay_ms as u64);
+    let due = pending.map_or(asked, |pending| pending.min(asked));
+    PUMP_TIMER_DUE.set(Some(due));
+    let wait_ms = due.saturating_duration_since(now).as_millis() as u32;
     PUMP_WORK_PENDING.store(true, Ordering::SeqCst);
     unsafe {
-        SetTimer(hwnd, PUMP_TIMER_ID, clamped_delay_ms as u32, None);
+        SetTimer(hwnd, PUMP_TIMER_ID, wait_ms, None);
     }
 }
 
@@ -1160,7 +1172,7 @@ fn perform_message_loop_work() -> bool {
 
     PUMP_REENTRANCY_DETECTED.store(false, Ordering::SeqCst);
     PUMP_WORK_ACTIVE.store(true, Ordering::SeqCst);
-    cef::do_message_loop_work();
+    super::shell::run_pump_step();
     PUMP_WORK_ACTIVE.store(false, Ordering::SeqCst);
 
     PUMP_REENTRANCY_DETECTED.load(Ordering::SeqCst)

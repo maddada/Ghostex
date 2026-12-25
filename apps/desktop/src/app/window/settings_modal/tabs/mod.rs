@@ -99,7 +99,7 @@ pub(crate) fn settings_tab_view(
             integrations::integrations_tab_view(store, tab, cx)
         }
         SettingsTabId::GrokBot => grok_bot::grok_bot_tab_view(store, window, cx),
-        SettingsTabId::CloudBoxes => cloud_boxes::cloud_boxes_tab_view(store, cx),
+        SettingsTabId::CloudBoxes => cloud_boxes::cloud_boxes_tab_view(store, window, cx),
         SettingsTabId::Hotkeys => hotkeys::hotkeys_tab_view(store, cx),
         SettingsTabId::Theme
         | SettingsTabId::TextFonts

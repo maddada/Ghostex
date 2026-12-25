@@ -17,6 +17,13 @@ pub(super) fn owns(state: &str) -> bool {
     state.starts_with("cloud-boxes")
 }
 
+/// The page is in the rail only while its extension is on, and that is off by default.
+pub(super) fn story_settings(state: &str, settings: &mut serde_json::Map<String, Value>) {
+    if owns(state) || state == "page-cloudboxes" {
+        settings.insert("cloudBoxesEnabled".into(), json!(true));
+    }
+}
+
 pub(super) fn open_message(state: &str) -> Option<Value> {
     owns(state).then(|| json!({ "initialTab": "cloudBoxes" }))
 }
@@ -159,7 +166,7 @@ fn cloud_boxes(state: &str) -> Value {
 
 fn cloud_logins() -> Value {
     json!({ "logins": [
-        { "accountId": "claude-1", "agent": "claude", "name": "Work", "state": "ready", "allowedAt": "2026-11-02T08:10:00Z" },
+        { "accountId": "claude-1", "agent": "claude", "name": "Work", "state": "ready", "allowedAt": "2026-11-02T08:10:00Z", "endsAt": "2027-11-02T08:10:00Z" },
         { "accountId": "claude-2", "agent": "claude", "name": "Personal", "state": "notAllowed" },
         { "accountId": "codex-1", "agent": "codex", "name": "ChatGPT Pro", "state": "notAllowed" }
     ] })

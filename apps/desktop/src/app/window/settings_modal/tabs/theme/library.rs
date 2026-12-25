@@ -16,9 +16,10 @@
 //! User, of the community themes mockups: "i want the ui for themes to be like the library you're showing below and it shouldn't be a pop up should be in the same themes page and include the built in themes and community themes as 2 tabs and i want people to be able to submit themes basically to ghostex extensions". The library has no popup; every tab draws the same grid of cards (picture, name, "by <author>", Applied) with search. The applied theme says Applied on its card in its own tab; community themes join no other row. The first community themes are eleven of the presets Cagatay Ünlü made (removed from the built-in themes on 2026-11-28), credited to them, each Catppuccin one with its MIT note. Your themes joined as the third tab on 2026-12-06.
 //! SEE-ALSO: community.rs (the catalog calls), submit.rs (Submit to Community themes), user_themes.rs (saved looks, the look from before trying, the ⋯ menu), server/src/theme/ (the community ops), apps/mobile/app/src/screens/settings/ThemeLibrary.tsx (the phone's library).
 use super::super::super::super::native_modal_kit::*;
+use super::super::super::catalog::SettingOption;
 use super::super::super::fields::{
     ButtonVariant, SizedButtonSize, SizedButtonVariant, settings_icon, settings_icon_button,
-    settings_sized_button, settings_text_input,
+    settings_segmented, settings_sized_button, settings_text_input,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::SettingsValues;
@@ -388,30 +389,60 @@ impl ThemeTab {
                 dot: None,
             },
         ];
+        let selected = match tab {
+            LibraryTab::BuiltIn => 0,
+            LibraryTab::Community => 1,
+            LibraryTab::Yours => 2,
+        };
+        let pick = |page: &mut Self, index: usize, cx: &mut Context<Self>| {
+            page.set_library_tab(
+                match index {
+                    1 => LibraryTab::Community,
+                    2 => LibraryTab::Yours,
+                    _ => LibraryTab::BuiltIn,
+                },
+                cx,
+            );
+        };
         let tab_strip = (!searching).then(|| {
+            if width < TABS_BESIDE_FROM {
+                // The list rows' segments, which wrap.
+                let options: Vec<SettingOption> = tabs
+                    .iter()
+                    .enumerate()
+                    .map(|(index, item)| SettingOption {
+                        label: format!(
+                            "{} {}",
+                            ghostex_i18n::tr(&item.label),
+                            item.trailing.as_deref().unwrap_or_default()
+                        )
+                        .trim_end()
+                        .to_string(),
+                        value: index.to_string(),
+                    })
+                    .collect();
+                return settings_segmented(
+                    p,
+                    "theme-library-tabs",
+                    &options,
+                    Some(options[selected].value.as_str()),
+                    move |page: &mut Self, value, _window, cx| {
+                        pick(page, value.parse().unwrap_or_default(), cx)
+                    },
+                    cx,
+                );
+            }
             modal_bordered_segmented_control(
                 p.foreground,
                 p.hairline,
                 p.muted,
                 "theme-library-tabs",
                 &tabs,
-                match tab {
-                    LibraryTab::BuiltIn => 0,
-                    LibraryTab::Community => 1,
-                    LibraryTab::Yours => 2,
-                },
-                |page: &mut Self, index, _window, cx| {
-                    page.set_library_tab(
-                        match index {
-                            1 => LibraryTab::Community,
-                            2 => LibraryTab::Yours,
-                            _ => LibraryTab::BuiltIn,
-                        },
-                        cx,
-                    );
-                },
+                selected,
+                move |page: &mut Self, index, _window, cx| pick(page, index, cx),
                 cx,
             )
+            .into_any_element()
         });
         let (columns, _) = grid_columns(width);
         let shown = match tab {
@@ -444,6 +475,7 @@ impl ThemeTab {
             });
         let tools = h_flex()
             .w_full()
+            .flex_wrap()
             .gap(px(10.0))
             .items_center()
             .children(tab_strip)
@@ -922,6 +954,9 @@ fn save_look_picture() -> AnyElement {
         ))
         .into_any_element()
 }
+
+/// The gallery's width from which its three tabs fit beside each other.
+const TABS_BESIDE_FROM: f32 = 330.0;
 
 /// How many columns fit in `width`, and how wide each card is.
 fn grid_columns(width: f32) -> (usize, f32) {

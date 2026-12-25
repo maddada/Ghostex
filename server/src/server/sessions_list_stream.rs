@@ -170,9 +170,13 @@ fn now_ms() -> u64 {
 async fn cloud_boxes(state: &Arc<AppState>) -> Option<Value> {
     let mut params = Map::new();
     params.insert("action".into(), json!("list"));
-    crate::cloud_boxes::endpoint::dispatch(state.clone(), &params)
-        .await
-        .ok()
+    crate::cloud_boxes::endpoint::dispatch(
+        state.clone(),
+        &params,
+        crate::cloud_boxes::Starter::Agent,
+    )
+    .await
+    .ok()
 }
 
 async fn run(

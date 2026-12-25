@@ -1627,6 +1627,7 @@ mod tests {
             usage_error: None,
             usage_stale: false,
             plan: None,
+            login_ends_at: None,
         };
         let saved = new_saved_account(&found);
         assert_eq!(saved.id, account_id(&found));

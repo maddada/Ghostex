@@ -396,7 +396,7 @@ pub(crate) fn where_to_approve(status: &Value) -> Option<String> {
 CDXC:Security 2026-11-08 WHY:
 An agent or the user's own terminal can only ask for a sensitive action (GitHub #495): gxserver answers `approvalRequired` and shows the request on the computer and phone. The CLI says so on stderr, waits for the answer (`--no-wait` returns at once), and repeats the same call with the approval id, which gxserver spends only on that exact change.
 */
-pub(super) fn wait_for_approval(
+pub fn wait_for_approval(
     target: &Target,
     message: &str,
     response: &Value,
@@ -419,6 +419,13 @@ pub(super) fn wait_for_approval(
         response.pointer("/approval/action").and_then(Value::as_str),
         Some("installExecutor" | "useLocalExecutor")
     );
+    let made_on_approval = response
+        .pointer("/approval/action")
+        .cloned()
+        .and_then(|action| {
+            serde_json::from_value::<ghostex_gx_protocol::approval::SensitiveAction>(action).ok()
+        })
+        .is_some_and(|action| action.is_made_on_approval());
     let status = request_gxserver_envelope(
         target,
         crate::security::SECURITY_STATUS_ENDPOINT,
@@ -450,6 +457,8 @@ pub(super) fn wait_for_approval(
             .unwrap_or_default();
         match status {
             "approved" => return Ok(id),
+            // gxserver made the change as it was approved.
+            "consumed" if made_on_approval => return Ok(id),
             "denied" if executor_setup => {
                 return Err(CliError::Other(
                     "The Executor request was denied or cancelled.".into(),

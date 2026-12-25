@@ -482,6 +482,9 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         */
         | "/api/createWorkspaceTerminal"
         | "/api/createAgentSession"
+        // Ask an agent in Add Project (project_chat/), on the computer picked there: it takes the
+        // user's words and starts an ordinary chat.
+        | crate::project_chat::START_PROJECT_CHAT_ENDPOINT
         | "/api/relocateProject"
         // Move to project takes a chat out of No project (no_project/move_chat.rs): project and session ids and the target project's id.
         | "/api/moveSessionToProject"

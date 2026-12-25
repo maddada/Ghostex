@@ -601,7 +601,7 @@ fn open_question_form_ids(state: &ChatState) -> BTreeSet<String> {
     ids
 }
 
-fn agent_display_name(state: &ChatState) -> String {
+pub(crate) fn agent_display_name(state: &ChatState) -> String {
     known_agent_name(state).unwrap_or_else(|| "The agent".to_string())
 }
 

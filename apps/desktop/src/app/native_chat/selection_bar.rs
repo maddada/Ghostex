@@ -24,10 +24,10 @@ use super::{appearance::ChatAppearance, state::NativeChatView};
 use crate::app::native_chat::cursor::ChatCursor as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    Anchor, AnyElement, Context, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseUpEvent, ParentElement as _, Pixels, Point, ScrollEvent,
-    StatefulInteractiveElement as _, Styled as _, Window, anchored, canvas, deferred, div, point,
-    px, svg,
+    Anchor, AnyElement, Context, Focusable as _, InteractiveElement as _, IntoElement,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseUpEvent, ParentElement as _, Pixels, Point,
+    ScrollEvent, StatefulInteractiveElement as _, Styled as _, Window, anchored, canvas, deferred,
+    div, point, px, svg,
 };
 use serde_json::{Value, json};
 
@@ -409,27 +409,11 @@ impl NativeChatView {
         if text.is_empty() || text.chars().any(char::is_control) {
             return false;
         }
-        if self.selection_bar.typing_reply {
-            if self.reply_popover.opening {
-                let draft = format!("{}{text}", self.kept_session_reply());
-                self.keep_session_reply(&draft, cx);
-                return true;
-            }
-            if let Some(input) = self
-                .reply_popover
-                .input
-                .as_ref()
-                .and_then(|input| input.upgrade())
-                .filter(|_| self.reply_popover.handle.is_some())
-            {
-                let value = format!("{}{text}", input.read(cx).value());
-                let caret = value.encode_utf16().count();
-                self.set_reply_text(&input, value, caret, cx);
-                return true;
-            }
-            // The card was closed: a key now opens a new one, as the first did.
-            self.selection_bar.typing_reply = false;
+        if self.type_into_reply(text, cx) {
+            return true;
         }
+        // The card was closed: a key now opens a new one, as the first did.
+        self.selection_bar.typing_reply = false;
         if event.is_held
             || text.trim().is_empty()
             || crate::shared_settings::shared_sidebar_settings_snapshot()
@@ -462,6 +446,54 @@ impl NativeChatView {
         self.open_reply_popover(&command, window, cx);
         cx.notify();
         true
+    }
+
+    /// A Reply box opens while a secret request waits: what is typed before its window has the
+    /// keyboard goes into it (secret_keyboard.rs). True when it does; a chat box being typed in
+    /// keeps its typing.
+    pub(super) fn reply_takes_first_keys(&mut self, window: &Window, cx: &gpui::App) -> bool {
+        let composing = self
+            .input
+            .as_ref()
+            .is_some_and(|input| input.read(cx).focus_handle(cx).is_focused(window));
+        if composing || !self.secret_request_open() {
+            return false;
+        }
+        self.selection_bar.typing_reply = true;
+        true
+    }
+
+    /// Types `text` into the Reply box that is opening or open, when it takes the first keys.
+    pub(super) fn type_into_reply(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
+        if !self.selection_bar.typing_reply {
+            return false;
+        }
+        if self.reply_popover.opening {
+            let mut draft = format!("{}{text}", self.kept_session_reply());
+            // Kept drafts are saved by gxserver, so a key typed here is never one, as in the box
+            // itself (`holds_key` in reply_popover.rs).
+            if self.secret_request_open()
+                && (ghostex_gx_chat_core::extras::secret_requests::reply_holds_key(&draft)
+                    || self.holds_typed_secret(&draft, cx))
+            {
+                draft.clear();
+            }
+            self.keep_session_reply(&draft, cx);
+            return true;
+        }
+        if let Some(input) = self
+            .reply_popover
+            .input
+            .as_ref()
+            .and_then(|input| input.upgrade())
+            .filter(|_| self.reply_popover.handle.is_some())
+        {
+            let value = format!("{}{text}", input.read(cx).value());
+            let caret = value.encode_utf16().count();
+            self.set_reply_text(&input, value, caret, cx);
+            return true;
+        }
+        false
     }
 
     /// Escape closes the bar and goes on to whatever else it does in the chat.

@@ -498,7 +498,11 @@ impl RemoteTab {
                 keep_independent_settings(&mut machine, &machines[index]);
                 machines[index] = machine;
             }
-            None => machines.push(machine),
+            None => {
+                #[cfg(not(ghostex_web))]
+                crate::app::native_sidebar::device_checks::mesh_saved::connected_here(&id, cx);
+                machines.push(machine)
+            }
         }
         self.save_remote_machines(normalize_remote_machines(&Value::Array(machines)), cx);
         if !password.trim().is_empty() {

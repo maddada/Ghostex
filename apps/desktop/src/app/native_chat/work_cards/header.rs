@@ -529,6 +529,7 @@ impl NativeChatView {
             "toastId": "inbox-undo",
             "level": "success",
             "title": text(undo, "label"),
+            "description": text(undo, "detail"),
             "durationMs": shown_ms,
             "chatUndo": undo["command"],
         })));

@@ -1005,6 +1005,13 @@ pub(crate) mod native_sidebar {
         pub(crate) fn note_imported() {}
     }
 
+    /// The Connect dialog notes here who added a computer; the preview connects none.
+    pub(crate) mod device_checks {
+        pub(crate) mod mesh_saved {
+            pub(crate) fn connected_here(_machine: &str, _cx: &gpui::App) {}
+        }
+    }
+
     pub(crate) mod status {
         use gpui::{Hsla, ParentElement as _, SharedString, Styled as _, div, px};
 

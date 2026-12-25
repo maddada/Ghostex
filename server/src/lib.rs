@@ -88,6 +88,7 @@ pub mod gbots;
 pub mod ghostex_apps;
 pub(crate) mod ghostex_way_page;
 pub mod no_project;
+pub mod project_chat;
 pub(crate) mod search_names;
 /// `gxserver __draw-ghostex-app-icon`, the child that draws an agent's SVG icon (ghostex_apps/icon.rs).
 pub use ghostex_apps::icon::{run_draw_icon_child, DRAW_ICON_COMMAND};
@@ -372,6 +373,7 @@ pub mod session_lifecycle;
 pub mod session_links;
 pub mod session_native_release;
 pub mod session_needs_you;
+mod session_order_start;
 pub(crate) mod session_own_limits;
 pub mod session_parking;
 pub mod session_reply_drafts;

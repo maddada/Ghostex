@@ -433,8 +433,8 @@ pub(super) fn supervise(
                     if thread.reported_prompt_key.as_deref() == Some(prompt_key.as_str()) {
                         None
                     } else if coordinators::is_coordinator_v2(db, &coordinator_key) {
-                        // A worker thread's secret card is forwarded straight above the user's
-                        // chat box on the coordinator chat (CDXC:Secrets 2026-12-16): record a
+                        // A worker thread's secret card is forwarded straight into the
+                        // Pings of the coordinator chat (CDXC:Secrets 2026-12-16): record a
                         // passive digest line instead of waking the v2 coordinator.
                         let thread_title = coordinators::session_title_of(&session);
                         let _ = coordinators::record_thread_report(
@@ -455,7 +455,7 @@ pub(super) fn supervise(
                         None
                     } else {
                         summary = format!(
-                            "{summary}\n\nThis secret card is also open directly above the user's chat box here in your chat. Never ask for the secret in chat or tell the user to open the worker thread to type it."
+                            "{summary}\n\nThis secret card is also open at the top of the user's Pings here in your chat. Never ask for the secret in chat or tell the user to open the worker thread to type it."
                         );
                         Some(ReportKind::Waiting {
                             key: prompt_key,

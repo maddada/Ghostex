@@ -921,8 +921,14 @@ pub(crate) fn gpui_terminal_hotkey_key_in(
 }
 
 /// Resolve labels through the same settings, defaults, and migrations as native key bindings.
+/// In the browser a key that does nothing there has none (CDXC:Hotkeys 2026-12-25 DECISION in
+/// apps/gpui-web/src/app/web_host/hotkeys.rs).
 pub(crate) fn gpui_configured_hotkey_label(action_id: &str) -> Option<String> {
     let key = gpui_configured_hotkey_key(action_id)?;
+    #[cfg(ghostex_web)]
+    if !crate::app::web_host::hotkeys::web_hotkey_works(action_id, &key) {
+        return None;
+    }
     Some(terminal_element::terminal_overlay_hotkey_chord_label(&key))
 }
 
