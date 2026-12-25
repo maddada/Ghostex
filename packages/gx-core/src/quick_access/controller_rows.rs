@@ -685,7 +685,7 @@ impl QuickAccessController {
                 searching && groups.is_empty() && (self.messages_loading() || self.files_loading())
             }
             QuickAccessTab::SavedPrompts => prompts::saved_loading(&self.prompts),
-            QuickAccessTab::Files => self.files_loading(),
+            QuickAccessTab::Files => groups.is_empty() && self.files_loading(),
             QuickAccessTab::Commands | QuickAccessTab::Inbox | QuickAccessTab::Settings => false,
         };
         let loading_label = match self.tab {

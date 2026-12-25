@@ -280,8 +280,9 @@ impl QuickAccessController {
         found
     }
 
+    /// Whether an answer is still on its way: an empty list says so instead of "no files".
     pub(crate) fn files_loading(&self) -> bool {
-        self.files.answers.is_empty() && !self.files.pending.is_empty()
+        !self.files.pending.is_empty()
     }
 
     /// The project's answers: its main folder's, then each extra folder's.

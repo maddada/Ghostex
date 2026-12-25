@@ -63,6 +63,10 @@ enum QuickAccessListItem {
 
 pub(crate) type QuickAccessHost = Rc<dyn Fn(serde_json::Value, &mut App)>;
 
+/// A scroller aims with the place its last frame had, so one that was just added, or that widened,
+/// is aimed once more after it was laid out.
+const PREVIEW_SETTLE_FRAMES: u8 = 2;
+
 pub(crate) struct GpuiQuickAccessWindow {
     host: QuickAccessHost,
     pub(crate) snapshot: Option<Arc<QuickAccessSnapshot>>,
@@ -115,6 +119,8 @@ pub(crate) struct GpuiQuickAccessWindow {
     preview_scroll: gpui::ScrollHandle,
     /// The width the preview was last drawn at: its texts wrap anew when the window widens.
     preview_drawn_width: f32,
+    /// The frames left in which the preview is put at the message that was found.
+    preview_settling: u8,
     focus_handle: FocusHandle,
     subscriptions: Vec<Subscription>,
 }
@@ -217,6 +223,7 @@ impl GpuiQuickAccessWindow {
             typed_pointer: window.mouse_position(),
             preview_scroll: gpui::ScrollHandle::new(),
             preview_drawn_width: 0.0,
+            preview_settling: 0,
             focus_handle: cx.focus_handle(),
             subscriptions: vec![change, activation, press, release],
         }
@@ -339,7 +346,7 @@ impl GpuiQuickAccessWindow {
                     previous.key == preview.key && previous.messages.len() == preview.messages.len()
                 });
             if !shown {
-                stand_at_found(preview, &self.preview_scroll);
+                self.preview_settling = PREVIEW_SETTLE_FRAMES;
             }
         }
         let mut snapshot = snapshot;
@@ -1006,7 +1013,14 @@ impl GpuiQuickAccessWindow {
         if let Some(preview) = snapshot.preview.as_ref() {
             let width = f32::from(window.viewport_size().width);
             if std::mem::replace(&mut self.preview_drawn_width, width) != width {
+                self.preview_settling = PREVIEW_SETTLE_FRAMES;
+            }
+            if self.preview_settling > 0 {
                 stand_at_found(preview, &self.preview_scroll);
+                self.preview_settling -= 1;
+                if self.preview_settling > 0 {
+                    window.request_animation_frame();
+                }
             }
         }
         let has_query = !self.query.is_empty();
