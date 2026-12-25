@@ -1,0 +1,345 @@
+//! Making, finding and ending the boxes commands run on: one for each worktree, and one more for each
+//! `--box` name. The first service that can start one is used: Instabox, Agent 37, then Boat.
+
+use ghostex_gx_cloud::http::ProviderError;
+use ghostex_gx_cloud::run_box::{
+    agent37_nap_request, boat_resume_request, create_request, grow_disk_request, run_sizes,
+    size_refused, RunBoxSpec, RunSize, NAP_SECONDS,
+};
+use ghostex_gx_cloud::{agent37, boat, instabox};
+use ghostex_gx_protocol::cloud_box::{CloudBoxState, CloudProviderId};
+
+use super::super::http::call;
+use super::super::ops::{Ops, Target};
+use super::remote::Remote;
+use super::store::{self, now_ms, Answer, Image, Run, RunBox};
+use super::{limits, project};
+use crate::paths::GxserverPaths;
+
+/// How long an Agent 37 box may work on a long command with nobody asking about it: this computer
+/// may sleep or be off meanwhile.
+const LONG_NAP_SECONDS: u64 = 6 * 3600;
+
+pub(super) fn target(row: &RunBox) -> Target {
+    Target {
+        box_id: row.id.clone(),
+        provider_box_id: row.provider_box_id.clone(),
+    }
+}
+
+pub(super) fn remote(paths: &GxserverPaths, row: &RunBox) -> Answer<Remote> {
+    Ok(Remote {
+        ops: Ops::for_provider(paths, &row.provider).map_err(|error| error.message)?,
+        target: target(row),
+        root: row.root.clone(),
+    })
+}
+
+/// The box `run` uses, awake and with its script: the one it had, or a new one.
+pub(super) fn ready(
+    paths: &GxserverPaths,
+    run: &Run,
+    say: &dyn Fn(String),
+) -> Answer<(RunBox, Remote)> {
+    let had = store::live_boxes(paths)?.into_iter().find(|row| {
+        row.worktree == run.worktree
+            && row.name == run.box_name
+            && run
+                .provider
+                .as_ref()
+                .is_none_or(|wanted| *wanted == row.provider)
+    });
+    if let Some(row) = had {
+        if let Some(found) = wake(paths, row, say)? {
+            return Ok(found);
+        }
+    }
+    make(paths, run, say)
+}
+
+/// `None` when the service no longer has the box.
+fn wake(
+    paths: &GxserverPaths,
+    row: RunBox,
+    say: &dyn Fn(String),
+) -> Answer<Option<(RunBox, Remote)>> {
+    let remote = remote(paths, &row)?;
+    let Some(machine) = remote.ops.get(&remote.target)? else {
+        store::change_box(paths, &row.id, |row| row.deleted_ms = Some(now_ms()))?;
+        return Ok(None);
+    };
+    if row.root.is_empty()
+        || matches!(
+            machine.state,
+            CloudBoxState::Failed | CloudBoxState::Deleting | CloudBoxState::Deleted
+        )
+    {
+        drop_box(paths, &row)?;
+        return Ok(None);
+    }
+    if machine.state != CloudBoxState::Running {
+        say(format!("Waking the box ({}).", row.label()));
+        match &remote.ops {
+            // Its time limit starts again.
+            Ops::Boat { key } => {
+                call(
+                    boat_resume_request(key, &row.provider_box_id),
+                    boat::parse_sandbox,
+                )
+                .map_err(|error| error.message)?;
+                remote.ops.wait_running(&remote.target)?;
+            }
+            _ => remote.ops.resume(&remote.target, &machine.state)?,
+        }
+    }
+    let row = store::change_box(paths, &row.id, |row| row.stopped = false)?;
+    // A newer Ghostex may bring a newer script.
+    remote.push_script()?;
+    Ok(Some((row, remote)))
+}
+
+/// Why a service couldn't start a box.
+struct Refused {
+    message: String,
+    /// The plan has no such size: a smaller one may work.
+    size: bool,
+}
+
+impl From<String> for Refused {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            size: false,
+        }
+    }
+}
+
+impl From<ProviderError> for Refused {
+    fn from(error: ProviderError) -> Self {
+        Self {
+            size: size_refused(error.status, &error.message),
+            message: error.message,
+        }
+    }
+}
+
+fn make(paths: &GxserverPaths, run: &Run, say: &dyn Fn(String)) -> Answer<(RunBox, Remote)> {
+    limits::check(paths, true)?;
+    let allowed = store::project(paths, &run.project_key)?.unwrap_or_default();
+    let mut refusals: Vec<String> = Vec::new();
+    for service in project::connected(paths) {
+        let provider = service.row.id.clone();
+        if run
+            .provider
+            .as_ref()
+            .is_some_and(|wanted| *wanted != provider)
+        {
+            continue;
+        }
+        if let Some(before) = refusals.last() {
+            say(format!("{before}."));
+        }
+        let free_plan = service.row.plan.as_deref() == Some("free");
+        let mut image = allowed.images.get(provider.as_str());
+        let sizes = run_sizes(&provider, free_plan);
+        let mut size = 0;
+        while size < sizes.len() {
+            let from = if image.is_some() {
+                " from the project's saved box"
+            } else {
+                ""
+            };
+            say(format!(
+                "Starting a box at {} ({}, about ${:.2} an hour){from}.",
+                provider.label(),
+                sizes[size].label(),
+                sizes[size].usd_per_hour
+            ));
+            match make_at(paths, run, &provider, sizes[size], image, free_plan) {
+                Ok(made) => return Ok(made),
+                Err(refused) if refused.size && size + 1 < sizes.len() => size += 1,
+                Err(refused) if image.is_some() => {
+                    say(format!(
+                        "The saved box didn't start ({}).",
+                        refused.message.trim_end_matches('.')
+                    ));
+                    image = None;
+                }
+                Err(refused) => {
+                    let message = refused.message.trim_end_matches('.');
+                    refusals.push(if message.starts_with(provider.label()) {
+                        message.to_string()
+                    } else {
+                        format!("{} can't start one: {message}", provider.label())
+                    });
+                    break;
+                }
+            }
+        }
+    }
+    Err(match (refusals.is_empty(), &run.provider) {
+        (true, Some(wanted)) => format!("{} isn't connected.", wanted.label()),
+        (true, None) => super::guide::NOT_CONNECTED.to_string(),
+        _ => format!("No service could start a box. {}.", refusals.join(". ")),
+    })
+}
+
+fn make_at(
+    paths: &GxserverPaths,
+    run: &Run,
+    provider: &CloudProviderId,
+    size: RunSize,
+    image: Option<&Image>,
+    free_plan: bool,
+) -> Result<(RunBox, Remote), Refused> {
+    let ops = Ops::for_provider(paths, provider).map_err(|error| error.message)?;
+    let id = format!(
+        "ghostex-run-{}",
+        &uuid::Uuid::new_v4().simple().to_string()[..10]
+    );
+    let spec = RunBoxSpec {
+        name: &id,
+        size,
+        image: image.map(|image| image.id.as_str()),
+        free_plan,
+    };
+    let request = |key: &str| {
+        create_request(provider, key, &spec)
+            .ok_or_else(|| format!("{} can't run commands this way.", provider.label()))
+    };
+    // The same name asked for twice gives one box, so a lost answer never leaves a second.
+    let twice = |send: &dyn Fn() -> Result<String, ProviderError>| {
+        send().or_else(|error| {
+            if error.status == 0 || error.retryable {
+                send()
+            } else {
+                Err(error)
+            }
+        })
+    };
+    let mut operation = None;
+    let provider_box_id = match &ops {
+        Ops::Instabox { key } => {
+            let request = request(key)?;
+            let made = call(request.clone(), instabox::parse_operation).or_else(|error| {
+                if error.status == 0 || error.retryable {
+                    call(request, instabox::parse_operation)
+                } else {
+                    Err(error)
+                }
+            })?;
+            let machine = made
+                .machine_id
+                .clone()
+                .ok_or("Instabox didn't say which box it made.".to_string())?;
+            operation = Some((key.clone(), made));
+            machine
+        }
+        Ops::Agent37 { key } => {
+            let request = request(key)?;
+            twice(&|| {
+                call(request.clone(), agent37::parse_machine).map(|machine| machine.provider_box_id)
+            })?
+        }
+        Ops::Boat { key } => {
+            let request = request(key)?;
+            twice(&|| {
+                call(request.clone(), boat::parse_sandbox).map(|machine| machine.provider_box_id)
+            })?
+        }
+        Ops::Local { .. } => {
+            return Err("Local boxes don't run commands this way."
+                .to_string()
+                .into())
+        }
+    };
+    // Saved before anything else can fail: a box nobody knows of keeps costing.
+    let mut row = RunBox {
+        id,
+        project_key: run.project_key.clone(),
+        project_name: run.project_name.clone(),
+        worktree: run.worktree.clone(),
+        name: run.box_name.clone(),
+        provider: provider.clone(),
+        provider_box_id,
+        size,
+        root: String::new(),
+        have: Default::default(),
+        created_ms: now_ms(),
+        deleted_ms: None,
+        uses: vec![(now_ms(), None)],
+        stopped: false,
+        long_nap: false,
+    };
+    store::save_box(paths, &row)?;
+    let mut remote = Remote {
+        ops,
+        target: target(&row),
+        root: String::new(),
+    };
+    let set_up = (|| -> Answer<()> {
+        match (&remote.ops, operation) {
+            (Ops::Instabox { .. }, Some((key, operation))) => {
+                remote.ops.wait_operation(&key, operation)?;
+                if !free_plan {
+                    // A box works with its first disk too; it only holds less.
+                    let _ = call(
+                        grow_disk_request(&key, &row.provider_box_id, size.disk_gb),
+                        |response| ghostex_gx_cloud::http::json_or_error(response, "Instabox"),
+                    );
+                }
+            }
+            _ => remote.ops.wait_running(&remote.target)?,
+        }
+        remote.set_up()
+    })();
+    if let Err(message) = set_up {
+        drop_box(paths, &row)?;
+        return Err(message.into());
+    }
+    row.root = remote.root.clone();
+    if let Some(image) = image.filter(|image| image.root == row.root) {
+        row.have = image.have.clone();
+    }
+    store::save_box(paths, &row)?;
+    Ok((row, remote))
+}
+
+/// Deletes the box at the service. Keeps its row for the day's cost.
+pub(super) fn drop_box(paths: &GxserverPaths, row: &RunBox) -> Answer<()> {
+    let remote = remote(paths, row)?;
+    remote.ops.delete(&remote.target)?;
+    store::change_box(paths, &row.id, |row| {
+        let now = now_ms();
+        row.deleted_ms = Some(now);
+        if let Some((_, until @ None)) = row.uses.last_mut() {
+            *until = Some(now);
+        }
+    })?;
+    Ok(())
+}
+
+/// Deletes every run box at `provider`: its key is about to be forgotten.
+pub(in crate::cloud_boxes) fn drop_provider(paths: &GxserverPaths, provider: &CloudProviderId) {
+    for row in store::live_boxes(paths).unwrap_or_default() {
+        if row.provider == *provider {
+            let _ = drop_box(paths, &row);
+        }
+    }
+}
+
+/// Lets an Agent 37 box work on without this computer, or puts it back to sleeping soon.
+pub(super) fn set_long_nap(paths: &GxserverPaths, row: &RunBox, long: bool) {
+    let Ok(Ops::Agent37 { key }) = Ops::for_provider(paths, &row.provider) else {
+        return;
+    };
+    let seconds = if long { LONG_NAP_SECONDS } else { NAP_SECONDS };
+    if call(
+        agent37_nap_request(&key, &row.provider_box_id, seconds),
+        agent37::read,
+    )
+    .is_ok()
+    {
+        let _ = store::change_box(paths, &row.id, |row| row.long_nap = long);
+    }
+}

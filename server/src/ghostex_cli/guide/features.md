@@ -3549,7 +3549,12 @@ with suggested replies and a note box; Image Gen, which tells the agent to gener
 computers, models and parallelism in a form, tracks each item in requirement files and a
 tracker, and runs parallel worktree pull requests while watching machine load; Auto balance,
 which spreads threads across reachable computers by picking the least busy one; Try
-it in a worktree; Ship it, which commits the work on a branch,
+it in a worktree; Run it on a cloud box, where the agent works on your computer and its
+builds and test suites run on your cloud box; Test it on a cloud box, where the agent opens the
+app there, uses it and shows you pictures; Before and after on cloud boxes, which runs the old
+and the new version side by side and compares them; Long job on a cloud box, which goes on while
+your computer sleeps (these four need a service connected in Settings > Cloud Boxes, see
+"Heavy work on a cloud box" below); Ship it, which commits the work on a branch,
 pushes it and opens a pull request, never merging it; Save to Docs; Steps for me, which lists
 what only you can do under Needs you; Add to Pings, which files a Ping about the
 message with context and a Done button or choices; Inbox it!, where the agent answers on your Needs you
@@ -10172,6 +10177,23 @@ choice in a new chat's setup bar shows once you've connected a provider
   monthly cap), and the phone can chat with, wake, stop and delete boxes.
   Connecting providers, the first snapshot and picking secrets stay on the
   computer.
+- **Heavy work on a cloud box**: an agent on this computer can send a build, a
+  test suite, a benchmark or a test copy of an app to a box and go on working
+  here: the agent and its files stay on your computer. Agents do it when you
+  ask, or when you add one of the cloud box Boosts to your message (they are in
+  the Boost menu once a service is connected). The box gets the project as it is at that moment, without the files git ignores,
+  `.env` files, keys or databases, and the output comes back into the chat. It
+  can also open the app on the box's own screen, click through it and bring
+  back pictures, so nothing opens on yours. The first time an agent wants a box
+  in a project, Ghostex asks you once; the answer holds for that project. Boxes
+  sleep after 5 minutes without work and are deleted after 3 hours without use.
+  All of them together stop at a daily limit, $5 unless you change it with
+  `ghostex cloud limit <dollars>`. It works with Instabox, Boat and Agent 37,
+  whichever you connected.
+- **What a service is for**: tell Ghostex why you added a service and every
+  agent that asks how to use your boxes gets your words, e.g.
+  `ghostex cloud purpose instabox "heavy builds, never client work"`, or `--for
+  "…"` when you connect it with `ghostex cloud connect`.
 - **More providers (agentbox)**: under Advanced on Settings > Cloud Boxes,
   boxes run through agentbox, a free open-source command line tool
   (https://github.com/madarco/agentbox), on this computer with Docker, on
@@ -10191,6 +10213,10 @@ Related settings: `cloudBoxesEnabled` (off by default),
 `cloudBoxesPhoneStartEnabled` (default off), `agentboxDefaultLocation` (where
 new agentbox threads run unless you pick another place; default `local`). CLI:
 `ghostex cloud providers`, `ghostex cloud list`, `ghostex cloud spend`,
+`ghostex cloud run -- <command>` and `ghostex cloud look` (heavy work on a box;
+`ghostex cloud guide` explains both), `ghostex cloud runs` (boxes, latest runs
+and today's cost), `ghostex cloud limit`, `ghostex cloud projects` (which
+projects may use boxes; `remove` takes this one back), `ghostex cloud purpose`,
 `ghostex cloud attach <box-id> <project-id> <session-id>` (a box session's
 terminal in any terminal; the ids are the box's own, from `ghostex cloud show`),
 `ghostex agentbox status`, `ghostex agentbox list`,
@@ -10291,6 +10317,12 @@ card, and within an hour of your answer it gets the same file back without a
 new card (also a coordinator's threads, for what the coordinator was given).
 If what you typed was wrong, tell the agent to ask again with `--ask-again`.
 
+Ghostex keeps what each saved secret is for: the card's title and reason, the chat
+that asked and when. `ghostex secret list` shows them, never a value, so you or an
+agent can still tell months later which file is which. A secret saved before
+Ghostex kept this may show no name; `ghostex secret describe <file> --label "…"`
+gives it one.
+
 Settings > Secrets lists the 1Password accounts Ghostex reads keys from, adds
 one (a name and the 1Password account, such as my.1password.com) and removes
 one. It needs the 1Password CLI (`op`, from 1Password or `brew install
@@ -10320,6 +10352,8 @@ Guests and agents cannot do either.
 
 Settings page: Secrets (`ghostex settings open --tab secrets`). CLI:
 `ghostex secret request --label text --reason text`,
+`ghostex secret list`, `ghostex secret about <file>`,
+`ghostex secret describe <file> --label text --reason text`,
 `ghostex secret providers list`,
 `ghostex secret providers add --name Personal --account my.1password.com`,
 `ghostex secret providers remove <id>` and

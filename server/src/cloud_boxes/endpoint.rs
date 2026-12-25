@@ -16,7 +16,7 @@ use serde_json::{Map, Value};
 use super::params::{blocking, to_value, typed};
 use super::{
     agent_logins, connect, create, events, kit, lifecycle, project, providers, reconcile, registry,
-    secret_files, snapshots, spend,
+    runs, secret_files, snapshots, spend,
 };
 use crate::domain::DomainStateError;
 use crate::server::AppState;
@@ -63,6 +63,7 @@ pub(crate) async fn dispatch(
             let request: ProviderParams = typed(params)?;
             let task_state = state.clone();
             let rows = blocking(move || -> Result<_, DomainStateError> {
+                runs::drop_provider(&task_state.paths, &request.provider);
                 connect::disconnect(&task_state, &request.provider)?;
                 Ok(providers::provider_rows(&task_state))
             })
@@ -272,6 +273,15 @@ pub(crate) async fn dispatch(
             let kit = blocking(move || kit::kit(&task_state)).await??;
             to_value(&kit)
         }
+        CloudBoxesAction::RunStart
+        | CloudBoxesAction::RunRead
+        | CloudBoxesAction::RunStop
+        | CloudBoxesAction::Runs
+        | CloudBoxesAction::RunDrop
+        | CloudBoxesAction::RunLimit
+        | CloudBoxesAction::RunGuide
+        | CloudBoxesAction::RunProject
+        | CloudBoxesAction::RunPurpose => runs::dispatch(state, action, params).await,
         CloudBoxesAction::Other(other) => Err(DomainStateError::bad_request(format!(
             "\"{other}\" is not a Cloud Boxes action."
         ))),

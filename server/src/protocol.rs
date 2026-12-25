@@ -1285,6 +1285,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         "/api/createSecretRequest"
         | "/api/waitSecretRequest"
         | "/api/cancelSecretRequest"
+        | "/api/listSavedSecrets"
+        | "/api/describeSavedSecret"
         | "/api/readSecretProviders"
         | "/api/saveSecretProvider"
         | "/api/removeSecretProvider"

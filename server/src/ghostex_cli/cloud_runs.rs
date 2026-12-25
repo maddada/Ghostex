@@ -1,0 +1,544 @@
+//! `ghostex cloud run`, `look` and what goes with them: one command of a project on a cloud box while
+//! the agent stays here. gxserver does the work (server/src/cloud_boxes/runs/); this prints the
+//! command's output as it comes, ends with its exit code and puts the files it brought back in place.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use ghostex_gx_protocol::cloud_box::CLOUD_BOXES_ROUTE;
+use serde_json::{json, Value};
+
+use super::args::{parse_args, Flags};
+use super::output::print_json;
+use super::rpc::{call_gxserver_rpc, shell_quote, CliError, CliResult};
+use super::set_exit_code;
+
+pub(super) const HELP: &str =
+    "Run one heavy command of this project on a cloud box; you keep working here.
+
+USAGE
+  ghostex cloud run [--get <path>[=<to>]]… [--box <name>] [--on <service>] [--save]
+                    [--max <minutes>] [--no-wait] -- <command>
+  ghostex cloud run --follow <run> | --stop <run>
+  ghostex cloud look [--url <address>] [--size 1600x1000] [--box <name>] [--on <service>]
+                     [--open-within <seconds>] [steps] [-- <command that opens the app>]
+  ghostex cloud runs [--json]
+  ghostex cloud drop [--box <name>]
+  ghostex cloud limit [<dollars a day>] [--json]
+  ghostex cloud projects [allow | remove] [--json]
+  ghostex cloud guide
+
+  run copies the project as it is now (files git ignores, .env files and keys stay here), runs the
+  command in the folder you are in and ends with its exit code; 75 means it could not run there.
+  look opens an app or a page on the box's own screen, does the steps and brings pictures back.
+  Steps, in order: --click x,y --double-click x,y --right-click x,y --move x,y --drag x,y,x,y
+  --scroll x,y,lines --type <text> --key <key> --wait <seconds> --shot <name>
+  The first run in a project asks the user once. `ghostex cloud guide` says when to use a box.
+
+EXAMPLES
+  ghostex cloud run -- cargo test --workspace
+  ghostex cloud run --get dist -- 'npm ci && npm run build'
+  ghostex cloud look --url http://localhost:3000 --shot home -- npm run dev
+";
+
+/// The command never ran, or its result was lost.
+const NOT_RUN: i32 = 75;
+const TAIL_BYTES: u64 = 8 * 1024;
+
+pub(super) fn is_verb(verb: &str) -> bool {
+    matches!(
+        verb,
+        "run" | "look" | "runs" | "drop" | "limit" | "projects" | "guide" | "purpose"
+    )
+}
+
+pub(super) fn run(args: &[String]) -> CliResult<()> {
+    let own: Vec<&String> = args.iter().take_while(|arg| *arg != "--").collect();
+    if own
+        .iter()
+        .any(|arg| matches!(arg.as_str(), "-h" | "--help"))
+    {
+        print!("{HELP}");
+        return Ok(());
+    }
+    match args[0].as_str() {
+        "run" => run_command(&args[1..]),
+        "look" => look(&args[1..]),
+        verb => other(verb, &args[1..]),
+    }
+}
+
+fn call(action: &str, mut params: Value) -> CliResult<Value> {
+    params["action"] = json!(action);
+    let mut flags = Flags::default();
+    flags.insert_text("timeout", "120000");
+    call_gxserver_rpc(CLOUD_BOXES_ROUTE, &params, &flags)
+}
+
+fn here() -> CliResult<PathBuf> {
+    std::env::current_dir().map_err(|_| CliError::Other("This folder is gone.".to_string()))
+}
+
+fn wrong(message: impl Into<String>) -> CliError {
+    CliError::Other(message.into())
+}
+
+/// The words before `--` one by one, and the command after it as shell text.
+struct Words {
+    before: std::vec::IntoIter<String>,
+    command: String,
+}
+
+impl Words {
+    fn of(args: &[String]) -> Self {
+        let cut = args.iter().position(|arg| arg == "--");
+        let after = cut.map_or(&[][..], |cut| &args[cut + 1..]);
+        Self {
+            before: args[..cut.unwrap_or(args.len())].to_vec().into_iter(),
+            // One word is shell text (`-- 'a && b'`), several are a command and its arguments.
+            command: match after {
+                [text] => text.clone(),
+                words => words
+                    .iter()
+                    .map(|word| shell_quote(word))
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            },
+        }
+    }
+
+    /// The next flag, with the value of `--flag=value`.
+    fn flag(&mut self) -> Option<(String, Option<String>)> {
+        let word = self.before.next()?;
+        Some(match word.split_once('=') {
+            Some((flag, value)) if flag.starts_with("--") => {
+                (flag.to_string(), Some(value.to_string()))
+            }
+            _ => (word, None),
+        })
+    }
+
+    fn value(&mut self, flag: &str, given: Option<String>) -> CliResult<String> {
+        given
+            .or_else(|| self.before.next())
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| wrong(format!("{flag} needs a value.\n\n{HELP}")))
+    }
+}
+
+/// A `--get`: what comes back, and where it goes when not to the same place.
+struct Get {
+    path: String,
+    to: Option<PathBuf>,
+}
+
+fn run_command(args: &[String]) -> CliResult<()> {
+    let mut words = Words::of(args);
+    let (mut get, mut wait) = (Vec::<Get>::new(), true);
+    let (mut follow, mut stop) = (None, None);
+    let mut params = json!({});
+    while let Some((flag, given)) = words.flag() {
+        match flag.as_str() {
+            "--get" => {
+                let value = match given {
+                    // `--get=dist=/tmp/dist` and `--get dist=/tmp/dist`.
+                    Some(value) => value,
+                    None => words.value("--get", None)?,
+                };
+                let (path, to) = match value.split_once('=') {
+                    Some((path, to)) => (path, Some(PathBuf::from(to))),
+                    None => (value.as_str(), None),
+                };
+                let path = path.trim_start_matches("./").trim_end_matches('/');
+                get.push(Get {
+                    path: path.to_string(),
+                    to,
+                });
+            }
+            "--box" => params["boxName"] = json!(words.value("--box", given)?),
+            "--on" => params["provider"] = json!(words.value("--on", given)?),
+            "--save" => params["save"] = json!(true),
+            "--no-wait" => wait = false,
+            "--max" => params["maxMinutes"] = json!(number("--max", &words.value("--max", given)?)?),
+            "--follow" => follow = Some(words.value("--follow", given)?),
+            "--stop" => stop = Some(words.value("--stop", given)?),
+            other => {
+                return Err(wrong(format!(
+                    "`ghostex cloud run` has no {other}. Put the command after `--`: ghostex cloud run -- <command>"
+                )))
+            }
+        }
+    }
+    if let Some(run_id) = stop {
+        call("runStop", json!({ "runId": run_id }))?;
+        eprintln!("Stopped {run_id}.");
+        return Ok(());
+    }
+    if let Some(run_id) = follow {
+        return watch(&run_id, true, &get);
+    }
+    if words.command.trim().is_empty() {
+        return Err(wrong(format!(
+            "Put the command after `--`: ghostex cloud run -- <command>\n\n{HELP}"
+        )));
+    }
+    params["cwd"] = json!(here()?);
+    params["command"] = json!(words.command);
+    params["get"] = json!(get.iter().map(|one| &one.path).collect::<Vec<_>>());
+    begin(params, wait, &get)
+}
+
+fn number(flag: &str, value: &str) -> CliResult<u64> {
+    value
+        .parse()
+        .map_err(|_| wrong(format!("{flag} takes a whole number.")))
+}
+
+fn look(args: &[String]) -> CliResult<()> {
+    let mut words = Words::of(args);
+    let mut params = json!({});
+    let mut look = json!({});
+    let mut steps = Vec::new();
+    while let Some((flag, given)) = words.flag() {
+        match flag.as_str() {
+            "--url" => look["url"] = json!(words.value("--url", given)?),
+            "--size" => look["size"] = json!(words.value("--size", given)?),
+            "--open-within" => {
+                look["waitSeconds"] = json!(number(
+                    "--open-within",
+                    &words.value("--open-within", given)?
+                )?)
+            }
+            "--box" => params["boxName"] = json!(words.value("--box", given)?),
+            "--on" => params["provider"] = json!(words.value("--on", given)?),
+            "--click" | "--double-click" | "--right-click" | "--move" | "--drag" | "--scroll"
+            | "--type" | "--key" | "--wait" | "--shot" => {
+                let value = words.value(&flag, given)?;
+                steps.push(format!("{}:{value}", &flag[2..]));
+            }
+            other => {
+                return Err(wrong(format!(
+                    "`ghostex cloud look` has no {other}.\n\n{HELP}"
+                )))
+            }
+        }
+    }
+    look["steps"] = json!(steps);
+    params["look"] = look;
+    params["cwd"] = json!(here()?);
+    params["command"] = json!(words.command);
+    begin(params, true, &[])
+}
+
+fn begin(params: Value, wait: bool, get: &[Get]) -> CliResult<()> {
+    let started = match call("runStart", params) {
+        Ok(started) => started,
+        Err(error) => return not_run(&error),
+    };
+    let run_id = started["runId"].as_str().unwrap_or_default().to_string();
+    if !wait {
+        println!("Run {run_id} started. It goes on by itself; its output and result: ghostex cloud run --follow {run_id}");
+        return Ok(());
+    }
+    eprintln!("Run {run_id}. If this command ends first, the run goes on: ghostex cloud run --follow {run_id}");
+    watch(&run_id, false, get)
+}
+
+/// The caller tells a command that failed from one that never ran by the exit code.
+fn not_run(error: &CliError) -> CliResult<()> {
+    eprintln!("cloud: {error}");
+    set_exit_code(NOT_RUN);
+    Ok(())
+}
+
+/// Prints the run's output until it ends, then its result, and takes over its exit code.
+fn watch(run_id: &str, tail: bool, get: &[Get]) -> CliResult<()> {
+    let mut params = json!({ "runId": run_id, "offset": 0, "steps": 0, "waitMs": 15_000 });
+    if tail {
+        params["tailBytes"] = json!(TAIL_BYTES);
+    }
+    let mut lost: Option<Instant> = None;
+    let run = loop {
+        let news = match call("runRead", params.clone()) {
+            Ok(news) => news,
+            // Ghostex restarts in seconds, and the run goes on meanwhile.
+            Err(CliError::Connection(_) | CliError::Timeout { .. })
+                if lost.is_none_or(|since| since.elapsed() < Duration::from_secs(120)) =>
+            {
+                lost.get_or_insert_with(Instant::now);
+                std::thread::sleep(Duration::from_secs(2));
+                continue;
+            }
+            Err(error) => return not_run(&error),
+        };
+        lost = None;
+        for step in news["steps"].as_array().into_iter().flatten() {
+            eprintln!("cloud: {}", step.as_str().unwrap_or_default());
+        }
+        let mut out = std::io::stdout().lock();
+        let _ = out.write_all(news["text"].as_str().unwrap_or_default().as_bytes());
+        let _ = out.flush();
+        params["offset"] = news["offset"].clone();
+        params["steps"] = news["stepCount"].clone();
+        if let Some(params) = params.as_object_mut() {
+            params.remove("tailBytes");
+        }
+        if news["done"] == true {
+            break news;
+        }
+    };
+    finish(run_id, &run, get)
+}
+
+fn finish(run_id: &str, run: &Value, get: &[Get]) -> CliResult<()> {
+    let why = run["why"].as_str();
+    let box_label = run["box"].as_str().unwrap_or("the box");
+    let code = run["exitCode"].as_i64();
+    if let (None, Some(why)) = (code, why.filter(|why| why.contains(' '))) {
+        eprintln!("cloud: {run_id} has no result. {why}");
+        set_exit_code(NOT_RUN);
+        return Ok(());
+    }
+    let ended = match (code, why) {
+        (Some(code), None) => format!("exit code {code}"),
+        (Some(_), Some("memory")) => {
+            "the box ran out of memory and ended it. This says nothing about the code; run it with fewer parallel jobs".to_string()
+        }
+        (Some(_), Some("disk")) => {
+            "the box's disk is full. This says nothing about the code; `ghostex cloud drop` gives the next run a fresh box".to_string()
+        }
+        (Some(_), Some("late")) => "it ran past its time limit (--max <minutes>)".to_string(),
+        (_, Some("limit")) => "the daily limit was reached, so Ghostex stopped it".to_string(),
+        (_, Some("stopped")) => "it was stopped".to_string(),
+        (_, Some(why)) => why.to_string(),
+        (None, None) => "it ended without a result".to_string(),
+    };
+    let ran = code.is_some() && why.is_none();
+    let mut brought = 0;
+    if run["look"] == true {
+        for file in run["files"].as_array().into_iter().flatten() {
+            println!("Picture: {}", file.as_str().unwrap_or_default());
+        }
+    } else {
+        brought = put_files(run, get)?;
+    }
+    let mut line = format!(
+        "cloud: {run_id} on {box_label}: {ended}, {}, about ${:.2} (today ${:.2} of ${:.2}).",
+        duration(run["seconds"].as_i64().unwrap_or(0)),
+        run["runUsd"].as_f64().unwrap_or(0.0),
+        run["todayUsd"].as_f64().unwrap_or(0.0),
+        run["limitUsd"].as_f64().unwrap_or(0.0),
+    );
+    if brought > 0 {
+        let files = if brought == 1 { "file" } else { "files" };
+        line.push_str(&format!(" {brought} {files} came back."));
+    }
+    line.push_str(&format!(
+        " Whole output: {}",
+        run["logPath"].as_str().unwrap_or("-")
+    ));
+    eprintln!("{line}");
+    set_exit_code(if ran {
+        code.and_then(|code| i32::try_from(code).ok()).unwrap_or(1)
+    } else {
+        NOT_RUN
+    });
+    Ok(())
+}
+
+fn duration(seconds: i64) -> String {
+    match seconds {
+        0..=59 => format!("{seconds}s"),
+        60..=3599 => format!("{}m {:02}s", seconds / 60, seconds % 60),
+        _ => format!("{}h {:02}m", seconds / 3600, seconds / 60 % 60),
+    }
+}
+
+/// Copies what came back from Ghostex's folder to where the caller wants it. This process does it,
+/// not gxserver, so nothing is written that the caller itself may not write.
+fn put_files(run: &Value, get: &[Get]) -> CliResult<usize> {
+    let from = PathBuf::from(run["filesDir"].as_str().unwrap_or_default());
+    let home = Path::new(run["worktree"].as_str().unwrap_or_default())
+        .join(run["folder"].as_str().unwrap_or_default());
+    let mut count = 0;
+    for file in run["files"].as_array().into_iter().flatten() {
+        let file = file.as_str().unwrap_or_default();
+        let wanted = get.iter().find_map(|one| {
+            let to = one.to.as_ref()?;
+            let rest = file.strip_prefix(one.path.as_str())?;
+            match rest.strip_prefix('/') {
+                Some(rest) => Some(to.join(rest)),
+                None if !rest.is_empty() => None,
+                // One file: into the folder that is there, as `cp` does.
+                None if to.is_dir() => Some(to.join(Path::new(file).file_name()?)),
+                None => Some(to.clone()),
+            }
+        });
+        let to = wanted.unwrap_or_else(|| home.join(file));
+        let put = to
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            // A program that runs can't be written over, only replaced.
+            .and_then(|()| match std::fs::remove_file(&to) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+                _ => std::fs::copy(from.join(file), &to).map(|_| ()),
+            });
+        put.map_err(|error| {
+            wrong(format!(
+                "Couldn't write {}: {error}. The files are in {}.",
+                to.display(),
+                from.display()
+            ))
+        })?;
+        count += 1;
+    }
+    Ok(count)
+}
+
+fn other(verb: &str, args: &[String]) -> CliResult<()> {
+    let parsed = parse_args(args);
+    let first = parsed.rest.first().map(String::as_str);
+    let json_output = parsed.flags.contains("json");
+    let result = match verb {
+        "guide" => {
+            let result = call("runGuide", json!({ "cwd": here()? }))?;
+            println!("{}", result["text"].as_str().unwrap_or_default().trim_end());
+            return Ok(());
+        }
+        "purpose" => {
+            let (Some(provider), Some(words)) = (first, parsed.rest.get(1)) else {
+                return Err(wrong(
+                    "Say which service and what its key is for: ghostex cloud purpose instabox \"<what for>\"",
+                ));
+            };
+            call(
+                "runPurpose",
+                json!({ "provider": provider, "purpose": words }),
+            )?;
+            println!("Saved. Agents see what it is for.");
+            return Ok(());
+        }
+        "limit" => {
+            let mut params = json!({});
+            if let Some(usd) = first {
+                params["usd"] = json!(usd
+                    .trim_start_matches('$')
+                    .parse::<f64>()
+                    .map_err(|_| wrong("Give the daily limit in dollars, such as 20."))?);
+            }
+            let result = call("runLimit", params)?;
+            if !json_output {
+                println!(
+                    "Cloud runs cost ${:.2} today, of ${:.2} a day.",
+                    result["todayUsd"].as_f64().unwrap_or(0.0),
+                    result["limitUsd"].as_f64().unwrap_or(0.0)
+                );
+                return Ok(());
+            }
+            result
+        }
+        "drop" => {
+            let result = call(
+                "runDrop",
+                json!({ "cwd": here()?, "boxName": parsed.flags.string_value("box") }),
+            )?;
+            let names: Vec<&str> = result["dropped"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            if names.is_empty() {
+                println!("This folder has no box.");
+            } else {
+                println!("Deleted: {}.", names.join(", "));
+            }
+            return Ok(());
+        }
+        "projects" => {
+            let mut params = json!({ "cwd": here()? });
+            match first {
+                Some("allow") => params["allowed"] = json!(true),
+                Some("remove") => params["allowed"] = json!(false),
+                Some(other) => {
+                    return Err(wrong(format!(
+                        "`ghostex cloud projects` takes allow or remove, not {other}."
+                    )))
+                }
+                None => {}
+            }
+            let result = call("runProject", params)?;
+            if !json_output {
+                let rows = result["projects"].as_array().cloned().unwrap_or_default();
+                if rows.is_empty() {
+                    println!("No project uses cloud boxes yet.");
+                }
+                for row in rows {
+                    println!(
+                        "{}\t{}",
+                        row["name"].as_str().unwrap_or("-"),
+                        row["folder"].as_str().unwrap_or("-")
+                    );
+                }
+                return Ok(());
+            }
+            result
+        }
+        _ => {
+            let result = call("runs", json!({}))?;
+            if !json_output {
+                print_runs(&result);
+                return Ok(());
+            }
+            result
+        }
+    };
+    print_json(&result);
+    Ok(())
+}
+
+fn print_runs(result: &Value) {
+    let text = |value: &Value, key: &str| value[key].as_str().unwrap_or("-").to_string();
+    println!("BOX\tON\tPROJECT\tWORKING ON\tFOLDER");
+    for row in result["boxes"].as_array().into_iter().flatten() {
+        println!(
+            "{}\t{}\t{}\t{}\t{}",
+            text(row, "name"),
+            text(row, "label"),
+            text(row, "project"),
+            row["runId"].as_str().unwrap_or("nothing"),
+            text(row, "worktree"),
+        );
+    }
+    println!("\nRUN\tRESULT\tTOOK\tPROJECT\tBOX\tCOMMAND");
+    for row in result["runs"].as_array().into_iter().flatten() {
+        println!(
+            "{}\t{}\t{}\t{}\t{}\t{}",
+            text(row, "runId"),
+            match (
+                row["state"].as_str(),
+                row["exitCode"].as_i64(),
+                row["why"].as_str()
+            ) {
+                (Some("ended"), Some(code), None) => format!("exit {code}"),
+                (
+                    Some("ended"),
+                    _,
+                    Some(why @ ("memory" | "disk" | "late" | "stopped" | "limit")),
+                ) => why.to_string(),
+                (Some("ended"), ..) => "not run".to_string(),
+                _ => "running".to_string(),
+            },
+            duration(row["seconds"].as_i64().unwrap_or(0)),
+            text(row, "project"),
+            text(row, "box"),
+            text(row, "command"),
+        );
+    }
+    println!(
+        "\nToday: ${:.2} of ${:.2}.",
+        result["todayUsd"].as_f64().unwrap_or(0.0),
+        result["limitUsd"].as_f64().unwrap_or(0.0)
+    );
+}

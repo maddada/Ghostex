@@ -79,6 +79,25 @@ open_string_enum! {
         /// → [`super::CloudKit`]. What a paired phone keeps to start boxes with the computer off;
         /// refused with `cloudKitOff` while "Start boxes from your phone" is off.
         CloudKit => "cloudKit",
+        // `ghostex cloud run` (runs.rs): one command of the project on a box, the agent stays here.
+        /// [`super::CloudRunStartParams`] → `{ runId }`.
+        RunStart => "runStart",
+        /// [`super::CloudRunReadParams`] → the output since then and how the run is.
+        RunRead => "runRead",
+        /// [`super::RunParams`].
+        RunStop => "runStop",
+        /// [`super::CloudRunsParams`] → the boxes commands run on, the latest runs, today's cost.
+        Runs => "runs",
+        /// [`super::CloudRunsParams`]: deletes the worktree's boxes.
+        RunDrop => "runDrop",
+        /// [`super::CloudRunLimitParams`] → `{ limitUsd, todayUsd }`.
+        RunLimit => "runLimit",
+        /// [`super::CloudRunFolderParams`] → `{ text }`.
+        RunGuide => "runGuide",
+        /// [`super::CloudRunProjectParams`] → `{ projects }`.
+        RunProject => "runProject",
+        /// [`super::CloudRunPurposeParams`] → `{ provider }`.
+        RunPurpose => "runPurpose",
     }
 }
 
