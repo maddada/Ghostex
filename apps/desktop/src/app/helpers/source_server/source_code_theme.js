@@ -35,13 +35,19 @@
       next = `{\n  ${follow},\n  ${seededTheme}\n}\n`;
     } else if (existing.isFile() && !fs.existsSync(marker)) {
       const text = fs.readFileSync(settingsPath, "utf8");
+      // The settings with their comments blanked out, so every place in it is the same one in `text`.
+      const plain = text.replace(/"(?:\\.|[^"\\])*"|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (part) =>
+        part[0] === '"' ? part : " ".repeat(part.length),
+      );
       const themeKeys =
-        text.match(/"(?:workbench\.(?:colorTheme|preferred\w*ColorTheme)|window\.autoDetectColorScheme)"/g) ?? [];
-      const seeded = /"workbench\.colorTheme"\s*:\s*"Dark 2026"/;
-      if (themeKeys.length === 1 && seeded.test(text)) {
-        next = text.replace(seeded, (theme) => `${follow},\n  ${theme}`);
-      } else if (themeKeys.length === 0 && /^\s*\{/.test(text)) {
-        next = text.replace("{", `{\n  ${follow},`);
+        plain.match(/"(?:workbench\.(?:colorTheme|preferred\w*ColorTheme)|window\.autoDetectColorScheme)"\s*:/g) ?? [];
+      const seededAt = plain.search(/"workbench\.colorTheme"\s*:\s*"Dark 2026"/);
+      const opensAt = plain.search(/\S/);
+      if (themeKeys.length === 1 && seededAt >= 0) {
+        next = `${text.slice(0, seededAt)}${follow},\n  ${text.slice(seededAt)}`;
+      } else if (themeKeys.length === 0 && plain[opensAt] === "{") {
+        const empty = /^\{\s*\}/.test(plain.slice(opensAt));
+        next = `${text.slice(0, opensAt + 1)}\n  ${follow}${empty ? "\n" : ","}${text.slice(opensAt + 1)}`;
       }
     } else {
       return;
