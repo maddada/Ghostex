@@ -2,7 +2,7 @@
 //! by how well the message matches and then by how recent it is, each with a snippet around the
 //! match.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use rusqlite::{params_from_iter, types::Value as SqlValue, Connection, OptionalExtension};
 use serde_json::{json, Value};
@@ -33,6 +33,10 @@ pub(super) struct Query {
     /// Read chats from outside Ghostex is on: conversations imported from outside Ghostex may be
     /// results (CDXC:AgentDataAccess 2026-11-29 in agent_data_access.rs).
     pub outside_chats: bool,
+    /// The sessions left out, so their messages are never read: a coordinator's workers hold most
+    /// of the words of whoever works with one, and used up `HIT_LIMIT` before the user's own chats
+    /// were reached. Empty for `ghostex sessions search`.
+    pub left_out: HashSet<(String, String)>,
 }
 
 struct Group {
@@ -51,7 +55,10 @@ pub(super) fn search(index: &Connection, domain: &Connection, query: &Query) -> 
     if letters().count() < 2 && !letters().any(is_unspaced) {
         return Vec::new();
     }
-    let groups = match hit_groups(index, &terms, query.project_id.as_deref()) {
+    let Ok(left_out) = transcripts_left_out(index, &query.left_out) else {
+        return Vec::new();
+    };
+    let groups = match hit_groups(index, &terms, query.project_id.as_deref(), &left_out) {
         Ok(groups) => groups,
         Err(_) => return Vec::new(),
     };
@@ -130,6 +137,29 @@ fn index_query(terms: &[String]) -> Option<(&'static str, String)> {
     (!short.is_empty()).then(|| ("short_fts", short.join(" ")))
 }
 
+/// The transcripts only left out sessions read, as a JSON list.
+fn transcripts_left_out(
+    index: &Connection,
+    sessions: &HashSet<(String, String)>,
+) -> rusqlite::Result<String> {
+    let mut read_by_others: HashMap<i64, bool> = HashMap::new();
+    if !sessions.is_empty() {
+        let mut statement = index.prepare_cached(
+            "SELECT transcriptId, projectId, sessionId FROM sessions WHERE transcriptId IS NOT NULL",
+        )?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            *read_by_others.entry(row.get(0)?).or_default() |=
+                !sessions.contains(&(row.get(1)?, row.get(2)?));
+        }
+    }
+    let left_out: Vec<i64> = read_by_others
+        .into_iter()
+        .filter_map(|(transcript, others)| (!others).then_some(transcript))
+        .collect();
+    Ok(json!(left_out).to_string())
+}
+
 /// The newest hits, grouped by transcript, best match first (each chat by its best message), then
 /// newest. Every hit is scored as it is checked, so an older chat that holds the whole word ranks
 /// above newer ones that hold it only inside other words.
@@ -137,14 +167,19 @@ fn hit_groups(
     index: &Connection,
     terms: &[String],
     project_id: Option<&str>,
+    left_out: &str,
 ) -> rusqlite::Result<Vec<Group>> {
     let Some((table, matching)) = index_query(terms) else {
         return Ok(Vec::new());
     };
-    let mut args = vec![SqlValue::Text(matching), SqlValue::Integer(HIT_LIMIT)];
+    let mut args = vec![
+        SqlValue::Text(matching),
+        SqlValue::Integer(HIT_LIMIT),
+        SqlValue::Text(left_out.to_string()),
+    ];
     let in_project = if let Some(project_id) = project_id {
         args.push(SqlValue::Text(project_id.to_string()));
-        "AND m.transcriptId IN (SELECT transcriptId FROM sessions WHERE projectId = ?3)"
+        "AND m.transcriptId IN (SELECT transcriptId FROM sessions WHERE projectId = ?4)"
     } else {
         ""
     };
@@ -153,6 +188,7 @@ fn hit_groups(
         "SELECT m.rowid, m.transcriptId, m.atMs, m.text FROM {table} f
          JOIN messages m ON m.rowid = f.rowid
          WHERE {table} MATCH ?1 {in_project}
+           AND m.transcriptId NOT IN (SELECT value FROM json_each(?3))
          ORDER BY f.rowid DESC LIMIT ?2"
     ))?;
     let scorer = Scorer::new(terms);
@@ -262,6 +298,11 @@ fn shown_session(
         {
             continue;
         }
+        let key = (project_id, session_id);
+        if query.left_out.contains(&key) {
+            continue;
+        }
+        let (project_id, session_id) = key;
         let found = lookup
             .query_row(
                 rusqlite::params![&project_id, &session_id, query.outside_chats],

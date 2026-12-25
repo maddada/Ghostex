@@ -2567,8 +2567,10 @@ first, and repeats send only turns added since the last Bring back:
   hotkey (`openFindPrompts`, default `cmd+shift+f`, Ctrl+Shift+F on Windows and
   Linux) opens Search on Chats. Ghostex reads your chats in the background
   after it starts, so an older chat may take a while to show up the first time,
-  and a running chat is found a few seconds after its latest words. From a
-  terminal, `ghostex sessions search <text> [--project-id <id>] [--limit <n>]
+  and a running chat is found a few seconds after its latest words. Workers and
+  subworkers are never listed, open or closed, by name or by their messages:
+  only your own chats and top-level coordinators are. From a terminal, which
+  finds workers too, `ghostex sessions search <text> [--project-id <id>] [--limit <n>]
   [--json]` searches the same index and prints each match's session, whose
   words they are and a snippet; `ghostex previous-sessions --query <text>
   --chat-search --json` adds each closed session's `chatMatch` and the open

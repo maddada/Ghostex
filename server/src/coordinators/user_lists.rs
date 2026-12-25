@@ -1,4 +1,5 @@
-//! Coordinator threads are left out of the lists the user browses for their own sessions.
+//! Coordinator threads are left out of the lists the user browses for their own sessions, and of
+//! the search over everything.
 
 use std::collections::HashSet;
 
@@ -7,6 +8,7 @@ use serde_json::Value;
 
 use super::records::SessionKey;
 use super::REMOTE_COORDINATOR_THREAD_KEY;
+use crate::agents::subworker_links::OPENED_BY_AGENT_KEY;
 
 /// The sessions on this computer that a coordinator started or took as a thread, read once per
 /// list, so a list can leave them out.
@@ -60,6 +62,72 @@ impl ThreadSessions {
         }
         started_as_thread(session)
             || crate::agents::subworker_links::remote_opener_of(session).is_some()
+    }
+}
+
+impl ThreadSessions {
+    /// True when the search over everything (Cmd+K), Previous Sessions and their message search
+    /// leave `session` out.
+    ///
+    /// CDXC:QuickAccess 2026-12-26 DECISION:
+    /// User: "We need to take out workers from command K search. Workers should never appear there and also from this Hey Ghostex feature. I shouldn't be seeing worker threads, also sub-workers. So both of those I should not be seeing in the list. Only top-level coordinators and sessions." So beside every worker and subworker (`contains`) it leaves out a coordinator that is another coordinator's thread, and a closed chat an agent opened that no record links to its opener (`OPENED_BY_AGENT_KEY`): one found again on disk after its session was deleted, or from before subworkers were recorded. One the user has open stands in the sidebar by itself, so it counts as theirs. `ghostex sessions search` still finds them all.
+    /// SEE-ALSO: packages/gx-core/src/sidebar_view/view.rs (`SessionRow::is_users_own`, the open sessions of the desktop, the web build and Hey Ghostex), apps/mobile/app/src/contract/mobileSummary/session.ts (the phone's open sessions).
+    pub fn left_out_of_search(&self, session: &Value) -> bool {
+        let text = |key: &str| session.get(key).and_then(Value::as_str).unwrap_or_default();
+        let key = (text("projectId").to_string(), text("sessionId").to_string());
+        if self.coordinators.contains(&key) {
+            return self.threads.contains(&key);
+        }
+        let opened_by_agent = session
+            .get("runtimeSettings")
+            .and_then(|runtime| runtime.get(OPENED_BY_AGENT_KEY))
+            .and_then(Value::as_bool)
+            == Some(true);
+        opened_by_agent && !matches!(text("lifecycleState"), "running" | "sleeping")
+            || self.contains(session)
+    }
+
+    /// Every session here that `left_out_of_search` leaves out.
+    pub fn all_left_out_of_search(db: &Connection) -> rusqlite::Result<HashSet<SessionKey>> {
+        let this = Self::read(db);
+        // The linked ones need no look at their settings, and they are most of a coordinator
+        // user's sessions.
+        let mut left_out: HashSet<SessionKey> = this.threads.clone();
+        let settings = [
+            REMOTE_COORDINATOR_THREAD_KEY,
+            crate::agents::codex_lean::COORDINATOR_THREAD_KEY,
+            crate::agents::subworker_links::REMOTE_SUBWORKER_KEY,
+            OPENED_BY_AGENT_KEY,
+        ]
+        .map(|key| format!("'{key}', json(runtimeSettingsJson -> '$.{key}')"))
+        .join(", ");
+        let mut statement = db.prepare_cached(&format!(
+            "SELECT projectId, sessionId, lifecycleState,
+                    CASE WHEN json_valid(runtimeSettingsJson) THEN json_object({settings}) END
+             FROM sessions"
+        ))?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            let key: SessionKey = (row.get(0)?, row.get(1)?);
+            if this.threads.contains(&key) {
+                continue;
+            }
+            let runtime = row
+                .get_ref(3)?
+                .as_str()
+                .ok()
+                .and_then(|settings| serde_json::from_str::<Value>(settings).ok());
+            let session = serde_json::json!({
+                "projectId": key.0,
+                "sessionId": key.1,
+                "lifecycleState": row.get::<_, String>(2)?,
+                "runtimeSettings": runtime,
+            });
+            if this.left_out_of_search(&session) {
+                left_out.insert(key);
+            }
+        }
+        Ok(left_out)
     }
 }
 

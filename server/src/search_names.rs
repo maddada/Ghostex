@@ -113,6 +113,13 @@ fn closed_chats(
     Ok(answer)
 }
 
+/// For a change to which chats are listed that no stamp shows.
+pub(crate) fn read_closed_chats_again() {
+    *CLOSED_CHATS_READ
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = None;
+}
+
 fn listed(name: &str, rows: Vec<Value>, known: Option<&Value>) -> Value {
     let mut hasher = DefaultHasher::new();
     for row in &rows {

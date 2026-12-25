@@ -161,7 +161,16 @@ fn while_no_search_reads<T>(state: &AppState, swap: impl FnOnce() -> T) -> T {
     swap()
 }
 
-/// Answers `/api/searchChats`: `{ query, projectId?, limit? }` to `{ results, terms, index,
+/// Set by `ghostex sessions search`: a coordinator's workers are searched too.
+pub(crate) const WITH_WORKERS_PARAM: &str = "withWorkers";
+
+/// The sessions a search leaves out (`ThreadSessions::left_out_of_search`). Everyone who does not ask
+/// for the workers gets none, so phones and desktops from before this stop showing them as well.
+fn left_out(domain: &Connection) -> std::collections::HashSet<(String, String)> {
+    crate::coordinators::ThreadSessions::all_left_out_of_search(domain).unwrap_or_default()
+}
+
+/// Answers `/api/searchChats`: `{ query, projectId?, limit?, withWorkers? }` to `{ results, terms, index,
 /// tookMs }`. Each result names the session it opens (`projectId`, `sessionId`, `title`,
 /// `lifecycleState`, `agentId`), the message (`messageId`, `messageAtMs`, `source`: `user` or
 /// `assistant`), a one-line `snippet` that starts near the match, how many of the newest
@@ -197,6 +206,11 @@ pub(crate) fn search(
         project_id,
         limit,
         outside_chats: crate::agent_data_access::outside_chats_allowed(&state.paths),
+        left_out: if params.get(WITH_WORKERS_PARAM).and_then(Value::as_bool) == Some(true) {
+            Default::default()
+        } else {
+            left_out(domain)
+        },
     };
     let results = match reader(state).lock() {
         Ok(slot) => slot
@@ -268,6 +282,7 @@ pub(crate) fn matches_for_sessions_list(
             .map(str::to_string),
         limit: query::MAX_LIMIT,
         outside_chats: crate::agent_data_access::outside_chats_allowed(&state.paths),
+        left_out: left_out(domain),
     };
     let Ok(slot) = reader(state).lock() else {
         return Vec::new();
