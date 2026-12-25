@@ -366,7 +366,6 @@ impl GhostexGpuiApp {
         session: SessionKey,
         cx: &mut Context<Self>,
     ) {
-        let stage = self.islands_stage(cx);
         let chat = self.island_opened(session.clone(), ContentKind::Chat);
         let shell_session_id = shell_id(chat.id);
         let config = self.island_chat_config(&session, shell_session_id, cx);
@@ -377,6 +376,45 @@ impl GhostexGpuiApp {
         self.islands.chats.remove(&island);
         self.host_island_chat(chat.id, &session, view, cx);
         self.refresh_session_chat_runtime_endpoints(false, cx);
+        self.island_is_now(island, chat, session, cx);
+    }
+
+    /// The session of an island is `session` now, in another project or on another computer. The
+    /// island stays where it is and shows it afresh, instead of closing while another one takes its
+    /// place.
+    pub(super) fn islands_go_on_as(
+        &mut self,
+        island: ContentId,
+        session: SessionKey,
+        cx: &mut Context<Self>,
+    ) {
+        let stage = self.islands_stage(cx);
+        // It is open already, as when the user got to it first.
+        if self.islands.contents.id_of(&session).is_some() {
+            stage.update(cx, |stage, cx| stage.remove_contents(&[island], cx));
+            self.popped_out_ended(island, cx);
+            return;
+        }
+        let lanes = &stage.read(cx).scene.lanes;
+        let shown = lanes.contents().find(|content| content.id == island);
+        let popped = self.islands.popped.get(&island).map(|popped| popped.kind);
+        let Some(kind) = shown.map(|content| content.kind).or(popped) else {
+            return;
+        };
+        let now = self.island_opened(session.clone(), kind);
+        self.island_is_now(island, now, session, cx);
+        // It belongs to the strip of its new project, and the view goes along.
+        self.islands_follow_lanes(cx);
+    }
+
+    fn island_is_now(
+        &mut self,
+        island: ContentId,
+        chat: Content,
+        session: SessionKey,
+        cx: &mut Context<Self>,
+    ) {
+        let stage = self.islands_stage(cx);
         if let Some(popped) = self.islands.popped.remove(&island) {
             if let Some(draft) = self.islands.contents.key(island).cloned() {
                 self.session_popup_goes_on_as(&draft, session, cx);

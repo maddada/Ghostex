@@ -15,7 +15,7 @@
       "body": "Drag a session from the sidebar onto an edge of the chat to open it in a split beside it.",
       "flow": {
         "title": "See two chats side by side",
-        "body": "Click a chat of this lane in the sidebar to open it beside this one. Drag it by its bar to move it."
+        "body": "Click a chat of this project in the sidebar to open it beside this one. Drag it by its bar to move it."
       }
     },
     {
@@ -23,11 +23,7 @@
       "first": 3,
       "icon": "coordinator-crown-points",
       "title": "Let a coordinator delegate",
-      "body": "A coordinator hands work to threads and brings results back. Click New session and turn on Coordinator in the bar above the chat box.",
-      "flow": {
-        "title": "Let a coordinator lead the lane",
-        "body": "A coordinator hands work to threads and brings results back. Click a lane without one and send it a message."
-      }
+      "body": "A coordinator hands work to threads and brings results back. Click New session and turn on Coordinator in the bar above the chat box."
     },
     {
       "id": "connect-a-device",
@@ -73,18 +69,13 @@
       "id": "group-projects-into-spaces",
       "icon": "layout-dashboard",
       "title": "Group projects into Spaces",
-      "body": "Turn on Spaces in Settings > Sidebar, then swipe sideways on the sidebar to switch.",
-      "flow": {
-        "title": "Sort lanes into Spaces",
-        "body": "Turn on Spaces in Settings > Sidebar, then drag a lane onto a Space's button to put it there."
-      }
+      "body": "Turn on Spaces in Settings > Sidebar, then swipe sideways on the sidebar to switch."
     },
     {
       "id": "unified-sidebar",
       "icon": "layout-sidebar",
       "title": "Every session in one list",
-      "body": "The sidebar's menu > Sort & Filter > Switch to Unified View lists every session from every project.",
-      "flow": false
+      "body": "The sidebar's menu > Sort & Filter > Switch to Unified View lists every session from every project."
     },
     {
       "id": "command-palette-all-actions",
@@ -142,10 +133,7 @@
       "id": "connect-another-computer",
       "icon": "device-laptop",
       "title": "Run agents on another computer",
-      "body": "Open the sidebar's menu > Connect a Computer to add another computer. Its projects and sessions join your sidebar.",
-      "flow": {
-        "body": "Open the sidebar's menu > Connect a Computer to add another computer. Its projects join your lanes."
-      }
+      "body": "Open the sidebar's menu > Connect a Computer to add another computer. Its projects and sessions join your sidebar."
     },
     {
       "id": "run-in-a-cloud-box",

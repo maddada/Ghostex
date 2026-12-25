@@ -125,35 +125,6 @@ impl GhostexGpuiApp {
         if target_kind == "space-row" && source.kind != "space" {
             return;
         }
-        #[cfg(not(ghostex_web))]
-        if source.kind == super::flow::LANE_DRAG {
-            if target_kind == "space" {
-                self.aim_flow_lane_at_space(source, target_id, cx);
-                return;
-            }
-        }
-        #[cfg(not(ghostex_web))]
-        if source.kind == super::flow::PAGE_DRAG && target_kind == "space" {
-            return;
-        }
-        #[cfg(not(ghostex_web))]
-        if target_kind != "space"
-            && self
-                .native_sidebar
-                .listed()
-                .is_some_and(|listed| listed.lists_lanes)
-            && self.aim_flow_drop(
-                source,
-                position,
-                bounds,
-                target_kind,
-                target_id,
-                group_id,
-                cx,
-            )
-        {
-            return;
-        }
         *source.hint.borrow_mut() = None;
         if source.panes_only {
             if self.native_sidebar.drop_command.take().is_some() {
@@ -596,12 +567,6 @@ impl GhostexGpuiApp {
 
     pub(crate) fn finish_native_sidebar_drop(&mut self, cx: &mut Context<Self>) {
         if let Some(command) = self.native_sidebar.drop_command.take() {
-            #[cfg(not(ghostex_web))]
-            if self.finish_flow_drop(&command, cx) {
-                self.finish_workspace_tab_drag(cx);
-                cx.notify();
-                return;
-            }
             if command.get("place").is_some() {
                 self.gx_store_drop_chat_in_place(&command, cx);
             } else if Self::is_unified_pinned_drop(&command) {

@@ -36,9 +36,6 @@ const LABEL_WITH_KEY_MIN_WIDTH: f32 = 150.0;
 
 /// The words on the button.
 const LABEL: &str = "New session";
-/// The same button in Ghostex Flow, where the list holds chats.
-#[cfg(not(ghostex_web))]
-const FLOW_LABEL: &str = "New chat";
 /// The button's focus stop and its hover group, which shows the shortcut.
 const START_STOP: &str = "new-session:start";
 const START_GROUP: &str = "native-sidebar-new-session-start";
@@ -85,13 +82,7 @@ impl GhostexGpuiApp {
             width => width,
         };
         let insets = self.native_sidebar_side_insets(scale);
-        let label = LABEL;
-        #[cfg(not(ghostex_web))]
-        let label = match self.islands_on() {
-            true => FLOW_LABEL,
-            false => label,
-        };
-        let label = ghostex_i18n::tr(label);
+        let label = ghostex_i18n::tr(LABEL);
         let width = button_width(sidebar_width, insets, scale);
         let configured_key = start_shortcut();
         let shortcut = configured_key

@@ -1,16 +1,13 @@
 //! Keeps what the closed sidebar's narrow column shows (gx-core `sidebar_view/narrow_column.rs`) in
 //! step with the list, and says where a click on one of its entries goes.
 
-use ghostex_gx_core::flow_lanes::{flow_groups, flow_scope};
 use ghostex_gx_core::{
     ChangeSummary, ColumnEntry, FoldedStatus, HOME_SPACE_ID, SidebarUiIntent, SidebarViewModel,
     column_entries, column_last_chat_at_home, column_space_at_home, column_status_of_home,
     inputs_in_space,
 };
 
-use super::flow_sidebar::computer_id;
 use super::host::now_ms;
-use super::unified_sidebar::unified_machines;
 use crate::GhostexGpuiApp;
 
 #[derive(Default)]
@@ -54,14 +51,14 @@ impl GhostexGpuiApp {
             .spaces
             .iter()
             .any(|space| space.id == HOME_SPACE_ID);
-        let home = (has_home || self.islands_on()).then(|| HomeEntry {
+        let home = has_home.then(|| HomeEntry {
             picked: at_home,
-            status: (at_home || !has_home).then(|| column_status_of_home(model.drawn_view())),
+            status: at_home.then(|| column_status_of_home(model.view())),
         });
         let entries = match &other {
             None => {
                 self.gx_store.narrow_column.other = None;
-                column_entries(self.gx_store.sidebar_list.model().drawn_view())
+                column_entries(self.gx_store.sidebar_list.view())
             }
             // Nothing shows them while the sidebar is open.
             Some(_) if !self.sidebar_layout_collapsed() => {
@@ -90,33 +87,11 @@ impl GhostexGpuiApp {
         changes: &ChangeSummary,
     ) -> Vec<ColumnEntry> {
         let now = now_ms();
-        let in_flow = self.islands_on();
         let store = &mut self.gx_store;
         let inputs = inputs_in_space(&store.sidebar_list.last_inputs, space);
         let mut model = store.narrow_column.other.take().unwrap_or_default();
-        let entries = if in_flow {
-            let Some(list) = store.flow_lanes.list.clone() else {
-                return Vec::new();
-            };
-            let host = &store.flow_lanes.sidebar;
-            let computers = unified_machines(&store.core, &inputs);
-            let computers: Vec<_> = computers.iter().map(|(id, _)| computer_id(id)).collect();
-            let lanes = flow_groups(
-                &list,
-                Vec::new(),
-                host.mark.as_ref(),
-                &flow_scope(store.core.presentation(), &inputs, &list),
-                &host.state,
-                &computers,
-                false,
-                now,
-            );
-            model.update_lanes(Some(lanes), &inputs, now);
-            model.lanes_view().map(column_entries).unwrap_or_default()
-        } else {
-            model.update(&store.core, &inputs, changes, now);
-            column_entries(model.view())
-        };
+        model.update(&store.core, &inputs, changes, now);
+        let entries = column_entries(model.view());
         store.narrow_column.other = Some(model);
         entries
     }
@@ -144,6 +119,6 @@ impl GhostexGpuiApp {
         let recent = ui.collapse.recent_sessions_by_space.get(&ui.section_key());
         let recent = recent.and_then(|spaces| spaces.get(HOME_SPACE_ID));
         let recent = recent.map(Vec::as_slice).unwrap_or_default();
-        column_last_chat_at_home(self.gx_store.sidebar_list.model().drawn_view(), recent)
+        column_last_chat_at_home(self.gx_store.sidebar_list.view(), recent)
     }
 }

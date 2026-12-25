@@ -68,7 +68,11 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         if !self.git_scope_is_active(scope) {
-            self.git_focus_project(&scope.key, cx);
+            self.git_go_to_project(&scope.key, cx);
+        }
+        #[cfg(not(ghostex_web))]
+        if self.islands_on() && !self.git_scope_is_active(scope) {
+            return self.git_refuse_other_project(scope, cx);
         }
         let (changes_scope, commit_action) = Self::changes_preset_for_review(action);
         self.open_changes_view(
@@ -76,6 +80,7 @@ impl GhostexGpuiApp {
                 scope: changes_scope,
                 action: Some(commit_action),
                 reveal: None,
+                project_key: Some(scope.scoped_id()),
             }),
             cx,
         );
@@ -86,6 +91,19 @@ impl GhostexGpuiApp {
             };
             self.git_publish_menu_state(cx);
         }
+    }
+
+    /// CDXC:Islands 2026-12-25 WHY:
+    /// Changes commits what it shows. Commit in Flow's row once left Flow for Classic's window, which was on another project, with that project's commit bar ready to press. So a review opens on the project it was asked for or not at all.
+    #[cfg(not(ghostex_web))]
+    fn git_refuse_other_project(&mut self, scope: &GitScope, cx: &mut gpui::Context<Self>) {
+        let name = &scope.title;
+        self.git_toast(
+            GitToastLevel::Warning,
+            "Nothing was committed",
+            ToastOptions::described(format!("Open a chat of {name} first, then try again.")),
+            cx,
+        );
     }
 
     /// The review's scope, or the toast that says why there is none.

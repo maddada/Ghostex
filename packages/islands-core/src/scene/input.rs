@@ -76,8 +76,6 @@ pub enum Hit {
     Row(LaneId),
     /// A lane's name band in the overview.
     Label(LaneId),
-    /// The overview's button for one more lane.
-    NewLane,
     /// The ground.
     Nothing,
 }
@@ -182,9 +180,6 @@ const STEP: f32 = 70.0;
 impl Scene {
     pub fn hit(&self, p: Point) -> Hit {
         let frame = self.frame();
-        if self.in_overview() && frame.new_lane.is_some_and(|r| r.contains(p)) {
-            return Hit::NewLane;
-        }
         // Before the islands: it reaches a little over their edges.
         if !self.in_overview()
             && let Some((edge, _)) = self.gap_rects().into_iter().find(|(_, r)| r.contains(p))

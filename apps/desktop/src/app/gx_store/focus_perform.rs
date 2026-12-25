@@ -397,7 +397,7 @@ impl GhostexGpuiApp {
     }
 
     /// A project or group focus intent on the store, with the list following it.
-    pub(super) fn gx_store_focus_intent(&mut self, intent: Intent, cx: &mut gpui::Context<Self>) {
+    pub(crate) fn gx_store_focus_intent(&mut self, intent: Intent, cx: &mut gpui::Context<Self>) {
         let output = self.gx_store.core.handle(Event::Intent(intent), now_ms());
         self.gx_store.focus_publish.unplaced = None;
         self.gx_store.local_focus.drawn_focus = super::local_focus::DrawnFocus::Store;

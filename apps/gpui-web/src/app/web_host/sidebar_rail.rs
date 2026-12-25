@@ -18,7 +18,9 @@ impl GhostexGpuiApp {
             // Devices opens in Settings, a window over the page, never shown as on.
             // Docs opens ghostex.dev/docs in a new tab: a page has no Docs window (CDXC:GhostexDocs
             // 2026-12-18 in server/src/docs_site/mod.rs).
-            "search" | "settings" | "theme" | "remote" | "docs" => state.available = true,
+            "search" | "commands" | "settings" | "theme" | "remote" | "docs" => {
+                state.available = true
+            }
             "mainHub" => {
                 state.available = true;
             }
@@ -63,6 +65,10 @@ impl GhostexGpuiApp {
         match key {
             "search" => self.dispatch_native_sidebar_ui(
                 json!({"type": "sidebarAction", "action": "search"}),
+                cx,
+            ),
+            "commands" => self.dispatch_native_sidebar_ui(
+                json!({"type": "sidebarAction", "action": ghostex_gx_core::COMMANDS_ACTION}),
                 cx,
             ),
             "mainHub" => self.handle_native_sidebar_action(

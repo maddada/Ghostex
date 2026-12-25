@@ -788,15 +788,6 @@ pub(crate) struct NativeChatView {
     /// The where pill's details row (or `copyPath`) a click just copied, which says "Copied" for a
     /// moment (where_pill.rs `note_where_copied`).
     pub(super) where_copied: Option<String>,
-    /// The chat's lane in Ghostex Flow (`set_flow_lane`).
-    pub(super) flow_lane: Option<FlowPillLane>,
-}
-
-/// A lane as the where pill names it.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct FlowPillLane {
-    pub(crate) name: String,
-    pub(crate) has_coordinator: bool,
 }
 
 impl EventEmitter<NativeChatEvent> for NativeChatView {}
@@ -1247,7 +1238,6 @@ impl NativeChatView {
             right_rail_reach: 0.0,
             where_pill_shows_project: false,
             where_copied: None,
-            flow_lane: None,
         }
     }
 

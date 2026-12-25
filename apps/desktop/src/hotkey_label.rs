@@ -20,12 +20,14 @@ pub(crate) fn hotkey_chord_label(chord: &str, mac: bool) -> String {
     hotkey_icons(chord, mac)
 }
 
-/// One key as a cap draws it: a named key's icon, or a letter, digit or word as it is.
+/// One key as a cap draws it: a named key's icon or word, or a letter, digit or word as it is.
 pub(crate) fn key_cap_label(key: &str) -> String {
+    let mac = cfg!(target_os = "macos");
     match key {
-        "↵" | "↩" | "Enter" | "Return" => hotkey_icons("enter", false),
+        "↵" | "↩" | "Enter" | "Return" => hotkey_icons("enter", mac),
+        "⇥" => hotkey_icons("tab", mac),
         "Esc" | "Escape" | "Tab" | "Space" | "Backspace" | "Delete" | "Right" => {
-            hotkey_icons(key, false)
+            hotkey_icons(key, mac)
         }
         key if key.len() > 1 && key.contains('+') => text_with_key_icons(key),
         key => key.to_string(),

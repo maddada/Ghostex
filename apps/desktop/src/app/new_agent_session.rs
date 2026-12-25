@@ -200,7 +200,7 @@ impl GhostexGpuiApp {
     /// with no picker.
     pub(crate) fn start_new_agent_session(&mut self, cx: &mut gpui::Context<Self>) {
         if self.islands_on() {
-            self.gx_store_start_flow_chat_beside_open(cx);
+            self.gx_store_start_flow_chat(cx);
             return;
         }
         let target_group_id = self.gx_store_new_session_default_group_id();

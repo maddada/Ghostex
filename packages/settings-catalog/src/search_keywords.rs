@@ -360,7 +360,7 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "modifier keys",
             "trackpad gesture",
             "two finger swipe",
-            "change lanes",
+            "change project",
             "canvas",
         ],
         crate::swipe_keys::FLOW_SIDEWAYS_KEY => &[
