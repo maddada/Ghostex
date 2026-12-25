@@ -78,20 +78,25 @@ impl Shown {
         rules
     }
 
-    /// Whether the user's computers fall back to Easy Connect now. gxserver only gets to say no:
-    /// it does when what it saved is damaged.
+    /// Whether the user's computers fall back to Easy Connect now, or will in the group this one
+    /// starts.
     pub(super) fn easy_on(&self) -> bool {
-        let mesh = self.mesh.as_ref();
-        self.status["easy"]["on"] != false
-            && mesh.is_none_or(|mesh| self.easy_rules().allow(mesh))
-            && !self.turned_easy_off()
+        match self.easy_said() {
+            Some(true) if self.mesh.is_none() => true,
+            said => said != Some(false) && self.easy_by_rules(),
+        }
     }
 
-    /// The user turned it off, and the records don't say so yet.
-    fn turned_easy_off(&self) -> bool {
-        self.own
-            .as_ref()
-            .is_ok_and(|own| own.note.easy_off.is_some())
+    /// The same by the rules alone. gxserver only gets to say no: it does when what it saved is
+    /// damaged, and when it was off in the group this computer was in last.
+    fn easy_by_rules(&self) -> bool {
+        let mesh = self.mesh.as_ref();
+        self.status["easy"]["on"] != false && mesh.is_none_or(|mesh| self.easy_rules().allow(mesh))
+    }
+
+    /// What the user said, while no rule says it yet.
+    fn easy_said(&self) -> Option<bool> {
+        self.own.as_ref().ok()?.note.easy
     }
 
     /// The switch for a screen that connects a computer.
@@ -105,7 +110,7 @@ impl Change {
         self.card_easy.unwrap_or_else(|| self.shown.easy_on())
     }
 
-    /// The signed rule for `mesh`, above every one there is.
+    /// The signed rule for `mesh`. An on answers the offs this app read, and no other.
     pub(super) fn easy_rule(&self, mesh: &Mesh, me: &str, on: bool) -> Result<EasyParts, String> {
         let rule = self.shown.easy_rules().set(mesh, me, on, now_ms());
         let rule = rule.map_err(|error| error.to_string())?;
@@ -117,20 +122,30 @@ impl Change {
         let (mesh, me) = self.mine().await?;
         let easy = self.easy_rule(&mesh, &me, on)?;
         self.apply(&mesh, &[], easy).await?;
-        self.note(|note| note.easy_off = None).await.map(drop)
+        self.note(|note| note.easy = None).await.map(drop)
     }
 
-    /// Does what the click on a screen with the switch said about it, before anything else. An off
-    /// that has no group to say it in yet is remembered for that.
+    /// Does what the click on a screen with the switch said about it, before anything else. What
+    /// has no group to say it in yet is remembered for that.
     pub(super) async fn with_easy(mut self, pick: EasyPick) -> Result<Self, String> {
-        if !pick.changes() || self.shown.easy_on() == pick.on {
-            return Ok(self);
-        }
-        if self.shown.mesh.is_some() && !self.shown.unconfirmed() {
-            self.set_easy(pick.on).await?;
-        } else {
-            self.note(move |note| note.easy_off = (!pick.on).then(now_ms))
+        let on = match pick.changes() {
+            true => pick.on,
+            false => self.shown.easy_on(),
+        };
+        let grouped = self.shown.mesh.is_some();
+        if grouped && !self.shown.unconfirmed() {
+            if on != self.shown.easy_by_rules() {
+                self.set_easy(on).await?;
+            } else if self.shown.easy_said().is_some() {
+                self.note(|note| note.easy = None).await?;
+            } else {
+                return Ok(self);
+            }
+        } else if pick.changes() {
+            self.note(move |note| note.easy = (!on || !grouped).then_some(on))
                 .await?;
+        } else {
+            return Ok(self);
         }
         self.shown = look(&self.executor, self.background).await?;
         Ok(self)
@@ -138,11 +153,14 @@ impl Change {
 
     /// Turns it off as the user said before there was a group.
     pub(super) async fn settle_easy(&self) -> Result<(), String> {
-        let off = self.note(|_| {}).await?.easy_off.is_some();
-        if off && self.shown.mesh.is_some() {
-            self.set_easy(false).await?;
+        match self.note(|_| {}).await?.easy {
+            Some(false) if self.shown.mesh.is_some() => self.set_easy(false).await,
+            // It was for a group this app would have started.
+            Some(true) if self.shown.mesh.is_some() => {
+                self.note(|note| note.easy = None).await.map(drop)
+            }
+            _ => Ok(()),
         }
-        Ok(())
     }
 
     /// The rule that keeps the switch on when the computer that turned it on goes with `records`.

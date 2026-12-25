@@ -15,7 +15,7 @@ use gpui::{
 use gpui_component::h_flex;
 
 pub(crate) const EASY_FALLBACK: &str = "Fall back to Easy Connect";
-pub(crate) const EASY_FALLBACK_INFO: &str = "When Tailscale is off, your computers reach each other through Easy Connect: an encrypted link over the internet that only your own computers can use.";
+pub(crate) const EASY_FALLBACK_INFO: &str = "When Tailscale is off, your computers reach each other through Easy Connect: an encrypted link over the internet that only your own computers can use. If your computers can't reach each other directly, a relay passes it on. It can't read it.";
 
 /// What the switch says on a screen, and how it is on the user's computers now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,6 +42,11 @@ impl EasyPick {
 
     pub(crate) fn flip(&mut self) {
         (self.on, self.moved) = (!self.on, true);
+    }
+
+    /// The user turned it on here, so an off from before was on their screen.
+    pub(crate) fn chosen_on(&self) -> bool {
+        self.on && self.moved
     }
 
     /// The click asks for something else than there is. If not, it changes nothing, whatever

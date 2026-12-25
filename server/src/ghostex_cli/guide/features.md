@@ -7528,11 +7528,13 @@ all of them every 2 minutes (1 to 10 minutes under **Advanced**). It then:
   this:" and the reason. **Leave it** on that line keeps that one card
   for you; Autopilot still covers the rest of the chat. A thread's card shown
   in its coordinator's chat carries the same line and button. What Autopilot did
-  shows in the chat as one card for each run of actions ("Autopilot did 3
-  things"), which opens to a row each with what was asked, the answer and why:
-  a plane for what it did, a block for what it declined or left for you. The
-  card offers **Turn off for this chat** and **Open Autopilot log** (on the
-  phone, hold the card). When Autopilot moves a chat to another account at a
+  shows in the chat as a row with the reason under it, one row for each run of
+  actions ("Autopilot answered 3 times"), which opens to a line each: a plane
+  for what it did, a block for what it declined or left for you. The row's
+  **Turn off** button (on the phone, hold the row) opens a menu: **This chat**
+  leaves this chat out, **Always** turns Autopilot off for every chat on this
+  computer, and **Configure** opens Settings > Autopilot, where its log is.
+  Once it is off, the same button says **Turn on**. When Autopilot moves a chat to another account at a
   usage limit, the switch card says "Autopilot is switching to Work", then
   "Autopilot switched to Work".
 - **Use a limit reset when an account hits its limit** (off by default): when a
@@ -9299,9 +9301,10 @@ agents, a connection from either side is enough.
   **Fall back to Easy Connect**: when Tailscale is off or missing on one of them, your
   computers reach each other through Easy Connect by themselves, and go back to Tailscale when it
   is there again. Easy Connect is an encrypted link over the internet that only your own computers
-  can use. The switch is on by default. It is on the card and in Connect a computer, and later
+  can use. If your computers can't reach each other directly, a relay passes it on. It can't read
+  it. While the switch is on, each computer stays connected to the relay. The switch is on by default. It is on the card and in Connect a computer, and later
   under the list in Settings > Devices > Your computers, for all your computers at once. With it off, they
-  need Tailscale to reach each other. A computer that was off when you turned it off hears of it when
+  need Tailscale to reach each other. It stays off until you turn it on again. A computer that was off when you turned it off hears of it when
   it's back. A computer without Tailscale needs a newer
   Ghostex on each computer it should reach. It sets itself up the first time, which can take a few
   minutes. Phones are not part of this switch.

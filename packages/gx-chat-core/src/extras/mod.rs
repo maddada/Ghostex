@@ -12,6 +12,7 @@ pub mod agent_tasks;
 pub mod agents;
 pub mod autopilot;
 pub mod autopilot_card;
+pub mod autopilot_switch;
 pub mod background_tasks;
 pub mod being_built;
 pub mod being_built_reading;

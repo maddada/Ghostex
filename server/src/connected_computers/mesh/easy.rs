@@ -37,9 +37,13 @@ struct Saved {
     doors: Doors,
     #[serde(default)]
     owed: BTreeMap<MemberId, Owed>,
-    /// Which off each computer confirmed. Until then it may still have its door open.
+    /// Which offs each computer confirmed ([`Rules::offs`]). Until then it may still have its
+    /// door open.
     #[serde(default)]
-    told: BTreeMap<MemberId, u64>,
+    told: BTreeMap<MemberId, Id>,
+    /// It is off in this mesh. Once this computer is in none, that is how the next one starts.
+    #[serde(default)]
+    off: bool,
     /// The file couldn't be read. Nobody knows whether it was off, so it is until an owner's app
     /// turns it on.
     #[serde(default)]
@@ -49,6 +53,8 @@ struct Saved {
 pub(super) struct Easy {
     path: PathBuf,
     saved: Saved,
+    /// It couldn't be written yet, so the others aren't told that this computer knows.
+    unsaved: bool,
     shut: Option<Instant>,
 }
 
@@ -90,13 +96,25 @@ impl Easy {
         Self {
             path,
             saved,
+            unsaved: false,
             shut: None,
         }
     }
 
-    fn save(&self) {
-        if let Ok(bytes) = serde_json::to_vec(&self.saved) {
+    fn save(&mut self) {
+        self.unsaved = !serde_json::to_vec(&self.saved).is_ok_and(|bytes| {
             crate::remote_access::server_links::write_private(&self.path, &bytes);
+            std::fs::read(&self.path).is_ok_and(|written| written == bytes)
+        });
+    }
+
+    pub(super) fn unsaved(&self) -> bool {
+        self.unsaved
+    }
+
+    pub(super) fn save_again(&mut self) {
+        if self.unsaved {
+            self.save();
         }
     }
 
@@ -116,6 +134,7 @@ impl Easy {
         let before = (self.saved.doors.clone(), self.saved.rules.clone());
         self.saved.doors.retain(|id| mesh.member(id).is_some());
         self.saved.rules.merge(&Rules::default(), mesh);
+        self.saved.off = !self.on(mesh);
         let (owed, told) = (self.saved.owed.len(), self.saved.told.len());
         let now = now_ms();
         // One that was let in again isn't told that it is out.
@@ -133,6 +152,11 @@ impl Easy {
     /// Whether the computers of `mesh` fall back to Easy Connect.
     pub(super) fn on(&self, mesh: &Mesh) -> bool {
         !self.saved.damaged && self.saved.rules.allow(mesh)
+    }
+
+    /// Whether it was off in the mesh this computer was in last.
+    pub(super) fn was_off(&self) -> bool {
+        self.saved.damaged || self.saved.off
     }
 
     /// Whether they would in `mesh` once the owner's app here also said `rules`.
@@ -158,8 +182,8 @@ impl Easy {
 
     /// Whether `id` may still have its door open, because it hasn't confirmed that all are off.
     pub(super) fn has_to_hear(&self, id: &str) -> bool {
-        let off = self.saved.rules.off();
-        off.is_some() && self.saved.told.get(id) != off.as_ref()
+        let offs = self.saved.rules.offs();
+        offs.is_some() && self.saved.told.get(id) != offs.as_ref()
     }
 
     pub(super) fn owed(&self) -> Vec<(MemberId, Owed)> {
@@ -187,18 +211,22 @@ impl Easy {
 
     pub(super) fn part(&self, mesh: &Mesh, whole: bool) -> Part {
         Part {
-            version: easy::version(&self.saved.rules, &self.saved.doors, mesh),
+            // One that isn't saved is like no other copy, so nobody takes it as confirmed.
+            version: match self.unsaved {
+                true => rand::random(),
+                false => easy::version(&self.saved.rules, &self.saved.doors, mesh),
+            },
             rules: whole.then(|| self.saved.rules.clone()),
             doors: whole.then(|| self.saved.doors.clone()),
         }
     }
 
     /// Whether `id`, which sent `theirs`, holds the same as this computer. That also confirms an
-    /// off.
+    /// offs.
     pub(super) fn same(&mut self, id: &str, theirs: &Part, mesh: &Mesh) -> bool {
         let same = theirs.version == self.part(mesh, false).version;
-        if let (true, Some(off)) = (same, self.saved.rules.off()) {
-            if self.saved.told.insert(id.to_owned(), off) != Some(off) {
+        if let (true, Some(offs)) = (same, self.saved.rules.offs()) {
+            if self.saved.told.insert(id.to_owned(), offs) != Some(offs) {
                 self.save();
             }
         }
@@ -218,6 +246,7 @@ impl Easy {
         if was_on && !self.on(mesh) {
             self.shut = Some(Instant::now());
         }
+        self.saved.off = !self.on(mesh);
         if changed {
             self.save();
         }

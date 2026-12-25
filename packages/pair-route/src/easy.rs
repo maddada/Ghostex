@@ -14,21 +14,26 @@
 //! records, in a part of the message those copies skip, and is saved in a file of its own.
 //! - A [`Door`] is signed by the key of the computer's own place, so any computer may pass it on
 //!   to one that can't reach its owner yet, and none can change it.
-//! - A [`Rule`] is signed by an owner's app, like a record. The highest off counts whoever signed
-//!   it was ever let in; an on counts only while its signer is in and only above every off, so
-//!   an old one that arrives late opens nothing.
+//! - A [`Rule`] is signed by an owner's app, like a record. An off counts when whoever signed it
+//!   was ever let in. An on counts only while its signer is in, and names the offs it answers: one
+//!   it doesn't name holds, in whatever order they arrive and whatever the clocks say, until the
+//!   user turns it on by hand again.
 use crate::{
     mesh::{can_sign, hash, tailnet, MemberId, Mesh, Signed},
     notes::{Note, Notes, SignedNote},
 };
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::{
+    collections::BTreeMap,
+    net::{IpAddr, Ipv4Addr, SocketAddr},
+};
 
 const RULE_DOMAIN: &str = "ghostex-mesh-easy-connect-v1\n";
 const DOOR_DOMAIN: &[u8] = b"GXMESH1-DOOR\0";
 const VERSION_DOMAIN: &[u8] = b"GXMESH1-EASY\0";
-const MAX_RULE: usize = 512;
+/// An on names an off of each computer that ever signed one, and a mesh has an end of those.
+const MAX_RULE: usize = 16 * 1024;
 const MAX_DOOR: usize = 4 * 1024;
 /// How many doors a computer dials at once.
 pub const DIAL_KEYS: usize = 8;
@@ -39,8 +44,12 @@ pub const DIAL_KEYS: usize = 8;
 pub struct Rule {
     pub mesh: String,
     pub by: MemberId,
+    /// Grows with each one `by` signs.
     pub n: u64,
     pub on: bool,
+    /// The offs an on answers: the last one of each computer that signed one.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub answers: BTreeMap<MemberId, u64>,
 }
 
 impl Rule {
@@ -58,7 +67,8 @@ impl Rule {
         (signed.body.len() <= MAX_RULE && signed.signature.len() <= 128).then_some(())?;
         let rule: Self = serde_json::from_str(&signed.body).ok()?;
         let as_written = rule.body().is_ok_and(|body| body == signed.body);
-        (as_written && rule.mesh == mesh.id()).then_some(())?;
+        let whole = rule.on || rule.answers.is_empty();
+        (as_written && whole && rule.mesh == mesh.id()).then_some(())?;
         let key = mesh.known(&rule.by)?.owner_key.as_deref();
         let payload = Self::signing_payload(&signed.body);
         signed
@@ -68,38 +78,34 @@ impl Rule {
     }
 }
 
-/// The highest off and the highest on there is.
+/// The last off and the last on of each computer.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rules {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    off: Option<Signed>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    on: Option<Signed>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    offs: BTreeMap<MemberId, Signed>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    ons: BTreeMap<MemberId, Signed>,
 }
 
-fn number(signed: &Signed) -> Option<(u64, String)> {
-    let rule: Rule = serde_json::from_str(&signed.body).ok()?;
-    // On a tie every copy keeps the same one.
-    Some((rule.n, signed.body.clone()))
+/// Those in [`Rules`] were checked when they came in.
+fn read(signed: &Signed) -> Option<Rule> {
+    serde_json::from_str(&signed.body).ok()
 }
 
-fn is_in(signed: &Signed, mesh: &Mesh) -> bool {
-    serde_json::from_str::<Rule>(&signed.body).is_ok_and(|rule| mesh.member(&rule.by).is_some())
+/// On a tie every copy keeps the same one.
+fn number(signed: &Signed) -> Option<(u64, &str)> {
+    Some((read(signed)?.n, &signed.body))
 }
 
 impl Rules {
     /// One rule by itself, to hand to [`Self::merge`].
     pub fn one(signed: Signed) -> Self {
-        match serde_json::from_str::<Rule>(&signed.body) {
-            Ok(rule) if !rule.on => Self {
-                off: Some(signed),
-                on: None,
-            },
-            _ => Self {
-                off: None,
-                on: Some(signed),
-            },
+        let mut one = Self::default();
+        if let Some(rule) = read(&signed) {
+            let all = if rule.on { &mut one.ons } else { &mut one.offs };
+            all.insert(rule.by, signed);
         }
+        one
     }
 
     /// Takes in what another computer or the app sent, as far as it counts in `mesh`. Returns
@@ -107,58 +113,72 @@ impl Rules {
     pub fn merge(&mut self, offered: &Self, mesh: &Mesh) -> bool {
         let before = self.clone();
         // Whoever turned it on may be out by now.
-        self.on.take_if(|on| !is_in(on, mesh));
-        for (offered, on) in [(&offered.off, false), (&offered.on, true)] {
-            let slot = if on { &mut self.on } else { &mut self.off };
-            let Some(new) = offered else { continue };
-            let higher = slot.as_ref().map(number) < Some(number(new));
-            if higher
-                && (!on || is_in(new, mesh))
-                && Rule::open(new, mesh).is_some_and(|rule| rule.on == on)
-            {
-                *slot = Some(new.clone());
+        self.ons.retain(|by, _| mesh.member(by).is_some());
+        for (offered, on) in [(&offered.offs, false), (&offered.ons, true)] {
+            let all = if on { &mut self.ons } else { &mut self.offs };
+            for (by, new) in offered {
+                let higher = all.get(by).and_then(number) < number(new);
+                if higher
+                    && (!on || mesh.member(by).is_some())
+                    && Rule::open(new, mesh).is_some_and(|rule| rule.on == on && rule.by == *by)
+                {
+                    all.insert(by.clone(), new.clone());
+                }
             }
         }
         *self != before
     }
 
-    /// Whether the computers of `mesh` may fall back to Easy Connect.
+    /// Whether the computers of `mesh` may fall back to Easy Connect: every off was answered.
     pub fn allow(&self, mesh: &Mesh) -> bool {
-        let n = |signed: &Signed| number(signed).map(|(n, _)| n);
-        let off = self.off.as_ref().and_then(n);
-        let on = self.on.as_ref().filter(|on| is_in(on, mesh)).and_then(n);
-        off.is_none() || on > off
+        let ons = self.ons.iter().filter(|(by, _)| mesh.member(by).is_some());
+        let ons: Vec<Rule> = ons.filter_map(|(_, on)| read(on)).collect();
+        self.offs.iter().all(|(by, off)| {
+            read(off).is_some_and(|off| ons.iter().any(|on| on.answers.get(by) >= Some(&off.n)))
+        })
     }
 
-    /// The number of the last off, which the others confirm.
-    pub fn off(&self) -> Option<u64> {
-        number(self.off.as_ref()?).map(|(n, _)| n)
+    /// Stands for the offs there are, which the others confirm. `None` without one.
+    pub fn offs(&self) -> Option<[u8; 32]> {
+        let bodies: Vec<&[u8]> = self.offs.values().map(|off| off.body.as_bytes()).collect();
+        (!bodies.is_empty()).then(|| hash(&bodies))
     }
 
     /// Whether every rule in `offered` is one of these.
     pub fn hold(&self, offered: &Self) -> bool {
-        (offered.off.is_none() || offered.off == self.off)
-            && (offered.on.is_none() || offered.on == self.on)
+        let all = |ours: &BTreeMap<_, _>, theirs: &BTreeMap<_, _>| {
+            theirs.iter().all(|(by, rule)| ours.get(by) == Some(rule))
+        };
+        all(&self.offs, &offered.offs) && all(&self.ons, &offered.ons)
+    }
+
+    pub fn turns_on(&self) -> bool {
+        !self.ons.is_empty()
     }
 
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
     }
 
-    /// The rule for a click on the switch, for the app of `by` to sign.
+    /// The rule for a click on the switch, for the app of `by` to sign. An on answers the offs in
+    /// here and no others.
     pub fn set(&self, mesh: &Mesh, by: &str, on: bool, now_ms: u64) -> Result<Rule> {
         ensure!(
             mesh.member(by).is_some(),
             "This computer isn't connected to the others."
         );
-        let both = [&self.off, &self.on];
-        let last = both.into_iter().flatten().filter_map(number);
-        let last = last.map(|(n, _)| n).max().unwrap_or(0);
+        let numbers = |all: &BTreeMap<MemberId, Signed>| -> BTreeMap<MemberId, u64> {
+            let one = |(by, rule): (&MemberId, &Signed)| Some((by.clone(), read(rule)?.n));
+            all.iter().filter_map(one).collect()
+        };
+        let (offs, ons) = (numbers(&self.offs), numbers(&self.ons));
+        let last = offs.get(by).max(ons.get(by)).copied().unwrap_or(0);
         Ok(Rule {
             mesh: mesh.id().to_owned(),
             by: by.to_owned(),
             n: last.saturating_add(1).max(now_ms),
             on,
+            answers: if on { offs } else { BTreeMap::new() },
         })
     }
 }
@@ -225,10 +245,10 @@ pub type Doors = Notes<Door>;
 
 /// Two copies with the same one hold the same rules and doors.
 pub fn version(rules: &Rules, doors: &Doors, mesh: &Mesh) -> [u8; 32] {
-    let body =
-        |signed: &Option<Signed>| signed.as_ref().map(|s| s.body.clone()).unwrap_or_default();
-    let mut parts = vec![VERSION_DOMAIN.to_vec(), body(&rules.off).into_bytes()];
-    parts.push(body(&rules.on).into_bytes());
+    let mut parts = vec![VERSION_DOMAIN.to_vec()];
+    for rule in rules.offs.values().chain(rules.ons.values()) {
+        parts.push(rule.body.clone().into_bytes());
+    }
     doors.mark(mesh, &mut parts);
     let parts: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
     hash(&parts)

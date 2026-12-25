@@ -14,7 +14,7 @@ use super::*;
 use crate::app::{
     model::GpuiRemoteGxserverRequestTarget,
     owner_security::{
-        mesh_sign::{Wanted, change_mesh_note},
+        mesh_sign::{MeshNote, Wanted, change_mesh_note},
         re_added,
     },
     window::EasyPick,
@@ -59,6 +59,36 @@ fn take_approved(key: &str) -> bool {
     };
     approved.remove(found);
     true
+}
+
+/// Held while a click on that switch is noted.
+static NOTING: LazyLock<futures::lock::Mutex<()>> = LazyLock::new(Default::default);
+
+/// "Fall back to Easy Connect" in Connect a computer.
+#[derive(Default)]
+pub(super) struct ConnectEasy {
+    pick: EasyPick,
+    open: bool,
+    /// It was turned off there, so its off is noted while it shows off.
+    off: bool,
+    /// When a computer was last being connected from there.
+    used: Option<Instant>,
+}
+
+impl ConnectEasy {
+    /// The switch for a computer that connects now: as the open window shows it. Of a closed one
+    /// only an on is left, for the computer it was closed with; an off is noted by then.
+    fn now(&self) -> Option<EasyPick> {
+        let connects = || self.used.is_some_and(|at| at.elapsed() < CONNECTS_WITHIN);
+        (self.open || self.pick.on && connects()).then_some(self.pick)
+    }
+
+    /// The user said it elsewhere since.
+    pub(super) fn said_elsewhere(&mut self) {
+        if !self.open {
+            *self = Self::default();
+        }
+    }
 }
 
 /// What came of bringing one computer in.
@@ -119,6 +149,21 @@ impl GhostexGpuiApp {
             let mut joined: Vec<Joined> = vec![];
             let mut others: Option<Others> = None;
             let mut soon = false;
+            // While Connect a computer is open its switch can still be turned back.
+            let may_turn = this.update(cx, |app, _| !background || !app.main_card.easy.open);
+            let may_turn = may_turn.unwrap_or(false);
+            let here = |want: &Wanted| targets.iter().any(|(server, _)| *server == want.server);
+            let joins = note.wanted.iter().any(here);
+            // Before the first one comes in.
+            let easy = async {
+                if note.easy.is_none() || !(may_turn || joins) {
+                    return Ok(());
+                }
+                let shown = look(&executor, background).await?;
+                let change = Change::new(shown, &executor, background).await?;
+                change.settle_easy().await
+            }
+            .await;
             for mut want in note.wanted {
                 // Only the connection it was chosen for counts, not whoever says to be it.
                 let its_own =
@@ -158,12 +203,14 @@ impl GhostexGpuiApp {
                         want.on = others.starts_on(&shown, &server);
                     }
                     let came = change.add(&new, &want).await?;
-                    if matches!(came, Came::Asks(_)) {
+                    if matches!(came, Came::Asks(..)) {
                         change.forget(&want).await?;
                     }
                     Ok(came)
                 }
                 .await;
+                // The group it is taken into has to hear of the off right after.
+                soon |= matches!(done, Ok(Came::TheyDo)) && note.easy == Some(false);
                 if let Err(error) = &done {
                     log::warn!("could not finish bringing a computer in: {error}");
                     soon |= is_setting_up(error, &new.name);
@@ -174,7 +221,7 @@ impl GhostexGpuiApp {
                     done,
                 });
             }
-            let settled = note.main.is_none() && note.easy_off.is_none();
+            let settled = note.main.is_none() && note.easy.is_none();
             if background && joined.is_empty() && settled {
                 return;
             }
@@ -182,7 +229,10 @@ impl GhostexGpuiApp {
                 let shown = look(&executor, background).await?;
                 let change = Change::new(shown, &executor, background).await?;
                 let main = change.settle_main().await;
-                change.settle_easy().await.and(main)
+                if may_turn {
+                    change.settle_easy().await?;
+                }
+                main.and(easy)
             }
             .await;
             if let Err(error) = &main {
@@ -199,6 +249,9 @@ impl GhostexGpuiApp {
                         connected_here(&one.machine, cx);
                         off.extend(went_off.iter().cloned());
                     }
+                }
+                if let Ok(answer) = &answer {
+                    app.connect_window_easy(answer.easy_pick(), cx);
                 }
                 let panel = &mut app.native_sidebar.checks.mesh;
                 if let Ok(answer) = answer {
@@ -227,7 +280,7 @@ impl GhostexGpuiApp {
                 }
                 let mut asks = joined
                     .iter()
-                    .filter(|j| matches!(j.done, Ok(Came::Asks(_))));
+                    .filter(|j| matches!(j.done, Ok(Came::Asks(..))));
                 if asks.any(|one| !app.main_card_brings(&one.server)) {
                     app.main_card_due(cx);
                 }
@@ -264,7 +317,10 @@ impl GhostexGpuiApp {
 
     /// Connect a computer opened: its "Fall back to Easy Connect" starts as it is now.
     pub(crate) fn read_easy_for_connecting(&mut self, cx: &mut Context<Self>) {
-        self.easy_picked_connecting(EasyPick::default());
+        self.main_card.easy = ConnectEasy {
+            open: true,
+            ..Default::default()
+        };
         let executor = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
             let Ok(shown) = look(&executor, true).await else {
@@ -275,19 +331,59 @@ impl GhostexGpuiApp {
         .detach();
     }
 
-    /// What that switch says now. It goes for every computer connected from there, by its code,
-    /// its SSH details or with this one's code on it.
-    pub(crate) fn easy_picked_connecting(&mut self, easy: EasyPick) {
-        self.main_card.easy = Some((easy, Instant::now()));
+    /// The switch is on or off for the user's computers now, as `now` says.
+    fn connect_window_easy(&mut self, now: EasyPick, cx: &mut Context<Self>) {
+        self.main_card.easy.pick.read_again(now);
+        self.show_connect_window_easy(now, cx);
     }
 
-    /// The switch as the user left it. It is moved only once.
-    fn easy_of_connecting(&mut self) -> Option<EasyPick> {
-        let (easy, at) = self.main_card.easy.take()?;
-        (at.elapsed() < CONNECTS_WITHIN).then(|| {
-            self.main_card.easy = Some((EasyPick::new(easy.on), at));
-            easy
+    /// The user turned that switch. It goes for every computer connected from there, by its code,
+    /// its SSH details or with this one's code on it. An off is noted at once, so it holds
+    /// whatever comes next; an on only counts with a computer that is connected.
+    pub(crate) fn easy_picked_connecting(&mut self, easy: EasyPick, cx: &mut Context<Self>) {
+        let known = &mut self.main_card.easy;
+        known.pick = easy;
+        known.off |= easy.changes() && !easy.on;
+        let executor = cx.background_executor().clone();
+        cx.spawn(async move |this, cx| {
+            let _one = NOTING.lock().await;
+            // The last click counts, whichever comes to run first.
+            let last = this.update(cx, |app, _| {
+                let known = &app.main_card.easy;
+                known.off.then_some(known.pick.on)
+            });
+            let Ok(Some(on)) = last else {
+                return;
+            };
+            let note = move |note: &mut MeshNote| match on {
+                false => note.easy = Some(false),
+                // Turned back on before anything came of it.
+                true => drop(note.easy.take_if(|on| !*on)),
+            };
+            if let Err(error) = executor.spawn(async move { change_mesh_note(note) }).await {
+                log::warn!("could not remember Fall back to Easy Connect: {error}");
+            }
         })
+        .detach();
+    }
+
+    /// A code was copied in Connect a computer, or a computer is being connected from there.
+    pub(crate) fn connecting_from_window(&mut self) {
+        self.main_card.easy.used = Some(Instant::now());
+    }
+
+    /// Connect a computer closed. An off in it is carried out now.
+    pub(crate) fn connect_window_gone(&mut self, cx: &mut Context<Self>) {
+        self.main_card.easy.open = false;
+        if self.main_card.easy.off && !self.main_card.easy.pick.on {
+            cx.spawn(async move |this, cx| {
+                drop(NOTING.lock().await);
+                let _ = this.update(cx, |app, cx| {
+                    Self::finish_wanted_joins(app.collect_pair_remote_targets(), cx);
+                });
+            })
+            .detach();
+        }
     }
 
     /// gxserver saved `machine_id`, a computer that this one was asked to connect back to, with
@@ -308,7 +404,6 @@ impl GhostexGpuiApp {
     }
 
     fn join_once_registered(&mut self, machine_id: &str, approved: bool, cx: &mut Context<Self>) {
-        let easy = self.easy_of_connecting();
         self.main_card.connecting(machine_id);
         let machine_id = machine_id.to_owned();
         let name = crate::app::connect_computer_lifecycle::saved_machine_name(&machine_id);
@@ -329,6 +424,8 @@ impl GhostexGpuiApp {
                 }
                 cx.background_executor().timer(Duration::from_secs(1)).await;
             };
+            let easy = this.update(cx, |app, _| app.main_card.easy.now());
+            let easy = easy.ok().flatten();
             let executor = cx.background_executor().clone();
             let new = Candidate {
                 server: server.clone(),
@@ -345,13 +442,13 @@ impl GhostexGpuiApp {
                 let like = Wanted {
                     on: others.starts_on(&shown, &server),
                     approved,
-                    saw_easy: easy.is_some_and(|easy| easy.on),
+                    saw_easy: easy.is_some_and(|easy| easy.chosen_on()),
                     ..Default::default()
                 };
                 let mut change = Change::new(shown, &executor, false).await?;
-                if let Some(easy) = easy {
-                    change = change.with_easy(easy).await?;
-                }
+                change = change.with_easy(easy.unwrap_or_default()).await?;
+                let now = change.shown.easy_pick();
+                let _ = this.update(cx, |app, cx| app.connect_window_easy(now, cx));
                 change.want(&new, like, started).await
             }
             .await;
@@ -378,12 +475,12 @@ impl GhostexGpuiApp {
             let done = match &one.done {
                 Ok(Came::In(_)) => Ok(true),
                 Ok(Came::TheyDo) => Ok(false),
-                Ok(Came::Asks(_)) => Err(HAS_OTHERS.to_owned()),
+                Ok(Came::Asks(..)) => Err(HAS_OTHERS.to_owned()),
                 Ok(Came::No) => Err(TRY_AGAIN.to_owned()),
                 Err(error) => Err(error.clone()),
             };
             // The card that comes next says it better than a notice would.
-            let quiet = matches!(one.done, Ok(Came::Asks(_) | Came::No));
+            let quiet = matches!(one.done, Ok(Came::Asks(..) | Came::No));
             self.connect_window_joined_others(&one.machine, done, quiet, cx);
         }
     }

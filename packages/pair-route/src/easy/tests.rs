@@ -4,11 +4,14 @@ use crate::{
     Identity,
 };
 
-fn rule(who: &Computer, rules: &Rules, mesh: &Mesh, on: bool) -> Rules {
-    let rule = rules.set(mesh, &who.id(), on, 0).unwrap();
+fn signed(who: &Computer, rule: Rule) -> Signed {
     let body = rule.body().unwrap();
     let payload = Rule::signing_payload(&body);
-    Rules::one(who.sign_as(body, &payload))
+    who.sign_as(body, &payload)
+}
+
+fn rule(who: &Computer, rules: &Rules, mesh: &Mesh, on: bool) -> Rules {
+    Rules::one(signed(who, rules.set(mesh, &who.id(), on, 0).unwrap()))
 }
 
 fn two() -> (Computer, Computer, Mesh) {
@@ -20,7 +23,7 @@ fn two() -> (Computer, Computer, Mesh) {
 }
 
 #[test]
-fn an_old_on_never_undoes_a_newer_off() {
+fn an_on_answers_only_the_offs_it_names() {
     let (a, b, mesh) = two();
     let mut rules = Rules::default();
     assert!(rules.allow(&mesh));
@@ -34,7 +37,18 @@ fn an_old_on_never_undoes_a_newer_off() {
     assert!(!rules.merge(&on, &mesh) && !rules.merge(&first_off, &mesh));
     let mut other = off.clone();
     other.merge(&on, &mesh);
-    assert!(!other.allow(&mesh) && other == rules);
+    assert!(!other.allow(&mesh));
+
+    // Turned off on one that was away, before and with a lower number than the on that is there.
+    let mut ahead = Rules::default();
+    let off = Rules::one(signed(&a, ahead.set(&mesh, &a.id(), false, 900).unwrap()));
+    ahead.merge(&off, &mesh);
+    let on = Rules::one(signed(&a, ahead.set(&mesh, &a.id(), true, 1000).unwrap()));
+    assert!(ahead.merge(&on, &mesh) && ahead.allow(&mesh));
+    let away = rule(&b, &Rules::default(), &mesh, false);
+    assert!(ahead.merge(&away, &mesh) && !ahead.allow(&mesh));
+    // Until somebody who sees it turns it on.
+    assert!(ahead.merge(&rule(&a, &ahead, &mesh, true), &mesh) && ahead.allow(&mesh));
 }
 
 #[test]
@@ -44,7 +58,7 @@ fn only_a_computer_that_is_in_turns_it_on() {
     rules.merge(&rule(&a, &rules, &mesh, false), &mesh);
     let mut forged = rule(&b, &rules, &mesh, true);
     // Signed by a computer nobody let in, under b's name.
-    let on = forged.on.as_mut().unwrap();
+    let on = forged.ons.values_mut().next().unwrap();
     let payload = Rule::signing_payload(&on.body);
     *on = Computer::new(3).sign_as(on.body.clone(), &payload);
     assert!(!rules.merge(&forged, &mesh) && !rules.allow(&mesh));

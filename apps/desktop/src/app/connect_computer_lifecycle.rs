@@ -113,12 +113,8 @@ impl GhostexGpuiApp {
     }
 
     /// The open Connect window shows `now`, or what the user picked there meanwhile.
-    pub(crate) fn connect_window_easy(&mut self, now: EasyPick, cx: &mut gpui::Context<Self>) {
-        let mut picked = None;
-        self.update_connect_window_in(cx, |modal, _, cx| picked = Some(modal.easy_is(now, cx)));
-        if let Some(easy) = picked {
-            self.easy_picked_connecting(easy);
-        }
+    pub(crate) fn show_connect_window_easy(&mut self, now: EasyPick, cx: &mut gpui::Context<Self>) {
+        self.update_connect_window_in(cx, |modal, _, cx| modal.easy_is(now, cx));
     }
 
     pub(crate) fn handle_gpui_connect_computer_command(
@@ -221,9 +217,10 @@ impl GhostexGpuiApp {
                 self.reconnect_saved_machine(&remote_machine_id, cx);
             }
             ConnectDeviceCommand::BringIn { remote_machine_id } => {
+                self.connecting_from_window();
                 self.join_after_connecting(&remote_machine_id, cx);
             }
-            ConnectDeviceCommand::EasyFallback(easy) => self.easy_picked_connecting(easy),
+            ConnectDeviceCommand::EasyFallback(easy) => self.easy_picked_connecting(easy, cx),
             ConnectDeviceCommand::AskToManage {
                 remote_machine_id,
                 handover,
@@ -250,6 +247,7 @@ impl GhostexGpuiApp {
                 code,
             } => self.connect_back(remote_machine_id, code, cx),
             ConnectDeviceCommand::AddSshComputer { machine, password } => {
+                self.connecting_from_window();
                 self.connect_device_window_closed(cx);
                 self.add_ssh_computer(machine, password, cx);
             }

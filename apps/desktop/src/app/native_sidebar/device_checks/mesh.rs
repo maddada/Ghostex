@@ -114,8 +114,9 @@ pub(super) enum Came {
     In(Vec<String>),
     /// It has others and this computer has none: its own app brings this one in.
     TheyDo,
-    /// Both have others. It comes over only when the user was told so; these stay behind.
-    Asks(Vec<Behind>),
+    /// The user has to be told first: that it leaves these behind, or, with `true`, that it had
+    /// Easy Connect off.
+    Asks(Vec<Behind>, bool),
     /// The wish doesn't count any more.
     No,
 }
@@ -662,13 +663,13 @@ impl Change {
         if note.mesh.as_deref() != Some(mesh.id()) {
             return Err(CHANGED.into());
         }
-        let easy = match note.easy_off {
-            Some(_) => self.easy_rule(&mesh, &me, false)?,
-            None => EasyParts::default(),
+        let easy = match note.easy.unwrap_or_else(|| self.shown.easy_on()) {
+            true => EasyParts::default(),
+            false => self.easy_rule(&mesh, &me, false)?,
         };
         self.local(json!({"action":"join","bundle":bundle,"nonce":ready["nonce"],"easy":easy}))
             .await?;
-        self.note(|note| note.easy_off = None).await?;
+        self.note(|note| note.easy = None).await?;
         Ok((Arc::new(mesh), me))
     }
 
@@ -752,7 +753,9 @@ impl Change {
         }
         // Ask the new computer first: nothing here changes when it can't join.
         let prepare = async |wait: bool| {
+            // Off, that computer doesn't have to set one up.
             let door = if wait { "wait" } else { "ready" };
+            let door = self.easy_on().then_some(door);
             there(json!({"action":"prepare","door":door})).await
         };
         let mut ready = prepare(false).await?;
@@ -779,16 +782,16 @@ impl Change {
                 Way::Here => {
                     let left = left_behind(&old, &self.shown);
                     if wish.moves && unseen(&left, wish) {
-                        return Ok(Came::Asks(left));
+                        return Ok(Came::Asks(left, false));
                     }
                 }
                 Way::There => return Ok(Came::TheyDo),
-                Way::Asks => return Ok(Came::Asks(left_behind(&old, &self.shown))),
+                Way::Asks => return Ok(Came::Asks(left_behind(&old, &self.shown), false)),
             }
         }
-        // It had Easy Connect off in its own group, and nobody was asked about that here.
-        if leaves && self.easy_on() && old["easy"]["on"] == false && !wish.saw_easy {
-            return Ok(Came::Asks(left_behind(&old, &self.shown)));
+        // It had Easy Connect off where it was, and nobody turned that on here.
+        if !here && self.easy_on() && old["easy"]["on"] == false && !wish.saw_easy {
+            return Ok(Came::Asks(left_behind(&old, &self.shown), true));
         }
         let doors = self.doors_for(new, &mut ready, &prepare).await?;
         // One that lost its place (a reset, a connecting that broke off) gets a new one and keeps
@@ -843,7 +846,7 @@ impl Change {
         let (mut place, mut records, mut off) = place_for(&ready)?;
         // An approved ask does what its card said and no more.
         if !off.is_empty() && self.card.is_some() {
-            return Ok(Came::Asks(left_behind(&old, &self.shown)));
+            return Ok(Came::Asks(left_behind(&old, &self.shown), false));
         }
         if leaves {
             // Only its own app can sign for the group it is in, so it leaves like a computer that
@@ -1000,7 +1003,7 @@ impl Change {
                     moves: leaves.is_some(),
                     saw: saw.collect(),
                     picked: true,
-                    saw_easy: easy.is_some_and(|easy| easy.on),
+                    saw_easy: easy.is_some_and(|easy| easy.chosen_on()),
                     ..Default::default()
                 };
                 // An approved ask that fails here changed nothing, so nothing is left to finish.
@@ -1017,11 +1020,11 @@ impl Change {
                         // Nobody may be connecting this one there, so the click decides it.
                         Came::TheyDo => {
                             self.forget(&wish).await?;
-                            return Ok(Done::Asks(vec![]));
+                            return Ok(Done::Asks(vec![], false));
                         }
-                        Came::Asks(left) => {
+                        Came::Asks(left, easy_off) => {
                             self.forget(&wish).await?;
-                            return Ok(Done::Asks(left));
+                            return Ok(Done::Asks(left, easy_off));
                         }
                     }
                 }
@@ -1102,8 +1105,8 @@ impl Change {
 pub(super) enum Done {
     /// It is done, with what to say about it.
     Said(String),
-    /// That computer has others of its own, and the user wasn't told: these stay behind.
-    Asks(Vec<Behind>),
+    /// The user has to be told first, as in [`Came::Asks`].
+    Asks(Vec<Behind>, bool),
 }
 
 /// A computer's answer to "prepare", as the member it becomes.
@@ -1192,6 +1195,9 @@ impl GhostexGpuiApp {
         }
         panel.notice.clear();
         let confirmed = matches!(op, Operation::UseThisMesh(_));
+        if matches!(op, Operation::Easy(_)) {
+            self.main_card.easy.said_elsewhere();
+        }
         let shown = panel.shown.clone();
         let executor = cx.background_executor().clone();
         cx.notify();
@@ -1225,9 +1231,12 @@ impl GhostexGpuiApp {
                         panel.ask = None;
                     }
                     // The dialog says so now, and its button does it.
-                    Ok(Done::Asks(left)) => {
-                        if let Some(Ask::Add(_, _, leaves, _)) = &mut panel.ask {
+                    Ok(Done::Asks(left, easy_off)) => {
+                        if let Some(Ask::Add(_, _, leaves, easy)) = &mut panel.ask {
                             *leaves = Some(left);
+                            if easy_off {
+                                *easy = easy.starts_off();
+                            }
                         }
                     }
                     Err(error) => panel.notice = error,

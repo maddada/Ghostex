@@ -8,6 +8,7 @@ use super::mesh::{
 };
 use super::mesh_answer::No;
 use super::mesh_card::names;
+use super::mesh_join::ConnectEasy;
 use super::mesh_join::Joined;
 use super::mesh_saved::{DIFFERENT, Others, Saved, TOOK_OUT, each_once, remember};
 use super::*;
@@ -40,6 +41,7 @@ const LOOKS_FOR_APPROVE: Duration = Duration::from_secs(2);
 const VIEWED: &str =
     "Someone is using this computer’s screen from another device. Stop sharing it, then connect.";
 const NOT_IN: &str = "Not connected. Try again.";
+const EASY_WAS_OFF: &str = "Easy Connect was off there";
 const ALL_YOURS: &str = "Connect only if all of these are yours.";
 
 /// The card's state for this run of the app.
@@ -53,8 +55,8 @@ pub(crate) struct MainCard {
     looked: Vec<String>,
     /// Something the user started has to be asked, so the card opens whatever it showed before.
     due: bool,
-    /// "Fall back to Easy Connect" as Connect a computer had it last.
-    pub(super) easy: Option<(EasyPick, Instant)>,
+    /// "Fall back to Easy Connect" in Connect a computer (mesh_join.rs).
+    pub(super) easy: ConnectEasy,
     /// Every click on every card has a number of its own.
     clicks: u32,
     /// What the open card shows, and its computers to bring in. After its click it stays until all
@@ -688,7 +690,7 @@ impl GhostexGpuiApp {
                         on: join.on,
                         moves: join.moves,
                         saw: join.saw.clone(),
-                        saw_easy: easy.on,
+                        saw_easy: easy.chosen_on(),
                         ..Default::default()
                     };
                     change.want(&join.new, like, asked).await?;
@@ -828,11 +830,18 @@ impl GhostexGpuiApp {
                     found.off.extend(off.iter().cloned());
                 }
                 // It has others after all, so its row says so before it comes over.
-                (Ok(Came::Asks(left)), Some(at)) => {
+                (Ok(Came::Asks(left, easy_off)), Some(at)) => {
+                    // The switch goes off for it, as in a card that knew.
+                    if *easy_off {
+                        found.state.easy = found.state.easy.starts_off();
+                    }
                     found.joins[at].moves = true;
                     let left_servers = left.iter().map(|one| one.server.clone());
                     found.joins[at].saw.extend(left_servers);
-                    row.line = comes_over(left);
+                    row.line = match left.is_empty() {
+                        true => EASY_WAS_OFF.into(),
+                        false => comes_over(left),
+                    };
                     asks = true;
                 }
                 (Ok(_), None) => {}

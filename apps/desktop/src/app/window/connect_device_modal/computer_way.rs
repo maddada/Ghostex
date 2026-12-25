@@ -777,11 +777,10 @@ impl GpuiConnectDeviceWindow {
         }))
     }
 
-    /// How "Fall back to Easy Connect" is on the user's computers now. The switch, as it shows.
-    pub(crate) fn easy_is(&mut self, now: EasyPick, cx: &mut Context<Self>) -> EasyPick {
+    /// How "Fall back to Easy Connect" is on the user's computers now.
+    pub(crate) fn easy_is(&mut self, now: EasyPick, cx: &mut Context<Self>) {
         self.easy.read_again(now);
         cx.notify();
-        self.easy
     }
 
     /// "Fall back to Easy Connect", on every tab that connects a computer.
