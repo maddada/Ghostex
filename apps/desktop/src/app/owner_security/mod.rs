@@ -2076,6 +2076,21 @@ A Ghostex user with four computers: "Clicking approve on that gave me the error 
 /// owner device (CDXC:Security 2026-11-16 at `is_door_call`); until that computer lets this app
 /// act as you, it is a notice naming where to approve it.
 pub(crate) fn answerer_for(transport: &Transport, request: &ApprovalRequest) -> Answerer {
+    // A phone's ask to change the mesh: this app hands in what it signed as the owner there.
+    if request.action == ghostex_gx_protocol::approval::SensitiveAction::MeshChange
+        && let Transport::Remote(_) = transport
+    {
+        ensure_owner_session(transport, false);
+        if with_session(&transport.key(), |session| session.token.is_some()) {
+            return Answerer::ThisApp;
+        }
+        return Answerer::Elsewhere {
+            devices: vec![plain::transport_place(transport)],
+            asked: false,
+            note: None,
+            can_ask: false,
+        };
+    }
     let plain_door = matches!(transport, Transport::Remote(_))
         && plain::is_plain(transport)
         && plain::opens_door(&request.action);

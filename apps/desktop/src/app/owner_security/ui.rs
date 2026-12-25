@@ -793,35 +793,61 @@ impl GhostexGpuiApp {
         } else {
             Vec::new()
         };
-        let decided = cx.background_executor().spawn(async move {
-            // The unlock card ("Let this Mac in on …?"): a click after a lost answer finds its
-            // request approved, and the key already in there; it still finishes (third review,
-            // finding 1), so it skips the "no longer waiting" check.
-            if !deny && super::asks_for_this_app(&request) {
-                return super::unlock_with_old_key(&transport, &request)
-                    .map(|()| UNLOCKED)
-                    .map_err(Decided::Failed);
-            }
-            match super::card_request(&transport, &request.id) {
-                super::CardRequest::Waiting => {}
-                super::CardRequest::Moved(newer) => return Err(Decided::Moved(newer)),
-                super::CardRequest::Gone(why) => return Err(Decided::Gone(why)),
-            }
-            if deny {
-                super::deny_request(&transport, &request.id)
-            } else {
-                super::approve_request(&transport, &request).map(|()| {
-                    // One approval links both ways where this app owns the asking computer too.
-                    super::server_link_back::approve_link_back_too_in_background(
-                        transport.clone(),
-                        request.clone(),
-                        link_back_candidates,
-                    );
-                })
-            }
-            .map(|()| !UNLOCKED)
-            .map_err(Decided::Failed)
-        });
+        // Its notices say what to do before approving, so the card comes back while it waits.
+        let again = (!deny && request.action == SensitiveAction::MeshChange)
+            .then(|| (transport.clone(), request.clone()));
+        // A phone's ask to change the mesh: this app signs the change itself.
+        let decided = if !deny && request.action == SensitiveAction::MeshChange {
+            let machine = match &transport {
+                Transport::Local => None,
+                Transport::Remote(target) => Some(target.clone()),
+            };
+            let presence = super::plain::this_computer_requires_presence()
+                || super::plain::asks_presence_first(&transport);
+            let prompt = presence.then(|| super::plain::prompt_reason(&transport, &request));
+            let change = self.asked_mesh_change(&request, machine, prompt);
+            let executor = cx.background_executor().clone();
+            let waits = executor.spawn(async move { super::card_request(&transport, &request.id) });
+            cx.spawn(async move |_, _| {
+                match waits.await {
+                    super::CardRequest::Waiting => {}
+                    super::CardRequest::Moved(newer) => return Err(Decided::Moved(newer)),
+                    super::CardRequest::Gone(why) => return Err(Decided::Gone(why)),
+                }
+                let done = change.approve(&executor).await;
+                done.map(|()| !UNLOCKED).map_err(Decided::Failed)
+            })
+        } else {
+            cx.background_executor().spawn(async move {
+                // The unlock card ("Let this Mac in on …?"): a click after a lost answer finds its
+                // request approved, and the key already in there; it still finishes (third review,
+                // finding 1), so it skips the "no longer waiting" check.
+                if !deny && super::asks_for_this_app(&request) {
+                    return super::unlock_with_old_key(&transport, &request)
+                        .map(|()| UNLOCKED)
+                        .map_err(Decided::Failed);
+                }
+                match super::card_request(&transport, &request.id) {
+                    super::CardRequest::Waiting => {}
+                    super::CardRequest::Moved(newer) => return Err(Decided::Moved(newer)),
+                    super::CardRequest::Gone(why) => return Err(Decided::Gone(why)),
+                }
+                if deny {
+                    super::deny_request(&transport, &request.id)
+                } else {
+                    super::approve_request(&transport, &request).map(|()| {
+                        // One approval links both ways where this app owns the asking computer too.
+                        super::server_link_back::approve_link_back_too_in_background(
+                            transport.clone(),
+                            request.clone(),
+                            link_back_candidates,
+                        );
+                    })
+                }
+                .map(|()| !UNLOCKED)
+                .map_err(Decided::Failed)
+            })
+        };
         let machine_id = machine_id.map(str::to_string);
         cx.spawn(async move |this, cx| {
             let outcome = decided.await;
@@ -867,8 +893,32 @@ impl GhostexGpuiApp {
                         &error,
                         cx,
                     );
+                    if let Some((transport, request)) = again {
+                        this.owner_security_show_card_again(machine_id, transport, request, cx);
+                    }
                 }
             });
         })
+    }
+
+    fn owner_security_show_card_again(
+        &mut self,
+        machine_id: Option<String>,
+        transport: Transport,
+        request: ApprovalRequest,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let id = request.id.clone();
+        let waits = cx
+            .background_executor()
+            .spawn(async move { super::card_request(&transport, &id) });
+        cx.spawn(async move |this, cx| {
+            if matches!(waits.await, super::CardRequest::Waiting) {
+                let _ = this.update(cx, |this, cx| {
+                    this.owner_security_show_card(machine_id, request, cx);
+                });
+            }
+        })
+        .detach();
     }
 }

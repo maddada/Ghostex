@@ -195,7 +195,8 @@ fn notice_item(toast: &GpuiAppToast) -> NoticeModalItem {
             return NoticeModalItem {
                 id: toast.id.clone(),
                 tone: NoticeModalTone::Approval,
-                title: ask.question,
+                // Worded in packages/gx-protocol/src/plain_ask.rs; `message` is translated on the card.
+                title: ghostex_i18n::tr_sent(&ask.question),
                 message: ask.body,
                 source: Vec::new(),
                 action_label: Some("Approve".to_string()),
