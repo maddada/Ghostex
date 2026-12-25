@@ -418,7 +418,7 @@
  "After a delay": "延迟后",
  "After a long break the agent reads the whole chat again, so sending to a big chat offers to compact it first. Automatic goes by the size each agent compacts at by itself. For Claude that is 367K in a 1M chat. For the other agents it is 80% of theirs. Or pick a size, or Never.": "长时间中断后，智能体会重新读取整个聊天，因此向较大的聊天发送消息时会提示先压缩。“自动”以各智能体自行压缩的大小为准。对 Claude 来说，1M 聊天中是 367K。其他智能体则为各自大小的 80%。也可以选择一个大小，或选择“从不”。",
  "After any task finishes": "任何任务完成后",
- "After each reply in a Native chat, Claude guesses your next message: the empty chat box shows it as faint text (Tab puts it in the box), and the phone shows it as a pill above the chat box. Ghostex turns them on or off for its Claude chats, whatever Claude Code's own setting says. Turning it off hides them right away; turning it on applies to Claude sessions started or resumed after you change it.": "在原生聊天中，每次回复后 Claude 会猜测你的下一条消息：空聊天框中以浅色文字显示（按 Tab 放入聊天框），手机上则显示为聊天框上方的胶囊。无论 Claude Code 自己如何设置，Ghostex 都会为其 Claude 聊天开启或关闭此功能。关闭会立即隐藏；开启则应用于更改后启动或恢复的 Claude 会话。",
+ "After each reply in a Native chat, Claude guesses your next message: the empty chat box shows it as faint text (Tab puts it in the box). Ghostex turns them on or off for its Claude chats, whatever Claude Code's own setting says. Turning it off hides them right away; turning it on applies to Claude sessions started or resumed after you change it.": "在原生聊天中，每次回复后 Claude 会猜测你的下一条消息：空聊天框中以浅色文字显示（按 Tab 放入聊天框）。无论 Claude Code 自己如何设置，Ghostex 都会为其 Claude 聊天开启或关闭此功能。关闭会立即隐藏；开启则应用于更改后启动或恢复的 Claude 会话。",
  "After merge to main": "合并到 main 后",
  "After signing in to Grok Build again.": "重新登录 Grok Build 之后。",
  "After your approval": "经你批准后",

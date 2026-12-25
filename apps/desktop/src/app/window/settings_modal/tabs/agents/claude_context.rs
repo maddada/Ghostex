@@ -95,7 +95,7 @@ impl AgentsTab {
             PROMPT_SUGGESTIONS,
             RowSpec::new("Suggested prompts")
                 .description(
-                    "After each reply in a Native chat, Claude guesses your next message: the empty chat box shows it as faint text (Tab puts it in the box), and the phone shows it as a pill above the chat box. Ghostex turns them on or off for its Claude chats, whatever Claude Code's own setting says. Turning it off hides them right away; turning it on applies to Claude sessions started or resumed after you change it.",
+                    "After each reply in a Native chat, Claude guesses your next message: the empty chat box shows it as faint text (Tab puts it in the box). Ghostex turns them on or off for its Claude chats, whatever Claude Code's own setting says. Turning it off hides them right away; turning it on applies to Claude sessions started or resumed after you change it.",
                 )
                 .keyed(&values, PROMPT_SUGGESTIONS),
             values.bool(PROMPT_SUGGESTIONS),
