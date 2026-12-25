@@ -19,7 +19,7 @@ pub(crate) struct UnifiedCard {
     /// reuses.
     pub(crate) session: Arc<NativeSidebarSession>,
     pub(crate) row: Arc<SessionRow>,
-    /// The repository's icon, from whichever machine's project has one.
+    /// The repository's icon (gx-core unified_sidebar/repo_icon.rs picks whose).
     pub(crate) repo_icon: Option<ProjectMark>,
     pub(crate) repo_label: String,
     /// gx-core `RepoIdentity::key`: the group a pinned card is dragged within.

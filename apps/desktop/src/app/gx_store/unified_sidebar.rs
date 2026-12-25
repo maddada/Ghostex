@@ -208,7 +208,7 @@ pub(crate) struct UnifiedSidebarHost {
     /// Every repository the list knows, including what the filter and search keep off screen, for
     /// a drag to keep their places.
     all_repos: Vec<UnifiedFilterOption>,
-    /// Each repository's icon as last seen, for a chip whose sessions the filter has all hidden.
+    /// Each repository's icon as last seen, for a chip whose projects have all left the list.
     repo_icons: HashMap<String, ProjectMark>,
     /// The group the picker's launch goes to, set from the picker's pick as it launches.
     pub(crate) picker_target: Option<String>,
@@ -755,31 +755,22 @@ impl UnifiedSidebarHost {
         }
         self.all_repos.clone_from(&view.options.repos);
         let repo_menu_groups = repo_menu_groups(&view.options.repos, &self.lanes);
-        // One icon per repository: the first of its projects, on any machine, that has one.
-        let mut icons: HashMap<String, ProjectMark> = HashMap::new();
-        for row in view
-            .drafts
+        // One icon per repository, from the project gx-core picks for it (unified_sidebar/repo_icon.rs).
+        let icons: HashMap<String, ProjectMark> = view
+            .repo_icons
             .iter()
-            .chain(&view.pinned)
-            .chain(&view.active)
-            .chain(&view.working)
-            .chain(&view.snoozed)
-            .chain(&view.parked)
-        {
-            if icons.contains_key(&row.repo.key) {
-                continue;
-            }
-            let icon = self
-                .lanes
-                .get(&row.machine)
-                .and_then(|lane| lane.cached_groups.get(&row.group.core.group_id))
-                .and_then(|group| ProjectMark::of_context(group.project_context.as_ref()));
-            if let Some(icon) = icon {
-                icons.insert(row.repo.key.clone(), icon);
-            }
+            .filter_map(|(key, (machine, group_id))| {
+                let group = self.lanes.get(machine)?.cached_groups.get(group_id)?;
+                let icon = ProjectMark::of_context(group.project_context.as_ref())?;
+                Some((key.clone(), icon))
+            })
+            .collect();
+        for repo in &view.options.repos {
+            match icons.get(&repo.key) {
+                Some(icon) => self.repo_icons.insert(repo.key.clone(), icon.clone()),
+                None => self.repo_icons.remove(&repo.key),
+            };
         }
-        self.repo_icons
-            .extend(icons.iter().map(|(key, icon)| (key.clone(), icon.clone())));
         let repo_icons = filter
             .repos
             .iter()

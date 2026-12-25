@@ -20,7 +20,7 @@ use super::view::WorktreeView;
 use crate::project_docs::{
     order_projects_with_worktrees as order_items_with_worktrees, ProjectOrderItem,
 };
-use ghostex_gx_protocol::ProjectIconTile;
+use ghostex_gx_protocol::{project_letter, ProjectIconTile};
 
 /// What the projection knows about one project beside its daemon row.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -110,9 +110,8 @@ pub fn project_sidebar_icon_data_url(
     machine: &MachinePresentation,
     project_id: &str,
 ) -> Option<String> {
-    machine
-        .domain_project(project_id)
-        .and_then(project_icon_data_url)
+    chosen_icon_of(machine, project_id)
+        .and_then(|chosen| chosen.data_url)
         .or_else(|| {
             machine
                 .loaded()?
@@ -128,7 +127,47 @@ pub fn project_sidebar_icon_tile(
     machine: &MachinePresentation,
     project_id: &str,
 ) -> Option<ProjectIconTile> {
-    ProjectIconTile::read(machine.domain_project(project_id)?.get("identityIcon")?)
+    chosen_icon_of(machine, project_id)?.tile
+}
+
+/// What the user chose for a project in Edit Project.
+struct ChosenIcon {
+    data_url: Option<String>,
+    tile: Option<ProjectIconTile>,
+}
+
+impl ChosenIcon {
+    /// `None` while the project is on Automatic.
+    fn of(project: &Value) -> Option<Self> {
+        let chosen = Self {
+            data_url: project_icon_data_url(project),
+            tile: project.get("identityIcon").and_then(ProjectIconTile::read),
+        };
+        (chosen.data_url.is_some() || chosen.tile.is_some()).then_some(chosen)
+    }
+
+    /// The icon chosen for `parent`, as its worktrees' rows draw it.
+    ///
+    /// CDXC:Icons 2026-12-25 WHY: a worktree has no Edit Project of its own and shares only the logo gxserver finds in the main checkout, so without this it kept that logo after the user chose an icon for its project. The project's choice wins over whatever the worktree's own record holds. The phone does the same in apps/mobile/app/src/contract/mobileSummary/parseSummary.ts.
+    fn for_worktree_of(parent: &Value) -> Option<Self> {
+        let mut chosen = Self::of(parent)?;
+        if let Some(tile) = chosen.tile.as_mut().filter(|tile| tile.icon.is_none()) {
+            tile.letter = parent
+                .get("name")
+                .and_then(Value::as_str)
+                .map(project_letter);
+        }
+        Some(chosen)
+    }
+}
+
+/// The icon chosen for a project: a worktree's is its project's, when that has one.
+fn chosen_icon_of(machine: &MachinePresentation, project_id: &str) -> Option<ChosenIcon> {
+    let project = machine.domain_project(project_id)?;
+    string_field(project.get("worktree"), "parentProjectId")
+        .and_then(|parent_id| machine.domain_project(&parent_id))
+        .and_then(ChosenIcon::for_worktree_of)
+        .or_else(|| ChosenIcon::of(project))
 }
 
 /// `gpuiPresentationProjectIconDataUrl`: the user's attached image, else the stored data URL. A
@@ -322,6 +361,18 @@ pub(crate) fn build_project_meta(
                     ..ProjectOverlayPatch::default()
                 },
             );
+        }
+    }
+
+    for overlay in meta.overlays.values_mut() {
+        let chosen = overlay
+            .worktree
+            .as_ref()
+            .and_then(|worktree| machine.domain_project(&worktree.parent_project_id))
+            .and_then(ChosenIcon::for_worktree_of);
+        if let Some(chosen) = chosen {
+            overlay.icon_data_url = chosen.data_url;
+            overlay.icon_tile = chosen.tile;
         }
     }
 

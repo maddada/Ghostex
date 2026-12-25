@@ -78,6 +78,8 @@ pub struct ProjectIconTile {
     pub icon: Option<String>,
     /// `#rrggbb`; `None` is the sidebar's own letter colour.
     pub color: Option<String>,
+    /// The letter of another name than the row's own: a worktree shows its project's. Never stored.
+    pub letter: Option<String>,
 }
 
 impl ProjectIconTile {
@@ -100,7 +102,16 @@ impl ProjectIconTile {
                 .get("color")
                 .and_then(Value::as_str)
                 .and_then(project_icon_color),
+            letter: icon
+                .get("letter")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
         })
+    }
+
+    /// The letter it draws on the row of `name`.
+    pub fn letter_for(&self, name: &str) -> String {
+        self.letter.clone().unwrap_or_else(|| project_letter(name))
     }
 
     /// What [`Self::from_icon`] reads.
@@ -109,7 +120,7 @@ impl ProjectIconTile {
             Some(_) => "tabler",
             None => "letter",
         };
-        serde_json::json!({ "kind": kind, "icon": self.icon, "color": self.color })
+        serde_json::json!({ "kind": kind, "icon": self.icon, "color": self.color, "letter": self.letter })
     }
 }
 

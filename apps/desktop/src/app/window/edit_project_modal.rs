@@ -290,6 +290,7 @@ impl GpuiEditProjectModalWindow {
                 tile.map(|icon| ProjectIconTile {
                     icon,
                     color: self.color.clone(),
+                    letter: None,
                 })
                 .as_ref(),
                 &self.trimmed_name(cx),

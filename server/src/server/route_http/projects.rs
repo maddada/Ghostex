@@ -469,6 +469,14 @@ pub(super) async fn route_projects_http(
                 let current = repository.get_project(&project_id)?.ok_or_else(|| {
                     DomainStateError::not_found(format!("Project {project_id} does not exist."))
                 })?;
+                if let Some(owner) = crate::project_icon::chosen::worktree_project(repository, &current)? {
+                    let name = |project: &Value| project["name"].as_str().unwrap_or_default().to_string();
+                    return Err(DomainStateError::bad_request(format!(
+                        "{} is a worktree and shows the icon of its project. Change the icon of {} instead.",
+                        name(&current),
+                        name(&owner),
+                    )));
+                }
                 let icon = crate::project_icon::chosen::identity_icon_with(
                     current.get("identityIcon"),
                     params.get("icon").unwrap_or(&Value::Null),
@@ -503,6 +511,7 @@ pub(super) async fn route_projects_http(
                 let project = repository.get_project(&project_id)?.ok_or_else(|| {
                     DomainStateError::not_found(format!("Project {project_id} does not exist."))
                 })?;
+                let owner = crate::project_icon::chosen::worktree_project(repository, &project)?;
                 let (source, changed) = crate::project_icon::look_again(&project);
                 if changed {
                     schedule_presentation_project_delta(
@@ -516,7 +525,11 @@ pub(super) async fn route_projects_http(
                 Ok(json!({
                     "projectId": project_id,
                     "name": project.get("name"),
-                    "icon": project.get("identityIcon").and_then(|icon| icon.get("icon")),
+                    "icon": owner
+                        .as_ref()
+                        .unwrap_or(&project)
+                        .get("identityIcon")
+                        .and_then(|icon| icon.get("icon")),
                     "source": source,
                     "discoveredIconDataUrl": crate::project_icon::project_icon_key(&project)
                         .and_then(|path| crate::project_icon::published_project_icon_data_url(&path)),

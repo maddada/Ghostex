@@ -1,7 +1,7 @@
 //! The icon a user gives a project, as the `identityIcon` gxserver stores.
 //! SEE-ALSO: packages/gx-protocol/src/project_icon.rs (the format, and why a picture of every choice is stored).
 
-use crate::domain::DomainStateError;
+use crate::domain::{DomainRepository, DomainStateError};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use ghostex_gx_protocol::{project_icon_color, project_icon_id, project_letter, ProjectIconTile};
 use serde_json::{json, Map, Value};
@@ -68,6 +68,18 @@ pub(crate) fn identity_icon_with(
     }
     draw_into(&mut next, icon, name);
     Ok(Value::Object(next))
+}
+
+/// The project whose icon `project` shows because it is that project's worktree
+/// (gx-core sidebar_view/projects.rs `for_worktree_of`).
+pub(crate) fn worktree_project(
+    repository: &DomainRepository<'_>,
+    project: &Value,
+) -> Result<Option<Value>, DomainStateError> {
+    match project["worktree"]["parentProjectId"].as_str() {
+        Some(parent) if !parent.trim().is_empty() => repository.get_project(parent.trim()),
+        _ => Ok(None),
+    }
 }
 
 /// The `identityIcon` to store with a project's new name: a chosen letter follows it. `None` when

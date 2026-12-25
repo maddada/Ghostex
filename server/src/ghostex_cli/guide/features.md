@@ -1407,7 +1407,7 @@ Xcode, Tauri, Electron or Expo app's), or else the first letter of its name on c
 In Edit Project, pick Letter, Icon (59 to choose from) or Picture (your own file)
 instead, with a color for a letter or icon. Automatic goes back to the found logo and says which file it is;
 Look again finds one you just added. The icon is the same in every list and on
-the phone, and nothing in the project's folder changes. From the CLI:
+the phone, the project's worktrees show it too, and nothing in the project's folder changes. From the CLI:
 `ghostex project-icon --project-id <id>` with `automatic`, `letter`, an icon's name
 such as `rocket`, or `--picture <file>`, and `--color <#rrggbb>`; with nothing it
 looks again and says what it found.

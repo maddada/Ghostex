@@ -86,7 +86,9 @@ pub(crate) fn glass_tile(
     };
     let content = match icon {
         Some(asset) => modal_icon(asset, 12.0 * unit, ink.into()).into_any_element(),
-        None => project_letter(name).into_any_element(),
+        None => tile
+            .map_or_else(|| project_letter(name), |tile| tile.letter_for(name))
+            .into_any_element(),
     };
     div()
         .size(px(size))
