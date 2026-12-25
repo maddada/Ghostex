@@ -384,7 +384,9 @@ impl ChatAppearance {
             self.card_row = control;
         }
         if let Some(menu) = role("menu") {
-            self.menu = menu;
+            // Laid over the menus' own colour, as on the sidebar's menus
+            // (`titlebar_popup_menu_background`): a see-through role value still gives a solid menu.
+            self.menu = self.menu.blend(menu);
         }
         self.ring = theme_role_or("focusRing", light, self.ring);
         if let Some(message) = text_roles.user_message {
