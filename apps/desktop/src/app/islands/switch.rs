@@ -304,7 +304,8 @@ impl GhostexGpuiApp {
             ..
         } = &mut self.islands;
         let lanes = saved::lanes_from(saved, contents, lanes);
-        let stage = cx.new(|_| IslandsStage::new(lanes));
+        let app = cx.weak_entity();
+        let stage = cx.new(|_| IslandsStage::new(app, lanes));
         cx.subscribe(&stage, |this, _, _: &StageChanged, cx| {
             this.islands_reconcile(cx);
         })
