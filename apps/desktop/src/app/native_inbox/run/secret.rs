@@ -121,6 +121,7 @@ impl InboxPage {
     /// Saving or declining closes the request; a reply leaves it open.
     fn send_run_secret(&mut self, answer: Value, cx: &mut Context<Self>) {
         let settles = answer["type"] != "reply";
+        let replied = text(&answer, "text").to_string();
         let Some(run) = self.run(cx) else { return };
         let Some((on, row)) = self.run_item(&run) else {
             return;
@@ -159,8 +160,15 @@ impl InboxPage {
                     }
                     (Ok(()), Some(secret)) => {
                         secret.busy = false;
-                        this.run_view.drafts.remove(&key);
-                        this.run_view.reply = None;
+                        // Words written since then stay.
+                        let sent = |words: &str| words.trim() == replied;
+                        if this.run_view.drafts.get(&key).is_some_and(|own| sent(own)) {
+                            this.run_view.drafts.remove(&key);
+                        }
+                        let open = this.run_view.reply.as_ref();
+                        if open.is_some_and(|reply| sent(&reply.input.read(cx).value())) {
+                            this.run_view.reply = None;
+                        }
                     }
                     (Err(words), Some(secret)) => {
                         secret.busy = false;

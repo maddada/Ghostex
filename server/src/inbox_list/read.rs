@@ -440,6 +440,20 @@ fn grouped(
     marks
         .refused
         .retain(|_, (at, _)| at.elapsed() < REFUSAL_SHOWN);
+    // Where a request is listed under the thread that asked: in the chat it is forwarded to.
+    let mut forwarded: Vec<(&str, &str)> = Vec::new();
+    for seen in seen {
+        let items = kept.get(&seen.key).and_then(|kept| kept.items.as_ref());
+        for item in items
+            .and_then(|items| items["pings"].as_array())
+            .into_iter()
+            .flatten()
+        {
+            if item["secret"]["forwarded"] == true {
+                forwarded.push((&seen.key.0, text(item, "id")));
+            }
+        }
+    }
     let mut count = 0;
     let mut listed = Vec::new();
     for (project_id, name) in projects {
@@ -481,7 +495,19 @@ fn grouped(
             }
         }
         pings.extend(saved.remove(project_id).unwrap_or_default());
-        list_secrets_once(&mut pings);
+        // A linked session keeps its own rows here, and its request shows in its Lead's chat too,
+        // maybe in another project: only that row stays, unless its project is not looked at.
+        pings.retain(|item| {
+            item["kind"] != "secret"
+                || item["secret"]["forwarded"] == true
+                || !forwarded.iter().any(|(project, id)| {
+                    *id == text(item, "id")
+                        && (project == project_id
+                            || projects.iter().any(|(listed, _)| listed == project)
+                                && !choice.muted.contains(*project)
+                                && !choice.left_out.contains(*project))
+                })
+        });
         let known = muted || left_out;
         if pings.is_empty() && finished.is_empty() && snoozed.is_empty() && !known {
             continue;
@@ -517,21 +543,6 @@ fn ping_order(item: &Value) -> (bool, i64) {
         at.map_or(i64::MIN, |at| -at)
     };
     (!secret, order)
-}
-
-/// A session linked under a Lead chat keeps its own rows here, and its secret request shows in the
-/// Lead's chat too: the row that names the asking thread stays.
-fn list_secrets_once(pings: &mut Vec<Value>) {
-    let named: Vec<Value> = pings
-        .iter()
-        .filter(|item| item["secret"]["forwarded"] == true)
-        .map(|item| item["id"].clone())
-        .collect();
-    pings.retain(|item| {
-        item["kind"] != "secret"
-            || item["secret"]["forwarded"] == true
-            || !named.contains(&item["id"])
-    });
 }
 
 /// What a row offered when it was shown, sent back with the answer to it.

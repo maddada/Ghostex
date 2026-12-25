@@ -408,8 +408,12 @@ const REPLY_PICKUP: Duration = Duration::from_secs(5);
 /// How long an agent that is off reading a reply has to come back for the answer that followed it.
 const ANSWER_PICKUP: Duration = Duration::from_secs(30);
 
-/// Sends `text` to the agent that asked, as the user's own message in its chat.
-async fn tell_agent(state: &Arc<AppState>, project_id: &str, session_id: &str, text: &str) {
+/// How often words for the agent's chat are tried when its chat does not take them.
+const TELL_TRIES: usize = 5;
+
+/// Sends `text` to the agent that asked, as the user's own message in its chat. Whether the chat
+/// took it.
+async fn tell_agent(state: &Arc<AppState>, project_id: &str, session_id: &str, text: &str) -> bool {
     let body = json!({
         "params": {
             "projectId": project_id,
@@ -418,13 +422,16 @@ async fn tell_agent(state: &Arc<AppState>, project_id: &str, session_id: &str, t
             "sendRequestId": uuid::Uuid::new_v4().to_string(),
         }
     });
-    let _ = crate::session_chat_send::handle_send_session_chat_message_http(
+    crate::session_chat_send::handle_send_session_chat_message_http(
         state,
         "/api/sendSessionChatMessage".to_string(),
         uuid::Uuid::new_v4().to_string(),
         &body,
     )
-    .await;
+    .await
+    .response
+    .status()
+    .is_success()
 }
 
 /// The user's words back to the agent that asked, with the request still open.
@@ -465,12 +472,18 @@ async fn reply(
     republish(state, &project_id, &session_id, forwarded.as_ref()).await;
     let (state, sent) = (state.clone(), id.clone());
     tokio::spawn(async move {
-        tokio::time::sleep(REPLY_PICKUP).await;
-        if let Some((label, words)) = store::take_unheard_reply(&sent) {
+        for _ in 0..TELL_TRIES {
+            tokio::time::sleep(REPLY_PICKUP).await;
+            let Some((label, words)) = store::take_unheard_reply(&sent) else {
+                return;
+            };
             let text = format!(
                 "About your secret request \"{label}\": {words}\n\n(The card is still open. Run the same `ghostex secret request` again to wait for the answer.)"
             );
-            tell_agent(&state, &project_id, &session_id, &text).await;
+            if tell_agent(&state, &project_id, &session_id, &text).await {
+                return;
+            }
+            store::return_unheard_reply(&sent, words);
         }
     });
     Ok(json!({ "requestId": id, "ok": true }))
@@ -628,14 +641,19 @@ async fn answer(
         let (state, id) = (state.clone(), id.clone());
         let (project_id, session_id) = republish_owner;
         tokio::spawn(async move {
-            tokio::time::sleep(ANSWER_PICKUP).await;
-            if let Some((label, status)) = store::unheard_answer(&id) {
+            for _ in 0..TELL_TRIES {
+                tokio::time::sleep(ANSWER_PICKUP).await;
+                let Some((label, status)) = store::unheard_answer(&id) else {
+                    return;
+                };
                 let text = if status == SecretRequestStatus::Saved {
                     format!("I saved \"{label}\". Run the same `ghostex secret request` again to get its file.")
                 } else {
                     format!("I declined \"{label}\". Carry on without it.")
                 };
-                tell_agent(&state, &project_id, &session_id, &text).await;
+                if tell_agent(&state, &project_id, &session_id, &text).await {
+                    return;
+                }
             }
         });
     }

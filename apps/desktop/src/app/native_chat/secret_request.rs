@@ -370,8 +370,8 @@ impl NativeChatView {
     ///
     /// CDXC:Secrets 2026-12-25 WHY:
     /// A request that arrives while the pointer is over the Inbox waits behind its "N new" pill
-    /// (inbox_hold.rs). It has no field until it shows, or it would take the keyboard for a field
-    /// nobody sees.
+    /// (inbox_hold.rs). It has no field until it shows there or in Catch up, or it would take the
+    /// keyboard for a field nobody sees.
     pub(super) fn prepare_secret_requests(
         &mut self,
         inbox_shown: bool,
@@ -421,7 +421,10 @@ impl NativeChatView {
         } else {
             Vec::new()
         };
-        let shown = requests(&self.inbox_rows_shown().0);
+        let mut shown = requests(&self.inbox_rows_shown().0);
+        shown.extend(requests(std::slice::from_ref(
+            &self.inbox_catch_up()["ask"]["row"],
+        )));
         for card in cards.iter().filter(|card| card["open"] == true) {
             let id = text(card, "id");
             if self.secret_request_inputs.in_inbox.contains(&id) && !shown.contains(&id) {

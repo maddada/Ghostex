@@ -713,6 +713,12 @@ pub fn settle(state: &mut ChatState, request_id: u64, answer: Result<&Value, Str
             .insert(call.id.clone(), call.kind.clone());
         state.core.request_publish();
     }
+    if answer.is_ok() && call.kind == "reply" {
+        // An earlier reply that failed while this one was on its way.
+        if panels.secret_request_errors.remove(&call.id).is_some() {
+            state.core.request_publish();
+        }
+    }
     if let Err(message) = answer {
         if matches!(call.kind.as_str(), "dismiss" | "decline") {
             panels.secret_request_optimistic_closed.remove(&call.id);

@@ -165,9 +165,17 @@ struct SecretRequest {
 }
 
 impl SecretRequest {
-    /// Ended by a Decline the agent has not heard of, because it was off reading a reply.
+    /// Saved or declined while the agent was off reading a reply, and it has not heard of it yet.
+    fn answered_unheard(&self) -> bool {
+        matches!(
+            self.status,
+            SecretRequestStatus::Saved | SecretRequestStatus::Declined
+        ) && self.asks_again
+            && !self.collected
+    }
+
     fn declined_unheard(&self) -> bool {
-        self.status == SecretRequestStatus::Declined && self.asks_again && !self.collected
+        self.status == SecretRequestStatus::Declined && self.answered_unheard()
     }
 }
 
@@ -520,7 +528,7 @@ pub(crate) fn create(input: NewSecretRequest) -> Result<CreatedSecretRequest, Se
     let key = label_key(&label);
     let deadline = now + timeout.as_millis() as i64;
     if let Some(open) = registry.requests.values_mut().find(|request| {
-        (request.status == SecretRequestStatus::Pending || request.declined_unheard())
+        (request.status == SecretRequestStatus::Pending || request.answered_unheard())
             && request.project_id == input.project_id
             && request.session_id == input.session_id
             && label_key(&request.label) == key
@@ -910,7 +918,10 @@ pub(crate) fn reply(
         .expires_at_ms
         .max(now + AFTER_REPLY.as_millis() as i64);
     request.last_reply = Some(text.clone());
-    request.reply_out = Some(text);
+    // One still on its way to the agent goes with this one.
+    let earlier = request.reply_out.take().filter(|_| !request.reply_handed);
+    request.reply_out =
+        Some(earlier.map_or(text.clone(), |earlier| format!("{earlier}\n\n{text}")));
     request.reply_handed = false;
     request.asks_again = true;
     drop(registry);
@@ -929,18 +940,24 @@ pub(crate) fn take_unheard_reply(id: &str) -> Option<(String, String)> {
     Some((request.label.clone(), text))
 }
 
+/// Puts back what [`take_unheard_reply`] gave when it did not reach the agent.
+pub(crate) fn return_unheard_reply(id: &str, text: String) {
+    if let Some(request) = registry().requests.get_mut(id) {
+        let later = request.reply_out.take().filter(|_| !request.reply_handed);
+        request.reply_out = Some(later.map_or(text.clone(), |later| format!("{text}\n\n{later}")));
+        request.reply_handed = false;
+    }
+    REGISTRY.1.notify_all();
+}
+
 /// The label of a request that was saved or declined while its agent was off reading a reply, and
 /// how it ended, as long as no CLI has come back for it.
 pub(crate) fn unheard_answer(id: &str) -> Option<(String, SecretRequestStatus)> {
     let registry = registry();
     let request = registry.requests.get(id)?;
-    (request.asks_again
-        && !request.collected
-        && matches!(
-            request.status,
-            SecretRequestStatus::Saved | SecretRequestStatus::Declined
-        ))
-    .then(|| (request.label.clone(), request.status))
+    request
+        .answered_unheard()
+        .then(|| (request.label.clone(), request.status))
 }
 
 /// Waits up to `max_wait` for an answer and counts as the CLI still being there. A saved

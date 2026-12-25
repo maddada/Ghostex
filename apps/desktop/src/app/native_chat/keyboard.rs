@@ -266,6 +266,11 @@ impl NativeChatView {
                 .chain(self.note_input.iter())
                 .chain(self.form_inputs.values().map(|entry| &entry.input))
                 .chain(self.board.topic_edit.iter().map(|(input, _)| input))
+                // Everything but Escape typed in a private field is the secret's.
+                .chain(
+                    self.secret_fields()
+                        .filter(|_| event.keystroke.key != "escape"),
+                )
                 .any(|input| input.read(cx).focus_handle(cx).is_focused(window));
         if !draft_typed && !other_field_focused && self.inbox_catch_up_key_down(event, window, cx) {
             cx.stop_propagation();
