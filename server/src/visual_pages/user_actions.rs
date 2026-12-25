@@ -16,7 +16,12 @@
 //! - Never sets `answeredAt` on Ask for changes (preserves `draft` for `draft_carry` when the
 //!   agent runs `ghostex show --replaces <id>`) and never fires `AfterApproval` standing rules.
 
-use std::{path::Path, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, OnceLock},
+    time::Duration,
+};
 
 use axum::{
     body::{to_bytes, Body},
@@ -51,6 +56,193 @@ const CLOSING_NOTES: &str = "Additional notes";
 const WITHDRAW_UNDO_WINDOW_MS: i64 = 10_000;
 const WITHDRAW_UNDO_GRACE_MS: i64 = 1_500;
 pub(super) const CHANGE_DELIVERY_PREFIX: &str = "visual-page-change-";
+
+#[derive(Default)]
+struct ChangeRequestIndex {
+    hydrated: bool,
+    /// Page IDs with an active `changeRequest`, mapped to the highest `requestedAtMs` observed
+    /// so a stale prune/clear can never erase a concurrently-created newer change request.
+    pages: HashMap<String, i64>,
+}
+
+#[derive(Default)]
+struct DirChangeRequestState {
+    /// Serializes the one-time startup/lazy hydration scan without holding `inner` across disk I/O.
+    hydrate_lock: Mutex<()>,
+    inner: Mutex<ChangeRequestIndex>,
+}
+
+fn change_request_states() -> &'static Mutex<HashMap<PathBuf, Arc<DirChangeRequestState>>> {
+    static STATES: OnceLock<Mutex<HashMap<PathBuf, Arc<DirChangeRequestState>>>> = OnceLock::new();
+    STATES.get_or_init(Default::default)
+}
+
+fn dir_change_request_state(state_dir: &Path) -> Arc<DirChangeRequestState> {
+    let mut guard = change_request_states()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    Arc::clone(
+        guard
+            .entry(state_dir.to_path_buf())
+            .or_insert_with(|| Arc::new(DirChangeRequestState::default())),
+    )
+}
+
+fn note_active_change_request(state_dir: &Path, page_id: &str, requested_at_ms: i64) {
+    let dir_state = dir_change_request_state(state_dir);
+    let mut guard = dir_state
+        .inner
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    guard
+        .pages
+        .entry(page_id.to_string())
+        .and_modify(|prev| *prev = (*prev).max(requested_at_ms))
+        .or_insert(requested_at_ms);
+}
+
+fn forget_active_change_request(
+    state_dir: &Path,
+    page_id: &str,
+    up_to_requested_at_ms: Option<i64>,
+) {
+    let dir_state = dir_change_request_state(state_dir);
+    let mut guard = dir_state
+        .inner
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    match up_to_requested_at_ms {
+        Some(ms) => {
+            if guard.pages.get(page_id).is_some_and(|&stored| stored <= ms) {
+                guard.pages.remove(page_id);
+            }
+        }
+        None => {
+            guard.pages.remove(page_id);
+        }
+    }
+}
+
+/// Scans `visual-pages/*.json` once to hydrate active `changeRequest` IDs (and optionally
+/// pending user withdrawals at startup), skipping JSON parsing on records whose bytes contain
+/// neither key.
+fn scan_visual_pages_for_index(
+    state_dir: &Path,
+    collect_withdrawals: bool,
+) -> (Vec<(String, String, i64)>, HashMap<String, i64>) {
+    let pages_dir = visual_pages_dir(state_dir);
+    let Ok(entries) = std::fs::read_dir(&pages_dir) else {
+        return (Vec::new(), HashMap::new());
+    };
+    let mut withdrawals = Vec::new();
+    let mut change_requests = HashMap::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|s| s.to_str()) != Some("json") {
+            continue;
+        }
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if !is_page_id(stem) {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue;
+        };
+        if let Ok(text) = std::str::from_utf8(&bytes) {
+            let has_cr = text.contains("\"changeRequest\"");
+            let has_w = collect_withdrawals && text.contains("\"withdrawn\"");
+            if !has_cr && !has_w {
+                continue;
+            }
+        }
+        let Ok(record) = serde_json::from_slice::<Value>(&bytes) else {
+            continue;
+        };
+        if let Some(cr) = record.get("changeRequest").and_then(Value::as_object) {
+            let req_ms = cr.get("requestedAtMs").and_then(Value::as_i64).unwrap_or(0);
+            change_requests.insert(stem.to_string(), req_ms);
+        }
+        if collect_withdrawals {
+            if let Some(w) = record.get("withdrawn").and_then(Value::as_object) {
+                if w.get("by").and_then(Value::as_str) == Some("user")
+                    && w.get("notifiedAt").is_none_or(Value::is_null)
+                {
+                    let token = w
+                        .get("undoToken")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string();
+                    let until = w.get("undoUntilMs").and_then(Value::as_i64).unwrap_or(0);
+                    withdrawals.push((stem.to_string(), token, until));
+                }
+            }
+        }
+    }
+    (withdrawals, change_requests)
+}
+
+fn active_change_request_candidates(state_dir: &Path) -> Vec<(String, i64)> {
+    let dir_state = dir_change_request_state(state_dir);
+    {
+        let guard = dir_state
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if guard.hydrated {
+            if guard.pages.is_empty() {
+                return Vec::new();
+            }
+            return guard
+                .pages
+                .iter()
+                .map(|(id, &ms)| (id.clone(), ms))
+                .collect();
+        }
+    }
+    let _hydrate_guard = dir_state
+        .hydrate_lock
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    {
+        let guard = dir_state
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if guard.hydrated {
+            if guard.pages.is_empty() {
+                return Vec::new();
+            }
+            return guard
+                .pages
+                .iter()
+                .map(|(id, &ms)| (id.clone(), ms))
+                .collect();
+        }
+    }
+    let (_, scanned) = scan_visual_pages_for_index(state_dir, false);
+    let mut guard = dir_state
+        .inner
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    for (id, req_ms) in scanned {
+        guard
+            .pages
+            .entry(id)
+            .and_modify(|prev| *prev = (*prev).max(req_ms))
+            .or_insert(req_ms);
+    }
+    guard.hydrated = true;
+    if guard.pages.is_empty() {
+        return Vec::new();
+    }
+    guard
+        .pages
+        .iter()
+        .map(|(id, &ms)| (id.clone(), ms))
+        .collect()
+}
 
 fn withdraw_undo_window_ms() -> i64 {
     std::env::var("GXSERVER_TEST_WITHDRAW_UNDO_MS")
@@ -464,6 +656,9 @@ pub(crate) fn hydrate_page_resource_entry(root_dir: &Path, entry: &mut ResourceE
         .map(str::to_string);
     if entry.status == "waiting" {
         entry.updating = parse_change_request(&record);
+        if let Some(ref info) = entry.updating {
+            note_active_change_request(root_dir, &entry.id, info.requested_at_ms);
+        }
     } else {
         entry.updating = None;
     }
@@ -625,6 +820,7 @@ fn withdraw_page_sync(state: &AppState, id: &str) -> Result<WithdrawOutcome, Dom
         message: "Could not withdraw this page.".to_string(),
     })?;
 
+    forget_active_change_request(dir, id, None);
     retire::remember_retired(id);
     if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
         let chats = chats_for_page(&db, id, &updated);
@@ -900,44 +1096,25 @@ pub(crate) fn resume_pending_withdrawals(state: Arc<AppState>) {
 }
 
 fn scan_pending_withdrawals(state_dir: &Path) -> Vec<(String, String, i64)> {
-    let pages_dir = visual_pages_dir(state_dir);
-    let Ok(entries) = std::fs::read_dir(&pages_dir) else {
-        return Vec::new();
-    };
-    let mut found = Vec::new();
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.extension().and_then(|s| s.to_str()) != Some("json") {
-            continue;
-        }
-        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
-            continue;
-        };
-        if !is_page_id(stem) {
-            continue;
-        }
-        let Ok(bytes) = std::fs::read(&path) else {
-            continue;
-        };
-        let Ok(record) = serde_json::from_slice::<Value>(&bytes) else {
-            continue;
-        };
-        let Some(w) = record.get("withdrawn").and_then(Value::as_object) else {
-            continue;
-        };
-        if w.get("by").and_then(Value::as_str) == Some("user")
-            && w.get("notifiedAt").is_none_or(Value::is_null)
-        {
-            let token = w
-                .get("undoToken")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
-            let until = w.get("undoUntilMs").and_then(Value::as_i64).unwrap_or(0);
-            found.push((stem.to_string(), token, until));
-        }
+    let dir_state = dir_change_request_state(state_dir);
+    let _hydrate_guard = dir_state
+        .hydrate_lock
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let (withdrawals, change_requests) = scan_visual_pages_for_index(state_dir, true);
+    let mut guard = dir_state
+        .inner
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    for (id, req_ms) in change_requests {
+        guard
+            .pages
+            .entry(id)
+            .and_modify(|prev| *prev = (*prev).max(req_ms))
+            .or_insert(req_ms);
     }
-    found
+    guard.hydrated = true;
+    withdrawals
 }
 
 /// `POST /api/requestVisualPageChanges` `{ pageId, note, draft?, pickedSoFar? }` (owner-only RPC).
@@ -1269,6 +1446,7 @@ fn prepare_change_request_sync(
             .and_then(|record| taken(&record))
             .ok_or_else(|| conflict("Could not record the change request on this page."));
     };
+    note_active_change_request(dir, id, req_ms);
 
     // Move coordinator work item back to In progress and note an Updating coming page.
     let chats = chats_for_page(&db, id, &updated);
@@ -1524,6 +1702,9 @@ pub(super) async fn deliver_change_once(
 /// Auto-clears stuck `Updating` (`changeRequest`) state on pages whose target session finished a
 /// turn after `requestedAtMs` without publishing a replacement (mirrors `coming_pages.rs`
 /// `"stopped"` handling so `In progress` never stays stuck forever).
+///
+/// Uses the in-memory active `changeRequest` index so turn ends do zero directory walks and zero
+/// file reads when no change request is active (the common case).
 pub(crate) fn clear_stale_change_requests_for_session(
     state: &AppState,
     project_id: &str,
@@ -1533,29 +1714,21 @@ pub(crate) fn clear_stale_change_requests_for_session(
     let Some(assistant_ms) = latest_assistant_ms else {
         return;
     };
+    let dir = &state.paths.root_dir;
+    let candidates = active_change_request_candidates(dir);
+    if candidates.is_empty() {
+        return;
+    }
     let target_ref = format!("{}:{project_id}:{session_id}", state.metadata.server_id);
     let now = now_ms();
-    let dir = &state.paths.root_dir;
-    let pages_dir = visual_pages_dir(dir);
-    let Ok(entries) = std::fs::read_dir(&pages_dir) else {
-        return;
-    };
     let mut cleared_chats: Vec<(String, String)> = Vec::new();
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.extension().and_then(|s| s.to_str()) != Some("json") {
-            continue;
-        }
-        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
-            continue;
-        };
-        if !is_page_id(stem) {
-            continue;
-        }
-        let Some(record) = read_record_shared(dir, stem) else {
+    for (stem, tracked_ms) in candidates {
+        let Some(record) = read_record_shared(dir, &stem) else {
+            forget_active_change_request(dir, &stem, Some(tracked_ms));
             continue;
         };
         let Some(cr) = record.get("changeRequest").and_then(Value::as_object) else {
+            forget_active_change_request(dir, &stem, Some(tracked_ms));
             continue;
         };
         if cr.get("targetRef").and_then(Value::as_str) != Some(target_ref.as_str()) {
@@ -1572,7 +1745,7 @@ pub(crate) fn clear_stale_change_requests_for_session(
         if super::change_send::is_on_its_way(&record, req_ms) {
             continue;
         }
-        let cleared = update_record(dir, stem, |rec| {
+        let cleared = update_record(dir, &stem, |rec| {
             let current_req = rec
                 .pointer("/changeRequest/requestedAtMs")
                 .and_then(Value::as_i64);
@@ -1583,8 +1756,9 @@ pub(crate) fn clear_stale_change_requests_for_session(
             Some(rec.clone())
         });
         if let Some(rec) = cleared {
+            forget_active_change_request(dir, &stem, Some(req_ms));
             if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
-                for chat in chats_for_page(&db, stem, &rec) {
+                for chat in chats_for_page(&db, &stem, &rec) {
                     if !cleared_chats.contains(&chat) {
                         cleared_chats.push(chat);
                     }

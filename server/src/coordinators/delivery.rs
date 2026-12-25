@@ -1,12 +1,17 @@
 //! Whether a message a coordinator handed to one of its threads reached it: the text helpers the
 //! CLI and the supervisor share, and the supervisor's transcript check.
 
-use std::path::PathBuf;
+use std::fs::File;
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use crate::session_chat::{SessionChatBlock, SessionChatRole, SessionChatSource};
-use crate::session_chat_tail::SessionChatTailPage;
+use crate::session_chat::{
+    read_exact_at, read_incremental_transcript_messages, read_transcript_file_version,
+    session_chat_line_decoder, SessionChatBlock, SessionChatIncrementalState, SessionChatMessage,
+    SessionChatRole, SessionChatSource, SessionChatTranscriptAgent, TranscriptFileVersion,
+};
+use crate::session_chat_tail::{find_last_complete_line_end, SessionChatTailPage};
 
 /// The start of a pending message kept on the thread: enough for the needle and for the excerpt
 /// an "undelivered" report quotes.
@@ -14,9 +19,11 @@ pub const COORDINATOR_PENDING_MESSAGE_MAX_CHARS: usize = 300;
 /// A thread's transcript is written on gxserver's own machine, so only the gap between taking
 /// the send time and the agent writing its row needs covering.
 const DELIVERY_CLOCK_SLACK_MS: i64 = 5_000;
-/// Transcript rows read per page, and the most pages one check reads back to the send.
+/// Transcript rows read per page, and the most pages one initial check reads back to the send.
 const DELIVERY_PAGE_ROWS: usize = 100;
 const DELIVERY_MAX_PAGES: usize = 20;
+/// Bytes compared before `checked_offset` to detect an in-place rewrite.
+const CURSOR_FINGERPRINT_BYTES: u64 = 64;
 
 pub use ghostex_gx_protocol::agent_message_delivery::{delivery_needles, normalize_delivery_text};
 
@@ -59,8 +66,114 @@ pub fn pending_message_excerpt(body: &str) -> String {
         .collect()
 }
 
+/// Monotonic forward scan progress for one watched delivery against a recipient transcript file.
+///
+/// After the initial bounded backward check, subsequent ticks either short-circuit on an unchanged
+/// `(identity, size, mtime_ms, ctime_ms)` with zero reads, or scan only newly appended bytes from
+/// `checked_offset` forward instead of re-reading up to 20 pages backward every 4 seconds.
+#[derive(Debug, Clone, Default)]
+pub struct DeliveryScanCursor {
+    initialized: bool,
+    path: PathBuf,
+    identity: String,
+    /// Byte offset up to which complete `\n`-terminated lines have been inspected.
+    checked_offset: u64,
+    /// Last verified file version when `checked_offset` was confirmed; matching it skips opening
+    /// the transcript altogether.
+    last_size: u64,
+    last_mtime_ms: i128,
+    last_ctime_ms: i128,
+    /// Up to `CURSOR_FINGERPRINT_BYTES` bytes ending at `checked_offset`, to detect in-place
+    /// rewrites without shrinking the file.
+    tail_fingerprint: Vec<u8>,
+}
+
+impl DeliveryScanCursor {
+    fn is_unchanged(&self, path: &Path, version: &TranscriptFileVersion) -> bool {
+        self.initialized
+            && self.path == path
+            && self.identity == version.identity
+            && self.checked_offset <= version.size
+            && self.last_size == version.size
+            && self.last_mtime_ms == version.mtime_ms
+            && self.last_ctime_ms == version.ctime_ms
+    }
+
+    fn can_continue_forward(
+        &self,
+        path: &Path,
+        version: &TranscriptFileVersion,
+        file: &File,
+    ) -> bool {
+        if !self.initialized
+            || self.path != path
+            || self.identity != version.identity
+            || self.checked_offset > version.size
+        {
+            return false;
+        }
+        if self.checked_offset == 0 {
+            return self.tail_fingerprint.is_empty();
+        }
+        read_tail_fingerprint(file, self.checked_offset)
+            .is_ok_and(|bytes| bytes == self.tail_fingerprint)
+    }
+
+    fn record(
+        &mut self,
+        path: &Path,
+        identity: &str,
+        checked_offset: u64,
+        last_version: Option<&TranscriptFileVersion>,
+        tail_fingerprint: Vec<u8>,
+    ) {
+        self.initialized = true;
+        self.path = path.to_path_buf();
+        self.identity = identity.to_string();
+        self.checked_offset = checked_offset;
+        match last_version {
+            Some(version) => {
+                self.last_size = version.size;
+                self.last_mtime_ms = version.mtime_ms;
+                self.last_ctime_ms = version.ctime_ms;
+            }
+            None => {
+                self.last_size = checked_offset;
+                self.last_mtime_ms = 0;
+                self.last_ctime_ms = 0;
+            }
+        }
+        self.tail_fingerprint = tail_fingerprint;
+    }
+}
+
+fn read_tail_fingerprint(file: &File, offset: u64) -> std::io::Result<Vec<u8>> {
+    if offset == 0 {
+        return Ok(Vec::new());
+    }
+    let start = offset.saturating_sub(CURSOR_FINGERPRINT_BYTES);
+    let len = (offset - start) as usize;
+    let mut bytes = vec![0u8; len];
+    read_exact_at(file, &mut bytes, start)?;
+    Ok(bytes)
+}
+
+/// One pending send checked in a grouped recipient batch (`transcript_records_messages_batch`).
+pub struct PendingDeliveryCheck<'a> {
+    pub needles: &'a [String],
+    pub since_ms: i64,
+    pub cursor: &'a mut DeliveryScanCursor,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum SingleQueryKey {
+    Text { since_ms: i64, needles: Vec<String> },
+    ImagesOnly { since_ms: i64 },
+}
+
 /// A thread's transcript file as `resolve_thread_transcript` found it, kept between calls with the
-/// conversation (`agentSessionId`, `agentSessionPath`) it was found for.
+/// conversation (`agentSessionId`, `agentSessionPath`) it was found for, plus the forward scan
+/// cursor for the last single-message delivery query on this path.
 ///
 /// CDXC:LeadLinks 2026-11-26 FIX:
 /// GitHub #755 and #713: after a clear, a linked worker never reported to its lead again. The
@@ -73,6 +186,7 @@ pub fn pending_message_excerpt(body: &str) -> String {
 pub struct ThreadTranscriptPath {
     file: Option<PathBuf>,
     conversation: Option<(Option<String>, Option<String>)>,
+    last_query: Option<(SingleQueryKey, DeliveryScanCursor)>,
 }
 
 impl ThreadTranscriptPath {
@@ -88,7 +202,7 @@ impl ThreadTranscriptPath {
 pub fn resolve_thread_transcript(
     session: &Value,
     cache: &mut ThreadTranscriptPath,
-) -> Option<crate::session_chat::SessionChatTranscriptAgent> {
+) -> Option<SessionChatTranscriptAgent> {
     let agent = crate::session_chat_follower::session_chat_agent_for_session(session)?;
     let transcript_agent =
         crate::session_chat::resolve_session_chat_transcript_agent(Some(agent.as_str()))?;
@@ -110,14 +224,16 @@ pub fn resolve_thread_transcript(
             conversation.1.as_deref(),
         );
         cache.conversation = Some(conversation);
+        cache.last_query = None;
     }
     Some(transcript_agent)
 }
 
-/// BLOCKING (transcript path resolution and a bounded tail read).
+/// BLOCKING (transcript path resolution and an incremental or initial bounded tail read).
 /// `Some(true)` when the thread's transcript records a user turn sent at or after `since_ms` that
 /// carries `needles`, `Some(false)` when it was read and does not, `None` when there is no
-/// transcript to read yet. `path` caches the resolved file between checks.
+/// transcript to read yet. `path` caches the resolved file and forward progress cursor between
+/// checks.
 #[track_caller]
 pub fn transcript_records_message(
     session: &Value,
@@ -128,10 +244,22 @@ pub fn transcript_records_message(
     if needles.is_empty() {
         return None;
     }
+    let query = SingleQueryKey::Text {
+        since_ms,
+        needles: needles.to_vec(),
+    };
+    let mut cursor = match path.last_query.take() {
+        Some((prev_query, cursor)) if prev_query == query => cursor,
+        _ => DeliveryScanCursor::default(),
+    };
     let earliest = since_ms - DELIVERY_CLOCK_SLACK_MS;
-    transcript_has_row(session, since_ms, path, |message| {
+    let found = transcript_has_row_incremental(session, since_ms, path, &mut cursor, |message| {
         records_message(message, needles, earliest)
-    })
+    });
+    if found == Some(false) {
+        path.last_query = Some((query, cursor));
+    }
+    found
 }
 
 /// BLOCKING, as `transcript_records_message`, for a message of only images sent at `since_ms`:
@@ -143,48 +271,288 @@ pub fn transcript_records_images_only_message(
     since_ms: i64,
     path: &mut ThreadTranscriptPath,
 ) -> Option<bool> {
+    let query = SingleQueryKey::ImagesOnly { since_ms };
+    let mut cursor = match path.last_query.take() {
+        Some((prev_query, cursor)) if prev_query == query => cursor,
+        _ => DeliveryScanCursor::default(),
+    };
     let earliest = since_ms - DELIVERY_CLOCK_SLACK_MS;
-    transcript_has_row(session, since_ms, path, |message| {
-        message.source == SessionChatSource::Transcript
-            && match message.role {
-                SessionChatRole::User => {
-                    message
-                        .timestamp
-                        .is_some_and(|timestamp| timestamp >= earliest)
-                        && message
-                            .blocks
-                            .iter()
-                            .any(|block| matches!(block, SessionChatBlock::ImageRef { .. }))
-                }
-                SessionChatRole::Assistant | SessionChatRole::Reasoning | SessionChatRole::Tool => {
-                    message
-                        .timestamp
-                        .is_some_and(|timestamp| timestamp >= since_ms)
-                }
-                SessionChatRole::System => false,
-            }
-    })
+    let found = transcript_has_row_incremental(session, since_ms, path, &mut cursor, |message| {
+        records_images_only_message(message, since_ms, earliest)
+    });
+    if found == Some(false) {
+        path.last_query = Some((query, cursor));
+    }
+    found
 }
 
-/// BLOCKING. Whether the thread's transcript has a row `matches` accepts, paging back from the
-/// newest row until rows older than the send (`since_ms`, with the clock slack); `None` when there
-/// is no transcript to read yet.
+/// BLOCKING. Checks all pending text deliveries targeting one recipient `session` in a single
+/// transcript pass (at most one forward read for initialized cursors plus one bounded backward
+/// walk for newly tracked/reset cursors).
+///
+/// Returns `None` when the recipient has no transcript file on disk yet; otherwise returns a
+/// `Vec<bool>` aligned with `checks`, advancing each unmatched check's forward cursor.
 #[track_caller]
-fn transcript_has_row(
+pub fn transcript_records_messages_batch(
+    session: &Value,
+    path: &mut ThreadTranscriptPath,
+    checks: &mut [PendingDeliveryCheck<'_>],
+) -> Option<Vec<bool>> {
+    if checks.is_empty() {
+        return Some(Vec::new());
+    }
+    let transcript_agent = resolve_thread_transcript(session, path)?;
+    let file_path = path.file()?.to_path_buf();
+    if transcript_agent == SessionChatTranscriptAgent::OpenCode {
+        crate::session_chat_opencode::refresh_for_path(&file_path);
+    }
+    let version = read_transcript_file_version(&file_path).ok()?;
+
+    let mut results = vec![false; checks.len()];
+    let mut forward_indices: Vec<usize> = Vec::new();
+    let mut backward_indices: Vec<usize> = Vec::new();
+    let mut open_file: Option<File> = None;
+
+    for (idx, check) in checks.iter_mut().enumerate() {
+        if check.needles.is_empty() {
+            continue;
+        }
+        if check.cursor.is_unchanged(&file_path, &version) {
+            continue;
+        }
+        if check.cursor.initialized
+            && check.cursor.path == file_path
+            && check.cursor.identity == version.identity
+            && check.cursor.checked_offset <= version.size
+        {
+            if open_file.is_none() {
+                open_file = Some(File::open(&file_path).ok()?);
+            }
+            if let Some(file) = open_file.as_ref() {
+                if check
+                    .cursor
+                    .can_continue_forward(&file_path, &version, file)
+                {
+                    if check.cursor.checked_offset == version.size {
+                        // Metadata changed without new bytes and tail bytes match; refresh stamp.
+                        check.cursor.last_size = version.size;
+                        check.cursor.last_mtime_ms = version.mtime_ms;
+                        check.cursor.last_ctime_ms = version.ctime_ms;
+                    } else {
+                        forward_indices.push(idx);
+                    }
+                    continue;
+                }
+            }
+        }
+        backward_indices.push(idx);
+    }
+
+    // One forward incremental scan serves every initialized send whose file grew.
+    if !forward_indices.is_empty() {
+        let min_offset = forward_indices
+            .iter()
+            .map(|&idx| checks[idx].cursor.checked_offset)
+            .min()
+            .unwrap_or(0);
+        let mut state = SessionChatIncrementalState::starting_at(min_offset);
+        let decode = session_chat_line_decoder(transcript_agent);
+        let mut observe = |batch: Vec<SessionChatMessage>| {
+            for message in &batch {
+                let offset = message.byte_offset.unwrap_or(u64::MAX);
+                for &idx in &forward_indices {
+                    if results[idx] || offset < checks[idx].cursor.checked_offset {
+                        continue;
+                    }
+                    let earliest = checks[idx].since_ms - DELIVERY_CLOCK_SLACK_MS;
+                    if records_message(message, checks[idx].needles, earliest) {
+                        results[idx] = true;
+                    }
+                }
+            }
+        };
+        let tail_batch = read_incremental_transcript_messages(
+            &file_path,
+            &mut state,
+            decode,
+            Some(&mut observe),
+            None,
+            None,
+            None,
+        )
+        .ok()?;
+        observe(tail_batch);
+
+        let new_checked_offset = state.resume_offset();
+        let file = match open_file.as_ref() {
+            Some(file) => file,
+            None => open_file.insert(File::open(&file_path).ok()?),
+        };
+        if let Ok(fingerprint) = read_tail_fingerprint(file, new_checked_offset) {
+            let post_version = read_transcript_file_version(&file_path)
+                .ok()
+                .filter(|post| post.identity == version.identity && post.size == state.offset);
+            for &idx in &forward_indices {
+                if !results[idx] {
+                    checks[idx].cursor.record(
+                        &file_path,
+                        &version.identity,
+                        new_checked_offset,
+                        post_version.as_ref(),
+                        fingerprint.clone(),
+                    );
+                }
+            }
+        }
+    }
+
+    // One bounded backward walk serves every uninitialized or reset send for this recipient.
+    if !backward_indices.is_empty() {
+        let file = match open_file.as_ref() {
+            Some(file) => file,
+            None => open_file.insert(File::open(&file_path).ok()?),
+        };
+        let consumed_before = find_last_complete_line_end(file, version.size).ok()?;
+        let fp_before = read_tail_fingerprint(file, consumed_before).ok()?;
+        let mut before_offset = None;
+        // CDXC:Coordinators 2026-10-04 WHY: a thread that took a follow-up and then worked a long
+        // turn has dozens of rows after it; reading only the newest rows reported a delivered
+        // message as lost, so the initial check pages back until it reaches rows older than the
+        // send, then hands off to the forward cursor above.
+        for _ in 0..DELIVERY_MAX_PAGES {
+            let page = crate::session_chat_tail::read_session_chat_tail_page(
+                transcript_agent,
+                &file_path,
+                DELIVERY_PAGE_ROWS,
+                before_offset,
+            )
+            .ok()?;
+            let SessionChatTailPage::Page {
+                messages,
+                has_more,
+                before_offset: older,
+                ..
+            } = &*page
+            else {
+                return None;
+            };
+            for &idx in &backward_indices {
+                if results[idx] {
+                    continue;
+                }
+                let earliest = checks[idx].since_ms - DELIVERY_CLOCK_SLACK_MS;
+                if messages
+                    .iter()
+                    .any(|message| records_message(message, checks[idx].needles, earliest))
+                {
+                    results[idx] = true;
+                }
+            }
+            let oldest_ts = messages.first().and_then(|message| message.timestamp);
+            let all_done = backward_indices.iter().all(|&idx| {
+                results[idx]
+                    || oldest_ts
+                        .is_some_and(|ts| ts < checks[idx].since_ms - DELIVERY_CLOCK_SLACK_MS)
+            });
+            if all_done || !*has_more || before_offset == Some(*older) {
+                break;
+            }
+            before_offset = Some(*older);
+        }
+        let unchanged = read_transcript_file_version(&file_path)
+            .ok()
+            .filter(|after| after == &version);
+        for &idx in &backward_indices {
+            if !results[idx] {
+                checks[idx].cursor.record(
+                    &file_path,
+                    &version.identity,
+                    consumed_before,
+                    unchanged.as_ref(),
+                    fp_before.clone(),
+                );
+            }
+        }
+    }
+
+    Some(results)
+}
+
+/// BLOCKING. Single-query incremental + initial-backward check used by
+/// `transcript_records_message` and `transcript_records_images_only_message`.
+#[track_caller]
+fn transcript_has_row_incremental(
     session: &Value,
     since_ms: i64,
     path: &mut ThreadTranscriptPath,
-    matches: impl Fn(&crate::session_chat::SessionChatMessage) -> bool,
+    cursor: &mut DeliveryScanCursor,
+    matches: impl Fn(&SessionChatMessage) -> bool,
 ) -> Option<bool> {
     let transcript_agent = resolve_thread_transcript(session, path)?;
-    let path = path.file()?;
+    let file_path = path.file()?.to_path_buf();
+    if transcript_agent == SessionChatTranscriptAgent::OpenCode {
+        crate::session_chat_opencode::refresh_for_path(&file_path);
+    }
+    let version = read_transcript_file_version(&file_path).ok()?;
+    if cursor.is_unchanged(&file_path, &version) {
+        return Some(false);
+    }
+
+    let file = File::open(&file_path).ok()?;
+    if cursor.can_continue_forward(&file_path, &version, &file) {
+        if cursor.checked_offset == version.size {
+            cursor.last_size = version.size;
+            cursor.last_mtime_ms = version.mtime_ms;
+            cursor.last_ctime_ms = version.ctime_ms;
+            return Some(false);
+        }
+        let mut state = SessionChatIncrementalState::starting_at(cursor.checked_offset);
+        let decode = session_chat_line_decoder(transcript_agent);
+        let mut matched = false;
+        let mut observe = |batch: Vec<SessionChatMessage>| {
+            if !matched && batch.iter().any(&matches) {
+                matched = true;
+            }
+        };
+        let tail_batch = read_incremental_transcript_messages(
+            &file_path,
+            &mut state,
+            decode,
+            Some(&mut observe),
+            None,
+            None,
+            None,
+        )
+        .ok()?;
+        observe(tail_batch);
+        if matched {
+            return Some(true);
+        }
+        let new_checked_offset = state.resume_offset();
+        if let Ok(fingerprint) = read_tail_fingerprint(&file, new_checked_offset) {
+            let post_version = read_transcript_file_version(&file_path)
+                .ok()
+                .filter(|post| post.identity == version.identity && post.size == state.offset);
+            cursor.record(
+                &file_path,
+                &version.identity,
+                new_checked_offset,
+                post_version.as_ref(),
+                fingerprint,
+            );
+        }
+        return Some(false);
+    }
+
+    let consumed_before = find_last_complete_line_end(&file, version.size).ok()?;
+    let fp_before = read_tail_fingerprint(&file, consumed_before).ok()?;
     let earliest = since_ms - DELIVERY_CLOCK_SLACK_MS;
     let mut before_offset = None;
     // CDXC:Coordinators 2026-10-04 WHY: a thread that took a follow-up and then worked a long turn has dozens of rows after it; reading only the newest rows reported a delivered message as lost, so the check pages back until it reaches rows older than the send.
     for _ in 0..DELIVERY_MAX_PAGES {
         let page = crate::session_chat_tail::read_session_chat_tail_page(
             transcript_agent,
-            path,
+            &file_path,
             DELIVERY_PAGE_ROWS,
             before_offset,
         )
@@ -206,18 +574,45 @@ fn transcript_has_row(
             .and_then(|message| message.timestamp)
             .is_some_and(|timestamp| timestamp < earliest);
         if reached_send || !*has_more || before_offset == Some(*older) {
-            return Some(false);
+            break;
         }
         before_offset = Some(*older);
     }
+    let unchanged = read_transcript_file_version(&file_path)
+        .ok()
+        .filter(|after| after == &version);
+    cursor.record(
+        &file_path,
+        &version.identity,
+        consumed_before,
+        unchanged.as_ref(),
+        fp_before,
+    );
     Some(false)
 }
 
-fn records_message(
-    message: &crate::session_chat::SessionChatMessage,
-    needles: &[String],
-    earliest: i64,
-) -> bool {
+fn records_images_only_message(message: &SessionChatMessage, since_ms: i64, earliest: i64) -> bool {
+    message.source == SessionChatSource::Transcript
+        && match message.role {
+            SessionChatRole::User => {
+                message
+                    .timestamp
+                    .is_some_and(|timestamp| timestamp >= earliest)
+                    && message
+                        .blocks
+                        .iter()
+                        .any(|block| matches!(block, SessionChatBlock::ImageRef { .. }))
+            }
+            SessionChatRole::Assistant | SessionChatRole::Reasoning | SessionChatRole::Tool => {
+                message
+                    .timestamp
+                    .is_some_and(|timestamp| timestamp >= since_ms)
+            }
+            SessionChatRole::System => false,
+        }
+}
+
+fn records_message(message: &SessionChatMessage, needles: &[String], earliest: i64) -> bool {
     message.role == SessionChatRole::User
         && message.source == SessionChatSource::Transcript
         && message
