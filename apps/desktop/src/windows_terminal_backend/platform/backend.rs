@@ -594,14 +594,6 @@ fi
 if [ "$link_vscode_user_config" = "1" ]; then
     set -- "$@" --link-vscode-user-config --vscode-user-config-dir "$vscode_user_config_dir"
 fi
-if [ "$link_vscode_user_config" != "1" ] || [ ! -f "$vscode_user_config_dir/settings.json" ]; then
-    settings_path="$user_data_dir/User/settings.json"
-    if [ ! -e "$settings_path" ]; then
-        mkdir -p "$user_data_dir/User"
-        printf '%s\n' '{' '  "workbench.colorTheme": "Dark 2026"' '}' >"$settings_path"
-    fi
-fi
-
 cd "$project_path"
 exec "$@" \
     --auth none \

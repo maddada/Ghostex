@@ -51,8 +51,15 @@ impl PageBlock {
 /// Space above the page title, below the search field.
 const HEADER_TOP: f32 = 20.0;
 
-/// The page's intro: the catalog's line.
+/// The page's intro: the catalog's line. Experience has nothing to try or apply in the browser
+/// (`ONLY_IN_THE_APP` in tabs/general/experience/page.rs), so its line stops before that.
 fn page_intro(tab: SettingsTabId) -> Option<String> {
+    if cfg!(ghostex_web) && tab == SettingsTabId::Experience {
+        return Some(
+            "How many buttons and details Ghostex shows: Chill, Regular or Advanced, for the whole app or each area."
+                .to_string(),
+        );
+    }
     ghostex_settings_catalog::page_intro(tab.id()).map(str::to_string)
 }
 
