@@ -5225,7 +5225,8 @@ end of the chat (also when Codex only shows the error on its screen) and
 Ghostex resumes the turn by itself once the network is back, after 5s, 15s, 1m,
 2m and 5m, then on the slower schedule; the card's Retry now and Stop retrying
 buttons override it, and Retry after temporary errors in Settings > Accounts
-turns it off. If all five quick retries fail, Ghostex stops retrying without
+turns it off. All tries of one error are one line in the chat ("Claude was busy. Ghostex
+tried again 5 times."); a click shows when each failed and the agent's own words. If all five quick retries fail, Ghostex stops retrying without
 getting past the error, or retrying is switched off while the error stands, the
 bell gets one Failed notification for that error, and only one even if the agent
 reported the same error itself, until you send the agent a new message (from the

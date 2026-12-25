@@ -9066,5 +9066,17 @@
  "That computer has another name here. Add it in Settings › Devices.": "Komputer itu memakai nama lain di sini. Tambahkan di Pengaturan › Perangkat.",
  "This computer can’t change your mesh. Check Settings › Devices.": "Komputer ini tidak dapat mengubah mesh Anda. Periksa Pengaturan › Perangkat.",
  "Your mesh changed after the phone asked. Ask again from the phone.": "Mesh Anda berubah setelah ponsel meminta. Minta lagi dari ponsel.",
- "Your mesh just changed. Try again in a minute, or ask again from the phone.": "Mesh Anda baru saja berubah. Coba lagi sebentar lagi, atau minta lagi dari ponsel."
+ "Your mesh just changed. Try again in a minute, or ask again from the phone.": "Mesh Anda baru saja berubah. Coba lagi sebentar lagi, atau minta lagi dari ponsel.",
+ "{agent} was busy. Ghostex tried again once.": "{agent} sedang sibuk. Ghostex mencoba lagi satu kali.",
+ "{agent} was busy. Ghostex tried again {count} times.": "{agent} sedang sibuk. Ghostex mencoba lagi {count} kali.",
+ "{agent} couldn't be reached. Ghostex tried again once.": "{agent} tidak dapat dihubungi. Ghostex mencoba lagi satu kali.",
+ "{agent} couldn't be reached. Ghostex tried again {count} times.": "{agent} tidak dapat dihubungi. Ghostex mencoba lagi {count} kali.",
+ "The connection to {agent} dropped. Ghostex tried again once.": "Koneksi ke {agent} terputus. Ghostex mencoba lagi satu kali.",
+ "The connection to {agent} dropped. Ghostex tried again {count} times.": "Koneksi ke {agent} terputus. Ghostex mencoba lagi {count} kali.",
+ "{agent}'s reply stopped arriving. Ghostex tried again once.": "Balasan {agent} berhenti di tengah jalan. Ghostex mencoba lagi satu kali.",
+ "{agent}'s reply stopped arriving. Ghostex tried again {count} times.": "Balasan {agent} berhenti di tengah jalan. Ghostex mencoba lagi {count} kali.",
+ "{agent}'s service had a problem. Ghostex tried again once.": "Layanan {agent} bermasalah. Ghostex mencoba lagi satu kali.",
+ "{agent}'s service had a problem. Ghostex tried again {count} times.": "Layanan {agent} bermasalah. Ghostex mencoba lagi {count} kali.",
+ "{agent} couldn't answer. Ghostex tried again once.": "{agent} tidak dapat menjawab. Ghostex mencoba lagi satu kali.",
+ "{agent} couldn't answer. Ghostex tried again {count} times.": "{agent} tidak dapat menjawab. Ghostex mencoba lagi {count} kali."
 }

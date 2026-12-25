@@ -219,6 +219,19 @@ const SENT: &[&str] = &[
     "{name} isn’t connected to this computer. Connect it, then approve.",
     "{path} is damaged, and Ghostex couldn't set it aside. Move the file somewhere else, then try again.",
     "{path} is damaged, so the skill is still on for Claude. Repair or remove the file, then try again.",
+    // The tries of a failed call as one line (gx-chat-core/src/transcript/api_error_tries.rs).
+    "{agent} was busy. Ghostex tried again once.",
+    "{agent} was busy. Ghostex tried again {count} times.",
+    "{agent} couldn't be reached. Ghostex tried again once.",
+    "{agent} couldn't be reached. Ghostex tried again {count} times.",
+    "The connection to {agent} dropped. Ghostex tried again once.",
+    "The connection to {agent} dropped. Ghostex tried again {count} times.",
+    "{agent}'s reply stopped arriving. Ghostex tried again once.",
+    "{agent}'s reply stopped arriving. Ghostex tried again {count} times.",
+    "{agent}'s service had a problem. Ghostex tried again once.",
+    "{agent}'s service had a problem. Ghostex tried again {count} times.",
+    "{agent} couldn't answer. Ghostex tried again once.",
+    "{agent} couldn't answer. Ghostex tried again {count} times.",
 ];
 
 /// `message` in the current language when it is one of [`SENT`], else as it came.
