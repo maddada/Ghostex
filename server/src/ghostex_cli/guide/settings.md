@@ -553,6 +553,9 @@ How to use this file:
 - **Switch from plan mode to edit mode** `agentApprovePlanExit` (boolean, default false): Approve an agent's "Ready to code?" request at once in Native chats on Skip permissions, instead of showing the card.
 - **Open preview pages in the Browser** `permissionsOpenPages` (Settings UI row without a settings key; use `ghostex settings open`): Let agents open and switch Browser pages without asking. The same switch as Settings > Browser.
 - **Let read-only helper threads leave plan mode** `autopilotReadOnlyLeavePlan` (Settings UI row without a settings key; use `ghostex settings open`): Off by default. When on, a read-only helper's request to stop planning and start changing files is approved instead of keeping it in plan mode.
+### GBots
+
+- **GBot levels** `permissionsGbotLevels` (Settings UI row without a settings key; use `ghostex settings open`): How much each GBot may do without asking. A new GBot follows this computer's level; give one its own (Ask first, Allow edits, Autopilot or Full permissions), or press Follow this computer to put it back. New chats start at it; an open chat's Mode menu changes that chat. Also in GBot Settings > Profile.
 ### Overrides
 
 - **Project levels** `agentPermissionLevelProjects` (structured value; change it in Settings, not with `ghostex settings set`): Give a project its own level; its worktrees follow it. Projects without one use this computer's level.

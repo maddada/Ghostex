@@ -7323,7 +7323,8 @@ page, under **Approvals for this computer** (see Activity log). Under the level
 cards are **Delete commands** (the switch and the supervisor model, changed in
 Settings > Autopilot > Advanced), **Everyday auto-approvals** (Trust project and
 worktree folders, Switch from plan mode to edit mode, Open preview pages in the
-Browser, Let read-only helper threads leave plan mode) and two folds:
+Browser, Let read-only helper threads leave plan mode), **GBots** (the level of
+each GBot, shown when you have GBots) and two folds:
 **Overrides** gives a project its own level (its worktrees follow it; an agent's
 own Permission mode in Settings > Agents wins for that agent) and **Protected
 folders and extra guardrails** links to the folders agents can't read in your
@@ -7924,10 +7925,19 @@ you turn them back on.
   Settings…): Profile (name, role, description, icon, colour and face, the agent and
   model it runs on, how much it may do without asking), Instructions,
   Department, Memory, Routines, Computer and Bot API, each described below. A
-  new GBot starts at Ask first; a Codex GBot starts at Full permissions, because Codex's
-  sandbox below Full permissions can't reach Ghostex. Only Codex at Full permissions is
-  kept out of your secret folders. Only you can let a GBot do more, and moving a GBot to
-  another agent starts it again at that agent's own level, with the agent's default model.
+  new GBot follows this computer's permission level (Settings > Agent Permissions), or
+  its project's own level, as every other chat does: Approval shows Follow this computer
+  and the level it is on now. Pick Ask first, Allow edits, Autopilot or Full permissions
+  to give a GBot its own level instead. Settings > Agent Permissions > GBots lists every
+  GBot's level, with a Follow this computer button beside each one that has its own;
+  GBots made before this keep the level they had (Ask first, or Full permissions on
+  Codex) until you press it. New chats start at the GBot's level; a level you pick in a
+  chat's Mode menu wins for that chat. A GBot whose chats run on another computer follows
+  that computer's level. Messages from apps (the Bot API) always ask, and a Codex GBot
+  below Full or Skip permissions can't reach Ghostex, because Codex's sandbox stops it.
+  Only Codex at Full or Skip permissions is kept out of your secret folders. Only you can
+  let a GBot do more, and an agent that moves a GBot to another agent never raises its
+  level; the move uses the new agent's default model.
   Allow edits edits without asking only on Claude Code and Codex; elsewhere the agent may
   still ask. Full permissions stops an agent asking only where Ghostex has a switch for it;
   an agent whose command in Settings > Agents already runs without asking can only run a
@@ -8128,8 +8138,8 @@ you turn them back on.
   looks like a password or key is replaced with «redacted» (the export says
   how many). Import Team… (or Import Team on the phone) shows what a file adds
   before anything is added: names already taken get " 2", routines arrive
-  paused until you resume them, and imported GBots start at the approval level
-  every new GBot starts at (Ask first; Codex GBots at Full permissions). Importing asks for
+  paused until you resume them, and imported GBots follow this computer's
+  permission level, as every new GBot does. Importing asks for
   your approval, like adding a GBot; afterwards Undo Import removes the whole
   import, unless one of its GBots was changed since. From a terminal: `ghostex
   gbots team export [--department <name> | --preset <bot>] [--notes] [--out
