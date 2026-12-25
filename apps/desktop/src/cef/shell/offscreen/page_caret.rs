@@ -18,7 +18,8 @@ const CARET_SCRIPT: &str = r#"(() => {
     const px = (value) => parseFloat(value) || 0;
     const line = px(style.lineHeight) || px(style.fontSize) * 1.25 || 16;
     let end = null;
-    try { end = el.selectionEnd; } catch {}
+    // The caret is at the moving end: the start of a selection made backwards.
+    try { end = el.selectionDirection === 'backward' ? el.selectionStart : el.selectionEnd; } catch {}
     const before = el.value.slice(0, end ?? el.value.length);
     const pen = document.createElement('canvas').getContext('2d');
     pen.font = style.font;
@@ -27,6 +28,9 @@ const CARET_SCRIPT: &str = r#"(() => {
     if (el.tagName === 'INPUT') return [left + pen.measureText(before).width, box.y, 1, box.height];
     const lines = before.split('\n');
     const last = pen.measureText(lines.pop()).width;
+    if (el.wrap === 'off') {
+      return [left + last, box.y + el.clientTop + px(style.paddingTop) - el.scrollTop + lines.length * line, 1, line];
+    }
     const wrapped = (width) => Math.floor(width / room);
     const rows = before.length < 20000
       ? lines.reduce((sum, text) => sum + 1 + wrapped(pen.measureText(text).width), 0)
@@ -48,8 +52,8 @@ const CARET_SCRIPT: &str = r#"(() => {
     } else if (el.isContentEditable) {
       const selection = el.ownerDocument.getSelection();
       if (selection?.rangeCount) {
-        const range = selection.getRangeAt(0).cloneRange();
-        range.collapse(false);
+        const range = el.ownerDocument.createRange();
+        range.setStart(selection.focusNode, selection.focusOffset);
         const node = range.endContainer;
         const near = range.getClientRects()[0] ?? (node.nodeType === 1 ? node : node.parentElement).getBoundingClientRect();
         caret = [near.x, near.y, 1, Math.min(near.height, 40)];

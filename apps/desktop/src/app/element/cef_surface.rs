@@ -1488,6 +1488,10 @@ impl CefElement {
                 move || view.frames().drew_page(),
                 crate::app::windowless_switch_back::web_pages_stayed_blank,
             );
+            crate::cef::shell::watch_for_repeated_losses(
+                cx,
+                crate::app::windowless_switch_back::web_pages_stayed_blank,
+            );
         }
         // CDXC:AppModal 2026-09-15 WHY: App-modal windows have their own corners; the work area card's would round Settings a second time.
         // Elsewhere the page takes the work area card's inner corners where it meets them
