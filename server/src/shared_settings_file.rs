@@ -24,9 +24,10 @@ use crate::{
 
 pub(crate) const SETTINGS_FILE_NAME: &str = "native-sidebar-settings.json";
 
-/// Skip the stat cache when the file was modified within this window so tight test loops or
-/// rapid in-place rewrites never observe stale bytes on filesystems with coarse mtime ticks.
-const RACY_CLEAN_WINDOW: Duration = Duration::from_millis(10);
+/// A copy read this soon after the file changed is not kept.
+///
+/// CDXC:Settings 2026-12-24 WHY: file times move in steps (up to 10 ms on Linux, about 16 ms on Windows), so a second change within the same step leaves them as they were. A copy read between the two changes then looked current until the next change. Checking the age when the copy was used only hid that for the first milliseconds, so the age is checked before the copy is kept. So every read in this time after a change reads the file, and the next one keeps its copy.
+const RACY_CLEAN_WINDOW: Duration = Duration::from_millis(20);
 
 #[derive(Clone, PartialEq, Eq)]
 struct FileStamp {
@@ -45,7 +46,7 @@ impl FileStamp {
     fn from_metadata(path: PathBuf, metadata: &std::fs::Metadata) -> Self {
         #[cfg(unix)]
         use std::os::unix::fs::MetadataExt;
-        Self {
+        let stamp = Self {
             path,
             len: metadata.len(),
             modified: metadata.modified().ok(),
@@ -55,16 +56,30 @@ impl FileStamp {
             ctime: metadata.ctime(),
             #[cfg(unix)]
             ctime_nsec: metadata.ctime_nsec(),
-        }
+        };
+        #[cfg(test)]
+        let stamp = tests::with_time_steps(stamp);
+        stamp
     }
 
-    fn is_safe_to_reuse(&self) -> bool {
-        let Some(modified) = self.modified else {
-            return false;
+    /// Whether the file last changed long enough ago that its next change gets other times.
+    fn is_settled(&self) -> bool {
+        let old_enough = |changed: SystemTime| {
+            SystemTime::now()
+                .duration_since(changed)
+                .is_ok_and(|age| age >= RACY_CLEAN_WINDOW)
         };
-        SystemTime::now()
-            .duration_since(modified)
-            .is_ok_and(|age| age >= RACY_CLEAN_WINDOW)
+        #[cfg(unix)]
+        if !u64::try_from(self.ctime).is_ok_and(|seconds| {
+            old_enough(
+                SystemTime::UNIX_EPOCH
+                    + Duration::from_secs(seconds)
+                    + Duration::from_nanos(self.ctime_nsec.unsigned_abs()),
+            )
+        }) {
+            return false;
+        }
+        self.modified.is_some_and(old_enough)
     }
 }
 
@@ -122,7 +137,7 @@ fn read_checked_arc(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(_) => None,
     };
-    if let Some(stamp) = stamp_before.as_ref().filter(|s| s.is_safe_to_reuse()) {
+    if let Some(stamp) = stamp_before.as_ref() {
         if let Ok(guard) = settings_cache().lock() {
             if let Some(cached) = guard.as_ref() {
                 if &cached.stamp == stamp {
@@ -131,6 +146,7 @@ fn read_checked_arc(
             }
         }
     }
+    let stamp_to_keep = stamp_before.filter(FileStamp::is_settled);
     match ghostex_paths::settings_file::read(&path) {
         Ok(read) => {
             if !read.problems.is_empty() {
@@ -152,14 +168,14 @@ fn read_checked_arc(
                 Arc::new(Value::Object(object))
             });
             if read.problems.is_empty() {
-                if let (Some(value), Some(stamp_before)) = (value.as_ref(), stamp_before) {
+                if let (Some(value), Some(stamp)) = (value.as_ref(), stamp_to_keep) {
                     let stamp_after = std::fs::metadata(&path)
                         .ok()
                         .map(|metadata| FileStamp::from_metadata(path, &metadata));
-                    if stamp_after.as_ref() == Some(&stamp_before) {
+                    if stamp_after.as_ref() == Some(&stamp) {
                         if let Ok(mut guard) = settings_cache().lock() {
                             *guard = Some(CachedSettings {
-                                stamp: stamp_before,
+                                stamp,
                                 value: Arc::clone(value),
                             });
                         }
@@ -202,4 +218,60 @@ fn log_error(paths: &GxserverPaths, message: String) {
         error: Some(message),
         details: None,
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{cell::Cell, thread::sleep};
+
+    /// The steps the file times of [`with_time_steps`] move in.
+    const STEP: Duration = Duration::from_millis(8);
+
+    thread_local! {
+        static TIMES_MOVE_IN_STEPS: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// Gives this thread's stamps the times of a filesystem that counts them in [`STEP`]s.
+    pub(super) fn with_time_steps(mut stamp: FileStamp) -> FileStamp {
+        if TIMES_MOVE_IN_STEPS.get() {
+            stamp.modified = stamp.modified.map(|time| {
+                let since = time
+                    .duration_since(SystemTime::UNIX_EPOCH)
+                    .expect("a time after 1970");
+                time - Duration::from_nanos((since.as_nanos() % STEP.as_nanos()) as u64)
+            });
+            #[cfg(unix)]
+            {
+                stamp.ctime_nsec -= stamp.ctime_nsec % STEP.as_nanos() as i64;
+            }
+        }
+        stamp
+    }
+
+    #[test]
+    fn a_second_change_in_the_same_time_step_is_read() {
+        TIMES_MOVE_IN_STEPS.set(true);
+        let folder = tempfile::tempdir().expect("temp dir");
+        let path = folder.path().join(SETTINGS_FILE_NAME);
+        let stamp = || {
+            FileStamp::from_metadata(
+                path.clone(),
+                &std::fs::metadata(&path).expect("settings file"),
+            )
+        };
+        let value = || read_shared_settings_in(folder.path()).expect("settings")["probe"].clone();
+        // Both changes and the read between them have to land in one step, so try until they do.
+        let in_one_step = (0..500).any(|_| {
+            std::fs::write(&path, r#"{"probe":1}"#).expect("first change");
+            let first = stamp();
+            assert_eq!(value(), 1);
+            std::fs::write(&path, r#"{"probe":2}"#).expect("second change");
+            stamp() == first
+        });
+        assert!(in_one_step, "two changes never landed in one step");
+        sleep(RACY_CLEAN_WINDOW + STEP);
+        assert_eq!(value(), 2);
+        assert_eq!(value(), 2);
+    }
 }
