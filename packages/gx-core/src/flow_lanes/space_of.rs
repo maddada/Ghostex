@@ -3,6 +3,8 @@
 
 use std::collections::HashMap;
 
+use serde::{Deserialize, Serialize};
+
 use super::document::{FlowDocument, FlowSpaceRef};
 use super::keys::{founder_of, CHAT, FLOW_UNGROUPED, SPACE};
 
@@ -27,7 +29,46 @@ pub struct FlowPlaces {
     pub own: HashMap<String, Option<FlowSpaceRef>>,
 }
 
+/// A chat had what the Space of a lane holds when lanes went away, and its project is in another
+/// Space (server/src/flow_lanes/kept_spaces.rs). It keeps that Space until it, or its project,
+/// is taken to another one. `None` stands for being in no Space.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FlowKeptSpace {
+    pub space: Option<FlowSpaceRef>,
+    /// The Space it would be in without this.
+    pub instead_of: Option<FlowSpaceRef>,
+}
+
+impl FlowKeptSpace {
+    /// The Space it is in, when `now` is the one it would be in without this.
+    pub fn space(
+        &self,
+        now: Option<FlowSpaceRef>,
+        spaces: &[FlowSpaceRef],
+    ) -> Option<FlowSpaceRef> {
+        let here = |space: &FlowSpaceRef| match space.is_home() {
+            true => Some(space.clone()),
+            false => space_index(spaces, space).map(|at| spaces[at].clone()),
+        };
+        let was = self.instead_of.as_ref().and_then(here);
+        if was.as_ref().map(|was| &was.id) != now.as_ref().map(|now| &now.id) {
+            return now;
+        }
+        match &self.space {
+            None => None,
+            // The Space may be gone since.
+            Some(space) => here(space).or(now),
+        }
+    }
+}
+
 impl FlowDocument {
+    /// Whether someone gave `chat` a place of its own.
+    pub fn has_place(&self, chat: &str) -> bool {
+        self.text(CHAT, chat).is_some()
+    }
+
     /// The lane a chat is in, `None` for Ungrouped.
     pub fn lane_of_chat(&self, line: &FlowChatLine, places: &FlowPlaces) -> Option<String> {
         for (chat, made_in) in &line.chats {
@@ -104,4 +145,38 @@ pub(super) fn space_index(spaces: &[FlowSpaceRef], wanted: &FlowSpaceRef) -> Opt
                 .iter()
                 .position(|space| !name.is_empty() && space.name.trim().eq_ignore_ascii_case(name))
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn space(id: &str) -> FlowSpaceRef {
+        FlowSpaceRef {
+            id: id.into(),
+            name: id.to_uppercase(),
+        }
+    }
+
+    #[test]
+    fn a_kept_space_lasts_until_the_chat_or_its_project_moves() {
+        let spaces = [space("work"), space("play"), space("third")];
+        let kept = FlowKeptSpace {
+            space: Some(space("play")),
+            instead_of: Some(space("work")),
+        };
+        let now = |of: Option<&str>| kept.space(of.map(space), &spaces).map(|space| space.id);
+        assert_eq!(now(Some("work")).as_deref(), Some("play"));
+        assert_eq!(now(Some("third")).as_deref(), Some("third"));
+        assert_eq!(now(None), None);
+        // Its Space was deleted: the project's counts again.
+        let gone = kept.space(Some(space("work")), &spaces[..1]);
+        assert_eq!(gone.map(|space| space.id).as_deref(), Some("work"));
+
+        let none = FlowKeptSpace {
+            space: None,
+            instead_of: Some(space("work")),
+        };
+        assert_eq!(none.space(Some(space("work")), &spaces), None);
+    }
 }

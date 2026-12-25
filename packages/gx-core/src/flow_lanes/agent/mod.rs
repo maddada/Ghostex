@@ -1,8 +1,8 @@
-//! Flow, the agent that keeps the lanes organized: its rules, and what it asks the Background
-//! model. gxserver runs the jobs (`server/src/flow_agent/`); nothing here calls a model.
+//! Flow, the agent that kept the lanes organized up to 14.2.0: its rules, and what it asks the
+//! Background model. gxserver runs the jobs (`server/src/flow_agent/`); nothing here calls a model.
 //!
-//! CDXC:Islands 2026-12-23 DECISION:
-//! User (Q14): "we just need a specific agent that's specialized at keeping everything organized automatically / with a ui like what you show in A / Call this agent Flow actually / also it has to be cross machine like we have for projects now". So Flow files new chats by itself, finds what fits a new lane, suggests which lanes belong together, and has a chat of its own.
+//! CDXC:Islands 2026-12-25 DECISION:
+//! User (Q135, "One strip per project"): "forget about the weird lane = no specific project folder thing and go ahead and just revert the sidebar in flow mode to work exactly like the one in classic mode". With no lanes left to organize nothing starts this agent by itself any more, which supersedes Q14 of 2026-12-23 ("we just need a specific agent that's specialized at keeping everything organized automatically"). The code stays only for what 14.2.0 and older still ask of this computer.
 //!
 //! - `brief.rs`: the lanes as the model reads them, numbered, so its answer can only name real ones.
 //! - `filing.rs`: which chats Flow may put in a lane, the question about them and its answer.

@@ -403,6 +403,8 @@ impl GhostexGpuiApp {
         };
         let now = self.island_opened(session.clone(), kind);
         self.island_is_now(island, now, session, cx);
+        // It belongs to the strip of its new project, and the view goes along.
+        self.islands_follow_lanes(cx);
     }
 
     fn island_is_now(

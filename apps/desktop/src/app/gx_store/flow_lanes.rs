@@ -11,8 +11,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ghostex_gx_core::flow_lanes::{
-    FLOW_UNGROUPED, FlowChat, FlowEdit, FlowEditContext, FlowEditor, FlowHolds, FlowList,
-    FlowNewChats, FlowScope, FlowSpaceRef, flow_list, flow_scope,
+    FLOW_UNGROUPED, FlowChat, FlowCopies, FlowEdit, FlowEditContext, FlowEditor, FlowHolds,
+    FlowList, FlowNewChats, FlowScope, FlowSpaceRef, flow_list, flow_scope,
 };
 use ghostex_gx_core::{ChangeSummary, SessionKey};
 use gpui::App;
@@ -228,6 +228,7 @@ impl GhostexGpuiApp {
             views,
             &strips,
             &FlowNewChats::default(),
+            FlowCopies::listed_by(&list_inputs.settings),
             now_ms(),
         );
         let deadline = list.deadline_ms;

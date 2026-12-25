@@ -33,6 +33,7 @@ const RESTORED_RUNTIME_KEYS: &[&str] = &[
     "accountPolicyOverride",
     crate::accounts::space_pool::PICK_KEY,
     crate::flow_lanes::MADE_IN_KEY,
+    crate::flow_lanes::KEPT_KEY,
     crate::flow_agent::FLOW_CHAT_KEY,
     "agentModelPin",
     "agentName",

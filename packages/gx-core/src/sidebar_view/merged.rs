@@ -1084,7 +1084,7 @@ fn identity_of(project: &ProjectContextInput) -> RepoIdentity {
 }
 
 /// A project folder's own name, as the copies of one repository are told apart by.
-fn folder_name(path: &str) -> &str {
+pub(crate) fn folder_name(path: &str) -> &str {
     path.trim_end_matches(['/', '\\'])
         .rsplit(['/', '\\'])
         .next()
