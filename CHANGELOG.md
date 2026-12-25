@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Menus in the browser no longer let the words behind them through.** On themes with a picture they show it blurred, as in the app. On the others they are solid.
+- **A chat keeps the record of its earlier agents** whenever its settings change.
 - **Ghostex Flow has Classic's sidebar, and every project its own strip.** The lanes are gone. The sidebar is the same in both windows, with your projects, groups, menus and dragging. Click a chat to open it in its project's strip, and click a project to go back to what you had open there. Every chat is still there, with its project. Closing an island never closes its chat.
 - **Files, Changes, the Board and Automate in Ghostex Flow stay with the strip's project.** In a worktree's chat they show the worktree, and what you commit in Changes goes there. Commit, Push and Create PR no longer take you out of Flow.
 - **Your Actions run in Ghostex Flow.** One you start with its hotkey opens as a terminal beside your chat, and starting it again restarts it there.
@@ -18,6 +20,8 @@
 - **The sidebar marks the right chat after a restart.** With a page or a view in front in Ghostex Flow, it marked a chat of another project.
 - **Notes in Ghostex Flow go to the chat beside them.** Notes on files, changes and web pages, and Reference in Session, went to the chat you last used in Ghostex Classic, also one of another project. With no chat of the project open, Ghostex says so.
 - **Shortcuts pressed in a popup are for its own chat.** Close After Done, Full Reload, Park, Rename, Dictate, Stash Prompt, Attach and the other chat shortcuts went to the chat in the main window.
+- **The sidebar gets its width back.** After the window was small with a view open, the sidebar stayed narrow when the window grew again. It returns to the width you chose.
+- **An open VS Code follows Ghostex's light or dark theme.** It stayed dark when you switched. It changes right away now and keeps your open files and unsaved text. A theme you picked in VS Code before stays.
 - **Ghostex in the browser fits a narrow window.** The sidebar closes by itself there, and the sidebar button opens it over the chat until you pick one. The side panel takes only the room beside the chat. If there isn't enough for both, it covers the chat until you open one.
 - **Submit on a Live page sits with the content.** On the computer it floats in line with the right edge of the cards instead of in the window's corner. It keeps the same spot while you scroll, and the page leaves room for it at the end.
 - **Tips on a Live page's top bar can be read.** The page hid most of them, such as the one on the (i) beside Ask for changes. In the Inbox and Catch up, tips no longer cover the button beside them.
@@ -39,6 +43,13 @@
 - **A new session in a hidden project brings back only that project.** Every project and group you had hidden came back with it and stayed until you restarted Ghostex. Opening a chat of a hidden project, such as from a notification, did the same.
 - **Ghostex in a browser opens Changes and Beads from the side panel button,** as the app does, with a tab for each. The Beads and shield icons at the top are gone. Beads shows when it is on, and the analytics switch is in Settings > About.
 - **A forked chat opens with everything said so far.** It was empty until you wrote the first message. Now the copied messages and the line "Forked from" are there at once, and **Fork from here** copies up to the message you picked, with every agent.
+- **Ghostex in the browser shows Chinese, Japanese, Korean and Hebrew.** They were empty boxes. The browser now draws them with the letters your computer has.
+- **A chat keeps your words as its name until the made title comes.** Right after you sent the first message, its name went back to “Claude Session” for a moment.
+- **An answer's number shows only when it works.** While the message box has the keyboard, a question's answers show no numbers, so a number you type never answers by accident. Click the question and they come back.
+- **Experience in the browser shows what is really set.** The page looked as if you could change it there. It now says to change it in the Ghostex app.
+- **Two messages in the browser speak your language.** What isn't available in the browser is now said in all ten languages.
+- **Screen readers say every button in the header by its name.** Open, Commit, the panel buttons and others had none.
+- **`ghostex rename` works,** the same as `ghostex rename-session`. When you mistype a setting's name, Ghostex suggests only names that look alike.
 
 ## 14.2.0 - 2026-12-25
 
