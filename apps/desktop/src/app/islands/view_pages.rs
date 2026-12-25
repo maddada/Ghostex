@@ -439,16 +439,18 @@ impl GhostexGpuiApp {
         {
             return;
         }
-        let classics = self.agents_workspace_project_id.as_deref() == Some(&project);
+        let classics =
+            project.is_empty() || self.agents_workspace_project_id.as_deref() == Some(&project);
         let live = self.project_workarea_runtime_cef_surfaces.get(&slot);
         let app_wide = live.is_some_and(|page| page.is_app_wide(slot));
-        // The one that waited for this pane comes before the one Classic showed everywhere.
+        // The one that waited for this pane comes before the one Classic showed everywhere, which
+        // goes along only from the project Classic is in.
         let own = (app_wide || !(classics && live.is_some()))
             .then(|| self.take_parked_page_of(&project, slot))
             .flatten();
         let page = own.or_else(|| {
             let live = &mut self.project_workarea_runtime_cef_surfaces;
-            (app_wide || classics).then(|| live.remove(&slot)).flatten()
+            classics.then(|| live.remove(&slot)).flatten()
         });
         let Some(page) = page else {
             return;
@@ -466,12 +468,15 @@ impl GhostexGpuiApp {
         let scopes = &mut self.islands.view_pages;
         scopes.shown.clear();
         scopes.start.clear();
-        for (project, pages) in std::mem::take(&mut scopes.pages) {
+        let pages = std::mem::take(&mut scopes.pages);
+        let classics = self.agents_workspace_project_id.clone().unwrap_or_default();
+        for (project, pages) in pages {
             for (slot, page) in pages {
                 hide(&page, cx);
                 if page.runtime_url.project_view_key.is_some() {
                     self.park_custom_project_view(page);
                 } else if page.is_app_wide(slot)
+                    && (project.is_empty() || project == classics)
                     && !self
                         .project_workarea_runtime_cef_surfaces
                         .contains_key(&slot)
@@ -479,8 +484,9 @@ impl GhostexGpuiApp {
                     let live = &mut self.project_workarea_runtime_cef_surfaces;
                     live.insert(slot, page);
                 } else {
-                    // Classic has one page of an extension for every project. The other projects'
-                    // wait for their panes, with what was typed in them.
+                    // Classic has one page of an extension for every project, so only its own
+                    // project's goes there. The others wait for their panes, with what was typed in
+                    // them.
                     self.park_page_from_flow(page, slot, project.clone());
                 }
             }
