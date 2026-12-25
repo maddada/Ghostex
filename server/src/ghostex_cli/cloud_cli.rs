@@ -445,18 +445,19 @@ fn print_prices(result: &Value) {
             text(prices, "asOf"),
             text(prices, "url")
         );
-        println!("SIZE\tCPU AND MEMORY\tPER HOUR\tFOR");
+        println!("SIZE\tCPU AND MEMORY\tPER HOUR\tNOTE");
         for size in prices["sizes"].as_array().into_iter().flatten() {
-            let mut uses = if size["runsOnly"] == true {
-                "ghostex cloud run".to_string()
-            } else {
-                "chats".to_string()
+            let uses = match size["heavyWork"].as_u64() {
+                Some(1) => Some("builds and tests".to_string()),
+                Some(_) => Some("builds and tests, when the bigger one can't be had".to_string()),
+                None => None,
             };
-            if let Some(needs) = size["needs"].as_str() {
-                uses.push_str(&format!(", needs its {needs}"));
-            }
+            let needs = size["needs"]
+                .as_str()
+                .map(|plan| format!("needs its {plan}"));
+            let note = uses.into_iter().chain(needs).collect::<Vec<_>>().join(", ");
             println!(
-                "{}\t{}\t${:.4}\t{uses}",
+                "{}\t{}\t${:.4}\t{note}",
                 text(size, "id"),
                 text(size, "label"),
                 size["usdPerHour"].as_f64().unwrap_or_default(),

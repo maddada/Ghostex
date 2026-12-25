@@ -132,6 +132,8 @@ pub(super) struct Run {
     pub(super) why: Option<String>,
     /// Files that came back, below [`run_dir`]`/files`.
     pub(super) files: Vec<String>,
+    /// No command: the box is made ready for the first one (`job::begin_early`).
+    pub(super) early: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

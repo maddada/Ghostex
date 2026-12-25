@@ -101,8 +101,8 @@ export interface GxserverCloudPrices {
     memMib: number;
     label: string;
     usdPerHour: number;
-    /** Only for the boxes of `ghostex cloud run`. */
-    runsOnly?: true;
+    /** The box for builds and tests: 1 is asked for first, 2 next. */
+    heavyWork?: number;
     needs?: string;
   }[];
   plan: string;

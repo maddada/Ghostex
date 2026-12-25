@@ -297,7 +297,9 @@ impl GhostexGpuiApp {
                 cx.listener(move |this, _: &MouseDownEvent, window, cx| {
                     window.prevent_default();
                     cx.stop_propagation();
-                    this.reload_titlebar_view(mode, window, cx);
+                    this.in_web_place(place, cx, |this, cx| {
+                        this.reload_titlebar_view(mode, window, cx)
+                    });
                 }),
             )
             .managed_discrete_tooltip_with_placement(

@@ -19,6 +19,9 @@
 //! the segment is offered. D4 ("agent list only"): Claude's own cloud is not listed here. D10
 //! ("allow and explain"): a plan limit is explained, not hidden. D8: at the cap new boxes are
 //! refused with Raise the cap; running boxes keep running.
+//!
+//! CDXC:CloudBoxes 2026-12-25 DECISION:
+//! User: "when user picks option to run a chat on remote box we should run agent cli locally and start box for him remotely for agent to do all the work there except editing code". A gxserver that does so says `agentStaysHere`, and the picker is then only which service the box runs at (`menu_here`): snapshots, sizes and running boxes belong to an agent that runs on the box, which is parked ("let's keep this fully for later"). A phone or web page on a computer with an older gxserver keeps that picker, because there the agent still starts on the box.
 //! SEE-ALSO: server/src/server/worktree_ops/draft_cloud_box.rs (facts and start),
 //! apps/desktop/src/app/native_chat/box_picker.rs, apps/mobile/app/src/chat/native/composer/BoxPicker.tsx.
 
@@ -69,8 +72,17 @@ pub fn facts(answer: &Value) -> Option<&Value> {
         .filter(|facts| facts.get("enabled").and_then(Value::as_bool) == Some(true))
 }
 
+/// The line under Cloud Box in the where menu.
+pub fn choice_line(answer: &Value) -> &'static str {
+    if facts(answer).is_some_and(agent_stays_here) {
+        "Builds and tests run in the cloud, the agent works here"
+    } else {
+        "A box in the cloud that clones the project"
+    }
+}
+
 /// Whether the tray offers the Cloud Box segment: Cloud Boxes is on and the folder is a git
-/// checkout (a box clones the project).
+/// checkout (a box works on a copy of it).
 pub fn offered(answer: &Value) -> bool {
     facts(answer).is_some() && answer.get("available").and_then(Value::as_bool) == Some(true)
 }
@@ -306,14 +318,44 @@ fn price_list(facts: &Value, provider: &str) -> Option<Value> {
         .find(|prices| text(prices, "provider").as_deref() == Some(provider))
 }
 
-/// "from $0.018/h": the service's smallest box for a chat.
-fn least(facts: &Value, provider: &str) -> Option<String> {
-    let rate = list(&price_list(facts, provider)?, "sizes")
+/// The box for builds and tests at `provider`: "8 CPU · 16 GB $0.068/h, or 4 CPU · 8 GB $0.034/h".
+fn heavy_work_prices(facts: &Value, provider: &str) -> Option<String> {
+    let mut sizes: Vec<(u64, String)> = list(&price_list(facts, provider)?, "sizes")
         .iter()
-        .filter(|size| size.get("runsOnly") != Some(&Value::Bool(true)))
-        .filter_map(|size| size.get("usdPerHour").and_then(Value::as_f64))
-        .min_by(f64::total_cmp)?;
-    Some(format!("from {}/h", money(rate)))
+        .filter_map(|size| {
+            let rate = size.get("usdPerHour").and_then(Value::as_f64)?;
+            let words = format!("{} {}/h", text(size, "label")?, money(rate));
+            Some((size.get("heavyWork").and_then(Value::as_u64)?, words))
+        })
+        .collect();
+    sizes.sort();
+    let words: Vec<String> = sizes.into_iter().map(|(_, words)| words).collect();
+    (!words.is_empty()).then(|| words.join(", or "))
+}
+
+/// Connecting Agent 37, with its free test, while it isn't.
+fn agent37_rows(facts: &Value) -> Vec<Value> {
+    let connected = connected_providers(facts)
+        .iter()
+        .any(|row| text(row, "id").as_deref() == Some("agent37"));
+    price_list(facts, "agent37")
+        .filter(|_| !connected)
+        .and_then(|prices| text(&prices, "free"))
+        .map(|free| {
+            json!({
+                "label": "Connect Agent 37…",
+                "description": free,
+                "command": settings_command(SETTINGS_PAGE),
+            })
+        })
+        .into_iter()
+        .collect()
+}
+
+/// The day the prices in the menu are from.
+fn prices_day(facts: &Value, provider: &str) -> Option<Value> {
+    let day = plain_day(&text(&price_list(facts, provider)?, "asOf")?)?;
+    Some(json!({ "label": format!("Prices on {day}"), "disabled": true }))
 }
 
 /// "25 Dec 2026" of "2026-12-25".
@@ -395,6 +437,41 @@ fn settings_command(page: &str) -> Value {
     json!({ "type": "openCloudBoxSettings", "page": page })
 }
 
+/// Whether the chat runs on this computer and the box only takes its heavy work.
+fn agent_stays_here(facts: &Value) -> bool {
+    facts.get("agentStaysHere").and_then(Value::as_bool) == Some(true)
+}
+
+/// The picker while the agent stays here: which service the box runs at.
+fn menu_here(facts: &Value, picked: &Value, on_agentbox: bool) -> Vec<Value> {
+    let provider = text(picked, "provider").unwrap_or_default();
+    let mut rows = vec![heading("Heavy work runs on a box at")];
+    rows.extend(connected_providers(facts).into_iter().filter_map(|row| {
+        let id = text(&row, "id")?;
+        Some(json!({
+            "label": text(&row, "label").unwrap_or_else(|| id.clone()),
+            "detail": text(&row, "plan").unwrap_or_default(),
+            "description": heavy_work_prices(facts, &id).unwrap_or_default(),
+            "checked": id == provider && !on_agentbox,
+            "command": { "type": "setDraftCloudBox", "provider": id },
+        }))
+    }));
+    rows.extend(agent37_rows(facts));
+    rows.extend(prices_day(facts, &provider));
+    rows.push(separator());
+    rows.push(json!({
+        "label": "The agent stays on this computer",
+        "description": "It edits here. Builds and tests run on the box, on a copy of the project without ignored files, .env files or keys.",
+        "disabled": true,
+    }));
+    rows.push(separator());
+    rows.push(json!({
+        "label": "Cloud Boxes settings…",
+        "command": settings_command(SETTINGS_PAGE),
+    }));
+    rows
+}
+
 /// The picker as menu rows (the chat menu's shape: `heading`, `separator`, `label`, `detail`,
 /// `description`, `checked`, `disabled`, `children`, `command`), drawn as they are by both
 /// renderers.
@@ -439,6 +516,11 @@ pub fn menu(state: &ChatState, facts: &Value, picked: &Value) -> Vec<Value> {
             }));
             rows.push(separator());
         }
+        if agent_stays_here(facts) {
+            rows.extend(menu_here(facts, picked, on_agentbox));
+            rows.extend(agentbox_rows(state, agentbox.as_ref()));
+            return rows;
+        }
         rows.push(heading("New box from a snapshot"));
         for snapshot in ready_snapshots(facts, &provider) {
             let id = text(&snapshot, "snapshotId").unwrap_or_default();
@@ -480,41 +562,25 @@ pub fn menu(state: &ChatState, facts: &Value, picked: &Value) -> Vec<Value> {
             }
         }
         rows.push(separator());
-        let mut providers: Vec<Value> = connected_providers(facts)
+        let providers: Vec<Value> = connected_providers(facts)
             .into_iter()
             .filter_map(|row| {
                 let id = text(&row, "id")?;
-                let detail = [text(&row, "plan"), least(facts, &id)];
                 Some(json!({
                     "label": text(&row, "label").unwrap_or_else(|| id.clone()),
-                    "detail": detail.into_iter().flatten().collect::<Vec<_>>().join(" · "),
+                    "detail": text(&row, "plan").unwrap_or_default(),
                     "checked": id == provider,
                     "command": { "type": "setDraftCloudBox", "provider": id, "snapshotId": null, "size": null },
                 }))
             })
             .collect();
-        // The free test of a service that isn't connected yet.
-        let agent37 = connected_providers(facts)
-            .iter()
-            .any(|row| text(row, "id").as_deref() == Some("agent37"));
-        if let Some(free) = price_list(facts, "agent37")
-            .filter(|_| !agent37)
-            .and_then(|prices| text(&prices, "free"))
-        {
-            providers.push(separator());
-            providers.push(json!({
-                "label": "Connect Agent 37…",
-                "description": free,
-                "command": settings_command(SETTINGS_PAGE),
-            }));
-        }
         rows.push(json!({
             "label": "Provider",
             "detail": text(picked, "providerLabel").unwrap_or_default(),
             "children": providers,
         }));
         let size_id = picked.get("size").and_then(|size| text(size, "id"));
-        let mut sizes: Vec<Value> = list(picked, "sizes")
+        let sizes: Vec<Value> = list(picked, "sizes")
             .into_iter()
             .filter_map(|size| {
                 let id = text(&size, "id")?;
@@ -531,15 +597,6 @@ pub fn menu(state: &ChatState, facts: &Value, picked: &Value) -> Vec<Value> {
             })
             .collect();
         if !sizes.is_empty() {
-            let as_of =
-                price_list(facts, &provider).and_then(|prices| plain_day(&text(&prices, "asOf")?));
-            if let Some(day) = as_of {
-                sizes.push(separator());
-                sizes.push(json!({
-                    "label": format!("Prices on {day}"),
-                    "disabled": true,
-                }));
-            }
             rows.push(json!({
                 "label": "Size",
                 "detail": picked.get("size").map(size_detail).unwrap_or_default(),
@@ -556,11 +613,16 @@ pub fn menu(state: &ChatState, facts: &Value, picked: &Value) -> Vec<Value> {
             "command": settings_command(SNAPSHOTS_PAGE),
         }));
     }
+    rows.extend(agentbox_rows(state, agentbox.as_ref()));
+    rows
+}
+
+/// The agentbox places under More providers.
+fn agentbox_rows(state: &ChatState, agentbox: Option<&Value>) -> Vec<Value> {
+    let mut rows = Vec::new();
     let places = agentbox_places(state);
     if !places.is_empty() {
-        let current = agentbox
-            .as_ref()
-            .and_then(|place| text(place, "runLocation"));
+        let current = agentbox.and_then(|place| text(place, "runLocation"));
         rows.push(separator());
         rows.push(heading("More providers"));
         for place in places {
@@ -581,12 +643,15 @@ pub fn menu(state: &ChatState, facts: &Value, picked: &Value) -> Vec<Value> {
 }
 
 /// The chip beside the segment: `{label, star, provider}`.
-pub fn chip(state: &ChatState, picked: &Value) -> Value {
+pub fn chip(state: &ChatState, facts: &Value, picked: &Value) -> Value {
     if let Some(place) = agentbox_picked(state) {
         return json!({ "label": text(&place, "label"), "star": false, "agentbox": true });
     }
     if picked.get("connected").and_then(Value::as_bool) != Some(true) {
         return json!({ "label": "Connect a provider", "star": false });
+    }
+    if agent_stays_here(facts) {
+        return json!({ "label": text(picked, "providerLabel"), "star": false });
     }
     if let Some(row) = picked.get("reuse").filter(|row| row.is_object()) {
         return json!({ "label": text(row, "name"), "star": false });
@@ -620,7 +685,9 @@ pub fn refusal(facts: &Value, picked: &Value) -> Option<String> {
                 .to_string(),
         );
     }
-    if cap_reached(facts) && picked.get("reuse").is_none_or(Value::is_null) {
+    if cap_reached(facts)
+        && (agent_stays_here(facts) || picked.get("reuse").is_none_or(Value::is_null))
+    {
         return Some(
             "This month's Cloud Box spend reached your cap. Raise it in Settings › Cloud Boxes."
                 .to_string(),
@@ -630,7 +697,10 @@ pub fn refusal(facts: &Value, picked: &Value) -> Option<String> {
 }
 
 /// The label the tray shows while the box starts.
-pub fn start_label(picked: &Value) -> String {
+pub fn start_label(facts: &Value, picked: &Value) -> String {
+    if agent_stays_here(facts) {
+        return "Starting the chat…".to_string();
+    }
     if let Some(row) = picked.get("reuse").filter(|row| row.is_object()) {
         return format!(
             "Starting the chat on {}…",

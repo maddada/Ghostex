@@ -38,6 +38,12 @@ impl GhostexGpuiApp {
         // An extension view that loses availability mid-frame closes the panel; the Agents column
         // beside it is already rendering, so there is nothing to draw in its place here.
         if matches!(mode, TitlebarMode::Extension(_)) && !self.titlebar_mode_available(mode) {
+            if self.view_scope().is_some() {
+                // The pane stays: the extension may be back in a moment.
+                let signature = ProjectEditorPlaceholderSignature::for_mode(mode)
+                    .expect("an extension's placeholder signature must exist");
+                return self.render_project_editor_placeholder(signature, cx);
+            }
             let _ = self.set_active_mode(TitlebarMode::Agents, window, cx);
             return gpui::div().into_any_element();
         }
@@ -100,14 +106,17 @@ impl GhostexGpuiApp {
             } else {
                 chrome_color(0x000000, 0xffffff).into()
             })
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, _event: &MouseDownEvent, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    this.focus_project_editor_surface(mode, window, cx);
-                }),
-            )
+            // In a pane of Flow the island takes the focus, as for any other content.
+            .when(self.view_scope().is_none(), |this| {
+                this.on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _event: &MouseDownEvent, window, cx| {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        this.focus_project_editor_surface(mode, window, cx);
+                    }),
+                )
+            })
             .child(surface)
             .when(!page_ready, |this| {
                 this.child(
@@ -407,6 +416,11 @@ impl GhostexGpuiApp {
         else {
             return page;
         };
+        // A link's page takes the toolbar's phone or tablet frame (app/custom_links/page.rs).
+        let page = match place {
+            crate::app::claude_web::WebPlace::Link => self.custom_link_framed_page(page),
+            _ => page,
+        };
         v_flex()
             .size_full()
             .min_w_0()
@@ -544,6 +558,7 @@ impl GhostexGpuiApp {
         if loading && !has_actions {
             return self.render_view_skeleton(mode);
         }
+        let pane = self.view_scope().cloned();
         let mut action_row = h_flex()
             .mt(px(20.0))
             .items_center()
@@ -588,6 +603,7 @@ impl GhostexGpuiApp {
                 ),
                 ProjectEditorPlaceholderAction::TryWebRuntimeDownloadAgain => continue,
             };
+            let pane = pane.clone();
             action_row = action_row.child(
                 view_card_button(label.to_string())
                     .id(id)
@@ -603,7 +619,11 @@ impl GhostexGpuiApp {
                         cx.listener(move |this, _event: &MouseDownEvent, window, cx| {
                             window.prevent_default();
                             cx.stop_propagation();
-                            match action {
+                            if action == ProjectEditorPlaceholderAction::HideCodeViewTab {
+                                this.hide_code_view_tab(cx);
+                                return;
+                            }
+                            this.in_view_scope(pane.as_ref(), |this| match action {
                                 ProjectEditorPlaceholderAction::ProjectViewRetry
                                 | ProjectEditorPlaceholderAction::ProjectViewStop
                                 | ProjectEditorPlaceholderAction::ProjectViewOutput
@@ -635,9 +655,7 @@ impl GhostexGpuiApp {
                                         );
                                     }
                                 }
-                                ProjectEditorPlaceholderAction::HideCodeViewTab => {
-                                    this.hide_code_view_tab(cx);
-                                }
+                                ProjectEditorPlaceholderAction::HideCodeViewTab => {}
                                 ProjectEditorPlaceholderAction::InstallSourceComponent => {
                                     this.install_source_code_server_component(cx);
                                 }
@@ -656,7 +674,7 @@ impl GhostexGpuiApp {
                                 ProjectEditorPlaceholderAction::TryWebRuntimeDownloadAgain => {
                                     this.try_web_runtime_download_again(cx);
                                 }
-                            }
+                            });
                         }),
                     ),
             );
@@ -680,15 +698,17 @@ impl GhostexGpuiApp {
             } else {
                 workspace_background_color()
             }))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, _event: &MouseDownEvent, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    this.focus_project_editor_surface(mode, window, cx);
-                    cx.notify();
-                }),
-            )
+            .when(self.view_scope().is_none(), |this| {
+                this.on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _event: &MouseDownEvent, window, cx| {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        this.focus_project_editor_surface(mode, window, cx);
+                        cx.notify();
+                    }),
+                )
+            })
             .p(px(16.0))
             /*
             CDXC:Theming 2026-09-23 DECISION:

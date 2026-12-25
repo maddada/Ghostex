@@ -181,6 +181,8 @@ pub(crate) struct GpuiExtensionProjectMetadata {
 pub(crate) struct GpuiExtensionSurfaceContext {
     pub(crate) placement: GpuiExtensionPlacement,
     pub(crate) start_session: Option<serde_json::Value>,
+    /// Its page is a view: Classic's, or one in a pane of Flow.
+    pub(crate) is_view: bool,
 }
 
 pub(crate) type GpuiExtensionBridgeResponder = std::rc::Rc<dyn Fn(serde_json::Value)>;

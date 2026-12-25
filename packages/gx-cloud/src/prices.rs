@@ -92,12 +92,11 @@ pub fn price_list(provider: &CloudProviderId) -> Option<CloudPrices> {
     let mut all: Vec<CloudPrice> = Vec::new();
     let chats = sizes(provider).into_iter().map(|size| {
         let usd = size.usd_per_hour.unwrap_or_default();
-        (size.vcpus, size.mem_mib / 1024, usd, false)
+        (size.vcpus, size.mem_mib / 1024, usd)
     });
-    let runs = run_sizes(provider, false)
-        .into_iter()
-        .map(|size| (size.vcpus, size.mem_gib, size.usd_per_hour, true));
-    for (vcpus, mem_gib, usd_per_hour, runs_only) in chats.chain(runs) {
+    let runs = run_sizes(provider, false);
+    let heavy = (runs.iter()).map(|size| (size.vcpus, size.mem_gib, size.usd_per_hour));
+    for (vcpus, mem_gib, usd_per_hour) in chats.chain(heavy) {
         let id = CloudBoxSize::id_for(vcpus, mem_gib * 1024);
         if all.iter().all(|price| price.id != id) {
             all.push(CloudPrice {
@@ -106,7 +105,10 @@ pub fn price_list(provider: &CloudProviderId) -> Option<CloudPrices> {
                 mem_mib: mem_gib * 1024,
                 label: format!("{vcpus} CPU · {mem_gib} GB"),
                 usd_per_hour,
-                runs_only,
+                heavy_work: (1..)
+                    .zip(&runs)
+                    .find(|(_, run)| (run.vcpus, run.mem_gib) == (vcpus, mem_gib))
+                    .map(|(at, _)| at),
                 needs: needs(vcpus).map(str::to_string),
             });
         }

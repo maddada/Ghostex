@@ -150,9 +150,10 @@ pub struct CloudPrice {
     /// "4 CPU · 8 GB".
     pub label: String,
     pub usd_per_hour: f64,
-    /// Only for the boxes of `ghostex cloud run`; a chat can't pick it.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub runs_only: bool,
+    /// The box for builds and tests: 1 is the size asked for first, 2 the next when the plan or the
+    /// service has no room for it. None: only a box an agent itself runs on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heavy_work: Option<u8>,
     /// The plan it needs, when not every plan has it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub needs: Option<String>,

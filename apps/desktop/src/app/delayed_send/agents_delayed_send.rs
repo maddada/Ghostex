@@ -19,6 +19,7 @@ impl GhostexGpuiApp {
             .agents_workspace
             .session(session_id)
             .and_then(|session| session.agent_icon)
+            .or_else(|| self.island_agent_icon(session_id))
         {
             open_message["agentIcon"] = serde_json::json!(agent_icon);
         }
@@ -39,28 +40,18 @@ impl GhostexGpuiApp {
                     .iter()
                     .any(|action| action["id"] == "closeAfterDone"))
         );
-        let remote_key = self
-            .remote_attach_sessions
-            .iter()
-            .find_map(|(key, mapped_session_id)| (*mapped_session_id == session_id).then_some(key));
-        if let Some(key) = remote_key {
-            // Native hotkeys start with a shell id; both the awake picker and the saved action need the hosting daemon's routed identity.
-            open_message["sessionId"] = serde_json::json!(gpui_remote_scoped_session_id(
-                &key.remote_machine_id,
-                &key.project_id,
-                &key.session_id,
-            ));
+        // Native hotkeys and the chat's own menu start with a shell id. The awake picker and the
+        // saved action need the session itself, as its sidebar row names it: a shell id says
+        // nothing to a remote daemon, and one of a Ghostex Flow chat is in no tab to look it up in.
+        let session = self.workspace_terminal_session_key(session_id);
+        if let Some(session) = &session {
+            open_message["sessionId"] = serde_json::json!(session.to_sidebar_session_id());
+            // The daemon's armed send, which the row's own open carries; a local watcher or timer
+            // below restates it.
+            self.gx_store_seed_daemon_delayed_send(open_message, session);
         }
-        let supports_project_scope = remote_key.is_some()
-            || self
-                .local_workspace_session_mappings
-                .iter()
-                .any(|(_, mapped_session_id)| *mapped_session_id == session_id);
         open_message["supportsSendWhenAllProjectSessionsStop"] =
-            serde_json::json!(supports_project_scope);
-        // The daemon's armed send, which the row's own open carries; a local watcher or timer
-        // below restates it.
-        self.gx_store_seed_daemon_delayed_send(open_message, session_id);
+            serde_json::json!(session.is_some());
         /*
         CDXC:DelayedSend 2026-08-19:
         Armed Delayed Sends live on the daemon, and the sidebar row already
@@ -136,11 +127,7 @@ impl GhostexGpuiApp {
         command: &serde_json::Map<String, serde_json::Value>,
         cx: &mut gpui::Context<Self>,
     ) {
-        let Some(session_id) = self.gpui_agents_delayed_send_session_id_from_command(command)
-        else {
-            return;
-        };
-        let Some(key) = self.local_workspace_key_for_shell_session(session_id) else {
+        let Some((key, tab)) = self.gpui_delayed_send_session_from_command(command) else {
             self.dispatch_gpui_app_modal_toast(
                 "warning",
                 "Delayed Send unavailable",
@@ -212,7 +199,8 @@ impl GhostexGpuiApp {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if result.is_ok() {
-                    if let Some(session_id) = this.shell_session_if_still(session_id, &session) {
+                    let tab = tab.and_then(|tab| this.shell_session_if_still(tab, &session));
+                    if let Some(session_id) = tab {
                         this.agents_delayed_send_timers.remove(&session_id);
                         this.agents_send_when_stopped_watchers.remove(&session_id);
                     }
@@ -242,22 +230,17 @@ impl GhostexGpuiApp {
         command: &serde_json::Map<String, serde_json::Value>,
         cx: &mut gpui::Context<Self>,
     ) {
-        let Some(session_id) = self.gpui_agents_delayed_send_session_id_from_command(command)
-        else {
-            return;
-        };
-        let Some(key) = self.local_workspace_key_for_shell_session(session_id) else {
+        let Some((key, tab)) = self.gpui_delayed_send_session_from_command(command) else {
             return;
         };
         // The local timers go first, so none can fire while gxserver is asked in the background.
-        let removed_timer = self
-            .agents_delayed_send_timers
-            .remove(&session_id)
-            .is_some();
-        let removed_watcher = self
-            .agents_send_when_stopped_watchers
-            .remove(&session_id)
-            .is_some();
+        let removed_timer =
+            tab.is_some_and(|tab| self.agents_delayed_send_timers.remove(&tab).is_some());
+        let removed_watcher = tab.is_some_and(|tab| {
+            self.agents_send_when_stopped_watchers
+                .remove(&tab)
+                .is_some()
+        });
         let background = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
             let response = background
@@ -296,14 +279,23 @@ impl GhostexGpuiApp {
         .detach();
     }
 
-    pub(crate) fn gpui_agents_delayed_send_session_id_from_command(
+    /// The session of this computer a Delayed Send command names, and its Agents tab if it has one.
+    ///
+    /// CDXC:DelayedSend 2026-12-25 WHY:
+    /// The session itself decides, never whether a tab shows it. A chat in Ghostex Flow is in no tab, so a send scheduled there was dropped without a word while the dialog closed as if it was saved.
+    pub(crate) fn gpui_delayed_send_session_from_command(
         &mut self,
         command: &serde_json::Map<String, serde_json::Value>,
-    ) -> Option<TerminalSessionId> {
+    ) -> Option<(GpuiLocalWorkspaceSessionKey, Option<TerminalSessionId>)> {
         // Sidebar cards retain their combined gxserver identity while focused
         // pane actions use GW ids. Resolve both only at the command boundary.
         let external_session_id = command.get("sessionId")?.as_str()?;
-        self.gpui_titlebar_resource_shell_session_id(external_session_id)
+        let tab = self.gpui_titlebar_resource_shell_session_id(external_session_id);
+        let key = match gpui_combined_presentation_session_key(external_session_id) {
+            Some(key) => key,
+            None => self.local_workspace_key_for_shell_session(tab?)?,
+        };
+        Some((key, tab))
     }
 
     pub(crate) fn restore_gpui_agents_delayed_sends(

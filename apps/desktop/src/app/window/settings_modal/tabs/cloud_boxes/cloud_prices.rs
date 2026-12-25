@@ -159,9 +159,8 @@ fn price_cell(price: Option<&CloudPrice>, ink: Hsla, muted: Hsla) -> AnyElement 
             .child("\u{2013}")
             .into_any_element();
     };
-    let more: Vec<String> = price
-        .runs_only
-        .then(|| "commands only".to_string())
+    let more: Vec<String> = (price.heavy_work == Some(1))
+        .then(|| "builds and tests".to_string())
         .into_iter()
         .chain(price.needs.clone())
         .collect();

@@ -197,6 +197,7 @@ impl GhostexGpuiApp {
         if self.project_editor_auto_sleep_epochs.epoch(mode) != Some(token)
             || self.active_mode == mode
             || !self.project_editor_shell.is_mode_awake(mode)
+            || self.flow_keeps_view_awake(mode)
         {
             return;
         }
