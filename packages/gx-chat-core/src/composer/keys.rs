@@ -244,14 +244,23 @@ fn caret_movement(event: &DomEvent) -> Option<CaretMovement> {
     })
 }
 
-/// CDXC:SessionChat 2026-09-08 DECISION:
-/// User: Ctrl+U, Ctrl+K, Ctrl+Y, Ctrl+E, and Ctrl+A behave like the terminal in the chat input.
+/// CDXC:SessionChat 2026-12-25 DECISION:
+/// User: Ctrl+U, Ctrl+K, Ctrl+Y, Ctrl+E, and Ctrl+A behave like the terminal in the chat input
+/// (2026-09-08), and on Windows and Linux, asked what Ctrl+K does in the chat box, picked "Open the
+/// search. Deleting to the end of the line moves to Ctrl+Shift+K. The other four keys stay." That
+/// supersedes the 2026-09-08 Ctrl+K there; on a Mac Ctrl+K still deletes to the end of the line.
 /// Use logical line boundaries, retain killed text for yank, and keep Cmd+A as select-all.
-fn terminal_shortcut(event: &DomEvent) -> Option<TextEditCommand> {
-    if !event.ctrl_key || event.meta_key || event.alt_key || event.shift_key {
+/// SEE-ALSO: `composer_terminal_chord` in apps/desktop/src/app/native_chat/edit_shortcuts.rs and
+/// `sessionChatTerminalShortcut` in packages/core-ui/chat/session-chat-edit-shortcuts.ts.
+fn terminal_shortcut(event: &DomEvent, platform: KeyPlatform) -> Option<TextEditCommand> {
+    if !event.ctrl_key || event.meta_key || event.alt_key {
         return None;
     }
-    match shortcut_key(event).as_str() {
+    let key = shortcut_key(event);
+    if event.shift_key != (key == "k" && platform != KeyPlatform::Mac) {
+        return None;
+    }
+    match key.as_str() {
         "u" => Some(TextEditCommand::KillLineLeft),
         "k" => Some(TextEditCommand::KillLineRight),
         "y" => Some(TextEditCommand::Yank),
@@ -266,10 +275,10 @@ fn terminal_shortcut(event: &DomEvent) -> Option<TextEditCommand> {
 /// when only the chat background is focused. Match editing chords explicitly so app shortcuts and
 /// other controls keep their own keyboard ownership.
 ///
-/// The rules answer as macOS here, because the chat runtime has no `navigator` to detect a platform
-/// from; `composer_key_intent` is what makes Windows and Linux reach the primary chords.
-fn editing_shortcut(event: &DomEvent) -> Option<TextEditCommand> {
-    if let Some(terminal) = terminal_shortcut(event) {
+/// The primary chords answer as macOS here; `composer_key_intent` is what makes Windows and Linux
+/// reach them. `platform` only picks the terminal chords.
+fn editing_shortcut(event: &DomEvent, platform: KeyPlatform) -> Option<TextEditCommand> {
+    if let Some(terminal) = terminal_shortcut(event, platform) {
         return Some(terminal);
     }
     let primary = event.meta_key && !event.ctrl_key;
@@ -339,10 +348,10 @@ pub fn composer_key_intent(
     };
     for (index, pass) in passes.iter().enumerate() {
         // The second pass only exists for the primary chords; it must not re-read a terminal chord.
-        if index > 0 && terminal_shortcut(&passes[0]).is_some() {
+        if index > 0 && terminal_shortcut(&passes[0], platform).is_some() {
             break;
         }
-        if let Some(command) = editing_shortcut(pass) {
+        if let Some(command) = editing_shortcut(pass, platform) {
             return Some(ComposerKeyIntent::Edit {
                 command,
                 kind: EditTag::Edit,
@@ -353,8 +362,11 @@ pub fn composer_key_intent(
 }
 
 /// The chords this renderer answers itself, with the kill buffer it keeps.
-pub fn composer_terminal_command(event: &ComposerKeyEvent) -> Option<TextEditCommand> {
-    match terminal_shortcut(&dom_event(event, event.control, false)) {
+pub fn composer_terminal_command(
+    event: &ComposerKeyEvent,
+    platform: KeyPlatform,
+) -> Option<TextEditCommand> {
+    match terminal_shortcut(&dom_event(event, event.control, false), platform) {
         Some(command @ TextEditCommand::KillLineLeft)
         | Some(command @ TextEditCommand::KillLineRight)
         | Some(command @ TextEditCommand::Yank) => Some(command),

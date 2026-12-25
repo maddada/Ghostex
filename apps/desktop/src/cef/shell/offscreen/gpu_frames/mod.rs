@@ -56,6 +56,27 @@ pub(super) fn trace() -> bool {
     *TRACE.get_or_init(|| std::env::var_os("GHOSTEX_CEF_GPU_FRAMES_TRACE").is_some())
 }
 
+/// Records the DXGI adapter LUID passed to Chromium via `--use-adapter-luid` on Windows.
+#[cfg(target_os = "windows")]
+pub(crate) fn note_windows_chromium_adapter_luid(luid: (i32, u32)) {
+    d3d11::note_chromium_adapter_luid(luid);
+}
+
+/// Drops any remaining page GPU resources outside `PAGES` and drains Linux off-thread Vulkan
+/// dmabuf ring teardowns before process exit.
+pub(crate) fn shutdown() {
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    {
+        let retired = {
+            let mut pages = PAGES.lock().unwrap_or_else(|poison| poison.into_inner());
+            std::mem::take(&mut *pages)
+        };
+        drop(retired);
+    }
+    #[cfg(target_os = "linux")]
+    gpui_wgpu::shutdown_dmabuf_teardown();
+}
+
 /// Chromium switches the GPU frame path needs, added before CEF starts (Linux only: ANGLE on EGL).
 /// Nothing is added when the path cannot work here.
 pub(crate) fn append_command_line_switches(command_line: &mut cef::CommandLine) {
@@ -168,20 +189,109 @@ static PAGES: Mutex<Vec<Arc<PageTextures>>> = Mutex::new(Vec::new());
 
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 fn page_textures(slot: &Arc<FrameSlot>) -> Arc<PageTextures> {
-    let mut pages = PAGES.lock().unwrap_or_else(|poison| poison.into_inner());
-    pages.retain(|page| page.slot.strong_count() > 0);
-    if let Some(page) = pages
-        .iter()
-        .find(|page| std::ptr::eq(page.slot.as_ptr(), Arc::as_ptr(slot)))
-    {
-        return page.clone();
-    }
-    let page = Arc::new(PageTextures {
-        slot: Arc::downgrade(slot),
-        frames: Mutex::new(platform::Frames::default()),
-    });
-    pages.push(page.clone());
+    let (page, retired) = {
+        let mut pages = PAGES.lock().unwrap_or_else(|poison| poison.into_inner());
+        let mut retired = Vec::new();
+        let mut idx = 0;
+        while idx < pages.len() {
+            if pages[idx].slot.strong_count() == 0 {
+                retired.push(pages.swap_remove(idx));
+            } else {
+                idx += 1;
+            }
+        }
+        let page = if let Some(page) = pages
+            .iter()
+            .find(|page| std::ptr::eq(page.slot.as_ptr(), Arc::as_ptr(slot)))
+        {
+            page.clone()
+        } else {
+            let page = Arc::new(PageTextures {
+                slot: Arc::downgrade(slot),
+                frames: Mutex::new(platform::Frames::default()),
+            });
+            pages.push(page.clone());
+            page
+        };
+        (page, retired)
+    };
+    drop(retired);
     page
+}
+
+/// Drops any retained GPU popup buffer for `slot` immediately when a popup closes, off-lock.
+pub(super) fn clear_popup(slot: &super::FrameSlot) {
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    {
+        let page = {
+            let pages = PAGES.lock().unwrap_or_else(|poison| poison.into_inner());
+            pages
+                .iter()
+                .find(|page| std::ptr::eq(page.slot.as_ptr(), slot as *const FrameSlot))
+                .cloned()
+        };
+        if let Some(page) = page {
+            let retired = {
+                let mut frames = page.frames();
+                frames.clear_popup()
+            };
+            drop(retired);
+        }
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    let _ = slot;
+}
+
+/// Whether `PAGES` currently retains a `PageTextures` entry for `slot`.
+pub(super) fn has_entry(slot: &super::FrameSlot) -> bool {
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    {
+        let pages = PAGES.lock().unwrap_or_else(|poison| poison.into_inner());
+        pages
+            .iter()
+            .any(|page| std::ptr::eq(page.slot.as_ptr(), slot as *const FrameSlot))
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    {
+        let _ = slot;
+        false
+    }
+}
+
+/// Removes `slot`'s `PageTextures` entry from `PAGES` (also pruning dropped slots) and clears its
+/// GPU view and popup buffers off-lock. Returns true when an entry for `slot` was removed.
+pub(super) fn evict(slot: &super::FrameSlot) -> bool {
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    {
+        let mut evicted_slot = false;
+        let removed: Vec<Arc<PageTextures>> = {
+            let mut pages = PAGES.lock().unwrap_or_else(|poison| poison.into_inner());
+            let mut removed = Vec::new();
+            let mut i = 0;
+            while i < pages.len() {
+                let is_target = std::ptr::eq(pages[i].slot.as_ptr(), slot as *const FrameSlot);
+                if is_target || pages[i].slot.strong_count() == 0 {
+                    if is_target {
+                        evicted_slot = true;
+                    }
+                    removed.push(pages.swap_remove(i));
+                } else {
+                    i += 1;
+                }
+            }
+            removed
+        };
+        for page in removed {
+            let dropped = std::mem::take(&mut *page.frames());
+            drop(dropped);
+        }
+        evicted_slot
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    {
+        let _ = slot;
+        false
+    }
 }
 
 /// The frame slot's hook: keeps the frame (CEF's buffer is valid only during the call) and pushes
@@ -203,7 +313,11 @@ fn accelerated_paint(
     let placeholder = info.extra.coded_size.width <= 1 && info.extra.coded_size.height <= 1;
     let check_visible =
         !popup && !placeholder && !PROVEN.load(std::sync::atomic::Ordering::Acquire);
-    let accepted = page.frames().accept(popup, info, check_visible);
+    let (accepted, retired) = {
+        let mut frames = page.frames();
+        frames.accept(popup, info, check_visible)
+    };
+    drop(retired);
     match accepted {
         Ok(size) => {
             if check_visible && !PROVEN.swap(true, std::sync::atomic::Ordering::AcqRel) && trace() {
@@ -269,11 +383,14 @@ impl GpuPageFrame for PageFrame {
                     ),
                 )
             });
-        let mut frames = self.page.frames();
-        if popup_bounds.is_none() {
-            frames.clear_popup();
-        }
-        frames.paint(window, bounds, corner_radii, popup_bounds)
+        let (result, retired) = {
+            let mut frames = self.page.frames();
+            let retired = popup_bounds.is_none().then(|| frames.clear_popup());
+            let result = frames.paint(window, bounds, corner_radii, popup_bounds);
+            (result, retired)
+        };
+        drop(retired);
+        result
     }
 
     fn settling(&self) -> bool {

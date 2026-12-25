@@ -73,6 +73,10 @@ pub(super) fn append_command_line_switches(command_line: &mut cef::CommandLine) 
         Some(&cef::CefString::from("use-angle")),
         Some(&cef::CefString::from("gl-egl")),
     );
+    // gpu_loss.rs: Chromium's own answer to repeated crashes ends Ghostex here.
+    command_line.append_switch(Some(&cef::CefString::from(
+        "disable-gpu-process-crash-limit",
+    )));
 }
 
 /// Before CEF starts: an X server with DRI3 (Chromium's Ozone X11 is the only backend whose
@@ -395,6 +399,17 @@ const MAX_CACHED_IMPORTS: usize = 6;
 /// Set once creating a dedicated-queue `DmabufRing` fails so later targets skip retrying it.
 static ASYNC_RING_DISABLED: AtomicBool = AtomicBool::new(false);
 
+/// GPU resources detached from a `Target` while holding `PageTextures::frames`, to be dropped
+/// after releasing the lock. Dropping a `DmabufRing` synchronously detaches its GPUI handles and
+/// hands blocking Vulkan fence waits / `vkDestroy*` teardown to the background worker thread in
+/// `gpui_wgpu`.
+#[derive(Default)]
+pub(super) struct Retired {
+    _rings: Vec<DmabufRing>,
+    _textures: Vec<WgpuDynamicTexture>,
+    _imports: Vec<wgpu::Texture>,
+}
+
 /// One texture target: either the dedicated-queue triple-buffered `DmabufRing` (zero CPU wait
 /// inside `OnAcceleratedPaint`) or the fallback single `WgpuDynamicTexture` on GPUI's queue.
 #[derive(Default)]
@@ -412,6 +427,21 @@ struct Target {
 }
 
 impl Target {
+    fn clear_into(&mut self, retired: &mut Retired) {
+        if let Some(ring) = self.ring.take() {
+            retired._rings.push(ring);
+        }
+        if let Some(texture) = self.texture.take() {
+            retired._textures.push(texture);
+        }
+        retired
+            ._imports
+            .extend(self.import_cache.drain(..).map(|(_, tex)| tex));
+        self.device = 0;
+        self.coded_size = (0, 0);
+        self.dirty = false;
+    }
+
     fn size(&self) -> Option<(u32, u32)> {
         if let Some(ring) = &self.ring {
             Some(ring.size())
@@ -424,7 +454,12 @@ impl Target {
     }
 
     /// Copies the frame in; returns its size in pixels.
-    fn accept(&mut self, info: &AcceleratedPaintInfo, check_visible: bool) -> Result<(u32, u32)> {
+    fn accept(
+        &mut self,
+        info: &AcceleratedPaintInfo,
+        check_visible: bool,
+        retired: &mut Retired,
+    ) -> Result<(u32, u32)> {
         anyhow::ensure!(
             info.plane_count == 1,
             "{} dmabuf planes (one expected)",
@@ -477,9 +512,15 @@ impl Target {
                     .as_ref()
                     .is_none_or(|ring| ring.size() != wanted || ring.format() != format);
             if needs_ring {
-                self.ring = None;
-                self.texture = None;
-                self.import_cache.clear();
+                if let Some(old_ring) = self.ring.take() {
+                    retired._rings.push(old_ring);
+                }
+                if let Some(old_texture) = self.texture.take() {
+                    retired._textures.push(old_texture);
+                }
+                retired
+                    ._imports
+                    .extend(self.import_cache.drain(..).map(|(_, tex)| tex));
                 match context.create_dmabuf_ring(wanted.0, wanted.1, format) {
                     Ok(ring) => {
                         self.ring = Some(ring);
@@ -564,14 +605,20 @@ impl Target {
                 .as_ref()
                 .is_none_or(|texture| texture.size() != wanted_size)
         {
-            self.import_cache.clear();
-            self.texture = None;
+            retired
+                ._imports
+                .extend(self.import_cache.drain(..).map(|(_, tex)| tex));
+            if let Some(old_texture) = self.texture.take() {
+                retired._textures.push(old_texture);
+            }
             self.texture = Some(context.create_dynamic_texture(wanted_size)?);
             self.device = device;
         }
         let coded_size = (coded.width as u32, coded.height as u32);
         if self.coded_size != coded_size {
-            self.import_cache.clear();
+            retired
+                ._imports
+                .extend(self.import_cache.drain(..).map(|(_, tex)| tex));
             self.coded_size = coded_size;
         }
         wait_for_writers(plane.fd);
@@ -595,7 +642,8 @@ impl Target {
                 // SAFETY: CEF describes the buffer it hands; Chromium finished drawing before the call.
                 let imported = unsafe { context.import_dmabuf(&import) }?;
                 if self.import_cache.len() >= MAX_CACHED_IMPORTS {
-                    self.import_cache.remove(0);
+                    let (_, evicted) = self.import_cache.remove(0);
+                    retired._imports.push(evicted);
                 }
                 self.import_cache.push((key, imported));
                 (false, None)
@@ -627,7 +675,9 @@ impl Target {
             true,
         )?;
         let t3 = trace.then(std::time::Instant::now);
-        drop(uncached_texture);
+        if let Some(tex) = uncached_texture {
+            retired._imports.push(tex);
+        }
         if let (Some(t0), Some(t1), Some(t2), Some(t3)) = (t0, t1, t2, t3) {
             let t4 = std::time::Instant::now();
             eprintln!(
@@ -705,25 +755,31 @@ pub(super) struct Frames {
 }
 
 impl Frames {
-    /// Keeps a frame; returns the view's size in pixels.
+    /// Keeps a frame; returns the view's size in pixels and any retired GPU resources to drop
+    /// outside the `frames` lock.
     pub(super) fn accept(
         &mut self,
         popup: bool,
         info: &AcceleratedPaintInfo,
         check_visible: bool,
-    ) -> Result<(u32, u32)> {
-        if popup {
-            self.popup.accept(info, false)?;
-            self.view
-                .size()
-                .context("a popup before the page's first frame")
+    ) -> (Result<(u32, u32)>, Retired) {
+        let mut retired = Retired::default();
+        let result = if popup {
+            self.popup.accept(info, false, &mut retired).and_then(|_| {
+                self.view
+                    .size()
+                    .context("a popup before the page's first frame")
+            })
         } else {
-            self.view.accept(info, check_visible)
-        }
+            self.view.accept(info, check_visible, &mut retired)
+        };
+        (result, retired)
     }
 
-    pub(super) fn clear_popup(&mut self) {
-        self.popup = Target::default();
+    pub(super) fn clear_popup(&mut self) -> Retired {
+        let mut retired = Retired::default();
+        self.popup.clear_into(&mut retired);
+        retired
     }
 
     /// Draws the view, then the popup over it.

@@ -22,6 +22,7 @@ use super::stage::{
     AddTabAsked, CameToRest, ChatMenuAsked, CloseAsked, IslandsStage, KeyboardLeft, NewPaneAsked,
     OtherViewAsked, Place, PopOutAsked, SlideEnded, StageChanged,
 };
+use super::start::ChatCommand;
 use super::terminals::IslandTerminal;
 use super::view_menu::ViewAsked;
 use super::view_pages::ViewPages;
@@ -58,6 +59,8 @@ pub(crate) struct Islands {
     pub(super) full_page: Option<crate::app::claude_web::TakeoverPage>,
     /// The last run of each terminal of Start.
     pub(super) starts: HashMap<ContentId, String>,
+    /// The commands of chats on their way to a terminal, and those of the last moment (start.rs).
+    pub(super) chat_commands: Vec<ChatCommand>,
     /// The chats and terminals that are in a popup instead of a lane.
     pub(super) popped: HashMap<ContentId, PoppedOut>,
     /// Pages agents opened, which run in no island until the user asks to see them.
@@ -80,6 +83,8 @@ pub(crate) struct Islands {
     pub(super) last_focused: Option<ContentId>,
     /// The chat or terminal each lane had the focus on last.
     pub(super) last_chats: HashMap<LaneId, ContentId>,
+    /// Where words from the strip on screen go (words.rs).
+    pub(super) chat_in_front: Option<ContentId>,
     /// What the views show (`view_project_snapshot`); `None` while Classic shows.
     pub(super) project: Option<GpuiProjectSnapshot>,
     /// Classic came back and the keyboard is still with what the strip last drew.
@@ -113,6 +118,7 @@ impl Islands {
             view_pages: ViewPages::default(),
             full_page: None,
             starts: HashMap::new(),
+            chat_commands: Vec::new(),
             popped: HashMap::new(),
             unseen: BTreeSet::new(),
             terminal_osc_states: HashMap::new(),
@@ -123,6 +129,7 @@ impl Islands {
             focused: None,
             last_focused: None,
             last_chats: HashMap::new(),
+            chat_in_front: None,
             project: None,
             keyboard_left_behind: false,
         }

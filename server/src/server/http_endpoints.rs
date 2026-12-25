@@ -468,6 +468,7 @@ pub(crate) fn domain_error_response(
         "corruptState" => StatusCode::CONFLICT,
         "conflict" => StatusCode::CONFLICT,
         "changesUnreadable" => StatusCode::CONFLICT,
+        crate::zmx::TERMINAL_BUSY_CODE => StatusCode::CONFLICT,
         "projectPathUnavailable" => StatusCode::CONFLICT,
         crate::accounts::launch::ACCOUNT_UNAVAILABLE => StatusCode::CONFLICT,
         "dependencyUnavailable" => StatusCode::SERVICE_UNAVAILABLE,

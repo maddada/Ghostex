@@ -1,7 +1,36 @@
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
 use crate::domain::{now_iso, sql_error, DomainRepository, DomainResult, DomainStateError};
+
+static NOTIFICATION_FEED_WRITE_GEN: AtomicU64 = AtomicU64::new(1);
+static NOTIFICATION_FEED_ACTIVE_WRITERS: AtomicUsize = AtomicUsize::new(0);
+
+/// Monotonic in-process generation bumped whenever `notification_feed` is written.
+pub(crate) fn notification_feed_write_generation() -> u64 {
+    NOTIFICATION_FEED_WRITE_GEN.load(Ordering::Acquire)
+}
+
+/// Number of active/uncommitted pooled writers to `notification_feed`.
+pub(crate) fn notification_feed_active_writers() -> usize {
+    NOTIFICATION_FEED_ACTIVE_WRITERS.load(Ordering::Acquire)
+}
+
+pub(crate) fn note_notification_feed_write_started() {
+    NOTIFICATION_FEED_ACTIVE_WRITERS.fetch_add(1, Ordering::AcqRel);
+    NOTIFICATION_FEED_WRITE_GEN.fetch_add(1, Ordering::Release);
+}
+
+pub(crate) fn note_notification_feed_write_finished() {
+    NOTIFICATION_FEED_WRITE_GEN.fetch_add(1, Ordering::Release);
+    NOTIFICATION_FEED_ACTIVE_WRITERS.fetch_sub(1, Ordering::AcqRel);
+}
+
+pub(crate) fn note_notification_feed_written() {
+    NOTIFICATION_FEED_WRITE_GEN.fetch_add(1, Ordering::Release);
+}
 
 /// Newest rows the read endpoint returns. Mirrors NOTIFICATION_FEED_READ_LIMIT in the shared contract.
 pub(crate) const NOTIFICATION_FEED_READ_LIMIT: usize = 40;

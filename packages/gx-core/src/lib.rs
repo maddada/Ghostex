@@ -73,6 +73,7 @@ pub mod sidebar_rail;
 mod sidebar_ui;
 mod sidebar_view;
 pub mod test_files;
+pub mod text_search;
 pub mod unified_sidebar;
 pub mod user_presence;
 mod workspace_groups;
@@ -161,9 +162,10 @@ pub use crate::project_docs::{
 pub use crate::quick_access::{
     quick_access_store_groups, FixedClock, HotkeyPlatform, HotkeyPlatformWire, QuickAccessClock,
     QuickAccessCollection, QuickAccessContext, QuickAccessController, QuickAccessData,
-    QuickAccessEffect, QuickAccessExtension, QuickAccessHiddenItems, QuickAccessOpenTarget,
-    QuickAccessRecoveredDraft, QuickAccessRemoteScreen, QuickAccessRunState, QuickAccessSession,
-    QuickAccessStorage, QuickAccessStoreGroup, QuickAccessTab, QuickAccessUpdate,
+    QuickAccessEffect, QuickAccessExtension, QuickAccessHiddenItems, QuickAccessInboxItem,
+    QuickAccessMachine, QuickAccessOpenTarget, QuickAccessRecoveredDraft, QuickAccessRemoteScreen,
+    QuickAccessRunState, QuickAccessSession, QuickAccessStorage, QuickAccessStoreGroup,
+    QuickAccessTab, QuickAccessUpdate,
 };
 pub use crate::renderer_commands::*;
 pub use crate::row_work::RowWork;

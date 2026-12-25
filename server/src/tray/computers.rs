@@ -26,8 +26,8 @@ const READ_EVERY_ACTIVE: Duration = Duration::from_secs(5);
 const READ_EVERY_IDLE_STEP: Duration = Duration::from_secs(10);
 /// Steady idle polling cap for an unchanged remote computer with no working/waiting sessions.
 const READ_EVERY_IDLE_MAX: Duration = Duration::from_secs(15);
-/// A computer that did not answer is asked again after this long.
-const RETRY_AFTER: Duration = Duration::from_secs(15);
+/// Exponential retry backoff steps (seconds) for an unreachable connected computer.
+const RETRY_BACKOFF_SECS: &[u64] = &[15, 30, 60, 120];
 /// Per-request timeout matching `crate::server::remote_rpc`.
 const REMOTE_READ_TIMEOUT: Duration = Duration::from_secs(15);
 /// Safety cap on a remote presentation snapshot HTTP body.
@@ -77,6 +77,8 @@ struct Entry {
     result_fingerprint: Option<ResultFingerprint>,
     revision: Option<i64>,
     unchanged_streak: u32,
+    failure_streak: u32,
+    last_recovery_epoch: u64,
 }
 
 fn cache() -> MutexGuard<'static, HashMap<String, Entry>> {
@@ -87,9 +89,18 @@ fn cache() -> MutexGuard<'static, HashMap<String, Entry>> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-fn next_read_interval(read: &Read, unchanged_streak: u32) -> Duration {
+fn retry_interval(failure_streak: u32) -> Duration {
+    let index = failure_streak.saturating_sub(1) as usize;
+    let secs = RETRY_BACKOFF_SECS
+        .get(index)
+        .copied()
+        .unwrap_or(*RETRY_BACKOFF_SECS.last().unwrap_or(&120));
+    Duration::from_secs(secs)
+}
+
+fn next_read_interval(read: &Read, unchanged_streak: u32, failure_streak: u32) -> Duration {
     match read {
-        Read::Unavailable(_) => RETRY_AFTER,
+        Read::Unavailable(_) => retry_interval(failure_streak),
         Read::Grouped(grouped) => {
             if grouped.working > 0 || grouped.needs_you > 0 || unchanged_streak == 0 {
                 READ_EVERY_ACTIVE
@@ -126,6 +137,10 @@ pub(super) fn connected(broadcast: bool) -> Vec<(ConnectedComputer, Read)> {
     let mut listed = Vec::new();
     for computer in computers {
         let stamp = ConnectionStamp::of(&computer);
+        let current_epoch = crate::connected_computers::reachability::route_recovery_epoch(
+            &computer.server_id,
+            crate::connected_computers::reachability::Route::Direct,
+        );
         let entry = entries
             .entry(computer.server_id.clone())
             .or_insert_with(|| Entry {
@@ -137,6 +152,8 @@ pub(super) fn connected(broadcast: bool) -> Vec<(ConnectedComputer, Read)> {
                 result_fingerprint: None,
                 revision: None,
                 unchanged_streak: 0,
+                failure_streak: 0,
+                last_recovery_epoch: current_epoch,
             });
         // A read whose titles were masked for the other Broadcast mode state is not shown: the
         // computer waits for its next read, as one not read yet does.
@@ -149,24 +166,60 @@ pub(super) fn connected(broadcast: bool) -> Vec<(ConnectedComputer, Read)> {
             entry.unchanged_streak = 0;
         }
         let connection_changed = entry.connection_stamp != stamp;
-        if connection_changed {
+        let recovered = (entry.failure_streak > 0
+            || matches!(entry.read, Some(Read::Unavailable(_))))
+            && entry.last_recovery_epoch != current_epoch;
+        if connection_changed || recovered {
             entry.connection_stamp = stamp;
             entry.result_fingerprint = None;
             entry.revision = None;
             entry.unchanged_streak = 0;
+            entry.failure_streak = 0;
+            entry.last_recovery_epoch = current_epoch;
+        }
+        // Tray polls direct HTTP endpoints (`computer.base_url`): mesh/pair-only entries without
+        // a direct tunnel URL cannot be read here, so settle them immediately without spawning.
+        let needs_network = computer.agent_access && computer.waiting_message().is_none();
+        if needs_network && computer.base_url.is_empty() {
+            entry.read = Some(Read::Unavailable("Can't be reached"));
+            entry.at = Instant::now();
+            if let Some(read) = entry.read.clone() {
+                listed.push((computer, read));
+            }
+            continue;
+        }
+        let in_cooldown = needs_network
+            && !connection_changed
+            && !recovered
+            && crate::connected_computers::reachability::in_cooldown(
+                &computer.server_id,
+                crate::connected_computers::reachability::Route::Direct,
+            );
+        if in_cooldown {
+            if entry.read.is_none() {
+                entry.read = Some(Read::Unavailable("Can't be reached"));
+                entry.at = Instant::now();
+            }
+            if let Some(read) = entry.read.clone() {
+                listed.push((computer, read));
+            }
+            continue;
         }
         let due = broadcast_changed
             || connection_changed
+            || recovered
             || match &entry.read {
                 None => true,
                 Some(read) => {
-                    entry.at.elapsed() >= next_read_interval(read, entry.unchanged_streak)
+                    entry.at.elapsed()
+                        >= next_read_interval(read, entry.unchanged_streak, entry.failure_streak)
                 }
             };
         if due && !entry.reading {
             entry.reading = true;
             let prev_fingerprint = entry.result_fingerprint;
             let reading = computer.clone();
+            let started_epoch = current_epoch;
             tokio::task::spawn_blocking(move || {
                 struct ReadingResetGuard<'a> {
                     server_id: &'a str,
@@ -191,8 +244,13 @@ pub(super) fn connected(broadcast: bool) -> Vec<(ConnectedComputer, Read)> {
                 } else {
                     None
                 };
-                let outcome = read_cached(&reading, effective_prev_fp, read_broadcast);
+                let (outcome, self_epoch) =
+                    read_cached(&reading, effective_prev_fp, read_broadcast, started_epoch);
                 let current_broadcast = super::broadcast::broadcast_on();
+                let settled_epoch = crate::connected_computers::reachability::route_recovery_epoch(
+                    &reading.server_id,
+                    crate::connected_computers::reachability::Route::Direct,
+                );
                 if let Some(entry) = cache().get_mut(&reading.server_id) {
                     entry.reading = false;
                     // Drop stale results if connectivity or Broadcast mode changed while the
@@ -204,13 +262,16 @@ pub(super) fn connected(broadcast: bool) -> Vec<(ConnectedComputer, Read)> {
                         entry.at = Instant::now();
                         match outcome {
                             ReadOutcome::Unchanged => {
+                                entry.last_recovery_epoch = settled_epoch;
                                 entry.unchanged_streak = entry.unchanged_streak.saturating_add(1);
+                                entry.failure_streak = 0;
                             }
                             ReadOutcome::Updated {
                                 grouped,
                                 revision,
                                 fingerprint,
                             } => {
+                                entry.last_recovery_epoch = settled_epoch;
                                 let same_state = matches!(
                                     &entry.read,
                                     Some(Read::Grouped(prev)) if *prev == grouped
@@ -221,15 +282,22 @@ pub(super) fn connected(broadcast: bool) -> Vec<(ConnectedComputer, Read)> {
                                 } else {
                                     0
                                 };
+                                entry.failure_streak = 0;
                                 entry.revision = revision;
                                 entry.result_fingerprint = fingerprint;
                                 entry.read = Some(Read::Grouped(grouped));
                             }
                             ReadOutcome::Unavailable(reason) => {
+                                // Preserve the pre-request epoch (or this attempt's own HTTP
+                                // reply epoch if it answered 5xx/404 before failing) so any
+                                // external recovery while this read was in flight stays visible
+                                // to the next tick without self-triggering on 5xx replies.
+                                entry.last_recovery_epoch = self_epoch.unwrap_or(started_epoch);
                                 entry.read = Some(Read::Unavailable(reason));
                                 entry.result_fingerprint = None;
                                 entry.revision = None;
                                 entry.unchanged_streak = 0;
+                                entry.failure_streak = entry.failure_streak.saturating_add(1);
                             }
                         }
                     }
@@ -272,21 +340,24 @@ fn read_cached(
     computer: &ConnectedComputer,
     prev_fingerprint: Option<ResultFingerprint>,
     broadcast: bool,
-) -> ReadOutcome {
+    started_epoch: u64,
+) -> (ReadOutcome, Option<u64>) {
     if computer.waiting_message().is_some() {
-        return ReadOutcome::Unavailable("Waiting for approval");
+        return (ReadOutcome::Unavailable("Waiting for approval"), None);
     }
     // A computer registers its address only while Agent access is on for it (Settings > Devices).
     if !computer.agent_access {
-        return ReadOutcome::Unavailable("Agent access is off");
+        return (ReadOutcome::Unavailable("Agent access is off"), None);
     }
-    match fetch_remote_snapshot_bytes(computer) {
+    let (fetched, self_epoch) = fetch_remote_snapshot_bytes(computer, started_epoch);
+    let outcome = match fetched {
         FetchSnapshot::Bytes(bytes) => {
             parse_remote_snapshot_bytes(&bytes, prev_fingerprint, broadcast)
         }
         FetchSnapshot::Fallback => read_legacy_lists(computer, broadcast),
         FetchSnapshot::Failed => ReadOutcome::Unavailable("Can't be reached"),
-    }
+    };
+    (outcome, self_epoch)
 }
 
 /// Compatibility fallback for any older peer that does not expose `/api/readPresentationSnapshot`.
@@ -319,18 +390,21 @@ fn read_legacy_lists(computer: &ConnectedComputer, broadcast: bool) -> ReadOutco
     }
 }
 
-fn fetch_remote_snapshot_bytes(computer: &ConnectedComputer) -> FetchSnapshot {
+fn fetch_remote_snapshot_bytes(
+    computer: &ConnectedComputer,
+    started_epoch: u64,
+) -> (FetchSnapshot, Option<u64>) {
     // The grant goes only to a listener of this account: once the tunnel drops, its port could be
     // someone else's (ghostex_paths::loopback_owner, as coordinator_remote_runtime.rs does).
     if ghostex_paths::loopback_owner::check_url(&computer.base_url).is_err() {
-        return FetchSnapshot::Failed;
+        return (FetchSnapshot::Failed, None);
     }
     // Intentionally omit `"slim": true`: `!slim && iconRefs` hits the remote peer's `OnceLock`
     // zero-clone `http_icon_refs_snapshot()` instead of cloning the whole snapshot tree per poll.
     let body = format!(
         r#"{{"params":{{"iconRefs":true}},"protocolVersion":{GXSERVER_PROTOCOL_VERSION}}}"#
     );
-    let Ok(response) = crate::http_agent::answering_agent()
+    let (response, self_epoch) = match crate::http_agent::answering_agent()
         .post(format!(
             "{}/api/readPresentationSnapshot",
             computer.base_url
@@ -346,14 +420,30 @@ fn fetch_remote_snapshot_bytes(computer: &ConnectedComputer) -> FetchSnapshot {
         .http_status_as_error(false)
         .build()
         .send(body)
-    else {
-        return FetchSnapshot::Failed;
+    {
+        Ok(response) => {
+            let epoch = crate::connected_computers::reachability::record_success(
+                &computer.server_id,
+                crate::connected_computers::reachability::Route::Direct,
+            );
+            (response, Some(epoch))
+        }
+        Err(error) => {
+            if crate::http_agent::never_connected(&error) {
+                crate::connected_computers::reachability::record_transport_failure(
+                    &computer.server_id,
+                    crate::connected_computers::reachability::Route::Direct,
+                    started_epoch,
+                );
+            }
+            return (FetchSnapshot::Failed, None);
+        }
     };
     if response.status().as_u16() == 404 {
-        return FetchSnapshot::Fallback;
+        return (FetchSnapshot::Fallback, self_epoch);
     }
     if !response.status().is_success() {
-        return FetchSnapshot::Failed;
+        return (FetchSnapshot::Failed, self_epoch);
     }
     let hint = response
         .headers()
@@ -370,12 +460,12 @@ fn fetch_remote_snapshot_bytes(computer: &ConnectedComputer) -> FetchSnapshot {
         .read_to_end(&mut bytes)
         .is_err()
     {
-        return FetchSnapshot::Failed;
+        return (FetchSnapshot::Failed, self_epoch);
     }
     if (bytes.len() as u64) > MAX_REMOTE_SNAPSHOT_BYTES {
-        return FetchSnapshot::Fallback;
+        return (FetchSnapshot::Fallback, self_epoch);
     }
-    FetchSnapshot::Bytes(bytes)
+    (FetchSnapshot::Bytes(bytes), self_epoch)
 }
 
 /// Extracts the top-level `"result":{...}` suffix of a standard `RpcSuccessOf` envelope

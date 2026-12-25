@@ -14,6 +14,7 @@
 //! itself are in the rows already and never wait for this.
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -23,9 +24,19 @@ use super::*;
 
 const REPAIR_EVERY: Duration = Duration::from_secs(5);
 
-fn repaired_at() -> &'static Mutex<HashMap<String, HashMap<String, Instant>>> {
-    static REPAIRED: OnceLock<Mutex<HashMap<String, HashMap<String, Instant>>>> = OnceLock::new();
+type RepairedByDb = HashMap<String, HashMap<String, HashMap<String, Instant>>>;
+
+fn repaired_at() -> &'static Mutex<RepairedByDb> {
+    static REPAIRED: OnceLock<Mutex<RepairedByDb>> = OnceLock::new();
     REPAIRED.get_or_init(Default::default)
+}
+
+/// Maps `state.paths.state_db_file` to SQLite's resolved `db.path()` when they differ (e.g.
+/// symlinked temp dirs like `/var` -> `/private/var` on macOS), so `all_session_keys_fresh` can
+/// match `repaired_at()` on the async worker without calling blocking `fs::canonicalize`.
+fn repaired_db_aliases() -> &'static Mutex<HashMap<PathBuf, String>> {
+    static ALIASES: OnceLock<Mutex<HashMap<PathBuf, String>>> = OnceLock::new();
+    ALIASES.get_or_init(Default::default)
 }
 
 fn full_repaired_at() -> &'static Mutex<HashMap<String, Instant>> {
@@ -46,11 +57,45 @@ pub(crate) fn has_fresh_full_repair(db: &rusqlite::Connection) -> bool {
         .is_some_and(|at| at.elapsed() < REPAIR_EVERY)
 }
 
-/// Whether every session row present in `snapshot["sessions"]` currently has a fresh per-session
-/// repair stamp (`< REPAIR_EVERY`). Prevents a `has_fresh_full_repair` marker from an earlier
-/// session inventory from validating a WS-cached snapshot that contains a newly included
+/// Whether every requested `(projectId, sessionId)` for `state_db_file` currently has a fresh
+/// per-session repair stamp (`< REPAIR_EVERY`).
+pub(crate) fn all_session_keys_fresh(state_db_file: &Path, keys: &[(String, String)]) -> bool {
+    if keys.is_empty() {
+        return true;
+    }
+    let aliased = repaired_db_aliases()
+        .lock()
+        .ok()
+        .and_then(|aliases| aliases.get(state_db_file).cloned());
+    let Some(db_path) = aliased.as_deref().or_else(|| state_db_file.to_str()) else {
+        return false;
+    };
+    if db_path.is_empty() {
+        return false;
+    }
+    let Ok(repaired) = repaired_at().lock() else {
+        return false;
+    };
+    let Some(by_project) = repaired.get(db_path) else {
+        return false;
+    };
+    let now = Instant::now();
+    keys.iter().all(|(project_id, session_id)| {
+        by_project
+            .get(project_id)
+            .and_then(|by_session| by_session.get(session_id))
+            .is_some_and(|at| now.duration_since(*at) < REPAIR_EVERY)
+    })
+}
+
+/// Whether every session row present in `snapshot["sessions"]` for `db` currently has a fresh
+/// per-session repair stamp (`< REPAIR_EVERY`). Prevents a `has_fresh_full_repair` marker from an
+/// earlier session inventory from validating a WS-cached snapshot that contains a newly included
 /// (unrepaired) session.
-pub(crate) fn all_snapshot_sessions_fresh(snapshot: &Value) -> bool {
+pub(crate) fn all_snapshot_sessions_fresh(db: &rusqlite::Connection, snapshot: &Value) -> bool {
+    let Some(db_path) = db.path().filter(|path| !path.is_empty()) else {
+        return false;
+    };
     let Some(sessions) = snapshot.get("sessions").and_then(Value::as_array) else {
         return false;
     };
@@ -58,6 +103,9 @@ pub(crate) fn all_snapshot_sessions_fresh(snapshot: &Value) -> bool {
         return true;
     }
     let Ok(repaired) = repaired_at().lock() else {
+        return false;
+    };
+    let Some(by_project) = repaired.get(db_path) else {
         return false;
     };
     let now = Instant::now();
@@ -68,7 +116,7 @@ pub(crate) fn all_snapshot_sessions_fresh(snapshot: &Value) -> bool {
         ) else {
             return false;
         };
-        repaired
+        by_project
             .get(project_id)
             .and_then(|by_session| by_session.get(session_id))
             .is_some_and(|at| now.duration_since(*at) < REPAIR_EVERY)
@@ -98,16 +146,27 @@ fn note_full_repair(db: &rusqlite::Connection, earliest_repaired_at: Option<Inst
 
 /// The positions in `sessions` of the rows whose repair is due (each stamped `now`), plus the
 /// earliest actual repair timestamp across every valid session in `sessions`.
-fn take_due(sessions: &[Value]) -> (Vec<usize>, Option<Instant>) {
+fn take_due(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    sessions: &[Value],
+) -> (Vec<usize>, Option<Instant>) {
+    let Some(db_path) = db.path().filter(|path| !path.is_empty()) else {
+        return ((0..sessions.len()).collect(), None);
+    };
     let Ok(mut repaired) = repaired_at().lock() else {
         return ((0..sessions.len()).collect(), None);
     };
     let now = Instant::now();
     // A stamp older than the window means "due" either way, so dropping it changes nothing.
-    repaired.retain(|_, by_session| {
-        by_session.retain(|_, at| now.duration_since(*at) < REPAIR_EVERY);
-        !by_session.is_empty()
+    repaired.retain(|_, by_project| {
+        by_project.retain(|_, by_session| {
+            by_session.retain(|_, at| now.duration_since(*at) < REPAIR_EVERY);
+            !by_session.is_empty()
+        });
+        !by_project.is_empty()
     });
+    let by_project = repaired.entry(db_path.to_string()).or_default();
     let mut due = Vec::new();
     let mut earliest: Option<Instant> = None;
     for (index, session) in sessions.iter().enumerate() {
@@ -118,14 +177,14 @@ fn take_due(sessions: &[Value]) -> (Vec<usize>, Option<Instant>) {
         let Some(session_id) = text("sessionId") else {
             continue;
         };
-        let stamp = if let Some(existing) = repaired
+        let stamp = if let Some(existing) = by_project
             .get(project_id)
             .and_then(|by_session| by_session.get(session_id))
             .copied()
         {
             existing
         } else {
-            repaired
+            by_project
                 .entry(project_id.to_string())
                 .or_default()
                 .insert(session_id.to_string(), now);
@@ -137,6 +196,12 @@ fn take_due(sessions: &[Value]) -> (Vec<usize>, Option<Instant>) {
             None => stamp,
         });
     }
+    if state.paths.state_db_file.to_str() != Some(db_path) {
+        if let Ok(mut aliases) = repaired_db_aliases().lock() {
+            aliases.retain(|_, target| repaired.contains_key(target));
+            aliases.insert(state.paths.state_db_file.clone(), db_path.to_string());
+        }
+    }
     (due, Some(earliest.unwrap_or(now)))
 }
 
@@ -147,7 +212,7 @@ fn run_due_repair_passes_inner(
     sessions: &[Value],
     reason: &str,
 ) -> std::result::Result<(bool, Option<Instant>), DomainStateError> {
-    let (due, earliest) = take_due(sessions);
+    let (due, earliest) = take_due(state, db, sessions);
     if due.is_empty() {
         return Ok((false, earliest));
     }

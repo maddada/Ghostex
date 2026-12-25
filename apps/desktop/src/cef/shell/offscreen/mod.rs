@@ -17,16 +17,20 @@
 mod frame_rate;
 mod frame_slot;
 pub(crate) mod gpu_frames;
+mod gpu_loss;
 mod input;
 mod key_routing;
 mod keys;
+mod page_caret;
 mod render_handler;
 
 pub(crate) use frame_rate::*;
 pub(crate) use frame_slot::*;
+pub(crate) use gpu_loss::{note_child_process_launch, watch_for_repeated_losses};
 pub(crate) use input::*;
 pub(crate) use key_routing::*;
 pub(crate) use keys::*;
+pub(crate) use page_caret::PageCaret;
 pub(crate) use render_handler::*;
 
 use super::*;
@@ -84,6 +88,15 @@ wrap_display_handler! {
             self.shared.view.set_cursor(cursor_style_for(type_));
             1
         }
+
+        fn on_tooltip(
+            &self,
+            _browser: Option<&mut cef::Browser>,
+            text: Option<&mut CefString>,
+        ) -> c_int {
+            self.shared.view.set_tooltip(text.map(|text| text.to_string()));
+            1
+        }
     }
 }
 
@@ -111,6 +124,11 @@ wrap_life_span_handler! {
             1
         }
     }
+}
+
+/// Keeps Chromium from opening its right-click menu, a native window, over a windowless page.
+pub(crate) fn offscreen_context_menu_handler() -> ContextMenuHandler {
+    GhostexOffscreenContextMenuHandler::new()
 }
 
 wrap_context_menu_handler! {

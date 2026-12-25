@@ -16,6 +16,7 @@ pub mod connectors_servers;
 pub mod connectors_setup;
 pub mod flow_limits;
 pub mod launchers;
+mod look_alikes;
 pub mod mcp_stdio;
 pub mod named_files;
 pub mod notify;
@@ -300,6 +301,7 @@ pub fn is_known_command(name: &str) -> bool {
         "fork-session",
         "bring-back-fork",
         "reload-session",
+        "rename",
         "rename-session",
         "request-session-rename",
         "sleep-session",

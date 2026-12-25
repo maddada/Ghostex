@@ -23,6 +23,8 @@ pub(crate) enum GpuiAppModalKind {
     BrowserHistory,
     RecentProjects,
     StashedPrompts,
+    /// The search over everything, and its Inbox and Settings kinds.
+    QuickAccess,
     /// Quick Access on its Files tab.
     QuickAccessFiles,
     AgentsHub,
@@ -129,6 +131,7 @@ impl GpuiAppModalKind {
             "browserHistory" => Some(Self::BrowserHistory),
             "recentProjects" => Some(Self::RecentProjects),
             "stashedPrompts" => Some(Self::StashedPrompts),
+            "quickAccess" => Some(Self::QuickAccess),
             "quickAccessFiles" => Some(Self::QuickAccessFiles),
             "agentsHub" => Some(Self::AgentsHub),
             "delayedSend" => Some(Self::DelayedSend),
@@ -197,6 +200,7 @@ impl GpuiAppModalKind {
             Self::BrowserHistory => "browserHistory",
             Self::RecentProjects => "recentProjects",
             Self::StashedPrompts => "stashedPrompts",
+            Self::QuickAccess => "quickAccess",
             Self::QuickAccessFiles => "quickAccessFiles",
             Self::AgentsHub => "agentsHub",
             Self::DelayedSend => "delayedSend",
@@ -261,6 +265,7 @@ impl GpuiAppModalKind {
             | Self::PreviousSessions
             | Self::RecentProjects
             | Self::StashedPrompts
+            | Self::QuickAccess
             | Self::QuickAccessFiles => "Ghostex Quick Access",
             Self::FindPrompts => "Ghostex Search by Prompt",
             Self::AgentsHub => "Ghostex Agents Hub",
@@ -367,11 +372,12 @@ impl GpuiAppModalKind {
                 px(APP_MODAL_HOST_COMMAND_PALETTE_WINDOW_WIDTH),
                 px(APP_MODAL_HOST_BROWSER_HISTORY_WINDOW_HEIGHT),
             ),
-            /* All five Quick Access tabs share one stable child-window frame. */
+            /* Every kind of the search shares one stable child-window frame. */
             Self::CommandPalette
             | Self::PreviousSessions
             | Self::RecentProjects
             | Self::StashedPrompts
+            | Self::QuickAccess
             | Self::QuickAccessFiles => size(
                 px(APP_MODAL_HOST_COMMAND_PALETTE_WINDOW_WIDTH),
                 px(APP_MODAL_HOST_PREVIOUS_SESSIONS_WINDOW_HEIGHT),
@@ -672,6 +678,7 @@ impl GpuiAppModalKind {
             | Self::PreviousSessions
             | Self::RecentProjects
             | Self::StashedPrompts
+            | Self::QuickAccess
             | Self::QuickAccessFiles
             | Self::AgentsHub
             | Self::DelayedSend
@@ -768,12 +775,13 @@ pub(crate) fn gpui_app_modal_kind_for_hotkey_action_id(
         "openSettings" => Some(GpuiAppModalKind::Settings),
         "openHotkeys" => Some(GpuiAppModalKind::Hotkeys),
         "openCommandPalette" => Some(GpuiAppModalKind::CommandPalette),
-        // Search Chats (the retired Search by Prompt's id): Quick Access on Sessions, whose
+        // Search Chats (the retired Search by Prompt's id): the search's Chats kind, whose
         // search finds chats by what was said in them (CDXC:Sessions 2026-11-27 in
         // find_prompts_modal_lifecycle.rs).
         "openFindPrompts" => Some(GpuiAppModalKind::PreviousSessions),
         "openSessionSearchPalette" => Some(GpuiAppModalKind::PreviousSessions),
         "openProjectSearchPalette" => Some(GpuiAppModalKind::RecentProjects),
+        "openSearch" => Some(GpuiAppModalKind::QuickAccess),
         "openQuickAccessFiles" => Some(GpuiAppModalKind::QuickAccessFiles),
         "openPreviousSessions" => Some(GpuiAppModalKind::PreviousSessions),
         "agentsHub" | "openAgentsHub" => Some(GpuiAppModalKind::AgentsHub),

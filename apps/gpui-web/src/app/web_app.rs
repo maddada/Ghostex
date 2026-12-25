@@ -39,7 +39,11 @@ pub(crate) struct GhostexGpuiApp {
         crate::app::web_host::page_history::WebPresentationFocus,
     /// The header's ⋯ menu (`web_host/header_menu.rs`).
     pub(crate) header_menu: crate::app::web_host::header_menu::WebHeaderMenu,
+    /// The user's own choice; what the page draws is `sidebar_layout_collapsed`.
     pub(crate) sidebar_collapsed: bool,
+    /// The docked sidebar is left out because the window is too narrow (`sync_web_narrow_window`
+    /// in app/floating_reveal/). Worked out each frame; `sidebar_collapsed` is untouched.
+    pub(crate) sidebar_hidden_for_narrow_window: bool,
     /// The header's Session details button: each chat's choice for this page (the page has no
     /// settings file, so it starts closed), where it was painted (the floating card opens under
     /// it), and when a click on the chat last closed that card.
@@ -177,6 +181,7 @@ impl GhostexGpuiApp {
             sidebar_gxserver_presentation_focus_state: Default::default(),
             header_menu: Default::default(),
             sidebar_collapsed: false,
+            sidebar_hidden_for_narrow_window: false,
             session_details_choices: Default::default(),
             session_details_button_bounds: Rc::default(),
             work_button_bounds: Rc::default(),
@@ -276,15 +281,20 @@ impl GhostexGpuiApp {
         div().into_any_element()
     }
 
-    /// The desktop also leaves the sidebar out while the window is too narrow beside an open view
-    /// (app/sidebar_dispatch/sidebar_divider.rs); the page has no view panel, so only the toggle counts.
+    /// Whether the docked sidebar is out of the layout: hidden by the user, or left out of a
+    /// narrow window, as on the desktop (app/sidebar_dispatch/sidebar_divider.rs).
     pub(crate) fn sidebar_layout_collapsed(&self) -> bool {
-        self.sidebar_collapsed
+        self.sidebar_collapsed || self.sidebar_hidden_for_narrow_window
     }
 
     /// Toggle sidebar at the rail's top (app/sidebar_rail/render.rs): the page has no Claude to
-    /// leave, so it only shows or hides the sidebar, as the page header's own toggle does.
+    /// leave, so it only shows or hides the sidebar. In a narrow window it opens the sidebar over
+    /// the chat, or puts it away, and leaves the user's choice alone.
     pub(crate) fn toggle_sidebar_from_user(&mut self, cx: &mut Context<Self>) {
+        if self.sidebar_hidden_for_narrow_window {
+            self.web_toggle_narrow_sidebar(cx);
+            return;
+        }
         self.sidebar_collapsed = !self.sidebar_collapsed;
         cx.notify();
     }
