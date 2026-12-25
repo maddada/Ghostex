@@ -1061,8 +1061,15 @@ impl GpuiAddProjectModalWindow {
             .border_color(hsla(skin.p.menu_border))
             .text_size(px(11.0))
             .text_color(hsla(skin.muted()))
-            .child(key("↑"))
-            .child(key("↓"))
+            .map(|row| {
+                // Outlined keys carry their own gap; caps need the row's.
+                if crate::hotkey_label::is_outlined_label(&crate::hotkey_label::key_cap_label("↑↓"))
+                {
+                    row.child(key("↑↓"))
+                } else {
+                    row.child(key("↑")).child(key("↓"))
+                }
+            })
             .child(div().mr(px(6.0)).child("move"))
             .child(key("Enter"))
             .child(div().child("pick"))
