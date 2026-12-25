@@ -33,26 +33,11 @@ impl GhostexGpuiApp {
             .and_then(|session| session.row.key.clone());
         match first {
             Some(session) => self.web_open_session_in_work_area(session, false, cx),
-            None => {
-                self.gx_store_focus_project(project_id, cx);
-            }
+            None => self.gx_store_handle(
+                ghostex_gx_core::Event::Intent(ghostex_gx_core::Intent::FocusProject { project }),
+                cx,
+            ),
         }
-        true
-    }
-
-    /// The project's group is focused, with no session opened.
-    pub(crate) fn gx_store_focus_project(
-        &mut self,
-        project_id: &str,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let Some(project) = ProjectKey::parse_workspace_project_id(project_id) else {
-            return false;
-        };
-        self.gx_store_handle(
-            ghostex_gx_core::Event::Intent(ghostex_gx_core::Intent::FocusProject { project }),
-            cx,
-        );
         true
     }
 

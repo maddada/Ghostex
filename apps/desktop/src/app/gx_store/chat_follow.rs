@@ -48,8 +48,8 @@ impl GhostexGpuiApp {
         true
     }
 
-    /// A `project:` link in a chat (gx-chat-core's item_references.rs): its project on the computer
-    /// it is on, opened again first when it is closed there.
+    /// A `project:` link in a chat (gx-chat-core's item_references.rs): opens the project on the
+    /// computer it is on, as Quick Access does; one closed there is opened again first.
     pub(crate) fn gx_store_open_linked_project(
         &mut self,
         server_id: &str,
@@ -124,6 +124,6 @@ impl GhostexGpuiApp {
             None => ghostex_gx_core::LOCAL_MACHINE_ID.to_string(),
         };
         self.gx_store_apply_sidebar_ui_intent(SidebarUiIntent::SelectMachine { machine_id }, cx);
-        self.gx_store_focus_project(&project.to_workspace_project_id(), cx)
+        self.dispatch_gpui_menu_bar_project_activation(&project.to_workspace_project_id(), cx)
     }
 }
