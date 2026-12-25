@@ -184,8 +184,16 @@ fn text(action: &UserAction, key: &str) -> String {
         .to_string()
 }
 
-/// `{type: "wherePill", do: "move" | "moveStopped", ...}`.
+/// `{type: "wherePill", do: "move" | "moved" | "moveStopped", ...}`.
 pub fn handle(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
+    // The chat is elsewhere now. Undo brings this same one back, so it must not still say "Moving".
+    if text(action, "do") == "moved" {
+        if state.extras.chat_move.step == Step::Moving {
+            state.extras.chat_move = ChatMoveState::default();
+            state.core.request_publish();
+        }
+        return Vec::new();
+    }
     if text(action, "do") == "moveStopped" {
         let question = action.param("question").and_then(MoveQuestion::from_value);
         return stopped(

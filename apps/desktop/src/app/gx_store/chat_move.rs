@@ -276,8 +276,8 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// The core's `moveChat`. `answer` runs `{type: "wherePill", do: "moveStopped", ...}` in the
-    /// chat when it did not go; one that went opens where it is now.
+    /// The core's `moveChat`. `answer` runs in the chat: `{type: "wherePill", do: "moveStopped", ...}`
+    /// when it did not go, `do: "moved"` when it did, and that one opens where it is now.
     pub(crate) fn gx_store_move_chat(
         &mut self,
         session: SessionKey,
@@ -327,6 +327,7 @@ impl GhostexGpuiApp {
                         .timer(Duration::from_millis(400))
                         .await;
                     let _ = this.update(cx, |this, cx| {
+                        answer(this, json!({ "type": "wherePill", "do": "moved" }), cx);
                         this.dispatch_native_sidebar_command(
                             json!({
                                 "type": "focusSession",
