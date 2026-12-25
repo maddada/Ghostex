@@ -9060,5 +9060,9 @@
  "No logo found, so it shows its first letter.": "No se encontró ningún logo, así que muestra su primera letra.",
  "Replace picture": "Reemplazar imagen",
  "Shows the logo in the project's folder, or else its first letter.": "Muestra el logo de la carpeta del proyecto o, si no hay, su primera letra.",
- "This kind of folder has its own icon.": "Este tipo de carpeta tiene su propio icono."
+ "This kind of folder has its own icon.": "Este tipo de carpeta tiene su propio icono.",
+ "Could not change the icon": "No se pudo cambiar el icono",
+ "Could not open the project": "No se pudo abrir el proyecto",
+ "That computer's Ghostex is too old for this. Update it, then try again.": "El Ghostex de ese ordenador es demasiado antiguo para esto. Actualízalo e inténtalo de nuevo.",
+ "Choose Edit Project again to retry.": "Elige Editar proyecto otra vez para reintentarlo."
 }

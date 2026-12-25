@@ -9062,5 +9062,9 @@
  "No logo found, so it shows its first letter.": "Логотип не найден, поэтому показана первая буква.",
  "Replace picture": "Заменить картинку",
  "Shows the logo in the project's folder, or else its first letter.": "Показывает логотип из папки проекта, а если его нет, первую букву.",
- "This kind of folder has its own icon.": "У папок этого вида свой значок."
+ "This kind of folder has its own icon.": "У папок этого вида свой значок.",
+ "Could not change the icon": "Не удалось изменить значок",
+ "Could not open the project": "Не удалось открыть проект",
+ "That computer's Ghostex is too old for this. Update it, then try again.": "Ghostex на том компьютере слишком старый для этого. Обновите его и попробуйте снова.",
+ "Choose Edit Project again to retry.": "Чтобы повторить, снова выберите «Изменить проект»."
 }

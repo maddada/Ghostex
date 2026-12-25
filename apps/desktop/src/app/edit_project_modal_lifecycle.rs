@@ -6,6 +6,7 @@ use crate::app::gx_store::git::scope::GitScope;
 use crate::app::window::*;
 use crate::*;
 use ghostex_gx_core::Intent;
+use ghostex_i18n::tr;
 use serde_json::{Value, json};
 
 const RENAME_PATH: &str = "/api/renameProject";
@@ -18,8 +19,10 @@ impl GhostexGpuiApp {
         let Ok(scope) = self.git_scope_for_group(group_id) else {
             return self.gx_store_create_toast(
                 "error",
-                "Could not open the project",
-                Some("Its computer isn't connected right now. Try again once it is."),
+                tr("Could not open the project"),
+                Some(tr(
+                    "Its computer isn't connected right now. Try again once it is.",
+                )),
                 cx,
             );
         };
@@ -143,8 +146,8 @@ impl GhostexGpuiApp {
             }
             let _ = this.update(cx, |this, cx| {
                 let title = match name_error {
-                    Some(_) => "Could not rename project",
-                    None => "Could not change the icon",
+                    Some(_) => tr("Could not rename project"),
+                    None => tr("Could not change the icon"),
                 };
                 if name_error.is_some() {
                     this.gx_store_run_project_intent(
@@ -168,8 +171,8 @@ fn refusal(error: Option<&GxRpcError>) -> String {
     let message = error.map_or("", |error| error.message.as_str());
     // An older gxserver answers "No gxserver endpoint for POST <path>".
     if message.contains(RENAME_PATH) || message.contains(SET_ICON_PATH) {
-        return "That computer's Ghostex is too old for this. Update it, then try again."
+        return tr("That computer's Ghostex is too old for this. Update it, then try again.")
             .to_owned();
     }
-    format!("{message} Choose Edit Project again to retry.")
+    format!("{message} {}", tr("Choose Edit Project again to retry."))
 }
