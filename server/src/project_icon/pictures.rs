@@ -61,6 +61,13 @@ fn square_png(picture: &image::RgbaImage, side: u32) -> Option<Vec<u8>> {
     Some(png)
 }
 
+/// Whether `bytes` is a square picture that can be read to its end.
+pub(super) fn is_whole_square(bytes: &[u8]) -> bool {
+    reader(bytes)
+        .and_then(|reader| reader.decode().ok())
+        .is_some_and(|picture| picture.width() == picture.height())
+}
+
 /// The width a picture claims, read from its header.
 pub(super) fn width(bytes: &[u8]) -> Option<u32> {
     dimensions(bytes).map(|(width, _)| width)

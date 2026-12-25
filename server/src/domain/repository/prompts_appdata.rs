@@ -1161,7 +1161,7 @@ fn stashed_prompt_json_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Val
         .into_iter()
         .flatten()
         .filter_map(|value| serde_json::from_str::<Value>(&value).ok())
-        .find(|icon| icon.get("icon").is_some() || icon.get("iconDataUrl").is_some());
+        .find(|icon| !icon["icon"].is_null() || !icon["iconDataUrl"].is_null());
     let project_icon = identity_icon
         .as_ref()
         .and_then(|icon| icon.get("icon").cloned());

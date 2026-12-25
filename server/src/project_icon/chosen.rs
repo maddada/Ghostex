@@ -128,7 +128,7 @@ fn picture(url: &str) -> Result<String, DomainStateError> {
         .split_once(";base64,")
         .and_then(|(_, payload)| BASE64.decode(payload).ok())
         .ok_or_else(unusable)?;
-    let square = super::pictures::dimensions(&bytes).is_some_and(|(width, height)| width == height);
+    let square = super::pictures::is_whole_square(&bytes);
     if square && url.len() <= SMALL_PICTURE_CHARS && ghostex_gx_protocol::is_space_logo(url) {
         return Ok(url.to_string());
     }
