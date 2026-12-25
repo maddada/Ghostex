@@ -2,7 +2,10 @@
 //! (render/workarea_header/action_buttons.rs), as icons.
 //!
 //! CDXC:Islands 2026-12-25 DECISION:
-//! User, about a row for them over the strip: "i dont like that we're bringing back the strip at the top there please live page about what we can do to keep flow pane's height full like we have now", and on that page they picked "In the bar of the pane you are in". So they sit left of fill, the three dots and close, on that pane only, and nothing takes height from the panes. They keep their menus and hotkeys. Classic's pins don't count here: those choose between its header and its ⋯ menu, which Flow doesn't have.
+//! User, about a row for them over the strip: "i dont like that we're bringing back the strip at the top there please live page about what we can do to keep flow pane's height full like we have now", and on that page they picked "In the bar of the pane you are in". So they sit left of fill, the three dots and close, on that pane only, and nothing takes height from the panes. They keep their menus and hotkeys.
+//!
+//! CDXC:Islands 2026-12-25 WHY:
+//! Classic's pins don't count here: those choose between its header and its ⋯ menu, which Flow doesn't have.
 
 use ghostex_gx_core::ProjectKey;
 use ghostex_islands_core::{ContentId, Tile};
@@ -60,7 +63,7 @@ impl GhostexGpuiApp {
     /// Whether Start, Open and Commit would work in the project that this pane is of.
     ///
     /// CDXC:Islands 2026-12-25 WHY:
-    /// They work in the strip's project (`view_project_snapshot`). A chat brought here from another project's strip, and VS Code opened for another folder, keep their own, so on those Commit would commit something else than what the pane shows. The strips without a project have no folder to run, open or commit anything in.
+    /// They work in the strip's project (`view_project_snapshot`). A chat or web page brought here from another project's strip, and VS Code opened for another folder, keep their own, so on those Commit would commit something else than what the pane shows. The strips without a project have no folder to run, open or commit anything in.
     pub(super) fn island_acts_on_project(&self, pane: ContentId) -> bool {
         let Some(id) = self.view_project_id() else {
             return false;
@@ -74,6 +77,9 @@ impl GhostexGpuiApp {
         let contents = &self.islands.contents;
         if let Some(session) = contents.key(pane) {
             return session.project_key() == project;
+        }
+        if let Some(page) = contents.page(pane) {
+            return page.project == id;
         }
         let own = contents.view(pane).and_then(|view| view.project.as_deref());
         own.is_none_or(|own| own == id)
