@@ -2,7 +2,7 @@
 //! only for a step the user does, a question's own choices, Reply alone for one answered in words,
 //! and a question waited on for a day back as itself.
 
-use ghostex_gx_chat_core::{ChatContext, ChatCore, ChatFrame, ChatStateFrame, Event, Tri};
+use ghostex_gx_chat_core::{ChatContext, ChatCore, ChatFrame, ChatSnapshotFrame, Event, Tri};
 use serde_json::{json, Value};
 
 /// 2026-12-25T05:01:20Z.
@@ -12,7 +12,7 @@ const A_DAY_AGO: &str = "2026-12-24T05:00:00Z";
 const TWO_DAYS_AGO: &str = "2026-12-23T05:00:00Z";
 
 fn ask(text: &str, answers: Value, asked: &str) -> Value {
-    json!({ "tag": "Q1", "open": true, "askedAt": asked, "text": text, "answers": answers })
+    json!({ "tag": "Q1", "open": true, "askedAt": asked, "text": text, "title": text, "answers": answers })
 }
 
 fn item(number: u64, title: &str, asks: Vec<Value>) -> Value {
@@ -42,8 +42,8 @@ fn rows(items: Vec<Value>) -> Vec<Value> {
     core.state_mut().identity.session_key = "buttons:proj-1:coord-1".into();
     core.state_mut().session.agent = Some("claude".into());
     core.state_mut().core.controller_started = true;
-    let frame: ChatStateFrame = serde_json::from_value(json!({
-        "type": "sessionChatState",
+    let frame: ChatSnapshotFrame = serde_json::from_value(json!({
+        "type": "sessionChatSnapshot",
         "projectId": "proj-1",
         "sessionId": "coord-1",
         "epoch": 1,
@@ -52,6 +52,11 @@ fn rows(items: Vec<Value>) -> Vec<Value> {
         "serverId": "srv-1",
         "status": "ready",
         "working": false,
+        "agent": "claude",
+        "messages": [],
+        "hasMore": false,
+        "oldestIndex": 0,
+        "totalMessages": 0,
         "sessionWork": { "enabled": true, "work": { "items": items, "threads": [], "title": "Work", "topicEditable": false } },
     }))
     .unwrap();
@@ -61,7 +66,7 @@ fn rows(items: Vec<Value>) -> Vec<Value> {
     }
     .with_random_ids([1, 2]);
     core.handle(
-        Event::Frame(Box::new(ChatFrame::State(Box::new(frame)))),
+        Event::Frame(Box::new(ChatFrame::Snapshot(Box::new(frame)))),
         context,
     );
     match &core.document().work_dock {
@@ -136,5 +141,8 @@ fn an_older_gxservers_waiting_line_is_no_card() {
     let mut waiting = item(1, "Automatic compaction: stop saying 'when full'", vec![]);
     waiting["escalatedAsk"] = json!("Q2511");
     waiting["reminder"] = json!(true);
-    assert!(rows(vec![waiting]).is_empty());
+    let step = ask("Approve the prompt on Mac16", json!([]), NOW);
+    let rows = rows(vec![waiting, item(2, "Phone release", vec![step])]);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["title"], "Approve the prompt on Mac16");
 }
