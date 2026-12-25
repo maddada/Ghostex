@@ -1625,6 +1625,9 @@ Linux) and swipe sideways with two fingers, or turn the mouse wheel, one Space
 for each notch. In Classic this does nothing while the pointer is over a web page.
 Pick other keys, or Off, in Settings > Hotkeys > Swipe and scroll > Go between
 Spaces (`spaceSwipeKeys`).
+On the phone, hold a Space for Edit Space (its name, colour, icon and projects,
+and Delete Space) and New Space; while you have no Spaces yet, New Space is in
+Menu › More. Logos are uploaded on the computer.
 Each Space has a name, an icon and a colour; change them with Edit Space in the
 Space's right-click menu. The Icon dropdown there picks what its tile shows: Icon
 (one from the list), Color only (the tile filled with its colour), Uploaded logo
@@ -6852,6 +6855,14 @@ version of the Projects features in Cursor and Claude Code.
   to add one, or press **+ Add standing rule**. From a terminal:
   `ghostex coordinator rule list|add|remove`. A rule that acts by itself (after a
   merge, for example) waits as **Pending confirm** until you confirm it.
+  An **After your approval** rule starts only on a clear yes, such as "Yes",
+  "Approve", "Go ahead" or "Merge both". When you hold it back with No, Skip,
+  "Not yet" or a yes with a condition, the work waits on one card in the
+  coordinator's Inbox called **Work waits for your yes**, which lists everything
+  that waits. Press **Start** there to start it yourself, or dismiss the card to
+  leave it. Any other answer, such as picking a colour or Done, starts nothing
+  and shows no card. A page with several questions starts the work only when
+  every answer is a clear yes, and a note you add has to read as a yes too.
 - **Playbook overrides**: every coordinator follows Ghostex's playbook (how it
   talks to you, starts and briefs threads, and reports back), which Ghostex
   keeps up to date with each release. To change how your coordinators work,
@@ -7767,10 +7778,16 @@ status, transcript, and an archive action; a run must end with an
   that agent's own chat as a new message: a busy agent gets it when its turn
   ends, a sleeping session is woken, and a closed one is resumed on its own
   conversation. The Reminders tab of the Automate view lists them with who set
-  each one and when it fires, with Cancel while it waits (the phone doesn't
-  list them). Ask an agent "remind yourself to check
+  each one and when it fires, with Cancel while it waits; the phone's Automations
+  page has the same tab. Ask an agent "remind yourself to check
   the release in an hour" and it sets one. `ghostex reminder list` and
   `ghostex reminder cancel R<n>` list and cancel them.
+
+On the phone, Menu › More › Automations lists the selected computer's automations.
+Tap **+** to make one (name, prompt, agent, project and when it runs), or open one
+for Edit, Run now, the on/off switch and Delete. Model and effort, Report to, a
+setup command, cron schedules, events and existing agent threads are set on the
+computer; the phone keeps them when you edit such an automation there.
 
 Everything is also scriptable: `ghostex automations --help` documents
 `automation-save`, `automation-run-now`, `automation-fire`, `automation-set-enabled`,

@@ -401,7 +401,7 @@ impl NativeChatView {
         let sent = text(row, "age");
         let sent_title = text(row, "sentTitle");
         // One line; a cut title shows its whole text on hover (CDXC:Coordinators 2026-12-09 in
-        // work_cards.rs `dock_text_cut`).
+        // work_cards/sizes.rs `dock_text_cut`).
         //
         // CDXC:Coordinators 2026-12-24 DECISION:
         // User, of a Finished row whose long title sat alone under its icon and age: "wtf is this wrapping here please fix this so it's like all the others in the inbox it's very bad". Every status and Review row keeps to one line at any width: the thread's name (Review's pill) gives way first, then the title is cut; the age and buttons stay at the right. Supersedes the 2026-12-21 row that put a title too long for its line on a second one, and Review's in a narrow chat.
@@ -426,7 +426,7 @@ impl NativeChatView {
         };
         let hover = gpui::SharedString::from(format!("dock-status-hover:{key}"));
         // The time, and over it the Seen check that takes its place under the pointer, the way a
-        // pinged row's ⋯ takes its age's (work_cards.rs `row_age_menu`).
+        // pinged row's ⋯ takes its age's (work_cards/row_parts.rs `row_age_menu`).
         let end = div()
             .relative()
             .flex_shrink_0()

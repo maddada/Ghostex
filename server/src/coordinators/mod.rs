@@ -9,6 +9,7 @@ mod brief;
 mod brief_import;
 mod card_wake;
 mod card_words;
+mod clear_yes;
 mod close;
 mod coming_pages;
 mod compaction_policy;
@@ -108,6 +109,7 @@ pub use board::*;
 pub use brief::*;
 pub(crate) use card_wake::*;
 pub use card_words::*;
+pub(crate) use clear_yes::{approval_in, approval_on_page, Approval};
 pub use close::*;
 pub use coming_pages::*;
 pub use compaction_policy::*;
@@ -148,6 +150,7 @@ pub use main_coordinator::*;
 pub(crate) use open_points::*;
 pub use panel::*;
 pub use playbook::*;
+pub(crate) use playbook::{read_metadata, write_metadata};
 pub use presentation::*;
 pub(crate) use progress_row::{
     note_remote_thread_progress, note_thread_progress, set_thread_progress_line,

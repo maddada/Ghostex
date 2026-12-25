@@ -1388,7 +1388,7 @@ fn opencode_config_default_model() -> Option<(String, Option<String>)> {
 
 /// The `(model, effort)` Codex's `config.toml` names, its active profile first.
 ///
-/// CDXC:AgentProviders 2026-12-24 WHY: with no pick remembered (a new install, or `config.toml` edited since the last one) a new Codex chat was launched with `--model` on the newest Sol, so the model the user set in Codex itself never ran. It is pinned rather than left out of the launch because a Native Codex start without a model also takes the newest Sol (acp/driver_codex.rs). It is the user's exact choice, so it does not follow newer versions.
+/// CDXC:AgentProviders 2026-12-24 WHY: with no pick remembered (a new install, or `config.toml` edited since the last one) a new Codex chat was launched with `--model` on the newest Sol, so the model the user set in Codex itself never ran. It is pinned rather than left out of the launch because a Native Codex start without a model also takes the newest Sol (acp/driver_codex/). It is the user's exact choice, so it does not follow newer versions.
 fn codex_config_default_model() -> Option<(String, Option<String>)> {
     if cfg!(test) {
         return None;

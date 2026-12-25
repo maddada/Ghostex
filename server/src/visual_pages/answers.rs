@@ -6,6 +6,7 @@ use axum::{
 };
 use serde_json::{json, Value};
 
+use crate::server::after_approval::{note_answer, AfterApproval, Subject};
 use crate::server::{AppState, RoutedResponse};
 
 use super::{
@@ -283,9 +284,11 @@ async fn submit_inner(
                    "delivered": true, "deliveryPending": false}),
         );
     }
-    let is_owner_live_answer = !origin.is_autopilot();
-    let after_approval_triggered =
-        is_owner_live_answer && start_after_approval(&state, &record, &id).await;
+    let after_approval = if origin.is_autopilot() {
+        AfterApproval::None
+    } else {
+        note_after_approval(&state, &record, &id).await
+    };
     let wait_for_idle =
         crate::session_chat_catch_up::chat_setting_enabled(&state.paths, "chatAnswersWaitForIdle");
     delivery::start(state.clone(), id.clone(), delivery::OWNER.to_string());
@@ -299,9 +302,7 @@ async fn submit_inner(
     // "delivered" is an acceptance acknowledgement for those clients.
     let mut response = json!({"ok": true, "answeredAt": answered_at, "queued": wait_for_idle,
            "delivered": true, "deliveryPending": true});
-    if after_approval_triggered {
-        response["afterApprovalTriggered"] = json!(true);
-    }
+    after_approval.note_in(&mut response);
     reply(StatusCode::OK, response)
 }
 
@@ -327,9 +328,13 @@ pub(super) fn note_answered(record: &Value, id: &str, seen_only: bool) {
     }
 }
 
-/// Runs what waits for the user's approval on this page, now that they answered it themselves.
-/// Returns whether anything did.
-pub(super) async fn start_after_approval(state: &Arc<AppState>, record: &Value, id: &str) -> bool {
+/// Starts what waits for the user's approval on this page when all they sent is a clear yes, and
+/// keeps it waiting where they can see it when they held something back.
+pub(super) async fn note_after_approval(
+    state: &Arc<AppState>,
+    record: &Value,
+    id: &str,
+) -> AfterApproval {
     let (state, record, id) = (state.clone(), record.clone(), id.to_string());
     tokio::task::spawn_blocking(move || {
         let reference = record["replyToSessionRef"]
@@ -338,23 +343,27 @@ pub(super) async fn start_after_approval(state: &Arc<AppState>, record: &Value, 
             .or_else(|| record["sessionRef"].as_str())
             .unwrap_or_default();
         if !reference.starts_with(&format!("{}:", state.metadata.server_id.as_str())) {
-            return false;
+            return AfterApproval::None;
         }
         let (Some(project), Some(session)) =
             crate::agent_hooks::probing::parse_global_session_ref(reference)
         else {
-            return false;
+            return AfterApproval::None;
         };
         let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
-            return false;
+            return AfterApproval::None;
         };
-        let title = record["title"].as_str().unwrap_or("Live page");
-        crate::server::notify_after_approval_for_session(
-            &state, &db, &project, &session, &id, title,
-        )
+        let questions = stored_page_questions(&state.paths.root_dir, &id).unwrap_or_default();
+        let subject = Subject {
+            reference: &id,
+            title: record["title"].as_str().unwrap_or("Live page"),
+        };
+        // The record holds every answer, those of cards sent on their own too (cards.rs).
+        let approval = crate::coordinators::approval_on_page(&record["answers"], &questions);
+        note_answer(&state, &db, &project, &session, subject, approval)
     })
     .await
-    .unwrap_or(false)
+    .unwrap_or(AfterApproval::None)
 }
 
 /// Settles what waited on the answered page and brings its chat's open questions up to date, in

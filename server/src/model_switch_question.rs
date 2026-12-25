@@ -5,7 +5,7 @@
 //!
 //! CDXC:SessionChat 2026-12-24 WHY:
 //! Claude Code asks only with `switchModelsOnFlag: false`, and over its stream only a client that names [`DIALOG_KIND`] in `supportedDialogKinds` when it starts; any other client gets the refusal as the end of the turn. It withdraws a question after five minutes unless `dialogExpiry` is `never`. A subagent never asks: it stops with an error and its parent goes on.
-//! SEE-ALSO: take_back.rs and handover.rs beside this (what goes back into the box, and Continue in a new chat: Q2708, Q2713, Q2714, Q2724, Q2725), server/src/acp/driver_claude.rs (asks and answers), server/src/session_approval.rs (the red dot), server/src/server/autopilot_answers.rs, server/src/session_chat_send/answer_http.rs, server/src/session_chat_claude_model_change.rs (the note when a switch still happened).
+//! SEE-ALSO: take_back.rs and handover.rs beside this (what goes back into the box, and Continue in a new chat: Q2708, Q2713, Q2714, Q2724, Q2725), server/src/acp/driver_claude/ (asks and answers), server/src/session_approval.rs (the red dot), server/src/server/autopilot_answers.rs, server/src/session_chat_send/answer_http.rs, server/src/session_chat_claude_model_change.rs (the note when a switch still happened).
 
 pub(crate) mod handover;
 pub(crate) mod take_back;

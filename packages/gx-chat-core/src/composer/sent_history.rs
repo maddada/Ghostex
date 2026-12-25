@@ -458,7 +458,7 @@ pub struct SentAnswered {
     pub id: String,
     /// `page` (a Live page) or `form` (a question form in the chat), as this chat knows it
     /// ([`answered_kind`]): the renderers draw the Inbox's mark for it, a page's plain page or a
-    /// form's tick list (desktop work_cards.rs `row_mark`, phone WorkCards.tsx).
+    /// form's tick list (desktop work_cards/look.rs `row_mark`, phone WorkCards.tsx).
     pub kind: String,
     /// `Answered “Receipt layout” page` ([`answered_label`]).
     pub label: String,

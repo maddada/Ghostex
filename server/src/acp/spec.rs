@@ -46,7 +46,7 @@ const CLAUDE_SPEC: AcpAgentSpec = AcpAgentSpec {
     family: "claude",
     display_name: "Claude Code",
     // Native bidirectional stream-json control protocol with stdio permission routing.
-    // `--permission-mode` is added by `driver_claude.rs` only when Ghostex enforces an explicit
+    // `--permission-mode` is added by `driver_claude/` only when Ghostex enforces an explicit
     // approval level or `--read-only`; omitting it under Keep default lets Claude resolve its own
     // `permissions.defaultMode` across user, project, local, and managed settings.
     acp_argv: &[

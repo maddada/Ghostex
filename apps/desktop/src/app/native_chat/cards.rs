@@ -379,7 +379,7 @@ impl SingleLineCard {
             )
     }
 
-    /// A status mark as a badge (a work item's state on its update card, work_cards.rs
+    /// A status mark as a badge (a work item's state on its update card, work_cards/
     /// `work_turn_card`): the mark itself at the badge's size in its own colour, on a disc of the
     /// card's fill, where `check_badge` sits.
     pub(super) fn mark_badge(&self, glyph: &'static str, color: Hsla, p: &ChatAppearance) -> Div {

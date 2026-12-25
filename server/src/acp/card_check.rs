@@ -134,7 +134,7 @@ fn correction(
             if shown.is_some_and(|shown| same_request(shown, &waiting)) {
                 return None;
             }
-            // As the host reports it (host.rs `report_activity_with_error`).
+            // As the host reports it (host/endpoint.rs `report_activity_with_error`).
             let (tool, input) = match &waiting {
                 SessionChatInteractivePrompt::Approval { tool, .. } => (
                     tool.clone(),

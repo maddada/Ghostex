@@ -447,7 +447,7 @@ pub(super) fn tool_content(tool: &str) -> Content {
 ///
 /// CDXC:VoiceMode 2026-12-02 WHY: some agents put an approval's own words where its tool's name goes (Grok's Native chat its command, its description or its title; Cursor the title of a tool call whose kind it does not map; Pi a confirmation's title; OMP a yes/no question's title), and the hidden title repeated them to the provider with diffs or commands on Omit. So an entry here is said only when the value equals it exactly, and a value that is not here, that [`tool_content`] does not classify and that is not an MCP tool's name is said as "a tool", also when it is a real tool's name.
 const NAMED_TOOLS: &[&str] = &[
-    // Claude's read and fetch tools (`claude_tool_kind`, acp/driver_claude.rs).
+    // Claude's read and fetch tools (`claude_tool_kind`, acp/driver_claude/).
     "Read",
     "Glob",
     "Grep",
@@ -457,13 +457,13 @@ const NAMED_TOOLS: &[&str] = &[
     "TodoRead",
     "WebSearch",
     "WebFetch",
-    // A plan's approval (acp/driver_grok/approvals.rs, acp/driver_claude.rs).
+    // A plan's approval (acp/driver_grok/approvals.rs, acp/driver_claude/).
     "ExitPlanMode",
     // Grok's tool variants (`resolve_xai_tool_title`, acp/driver_grok/protocol.rs).
     "Task",
     "Monitor",
     "Task output",
-    // Codex's permissions request (acp/driver_codex.rs) and Cursor's delete
+    // Codex's permissions request (acp/driver_codex/) and Cursor's delete
     // (acp/driver_cursor/permissions.rs).
     "Permissions",
     "Delete",
@@ -479,10 +479,10 @@ const NAMED_TOOLS: &[&str] = &[
     "Muse Code",
     "web_fetch",
     "web_search",
-    // The ACP kinds the host names a call by when it has no name (acp/host.rs).
+    // The ACP kinds the host names a call by when it has no name (acp/host/).
     "execute",
     "delete",
-    // A question that carries no questions, stored as an approval (acp/host.rs).
+    // A question that carries no questions, stored as an approval (acp/host/).
     "AskUserQuestion",
 ];
 

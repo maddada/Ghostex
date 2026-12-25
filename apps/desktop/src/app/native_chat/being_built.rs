@@ -21,7 +21,7 @@ use gpui::{
 };
 use serde_json::Value;
 
-/// The fold's motion key (work_cards.rs `dock_fold`).
+/// The fold's motion key (work_cards/dock.rs `dock_fold`).
 const BEING_BUILT_MOTION: &str = "work-dock:being-built";
 /// A row's icon and the gap after it: where titles start, so a page's lines sit under its title.
 const ICON: f32 = 13.0;
@@ -139,7 +139,7 @@ impl NativeChatView {
         let s = p.scale;
         let indent = px((ICON + DOCK_GAP) * s);
         // Every line is one line, so the rows keep one height; a cut title or description shows
-        // its whole text on hover (CDXC:Coordinators 2026-12-09 in work_cards.rs `dock_text_cut`).
+        // its whole text on hover (CDXC:Coordinators 2026-12-09 in work_cards/sizes.rs `dock_text_cut`).
         let lines_room = dock_rows_width(self) - 2.0 * DOCK_ROW_PAD_X - ICON - DOCK_GAP;
         let title = text(entry, "title").to_string();
         let tag = text(entry, "tag");
