@@ -54,6 +54,7 @@ struct Setter {
     asker: Asker,
     /// The GBot whose chat is asking, if one is.
     own_bot: Option<Bot>,
+    server_id: String,
 }
 
 impl Setter {
@@ -86,13 +87,30 @@ impl Setter {
 }
 
 /// A command check set by an agent for a GBot that asks first starts paused (module comment).
-fn needs_your_go_ahead(setter: &Setter, bot: &Bot, precheck: Option<&Value>) -> bool {
-    !setter.asker.is_user()
-        && !matches!(bot.approval.as_str(), "auto" | "full")
-        && precheck
+fn needs_your_go_ahead(
+    db: &Connection,
+    setter: &Setter,
+    bot: &Bot,
+    precheck: Option<&Value>,
+) -> bool {
+    if setter.asker.is_user()
+        || precheck
             .and_then(|check| check.get("kind"))
             .and_then(Value::as_str)
-            == Some("command")
+            != Some("command")
+    {
+        return false;
+    }
+    // A GBot that follows the computer asks first unless that is Skip permissions now: Ask for
+    // risky things still asks about commands.
+    if bot.approval == super::level::FOLLOW {
+        return super::level::followed_now(db, &DomainRepository::new(db, &setter.server_id), bot)
+            .map_or(true, |level| {
+                level
+                    != ghostex_settings_catalog::permission_level::PermissionLevel::SkipPermissions
+            });
+    }
+    !matches!(bot.approval.as_str(), "auto" | "full")
 }
 
 /// A routine by id, or by name (case-blind) among `bot`'s routines, or all GBots' when unique.
@@ -211,6 +229,7 @@ pub(super) fn run(
     let setter = Setter {
         asker,
         own_bot: super::endpoint::own_bot(db, caller)?,
+        server_id: state.metadata.server_id.clone(),
     };
     match op {
         "routines" => {
@@ -229,7 +248,7 @@ pub(super) fn run(
             let resume = op == "routineResume";
             if resume
                 && !setter.asker.is_user()
-                && needs_your_go_ahead(&setter, &bot, routine.get("precheck"))
+                && needs_your_go_ahead(db, &setter, &bot, routine.get("precheck"))
             {
                 return Err(forbidden(
                     "This routine runs a command on its own, so only you turn it on: press Resume on its card or in the GBot's settings.",
@@ -338,7 +357,7 @@ fn add(
             )
         })?;
     let precheck = params.get("precheck").filter(|value| !value.is_null());
-    let held = needs_your_go_ahead(setter, &bot, precheck);
+    let held = needs_your_go_ahead(db, setter, &bot, precheck);
     let paused = params.get("paused").and_then(Value::as_bool) == Some(true) || held;
     let created_by = setter.label();
     let routine = save_routine(
@@ -419,7 +438,7 @@ fn edit(
         .and_then(Value::as_bool)
         .unwrap_or(false);
     let check_changed = precheck != Some(&before["precheck"]).filter(|value| !value.is_null());
-    let held = check_changed && needs_your_go_ahead(setter, &bot, precheck);
+    let held = check_changed && needs_your_go_ahead(db, setter, &bot, precheck);
     let deliver = text(params, "deliver")
         .map(str::to_string)
         .unwrap_or_else(|| field("deliver"));

@@ -12049,6 +12049,17 @@
       "agentWritable": false
     },
     {
+      "key": "permissionsGbotLevels",
+      "title": "GBot levels",
+      "subtitle": "How much each GBot may do without asking. A new GBot follows this computer's level; give one its own (Ask first, Allow edits, Autopilot or Full permissions), or press Follow this computer to put it back. New chats start at it; an open chat's Mode menu changes that chat. Also in GBot Settings > Profile.",
+      "tab": "permissions",
+      "tabTitle": "Agent Permissions",
+      "section": "gbots",
+      "sectionTitle": "GBots",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
       "key": "agentPermissionLevelProjects",
       "title": "Project levels",
       "subtitle": "Give a project its own level; its worktrees follow it. Projects without one use this computer's level.",

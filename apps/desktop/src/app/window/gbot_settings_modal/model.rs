@@ -1,5 +1,6 @@
 //! What the GBot Settings window edits: the bot as `/api/gbots {op:"show"}` answered it, the
 //! choices its controls offer, and the fields a Save sends.
+use ghostex_settings_catalog::permission_level::PermissionLevel;
 use serde_json::{Map, Value, json};
 
 pub(crate) const GBOT_SETTINGS_MODAL_WIDTH: f32 = 880.0;
@@ -39,7 +40,12 @@ pub(crate) const GBOT_ICONS: [&str; 16] = [
     "shield-check",
 ];
 
-/// The approval levels in gxserver's order, with their labels and the line under the control.
+/// The approval of a GBot that follows the computer's permission level (gxserver takes it in `edit`).
+pub(crate) const GBOT_FOLLOW: &str = "follow";
+pub(crate) const GBOT_FOLLOW_LABEL: &str = "Follow this computer";
+
+/// The levels a GBot can have of its own, in gxserver's order, with their labels and the line under
+/// the control. [`GBOT_FOLLOW`] comes before them ([`GbotSettingsRecord::approval_choices`]).
 pub(crate) const GBOT_APPROVALS: [(&str, &str, &str); 4] = [
     (
         "ask",
@@ -63,10 +69,9 @@ pub(crate) const GBOT_APPROVALS: [(&str, &str, &str); 4] = [
     ),
 ];
 
-/// Why a Codex GBot starts at Full permissions, shown under the approval control (the level itself is
-/// gxserver's, server/src/gbots/session.rs `default_approval`).
-pub(crate) const GBOT_CODEX_APPROVAL_NOTE: &str =
-    "Codex GBots start at Full permissions: below it, Codex's sandbox stops them reaching Ghostex.";
+/// What a Codex GBot below Full permissions can't do, shown under the approval control while its level
+/// is below it (server/src/gbots/session.rs `unattended_approval`).
+pub(crate) const GBOT_CODEX_APPROVAL_NOTE: &str = "Below Full permissions (or Skip permissions), Codex's sandbox stops this GBot reaching Ghostex.";
 
 /// The svg asset of a Ghostex icon name.
 pub(crate) fn gbot_icon_path(icon: &str) -> String {
@@ -100,7 +105,13 @@ pub(crate) struct GbotSettingsRecord {
     pub(crate) agent_id: String,
     /// Empty for the agent's own default.
     pub(crate) model: String,
+    /// One of [`GBOT_APPROVALS`], or [`GBOT_FOLLOW`].
     pub(crate) approval: String,
+    /// What following the computer means right now ("Skip permissions"); `None` from a gxserver
+    /// that can't follow it, which hides the choice.
+    pub(crate) followed_level: Option<String>,
+    /// Its chats run on another computer or a Cloud Box, whose own level they follow.
+    pub(crate) runs_elsewhere: bool,
     pub(crate) department_id: Option<String>,
     /// Its department's name and whether it leads it (the Department tab changes them).
     pub(crate) department_name: Option<String>,
@@ -191,7 +202,9 @@ impl GbotSettingsRecord {
             color: optional("color").unwrap_or_else(|| GBOT_COLORS[0].0.to_string()),
             agent_id: text("agentId"),
             model: optional("model").unwrap_or_default(),
-            approval: optional("approval").unwrap_or_else(|| "ask".to_string()),
+            approval: gbot_approval_of(bot),
+            followed_level: optional("followedLevelLabel"),
+            runs_elsewhere: optional("computer").is_some_and(|computer| computer != "this"),
             department_id: optional("departmentId"),
             department_name: optional("departmentName"),
             is_lead: bot.get("isLead").and_then(Value::as_bool) == Some(true),
@@ -201,6 +214,16 @@ impl GbotSettingsRecord {
             face: optional("face").unwrap_or_default(),
             picture: optional("picture"),
         })
+    }
+
+    /// The approval choices as `(id, label)`, following the computer first.
+    pub(crate) fn approval_choices(&self) -> Vec<(&'static str, &'static str)> {
+        self.followed_level
+            .is_some()
+            .then_some((GBOT_FOLLOW, GBOT_FOLLOW_LABEL))
+            .into_iter()
+            .chain(GBOT_APPROVALS.iter().map(|(id, label, _)| (*id, *label)))
+            .collect()
     }
 
     /// The `edit` fields that differ from `before`, trimmed the way gxserver stores them; a model
@@ -244,6 +267,20 @@ impl GbotSettingsRecord {
     }
 }
 
+/// The approval of a GBot as `show` and `list` answer it: `approval` stays one of the four levels
+/// for older apps, and `followsLevel` says it is the computer's (server/src/gbots/level.rs).
+pub(crate) fn gbot_approval_of(bot: &Value) -> String {
+    if bot["followsLevel"] == true {
+        return GBOT_FOLLOW.to_string();
+    }
+    bot["approval"]
+        .as_str()
+        .map(str::trim)
+        .filter(|approval| !approval.is_empty())
+        .unwrap_or("ask")
+        .to_string()
+}
+
 /// The rows of `/api/chief {op:"status"}` a GBot may run on: `gbotAgents` (every agent turned
 /// on, CDXC:GBots 2026-11-30 in server/src/gbots/session.rs), or `agents` from a gxserver that
 /// predates it (Chief of Staff's list, which was the GBots' list then).
@@ -267,7 +304,7 @@ pub(crate) fn gbot_screen_held_agents(status: Option<&Value>) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// The Codex agents among the GBot's choices: their GBots start at Full (`GBOT_CODEX_APPROVAL_NOTE`).
+/// The Codex agents among the GBot's choices (`GBOT_CODEX_APPROVAL_NOTE`).
 pub(crate) fn gbot_codex_agents(status: Option<&Value>) -> Vec<String> {
     gbot_agent_rows(status)
         .map(|rows| {
@@ -313,8 +350,13 @@ pub(crate) fn gbot_skips_asking_agents(status: Option<&Value>) -> Vec<String> {
 /// does there. Allow edits is an accept-edits mode only Claude Code and Codex have (`edits_held`);
 /// Full only stops an agent asking when Ghostex has a switch for it (`skips_asking`), and only
 /// Codex at Full is kept out of the secret folders (server/src/agents/home_secret_folders.rs).
+///
+/// `followed` is the computer's level right now, for a GBot that follows it, and `elsewhere` says its
+/// chats run on another computer.
 pub(crate) fn gbot_approval_hint(
     approval: &str,
+    followed: Option<&str>,
+    elsewhere: bool,
     agent_name: &str,
     edits_held: bool,
     skips_asking: bool,
@@ -327,6 +369,13 @@ pub(crate) fn gbot_approval_hint(
         .map(|(_, _, hint)| *hint)
         .unwrap_or(GBOT_APPROVALS[0].2);
     let mut lines = vec![match approval {
+        GBOT_FOLLOW if elsewhere => {
+            "Its chats run on another computer, so they start at that computer's own permission level.".to_string()
+        }
+        GBOT_FOLLOW => format!(
+            "New chats start at this computer's permission level: {} now. Change it in Settings > Agent Permissions.",
+            followed.unwrap_or("Ask for risky things")
+        ),
         _ if never_asks => {
             format!("{agent_name} never asks before it acts, whichever level you pick.")
         }
@@ -341,7 +390,9 @@ pub(crate) fn gbot_approval_hint(
     if approval == "full" {
         lines.push(GBOT_SECRET_FOLDERS_NOTE.to_string());
     }
-    if codex {
+    let skips = approval == "full"
+        || (approval == GBOT_FOLLOW && followed == Some(PermissionLevel::SkipPermissions.label()));
+    if codex && !skips && !(approval == GBOT_FOLLOW && elsewhere) {
         lines.push(GBOT_CODEX_APPROVAL_NOTE.to_string());
     }
     lines.join("\n")
