@@ -728,6 +728,26 @@ impl InboxRun {
         }
     }
 
+    /// A secret request was saved or declined from here: for good, so it has no Undo. The list can
+    /// have dropped it before this was known.
+    pub fn secret_settled(&mut self, key: &str) {
+        let here = self.current_keys().iter().any(|on| on == key);
+        let Some(entry) = self
+            .entries
+            .iter_mut()
+            .find(|entry| entry.key == key && entry.mark.is_none())
+        else {
+            return;
+        };
+        entry.mark = Some(InboxMark::Answered);
+        entry.gone = false;
+        entry.leaving = true;
+        if here {
+            self.undo = None;
+            self.advance();
+        }
+    }
+
     /// It did not go through after all.
     pub fn page_not_sent(&mut self, page_id: &str) {
         for entry in &mut self.entries {

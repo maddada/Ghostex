@@ -210,23 +210,9 @@ impl GhostexGpuiApp {
         self.inbox_run_take(on, InboxMark::Read, label, answers, cx);
     }
 
-    /// The item `on` was answered already, for good: goes on, with nothing to take back.
-    pub(crate) fn inbox_run_settled(
-        &mut self,
-        on: &InboxStepId,
-        label: &str,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        if self.inbox_run().is_none_or(|run| run.current() != Some(on)) {
-            return;
-        }
-        self.with_inbox_run(
-            |run| {
-                run.take(InboxMark::Answered, label, None);
-                run.forget_undo();
-            },
-            cx,
-        );
+    /// The secret request `key` was saved or declined from here.
+    pub(crate) fn inbox_run_secret_settled(&mut self, key: &str, cx: &mut gpui::Context<Self>) {
+        self.with_inbox_run(|run| run.secret_settled(key), cx);
     }
 
     fn inbox_run_take(

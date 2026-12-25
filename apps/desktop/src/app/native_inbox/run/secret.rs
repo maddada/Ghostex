@@ -115,11 +115,12 @@ impl InboxPage {
         if let Some(keep) = keeps(&row).get(secret.keep) {
             answer["keep"] = keep["value"].clone();
         }
-        self.send_run_secret(answer, "Saved", cx);
+        self.send_run_secret(answer, cx);
     }
 
-    /// `done` names an answer that closes the request; empty for a reply, which leaves it open.
-    fn send_run_secret(&mut self, answer: Value, done: &'static str, cx: &mut Context<Self>) {
+    /// Saving or declining closes the request; a reply leaves it open.
+    fn send_run_secret(&mut self, answer: Value, cx: &mut Context<Self>) {
+        let settles = answer["type"] != "reply";
         let Some(run) = self.run(cx) else { return };
         let Some((on, row)) = self.run_item(&run) else {
             return;
@@ -153,8 +154,8 @@ impl InboxPage {
             let _ = this.update(cx, |this, cx| {
                 let own = (this.run_view.secret.as_mut()).filter(|secret| secret.key == key);
                 match (sent, own) {
-                    (Ok(()), _) if !done.is_empty() => {
-                        this.with_app(cx, move |app, cx| app.inbox_run_settled(&on, done, cx));
+                    (Ok(()), _) if settles => {
+                        this.with_app(cx, move |app, cx| app.inbox_run_secret_settled(&key, cx));
                     }
                     (Ok(()), Some(secret)) => {
                         secret.busy = false;
@@ -183,7 +184,7 @@ impl InboxPage {
             cx.notify();
             return;
         }
-        self.send_run_secret(json!({ "type": "reply", "text": words }), "", cx);
+        self.send_run_secret(json!({ "type": "reply", "text": words }), cx);
     }
 
     /// The form under the request's own words.
@@ -220,71 +221,71 @@ impl InboxPage {
             .collect();
         let replied = text(secret, "replied");
         let focused = self.secret_has_keyboard(window, cx);
-        let form = v_flex()
-            .w_full()
-            .max_w(at(CARD_WIDTH))
-            .mx_auto()
-            .gap(at(10.0))
-            .child(
-                div()
-                    .w_full()
-                    .px(at(10.0))
-                    .py(at(4.0))
-                    .rounded(at(6.0))
-                    .border_1()
-                    .border_color(hsla(if focused { p.muted } else { p.hairline }))
-                    .bg(hsla(p.raised))
-                    .child(
-                        Input::new(&own.input)
-                            .mask_toggle()
-                            .disabled(own.busy)
-                            .appearance(false)
-                            .bordered(false)
-                            .focus_bordered(false)
-                            .caret_color(hsla(p.foreground))
-                            .w_full()
-                            .px(at(0.0))
-                            .text_size(at(14.0)),
-                    ),
-            )
-            .when(!own.error.is_empty(), |form| {
-                form.child(words(own.error.clone(), p.destructive))
-            })
-            .when(!replied.is_empty(), |form| {
-                form.child(words(masked_string(replied), p.muted))
-            })
-            .child(
-                h_flex()
-                    .w_full()
-                    .items_start()
-                    .gap(at(6.0))
-                    .child(div().flex_shrink_0().pt(at(2.0)).child(icon_at(
-                        "titlebar/shield-check.svg",
-                        13.0,
-                        p.muted,
-                    )))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(words(note.to_string(), p.muted)),
-                    ),
-            )
-            .child(
-                h_flex()
-                    .w_full()
-                    .flex_wrap()
-                    .gap(at(8.0))
-                    .when(items.len() > 1, |line| {
-                        line.child(
+        let form =
+            v_flex()
+                .w_full()
+                .max_w(at(CARD_WIDTH))
+                .mx_auto()
+                .gap(at(10.0))
+                .child(
+                    div()
+                        .w_full()
+                        .px(at(10.0))
+                        .py(at(4.0))
+                        .rounded(at(6.0))
+                        .border_1()
+                        .border_color(hsla(if focused { p.muted } else { p.hairline }))
+                        .bg(hsla(p.raised))
+                        .child(
+                            Input::new(&own.input)
+                                .mask_toggle()
+                                .disabled(own.busy)
+                                .appearance(false)
+                                .bordered(false)
+                                .focus_bordered(false)
+                                .caret_color(hsla(p.foreground))
+                                .w_full()
+                                .px(at(0.0))
+                                .text_size(at(14.0)),
+                        ),
+                )
+                .when(!own.error.is_empty(), |form| {
+                    form.child(words(own.error.clone(), p.destructive))
+                })
+                .when(!replied.is_empty(), |form| {
+                    form.child(words(masked_string(replied), p.muted))
+                })
+                .child(
+                    h_flex()
+                        .w_full()
+                        .items_start()
+                        .gap(at(6.0))
+                        .child(div().flex_shrink_0().pt(at(2.0)).child(icon_at(
+                            "titlebar/shield-check.svg",
+                            13.0,
+                            p.muted,
+                        )))
+                        .child(
                             div()
-                                .flex_shrink_0()
-                                .text_size(at(ROW_TEXT))
-                                .text_color(hsla(p.muted))
-                                .child(text(secret, "keepLabel").to_string()),
-                        )
-                        .child(div().w(at(270.0)).child(
-                            modal_segmented_control(
+                                .flex_1()
+                                .min_w_0()
+                                .child(words(note.to_string(), p.muted)),
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .w_full()
+                        .flex_wrap()
+                        .gap(at(8.0))
+                        .when(items.len() > 1, |line| {
+                            line.child(
+                                div()
+                                    .flex_shrink_0()
+                                    .text_size(at(ROW_TEXT))
+                                    .text_color(hsla(p.muted))
+                                    .child(text(secret, "keepLabel").to_string()),
+                            )
+                            .child(div().w(at(270.0)).child(modal_segmented_control(
                                 p,
                                 "inbox-run-secret-keep",
                                 &items,
@@ -296,32 +297,31 @@ impl InboxPage {
                                     }
                                 },
                                 cx,
-                            ),
-                        ))
-                    })
-                    .child(div().flex_1())
-                    .child(
-                        RunButton::new("Decline")
-                            .draw("inbox-run-secret-decline", p)
-                            .when(own.busy, |button| button.opacity(0.45))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.send_run_secret(json!({ "type": "decline" }), "Declined", cx)
-                            })),
-                    )
-                    .child(
-                        RunButton::new("Save privately")
-                            .icon("titlebar/lock.svg")
-                            .key("\u{21b5}")
-                            .look(Look::Primary)
-                            .draw("inbox-run-secret-save", p)
-                            .when(!ready, |button| button.opacity(0.45))
-                            .when(ready, |button| {
-                                button.on_click(
-                                    cx.listener(|this, _, _, cx| this.save_run_secret(cx)),
-                                )
-                            }),
-                    ),
-            );
+                            )))
+                        })
+                        .child(div().flex_1())
+                        .child(
+                            RunButton::new("Decline")
+                                .draw("inbox-run-secret-decline", p)
+                                .when(own.busy, |button| button.opacity(0.45))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.send_run_secret(json!({ "type": "decline" }), cx)
+                                })),
+                        )
+                        .child(
+                            RunButton::new("Save privately")
+                                .icon("titlebar/lock.svg")
+                                .key("\u{21b5}")
+                                .look(Look::Primary)
+                                .draw("inbox-run-secret-save", p)
+                                .when(!ready, |button| button.opacity(0.45))
+                                .when(ready, |button| {
+                                    button.on_click(
+                                        cx.listener(|this, _, _, cx| this.save_run_secret(cx)),
+                                    )
+                                }),
+                        ),
+                );
         Some(
             div()
                 .flex_shrink_0()
