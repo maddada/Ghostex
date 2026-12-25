@@ -14922,7 +14922,7 @@
     {
       "key": "cloudBoxes",
       "title": "Cloud Boxes",
-      "subtitle": "Run agent sessions on a Cloud Box: a Linux machine on your Instabox, Boat or Agent 37 account, started from a new chat, with more providers through agentbox.",
+      "subtitle": "Give a chat's heavy work, like builds and tests, to a Cloud Box: a Linux machine on your Instabox, Boat or Agent 37 account. The agent stays on your computer. More providers through agentbox.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",

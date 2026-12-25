@@ -275,7 +275,7 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
     // CDXC:CloudBoxes 2026-11-27 DECISION:
     // User: "cloud boxes should be a staff picks extension to show that item in the sidebar of settings", and (Q5275) "Off for new users (keep it on for anyone who already set up a Cloud Box or provider)". This supersedes D11's "on everywhere" default: `cloudBoxesEnabled` is off by default (data/defaults.rs, the one place), the card is in Extensions > Staff picks (Work on code), and Settings > Cloud Boxes is in the Settings rail only while it is on (`settingsPages`). apps/desktop/src/shared_settings/cloud_boxes_default.rs keeps it on, once, for anyone who already connected a provider, made a box or used agentbox.
     J::Obj(&[
-        ("description", J::Str("Run agent sessions on a Cloud Box: a Linux machine on your Instabox, Boat or Agent 37 account, started from a new chat, with more providers through agentbox.")),
+        ("description", J::Str("Give a chat's heavy work, like builds and tests, to a Cloud Box: a Linux machine on your Instabox, Boat or Agent 37 account. The agent stays on your computer. More providers through agentbox.")),
         ("category", J::Str("features")),
         ("id", J::Str("cloudBoxes")),
         ("placement", J::Str("feature")),
