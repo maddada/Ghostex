@@ -375,7 +375,7 @@ impl GhostexGpuiApp {
                                     .focused_agents_or_companion_shell_session_id()
                                     .and_then(|id| self.workspace_terminal_session_key(id))
                                 {
-                                    self.gx_store_generate_session_title(&session, cx);
+                                    self.gx_store_run_generate_title(&session, cx);
                                 }
                             }
                             GpuiFocusedPaneRuntimeAction::PinSession

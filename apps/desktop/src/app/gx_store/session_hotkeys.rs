@@ -32,7 +32,7 @@ impl GhostexGpuiApp {
     /// sidebar_menu/commands.rs `generate_session_title`). The row's text, the saved first prompt,
     /// never reaches this client, so it goes empty and gxserver names the session from its recent
     /// prompts (gx_store/terminal_lifecycle/session_edits.rs).
-    pub(crate) fn gx_store_generate_session_title(
+    pub(crate) fn gx_store_run_generate_title(
         &mut self,
         session: &SessionKey,
         cx: &mut gpui::Context<Self>,

@@ -110,7 +110,7 @@ impl GhostexGpuiApp {
             "parkFocusedSession" => FocusedSessionMenuAction::Park,
             "copyFocusedSessionLink" => FocusedSessionMenuAction::CopyLink,
             "toggleChatView" => return self.handoff_agents_session_chat_mode(session, cx),
-            "generateSessionTitle" => return self.gx_store_generate_session_title(&key, cx),
+            "generateSessionTitle" => return self.gx_store_run_generate_title(&key, cx),
             "openModelPicker" => {
                 self.request_session_model_picker(session, window, cx);
                 return;
