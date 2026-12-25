@@ -19,6 +19,7 @@
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
+use super::card_words::repeats_title;
 use super::open_points::OpenPoint;
 use super::playbook::in_write_transaction;
 use super::records::{now_iso, sql_error, SessionKey};
@@ -246,11 +247,12 @@ fn old_card(ask: &WorkAsk) -> Option<LeftOverPoint> {
     }
     let (before, _) = ask.detail.rsplit_once(OLD_CARD_MARK)?;
     let (explanation, worker) = before.rsplit_once("From \"")?;
-    Some(LeftOverPoint::new(
-        worker,
-        &format!("{} {}", ask.text, explanation),
-        false,
-    ))
+    let text = if repeats_title(&ask.text, explanation) {
+        explanation.to_string()
+    } else {
+        format!("{} {explanation}", ask.text)
+    };
+    Some(LeftOverPoint::new(worker, &text, false))
 }
 
 /// Takes back the cards 14.2.0 made from closed workers' last messages and gives their lines to

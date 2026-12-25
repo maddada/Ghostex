@@ -117,7 +117,7 @@ fn opening_label(title: &str) -> Option<String> {
 }
 
 /// Whether `detail` opens with the title again.
-fn repeats_title(title: &str, detail: &str) -> bool {
+pub(super) fn repeats_title(title: &str, detail: &str) -> bool {
     let title = normalized_words(title);
     // Two words ("Release notes") may well open the text.
     if title.len() < 3 {
