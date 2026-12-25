@@ -9068,5 +9068,17 @@
  "That computer has another name here. Add it in Settings › Devices.": "O bilgisayarın burada başka bir adı var. Ayarlar › Cihazlar'dan ekleyin.",
  "This computer can’t change your mesh. Check Settings › Devices.": "Bu bilgisayar mesh ağınızı değiştiremez. Ayarlar › Cihazlar'a bakın.",
  "Your mesh changed after the phone asked. Ask again from the phone.": "Telefonun isteğinden sonra mesh ağınız değişti. Telefondan yeniden isteyin.",
- "Your mesh just changed. Try again in a minute, or ask again from the phone.": "Mesh ağınız az önce değişti. Bir dakika sonra tekrar deneyin ya da telefondan yeniden isteyin."
+ "Your mesh just changed. Try again in a minute, or ask again from the phone.": "Mesh ağınız az önce değişti. Bir dakika sonra tekrar deneyin ya da telefondan yeniden isteyin.",
+ "{agent} was busy. Ghostex tried again once.": "{agent} meşguldü. Ghostex bir kez daha denedi.",
+ "{agent} was busy. Ghostex tried again {count} times.": "{agent} meşguldü. Ghostex {count} kez daha denedi.",
+ "{agent} couldn't be reached. Ghostex tried again once.": "{agent} ile bağlantı kurulamadı. Ghostex bir kez daha denedi.",
+ "{agent} couldn't be reached. Ghostex tried again {count} times.": "{agent} ile bağlantı kurulamadı. Ghostex {count} kez daha denedi.",
+ "The connection to {agent} dropped. Ghostex tried again once.": "{agent} bağlantısı kesildi. Ghostex bir kez daha denedi.",
+ "The connection to {agent} dropped. Ghostex tried again {count} times.": "{agent} bağlantısı kesildi. Ghostex {count} kez daha denedi.",
+ "{agent}'s reply stopped arriving. Ghostex tried again once.": "{agent} yanıtı yarıda kaldı. Ghostex bir kez daha denedi.",
+ "{agent}'s reply stopped arriving. Ghostex tried again {count} times.": "{agent} yanıtı yarıda kaldı. Ghostex {count} kez daha denedi.",
+ "{agent}'s service had a problem. Ghostex tried again once.": "{agent} hizmetinde bir sorun oluştu. Ghostex bir kez daha denedi.",
+ "{agent}'s service had a problem. Ghostex tried again {count} times.": "{agent} hizmetinde bir sorun oluştu. Ghostex {count} kez daha denedi.",
+ "{agent} couldn't answer. Ghostex tried again once.": "{agent} yanıt veremedi. Ghostex bir kez daha denedi.",
+ "{agent} couldn't answer. Ghostex tried again {count} times.": "{agent} yanıt veremedi. Ghostex {count} kez daha denedi."
 }

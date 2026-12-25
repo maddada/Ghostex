@@ -9073,5 +9073,17 @@
  "That computer has another name here. Add it in Settings › Devices.": "那台电脑在这里使用其他名称。请在设置 › 设备中添加它。",
  "This computer can’t change your mesh. Check Settings › Devices.": "这台电脑无法更改你的 mesh 网络。请查看设置 › 设备。",
  "Your mesh changed after the phone asked. Ask again from the phone.": "手机发出请求后，你的 mesh 网络发生了更改。请在手机上重新请求。",
- "Your mesh just changed. Try again in a minute, or ask again from the phone.": "你的 mesh 网络刚刚发生了更改。请一分钟后重试，或在手机上重新请求。"
+ "Your mesh just changed. Try again in a minute, or ask again from the phone.": "你的 mesh 网络刚刚发生了更改。请一分钟后重试，或在手机上重新请求。",
+ "{agent} was busy. Ghostex tried again once.": "{agent} 当时繁忙。Ghostex 重试了 1 次。",
+ "{agent} was busy. Ghostex tried again {count} times.": "{agent} 当时繁忙。Ghostex 重试了 {count} 次。",
+ "{agent} couldn't be reached. Ghostex tried again once.": "无法连接到 {agent}。Ghostex 重试了 1 次。",
+ "{agent} couldn't be reached. Ghostex tried again {count} times.": "无法连接到 {agent}。Ghostex 重试了 {count} 次。",
+ "The connection to {agent} dropped. Ghostex tried again once.": "与 {agent} 的连接中断。Ghostex 重试了 1 次。",
+ "The connection to {agent} dropped. Ghostex tried again {count} times.": "与 {agent} 的连接中断。Ghostex 重试了 {count} 次。",
+ "{agent}'s reply stopped arriving. Ghostex tried again once.": "{agent} 的回复中途停止。Ghostex 重试了 1 次。",
+ "{agent}'s reply stopped arriving. Ghostex tried again {count} times.": "{agent} 的回复中途停止。Ghostex 重试了 {count} 次。",
+ "{agent}'s service had a problem. Ghostex tried again once.": "{agent} 的服务出现问题。Ghostex 重试了 1 次。",
+ "{agent}'s service had a problem. Ghostex tried again {count} times.": "{agent} 的服务出现问题。Ghostex 重试了 {count} 次。",
+ "{agent} couldn't answer. Ghostex tried again once.": "{agent} 无法回答。Ghostex 重试了 1 次。",
+ "{agent} couldn't answer. Ghostex tried again {count} times.": "{agent} 无法回答。Ghostex 重试了 {count} 次。"
 }

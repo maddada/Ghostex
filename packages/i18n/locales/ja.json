@@ -9071,5 +9071,17 @@
  "That computer has another name here. Add it in Settings › Devices.": "そのコンピューターはここでは別の名前です。「設定」›「デバイス」で追加してください。",
  "This computer can’t change your mesh. Check Settings › Devices.": "このコンピューターではメッシュを変更できません。「設定」›「デバイス」を確認してください。",
  "Your mesh changed after the phone asked. Ask again from the phone.": "スマートフォンからのリクエスト後にメッシュが変更されました。スマートフォンからもう一度リクエストしてください。",
- "Your mesh just changed. Try again in a minute, or ask again from the phone.": "メッシュがたった今変更されました。1分後にもう一度試すか、スマートフォンからもう一度リクエストしてください。"
+ "Your mesh just changed. Try again in a minute, or ask again from the phone.": "メッシュがたった今変更されました。1分後にもう一度試すか、スマートフォンからもう一度リクエストしてください。",
+ "{agent} was busy. Ghostex tried again once.": "{agent} は混み合っていました。Ghostex が 1 回再試行しました。",
+ "{agent} was busy. Ghostex tried again {count} times.": "{agent} は混み合っていました。Ghostex が {count} 回再試行しました。",
+ "{agent} couldn't be reached. Ghostex tried again once.": "{agent} に接続できませんでした。Ghostex が 1 回再試行しました。",
+ "{agent} couldn't be reached. Ghostex tried again {count} times.": "{agent} に接続できませんでした。Ghostex が {count} 回再試行しました。",
+ "The connection to {agent} dropped. Ghostex tried again once.": "{agent} との接続が切れました。Ghostex が 1 回再試行しました。",
+ "The connection to {agent} dropped. Ghostex tried again {count} times.": "{agent} との接続が切れました。Ghostex が {count} 回再試行しました。",
+ "{agent}'s reply stopped arriving. Ghostex tried again once.": "{agent} の返信が途中で止まりました。Ghostex が 1 回再試行しました。",
+ "{agent}'s reply stopped arriving. Ghostex tried again {count} times.": "{agent} の返信が途中で止まりました。Ghostex が {count} 回再試行しました。",
+ "{agent}'s service had a problem. Ghostex tried again once.": "{agent} のサービスに問題がありました。Ghostex が 1 回再試行しました。",
+ "{agent}'s service had a problem. Ghostex tried again {count} times.": "{agent} のサービスに問題がありました。Ghostex が {count} 回再試行しました。",
+ "{agent} couldn't answer. Ghostex tried again once.": "{agent} は応答できませんでした。Ghostex が 1 回再試行しました。",
+ "{agent} couldn't answer. Ghostex tried again {count} times.": "{agent} は応答できませんでした。Ghostex が {count} 回再試行しました。"
 }
