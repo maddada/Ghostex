@@ -344,7 +344,7 @@ A command that fails there is a real failure: fix it and run it again. If a box 
         preview: "cloud-agent",
         prompt: r#"Run this work on my cloud box, the agent too, so it goes on when this computer is off. Read `ghostex cloud guide` first.
 
-- As a coordinator, start the thread on the box. In an ordinary chat, start a chat there and hand this work over. Put everything it needs in its brief: while this computer is off it can't ask you.
+- As a coordinator, start the thread on the box. In an ordinary chat, start a chat there and hand this work over. Put the whole job in its brief, to the last step: while this computer is off, nobody here answers it or starts the next step.
 - What only this computer has (a sign-in, a key, a local app) doesn't go along: do that part here first, or leave it for the end.
 - The agent there works on a branch of its own and pushes after each finished step, so nothing is only on the box. Its builds, tests and test copies of the app run there too.
 
