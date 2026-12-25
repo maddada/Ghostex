@@ -42,6 +42,30 @@ impl PageBridge {
 /// After a failed wait (the page navigated), how long before asking its next document.
 const PAGE_BRIDGE_RETRY: std::time::Duration = std::time::Duration::from_secs(1);
 
+/// How long a hidden windowless page retains its last CPU/GPU frame before releasing RAM/VRAM.
+/// Fast back-and-forth switches under this timeout stay instant; pages left hidden release their
+/// retained buffers and repaint on `set_visible(true)` (`host.invalidate(VIEW)`).
+const HIDDEN_FRAME_EVICT_AFTER: std::time::Duration = std::time::Duration::from_secs(45);
+/// Cooldown before re-evicting if a late frame arrives on an already-evicted hidden page.
+const HIDDEN_LATE_FRAME_EVICT_AFTER: std::time::Duration = std::time::Duration::from_secs(5);
+/// Backstop wait after showing a previously evicted windowless page before issuing one extra
+/// `draw_again()` if no repainted frame arrived yet.
+const EVICTED_REPAINT_RETRY_AFTER: std::time::Duration = std::time::Duration::from_millis(300);
+
+enum FrameWakeSignal {
+    /// Chromium delivered a new frame or cursor update.
+    Frame,
+    /// `CefSurface::set_visible` transitioned visibility.
+    VisibilityChanged,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HiddenEvictOutcome {
+    NotDue,
+    Evicted,
+    NothingToEvict,
+}
+
 /// DevTools beside the page (cef/shell/docked_devtools.rs): the narrowest it gets, the narrowest
 /// the page keeps while it is dragged wider, and the divider between them.
 const DEVTOOLS_MIN_WIDTH: f32 = 320.0;
@@ -93,8 +117,11 @@ pub(crate) struct CefSurface {
     page_pointer_down: std::cell::RefCell<Option<Rc<dyn Fn()>>>,
     /// Redraws a windowless page's surface when the page has a new frame.
     _frame_wake: Option<gpui::Task<()>>,
-    /// Wakes `_frame_wake` when a hidden windowless surface becomes visible again.
-    frame_wake_tx: Option<futures::channel::mpsc::UnboundedSender<()>>,
+    /// Wakes `_frame_wake` when a windowless surface changes visibility.
+    frame_wake_tx: Option<futures::channel::mpsc::UnboundedSender<FrameWakeSignal>>,
+    /// True after hidden eviction dropped this page's buffers, cleared once a fresh frame arrives
+    /// (or after the single post-show repaint retry fires).
+    evicted_while_hidden: bool,
     blank_check: blank_page::BlankCheck,
 }
 
@@ -205,10 +232,10 @@ impl CefSurface {
         // surface.
         let frame = PageFrame::shared();
         let (frame_wake, frame_wake_tx) = if windowless {
-            let (wake, mut woken) = futures::channel::mpsc::unbounded::<()>();
+            let (wake, mut woken) = futures::channel::mpsc::unbounded::<FrameWakeSignal>();
             let wake_tx = wake.clone();
             browser.set_frame_waker(Arc::new(move || {
-                let _ = wake.unbounded_send(());
+                let _ = wake.unbounded_send(FrameWakeSignal::Frame);
             }));
             frame.borrow_mut().set_target(Some(PageTarget::new(
                 browser.cef_browser(),
@@ -217,45 +244,216 @@ impl CefSurface {
             let external_bf = browser.offscreen_view().frame_rate().external_begin_frame();
             let task = cx.spawn(async move |surface, cx| {
                 use futures::StreamExt as _;
+                let mut evicted_at: Option<std::time::Instant> = None;
+                let mut repaint_retry_deadline: Option<std::time::Instant> = None;
                 loop {
-                    let is_visible = surface
-                        .read_with(cx, |surface, _| surface.visible)
-                        .unwrap_or(false);
-                    let woke = if external_bf && is_visible {
-                        let next_wake = woken.next();
-                        let idle_timer = cx
-                            .background_executor()
-                            .timer(crate::cef::EXTERNAL_BEGIN_FRAME_IDLE_PROBE);
-                        futures::pin_mut!(next_wake, idle_timer);
-                        match futures::future::select(next_wake, idle_timer).await {
-                            futures::future::Either::Left((Some(()), _)) => true,
-                            futures::future::Either::Left((None, _)) => break,
-                            futures::future::Either::Right(((), _)) => {
-                                if surface.upgrade().is_none() {
-                                    break;
-                                }
-                                let _ = surface.read_with(cx, |surface, _| {
-                                    if surface.visible {
-                                        surface.browser.idle_probe();
-                                    }
-                                });
-                                false
-                            }
-                        }
-                    } else {
-                        match woken.next().await {
-                            Some(()) => true,
-                            None => break,
+                    let state = surface.read_with(cx, |surface, _| {
+                        (
+                            surface.visible,
+                            surface.hidden_for(),
+                            surface.has_retained_windowless_frames(),
+                            surface.evicted_while_hidden,
+                        )
+                    });
+                    let (is_visible, hidden_for, has_frames, evicted_while_hidden) = match state {
+                        Ok(state) => state,
+                        Err(_) if surface.upgrade().is_none() => break,
+                        Err(_) => {
+                            cx.background_executor()
+                                .timer(std::time::Duration::from_millis(16))
+                                .await;
+                            continue;
                         }
                     };
-                    if woke
-                        && !crate::app::element::page_frame::retry_while_app_borrowed(
-                            cx.background_executor().clone(),
-                            || surface.update(cx, |_, cx| cx.notify()).is_ok(),
-                        )
-                        .await
-                    {
-                        break;
+                    if is_visible {
+                        evicted_at = None;
+                        if evicted_while_hidden {
+                            if has_frames {
+                                repaint_retry_deadline = None;
+                                let _ = surface.update(cx, |surface, _| {
+                                    surface.evicted_while_hidden = false;
+                                });
+                            } else if repaint_retry_deadline.is_none() {
+                                repaint_retry_deadline =
+                                    Some(std::time::Instant::now() + EVICTED_REPAINT_RETRY_AFTER);
+                            }
+                        } else {
+                            repaint_retry_deadline = None;
+                        }
+                        let wait_for = match (external_bf, repaint_retry_deadline) {
+                            (true, Some(deadline)) => Some(
+                                crate::cef::EXTERNAL_BEGIN_FRAME_IDLE_PROBE.min(
+                                    deadline.saturating_duration_since(std::time::Instant::now()),
+                                ),
+                            ),
+                            (true, None) => Some(crate::cef::EXTERNAL_BEGIN_FRAME_IDLE_PROBE),
+                            (false, Some(deadline)) => {
+                                Some(deadline.saturating_duration_since(std::time::Instant::now()))
+                            }
+                            (false, None) => None,
+                        };
+                        let woke = if let Some(wait) = wait_for {
+                            let next_wake = woken.next();
+                            let timer = cx.background_executor().timer(wait);
+                            futures::pin_mut!(next_wake, timer);
+                            match futures::future::select(next_wake, timer).await {
+                                futures::future::Either::Left((Some(_), _)) => true,
+                                futures::future::Either::Left((None, _)) => break,
+                                futures::future::Either::Right(((), _)) => {
+                                    if surface.upgrade().is_none() {
+                                        break;
+                                    }
+                                    if repaint_retry_deadline.is_some_and(|deadline| {
+                                        std::time::Instant::now() >= deadline
+                                    }) {
+                                        if crate::app::element::page_frame::retry_while_app_borrowed(
+                                            cx.background_executor().clone(),
+                                            || {
+                                                surface
+                                                    .update(cx, |surface, cx| {
+                                                        if surface.visible {
+                                                            if surface.evicted_while_hidden
+                                                                && !surface
+                                                                    .has_retained_windowless_frames()
+                                                            {
+                                                                surface.browser.draw_again();
+                                                                cx.notify();
+                                                            }
+                                                            surface.evicted_while_hidden = false;
+                                                        }
+                                                    })
+                                                    .is_ok()
+                                            },
+                                        )
+                                        .await
+                                        {
+                                            repaint_retry_deadline = None;
+                                        } else {
+                                            break;
+                                        }
+                                    } else if external_bf {
+                                        let _ = surface.read_with(cx, |surface, _| {
+                                            if surface.visible {
+                                                surface.browser.idle_probe();
+                                            }
+                                        });
+                                    }
+                                    false
+                                }
+                            }
+                        } else {
+                            match woken.next().await {
+                                Some(_) => true,
+                                None => break,
+                            }
+                        };
+                        if woke
+                            && !crate::app::element::page_frame::retry_while_app_borrowed(
+                                cx.background_executor().clone(),
+                                || {
+                                    surface
+                                        .update(cx, |surface, cx| {
+                                            if surface.visible {
+                                                cx.notify();
+                                            }
+                                        })
+                                        .is_ok()
+                                },
+                            )
+                            .await
+                        {
+                            break;
+                        }
+                    } else {
+                        repaint_retry_deadline = None;
+                        if !has_frames {
+                            match woken.next().await {
+                                Some(FrameWakeSignal::VisibilityChanged) => {
+                                    if !crate::app::element::page_frame::retry_while_app_borrowed(
+                                        cx.background_executor().clone(),
+                                        || {
+                                            surface
+                                                .update(cx, |surface, cx| {
+                                                    if surface.visible {
+                                                        cx.notify();
+                                                    }
+                                                })
+                                                .is_ok()
+                                        },
+                                    )
+                                    .await
+                                    {
+                                        break;
+                                    }
+                                }
+                                Some(FrameWakeSignal::Frame) => {}
+                                None => break,
+                            }
+                            continue;
+                        }
+                        let wait = if let Some(last_evict) = evicted_at {
+                            HIDDEN_LATE_FRAME_EVICT_AFTER.saturating_sub(last_evict.elapsed())
+                        } else {
+                            HIDDEN_FRAME_EVICT_AFTER
+                                .saturating_sub(hidden_for.unwrap_or_default())
+                        };
+                        let next_wake = woken.next();
+                        let evict_timer = cx.background_executor().timer(wait);
+                        futures::pin_mut!(next_wake, evict_timer);
+                        match futures::future::select(next_wake, evict_timer).await {
+                            futures::future::Either::Left((
+                                Some(FrameWakeSignal::VisibilityChanged),
+                                _,
+                            )) => {
+                                if !crate::app::element::page_frame::retry_while_app_borrowed(
+                                    cx.background_executor().clone(),
+                                    || {
+                                        surface
+                                            .update(cx, |surface, cx| {
+                                                if surface.visible {
+                                                    cx.notify();
+                                                }
+                                            })
+                                            .is_ok()
+                                    },
+                                )
+                                .await
+                                {
+                                    break;
+                                }
+                            }
+                            futures::future::Either::Left((Some(FrameWakeSignal::Frame), _)) => {}
+                            futures::future::Either::Left((None, _)) => break,
+                            futures::future::Either::Right(((), _)) => {
+                                let mut outcome = HiddenEvictOutcome::NotDue;
+                                if !crate::app::element::page_frame::retry_while_app_borrowed(
+                                    cx.background_executor().clone(),
+                                    || {
+                                        surface
+                                            .update(cx, |surface, _| {
+                                                outcome = surface.evict_hidden_windowless_frames();
+                                            })
+                                            .is_ok()
+                                    },
+                                )
+                                .await
+                                {
+                                    break;
+                                }
+                                match outcome {
+                                    HiddenEvictOutcome::Evicted => {
+                                        evicted_at = Some(std::time::Instant::now());
+                                        let _ = cx.update(
+                                            crate::app::element::page_frame::sweep_retired_without_window,
+                                        );
+                                    }
+                                    HiddenEvictOutcome::NothingToEvict => {
+                                        evicted_at = Some(std::time::Instant::now());
+                                    }
+                                    HiddenEvictOutcome::NotDue => {}
+                                }
+                            }
+                        }
                     }
                 }
             });
@@ -362,6 +560,7 @@ impl CefSurface {
             page_pointer_down: std::cell::RefCell::new(None),
             _frame_wake: frame_wake,
             frame_wake_tx,
+            evicted_while_hidden: false,
             blank_check: Default::default(),
         }
     }
@@ -884,11 +1083,10 @@ impl CefSurface {
         }
         let was_visible = self.visible;
         self.visible = visible;
-        if visible
-            && !was_visible
+        if visible != was_visible
             && let Some(tx) = &self.frame_wake_tx
         {
-            let _ = tx.unbounded_send(());
+            let _ = tx.unbounded_send(FrameWakeSignal::VisibilityChanged);
         }
         if visible
             && self.show_when_placed
@@ -912,6 +1110,38 @@ impl CefSurface {
     /// How long the page has been off screen, `None` while it is shown.
     pub(crate) fn hidden_for(&self) -> Option<std::time::Duration> {
         self.hidden_since.map(|since| since.elapsed())
+    }
+
+    /// Whether this windowless surface currently holds any CPU/GPU frame or picture buffer.
+    fn has_retained_windowless_frames(&self) -> bool {
+        self.frame.borrow().has_picture()
+            || self.dev_tools_frame.borrow().has_picture()
+            || self.browser.has_retained_offscreen_frames()
+    }
+
+    /// Releases retained CPU/GPU frame buffers when this windowless surface has remained hidden
+    /// for at least `HIDDEN_FRAME_EVICT_AFTER`.
+    fn evict_hidden_windowless_frames(&mut self) -> HiddenEvictOutcome {
+        if !self.browser.is_windowless()
+            || self.visible
+            || self
+                .hidden_for()
+                .is_none_or(|hidden| hidden < HIDDEN_FRAME_EVICT_AFTER)
+        {
+            return HiddenEvictOutcome::NotDue;
+        }
+        if self.browser.is_shown() {
+            self.browser.set_visible(false);
+        }
+        let mut evicted = self.frame.borrow_mut().evict_picture();
+        evicted |= self.dev_tools_frame.borrow_mut().evict_picture();
+        evicted |= self.browser.evict_offscreen_frames();
+        if evicted {
+            self.evicted_while_hidden = true;
+            HiddenEvictOutcome::Evicted
+        } else {
+            HiddenEvictOutcome::NothingToEvict
+        }
     }
 
     pub(crate) fn page_keep_awake(&self) -> crate::cef::PageKeepAwake {

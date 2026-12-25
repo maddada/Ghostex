@@ -141,6 +141,9 @@ pub(crate) struct PageFrame {
     /// platforms without native macOS `NSEvent.phase`/`momentumPhase`, so CEF only receives
     /// coherent `Began -> Changed -> Ended` phase transitions).
     scroll_gesture_active: bool,
+    /// Last non-drag `MouseMove` forwarded to CEF as `(x, y, modifiers, leave)`, used to drop
+    /// consecutive identical sub-pixel / high-poll-rate moves.
+    last_mouse_move: Option<(i32, i32, u32, bool)>,
 }
 
 pub(crate) type SharedPageFrame = Rc<RefCell<PageFrame>>;
@@ -169,11 +172,30 @@ impl PageFrame {
         self.file_drag = None;
         self.matched = false;
         self.scroll_gesture_active = false;
+        self.reset_mouse_move_dedup();
+    }
+
+    fn reset_mouse_move_dedup(&mut self) {
+        self.last_mouse_move = None;
     }
 
     /// True while waiting for the first frame or a matching post-resize frame.
     fn awaiting_frame(&self) -> bool {
         !self.frozen && (self.picture.is_none() || self.held || !self.matched)
+    }
+
+    pub(crate) fn has_picture(&self) -> bool {
+        self.picture.is_some()
+    }
+
+    /// Drops the retained picture while a hidden page stays off screen, resetting match state and
+    /// `MouseMove` deduplication so the first frame after showing paints cleanly.
+    pub(crate) fn evict_picture(&mut self) -> bool {
+        let had = self.picture.is_some();
+        self.retire_picture();
+        self.matched = false;
+        self.reset_mouse_move_dedup();
+        had
     }
 
     pub(crate) fn target(&self) -> Option<&PageTarget> {
@@ -219,6 +241,7 @@ impl PageFrame {
             return;
         }
         self.focused = focused;
+        self.reset_mouse_move_dedup();
         if let Some(target) = self.target.as_ref() {
             if !focused && self.composing.take().is_some() {
                 target.ime_finish();
@@ -473,6 +496,35 @@ fn sweep_retired(window: &mut Window, cx: &mut App) {
     }
 }
 
+/// Drops pictures retired outside a paint (for example, when a hidden windowless page evicts its
+/// retained texture while no windowless page is visible to run `sweep_retired`).
+pub(crate) fn sweep_retired_without_window(cx: &mut App) {
+    let textures = RETIRED_TEXTURES.with(|retired| std::mem::take(&mut *retired.borrow_mut()));
+    if !textures.is_empty() {
+        let mut remaining = Some(textures);
+        for handle in cx.windows() {
+            if handle
+                .update(cx, |_, window, _| {
+                    if let Some(textures) = remaining.take() {
+                        for texture in textures {
+                            window.remove_dynamic_texture(texture);
+                        }
+                    }
+                })
+                .is_ok()
+            {
+                break;
+            }
+        }
+        if let Some(textures) = remaining {
+            RETIRED_TEXTURES.with(|retired| retired.borrow_mut().extend(textures));
+        }
+    }
+    for image in RETIRED_IMAGES.with(|retired| std::mem::take(&mut *retired.borrow_mut())) {
+        cx.drop_image(image, None);
+    }
+}
+
 /// What the owner of a page element hears from it.
 #[derive(Clone, Default)]
 pub(crate) struct PageFrameHooks {
@@ -516,10 +568,14 @@ pub(crate) fn paint_page_frame(
     let focused = focus.is_focused(window);
     let (target, cursor, needs_frame, awaiting_frame) = {
         let mut state = frame.borrow_mut();
-        state.bounds = bounds;
+        if state.bounds != bounds {
+            state.bounds = bounds;
+            state.reset_mouse_move_dedup();
+        }
         state.sync_focus(focused);
         if state.file_drag.is_some() && !cx.has_active_drag() {
             state.file_drag = None;
+            state.reset_mouse_move_dedup();
             if let Some(target) = state.target.as_ref() {
                 target.file_drag_leave();
             }
@@ -717,6 +773,7 @@ fn register_pointer(
             if target.view.with_drag(|drag| drag.is_some()) {
                 // A drag the page started: the page is its own drop target until the button
                 // comes up.
+                state.reset_mouse_move_dedup();
                 target.page_drag_move(&target.view, x, y, modifiers);
                 target.note_interaction();
                 if target.draws_on_input() {
@@ -726,19 +783,31 @@ fn register_pointer(
             }
             // Files from the system are being dragged (handled by `page_file_drops`).
             if state.file_drag.is_some() || (cx.has_active_drag() && state.pressed.is_none()) {
+                state.reset_mouse_move_dedup();
                 return;
             }
-            if hovered || state.pressed.is_some() {
+            if state.pressed.is_some() {
+                state.reset_mouse_move_dedup();
                 target.mouse_move(x, y, modifiers, false);
-                if state.pressed.is_some() {
-                    target.note_interaction();
-                } else {
-                    target.note_hover();
-                }
+                target.note_interaction();
                 if target.draws_on_input() {
                     cx.notify(view);
                 }
+            } else if hovered {
+                if !state.hovered {
+                    state.reset_mouse_move_dedup();
+                }
+                let move_key = (x, y, modifiers, false);
+                if state.last_mouse_move != Some(move_key) {
+                    state.last_mouse_move = Some(move_key);
+                    target.mouse_move(x, y, modifiers, false);
+                    target.note_hover();
+                    if target.draws_on_input() {
+                        cx.notify(view);
+                    }
+                }
             } else if state.hovered {
+                state.reset_mouse_move_dedup();
                 target.mouse_move(x, y, modifiers, true);
                 target.note_hover();
                 if target.draws_on_input() {
@@ -769,6 +838,7 @@ fn register_pointer(
                 Chromium's focus is given again before every press, not only when GPUI's focus changes: a navigation swaps the page's renderer for one that starts unfocused while the element keeps GPUI's focus, and a press into an unfocused page only focused it, so a `<select>` on a Live page loaded by its URL in the Browser opened on the second click.
                 */
                 state.focused = true;
+                state.reset_mouse_move_dedup();
                 target.set_focus(true);
                 let (x, y) = page_point(bounds, event.position);
                 let modifiers = cef::offscreen_modifiers(&event.modifiers, None);
@@ -801,6 +871,7 @@ fn register_pointer(
                 return;
             }
             state.pressed = None;
+            state.reset_mouse_move_dedup();
             let (x, y) = page_point(bounds, event.position);
             let modifiers = cef::offscreen_modifiers(&event.modifiers, None);
             if target.view.with_drag(|drag| drag.is_some()) {
@@ -825,6 +896,7 @@ fn register_pointer(
             if phase != DispatchPhase::Bubble || !hitbox.should_handle_scroll(window) {
                 return;
             }
+            frame.borrow_mut().reset_mouse_move_dedup();
             let (x, y) = page_point_f32(bounds, event.position);
             let (screen_origin_x, screen_origin_y) = target.view.screen_origin();
             let modifiers = cef::offscreen_modifiers(&event.modifiers, None);
@@ -913,11 +985,15 @@ where
 {
     let frame = frame.clone();
     element.on_pinch(move |event, _window, cx| {
-        let state = frame.borrow();
-        let Some(target) = state.target.as_ref() else {
-            return;
+        let (bounds, target) = {
+            let mut state = frame.borrow_mut();
+            state.reset_mouse_move_dedup();
+            let Some(target) = state.target.clone() else {
+                return;
+            };
+            (state.bounds, target)
         };
-        let (x, y) = page_point_f32(state.bounds, event.position);
+        let (x, y) = page_point_f32(bounds, event.position);
         let (screen_origin_x, screen_origin_y) = target.view.screen_origin();
         let mut modifiers = event.modifiers;
         modifiers.control = true;
@@ -957,6 +1033,7 @@ where
             let position = event.event.position;
             let inside = event.bounds.contains(&position);
             let mut state = moved.borrow_mut();
+            state.reset_mouse_move_dedup();
             let bounds = state.bounds;
             let entered = state.file_drag.is_some();
             let Some(target) = state.target.clone() else {
@@ -983,6 +1060,7 @@ where
         })
         .on_drop::<ExternalPaths>(move |_, _, _| {
             let mut state = dropped.borrow_mut();
+            state.reset_mouse_move_dedup();
             let bounds = state.bounds;
             let (Some(position), Some(target)) = (state.file_drag.take(), state.target.clone())
             else {
