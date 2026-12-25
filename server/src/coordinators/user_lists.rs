@@ -90,8 +90,6 @@ impl ThreadSessions {
     /// Every session here that `left_out_of_search` leaves out.
     pub fn all_left_out_of_search(db: &Connection) -> rusqlite::Result<HashSet<SessionKey>> {
         let this = Self::read(db);
-        // The linked ones need no look at their settings, and they are most of a coordinator
-        // user's sessions.
         let mut left_out: HashSet<SessionKey> = this.threads.clone();
         let settings = [
             REMOTE_COORDINATOR_THREAD_KEY,
@@ -101,10 +99,17 @@ impl ThreadSessions {
         ]
         .map(|key| format!("'{key}', json(runtimeSettingsJson -> '$.{key}')"))
         .join(", ");
+        // This runs at every key press. The recorded threads are most of a coordinator user's
+        // sessions, and reading their settings only to leave them out took most of its time.
         let mut statement = db.prepare_cached(&format!(
             "SELECT projectId, sessionId, lifecycleState,
                     CASE WHEN json_valid(runtimeSettingsJson) THEN json_object({settings}) END
-             FROM sessions"
+             FROM sessions
+             WHERE NOT EXISTS (
+                 SELECT 1 FROM coordinator_threads thread
+                 WHERE thread.projectId = sessions.projectId
+                   AND thread.sessionId = sessions.sessionId
+             )"
         ))?;
         let mut rows = statement.query([])?;
         while let Some(row) = rows.next()? {
