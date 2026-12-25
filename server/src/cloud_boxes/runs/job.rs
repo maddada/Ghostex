@@ -557,7 +557,8 @@ fn follow(live: &Live, row: &RunBox, remote: &Remote) -> Answer<()> {
         };
         if now - run.started_ms > LONG_AFTER_MS
             && now > ask_again
-            && awake_until < until - AWAKE_MS / 2
+            && awake_until < until
+            && (run.planned || awake_until - now < AWAKE_MS / 2)
         {
             if boxes::keep_awake(&live.paths, row, Some(until)) {
                 awake_until = until;
