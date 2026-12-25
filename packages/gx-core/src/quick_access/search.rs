@@ -15,10 +15,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{json, Value};
 
 use super::controller::{QuickAccessContext, QuickAccessController, QuickAccessEffect};
-use super::names::ComputerNames;
+use super::names::{parse_history_id, ComputerNames};
 use super::preview::PreviewState;
 use super::wire::QuickAccessGroup;
-use crate::sidebar_actions::session_history_id;
 use crate::sidebar_view::text::js_trim;
 use crate::SessionKey;
 
@@ -133,7 +132,7 @@ impl SearchState {
     /// one: it returns to where it was.
     fn with_reopening(&self, held: Vec<(String, Vec<String>)>) -> Vec<(String, Vec<String>)> {
         let mut next = self.shown.clone();
-        for (group, keys) in held {
+        for (place, (group, keys)) in held.iter().enumerate() {
             for (at, key) in keys.iter().enumerate() {
                 let Some(history_id) = chat_row(key).and_then(|chat| chat.strip_prefix("closed:"))
                 else {
@@ -142,12 +141,14 @@ impl SearchState {
                 if !self.gone.contains(history_id) {
                     continue;
                 }
-                match next.iter_mut().find(|(shown, _)| *shown == group) {
-                    Some((_, rows)) if !rows.iter().any(|row| reopened_as(row, history_id)) => {
+                match next.iter_mut().find(|(shown, _)| shown == group) {
+                    Some((_, rows))
+                        if !rows.iter().any(|row| reopened_as(row, history_id, &held)) =>
+                    {
                         rows.insert(at.min(rows.len()), key.clone());
                     }
                     Some(_) => {}
-                    None => next.push((group.clone(), vec![key.clone()])),
+                    None => next.insert(place.min(next.len()), (group.clone(), vec![key.clone()])),
                 }
             }
         }
@@ -174,12 +175,20 @@ fn chat_row(row: &str) -> Option<&str> {
         .map(|(_, chat)| chat)
 }
 
-/// Whether `row` is the open chat that was closed as `history_id`.
-fn reopened_as(row: &str, history_id: &str) -> bool {
-    chat_row(row)
+/// Whether `row` is what became of the closed chat `history_id`: an open chat of its project that
+/// was not there when the order was held. Reopening gives a chat a new id.
+fn reopened_as(row: &str, history_id: &str, held: &[(String, Vec<String>)]) -> bool {
+    let open = chat_row(row)
         .and_then(|chat| chat.strip_prefix("open:"))
-        .and_then(SessionKey::parse_sidebar_session_id)
-        .is_some_and(|session| session_history_id(&session) == history_id)
+        .and_then(SessionKey::parse_sidebar_session_id);
+    let (Some(open), Some(closed)) = (open, parse_history_id(history_id)) else {
+        return false;
+    };
+    open.machine == closed.machine
+        && open.project_id == closed.project_id
+        && !held
+            .iter()
+            .any(|(_, keys)| keys.iter().any(|key| key == row))
 }
 
 fn arrange_held(
@@ -210,7 +219,7 @@ fn arrange_held(
                     let history_id = chat_row(key)?.strip_prefix("closed:")?;
                     let open = rows
                         .keys()
-                        .find(|row| reopened_as(row, history_id))?
+                        .find(|row| reopened_as(row, history_id, held))?
                         .clone();
                     rows.remove(&open)
                 })

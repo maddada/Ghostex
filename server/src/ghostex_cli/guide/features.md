@@ -9037,15 +9037,17 @@ agents, a connection from either side is enough.
   To send text, a link, pictures or files from another app to a chat, share them
   to Ghostex: pick a chat, or New chat in… on top and then a project. They wait
   in the chat box until you send them.
-  To find a session on the phone, tap Search in the bar at the bottom of the
-  Sessions list (beside Voice, Web and Devices) and type part of its name or tag, or words
-  said in the chat; it searches the open and closed sessions of every connected computer
-  like the desktop's Sessions search: newest first, and with words typed one list, best
-  match first, with the matched chat words under each chat after "You:" or the agent's
-  name (words said in chats are matched once that computer runs this release or later).
-  Under the chats, **Files** lists the files of all your projects whose names match, from
-  every connected computer; tapping one opens it. (A phone that reaches a computer only over
-  SSH needs a current Ghostex on it for this group.)
+  To find anything on the phone, tap Search in the bar at the bottom of the
+  Sessions list (beside Voice, Web and Devices) and type: like Search on the
+  computer it finds chats by their name or by what was said in them, open or
+  closed, on every connected computer, and projects, Inbox items, Live pages,
+  settings, files, GBots, automations and saved prompts, in groups. The row of
+  kinds under the box (All, Chats, Projects, Files, Inbox, Settings, Prompts)
+  narrows it, and "12 more" on a heading shows the rest of that kind. A chat
+  found by a message opens at that message. Hold a chat to preview it without
+  opening it: the message that was found, or the end of the chat when its name
+  matched. A computer on an older Ghostex is still searched for chats, without
+  the preview.
   Tapping an open session opens it; tapping a closed one (shown
   with a hollow dot) brings it back on its computer and opens it. Closed
   sessions appear once that computer runs an up-to-date Ghostex.
