@@ -134,8 +134,8 @@ impl CoordinatorDetailsSaveReply {
 
 pub(crate) enum CoordinatorDetailsModalCommand {
     SaveGoal {
-        goal: String,
-        instructions: String,
+        goal: Option<String>,
+        instructions: Option<String>,
         reply: CoordinatorDetailsSaveReply,
     },
     SaveMemory {
@@ -170,6 +170,10 @@ pub(crate) struct CoordinatorDetailsModalConfig {
     /// True when initial data is already known (cached/prefetched/demo); false on a cold open
     /// while the first read is still in flight.
     pub(crate) loaded: bool,
+    /// True once the open-time server read has completed (or in static demos); Save stays
+    /// disabled until `fresh_synced` is true so a cached snapshot can never overwrite newer
+    /// server edits before refresh reconciles them.
+    pub(crate) fresh_synced: bool,
     /// Display name of the remote computer when opening a remote coordinator, for slow-connect
     /// status copy.
     pub(crate) remote_computer_name: Option<String>,
@@ -204,9 +208,14 @@ pub(crate) struct GpuiCoordinatorDetailsModalWindow {
     /// The window opened on that page, so leaving it closes the window.
     opened_on_playbook: bool,
     note: String,
+    /// Last baseline note list synced from cache or server, used for 3-way reconciliation of
+    /// local additions and explicit removals when a refresh arrives.
+    baseline_notes: Vec<String>,
     notes: Vec<String>,
     /// Initial data has been loaded (true immediately when opened from cache).
     loaded: bool,
+    /// Open-time read has completed against gxserver; required before enabling Save.
+    fresh_synced: bool,
     /// Shown only when a cold open stays unloaded past `LOADING_INDICATOR_DELAY`.
     loading_visible: bool,
     /// Monotonic counter invalidating earlier delay timers on retry or completion.
@@ -352,8 +361,14 @@ impl GpuiCoordinatorDetailsModalWindow {
             viewing: opened_on_playbook,
             opened_on_playbook,
             note: String::new(),
+            baseline_notes: if config.loaded {
+                config.notes.clone()
+            } else {
+                Vec::new()
+            },
             notes: config.notes,
             loaded: config.loaded,
+            fresh_synced: config.fresh_synced,
             loading_visible: false,
             loading_timer_gen: 0,
             load_error: None,
@@ -391,15 +406,16 @@ impl GpuiCoordinatorDetailsModalWindow {
     }
 
     /// Quietly merges fresh coordinator details in place without ever clobbering active user
-    /// edits, typed drafts, removals, or an in-flight save.
+    /// edits, typed drafts, removals, or an in-flight save. Reconciles notes on both cold and
+    /// warm refreshes using 3-way set merge against `baseline_notes`.
     pub(crate) fn apply_details_refresh(
         &mut self,
         details: CoordinatorDetailsRefresh,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let was_loaded = self.loaded;
         self.loaded = true;
+        self.fresh_synced = true;
         self.loading_visible = false;
         self.loading_timer_gen = self.loading_timer_gen.wrapping_add(1);
         self.load_error = None;
@@ -420,22 +436,45 @@ impl GpuiCoordinatorDetailsModalWindow {
                     input.set_value(details.instructions, window, cx)
                 });
             }
-            if !was_loaded && self.notes_dirty {
-                // The user added note(s) while the initial cold load was still in flight: keep
-                // both the server's existing notes and the notes they just added.
-                let mut merged = details.notes;
-                for added in std::mem::take(&mut self.notes) {
+            if self.notes_dirty {
+                // Reconcile local additions and explicit removals against the previous baseline
+                // so neither user edits nor newly added server notes are lost.
+                let removed: Vec<String> = self
+                    .baseline_notes
+                    .iter()
+                    .filter(|base| !self.notes.iter().any(|cur| cur.eq_ignore_ascii_case(base)))
+                    .cloned()
+                    .collect();
+                let added: Vec<String> = self
+                    .notes
+                    .iter()
+                    .filter(|cur| {
+                        !self
+                            .baseline_notes
+                            .iter()
+                            .any(|base| base.eq_ignore_ascii_case(cur))
+                    })
+                    .cloned()
+                    .collect();
+                let mut merged: Vec<String> = details
+                    .notes
+                    .iter()
+                    .filter(|inc| !removed.iter().any(|rem| rem.eq_ignore_ascii_case(inc)))
+                    .cloned()
+                    .collect();
+                for note in added {
                     if !merged
                         .iter()
-                        .any(|existing| existing.eq_ignore_ascii_case(&added))
+                        .any(|existing| existing.eq_ignore_ascii_case(&note))
                     {
-                        merged.push(added);
+                        merged.push(note);
                     }
                 }
                 self.notes = merged;
-            } else if !self.notes_dirty && self.notes != details.notes {
-                self.notes = details.notes;
+            } else if self.notes != details.notes {
+                self.notes = details.notes.clone();
             }
+            self.baseline_notes = details.notes;
         }
         cx.notify();
     }
@@ -448,6 +487,7 @@ impl GpuiCoordinatorDetailsModalWindow {
         cx: &mut Context<Self>,
     ) {
         self.loaded = true;
+        self.fresh_synced = true;
         self.loading_visible = false;
         self.loading_timer_gen = self.loading_timer_gen.wrapping_add(1);
         if !playbook.supported {
@@ -462,7 +502,9 @@ impl GpuiCoordinatorDetailsModalWindow {
         self.overrides_unsupported = false;
         self.load_error = None;
         self.old_copies_note = playbook.old_copies_note;
-        if let Some(guide) = playbook.guide {
+        if let Some(guide) = playbook.guide
+            && (guide.is_ok() || !matches!(self.guide, Some(Ok(_))))
+        {
             self.guide =
                 Some(guide.map(|text| super::new_coordinator_modal::guide_ghostex_part(&text)));
         }
@@ -476,12 +518,13 @@ impl GpuiCoordinatorDetailsModalWindow {
         cx.notify();
     }
 
-    /// Records a load error only when nothing is known yet; when cached data is already shown, a
-    /// quiet background refresh failure never replaces what the user is reading or editing.
+    /// Records a load error while the open-time sync has not yet succeeded. When cached data is
+    /// already shown, cached content stays visible alongside the error and Retry action so the
+    /// user can still read and retry without an unconditional stale overwrite.
     pub(crate) fn apply_load_error(&mut self, message: String, cx: &mut Context<Self>) {
         self.loading_visible = false;
         self.loading_timer_gen = self.loading_timer_gen.wrapping_add(1);
-        if !self.loaded {
+        if !self.fresh_synced {
             self.load_error = Some(message);
             cx.notify();
         }
@@ -490,7 +533,9 @@ impl GpuiCoordinatorDetailsModalWindow {
     fn retry_load(&mut self, cx: &mut Context<Self>) {
         self.load_error = None;
         self.overrides_unsupported = false;
-        self.schedule_loading_indicator(cx);
+        if !self.loaded {
+            self.schedule_loading_indicator(cx);
+        }
         cx.notify();
         (self.host)(CoordinatorDetailsModalCommand::RetryLoad, cx);
     }
@@ -566,7 +611,7 @@ impl GpuiCoordinatorDetailsModalWindow {
     }
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.saving || !self.loaded || self.overrides_unsupported {
+        if self.saving || !self.loaded || !self.fresh_synced || self.overrides_unsupported {
             return;
         }
         let reply = CoordinatorDetailsSaveReply {
@@ -574,11 +619,21 @@ impl GpuiCoordinatorDetailsModalWindow {
             window: window.window_handle(),
         };
         let command = match self.mode {
-            CoordinatorDetailsMode::Goal => CoordinatorDetailsModalCommand::SaveGoal {
-                goal: self.goal.trim().to_string(),
-                instructions: self.instructions.trim().to_string(),
-                reply,
-            },
+            CoordinatorDetailsMode::Goal => {
+                let goal = self.goal_dirty.then(|| self.goal.trim().to_string());
+                let instructions = self
+                    .instructions_dirty
+                    .then(|| self.instructions.trim().to_string());
+                if goal.is_none() && instructions.is_none() {
+                    self.cancel(window, cx);
+                    return;
+                }
+                CoordinatorDetailsModalCommand::SaveGoal {
+                    goal,
+                    instructions,
+                    reply,
+                }
+            }
             CoordinatorDetailsMode::Memory => {
                 // A note typed but not added yet is saved too, rather than dropped silently.
                 self.add_note(window, cx);
@@ -901,7 +956,7 @@ impl GpuiCoordinatorDetailsModalWindow {
 
     fn render_footer(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
-        let show_retry = !self.loaded && self.load_error.is_some();
+        let show_retry = !self.fresh_synced && self.load_error.is_some();
         if self.viewing {
             let back = if self.opened_on_playbook {
                 modal_action_button(
@@ -985,7 +1040,7 @@ impl GpuiCoordinatorDetailsModalWindow {
                 if self.saving { SAVING } else { SAVE },
                 None,
                 ModalButtonTone::Primary,
-                self.saving || !self.loaded || self.overrides_unsupported,
+                self.saving || !self.loaded || !self.fresh_synced || self.overrides_unsupported,
                 |this, window, cx| this.save(window, cx),
                 cx,
             )

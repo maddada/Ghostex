@@ -68,6 +68,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
             .then(|| Ok(super::new_coordinator_demo::demo_guide())),
         on_playbook: demo.state == "overrides-playbook",
         loaded: true,
+        fresh_synced: true,
         remote_computer_name: None,
         palette: demo.palette,
     };

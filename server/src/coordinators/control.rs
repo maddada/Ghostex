@@ -602,6 +602,7 @@ pub(crate) fn handle(
                 return Ok(json!({
                     "saved": true,
                     "_staleConfirmTags": stale_tags,
+                    "draft": saved_draft,
                     "revision": next_rev,
                     "stamp": next_stamp,
                 }));

@@ -23,7 +23,6 @@ impl GhostexGpuiApp {
         &mut self,
         mode: CoordinatorDetailsMode,
         session: SessionKey,
-        remote: Option<GpuiRemoteGxserverRequestTarget>,
         cached_details: Option<&CachedCoordinatorDetails>,
         cached_playbook: Option<&CachedCoordinatorPlaybook>,
         on_playbook: bool,
@@ -68,6 +67,7 @@ impl GhostexGpuiApp {
             guide: cached_playbook.and_then(|cached| cached.guide.clone()),
             on_playbook,
             loaded,
+            fresh_synced: false,
             remote_computer_name: self.coordinator_remote_computer_name(&session.machine),
             palette: self.gpui_native_dialog_palette(),
         };
@@ -85,11 +85,28 @@ impl GhostexGpuiApp {
         // The editor stays open while the save runs and closes only when gxserver accepted it
         // (CDXC:Coordinators 2026-10-14 in window/coordinator_details_modal.rs).
         let host = self.native_app_modal_host(cx, move |app, command, cx| {
+            let resolve_target =
+                |app: &GhostexGpuiApp| -> Result<Option<GpuiRemoteGxserverRequestTarget>, String> {
+                    match &session.machine {
+                        ghostex_gx_core::MachineId::Local => Ok(None),
+                        ghostex_gx_core::MachineId::Remote(machine_id) => app
+                            .gpui_remote_gxserver_request_target(machine_id)
+                            .map(Some)
+                            .ok_or_else(|| "That computer is not connected.".to_string()),
+                    }
+                };
             let ids = json!({ "projectId": project_id, "sessionId": session_id });
             enum SavedUpdate {
-                Goal { goal: String, instructions: String },
-                Memory { notes: Vec<String> },
-                Overrides { overrides: String },
+                Goal {
+                    goal: Option<String>,
+                    instructions: Option<String>,
+                },
+                Memory {
+                    notes: Vec<String>,
+                },
+                Overrides {
+                    overrides: String,
+                },
             }
             let (endpoint, params, reply, saved_update) = match command {
                 CoordinatorDetailsModalCommand::SaveGoal {
@@ -101,8 +118,12 @@ impl GhostexGpuiApp {
                         .coordinator_cache
                         .bump_details_mutation(&details_key);
                     let mut params = ids;
-                    params["goal"] = json!(goal);
-                    params["instructions"] = json!(instructions);
+                    if let Some(goal) = goal.as_ref() {
+                        params["goal"] = json!(goal);
+                    }
+                    if let Some(instructions) = instructions.as_ref() {
+                        params["instructions"] = json!(instructions);
+                    }
                     (
                         "/api/updateCoordinator",
                         params,
@@ -126,7 +147,7 @@ impl GhostexGpuiApp {
                 CoordinatorDetailsModalCommand::SaveOverrides { overrides, reply } => {
                     app.gx_store
                         .coordinator_cache
-                        .bump_playbook_mutation(&playbook_key);
+                        .bump_playbook_mutation(&machine_key);
                     (
                         "/api/setCoordinatorPlaybook",
                         json!({ "overrides": overrides }),
@@ -135,11 +156,27 @@ impl GhostexGpuiApp {
                     )
                 }
                 CoordinatorDetailsModalCommand::RetryLoad => {
+                    let current_remote = match resolve_target(app) {
+                        Ok(target) => target,
+                        Err(message) => {
+                            if let Some(handle) = app
+                                .gx_store
+                                .coordinator_cache
+                                .active_details_modal
+                                .as_ref()
+                                .filter(|active| active.open_id == open_id)
+                                .map(|active| active.handle.clone())
+                            {
+                                handle.apply_load_error(message, cx);
+                            }
+                            return;
+                        }
+                    };
                     match mode {
                         CoordinatorDetailsMode::Goal | CoordinatorDetailsMode::Memory => {
                             app.gx_store_fetch_coordinator_details(
                                 session.clone(),
-                                remote.clone(),
+                                current_remote,
                                 true,
                                 cx,
                             );
@@ -147,7 +184,7 @@ impl GhostexGpuiApp {
                         CoordinatorDetailsMode::Overrides => {
                             app.gx_store_fetch_coordinator_playbook(
                                 session.clone(),
-                                remote.clone(),
+                                current_remote,
                                 true,
                                 cx,
                             );
@@ -163,12 +200,25 @@ impl GhostexGpuiApp {
                     return;
                 }
             };
-            let remote = remote.clone();
+            let current_remote = match resolve_target(app) {
+                Ok(target) => target,
+                Err(message) => {
+                    if !reply.finish(Err(message.clone()), cx) {
+                        app.dispatch_gpui_app_modal_toast(
+                            "warning",
+                            "Coordinator not updated",
+                            &message,
+                            cx,
+                        );
+                    }
+                    return;
+                }
+            };
             let details_key = details_key.clone();
             let machine_key = machine_key.clone();
             let known_title = known_title.clone();
             cx.spawn(async move |this, cx| {
-                let saved = gx_rpc(remote, endpoint, params)
+                let saved = gx_rpc(current_remote, endpoint, params)
                     .await
                     .map(|_| ())
                     .map_err(|error| error.message);
@@ -274,15 +324,39 @@ impl GhostexGpuiApp {
             .get_control_panel(&cache_key)
             .cloned();
         let app_weak = cx.weak_entity();
-        let on_cache: coordinator_control::ControlPanelCacheCallback =
-            Rc::new(move |data: Value, from_save: bool, cx: &mut gpui::App| {
-                let cache_key = cache_key.clone();
-                let _ = app_weak.update(cx, |app, _cx| {
-                    app.gx_store
-                        .coordinator_cache
-                        .record_control_panel_snapshot(&cache_key, data, from_save);
-                });
-            });
+        let gen_app_weak = app_weak.clone();
+        let gen_cache_key = cache_key.clone();
+        let cache_hooks = coordinator_control::ControlPanelCacheHooks {
+            read_details_gen: Rc::new(move |cx: &gpui::App| {
+                gen_app_weak
+                    .upgrade()
+                    .map(|app| {
+                        app.read(cx)
+                            .gx_store
+                            .coordinator_cache
+                            .details_mutation_gen(&gen_cache_key)
+                    })
+                    .unwrap_or(0)
+            }),
+            on_cache: Rc::new(
+                move |data: Value,
+                      from_save: bool,
+                      started_details_gen: Option<u64>,
+                      cx: &mut gpui::App| {
+                    let cache_key = cache_key.clone();
+                    let _ = app_weak.update(cx, |app, _cx| {
+                        app.gx_store
+                            .coordinator_cache
+                            .record_control_panel_snapshot(
+                                &cache_key,
+                                data,
+                                from_save,
+                                started_details_gen,
+                            );
+                    });
+                },
+            ),
+        };
         use coordinator_control::PanelAction;
         #[cfg(not(ghostex_web))]
         let sidebar_id = ghostex_gx_core::SessionKey {
@@ -338,7 +412,7 @@ impl GhostexGpuiApp {
                         json!({"projectId":project,"sessionId":sid}),
                         initial,
                         cached,
-                        Some(on_cache),
+                        Some(cache_hooks),
                         window,
                         cx,
                     )

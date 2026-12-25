@@ -79,9 +79,11 @@ pub(crate) struct CoordinatorModalCache {
     playbooks: HashMap<PlaybookCacheKey, CachedCoordinatorPlaybook>,
     control_panels: HashMap<CoordinatorCacheKey, CachedControlPanel>,
     /// Monotonic local-mutation generation per key so an older in-flight read/prefetch that
-    /// started before a save can never overwrite newer saved data.
+    /// started before a save can never overwrite newer saved data. Playbook overrides are
+    /// machine-wide, so `playbook_mutation_gen` is keyed by `machine_key` to invalidate every
+    /// cached and in-flight project on that machine at once.
     details_mutation_gen: HashMap<CoordinatorCacheKey, u64>,
-    playbook_mutation_gen: HashMap<PlaybookCacheKey, u64>,
+    playbook_mutation_gen: HashMap<String, u64>,
     /// Active in-flight RPCs keyed by target to deduplicate prefetch + explicit clicks.
     in_flight_details: HashMap<CoordinatorCacheKey, u64>,
     in_flight_playbooks: HashMap<PlaybookCacheKey, u64>,
@@ -117,8 +119,11 @@ impl CoordinatorModalCache {
         self.details_mutation_gen.get(key).copied().unwrap_or(0)
     }
 
-    pub(crate) fn playbook_mutation_gen(&self, key: &PlaybookCacheKey) -> u64 {
-        self.playbook_mutation_gen.get(key).copied().unwrap_or(0)
+    pub(crate) fn playbook_mutation_gen(&self, machine_key: &str) -> u64 {
+        self.playbook_mutation_gen
+            .get(machine_key)
+            .copied()
+            .unwrap_or(0)
     }
 
     pub(crate) fn bump_details_mutation(&mut self, key: &CoordinatorCacheKey) -> u64 {
@@ -127,8 +132,11 @@ impl CoordinatorModalCache {
         *entry
     }
 
-    pub(crate) fn bump_playbook_mutation(&mut self, key: &PlaybookCacheKey) -> u64 {
-        let entry = self.playbook_mutation_gen.entry(key.clone()).or_insert(0);
+    pub(crate) fn bump_playbook_mutation(&mut self, machine_key: &str) -> u64 {
+        let entry = self
+            .playbook_mutation_gen
+            .entry(machine_key.to_string())
+            .or_insert(0);
         *entry = entry.wrapping_add(1);
         *entry
     }
@@ -200,8 +208,8 @@ impl CoordinatorModalCache {
         &mut self,
         key: &CoordinatorCacheKey,
         title: &str,
-        goal: String,
-        instructions: String,
+        goal: Option<String>,
+        instructions: Option<String>,
     ) {
         self.bump_details_mutation(key);
         let now = Instant::now();
@@ -209,14 +217,22 @@ impl CoordinatorModalCache {
             if !title.trim().is_empty() {
                 existing.title = title.to_string();
             }
-            existing.goal = goal.clone();
-            existing.instructions = instructions.clone();
+            if let Some(goal) = goal.as_ref() {
+                existing.goal = goal.clone();
+            }
+            if let Some(instructions) = instructions.as_ref() {
+                existing.instructions = instructions.clone();
+            }
             existing.fetched_at = now;
         }
         if let Some(panel) = self.control_panels.get_mut(key) {
             if let Some(draft) = panel.data.get_mut("draft").and_then(Value::as_object_mut) {
-                draft.insert("goal".to_string(), json!(goal));
-                draft.insert("instructions".to_string(), json!(instructions));
+                if let Some(goal) = goal {
+                    draft.insert("goal".to_string(), json!(goal));
+                }
+                if let Some(instructions) = instructions {
+                    draft.insert("instructions".to_string(), json!(instructions));
+                }
             }
             // Clear revision/stamp so the next Control panel open refreshes them before saving.
             if let Some(obj) = panel.data.as_object_mut() {
@@ -258,8 +274,10 @@ impl CoordinatorModalCache {
     }
 
     /// Updates cached playbook overrides for every cached project on the same machine (overrides
-    /// are machine-wide) after a confirmed save.
+    /// are machine-wide) and advances the machine-wide mutation generation so any uncached
+    /// in-flight playbook fetches for other projects on the same machine cannot cache stale values.
     pub(crate) fn record_saved_overrides(&mut self, machine_key: &str, overrides: String) {
+        self.bump_playbook_mutation(machine_key);
         let now = Instant::now();
         let keys: Vec<PlaybookCacheKey> = self
             .playbooks
@@ -268,7 +286,6 @@ impl CoordinatorModalCache {
             .cloned()
             .collect();
         for key in keys {
-            self.bump_playbook_mutation(&key);
             if let Some(entry) = self.playbooks.get_mut(&key) {
                 entry.overrides = overrides.clone();
                 entry.fetched_at = now;
@@ -277,13 +294,21 @@ impl CoordinatorModalCache {
     }
 
     /// Updates cached Control panel snapshot and cross-syncs goal/instructions/memory into the
-    /// details cache when a Control panel save succeeds or refreshes.
+    /// details cache when a Control panel save succeeds or refreshes. Drops non-save snapshots
+    /// whose read started before a newer Goal/Memory save (`started_details_gen`).
     pub(crate) fn record_control_panel_snapshot(
         &mut self,
         key: &CoordinatorCacheKey,
         data: Value,
         from_save: bool,
+        started_details_gen: Option<u64>,
     ) {
+        if !from_save
+            && started_details_gen
+                .is_some_and(|started_gen| started_gen != self.details_mutation_gen(key))
+        {
+            return;
+        }
         if from_save {
             self.bump_details_mutation(key);
         }
@@ -699,7 +724,10 @@ impl GhostexGpuiApp {
             }
         }
         let req_id = self.gx_store.coordinator_cache.next_id();
-        let started_gen = self.gx_store.coordinator_cache.playbook_mutation_gen(&key);
+        let started_gen = self
+            .gx_store
+            .coordinator_cache
+            .playbook_mutation_gen(&key.0);
         self.gx_store
             .coordinator_cache
             .in_flight_playbooks
@@ -756,12 +784,24 @@ impl GhostexGpuiApp {
                         .in_flight_playbooks
                         .remove(&key);
                 }
-                if app.gx_store.coordinator_cache.playbook_mutation_gen(&key) != started_gen {
+                if app.gx_store.coordinator_cache.playbook_mutation_gen(&key.0) != started_gen {
                     return;
                 }
                 match playbook {
                     Ok(view) => {
-                        let parsed = parse_coordinator_playbook(&view, Some(guide_result));
+                        // Preserve any previously cached successful guide if only the guide
+                        // refresh failed; continue showing the error when no prior guide exists.
+                        let guide_for_cache = match guide_result {
+                            Ok(text) => Some(Ok(text)),
+                            Err(err) => app
+                                .gx_store
+                                .coordinator_cache
+                                .get_playbook(&key)
+                                .and_then(|existing| existing.guide.clone())
+                                .filter(Result::is_ok)
+                                .or(Some(Err(err))),
+                        };
+                        let parsed = parse_coordinator_playbook(&view, guide_for_cache);
                         let refresh = CoordinatorPlaybookRefresh {
                             supported: parsed.supported,
                             overrides: parsed.overrides.clone(),
@@ -885,7 +925,6 @@ impl GhostexGpuiApp {
                 self.open_gpui_coordinator_details_modal_instant(
                     mode,
                     session.clone(),
-                    remote.clone(),
                     cached.as_ref(),
                     None,
                     false,
@@ -907,7 +946,6 @@ impl GhostexGpuiApp {
                 self.open_gpui_coordinator_details_modal_instant(
                     CoordinatorDetailsMode::Overrides,
                     session.clone(),
-                    remote.clone(),
                     None,
                     cached.as_ref(),
                     on_playbook,

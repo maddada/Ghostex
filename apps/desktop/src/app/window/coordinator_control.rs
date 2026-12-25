@@ -356,12 +356,15 @@ const WATCH_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
 /// never flash.
 const CONTROL_LOADING_DELAY: std::time::Duration = std::time::Duration::from_millis(250);
 
-pub(crate) type ControlPanelCacheCallback = Rc<dyn Fn(Value, bool, &mut App)>;
+pub(crate) struct ControlPanelCacheHooks {
+    pub(crate) read_details_gen: Rc<dyn Fn(&App) -> u64>,
+    pub(crate) on_cache: Rc<dyn Fn(Value, bool, Option<u64>, &mut App)>,
+}
 
 pub(crate) struct ControlPanel {
     p: SettingsPalette,
     host: Host,
-    on_cache: Option<ControlPanelCacheCallback>,
+    cache_hooks: Option<ControlPanelCacheHooks>,
     remote: Option<GpuiRemoteGxserverRequestTarget>,
     ids: Value,
     initial: Option<Value>,
@@ -377,6 +380,7 @@ pub(crate) struct ControlPanel {
     edit: String,
     screen: &'static str,
     busy: bool,
+    pending_refresh: bool,
     loading_visible: bool,
     loading_timer_gen: u64,
     error: String,
@@ -394,7 +398,7 @@ impl ControlPanel {
         ids: Value,
         initial: Option<Value>,
         cached: Option<Value>,
-        on_cache: Option<ControlPanelCacheCallback>,
+        cache_hooks: Option<ControlPanelCacheHooks>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -413,7 +417,7 @@ impl ControlPanel {
         let mut this = Self {
             p: SettingsPalette::resolve(&p),
             host,
-            on_cache,
+            cache_hooks,
             remote,
             ids,
             initial,
@@ -429,6 +433,7 @@ impl ControlPanel {
             edit: String::new(),
             screen: "",
             busy: false,
+            pending_refresh: false,
             loading_visible: false,
             loading_timer_gen: 0,
             error: String::new(),
@@ -510,15 +515,25 @@ impl ControlPanel {
         let mut ask = self.ids.clone();
         ask["op"] = json!("read");
         let seen = self.data["stamp"].clone();
+        let started_details_gen = self
+            .cache_hooks
+            .as_ref()
+            .map(|hooks| (hooks.read_details_gen)(cx));
         cx.spawn(async move |view, cx| {
             let Ok(latest) = gx_rpc(remote, "/api/coordinatorControlPanel", ask).await else {
                 return;
             };
             let _ = view.update(cx, |this, cx| {
-                // Something the user started meanwhile brings its own answer.
-                if !this.busy && this.data["stamp"] == seen {
-                    if let Some(cb) = &this.on_cache {
-                        cb(latest.clone(), false, cx);
+                // If another user request (e.g. Preview) is in flight, defer a fresh read until
+                // it finishes so a cleared revision/stamp is never left stranded.
+                if this.busy {
+                    this.pending_refresh = true;
+                    return;
+                }
+                if this.data["stamp"] == seen {
+                    this.pending_refresh = false;
+                    if let Some(hooks) = &this.cache_hooks {
+                        (hooks.on_cache)(latest.clone(), false, started_details_gen, cx);
                     }
                     let mut latest = latest;
                     if this.fresh()
@@ -588,12 +603,18 @@ impl ControlPanel {
             self.schedule_loading_indicator(cx);
         }
         let remote = self.remote.clone();
+        let started_details_gen = self
+            .cache_hooks
+            .as_ref()
+            .map(|hooks| (hooks.read_details_gen)(cx));
         cx.spawn(async move |view, cx| {
             let res = gx_rpc(remote, "/api/coordinatorControlPanel", q).await;
             let _ = view.update(cx, |this, cx| {
                 this.busy = false;
                 this.loading_visible = false;
                 this.loading_timer_gen = this.loading_timer_gen.wrapping_add(1);
+                let mut closing = false;
+                let mut refresh_now = false;
                 match res {
                     Err(e) => {
                         this.error = e.message;
@@ -601,8 +622,9 @@ impl ControlPanel {
                     }
                     Ok(v) => match op {
                         "read" => {
-                            if let Some(cb) = &this.on_cache {
-                                cb(v.clone(), false, cx);
+                            this.pending_refresh = false;
+                            if let Some(hooks) = &this.cache_hooks {
+                                (hooks.on_cache)(v.clone(), false, started_details_gen, cx);
                             }
                             this.data = v;
                             if let Some(d) = &this.initial {
@@ -616,13 +638,16 @@ impl ControlPanel {
                         }
                         "dismiss" => {
                             this.data["pending"] = json!({});
-                            this.data["stamp"] = if v["stamp"].is_string() {
-                                v["stamp"].clone()
+                            let has_stamp = v["stamp"].is_string();
+                            if has_stamp {
+                                this.data["stamp"] = v["stamp"].clone();
                             } else {
-                                Value::Null
-                            };
-                            if let Some(cb) = &this.on_cache {
-                                cb(this.data.clone(), false, cx);
+                                // Older server omitted `stamp`: keep existing stamp so `watch`
+                                // keeps polling, and trigger an immediate refresh.
+                                refresh_now = true;
+                            }
+                            if let Some(hooks) = &this.cache_hooks {
+                                (hooks.on_cache)(this.data.clone(), false, started_details_gen, cx);
                             }
                             if this.proposal {
                                 this.draft = this.data["draft"].clone();
@@ -633,8 +658,8 @@ impl ControlPanel {
                         }
                         "saveProfile" => {
                             this.data["profiles"] = v["profiles"].clone();
-                            if let Some(cb) = &this.on_cache {
-                                cb(this.data.clone(), false, cx);
+                            if let Some(hooks) = &this.cache_hooks {
+                                (hooks.on_cache)(this.data.clone(), false, started_details_gen, cx);
                             }
                             this.draft["config"]["profile"] = json!(text(&this.aux["name"]).trim());
                             this.screen = "";
@@ -644,29 +669,43 @@ impl ControlPanel {
                             this.aux["guide"] = v["guide"].clone();
                             this.aux["worker"] = v["worker"].clone()
                         }
-                        "undo" => this.refresh(cx),
-                        "validate" => (this.host)(PanelAction::Launch(v["draft"].clone()), cx),
+                        "undo" => refresh_now = true,
+                        "validate" => {
+                            closing = true;
+                            (this.host)(PanelAction::Launch(v["draft"].clone()), cx)
+                        }
                         _ => {
+                            closing = true;
                             if op == "save" && this.data.is_object() {
-                                this.data["draft"] = this.draft.clone();
                                 this.data["pending"] = json!({});
-                                this.data["revision"] = if v["revision"].is_string() {
-                                    v["revision"].clone()
+                                // Only attach the server's revision/stamp when paired with the
+                                // canonical persisted draft (e.g. server-assigned standing rule
+                                // IDs); against older servers that omit `draft`, clear revision
+                                // and stamp so the next open refreshes before allowing another save.
+                                if v["draft"].is_object() && v["revision"].is_string() {
+                                    this.data["draft"] = v["draft"].clone();
+                                    this.data["revision"] = v["revision"].clone();
+                                    this.data["stamp"] = if v["stamp"].is_string() {
+                                        v["stamp"].clone()
+                                    } else {
+                                        Value::Null
+                                    };
                                 } else {
-                                    Value::Null
-                                };
-                                this.data["stamp"] = if v["stamp"].is_string() {
-                                    v["stamp"].clone()
-                                } else {
-                                    Value::Null
-                                };
-                                if let Some(cb) = &this.on_cache {
-                                    cb(this.data.clone(), true, cx);
+                                    this.data["draft"] = this.draft.clone();
+                                    this.data["revision"] = Value::Null;
+                                    this.data["stamp"] = Value::Null;
+                                }
+                                if let Some(hooks) = &this.cache_hooks {
+                                    (hooks.on_cache)(this.data.clone(), true, None, cx);
                                 }
                             }
                             (this.host)(PanelAction::Close, cx)
                         }
                     },
+                }
+                if !closing && (refresh_now || this.pending_refresh) {
+                    this.pending_refresh = false;
+                    this.refresh(cx);
                 }
                 cx.notify();
             });
