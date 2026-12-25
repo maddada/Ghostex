@@ -240,12 +240,9 @@ impl GhostexGpuiApp {
                 "Accounts are in the Ghostex app's Settings > Accounts.",
                 cx,
             ),
-            GpuiAppToastAction::OpenViewSettings => self.dispatch_gpui_workspace_action_toast(
-                "info",
-                "Not in the browser",
-                "Views are turned on in the Ghostex app's Settings > Extensions.",
-                cx,
-            ),
+            GpuiAppToastAction::OpenViewSettings => {
+                self.open_gpui_settings_extensions_page(None, cx)
+            }
             // Raised only by the app's note after Canvas's boards became drawings
             // (app/canvas/note.rs), which a page does not get.
             GpuiAppToastAction::OpenCanvas => {}

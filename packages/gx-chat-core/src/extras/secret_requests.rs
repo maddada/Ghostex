@@ -438,6 +438,8 @@ pub fn answer(state: &mut ChatState, action: &UserAction, request_id: u64) -> Op
             }
             panels.secret_attachment_name = name.to_owned();
             save["type"] = json!("attach");
+            // Kept with the file, so agents can tell what it is for (`ghostex secret list`).
+            save["label"] = json!(name);
         }
         if keep_offered {
             let keep = panels

@@ -963,6 +963,10 @@ pub fn usage() -> String {
             "Run agent sessions on Cloud Boxes: connect Instabox, Boat or Agent 37, start, wake, stop and delete boxes, and see this month's spend (ghostex cloud --help)",
         ),
         format_help_command(
+            "cloud run [--get <file>] -- <command> | look | runs | limit | projects | purpose | guide",
+            "Run a heavy command of this project on the user's cloud box, or use the app there and bring back pictures (ghostex cloud guide)",
+        ),
+        format_help_command(
             "gbots --help",
             "Create and manage GBots, their chats, memory and routines",
         ),

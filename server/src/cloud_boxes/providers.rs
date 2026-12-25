@@ -37,6 +37,7 @@ fn not_connected(id: CloudProviderId) -> CloudProvider {
         plan: None,
         limits: None,
         connected_at: None,
+        purpose: None,
         error: None,
         debug_only: false,
     }
@@ -64,6 +65,7 @@ pub(super) fn local_row(home: &std::path::Path) -> CloudProvider {
         plan: Some("free".to_string()),
         limits: Some(CloudProviderLimits::default()),
         connected_at: None,
+        purpose: None,
         error: None,
         debug_only: true,
     }
