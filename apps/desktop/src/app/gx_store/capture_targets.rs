@@ -26,8 +26,11 @@ pub(crate) struct CaptureTargetSession {
     pub(crate) agent_icon: Option<String>,
     /// Nothing was sent in it yet.
     pub(crate) draft: bool,
-    /// The sidebar session id of the coordinator it is a thread of.
+    /// The sidebar session id of the chat it is nested under: its coordinator, or the chat whose
+    /// agent opened it.
     pub(crate) parent: Option<String>,
+    /// The user talks to it themselves: a chat of their own, and no coordinator's or agent's worker.
+    pub(crate) own: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -122,6 +125,7 @@ impl GhostexGpuiApp {
                                 .coordinator_parent
                                 .as_ref()
                                 .map(|parent| parent.to_sidebar_session_id()),
+                            own: row.is_users_own() && !row.is_worker(),
                         })
                         .collect(),
                 });

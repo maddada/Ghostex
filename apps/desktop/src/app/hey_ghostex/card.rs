@@ -411,9 +411,11 @@ impl Card<'_> {
             Stage::Finishing { .. } => {
                 let due = talk.due.unwrap_or_else(Instant::now);
                 let left = due.saturating_duration_since(Instant::now());
-                div()
-                    .child(self.said(talk))
-                    .child(self.done(talk, left, "Writing it down"))
+                div().child(self.said(talk)).child(self.done(
+                    talk,
+                    left,
+                    "Click the number to send it now",
+                ))
             }
             Stage::Choosing { targets, why, .. } => self.choosing(talk, targets, why),
             Stage::Going { message, at } => {
@@ -425,9 +427,12 @@ impl Card<'_> {
                         self.foot()
                             .gap(px(8.0))
                             .justify_end()
-                            .child(self.button("hey-ghostex-undo", "Undo", false, |app, cx| {
-                                app.undo_hey_ghostex(cx)
-                            }))
+                            // CDXC:HeyGhostex 2026-12-26 DECISION: User: "the word is not undo. You need another word, not undo, when I'm at the stage of it's already at the stage of sending it." Nothing was sent yet, so this is Change; "undo" is for a message a chat has.
+                            .child(
+                                self.button("hey-ghostex-change", "Change", false, |app, cx| {
+                                    app.undo_hey_ghostex(cx)
+                                }),
+                            )
                             .child(self.button("hey-ghostex-now", "Send now", true, |app, cx| {
                                 app.send_hey_ghostex_now(true, cx)
                             })),

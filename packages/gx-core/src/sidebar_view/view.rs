@@ -917,6 +917,19 @@ impl SessionRow {
         self.stays_under_coordinator()
     }
 
+    /// The user started it themselves: not a coordinator's thread on any computer, and not a session
+    /// that an agent opened. Lists the user picks a chat from show only these.
+    ///
+    /// CDXC:Coordinators 2026-12-05 DECISION: User (Q575): "we need to make sure that workers aren't shown in "closed sessions" list or when searching for a session they need to be fully ignored since they aren't launched by the user themselves". A coordinator is the user's own: they start it.
+    /// SEE-ALSO: server/src/coordinators/user_lists.rs (`ThreadSessions`, the same rule for the lists gxserver makes).
+    pub fn is_users_own(&self) -> bool {
+        !self.is_borrowed_thread()
+            && (self.is_coordinator
+                || !(self.stays_under_coordinator()
+                    || self.started_by_coordinator
+                    || self.is_subworker))
+    }
+
     /// A worker that counts as working for its coordinator's yellow dot (`crew_working_dot`): its
     /// thread is working, as on the crew badge, or its agent is busy.
     pub(crate) fn worker_is_working(&self) -> bool {

@@ -120,7 +120,7 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// Undo, and "Another chat" after a failure.
+    /// Change, and "Another chat" after a failure.
     pub(super) fn undo_hey_ghostex(&mut self, cx: &mut Context<Self>) {
         let (message, why) = match self.hey_ghostex.talk.as_ref().map(|talk| &talk.stage) {
             Some(Stage::Going { message, .. }) => (message.clone(), Why::Back),

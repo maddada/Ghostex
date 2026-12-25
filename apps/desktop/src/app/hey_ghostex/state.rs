@@ -27,7 +27,7 @@ use crate::app::voice_agent::recorder::ActiveRecording;
 const WRITING: Duration = Duration::from_millis(1500);
 const A_PAUSE: Duration = Duration::from_millis(1000);
 const ONE_WORD: Duration = Duration::from_millis(1200);
-/// CDXC:HeyGhostex 2026-12-26 WHY: it was three seconds. It is part of the time a message can be undone (`send::wait`), so a longer pause leaves less of that time with the chat's name and Undo on the card.
+/// CDXC:HeyGhostex 2026-12-26 WHY: it was three seconds. It is part of the time a message can be undone (`send::wait`), so a longer pause leaves less of that time with the chat's name and Change on the card.
 pub(super) const OVER_PAUSE: Duration = Duration::from_secs(2);
 
 #[derive(Default)]
@@ -218,7 +218,7 @@ pub(super) enum Stage {
         since: Instant,
         why: Why,
     },
-    /// On its way at `at`, unless Undo is pressed.
+    /// On its way at `at`, unless Change is pressed.
     Going {
         message: Outgoing,
         at: Instant,

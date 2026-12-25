@@ -3015,19 +3015,20 @@ numbered picture, placed in the sentence where you were. Press the arrow on the 
 to use the mouse in your apps again, and the pen to draw again. End with "over": it
 goes out as many seconds after your last word as Settings > Chat > Unsend for says (5 by
 default, and 5 while Unsend is off; 3 at the least), and "over" in the middle of a sentence
-changes nothing. The card shows where it goes and counts down; click the countdown to send now. Say "cancel" or press ✕ to stop. If the name was heard by mistake, the card
-goes away by itself after a few seconds and nothing is sent. Name a chat and your
+changes nothing. The card shows where it goes and counts down; click the countdown to send
+now. Say "cancel" or press ✕ to stop. If the name was heard by mistake, the card goes away by itself after a few seconds and nothing is sent. Name a chat and your
 words and pictures go there: a chat by its name, a project (the coordinator
-that leads it gets them), or any thread with "send this to …". When you name none, or
-it isn't clear which you mean, the card asks "Who is this for?" with a list of your
-agent chats on all your computers, the running ones first and then the most recent.
-Say a name or a number, or click one. While "Going to …" counts down, Undo stops it and
-shows the list again with your words and pictures, and Send now doesn't wait. Pausing Hey
+that leads it gets them), or any other chat of yours with "send this to …". When you name
+none, or it isn't clear which you mean, the card asks "Who is this for?" with a list of
+your agent chats on all your computers, the running ones first and then the most recent.
+Say a name or a number, or click one. A coordinator's workers are never in it: what you
+say to a worker goes to its coordinator. While "Going to …" counts down, Change stops it
+and shows the list again with your words and pictures, and Send now doesn't wait. Pausing Hey
 Ghostex or turning it off before the countdown ends stops the message too. Once it is sent
 the card goes away; it comes back only when the message couldn't be sent. To get the last
 one back later, say "Hey Ghostex, undo" or "Hey Ghostex, bring back the last one". If it
-already arrived in the wrong chat, say "Hey Ghostex, move it to …": the right chat gets everything and the wrong one is told
-to drop it. Settings > Dictation > Past recordings keeps the words with their pictures
+already arrived in the wrong chat, say "Hey Ghostex, move it to …": the right chat gets everything and the wrong one is told to
+drop it. Settings > Dictation > Past recordings keeps the words with their pictures
 and where they went, and Send to sends them to a chat you pick. If there is no chat yet,
 start one first. A small tab
 at the edge of the screen shows that it listens: click it to pause or listen again,
