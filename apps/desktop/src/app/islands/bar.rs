@@ -1,15 +1,17 @@
 //! An island's bar: which chat, terminal or page it shows and how that is doing, its tabs when it holds several, and
-//! on hover the buttons that fill the window with it or close it.
+//! on hover the buttons that fill the window with it or close it. The one the user is in has Start, Open and Commit
+//! too (`bar_project`), and there all of them always show.
 
 use ghostex_islands_core::{Action, ContentId, ContentKind, DragSource, Tile, TileId, Width};
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, Hsla, InteractiveElement as _, IntoElement as _,
+    AnyElement, App, ClickEvent, Context, Div, Hsla, InteractiveElement as _, IntoElement as _,
     MouseButton, MouseDownEvent, ParentElement as _, Role, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
     relative,
 };
 use gpui_component::ElementExt as _;
 
+use super::bar_project;
 use super::page_bar::{PAGE_CONTROLS_LEAST, PageAsked, PageFace, PageWish};
 use super::stage::{AddTabAsked, CloseAsked, Face, Favicon, IslandsStage};
 use super::tabs::{BETWEEN, readable};
@@ -31,6 +33,8 @@ const GAP: f32 = 2.0;
 const END: f32 = 6.0;
 /// How much of the bar a page's title has at least.
 const LEAST: f32 = 0.2;
+/// What a chat's title or an island's tabs keep beside Start, Open and Commit.
+const NAME_LEAST: f32 = 120.0;
 const BAR_GROUP: &str = "island-bar";
 
 /// CDXC:Islands 2026-12-25 DECISION:
@@ -54,6 +58,8 @@ pub(super) struct BarLook {
     tabs: Vec<Option<TabLook>>,
     page: Option<PageFace>,
     active: usize,
+    /// It has Start, Open and Commit.
+    project: bool,
     /// The theme's.
     ink: Hsla,
 }
@@ -188,7 +194,7 @@ impl IslandsStage {
         bar: Div,
         width: f32,
         tile: &Tile,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let id = tile.id;
@@ -212,11 +218,19 @@ impl IslandsStage {
         let alone = tile.tabs.len() == 1;
         let start = if alone { 14.0 } else { 8.0 };
         let button_count = 1 + usize::from(fills) + usize::from(has_menu);
-        let buttons = button_count as f32 * BUTTON + (button_count - 1) as f32 * GAP;
+        let own_buttons = button_count as f32 * BUTTON + (button_count - 1) as f32 * GAP;
         let add_tab_room = if has_view { BUTTON + GAP } else { 0.0 };
         let menu_open =
             has_menu && self.open_menu_trigger.as_deref() == Some(menu_trigger(id).as_str());
         let room = width - 2.0 - start - END;
+        let name = match page {
+            Some(_) if alone => PAGE_CONTROLS_LEAST + GAP + room * LEAST,
+            Some(_) => PAGE_CONTROLS_LEAST + GAP + NAME_LEAST,
+            None => NAME_LEAST,
+        };
+        let spare = room - own_buttons - GAP - add_tab_room - name;
+        let project = self.project_buttons(tile, spare, window, cx);
+        let buttons = own_buttons + bar_project::width(project.len());
         let add_tab_btn = has_view.then(|| {
             button("add-tab", "titlebar/plus.svg", 13.5, BUTTON, "Add tab", "").on_click(
                 cx.listener(move |_, _, _, cx| {
@@ -245,6 +259,7 @@ impl IslandsStage {
                         // middle, and a fifth of the bar at least.
                         let controls = self.page_controls_width(content, page, window);
                         let side = (room - controls) / 2.0 - GAP;
+                        let side = side.min(room - controls - buttons - 2.0 * GAP);
                         let title = side.max(room * LEAST) - ICON - 9.0;
                         readable(text_width(&face.title, TEXT, window), title)
                     });
@@ -301,10 +316,15 @@ impl IslandsStage {
                     .flex()
                     .items_center()
                     .gap(px(GAP))
-                    .when(!menu_open, |buttons| {
+                    // Hidden ones would leave a hole between Commit and the bar's end.
+                    .when(!menu_open && project.is_empty(), |buttons| {
                         buttons
                             .opacity(0.0)
                             .group_hover(BAR_GROUP, |buttons| buttons.opacity(1.0))
+                    })
+                    .when(!project.is_empty(), |buttons| {
+                        let project = div().flex().items_center().children(project);
+                        buttons.child(project.mr(px(bar_project::BEFORE_OWN - GAP)))
                     })
                     .when(fills, |buttons| {
                         let fill = button("fill", icon, 15.0, BUTTON, label, "cmd+alt+enter");
@@ -335,7 +355,7 @@ impl IslandsStage {
     }
 
     /// What the bar would show now.
-    pub(super) fn bar_look(&self, tile: &Tile) -> BarLook {
+    pub(super) fn bar_look(&self, tile: &Tile, cx: &App) -> BarLook {
         let faces = tile.tabs.iter().map(|tab| self.face(tab.content.id));
         let face = self.face(tile.content().id);
         BarLook {
@@ -346,6 +366,7 @@ impl IslandsStage {
                 })
                 .collect(),
             active: tile.active,
+            project: self.has_project_buttons(tile, cx),
             ink: titlebar_text_color(),
         }
     }

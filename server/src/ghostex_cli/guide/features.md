@@ -12417,8 +12417,11 @@ project to project, swipe up or down with two fingers between or around the isla
 press Cmd+Option+1 to 9, which count the projects as the sidebar lists them. With a Space picked,
 all of this stays inside that Space.
 
-Flow has no Start, Open and Commit buttons yet; commit from **Changes**. An Action you start with its
-hotkey opens as a terminal in the strip, beside the island you are in, with the Action's name. Start
+**Start**, **Open** and **Commit** are in the bar of the island you are in, as icons left of its other
+buttons, with the menus they have in Classic. They work in that island's project, or its worktree. A
+chat you brought from another project's strip doesn't have them, nor does a chat without a project. In a
+narrow island Commit is the last to go. An Action you
+start opens as a terminal in the strip, beside the island you are in, with the Action's name. Start
 it again and it starts over in that same terminal; close the terminal and it ends. A web page that an
 Action opens comes beside your chats. **Run in terminal**
 in a chat uses a terminal of the strip that is not busy, or opens a new one beside the chat.
