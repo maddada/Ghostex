@@ -192,11 +192,8 @@ impl GhostexGpuiApp {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let dialog = self.native_docs.rename_dialog.as_ref()?;
-        // CDXC:Theming 2026-11-20 (decision in helpers/chrome_palette.rs): under glass the dialog
-        // takes the lifted fill of the dialogs inside Settings (`ModalPalette::lifted_dialog_fill`)
-        // with the frosted dialogs' washes for its field, which is the notice palette, instead of
-        // the near-black `frosted_modal_fill` that nothing blurs here. Glass off, both palettes
-        // are the solid one.
+        // The notice look: under glass Settings' frosted artwork (CDXC:AppModal 2026-12-26 on
+        // `ModalPalette::notice_on_glass`), glass off the solid palette.
         let p = self.gpui_native_notice_palette();
         let (input, error, renaming) =
             (dialog.input.clone(), dialog.error.clone(), dialog.renaming);
@@ -231,7 +228,12 @@ impl GhostexGpuiApp {
             .gap(px(MODAL_SECTION_GAP))
             .p(px(MODAL_WINDOW_PADDING))
             .rounded(px(MODAL_RADIUS_SECTION))
+            .relative()
             .bg(hsla(p.surface))
+            .children(crate::app::helpers::art_window_glass_backdrop(
+                gpui::Corners::all(px(MODAL_RADIUS_SECTION)),
+                p.light,
+            ))
             .border_1()
             .border_color(hsla(p.hairline))
             .shadow_xl()
