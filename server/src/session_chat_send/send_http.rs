@@ -723,7 +723,7 @@ async fn send_message_attempt(
     CDXC:SessionChat 2026-11-07 WHY: GitHub #479 follow-up: a message sent while Claude's
     question was open waited six seconds for an input box the question keeps off screen, then
     was queued anyway. When the screen shows the question picker the message is queued at once;
-    the queue holds it as "Waiting for you to answer the agent's question." and sends it once the
+    the queue holds it as "Answer the agent’s question first." and sends it once the
     question is answered. Interrupt and send keeps its direct path: stopping the turn is what it
     asks for.
 

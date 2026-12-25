@@ -33,7 +33,7 @@ pub(crate) const SEND_FAILURE_KEY: &str = "sessionChatSendFailure";
 pub(crate) const HELD_ON_CLOSED_SESSION_KEY: &str = "sessionChatHeldOnClosedSession";
 /// What the dot's tooltip says about a row held on a closed session.
 pub(crate) const HELD_ON_CLOSED_SESSION_REASON: &str =
-    "A message is waiting for this session to be opened again.";
+    "Open this chat again to send a waiting message.";
 
 /// A held row shows its reason after this long (`WAIT_REASON_SHOWN_AFTER_MS`); the dot follows.
 const HELD_ON_CLOSED_DOT_AFTER: Duration = Duration::from_secs(60);
@@ -310,13 +310,15 @@ pub(crate) fn session_send_failure(session: &Value) -> Option<SendFailure> {
 /// What the sidebar's red dot says: the failed send, or the row held on a closed session.
 pub(crate) fn session_send_failure_dot(session: &Value) -> Option<String> {
     session_send_failure(session)
-        .map(|failure| failure.reason)
+        .map(|failure| {
+            ghostex_gx_chat_core::composer::delivery_words::not_sent_words(&failure.reason).sentence
+        })
         .or_else(|| {
             session
                 .pointer(&format!("/runtimeSettings/{HELD_ON_CLOSED_SESSION_KEY}"))
                 .and_then(Value::as_str)
                 .filter(|reason| !reason.is_empty())
-                .map(str::to_string)
+                .map(|_| HELD_ON_CLOSED_SESSION_REASON.to_string())
         })
 }
 
@@ -636,7 +638,7 @@ fn notify_once(
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|title| !title.is_empty())
-        .unwrap_or("Session")
+        .unwrap_or("Chat")
         .to_string();
     let inserted = insert_notification_feed_row(
         &db,
@@ -646,7 +648,10 @@ fn notify_once(
             kind: NOTIFICATION_FEED_KIND_SEND_FAILED,
             title,
             subtitle,
-            body: bounded_notification_body(&format!("Message not sent. {}", failure.reason)),
+            body: bounded_notification_body(
+                &ghostex_gx_chat_core::composer::delivery_words::not_sent_words(&failure.reason)
+                    .sentence,
+            ),
             agent_name: notification_agent_icon(session),
             attention_event_id: None,
         },
@@ -1206,7 +1211,7 @@ mod tests {
         );
         assert_eq!(
             session_send_failure_dot(&session).as_deref(),
-            Some(failure(SendFailureNext::Fix).reason.as_str())
+            Some("The agent was busy and couldn't take your message. Try again.")
         );
     }
 
