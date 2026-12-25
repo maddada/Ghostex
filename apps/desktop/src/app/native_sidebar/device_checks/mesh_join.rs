@@ -65,6 +65,8 @@ static NOTING: LazyLock<futures::lock::Mutex<()>> = LazyLock::new(Default::defau
 pub(super) struct ConnectEasy {
     pick: EasyPick,
     open: bool,
+    /// It was turned off there, so its off is noted while it shows off.
+    off: bool,
     /// When a computer was last being connected from there.
     used: Option<Instant>,
 }
@@ -146,9 +148,11 @@ impl GhostexGpuiApp {
             // While Connect a computer is open its switch can still be turned back.
             let may_turn = this.update(cx, |app, _| !background || !app.main_card.easy.open);
             let may_turn = may_turn.unwrap_or(false);
+            let here = |want: &Wanted| targets.iter().any(|(server, _)| *server == want.server);
+            let joins = note.wanted.iter().any(here);
             // Before the first one comes in.
             let easy = async {
-                if note.easy.is_none() || !may_turn {
+                if note.easy.is_none() || !(may_turn || joins) {
                     return Ok(());
                 }
                 let shown = look(&executor, background).await?;
@@ -242,6 +246,9 @@ impl GhostexGpuiApp {
                         off.extend(went_off.iter().cloned());
                     }
                 }
+                if let Ok(answer) = &answer {
+                    app.connect_window_easy(answer.easy_pick(), cx);
+                }
                 let panel = &mut app.native_sidebar.checks.mesh;
                 if let Ok(answer) = answer {
                     panel.shown = Some(answer);
@@ -330,19 +337,24 @@ impl GhostexGpuiApp {
     /// its SSH details or with this one's code on it. An off is noted at once, so it holds
     /// whatever comes next; an on only counts with a computer that is connected.
     pub(crate) fn easy_picked_connecting(&mut self, easy: EasyPick, cx: &mut Context<Self>) {
-        self.main_card.easy.pick = easy;
+        let known = &mut self.main_card.easy;
+        known.pick = easy;
+        known.off |= easy.changes() && !easy.on;
         let executor = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
             let _one = NOTING.lock().await;
             // The last click counts, whichever comes to run first.
-            let Ok(easy) = this.update(cx, |app, _| app.main_card.easy.pick) else {
+            let last = this.update(cx, |app, _| {
+                let known = &app.main_card.easy;
+                known.off.then_some(known.pick.on)
+            });
+            let Ok(Some(on)) = last else {
                 return;
             };
-            let note = move |note: &mut MeshNote| match (easy.on, easy.changes()) {
-                (false, true) => note.easy = Some(false),
+            let note = move |note: &mut MeshNote| match on {
+                false => note.easy = Some(false),
                 // Turned back on before anything came of it.
-                (true, false) => drop(note.easy.take_if(|on| !*on)),
-                _ => {}
+                true => drop(note.easy.take_if(|on| !*on)),
             };
             if let Err(error) = executor.spawn(async move { change_mesh_note(note) }).await {
                 log::warn!("could not remember Fall back to Easy Connect: {error}");
@@ -359,8 +371,7 @@ impl GhostexGpuiApp {
     /// Connect a computer closed. An off in it is carried out now.
     pub(crate) fn connect_window_gone(&mut self, cx: &mut Context<Self>) {
         self.main_card.easy.open = false;
-        let easy = self.main_card.easy.pick;
-        if easy.changes() && !easy.on {
+        if self.main_card.easy.off && !self.main_card.easy.pick.on {
             cx.spawn(async move |this, cx| {
                 drop(NOTING.lock().await);
                 let _ = this.update(cx, |app, cx| {
@@ -389,7 +400,6 @@ impl GhostexGpuiApp {
     }
 
     fn join_once_registered(&mut self, machine_id: &str, approved: bool, cx: &mut Context<Self>) {
-        let easy = self.main_card.easy.now();
         self.main_card.connecting(machine_id);
         let machine_id = machine_id.to_owned();
         let name = crate::app::connect_computer_lifecycle::saved_machine_name(&machine_id);
@@ -410,6 +420,8 @@ impl GhostexGpuiApp {
                 }
                 cx.background_executor().timer(Duration::from_secs(1)).await;
             };
+            let easy = this.update(cx, |app, _| app.main_card.easy.now());
+            let easy = easy.ok().flatten();
             let executor = cx.background_executor().clone();
             let new = Candidate {
                 server: server.clone(),
