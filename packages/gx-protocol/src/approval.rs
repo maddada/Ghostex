@@ -340,6 +340,11 @@ pub struct ApprovalRequest {
     /// the wire so older phones (11.2.1+) ignore it cleanly and sign the same payload.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pin: Option<String>,
+    /// Until when a paired phone that is connecting two computers answers this itself
+    /// (CDXC:RemotePairing 2026-12-25 in server/src/remote_access/pairing_code.rs): the desktop
+    /// holds its card back until then. It says nothing about who may approve. Older apps ignore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phone_answers_until_ms: Option<u64>,
 }
 
 /// An app that words a server link's ask as one ("Let B link its agents with A?") says so when it

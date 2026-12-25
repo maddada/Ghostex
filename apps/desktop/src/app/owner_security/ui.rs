@@ -57,6 +57,32 @@ enum Decided {
 /// What a card's decision did: the unlock card let this app in with its old owner key.
 const UNLOCKED: bool = true;
 
+/*
+CDXC:RemotePairing 2026-12-25 DECISION:
+User, connecting two Macs from the phone: "I didn't see approval on the PC. Maybe it appeared on the PC and then went away right away because I approved on my phone with the fingerprint". A request the phone is answering (`phoneAnswersUntilMs`, server/src/remote_access/pairing_code.rs) shows no card while it does; unanswered, its card comes after that and stays.
+*/
+/// The longest a card waits for the phone, whatever the other computer's clock says.
+const LONGEST_PHONE_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The cards held back for the phone now, by card id.
+fn held_for_phone() -> std::sync::MutexGuard<'static, std::collections::HashSet<String>> {
+    static HELD: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+        std::sync::LazyLock::new(Default::default);
+    HELD.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// How long `request`'s card waits for the phone; `None` to show it now.
+fn phone_answers_for(request: &ApprovalRequest, now_ms: u64) -> Option<std::time::Duration> {
+    let left = request.phone_answers_until_ms?.checked_sub(now_ms)?;
+    (left > 0).then(|| std::time::Duration::from_millis(left).min(LONGEST_PHONE_WAIT))
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_millis() as u64)
+}
+
 /// The notice's title: what the person is asked to approve.
 fn approval_title(request: &ApprovalRequest) -> &'static str {
     if request.action != SensitiveAction::PairingApproveDevice {
@@ -85,6 +111,12 @@ impl GhostexGpuiApp {
             return;
         };
         let id = card_id(machine_id.as_deref(), &request.id);
+        if change != "requested" {
+            held_for_phone().remove(&id);
+        } else if let Some(wait) = phone_answers_for(&request, now_ms()) {
+            self.owner_security_hold_for_phone(machine_id, request, wait, cx);
+            return;
+        }
         let remote_owner_ask =
             machine_id.is_some() && request.action == SensitiveAction::AddApproverKey;
         if !remote_owner_ask && change == "requested" {
@@ -158,6 +190,36 @@ impl GhostexGpuiApp {
             return;
         }
         self.owner_security_show_card(machine_id, request, cx);
+    }
+
+    /// Shows `request`'s card once `wait` has passed, unless it was answered meanwhile. From then
+    /// on it stays like any other card, until it is answered or expires.
+    fn owner_security_hold_for_phone(
+        &mut self,
+        machine_id: Option<String>,
+        mut request: ApprovalRequest,
+        wait: std::time::Duration,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let id = card_id(machine_id.as_deref(), &request.id);
+        if !held_for_phone().insert(id.clone()) {
+            return;
+        }
+        request.phone_answers_until_ms = None;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let _ = this.update(cx, |this, cx| {
+                if held_for_phone().remove(&id) {
+                    this.owner_security_on_approval_change(
+                        machine_id,
+                        "requested",
+                        Some(request),
+                        cx,
+                    );
+                }
+            });
+        })
+        .detach();
     }
 
     /// Takes down this computer's notice for request `request_id` (the Connect a phone window shows
