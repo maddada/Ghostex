@@ -87,8 +87,8 @@ fn write_lines(db: &Connection, coordinator: &SessionKey, lines: &[String]) {
     };
 }
 
-/// Moves unconsumed passive digest lines and unlinked Live page reminders from `source` to
-/// `dest` without duplicating identical lines or page IDs. Returns `(digest_lines_moved,
+/// Moves unconsumed passive digest lines, finished workers' open points (left_over_points.rs) and
+/// unlinked Live page reminders from `source` to `dest` without duplicating identical lines or page IDs. Returns `(digest_lines_moved,
 /// unlinked_pages_moved)`.
 pub fn transfer_coordinator_digests(
     db: &Connection,
@@ -98,6 +98,9 @@ pub fn transfer_coordinator_digests(
 ) -> (usize, usize) {
     if source == dest {
         return (0, 0);
+    }
+    if !dry_run {
+        super::move_left_over_points(db, source, dest);
     }
     let digest_moved = {
         let _lock = DIGEST_LOCK
