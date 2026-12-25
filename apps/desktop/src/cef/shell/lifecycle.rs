@@ -703,6 +703,7 @@ wrap_browser_process_handler! {
 
         fn on_before_child_process_launch(&self, command_line: Option<&mut CommandLine>) {
             if let Some(command_line) = command_line {
+                offscreen::note_child_process_launch(command_line);
                 command_line.append_switch(Some(&CefString::from("disable-background-mode")));
                 command_line.append_switch(Some(&CefString::from(
                     "disable-backgrounding-occluded-windows",
