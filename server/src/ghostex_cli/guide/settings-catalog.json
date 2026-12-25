@@ -11902,7 +11902,7 @@
     {
       "key": "closeFinishedWorkers",
       "title": "Close finished workers",
-      "subtitle": "A worker's chat closes by itself two hours after it finishes. Anything it still needs from you goes to your Inbox first. Pinned chats and chats with unmerged work stay open, and a closed chat opens again with its history.",
+      "subtitle": "A worker's chat closes by itself two hours after it finishes. Its coordinator first gets anything still open and asks you what it can't settle. Pinned chats and chats with unmerged work stay open, and a closed chat opens again with its history.",
       "tab": "coordinators",
       "tabTitle": "Coordinators",
       "section": "playbook",
@@ -12045,6 +12045,17 @@
       "tabTitle": "Agent Permissions",
       "section": "everyday",
       "sectionTitle": "Everyday auto-approvals",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "permissionsGbotLevels",
+      "title": "GBot levels",
+      "subtitle": "How much each GBot may do without asking. A new GBot follows this computer's level; give one its own (Ask first, Allow edits, Autopilot or Full permissions), or press Follow this computer to put it back. New chats start at it; an open chat's Mode menu changes that chat. Also in GBot Settings > Profile.",
+      "tab": "permissions",
+      "tabTitle": "Agent Permissions",
+      "section": "gbots",
+      "sectionTitle": "GBots",
       "type": "ui",
       "agentWritable": false
     },

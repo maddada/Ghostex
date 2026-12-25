@@ -299,6 +299,17 @@ pub(crate) fn gpui_copy_to_clipboard(item: gpui::ClipboardItem, cx: &mut gpui::A
     gpui_copy_feedback(cx);
 }
 
+/// The same for text whose menu row says what it is (a session's Copy menu): the notice names it.
+pub(crate) fn gpui_copy_named_to_clipboard(
+    item: gpui::ClipboardItem,
+    name: &str,
+    cx: &mut gpui::App,
+) {
+    cx.write_to_clipboard(item);
+    gpui_play_copy_sound();
+    crate::app::window::copied_indicator::show_copied_name_indicator(name, cx);
+}
+
 #[cfg(target_os = "macos")]
 pub(crate) fn gpui_request_macos_notification_permission()
 -> GpuiMacOSNotificationAuthorizationStatus {

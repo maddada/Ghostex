@@ -96,8 +96,12 @@ pub(crate) async fn handle_events(
     // Long tool outputs cut for a phone that asked (session_chat_tool_outputs.rs).
     let cut_outputs = query_value(&uri, "toolOutputs").as_deref() == Some("cut");
     // Project icons by ref on the sessions list for a phone that asked (sessions/icon_refs.rs).
-    let icon_refs = query_value(&uri, "iconRefs").as_deref() == Some("1");
-    let recent_preview = query_value(&uri, "recentPreview").as_deref() == Some("1");
+    let asks = |key: &str| query_value(&uri, key).as_deref() == Some("1");
+    let list_shape = super::sessions_list_stream::SummaryShape {
+        icon_refs: asks("iconRefs"),
+        recent_preview: asks("recentPreview"),
+        flow_lanes: asks("flowLanes"),
+    };
     // The sign-in page's address and its sign-in id go to sockets on the main token or the owner's
     // session from outside a Ghostex pane, and to the owner's paired phones (a device token that
     // names its phone), Q216 in gx-chat-core questions/sign_in.rs. That includes the owner's other
@@ -127,8 +131,7 @@ pub(crate) async fn handle_events(
                 deflate,
                 catalog_revision,
                 cut_outputs,
-                icon_refs,
-                recent_preview,
+                list_shape,
                 sign_in_link,
             },
             authentication.flatten(),
@@ -138,15 +141,14 @@ pub(crate) async fn handle_events(
 
 /// What a client asked of its event socket in the query: deflated frames (`encoding=deflate`), the
 /// model catalog it holds (`catalogRevision=`), cut tool outputs (`toolOutputs=cut`), project icons
-/// by ref on the sessions list (`iconRefs=1`), and whether the socket gets a chat's sign-in page
+/// by ref on the sessions list (`iconRefs=1`) and what else that list has, and whether the socket gets a chat's sign-in page
 /// address and sign-in id (`sign_in_link`).
 #[derive(Default)]
 pub(crate) struct SocketOptions {
     pub(crate) deflate: bool,
     pub(crate) catalog_revision: Option<String>,
     pub(crate) cut_outputs: bool,
-    pub(crate) icon_refs: bool,
-    pub(crate) recent_preview: bool,
+    pub(crate) list_shape: super::sessions_list_stream::SummaryShape,
     pub(crate) sign_in_link: bool,
 }
 
@@ -310,8 +312,7 @@ pub(crate) async fn handle_event_socket_scoped(
         deflate,
         catalog_revision,
         cut_outputs,
-        icon_refs,
-        recent_preview,
+        list_shape,
         sign_in_link,
     } = options;
     let (mut socket_sender, mut socket_receiver) = socket.split();
@@ -518,8 +519,7 @@ pub(crate) async fn handle_event_socket_scoped(
         super::sessions_list_stream::SessionsListStream::start(
             state.clone(),
             outbound_tx.clone(),
-            icon_refs,
-            recent_preview,
+            list_shape,
         )
     });
     use super::phone_link_log::PhoneLinkEnd;
@@ -596,7 +596,7 @@ pub(crate) async fn handle_event_socket_scoped(
             &mut session_chat_subscriptions,
             chat_filter.as_deref(),
             &chat_frame_prune_tx,
-            icon_refs,
+            list_shape.icon_refs,
             message,
         )
         .await

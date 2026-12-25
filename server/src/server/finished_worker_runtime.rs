@@ -1,14 +1,15 @@
 //! Closes a coordinator's finished workers by themselves: two hours after a worker was marked done
-//! and nothing happened in it since, what it still needs from the user goes to the Inbox, then its
-//! session closes. The rules, and the user's decision, are in coordinators/finished_workers.rs.
+//! and nothing happened in it since, what it left open goes to its coordinator, then its session
+//! closes. The rules, and the user's decision, are in coordinators/finished_workers.rs.
 //!
 //! CDXC:Coordinators 2026-12-24 WHY:
 //! gxserver keeps the clock, so workers close with the app closed. A worker on another computer is
 //! read, checked and closed by that computer's gxserver (`/api/finishedWorkers`), which alone can see
-//! its folders and transcript; one that is too old to answer keeps its workers open. The Inbox
-//! question is stored before the close, so a crash between the two never loses it, and `askedFor`
-//! keeps the next pass from asking twice.
-//! SEE-ALSO: server/src/server/session_keep_open.rs (what keeps a worker open),
+//! its folders and transcript; one that is too old to answer keeps its workers open. The open points
+//! are stored before the close, so a crash between the two never loses them, and `askedFor` keeps
+//! the next pass from handing them over twice.
+//! SEE-ALSO: server/src/coordinators/left_over_points.rs (where the open points go),
+//! server/src/server/session_keep_open.rs (what keeps a worker open),
 //! server/src/server/subworker_runtime.rs (a worker's own subworkers, which close under their rule).
 
 use super::*;
@@ -17,8 +18,8 @@ use std::collections::{HashMap, HashSet};
 
 use super::session_keep_open::KeepsWorker;
 use crate::coordinators::{
-    self, FinishedMark, FinishedWorker, FinishedWorkerKey, OpenPoint, SessionKey, WorkThread,
-    FINISHED_WORKERS_ENDPOINT,
+    self, FinishedMark, FinishedWorker, FinishedWorkerKey, LeftOverPoint, OpenPoint, SessionKey,
+    WorkThread, FINISHED_WORKERS_ENDPOINT,
 };
 use crate::ids::create_global_session_ref;
 use crate::security::Principal;
@@ -50,7 +51,7 @@ enum Look {
     Kept(String),
     /// It has work that is not merged: what, in words.
     Unmerged(String),
-    /// It may close once these are in the Inbox.
+    /// It may close once its coordinator has these.
     Ready(Vec<OpenPoint>),
 }
 
@@ -104,6 +105,9 @@ fn now_ms() -> i64 {
 
 fn tick(state: &AppState, retry_at: &mut RetryAt, remote: bool) -> Option<()> {
     let db = open_gxserver_database(&state.paths).ok()?;
+    if !remote {
+        take_back_old_cards(state, &db);
+    }
     if !coordinators::closes_finished_workers(&state.paths) {
         return coordinators::forget_finished_since(&db).ok();
     }
@@ -170,6 +174,21 @@ fn tick(state: &AppState, retry_at: &mut RetryAt, remote: bool) -> Option<()> {
         }
     }
     Some(())
+}
+
+/// Once a start: the cards 14.2.0 made from closed workers' last messages leave the Inbox, and their
+/// lines go to the coordinators.
+fn take_back_old_cards(state: &AppState, db: &rusqlite::Connection) {
+    static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if DONE.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    for coordinator in coordinators::list_coordinators(db).unwrap_or_default() {
+        let key = coordinator.key();
+        if matches!(coordinators::take_back_left_over_cards(db, &key), Ok(true)) {
+            coordinator_runtime::republish_session_chat(state, &key.0, &key.1);
+        }
+    }
 }
 
 /// A session on this computer: is it time, may it close, and what does it still need. `worker` is
@@ -262,8 +281,8 @@ fn protected(
     (seen != Some(false)).then(|| "someone has it on screen".to_string())
 }
 
-/// The coordinator's half: nothing of the worker is still asked, its open points go to the Inbox,
-/// then it closes.
+/// The coordinator's half: nothing of the worker is still asked, its open points go to the
+/// coordinator, then it closes.
 fn settle(
     state: &AppState,
     db: &rusqlite::Connection,
@@ -278,7 +297,7 @@ fn settle(
     let Ok(items) = coordinators::list_work_items(db, &worker.coordinator) else {
         return Look::Kept("its coordinator's work can't be read".into());
     };
-    // What it asked itself before it finished; the ones filed below come after.
+    // What it asked itself before it finished.
     let asks = items
         .iter()
         .filter(|item| item.dropped_at.is_none())
@@ -301,8 +320,8 @@ fn settle(
     }
     if worker.asked_for.as_deref() != Some(worker.done_at.as_str()) {
         let since = worker.reported_at.as_deref().unwrap_or(&worker.done_at);
-        let (theirs, points): (Vec<_>, Vec<_>) = points
-            .into_iter()
+        let points: Vec<LeftOverPoint> = points
+            .iter()
             .filter(|point| {
                 !coordinators::is_asked_already(
                     point,
@@ -311,19 +330,10 @@ fn settle(
                     since,
                 )
             })
-            .partition(|point| point.for_coordinator);
-        if !file_points(state, db, worker, &thread, &points) {
-            return Look::Kept("its open points could not be added to the Inbox".into());
-        }
-        for point in &theirs {
-            coordinators::record_coordinator_digest(
-                db,
-                &worker.coordinator,
-                &format!(
-                    "Finished worker \"{}\" closed. It left this for you: {}",
-                    worker.title, point.detail
-                ),
-            );
+            .map(|point| LeftOverPoint::of(&worker.title, point))
+            .collect();
+        if let Err(reason) = hand_over(state, db, worker, &points) {
+            return Look::Kept(reason.into());
         }
     }
     // Picked up again while this ran.
@@ -354,68 +364,41 @@ fn settle(
     Look::Closed
 }
 
-/// Puts the points in the coordinator's Inbox and remembers it, all or none. Whether they are there.
-fn file_points(
+/// Gives the points to the coordinator and remembers it, all or none; else why the worker stays.
+///
+/// CDXC:Coordinators 2026-12-25 WHY:
+/// A worker whose coordinator is closed or gone stays open while it has points: nobody would read
+/// them there, and its own chat still shows them where they make sense. It closes once its
+/// coordinator is back.
+fn hand_over(
     state: &AppState,
     db: &rusqlite::Connection,
     worker: &FinishedWorker,
-    thread: &WorkThread,
-    points: &[OpenPoint],
-) -> bool {
-    let answer_goes = if worker.is_remote() {
-        "Your answer goes to its coordinator."
-    } else {
-        "Your answer opens it again."
-    };
-    let file = || -> Result<(), DomainStateError> {
-        let failed = |error: rusqlite::Error| {
-            DomainStateError::corrupt_state(format!("Adding to the Inbox failed: {error}"))
-        };
-        // Taking the write lock at once waits for another writer; asking for it after the first read
-        // would fail as locked.
-        db.execute_batch("BEGIN IMMEDIATE").map_err(failed)?;
-        for point in points {
-            crate::session_needs_you::add_left_over_ask(
-                db,
-                &worker.coordinator,
-                thread,
-                &worker.title,
-                &point.title,
-                format!(
-                    "{}\n\nFrom \"{}\", which finished and was closed. {answer_goes}",
-                    point.explanation(),
-                    worker.title
-                )
-                .trim_start(),
-            )?;
-        }
-        mark(db, worker, FinishedMark::Asked)?;
-        db.execute_batch("COMMIT").map_err(failed)
-    };
-    if let Err(error) = file() {
-        let _ = db.execute_batch("ROLLBACK");
-        log(
-            state,
-            "finishedWorkerInboxFailed",
-            worker,
-            Some(error.message),
-        );
-        return false;
+    points: &[LeftOverPoint],
+) -> Result<(), &'static str> {
+    if !points.is_empty() && !coordinator_runtime::coordinator_is_open(state, &worker.coordinator) {
+        return Err("its coordinator is closed and it has open points");
     }
-    if !points.is_empty() {
-        let repository = DomainRepository::new(db, state.metadata.server_id.as_str());
-        for (project_id, session_id) in coordinators::refresh_coordinator_panels(db, &repository) {
-            let _ = schedule_presentation_session_delta(
+    let kept = coordinators::in_write_transaction(db, |db| {
+        let kept = coordinators::keep_left_over_points(db, &worker.coordinator, points)?;
+        if kept {
+            mark(db, worker, FinishedMark::Asked)?;
+        }
+        Ok(kept)
+    });
+    match kept {
+        Ok(true) => Ok(()),
+        Ok(false) => Err("its coordinator has not read the points of others yet"),
+        Err(error) => {
+            log(
                 state,
-                db,
-                &repository,
-                &project_id,
-                &session_id,
+                "finishedWorkerPointsNotKept",
+                worker,
+                Some(error.message),
             );
-            coordinator_runtime::republish_session_chat(state, &project_id, &session_id);
+            Err("its open points could not be kept")
         }
     }
-    true
 }
 
 /// Its coordinator hears once, with its next message, what keeps the worker open. Not of the old

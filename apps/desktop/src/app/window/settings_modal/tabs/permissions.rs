@@ -1,6 +1,6 @@
 //! Settings > Permissions: how agents ask before acting, on one page. From the top: the three
 //! level cards (with a quiet Custom when a switch below no longer matches the level), Delete
-//! commands, Everyday auto-approvals, then two folds: Overrides (a project's own level) and
+//! commands, Everyday auto-approvals, the level of each GBot, then two folds: Overrides (a project's own level) and
 //! Protected folders and extra guardrails. Picking Skip permissions shows its notice once and asks
 //! for Touch ID, Windows Hello or the password first.
 //!
@@ -18,6 +18,9 @@
 //! (CDXC:Permissions 2026-12-19 DECISION in machine_settings.rs). Overrides, Allowed folders and the
 //! approvals below name that computer's projects and folders, so they stay on it.
 //! SEE-ALSO: packages/settings-catalog/src/pages/permissions.rs (its search rows), apps/desktop/src/app/window/onboarding/permissions_step.rs (the same pick in onboarding), server/src/settings_agent_writable.rs (agents may lower the level, never raise it).
+/// Every GBot's level, in one list.
+mod gbot_levels;
+
 use super::super::super::native_modal_kit::*;
 use super::super::catalog::SettingOption;
 use super::super::fields::notice::{is_service_unreachable, service_unreachable_state};
@@ -110,6 +113,8 @@ pub(crate) struct PermissionsTab {
     /// Approvals for this computer and the security log, drawn below this page's own sections
     /// (formerly Settings > Security; CDXC:Permissions 2026-12-08 in security.rs).
     security: Entity<super::security::SecurityTab>,
+    /// This computer's GBots as `/api/gbots {op:"list"}` answered them (gbot_levels.rs).
+    gbots: Vec<Value>,
     confirm_focus: FocusHandle,
     /// The Allowed folders dialog is open.
     allowed_folders_open: bool,
@@ -234,6 +239,7 @@ impl PermissionsTab {
             overrides_open: false,
             guardrails_open: false,
             security,
+            gbots: Vec::new(),
             confirm_focus: cx.focus_handle(),
             allowed_folders_open: false,
             allowed_folders_note: None,
@@ -347,6 +353,8 @@ impl PermissionsTab {
     fn reload(&mut self, cx: &mut Context<Self>) {
         if self.machine.is_some() {
             self.machine_settings(json!({ "op": "read" }), cx);
+        } else {
+            self.read_gbots(cx);
         }
         self.call(json!({ "op": "read", "limit": 0 }), cx);
     }
@@ -1465,9 +1473,15 @@ impl Render for PermissionsTab {
             let name = self.machine_name.clone().unwrap_or_default();
             blocks.push(PageBlock::plain(static_note(
                 &p,
-                format!("Project overrides, Allowed folders, approvals and the Activity log name {name}'s own projects and folders, so they are changed in Settings on {name}."),
+                format!("Project overrides, GBots, Allowed folders, approvals and the Activity log name {name}'s own projects and folders, so they are changed in Settings on {name}."),
                 false,
             )));
+        }
+        if shown("gbots")
+            && !remote
+            && let Some(section) = self.gbots_section(&p, window, cx)
+        {
+            blocks.push(PageBlock::section("gbots", section));
         }
         if shown("overrides") && !remote {
             if !searching {

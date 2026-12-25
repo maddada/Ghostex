@@ -533,7 +533,7 @@ How to use this file:
 
 - **Use Coordinator v2** `coordinatorUseV2` (boolean, default false): New coordinators start on Coordinator v2: work items, an Inbox for what needs you, and Live pages for status. Off, they start on v1. Coordinators you already have keep their version; while this is on, a v1 coordinator shows Coordinator v2 is out! above its chat box.
 - **Continue worker threads after Ghostex closes** `coordinatorContinueWorkersAfterRestart` (boolean, default false): Worker threads that were working when Ghostex or the computer closed continue by themselves when it starts again, compacting long ones first. Off, their coordinator asks you first with Continue and Not now.
-- **Close finished workers** `closeFinishedWorkers` (boolean, default true): A worker's chat closes by itself two hours after it finishes. Anything it still needs from you goes to your Inbox first. Pinned chats and chats with unmerged work stay open, and a closed chat opens again with its history.
+- **Close finished workers** `closeFinishedWorkers` (boolean, default true): A worker's chat closes by itself two hours after it finishes. Its coordinator first gets anything still open and asks you what it can't settle. Pinned chats and chats with unmerged work stay open, and a closed chat opens again with its history.
 - **Customize coordinator** `orchestratorPlaybook` (Settings UI row without a settings key; use `ghostex settings open`): Switch between Ghostex Coordinator v2 and a Custom Coordinator, edit playbook sections, extra and worker rules, reply-length and reminder guards, per project or for all projects, or edit as markdown files.
 - **How coordinators work** `coordinatorFlowPage` (Settings UI row without a settings key; use `ghostex settings open`): A short page on what a coordinator does for you, in your browser.
 - **Coordinator board opens as** `coordinatorBoardView` (one of list | columns; default list): What the Work button at the top of the window opens for a coordinator: its lines of work as a list beside the chat, or as columns over the chat, one per group. The switch at the top of either view changes this too. Option labels: list = Side list, columns = Columns.
@@ -553,6 +553,9 @@ How to use this file:
 - **Switch from plan mode to edit mode** `agentApprovePlanExit` (boolean, default false): Approve an agent's "Ready to code?" request at once in Native chats on Skip permissions, instead of showing the card.
 - **Open preview pages in the Browser** `permissionsOpenPages` (Settings UI row without a settings key; use `ghostex settings open`): Let agents open and switch Browser pages without asking. The same switch as Settings > Browser.
 - **Let read-only helper threads leave plan mode** `autopilotReadOnlyLeavePlan` (Settings UI row without a settings key; use `ghostex settings open`): Off by default. When on, a read-only helper's request to stop planning and start changing files is approved instead of keeping it in plan mode.
+### GBots
+
+- **GBot levels** `permissionsGbotLevels` (Settings UI row without a settings key; use `ghostex settings open`): How much each GBot may do without asking. A new GBot follows this computer's level; give one its own (Ask first, Allow edits, Autopilot or Full permissions), or press Follow this computer to put it back. New chats start at it; an open chat's Mode menu changes that chat. Also in GBot Settings > Profile.
 ### Overrides
 
 - **Project levels** `agentPermissionLevelProjects` (structured value; change it in Settings, not with `ghostex settings set`): Give a project its own level; its worktrees follow it. Projects without one use this computer's level.

@@ -2,13 +2,12 @@
 //! section, without the ones that are settled, already asked, or meant for its coordinator.
 //!
 //! CDXC:Coordinators 2026-12-24 DECISION:
-//! User (Q2600): what a finished worker still needs from them moves to the Inbox before it closes,
-//! "and only if it is really still open (a PR that merged since is not)". So a point is left out when
-//! it is about merging or answering on pull requests and issues that are all merged or closed, when it
-//! names a question or a page (those are in the Inbox, or answered), and when its coordinator asked
-//! the same since the worker's report.
-//! SEE-ALSO: server/src/server/finished_worker_runtime.rs (who files them),
-//! server/src/session_needs_you/thread.rs (`add_left_over_ask`).
+//! User (Q2600): what a finished worker still needs from them is asked "only if it is really still
+//! open (a PR that merged since is not)". So a point is left out when it is about merging or
+//! answering on pull requests and issues that are all merged or closed, when it names a question or a
+//! page (those are in the Inbox, or answered), and when its coordinator asked the same since the
+//! worker's report. The rest goes to the coordinator (left_over_points.rs, 2026-12-25).
+//! SEE-ALSO: server/src/server/finished_worker_runtime.rs (who hands them over).
 
 use std::collections::HashSet;
 
@@ -22,8 +21,6 @@ use crate::session_links::{parse_github_url, SessionLinkKind, SessionLinkRef};
 
 const TITLE_MAX_CHARS: usize = 110;
 const DETAIL_MAX_CHARS: usize = 4_000;
-/// More than this from one worker go on one card.
-const MAX_CARDS: usize = 4;
 
 /// One thing a finished worker still needs.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,44 +35,13 @@ pub struct OpenPoint {
     pub refs: Vec<String>,
 }
 
-impl OpenPoint {
-    /// What the point says besides its title, which its card shows above.
-    pub fn explanation(&self) -> &str {
-        let detail = self.detail.trim_start_matches(['*', '_']);
-        match detail.strip_prefix(self.title.as_str()) {
-            Some(rest) => rest.trim_start_matches(['*', '_', ':', '.']).trim_start(),
-            None => &self.detail,
-        }
-    }
-}
-
 /// The open points in `reply`, before anything is checked. `repo` is the worker's own
 /// `owner/repo`, which a bare `#12` belongs to.
 pub(crate) fn open_points(reply: &str, repo: Option<&str>) -> Vec<OpenPoint> {
-    let mut points: Vec<OpenPoint> = needs_you_blocks(reply)
+    needs_you_blocks(reply)
         .into_iter()
         .filter_map(|block| point_of(&block, repo))
-        .collect();
-    if points.iter().filter(|point| !point.for_coordinator).count() > MAX_CARDS {
-        let (coordinator, user): (Vec<_>, Vec<_>) =
-            points.into_iter().partition(|point| point.for_coordinator);
-        let mut user = user.into_iter();
-        points = user.by_ref().take(MAX_CARDS - 1).collect();
-        let rest: Vec<OpenPoint> = user.collect();
-        points.push(OpenPoint {
-            title: format!("{} more points: {}", rest.len(), rest[0].title),
-            detail: clipped(
-                &rest
-                    .iter()
-                    .map(|point| format!("- {}", point.detail.replace('\n', "\n  ")))
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            ),
-            ..OpenPoint::default()
-        });
-        points.extend(coordinator);
-    }
-    points
+        .collect()
 }
 
 /// The top-level bullets of the Needs you and Open questions sections, each with the lines under it;
@@ -460,24 +426,6 @@ mod tests {
     }
 
     #[test]
-    fn a_card_does_not_say_its_title_twice() {
-        let says = |bullet: &str| {
-            open_points(&format!("❓ **Needs you:**\n- {bullet}"), REPO)[0]
-                .explanation()
-                .to_string()
-        };
-        assert_eq!(
-            says("**Are the photos sharp?** The blue one is dark."),
-            "The blue one is dark."
-        );
-        assert_eq!(says("Approve the release."), "");
-        assert_eq!(
-            says("**Phone:** should it get a switch?"),
-            "**Phone:** should it get a switch?"
-        );
-    }
-
-    #[test]
     fn what_the_coordinator_must_do_is_marked_as_theirs() {
         let points = open_points(
             "❓ **Needs you:**\n- **PM:** run the release step.\n- Coordinator: wake this thread.\n- Approve the rule when your coordinator proposes it.",
@@ -490,17 +438,6 @@ mod tests {
                 .collect::<Vec<_>>(),
             [true, true, false]
         );
-    }
-
-    #[test]
-    fn a_long_list_ends_in_one_card_for_the_rest() {
-        let reply = (1..=7).fold("❓ **Needs you:**\n".to_string(), |text, number| {
-            format!("{text}- Check thing number {number}\n")
-        });
-        let points = open_points(&reply, REPO);
-        assert_eq!(points.len(), MAX_CARDS);
-        assert_eq!(points[3].title, "4 more points: Check thing number 4");
-        assert!(points[3].detail.contains("Check thing number 7"));
     }
 
     #[test]

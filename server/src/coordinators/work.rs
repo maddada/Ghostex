@@ -59,9 +59,6 @@ const RECHECK_WAITING_DAYS: i64 = 2;
 /// A Later item with no running thread that the coordinator has not touched for this long is
 /// named in `item list --check` and `status` until it does (`parked_reason`).
 const RECHECK_PARKED_DAYS: i64 = 3;
-/// A Waiting item waiting on a question (`--on Q<n>`) with no answer for this long moves into
-/// Needs you so the user's own request does not stay hidden in Waiting (Card 5).
-const QUESTION_WAIT_ESCALATE_HOURS: i64 = 24;
 /// Where the delivery events are kept (the `metadata` table): `{projectId: {kind: Delivery}}`.
 const DELIVERIES_KEY: &str = "coordinatorDeliveries";
 
@@ -229,7 +226,7 @@ fn record_delivery(
     Ok(())
 }
 
-fn parse_time(at: &str) -> Option<DateTime<Utc>> {
+pub(super) fn parse_time(at: &str) -> Option<DateTime<Utc>> {
     DateTime::parse_from_rfc3339(at)
         .ok()
         .map(|at| at.with_timezone(&Utc))
@@ -345,6 +342,10 @@ pub struct WorkWait {
     /// Optional repeat interval for recurring chores (`7d`, `14d`, `30d`, `1d`), "" for one-off.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub every: String,
+    /// A wait on a question that is over: `answered` or `gone` (question_waits.rs), "" while it
+    /// holds.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub over: String,
 }
 
 /// Parses a repeat interval (`--every 7d`, `1w`, `daily`, `weekly`, `biweekly`, `monthly`) into
@@ -1213,7 +1214,7 @@ pub struct WorkContext<'a> {
     published_tags: HashMap<String, bool>,
     /// The events that happened for the coordinator's project (`item delivered`).
     deliveries: ProjectDeliveries,
-    /// Current clock used for due-date checks and 24h unanswered question escalation.
+    /// Current clock used for due-date checks and questions waited on for a day.
     now: DateTime<Utc>,
     /// gxserver state directory used to inspect stored Live pages (title, answered/retired status).
     gxserver_state_dir: Option<PathBuf>,
@@ -1365,6 +1366,13 @@ impl<'a> WorkContext<'a> {
         })
     }
 
+    /// Whether a line of work has waited a day on the question `tag`.
+    fn waited_a_day_on(&self, tag: &str) -> bool {
+        self.items
+            .iter()
+            .any(|item| super::question_waits::waited_a_day_on(item, tag, self.now))
+    }
+
     fn item(&self, reference: &str) -> Option<&'a WorkItem> {
         let number = item_number_of(reference)?;
         self.items.iter().find(|item| item.number == number)
@@ -1392,7 +1400,9 @@ impl<'a> WorkContext<'a> {
         } else if let Some(tag) = question_tag(&wait.on) {
             out["kind"] = json!("ask");
             out["label"] = json!("your answer");
-            if let Some((_, ask)) = self.ask(&tag) {
+            if !wait.over.is_empty() {
+                out["open"] = json!(false);
+            } else if let Some((_, ask)) = self.ask(&tag) {
                 out["open"] = json!(ask.is_open());
             } else if let Some(settled) = self.chat_tags.get(&tag) {
                 // A question the chat asked (a page, a form): it clears once the user answers it.
@@ -1461,7 +1471,7 @@ pub fn item_number_of(reference: &str) -> Option<i64> {
 }
 
 /// `Q12` as a question tag, uppercased.
-fn question_tag(word: &str) -> Option<String> {
+pub(super) fn question_tag(word: &str) -> Option<String> {
     let word = word.trim();
     let digits = word.strip_prefix(['Q', 'q'])?;
     (!digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit())).then(|| format!("Q{digits}"))
@@ -2022,12 +2032,6 @@ pub fn derive(item: &WorkItem, context: &WorkContext<'_>) -> (&'static str, Valu
     }
     if item.status == "waiting" {
         let waits: Vec<Value> = item.waits.iter().map(|wait| context.wait(wait)).collect();
-        // CDXC:Coordinators 2026-12-06 DECISION (work-items review Card 5):
-        // A wait on a question (`--on Q<n>`) unanswered for 24 hours moves out of Waiting into
-        // Needs you so the user's own request is never buried as the coordinator's wait.
-        if escalated_question_wait(item, &waits, context.now).is_some() {
-            return ("needs", you());
-        }
         match waits.iter().find(|wait| wait["open"] == true) {
             Some(wait) => {
                 let owner = match wait["kind"].as_str() {
@@ -2114,7 +2118,7 @@ pub fn parse_answers(answers: &str) -> Vec<Value> {
 /// `item ask --answers "Too small to read, simplify it,Looks fine"` made three buttons of two
 /// answers. An answer may hold a comma: the repeatable `--answer` flag takes it as is, and
 /// `--answers` takes `\,`; both are stored with the comma escaped.
-fn split_answers(answers: &str) -> Vec<String> {
+pub(super) fn split_answers(answers: &str) -> Vec<String> {
     split_answers_spaced(answers)
         .into_iter()
         .map(|(answer, _)| answer)
@@ -2373,7 +2377,14 @@ pub fn item_value(item: &WorkItem, context: &WorkContext<'_>, history: usize) ->
             "total": shown_steps.len(),
             "rows": shown_steps.iter().map(|step| json!({ "text": step.text, "done": step.done, "at": step.at })).collect::<Vec<_>>(),
         },
-        "asks": item.asks.iter().map(ask_value).collect::<Vec<_>>(),
+        "asks": item.asks.iter().map(|ask| {
+            let mut out = ask_value(ask);
+            // Back after a day as a reminder, with its own choices (question_waits.rs).
+            if ask.is_open() && !ask.is_snoozed(context.now) && context.waited_a_day_on(&ask.tag) {
+                out["reminder"] = json!(true);
+            }
+            out
+        }).collect::<Vec<_>>(),
         "waits": if status != "dropped" && (status == "waiting" || item.status == "waiting") {
             let mut waits: Vec<Value> = item.waits.iter().map(|wait| context.wait(wait)).collect();
             if waits.is_empty() && status == "waiting" {
@@ -2393,15 +2404,6 @@ pub fn item_value(item: &WorkItem, context: &WorkContext<'_>, history: usize) ->
         "threads": item.threads.iter().map(|thread| thread_value(thread, context.thread(thread))).collect::<Vec<_>>(),
         "history": item.history.iter().rev().take(history).rev().collect::<Vec<_>>(),
     });
-    if item.status == "waiting" && status == "needs" {
-        let evaluated = out["waits"].as_array().cloned().unwrap_or_default();
-        if let Some(tag) = escalated_question_wait(item, &evaluated, context.now) {
-            out["escalatedAsk"] = json!(tag);
-            // Only a reminder of a question the user already has: every Inbox draws its row with a
-            // clock (CDXC:Coordinators 2026-12-07 at `session_needs_you::REMINDER_KIND`).
-            out["reminder"] = json!(true);
-        }
-    }
     // Every wait it had is over and one was an event that has happened: delivered, for the
     // coordinator to check and finish (`idle_notice`). Never flag dropped items (W90, Card 5).
     if item.status == "waiting" && status != "waiting" && status != "dropped" {
@@ -2625,26 +2627,6 @@ fn checked_at(item: &WorkItem) -> &str {
         }
         _ => item.updated_at.as_str(),
     }
-}
-
-/// First open question wait (`--on Q<n>`) that has been unanswered for at least
-/// `QUESTION_WAIT_ESCALATE_HOURS` (24h).
-fn escalated_question_wait(
-    item: &WorkItem,
-    evaluated: &[Value],
-    now: DateTime<Utc>,
-) -> Option<String> {
-    let threshold = chrono::Duration::hours(QUESTION_WAIT_ESCALATE_HOURS);
-    item.waits
-        .iter()
-        .zip(evaluated.iter())
-        .find_map(|(raw, value)| {
-            if value["open"] != true || value["kind"] != "ask" {
-                return None;
-            }
-            let since = parse_time(&raw.since)?;
-            (now.signed_duration_since(since) >= threshold).then(|| raw.on.clone())
-        })
 }
 
 /// The most overdue `--until` date among `item.waits`, if due today (`0`) or past due (`>= 1`).
@@ -3655,6 +3637,7 @@ pub fn attach_page_link_to_thread_item(
                     until: String::new(),
                     since: now.clone(),
                     every: String::new(),
+                    over: String::new(),
                 });
             }
             item.record("wait", "Waiting on your answer", &now);
@@ -3688,6 +3671,7 @@ pub fn attach_page_link_to_thread_item(
                     until: String::new(),
                     since: now.clone(),
                     every: String::new(),
+                    over: String::new(),
                 });
                 true
             } else {
@@ -4258,7 +4242,7 @@ fn finished_before_asks(item: &WorkItem) -> bool {
 
 /// After an ask settles: an item that was only waiting on the user (Needs you by the
 /// coordinator's word) is finished once nothing is asked any more, as an answered board card was.
-fn finish_if_only_asking(item: &mut WorkItem, at: &str) {
+pub(super) fn finish_if_only_asking(item: &mut WorkItem, at: &str) {
     if item.status == "needs"
         && (item.threads.is_empty() || finished_before_asks(item))
         && !item.asks.is_empty()
@@ -4902,6 +4886,15 @@ pub fn handle_work_request(
                 {
                     return Err(bad(refusal));
                 }
+                if let Some(refusal) = super::card_words::card_words_refusal(
+                    &words,
+                    &detail,
+                    links_chat_question
+                        || free_text
+                        || super::card_words::has_choices(&answers),
+                ) {
+                    return Err(bad(refusal));
+                }
                 let command = param_text(params, "command").unwrap_or_default();
                 if let Some(refusal) =
                     crate::session_needs_you::paste_refusal(&words, &detail, &command, &answers)
@@ -5038,6 +5031,7 @@ pub fn handle_work_request(
                     until: until.clone(),
                     since: now.clone(),
                     every: every.clone(),
+                    over: String::new(),
                 });
             }
             for wait in &on {
@@ -5095,6 +5089,7 @@ pub fn handle_work_request(
                         until: until.clone(),
                         since: now.clone(),
                         every: every.clone(),
+                        over: String::new(),
                     });
                 } else if is_bare_item_ref(wait) {
                     let target_num = item_number_of(wait)
@@ -5125,6 +5120,7 @@ pub fn handle_work_request(
                         until: until.clone(),
                         since: now.clone(),
                         every: every.clone(),
+                        over: String::new(),
                     });
                 } else if let Some(kind) = wait_event(wait) {
                     parsed_waits.push(WorkWait {
@@ -5132,6 +5128,7 @@ pub fn handle_work_request(
                         until: until.clone(),
                         since: now.clone(),
                         every: every.clone(),
+                        over: String::new(),
                     });
                 } else if wait.trim().eq_ignore_ascii_case("date") {
                     if until.is_empty() {
@@ -5144,6 +5141,7 @@ pub fn handle_work_request(
                         until: until.clone(),
                         since: now.clone(),
                         every: every.clone(),
+                        over: String::new(),
                     });
                 } else if is_valid_until(wait) {
                     parsed_waits.push(WorkWait {
@@ -5151,6 +5149,7 @@ pub fn handle_work_request(
                         until: wait.trim().to_string(),
                         since: now.clone(),
                         every: every.clone(),
+                        over: String::new(),
                     });
                 } else {
                     // CDXC:Coordinators 2026-12-06 DECISION (work-items review Card 5):
@@ -5413,6 +5412,7 @@ pub fn handle_work_request(
                     until: next_due.clone(),
                     since: now.clone(),
                     every: norm.clone(),
+                    over: String::new(),
                 }];
                 item.record(
                     "wait",

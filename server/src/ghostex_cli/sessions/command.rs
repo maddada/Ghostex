@@ -104,6 +104,9 @@ pub(crate) fn mobile_summary_value(flags: &Flags, write_cache: bool) -> CliResul
     }
     insert_pinned_sidebar_order_capability(&mut merged);
     insert_built_in_features(&mut merged);
+    if flags.truthy("flowLanes") {
+        insert_flow_lanes(&mut merged, &Value::Object(settings), flags);
+    }
     Ok(Value::Object(merged))
 }
 

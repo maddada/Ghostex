@@ -144,7 +144,6 @@ pub(super) fn question_rows(state: &ChatState, now_ms: i64) -> Vec<BoardRow> {
                         asked_before: String::new(),
                         requests: Value::Null,
                         children: Value::Null,
-                        escalated_ask: String::new(),
                         unpasted_page: unpasted,
                     },
                 )
