@@ -503,6 +503,59 @@ pub fn named<'a>(text: &str, targets: &'a [Target]) -> Option<&'a Target> {
     lead(&projects.1)
 }
 
+/// The most words a name is taken apart into: "Ghost X P M".
+const APART: usize = 5;
+/// Fewer consonants than this sound like too many things.
+const LEAST_SOUNDS: usize = 4;
+
+/// The chats whose name, or whose project's, sounds like what the user says right after "send this
+/// to…" or "tell…", when no name is there as it is written: "Kiwi Make" for Kiwimake, "cost XPM" for
+/// Ghostex PM. The best fits only, by their place in `targets`; a project's name means its
+/// coordinators.
+pub fn sounds_like(text: &str, targets: &[Target]) -> Vec<usize> {
+    let said = words(text);
+    let mut best: (usize, usize, Vec<usize>) = (usize::MAX, 0, Vec::new());
+    for at in (0..said.len()).filter(|at| addressed(&said[..*at])) {
+        for count in 1..=APART.min(said.len() - at) {
+            let joined: String = said[at..at + count]
+                .iter()
+                .map(|word| word.letters.as_str())
+                .collect();
+            let heard = sounds(&joined);
+            for (index, target) in targets.iter().enumerate() {
+                let project = target.coordinator.then(|| target.project.clone());
+                let led = target.main.then(|| format!("{} pm", target.project));
+                for name in [Some(target.title.clone()), project, led]
+                    .into_iter()
+                    .flatten()
+                {
+                    let name = letters(&name).concat();
+                    let sounded = sounds(&name);
+                    let off = if joined == name {
+                        0
+                    } else if sounded.len() < LEAST_SOUNDS || heard.is_empty() {
+                        continue;
+                    } else {
+                        // One sound off in a long name is a slip, in a short one another word.
+                        let off = distance(&heard, &sounded);
+                        if off > usize::from(sounded.len() > 6) {
+                            continue;
+                        }
+                        1 + off
+                    };
+                    let better = off < best.0 || off == best.0 && sounded.len() > best.1;
+                    if better {
+                        best = (off, sounded.len(), vec![index]);
+                    } else if (off, sounded.len()) == (best.0, best.1) && !best.2.contains(&index) {
+                        best.2.push(index);
+                    }
+                }
+            }
+        }
+    }
+    best.2
+}
+
 fn longest<'a>(
     targets: &'a [Target],
     length: impl Fn(&Target) -> Option<usize>,
