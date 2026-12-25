@@ -1,6 +1,8 @@
-//! What is on the ground around the islands in the overview: each strip's name over it.
+//! What is on the ground around the islands: in the overview each strip's name over it, and the name of
+//! a strip as it comes into view.
 
-use ghostex_islands_core::{Frame, Rect, RowFrame};
+use ghostex_islands_core::metrics::HEADER_H;
+use ghostex_islands_core::{Frame, Rect, RowFrame, geom::lerp};
 use gpui::{
     AnyElement, Corners, Div, Hsla, IntoElement as _, ParentElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
@@ -41,14 +43,13 @@ fn text(words: impl Into<String>, size: f32, color: Hsla) -> Div {
 }
 
 impl IslandsStage {
-    /// The overview's names, over the islands.
-    pub(super) fn lane_names(&self, frame: &Frame) -> Vec<AnyElement> {
+    /// Over the islands: the overview's names, and the name of a strip just gone to.
+    pub(super) fn lane_names(&self, frame: &Frame, window: &Window) -> Vec<AnyElement> {
         // They come with the last half of the way out, when there is room for them.
         let shown = ((frame.overview - 0.4) / 0.6).clamp(0.0, 1.0);
         let named = frame.rows.iter().filter(|_| shown > 0.0);
-        named
-            .filter_map(|row| self.lane_label(row, shown))
-            .collect()
+        let names = named.filter_map(|row| self.lane_label(row, shown));
+        names.chain(self.arrived(frame, window)).collect()
     }
 
     fn lane_label(&self, row: &RowFrame, shown: f32) -> Option<AnyElement> {
@@ -69,6 +70,31 @@ impl IslandsStage {
         Some(
             label
                 .child(text(name.to_string(), TEXT, color))
+                .into_any_element(),
+        )
+    }
+
+    /// Which lane this is now, for a moment, at the top of the strip.
+    fn arrived(&self, frame: &Frame, window: &Window) -> Option<AnyElement> {
+        let (lane, shown) = frame.arrived?;
+        let name = lane_name(self.scene.lanes.get(lane)?);
+        let view = self.scene.view();
+        let y = view.y + HEADER_H + lerp(4.0, 12.0, shown);
+        let ink = Hsla::from(chrome_ink());
+        let card = floating(div().relative(), 10.0, window)
+            .border_color(ink.opacity(0.14))
+            .h(px(32.0))
+            .max_w(px(view.w * 0.6))
+            .px(px(16.0))
+            .flex()
+            .items_center()
+            .child(text(name.to_string(), 13.5, titlebar_active_text_color()).relative());
+        Some(
+            at(Rect::new(view.x, y, view.w, 32.0))
+                .flex()
+                .justify_center()
+                .opacity(shown)
+                .child(card)
                 .into_any_element(),
         )
     }

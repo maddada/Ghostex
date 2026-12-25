@@ -220,7 +220,7 @@ impl IslandsStage {
                     .border_color(ink.opacity(0.75)),
             );
         }
-        strip = strip.children(self.lane_names(&frame));
+        strip = strip.children(self.lane_names(&frame, window));
         if let Some(ghost) = &frame.ghost {
             strip = strip.child(self.ghost(ghost, window));
         }
