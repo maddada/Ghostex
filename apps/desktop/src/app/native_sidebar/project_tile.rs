@@ -16,7 +16,7 @@ use serde_json::Value;
 use std::sync::Arc;
 
 /// The slot of a project's icon in a row, at the sidebar's own size.
-const ROW_SIZE: f32 = 16.0;
+pub(super) const ROW_SIZE: f32 = 16.0;
 
 /// What a project shows when it does not show the first letter of its name.
 #[derive(Clone, Debug)]

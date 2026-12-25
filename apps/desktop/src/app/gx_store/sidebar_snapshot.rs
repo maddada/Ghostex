@@ -426,6 +426,10 @@ pub(super) fn snapshot_from_view(
                     hidden: space.hidden,
                     joined_workspace: space.joined_workspace.clone(),
                     logo: space.logo.clone(),
+                    logo_is_project: space
+                        .first_project
+                        .as_ref()
+                        .is_some_and(|project| project.icon_data_url.is_some()),
                 },
             )
             .collect(),

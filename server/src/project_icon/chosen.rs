@@ -132,7 +132,7 @@ fn picture(url: &str) -> Result<String, DomainStateError> {
     if square && url.len() <= SMALL_PICTURE_CHARS && ghostex_gx_protocol::is_space_logo(url) {
         return Ok(url.to_string());
     }
-    super::pictures::small_png(&bytes)
+    super::pictures::small_chosen_png(&bytes)
         .map(|png| png_url(&png))
         .filter(|url| url.len() as u64 <= super::MAX_PROJECT_ICON_BYTES * 3 / 2)
         .ok_or_else(unusable)

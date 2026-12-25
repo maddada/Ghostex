@@ -14,6 +14,7 @@
 
 use std::time::Duration;
 
+use crate::app::window::quick_access::model::QuickAccessUpdate as WindowUpdate;
 use chrono::TimeZone;
 use ghostex_gx_core::{
     MachineId, QuickAccessClock, QuickAccessContext, QuickAccessController, QuickAccessEffect,
@@ -279,7 +280,12 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         match serde_json::from_value(update.to_json()) {
-            Ok(update) => self.apply_native_quick_access_update(update, cx),
+            Ok(mut update) => {
+                if let WindowUpdate::Snapshot(snapshot) = &mut update {
+                    self.gx_store_draw_chosen_tiles(snapshot);
+                }
+                self.apply_native_quick_access_update(update, cx)
+            }
             Err(error) => crate::support_logs::append(
                 crate::support_logs::GpuiSupportLog::SidebarRefresh,
                 "gpui.quickAccess.invalidSnapshot",

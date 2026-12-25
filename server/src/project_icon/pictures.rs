@@ -11,10 +11,15 @@ const LARGE_PNG_BYTES: usize = 24 * 1024;
 const MAX_DECODE_SIDE: u32 = 4096;
 const MAX_DECODE_ALLOC: u64 = 96 * 1024 * 1024;
 
-/// `bytes` (PNG, JPEG, WebP or GIF) as a square PNG: a photo filling it, cut at its longer ends, and
-/// a see-through picture fitted whole inside it (CDXC:Icons 2026-12-25 in
-/// apps/desktop/src/app/native_sidebar/project_tile.rs).
+/// `bytes` (PNG, JPEG, WebP or GIF) fitted whole inside a square PNG.
 pub(super) fn small_png(bytes: &[u8]) -> Option<Vec<u8>> {
+    shrunk(&reader(bytes)?.decode().ok()?.into_rgba8())
+}
+
+/// The same for a picture the user chose: a photo fills the square, cut at its longer ends
+/// (CDXC:Icons 2026-12-25 in apps/desktop/src/app/native_sidebar/project_tile.rs). A see-through
+/// picture is fitted whole.
+pub(super) fn small_chosen_png(bytes: &[u8]) -> Option<Vec<u8>> {
     let mut picture = reader(bytes)?.decode().ok()?.into_rgba8();
     if picture.pixels().all(|pixel| pixel.0[3] == u8::MAX) {
         let (width, height) = picture.dimensions();
@@ -22,9 +27,13 @@ pub(super) fn small_png(bytes: &[u8]) -> Option<Vec<u8>> {
         let (left, top) = ((width - side) / 2, (height - side) / 2);
         picture = image::imageops::crop_imm(&picture, left, top, side, side).to_image();
     }
-    let png = square_png(&picture, SIDE)?;
+    shrunk(&picture)
+}
+
+fn shrunk(picture: &image::RgbaImage) -> Option<Vec<u8>> {
+    let png = square_png(picture, SIDE)?;
     match png.len() > LARGE_PNG_BYTES {
-        true => square_png(&picture, PHOTO_SIDE),
+        true => square_png(picture, PHOTO_SIDE),
         false => Some(png),
     }
 }

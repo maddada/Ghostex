@@ -15,7 +15,7 @@ use super::palette::{
     QUICK_ACCESS_ROW_HEIGHT, QUICK_ACCESS_ROW_PADDING_X, QUICK_ACCESS_ROW_RADIUS,
     QuickAccessPalette, hsla, parse_css_color,
 };
-use crate::app::native_sidebar::project_tile::project_picture;
+use crate::app::native_sidebar::project_tile::{glass_tile, project_picture};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, HighlightStyle, InteractiveElement as _,
@@ -115,6 +115,7 @@ fn glyph_tile(p: &QuickAccessPalette, icon: &QuickAccessIcon) -> AnyElement {
 fn project_glyph(p: &QuickAccessPalette, icon: &QuickAccessIcon) -> AnyElement {
     let picture = match icon {
         QuickAccessIcon::Image { url } => crate::app::native_sidebar::images::sidebar_image(url),
+        QuickAccessIcon::Tile { tile } => return glass_tile(Some(tile), "", p.light, 22.0),
         _ => None,
     };
     match picture {

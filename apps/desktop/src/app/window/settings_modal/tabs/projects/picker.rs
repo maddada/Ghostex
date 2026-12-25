@@ -34,8 +34,17 @@ const ICON_BRANCH: &str = "modals/create-worktree/git-branch.svg";
 const ICON_SIZE: f32 = 16.0;
 
 /// A project's sidebar icon, or a folder when it has none.
-fn project_icon(p: &SettingsPalette, icon_data_url: Option<&str>) -> AnyElement {
-    if let Some(image) = icon_data_url.and_then(|url| crate::data_url_image::image(url, false)) {
+fn project_icon(p: &SettingsPalette, project: &ProjectItem) -> AnyElement {
+    if let Some(tile) = &project.icon_tile {
+        return crate::app::native_sidebar::project_tile::glass_tile(
+            Some(tile),
+            &project.name,
+            p.light,
+            ICON_SIZE,
+        );
+    }
+    let picture = project.icon_data_url.as_deref();
+    if let Some(image) = picture.and_then(|url| crate::data_url_image::image(url, false)) {
         return crate::app::native_sidebar::project_tile::project_picture(
             image, p.light, ICON_SIZE,
         );
@@ -161,7 +170,7 @@ pub(super) fn project_picker(
                 cx.notify();
             }),
         )
-        .child(project_icon(&p, selected.icon_data_url.as_deref()))
+        .child(project_icon(&p, selected))
         .child(line_with_path(
             "projects-selector-trigger-label".into(),
             trigger_label,
@@ -187,7 +196,7 @@ pub(super) fn project_picker(
             let mut content = Vec::new();
             match row.kind {
                 RowKind::Project => {
-                    content.push(project_icon(&p, project.icon_data_url.as_deref()));
+                    content.push(project_icon(&p, project));
                     content.push(line_with_path(
                         SharedString::from(format!("projects-selector-path-{}", row.index)),
                         project.name.clone(),

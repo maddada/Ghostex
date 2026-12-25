@@ -11,13 +11,16 @@
 use ghostex_gx_core::{
     ChangeSummary, HotkeyPlatformWire, MachineId, QuickAccessData, QuickAccessOpenTarget,
     QuickAccessRunState, QuickAccessStoreGroup, SidebarViewModel, project_sidebar_icon_data_url,
-    project_sidebar_icon_tile, quick_access_store_groups,
+    quick_access_store_groups,
 };
 use serde_json::Value;
 
 use crate::GhostexGpuiApp;
 use crate::app::helpers::gpui_visible_open_targets_from_current_settings;
 use crate::app::model::GpuiSidebarCommandRunState;
+use crate::app::window::quick_access::model::{
+    QuickAccessIcon, QuickAccessRow, QuickAccessSnapshot,
+};
 
 impl GhostexGpuiApp {
     /// The store as Quick Access reads it, at `now_ms`.
@@ -187,11 +190,27 @@ impl GhostexGpuiApp {
             else {
                 continue;
             };
-            if let Some(tile) = project_sidebar_icon_tile(machine, &project_id) {
-                project["icon"] = tile.to_icon();
-                project["iconDataUrl"] = Value::Null;
-            } else if let Some(url) = project_sidebar_icon_data_url(machine, &project_id) {
+            if let Some(url) = project_sidebar_icon_data_url(machine, &project_id) {
                 project["iconDataUrl"] = Value::String(url);
+            }
+        }
+    }
+
+    /// Draws a chosen letter or icon on the glass itself, where a row has the stored picture of it.
+    pub(crate) fn gx_store_draw_chosen_tiles(&self, snapshot: &mut QuickAccessSnapshot) {
+        for row in snapshot.groups.iter_mut().flat_map(|group| &mut group.rows) {
+            let (QuickAccessRow::Project { icon, .. }
+            | QuickAccessRow::Prompt {
+                project_icon: icon, ..
+            }) = row
+            else {
+                continue;
+            };
+            let QuickAccessIcon::Image { url } = icon else {
+                continue;
+            };
+            if let Some(tile) = self.gx_store_tile_of_picture(url) {
+                *icon = QuickAccessIcon::Tile { tile };
             }
         }
     }
