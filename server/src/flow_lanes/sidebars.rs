@@ -51,7 +51,9 @@ pub fn list_from_sidebars(
     flow_list(
         core.presentation(),
         &list_inputs,
-        views.iter().map(|(machine, model)| (machine, model.view())),
+        views
+            .iter()
+            .map(|(machine, model)| (machine, model.view(), None)),
         document,
         &Default::default(),
         // The lanes of 14.2.0 and older hold every copy of a repository.

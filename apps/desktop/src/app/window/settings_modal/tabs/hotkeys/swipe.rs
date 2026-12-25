@@ -9,6 +9,7 @@ use super::super::super::fields::{
 use super::super::super::palette::SettingsPalette;
 use super::super::super::search::{SectionSearch, should_show_setting};
 use super::HotkeysTab;
+use ghostex_settings_catalog::key_icons::is_key_word;
 use ghostex_settings_catalog::{Platform, hotkey_label, swipe_keys};
 use gpui::{AnyElement, Context, Window};
 use serde_json::{Value, json};
@@ -47,12 +48,16 @@ impl HotkeysTab {
                 let default = default.and_then(Value::as_str).unwrap_or_default();
                 page.take_swipe_keys(key, default.to_string(), cx);
             });
-            // Each choice is its icons, then the keys in words.
+            // Each choice is its icons, then the keys in words, unless the icons are the words already.
             let mut options = row.options;
             for option in &mut options {
                 if option.value != swipe_keys::OFF {
                     let icons = hotkey_label(&option.value, platform);
-                    option.label = format!("{icons}  {}", option.label.replace('+', " "));
+                    option.label = if icons.chars().all(is_key_word) {
+                        icons
+                    } else {
+                        format!("{icons}  {}", option.label.replace('+', " "))
+                    };
                 }
             }
             let drawn = select_field(

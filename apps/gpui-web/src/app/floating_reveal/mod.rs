@@ -91,7 +91,7 @@ impl GhostexGpuiApp {
         None
     }
 
-    fn web_open_floating_reveal(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn web_open_floating_reveal(&mut self, cx: &mut Context<Self>) {
         self.web_reveal.generation += 1;
         if self.web_reveal.open || !self.web_reveal_available() {
             return;

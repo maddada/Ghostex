@@ -77,7 +77,7 @@ pub use list::{
 };
 pub use machines::{
     flow_input, flow_lane_groups, flow_lane_projects, flow_list, flow_worktree_parent,
-    FlowMachineInput,
+    FlowMachineInput, FlowView,
 };
 pub use phone::FlowPhoneLanes;
 pub use project_groups::group_lane_id;
