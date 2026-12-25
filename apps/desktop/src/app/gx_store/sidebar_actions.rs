@@ -20,7 +20,7 @@ use gpui::ClipboardItem;
 use serde_json::{Value, json};
 
 use crate::GhostexGpuiApp;
-use crate::app::helpers::gpui_copy_to_clipboard;
+use crate::app::helpers::{gpui_copy_named_to_clipboard, gpui_copy_to_clipboard};
 use crate::app::window::toast::{GpuiAppToastAction, gpui_app_toast_from_bridge_message};
 
 /// What this app run did with the actions the store owns. Memory only; the record lines are built
