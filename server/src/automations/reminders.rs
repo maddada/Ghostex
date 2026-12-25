@@ -268,6 +268,54 @@ pub(super) fn add_reminder(
     Ok(record)
 }
 
+/// `(message, due at)` of what is still to come in a chat that moves to another computer
+/// (joined_chat/open_asks.rs).
+pub(crate) fn pending_reminders(
+    db: &Connection,
+    project_id: &str,
+    session_id: &str,
+) -> Result<Vec<(String, String)>, DomainStateError> {
+    Ok(
+        read_reminders_for_session(db, project_id, session_id, false)?
+            .into_iter()
+            .map(|reminder| (reminder.message, reminder.due_at))
+            .collect(),
+    )
+}
+
+pub(crate) fn add_moved_reminder(
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+    project_id: &str,
+    session_id: &str,
+    message: &str,
+    due_at: &str,
+) -> Result<(), DomainStateError> {
+    let due_at = DateTime::parse_from_rfc3339(due_at)
+        .map_err(|_| DomainStateError::bad_request("A reminder of the chat has no time."))?
+        .with_timezone(&Utc);
+    add_reminder(db, repository, project_id, session_id, message, due_at).map(|_| ())
+}
+
+/// The chat's reminders fire on the computer it went to.
+pub(crate) fn let_go_of_reminders(
+    db: &Connection,
+    project_id: &str,
+    session_id: &str,
+    computer: &str,
+) -> Result<(), DomainStateError> {
+    for reminder in read_reminders_for_session(db, project_id, session_id, false)? {
+        settle_reminder(
+            db,
+            &reminder.id,
+            "cancelled",
+            None,
+            Some(&format!("Moved to {computer} with its chat.")),
+        )?;
+    }
+    Ok(())
+}
+
 /// Cancels a pending reminder. A reminder that already fired or was cancelled is refused.
 pub(super) fn cancel_reminder(
     db: &Connection,
@@ -419,6 +467,14 @@ impl AutomationRuntime {
                 code: "targetRetired",
                 message: "The session that set this reminder is retired with no open successor, so it was not woken.".to_string(),
             });
+        }
+        // Its chat moved to another computer without it, as every move did in 14.2.0.
+        if let Some(refusal) = repository
+            .get_session(&reminder.project_id, &reminder.session_id)?
+            .as_ref()
+            .and_then(crate::joined_chat::moved_away::wake_refusal)
+        {
+            return Err(DomainStateError::bad_request(refusal));
         }
         // The session is still there (running, idle or asleep): queue it like a chat message.
         let mut target = repository

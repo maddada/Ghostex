@@ -3,8 +3,8 @@
 //! 2026-10-14 note in server/src/agent_message_deliveries.rs.
 //!
 //! CDXC:SessionChat 2026-10-14 WHY:
-//! "Not sent" follows the rule the orchestrator's "did not reach it" report uses (coordinator_runtime.rs `pending_delivery`, the same constants): only once the message is a minute old and the recipient has sat idle without it for twenty seconds, never while it works, waits on a question or holds the message in its queue, and never before its transcript can be read. A queue row that failed is Not sent with that row's reason.
-//! SEE-ALSO: server/src/server/coordinator_runtime.rs (the orchestrator's report), server/src/coordinators/delivery.rs (the transcript match).
+//! "Not sent" follows the rule the orchestrator's "did not reach it" report uses (coordinator_runtime/pending_message.rs `pending_delivery`, the same constants): only once the message is a minute old and the recipient has sat idle without it for twenty seconds, never while it works, waits on a question or holds the message in its queue, and never before its transcript can be read. A queue row that failed is Not sent with that row's reason.
+//! SEE-ALSO: server/src/server/coordinator_runtime/ (the orchestrator's report), server/src/coordinators/delivery.rs (the transcript match).
 
 use super::*;
 

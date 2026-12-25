@@ -6,7 +6,7 @@
 //! GitHub #678's reporter ran a watcher every 5 minutes that read every session a lead started and
 //! told the lead when one stopped without reporting; it saw "stopped" only, about 10 minutes late.
 //! gxserver already knows each session's state, so it watches and the lead only wakes for a report,
-//! as the coordinator supervisor does for threads (coordinator_runtime.rs). It is kept apart from
+//! as the coordinator supervisor does for threads (coordinator_runtime/). It is kept apart from
 //! that supervisor on purpose: a linked session is an ordinary session (no Mark Done, no board, no
 //! relayed cards, no nudges from here; the sidebar-wide stuck watch keeps its red dot), and only a
 //! turn the lead started is reported (`owedSince`, set when the lead's own send reached it), so the

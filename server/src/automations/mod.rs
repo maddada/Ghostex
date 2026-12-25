@@ -31,6 +31,7 @@ use precheck::run_precheck;
 pub(crate) use precheck::{normalize_precheck, precheck_sentence, CALENDAR_TOOL, MAIL_TOOL};
 use records::*;
 use reminders::*;
+pub(crate) use reminders::{add_moved_reminder, let_go_of_reminders, pending_reminders};
 use report_to::*;
 pub(crate) use report_to::{
     automation_reports_to_of, live_session_title, AUTOMATION_REPORTS_TO_KEY,

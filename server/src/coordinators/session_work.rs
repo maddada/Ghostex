@@ -185,7 +185,7 @@ const REBUILD_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
 /// asked: it tells the extension API's listeners their sessions changed (`sessionsChanged`).
 static SUMMARY_CHANGES: Mutex<Vec<SessionKey>> = Mutex::new(Vec::new());
 
-/// Takes the sessions whose work in short changed (server/coordinator_runtime.rs).
+/// Takes the sessions whose work in short changed (server/coordinator_runtime/).
 pub fn take_summary_changes() -> Vec<SessionKey> {
     SUMMARY_CHANGES
         .lock()
