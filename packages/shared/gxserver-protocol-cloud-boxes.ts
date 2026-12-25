@@ -415,6 +415,8 @@ export interface GxserverCloudAgentLogin {
   authUrl?: string;
   detail?: string;
   allowedAt?: string;
+  /** RFC3339: when a Claude account's box token ends, a year after it was made. */
+  endsAt?: string;
 }
 
 export interface GxserverBoxIdleStatus {

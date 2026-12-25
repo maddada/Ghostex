@@ -3,6 +3,10 @@ use crate::*;
 use serde_json::{Value, json};
 use std::time::Duration;
 
+/// gxserver's `BELL_SIGN_IN_PREFIX` and `BELL_BOX_TOKEN_PREFIX`.
+pub(crate) const SIGN_IN_ENDS_PREFIX: &str = "signin:";
+pub(crate) const BOX_TOKEN_ENDS_PREFIX: &str = "boxtoken:";
+
 impl GhostexGpuiApp {
     /// CDXC:Notifications 2026-10-05 DECISION:
     /// User: a banked reset expiry warning has "an action to redeem now / open the usage panel". Opening the row (click, jump key, or its system notification) opens that account's usage panel, where its resets are used, anchored to the bell. An account without a titlebar usage button on this computer has no panel to open, so it opens Settings > Accounts instead.
@@ -11,6 +15,16 @@ impl GhostexGpuiApp {
         account_id: &str,
         cx: &mut gpui::Context<Self>,
     ) {
+        // The reminder before a sign-in or a cloud box token ends (server/src/accounts/sign_in_ends.rs)
+        // opens where a new one is made.
+        if let Some(account_id) = account_id.strip_prefix(SIGN_IN_ENDS_PREFIX) {
+            self.open_gpui_settings_accounts_on(Some(account_id), None, false, None, cx);
+            return;
+        }
+        if account_id.starts_with(BOX_TOKEN_ENDS_PREFIX) {
+            self.open_gpui_settings_tab("cloudBoxes", None, cx);
+            return;
+        }
         let usage = self
             .titlebar_accounts
             .iter()
