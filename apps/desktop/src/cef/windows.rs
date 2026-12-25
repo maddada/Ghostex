@@ -50,8 +50,17 @@ const WM_GHOSTEX_SCHEDULE_PUMP_WORK: u32 = WM_APP + 0x47;
 const PUMP_PLACEHOLDER_DELAY_MS: i64 = i32::MAX as i64;
 /// Matches GhostexGpuiCEFMessagePumpImmediateTimerDelayMs in the macOS shim.
 const PUMP_IMMEDIATE_TIMER_DELAY_MS: i64 = 1000 / 120;
-/// Matches GhostexGpuiCEFMessagePumpMaxTimerDelayMs in the macOS shim.
-const PUMP_MAX_TIMER_DELAY_MS: i64 = 1000 / 30;
+/// Safety cap while CEF is still bootstrapping (`!context_initialized()`), keeping startup latency
+/// identical to the historical 30 Hz cap.
+const PUMP_STARTUP_MAX_TIMER_DELAY_MS: i64 = 1000 / 30;
+/// Steady fallback safety cap while at least one browser page is visible (1 Hz, matching
+/// upstream OpenCode `AWAKE_IDLE_PUMP_DELAY` 866cfb0858). Real CEF work reported through
+/// `on_schedule_message_pump_work(delay_ms)` still wakes immediately or at its exact delay.
+const PUMP_IDLE_MAX_TIMER_DELAY_MS: i64 = 1_000;
+/// Finite fallback safety cap when zero browser pages are visible (~0.03 Hz, matching upstream
+/// OpenCode `DORMANT_IDLE_PUMP_DELAY` 866cfb0858 and honoring CEF 158's periodic
+/// `do_message_loop_work` contract).
+const PUMP_DORMANT_MAX_TIMER_DELAY_MS: i64 = 30_000;
 /// How long CEF may ask for immediate work back to back, each step run straight from the posted
 /// pump message, before one step goes through the timer so paint and input run first.
 const PUMP_IMMEDIATE_BURST: std::time::Duration = std::time::Duration::from_millis(8);
@@ -347,8 +356,15 @@ pub(super) fn schedule_message_pump_work(delay_ms: i64) {
     if should_post {
         *pending_delay_ms = delay_ms;
         PUMP_DISPATCH_PENDING.store(true, Ordering::SeqCst);
-    } else if delay_ms != PUMP_PLACEHOLDER_DELAY_MS {
-        *pending_delay_ms = delay_ms;
+    } else if delay_ms < PUMP_PLACEHOLDER_DELAY_MS {
+        // Keep the earliest real deadline while a pump dispatch message is already in flight so
+        // an immediate (`0`) wake from an IO/renderer thread is never overwritten by a later
+        // delayed timer.
+        if *pending_delay_ms >= PUMP_PLACEHOLDER_DELAY_MS {
+            *pending_delay_ms = delay_ms;
+        } else {
+            *pending_delay_ms = (*pending_delay_ms).min(delay_ms);
+        }
     }
     drop(pending_delay_ms);
     if !should_post {
@@ -792,6 +808,11 @@ pub(super) fn set_native_view_visible(native_view: *mut c_void, visible: bool) {
     unsafe {
         ShowWindow(hwnd, if visible { SW_SHOWNA } else { SW_HIDE });
     }
+    if visible && PUMP_INSTALLED.load(Ordering::SeqCst) {
+        // Revealing a page while the pump was sleeping on a dormant placeholder timer should
+        // transition immediately to the active/idle cadence.
+        schedule_message_pump_work(0);
+    }
 }
 
 /// Not read on Windows: a Code window switch there waits out its fixed hold.
@@ -1054,6 +1075,25 @@ unsafe extern "system" fn pump_window_proc(
     }
 }
 
+/// CDXC:CefRuntime 2026-12-25 WHY:
+/// Clamping `PUMP_PLACEHOLDER_DELAY_MS` to 33 ms kept CEF's external message pump waking the main
+/// thread at 30 Hz forever once CEF started, even when all browser pages were idle or hidden.
+/// Windows child HWNDs receive OS input and paint messages through the main Win32 message loop,
+/// and Chromium calls `on_schedule_message_pump_work(delay_ms)` for all real timers, IPCs, and
+/// frames, so the fallback placeholder cap can safely relax to 1 s while pages are visible and
+/// 30 s when zero pages are visible (adapted from OpenCode commit 866cfb0858).
+fn pump_max_timer_delay_ms() -> i64 {
+    if !super::shell::context_initialized() {
+        return PUMP_STARTUP_MAX_TIMER_DELAY_MS;
+    }
+    let counts = super::shell::pump_page_counts();
+    if counts.visible > 0 {
+        PUMP_IDLE_MAX_TIMER_DELAY_MS
+    } else {
+        PUMP_DORMANT_MAX_TIMER_DELAY_MS
+    }
+}
+
 /// CDXC:CefRuntime 2026-12-12 WHY:
 /// Immediate work (`delay_ms <= 0`) used to wait for an 8 ms `SetTimer`, which Windows rounds up to its timer tick (about 15.6 ms) and delivers only once paint and input are done. Windowless pages run their whole frame loop through this pump (each external BeginFrame and each frame Chromium hands back is a browser-process task on this thread), so pages stayed far below a 240Hz display. Immediate work now runs straight from the posted pump message, as GPUI's own foreground tasks do; after `PUMP_IMMEDIATE_BURST` of back-to-back steps one step takes the timer path so paint and input are not starved.
 fn on_schedule_message_pump_work(hwnd: HWND, delay_ms: i64) {
@@ -1061,7 +1101,7 @@ fn on_schedule_message_pump_work(hwnd: HWND, delay_ms: i64) {
         return;
     }
 
-    if delay_ms == PUMP_PLACEHOLDER_DELAY_MS && PUMP_WORK_PENDING.load(Ordering::SeqCst) {
+    if delay_ms >= PUMP_PLACEHOLDER_DELAY_MS && PUMP_WORK_PENDING.load(Ordering::SeqCst) {
         return;
     }
 
@@ -1088,7 +1128,7 @@ fn on_schedule_message_pump_work(hwnd: HWND, delay_ms: i64) {
     let clamped_delay_ms = if delay_ms <= 0 {
         PUMP_IMMEDIATE_TIMER_DELAY_MS
     } else {
-        delay_ms.min(PUMP_MAX_TIMER_DELAY_MS)
+        delay_ms.min(pump_max_timer_delay_ms())
     };
     PUMP_WORK_PENDING.store(true, Ordering::SeqCst);
     unsafe {
