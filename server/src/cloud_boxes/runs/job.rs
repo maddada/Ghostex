@@ -7,13 +7,14 @@ use std::path::{Component, Path};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
+use ghostex_gx_cloud::agentbox;
 use ghostex_gx_cloud::run_files::holds_a_key;
 use ghostex_gx_protocol::cloud_box::{CloudBoxState, CloudProviderId};
 
 use super::remote::{checksum, JobState, Remote};
 use super::source::{self, Repo};
 use super::store::{self, now_ms, AllowedProject, Answer, Image, Run, RunBox, RunState};
-use super::{boxes, hold::Hold, limits, project};
+use super::{boxes, hold::Hold, limits, project, returned};
 use crate::paths::GxserverPaths;
 use crate::server::AppState;
 
@@ -30,6 +31,8 @@ const LONG_AFTER_MS: i64 = 15 * 1000;
 const AWAKE_MS: i64 = 60 * 60 * 1000;
 /// How long a box may stay silent, past the command's own time, before the run counts as lost.
 const SILENT: Duration = Duration::from_secs(3600);
+/// How long a box that answers may say it still works, after it should have ended the command.
+const OVERDUE: Duration = Duration::from_secs(120);
 
 /// A run a thread works on now.
 pub(super) struct Live {
@@ -97,12 +100,18 @@ pub(super) fn read(paths: &GxserverPaths, run_id: &str) -> Answer<Run> {
 
 /// Checks everything that can refuse a run, records the project as allowed (its card was answered
 /// before the call came here, `project::approval_for`) and starts it.
-pub(super) fn begin(state: &AppState, cwd: &str, mut run: Run) -> Answer<Run> {
+pub(super) fn begin(state: &AppState, cwd: &str, mut run: Run, yes: &project::Yes) -> Answer<Run> {
     let paths = &state.paths;
-    if project::connected(paths).is_empty() {
+    let with_agentbox = run.provider.as_ref().is_some_and(agentbox::is);
+    if with_agentbox {
+        project::agentbox_ready(paths, run.provider.as_ref())?;
+        if run.save {
+            return Err("--save doesn't work with AgentBox: its box stays as it is until it wasn't used for 3 hours.".to_string());
+        }
+    } else if project::connected(paths).is_empty() {
         return Err(super::guide::NOT_CONNECTED.to_string());
     }
-    let project = project::of_folder(cwd)?;
+    let mut project = project::of_folder(cwd)?;
     if project::is_security_work(&project) {
         return Err(project::SECURITY_WORK.to_string());
     }
@@ -154,8 +163,17 @@ pub(super) fn begin(state: &AppState, cwd: &str, mut run: Run) -> Answer<Run> {
             busy.id
         ));
     }
-    super::super::spend::check_cap(state).map_err(|error| error.message)?;
-    limits::check(paths, false)?;
+    if with_agentbox {
+        project = project::at_agentbox(paths, project, run.provider.as_ref())?;
+    } else {
+        super::super::spend::check_cap(state).map_err(|error| error.message)?;
+        limits::check(paths, false)?;
+    }
+    if store::project(paths, &project.key)?.is_none() && !yes.covers(&project) {
+        return Err(
+            "The user wasn't asked about this project yet. Run the command again: Ghostex asks them once.".to_string(),
+        );
+    }
     allow(paths, &project)?;
     run.id = format!("r{}", &uuid::Uuid::new_v4().simple().to_string()[..6]);
     run.project_key = project.key;
@@ -203,6 +221,9 @@ pub(crate) fn begin_early(
     if project::connected(paths).is_empty() {
         return Err(super::guide::NOT_CONNECTED.to_string());
     }
+    if provider.as_ref().is_some_and(agentbox::is) {
+        return Err("Sending the chat is no yes for AgentBox: it asks with a card.".to_string());
+    }
     allow(paths, &project)?;
     super::super::spend::check_cap(state).map_err(|error| error.message)?;
     limits::check(paths, false)?;
@@ -228,7 +249,7 @@ pub(crate) fn begin_early(
     // A folder that has its box keeps it, whichever service it is at.
     let has_box = store::live_boxes(paths)?
         .iter()
-        .any(|row| ours(&row.worktree, &row.name));
+        .any(|row| ours(&row.worktree, &row.name) && !agentbox::is(&row.provider));
     run.provider = provider.filter(|_| !has_box);
     store::save_run(paths, &run)?;
     spawn(paths, run);
@@ -566,7 +587,10 @@ fn follow(live: &Live, row: &RunBox, remote: &Remote) -> Answer<()> {
     let latest_end_ms = run.started_ms + (run.max_minutes as i64 + 10) * 60_000;
     let (mut awake_until, mut ask_again) = (row.awake_until_ms, 0);
     let mut silent_since = None;
+    // What runs in the box can change what it answers, so this side ends by itself too.
+    let mut overdue_since = None;
     loop {
+        let asked = std::time::Instant::now();
         let followed = match remote.follow(&run.id, seen, 15) {
             Ok(followed) => followed,
             Err(error) => {
@@ -649,6 +673,18 @@ fn follow(live: &Live, row: &RunBox, remote: &Remote) -> Answer<()> {
             _ => {}
         }
         let now = now_ms();
+        let late = now > latest_end_ms && matches!(followed.state, JobState::Running);
+        if live.stop_reason().is_some() || late {
+            let since = *overdue_since.get_or_insert_with(std::time::Instant::now);
+            if since.elapsed() > OVERDUE {
+                let why = live.stop_reason().unwrap_or("late".to_string());
+                live.change(|run| run.why = Some(why));
+                return Ok(());
+            }
+        }
+        if followed.bytes.is_empty() && asked.elapsed() < Duration::from_millis(200) {
+            std::thread::sleep(Duration::from_millis(500));
+        }
         let until = if run.planned {
             latest_end_ms
         } else {
@@ -677,28 +713,22 @@ fn fetch(live: &Live, run: &Run, remote: &Remote) -> Answer<()> {
     let (some, missing) = remote.files(&run.id, &run.folder, &run.get, &packed)?;
     let mut files = Vec::new();
     if some {
-        let packed = std::fs::File::open(&packed).map_err(|error| error.to_string())?;
-        let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(std::io::BufReader::new(
-            packed,
-        )));
-        for entry in archive.entries().map_err(|error| error.to_string())? {
-            let mut entry = entry.map_err(|error| error.to_string())?;
-            let kind = entry.header().entry_type();
-            let path = entry
-                .path()
-                .map_err(|error| error.to_string())?
-                .into_owned();
-            // Links could point anywhere on this computer.
-            if !(kind.is_file() || kind.is_dir()) {
-                continue;
-            }
-            if entry.unpack_in(&into).map_err(|error| error.to_string())? && kind.is_file() {
-                files.push(path.to_string_lossy().trim_start_matches("./").to_string());
-            }
+        let shots = ["shots".to_string()];
+        let wanted = if run.look.is_some() {
+            &shots[..]
+        } else {
+            &run.get[..]
+        };
+        let unpacked = returned::unpack(&packed, &into, wanted);
+        let _ = std::fs::remove_file(&packed);
+        let (asked, others) = unpacked?;
+        files = asked;
+        if others > 0 {
+            live.say(format!(
+                "Left out {others} files and folders that weren't asked for or can't come back."
+            ));
         }
     }
-    let _ = std::fs::remove_file(&packed);
-    files.sort();
     if !missing.is_empty() {
         live.say(format!("Not on the box: {}.", some_of(&missing)));
     }

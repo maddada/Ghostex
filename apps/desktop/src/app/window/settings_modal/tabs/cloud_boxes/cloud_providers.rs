@@ -1,4 +1,4 @@
-//! "Providers": Instabox and Boat (and the debug-only Local provider), each with its connection
+//! "Providers": Instabox, Boat, Agent 37 and AgentBox (and the debug-only Local provider), each with its connection
 //! and plan, Connect in the browser, Paste Key, and Disconnect (Q998 "browser then key").
 //! Instabox's browser sign-in finishes on its own; Boat's asks for the account's email first and
 //! then shows a 6-digit code to type on Boat's page.
@@ -7,7 +7,8 @@ use super::super::super::fields::{
 };
 use super::super::super::palette::SettingsPalette;
 use super::cloud_state::ConnectForm;
-use super::{CloudBoxesTab, info_row};
+use super::model::status_summary;
+use super::{CloudBoxesTab, homepage_link, info_row, linked_info_row};
 use ghostex_gx_protocol::cloud_box::{
     CloudConnectMethod, CloudProvider, CloudProviderConnectionState, ConnectResult, ProvidersResult,
 };
@@ -35,6 +36,16 @@ const LISTED: [(&str, &str); 3] = [
     ("boat", "Boat"),
     ("agent37", "Agent 37"),
 ];
+
+/// Each service's own page. Local has none.
+fn homepage(id: &str) -> Option<&'static str> {
+    match id {
+        "instabox" => Some("https://instabox.sh"),
+        "boat" => Some("https://boat.dev"),
+        "agent37" => Some("https://www.agent37.com"),
+        _ => None,
+    }
+}
 
 fn provider_tooltip(id: &str) -> &'static str {
     match id {
@@ -108,6 +119,10 @@ impl CloudBoxesTab {
         if show("cloudBoxesInstabox") && self.cloud.provider("local").is_some() {
             rows.push(self.cloud_provider_row(p, "local", "Local (Docker)", cx));
         }
+        if show("agentboxStatus") {
+            let summary = status_summary(self.status.as_ref());
+            rows.push(self.status_row(p, &summary, cx));
+        }
         if let Some(error) = &self.cloud.providers_error {
             rows.push(info_row(
                 p,
@@ -123,10 +138,7 @@ impl CloudBoxesTab {
         settings_section(
             p,
             "Providers",
-            Some(
-                "Boxes run on your own provider account, which bills them. Pick Cloud Box in a new chat."
-                    .into(),
-            ),
+            Some("On your own accounts, or free on this computer with AgentBox.".into()),
             None,
             rows,
         )
@@ -190,7 +202,9 @@ impl CloudBoxesTab {
                     && let Some(prices) =
                         (self.cloud.prices.iter()).find(|prices| prices.provider.as_str() == id)
                 {
-                    state = format!("{state} · {}", prices.free);
+                    // The rest of it is under Prices.
+                    let offer = prices.free.split(',').next().unwrap_or_default();
+                    state = format!("{state} · {offer}");
                 }
                 (ListItemStatus::Neutral, state)
             }
@@ -253,12 +267,14 @@ impl CloudBoxesTab {
                 }
             }
         }
-        info_row(
+        let link = homepage(id).map(|url| homepage_link(p, id, url, cx));
+        linked_info_row(
             p,
             &format!("cloud-provider-{id}"),
             Some(dot),
             if id == "local" { ICON_BOX } else { ICON_CLOUD },
             label,
+            link,
             provider_tooltip(id),
             Some(state),
             controls,

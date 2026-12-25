@@ -781,6 +781,7 @@ Turn it off to keep that list to the chats you started in Codex. New ones, coord
 - **Instabox** `cloudBoxesInstabox` (Settings UI row without a settings key; use `ghostex settings open`): Connect your Instabox.sh account in the browser, or paste an API key. Boxes run on your account and bill to it.
 - **Agent 37** `cloudBoxesAgent37` (Settings UI row without a settings key; use `ghostex settings open`): Paste an API key from your Agent 37 dashboard. Agent 37 bills for running time and disk space.
 - **Boat** `cloudBoxesBoat` (Settings UI row without a settings key; use `ghostex settings open`): Connect your Boat.dev account: Ghostex asks for your email, opens Boat's page and shows a 6-digit code to type there. Or paste an API key.
+- **AgentBox** `agentboxStatus` (Settings UI row without a settings key; use `ghostex settings open`): A free, open-source command that makes boxes in Docker on this computer or on your own server, with no account. Install it here, see its version and whether Docker is running, and run its check.
 ### Prices
 
 - **Prices** `cloudBoxesPrices` (Settings UI row without a settings key; use `ghostex settings open`): What a box costs an hour at Instabox, Boat and Agent 37 for every size, what each service's plan costs, and what a new account gets for free.
@@ -803,7 +804,6 @@ Turn it off to keep that list to the chats you started in Codex. New ones, coord
 - **Codex on cloud boxes** `cloudBoxesCodexLogins` (Settings UI row without a settings key; use `ghostex settings open`): Allow a Codex account on boxes: each box gets a fresh copy of its login and sends refreshed sign-ins back to this computer.
 ### More providers (agentbox)
 
-- **agentbox** `agentboxStatus` (Settings UI row without a settings key; use `ghostex settings open`): Install agentbox, the free open-source command line tool Ghostex uses to run agent sessions in boxes, see its version and whether Docker is running, and run its check.
 - **Set it up for me** `agentboxSetUpForMe` (Settings UI row without a settings key; use `ghostex settings open`): Start an agent that installs agentbox, asks which clouds you want, creates the API tokens in your browser, and signs Claude and Codex in for boxes. Only on macOS and Linux.
 - **What is a box?** `agentboxWhatIsABox` (Settings UI row without a settings key; use `ghostex settings open`): A box is an isolated copy of your project where an agent works without touching this computer. Your agent's settings, skills and Codex sign-in go with it, and its web app opens on this computer. Only on macOS and Linux.
 ### Where boxes run

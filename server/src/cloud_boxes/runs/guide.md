@@ -14,6 +14,10 @@ RUN A COMMAND
   dist=/tmp/dist` puts it elsewhere). Nothing else the command writes comes back.
   --box <name> uses another box, so commands can run side by side.
   --on instabox|agent37|boat picks the service; otherwise the first one that can start is used.
+  --on agentbox makes the box in Docker on this computer, --on agentbox:<server> on a server of the
+  user's: free of the daily limit, never picked by itself, and only once the user installed AgentBox
+  (agent-box.sh) in Settings › Cloud Boxes. The one here takes up to half of this computer. It asks
+  the user once per project of its own, and --save doesn't work with it.
   --max <minutes> is the longest it may take: 720 at most, 360 without it. The box stays awake that
   long with this computer off; without --max, an hour.
   --no-wait returns as soon as it started.
