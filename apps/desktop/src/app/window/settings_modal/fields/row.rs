@@ -22,8 +22,13 @@ pub(crate) const ROW_MIN_HEIGHT: f32 = 52.0;
 pub(crate) const ROW_PADDING_X: f32 = 20.0;
 pub(crate) const ROW_PADDING_Y: f32 = 10.0;
 pub(crate) const ROW_GAP: f32 = 24.0;
-/// The least room the text of a stacking row keeps beside its controls.
-const STACKING_TEXT_ROOM: f32 = 150.0;
+/// The least gap between a [`setting_row`]'s label and a control so wide that they meet.
+const CONTROL_GAP: f32 = 8.0;
+/// The least room the label of a [`setting_row`] keeps beside its control (a short label only what
+/// it needs); with less, the control takes a line of its own.
+const LABEL_ROOM: f32 = 120.0;
+/// The same for the text of a [`settings_list_item`], whose detail stays on one line.
+const LIST_ITEM_TEXT_ROOM: f32 = 150.0;
 /// `--settings-control-height`.
 pub(crate) const CONTROL_HEIGHT: f32 = 32.0;
 /// `--settings-select-width`.
@@ -635,8 +640,16 @@ fn setting_row_bound(
             .text_color(hsla(p.muted))
             .child(SharedString::from(ghostex_i18n::tr(&hint).to_string()))
     });
+    // Under each other (`wide`) the room is a height, which the text has of itself.
+    // 28px: the info icon and its gap.
+    let label_room =
+        LABEL_ROOM.min(ghostex_i18n::tr(&spec.label).chars().count() as f32 * 8.0 + 28.0);
+    let room = |extra: f32| (!spec.wide).then_some(px(label_room + extra));
     let text = v_flex()
         .flex_1()
+        .when(spec.icon.is_none(), |text| {
+            text.when_some(room(0.0), |text, room| text.flex_basis(room))
+        })
         .min_w_0()
         .gap(px(4.0))
         .child(label_line)
@@ -644,6 +657,9 @@ fn setting_row_bound(
     let text = match spec.icon {
         Some(icon) => h_flex()
             .flex_1()
+            .when_some(room(ICON_TILE_SIZE + ICON_TILE_GAP), |text, room| {
+                text.flex_basis(room)
+            })
             .min_w_0()
             .items_center()
             .gap(px(ICON_TILE_GAP))
@@ -696,12 +712,15 @@ fn setting_row_bound(
     } else {
         row.items_center()
             .justify_between()
-            .gap(px(ROW_GAP))
+            .flex_wrap()
+            .gap_x(px(CONTROL_GAP))
+            .gap_y(px(8.0))
             .child(text)
             .child(
                 div()
                     .flex_shrink_0()
-                    .max_w(gpui::relative(0.6))
+                    .max_w_full()
+                    .ml_auto()
                     .min_w_0()
                     .flex()
                     .items_center()
@@ -895,7 +914,8 @@ pub(crate) enum ListItemStatus {
 }
 
 /// `SettingsListItem`: a management row (agents, actions, open targets) on the setting rows'
-/// geometry: optional status dot and 32px icon, title and one-line detail, trailing controls.
+/// geometry: optional status dot and 32px icon, title and one-line detail, trailing controls,
+/// which take a line of their own when the text would get less than [`LIST_ITEM_TEXT_ROOM`].
 pub(crate) fn settings_list_item(
     p: &SettingsPalette,
     status: Option<ListItemStatus>,
@@ -904,20 +924,7 @@ pub(crate) fn settings_list_item(
     detail: Option<AnyElement>,
     controls: Option<AnyElement>,
 ) -> AnyElement {
-    list_item(p, status, icon, title, detail, controls, false, false)
-}
-
-/// [`settings_list_item`] whose controls take a line of their own when the title would get less
-/// than [`STACKING_TEXT_ROOM`] beside them.
-pub(crate) fn settings_list_item_stacking(
-    p: &SettingsPalette,
-    status: Option<ListItemStatus>,
-    icon: Option<AnyElement>,
-    title: impl IntoElement,
-    detail: Option<AnyElement>,
-    controls: Option<AnyElement>,
-) -> AnyElement {
-    list_item(p, status, icon, title, detail, controls, false, true)
+    list_item(p, status, icon, title, detail, controls, false)
 }
 
 /// [`settings_list_item`] whose detail wraps onto as many lines as it needs instead of one
@@ -929,7 +936,7 @@ pub(crate) fn settings_list_item_wrapped(
     detail: AnyElement,
     controls: Option<AnyElement>,
 ) -> AnyElement {
-    list_item(p, None, None, title, Some(detail), controls, true, false)
+    list_item(p, None, None, title, Some(detail), controls, true)
 }
 
 /// [`settings_list_item_wrapped`] with a status dot (Settings > Connectors' Executor CLI rows,
@@ -941,16 +948,7 @@ pub(crate) fn settings_list_item_wrapped_with_status(
     detail: AnyElement,
     controls: Option<AnyElement>,
 ) -> AnyElement {
-    list_item(
-        p,
-        Some(status),
-        None,
-        title,
-        Some(detail),
-        controls,
-        true,
-        false,
-    )
+    list_item(p, Some(status), None, title, Some(detail), controls, true)
 }
 
 /// [`settings_list_item_wrapped`] with a leading icon (Settings > Accounts' Claude Swap and
@@ -962,19 +960,9 @@ pub(crate) fn settings_list_item_wrapped_with_icon(
     detail: AnyElement,
     controls: Option<AnyElement>,
 ) -> AnyElement {
-    list_item(
-        p,
-        None,
-        Some(icon),
-        title,
-        Some(detail),
-        controls,
-        true,
-        false,
-    )
+    list_item(p, None, Some(icon), title, Some(detail), controls, true)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn list_item(
     p: &SettingsPalette,
     status: Option<ListItemStatus>,
@@ -983,15 +971,15 @@ fn list_item(
     detail: Option<AnyElement>,
     controls: Option<AnyElement>,
     wrap: bool,
-    stacks: bool,
 ) -> AnyElement {
     h_flex()
         .w_full()
         .min_h(px(ROW_MIN_HEIGHT))
         .px(px(ROW_PADDING_X))
         .py(px(ROW_PADDING_Y))
-        .gap(px(ROW_GAP))
-        .when(stacks, |row| row.flex_wrap().gap_y(px(8.0)))
+        .flex_wrap()
+        .gap_x(px(ROW_GAP))
+        .gap_y(px(8.0))
         .items_center()
         .justify_between()
         .children(status.map(|status| {
@@ -1019,7 +1007,7 @@ fn list_item(
         .child(
             v_flex()
                 .flex_1()
-                .when(stacks, |text| text.flex_basis(px(STACKING_TEXT_ROOM)))
+                .flex_basis(px(LIST_ITEM_TEXT_ROOM))
                 .min_w_0()
                 .gap(px(4.0))
                 .child(
@@ -1044,8 +1032,8 @@ fn list_item(
         .children(controls.map(|controls| {
             div()
                 .flex_shrink_0()
-                .max_w(gpui::relative(if stacks { 1.0 } else { 0.6 }))
-                .when(stacks, |controls| controls.ml_auto())
+                .max_w_full()
+                .ml_auto()
                 .flex()
                 .items_center()
                 .justify_end()

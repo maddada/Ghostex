@@ -226,8 +226,10 @@ impl WorkspacesTab {
                 RowSpec::new("GitHub Projects").description(description),
                 None,
                 h_flex()
+                    .flex_wrap()
                     .gap(px(12.0))
                     .items_center()
+                    .justify_end()
                     .child(static_note(p, format!("Run {command}"), false))
                     .child(settings_button(
                         p,

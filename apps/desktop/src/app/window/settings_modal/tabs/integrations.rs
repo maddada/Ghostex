@@ -615,7 +615,9 @@ fn integration_row_with_info(
         .min_h(px(52.0))
         .px(px(20.0))
         .py(px(10.0))
-        .gap(px(24.0))
+        .flex_wrap()
+        .gap_x(px(24.0))
+        .gap_y(px(8.0))
         .items_center()
         .justify_between()
         .children(status.map(|status| {
@@ -639,12 +641,21 @@ fn integration_row_with_info(
                 .justify_center()
                 .child(settings_icon(icon, 18.0, p.muted))
         }))
-        .child(v_flex().flex_1().min_w_0().gap(px(4.0)).child(label_line))
+        .child(
+            v_flex()
+                .flex_1()
+                .flex_basis(px(150.0))
+                .min_w_0()
+                .gap(px(4.0))
+                .child(label_line),
+        )
         .when(!controls.is_empty(), |this| {
             this.child(
                 h_flex()
                     .flex_shrink_0()
-                    .max_w(gpui::relative(0.6))
+                    .max_w_full()
+                    .ml_auto()
+                    .flex_wrap()
                     .items_center()
                     .justify_end()
                     .gap(px(8.0))

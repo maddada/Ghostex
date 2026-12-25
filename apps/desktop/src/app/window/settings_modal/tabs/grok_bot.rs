@@ -766,7 +766,7 @@ impl GrokBotTab {
             ));
         } else {
             // CDXC:GrokBot 2026-11-19 DECISION: User: "Please add the link to the Ghostex Grok Bot template into the page", then "actually this is even better link" (grok-bot.directory). Adding the published Ghostex bot is step 2's main way; Copy instructions stays for building your own.
-            let mut buttons = h_flex().gap(px(8.0)).child(settings_button(
+            let mut buttons = h_flex().flex_wrap().gap(px(8.0)).child(settings_button(
                 p,
                 "grok-bot-add-template",
                 "Add the Ghostex bot to Grok Bot",

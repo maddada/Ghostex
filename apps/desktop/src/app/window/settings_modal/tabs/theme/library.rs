@@ -444,6 +444,7 @@ impl ThemeTab {
             });
         let tools = h_flex()
             .w_full()
+            .flex_wrap()
             .gap(px(10.0))
             .items_center()
             .children(tab_strip)

@@ -981,6 +981,8 @@ impl WorkspacesTab {
         let save_workspace = workspace_id.to_string();
         let remove_workspace = workspace_id.to_string();
         let control = h_flex()
+            .flex_wrap()
+            .justify_end()
             .gap(px(8.0))
             .child(settings_text_input(
                 p,

@@ -828,6 +828,7 @@ impl MediaGenTab {
                     .child(
                         h_flex()
                             .gap(px(8.0))
+                            .flex_wrap()
                             .items_center()
                             .child(custom_el)
                             .child(set_custom_btn),

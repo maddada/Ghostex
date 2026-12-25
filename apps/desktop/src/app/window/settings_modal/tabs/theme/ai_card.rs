@@ -117,7 +117,9 @@ impl ThemeTab {
         h_flex()
             .w_full()
             .items_center()
-            .gap(px(24.0))
+            .flex_wrap()
+            .gap_x(px(24.0))
+            .gap_y(px(16.0))
             .px(px(20.0))
             .py(px(18.0))
             .child(
@@ -131,6 +133,7 @@ impl ThemeTab {
             .child(
                 v_flex()
                     .flex_1()
+                    .flex_basis(px(240.0))
                     .min_w_0()
                     .gap(px(6.0))
                     .child(
@@ -160,6 +163,7 @@ impl ThemeTab {
                                     div()
                                         .min_w_0()
                                         .flex_1()
+                                        .flex_basis(px(160.0))
                                         .text_size(px(12.0))
                                         .line_height(px(17.0))
                                         .text_color(hsla(p.muted))

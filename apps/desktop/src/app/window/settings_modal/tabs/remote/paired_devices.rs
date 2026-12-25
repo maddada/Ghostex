@@ -34,7 +34,8 @@ pub(super) fn rows_frame(t: &RemoteTokens, rows: Vec<AnyElement>) -> AnyElement 
         .into_any_element()
 }
 
-/// `.settings-remote-row`: 40px min, 8px/12px padding, the main text left and the value right.
+/// `.settings-remote-row`: 40px min, 8px/12px padding, the main text left and the value right, or
+/// under the text when it would leave it too little room.
 pub(super) fn remote_row(main: AnyElement, value: Option<AnyElement>) -> AnyElement {
     h_flex()
         .w_full()
@@ -42,15 +43,19 @@ pub(super) fn remote_row(main: AnyElement, value: Option<AnyElement>) -> AnyElem
         .min_h(px(40.0))
         .px(px(12.0))
         .py(px(8.0))
-        .gap(px(12.0))
+        .flex_wrap()
+        .gap_x(px(12.0))
+        .gap_y(px(8.0))
         .items_center()
-        .justify_between()
+        // On a line of its own the value stays on the right.
+        .justify_end()
         // A row with no value on its right takes the whole width, so a control in it (the Relay
         // picker) stretches across the card instead of sizing to its text.
         .child(
             div()
                 .min_w_0()
-                .when(value.is_none(), |this| this.flex_1())
+                .flex_1()
+                .when(value.is_some(), |this| this.flex_basis(px(150.0)))
                 .child(main),
         )
         .children(value)
