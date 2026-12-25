@@ -13,7 +13,7 @@
 //! A command shows as a chip the user clicks to copy. Q65 "no list across sessions for now" ended
 //! on 2026-12-23 with the Inbox of every project (server/src/inbox_list).
 //! SEE-ALSO: packages/gx-chat-core/src/extras/needs_you.rs (the dock rows),
-//! apps/desktop/src/app/native_chat/work_cards.rs and apps/mobile/app/src/chat/native/cards/WorkCards.tsx
+//! apps/desktop/src/app/native_chat/work_cards/ and apps/mobile/app/src/chat/native/cards/WorkCards.tsx
 //! (the rows' command chip), server/src/ghostex_cli/needs_you.rs (the verbs),
 //! server/src/agents/ghostex_note.rs (`NEEDS_YOU_NOTE`).
 
@@ -40,8 +40,8 @@ pub(crate) use api::{
     ghostex_item_open, handle_needs_you_request_with_window, highest_tag, hold_tags,
     insert_needs_you, needs_you_identity, require_writer, reserve_tag, route_board_answer,
     settle_chat_answers, settle_done_statuses_for_page, todo_pill_answers, todo_question,
-    todo_tag_state, todo_tags, turn_ended, update_ghostex_item, withdraw_todos_with,
-    GhostexQuestion, StatusNoteExtras,
+    todo_tag_state, todo_tags, turn_ended, update_ghostex_item, update_ghostex_question,
+    withdraw_todos_with, GhostexQuestion, StatusNoteExtras,
 };
 pub use review::what_to_check as review_what_to_check;
 pub(crate) use review::{

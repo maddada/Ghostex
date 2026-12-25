@@ -614,7 +614,7 @@ pub(crate) fn build_agent_fork_plan(
                 )
             }),
         // Grok Build (`_x.ai/session/fork`, acp/driver_grok/process.rs) and Antigravity (ACP
-        // `session/fork`, acp/host.rs) copy the conversation in their Native hosts. A Native Grok
+        // `session/fork`, acp/host/) copy the conversation in their Native hosts. A Native Grok
         // chat must not reach the terminal Grok arm below, which would start a Terminal fork.
         (Some(family @ ("grok" | "antigravity")), Some(command)) if is_acp_source => {
             exact_reference

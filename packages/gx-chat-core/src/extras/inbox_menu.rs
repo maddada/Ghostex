@@ -12,7 +12,7 @@
 //! Nothing to check are Dismiss now; Reference in chat and Copy as Markdown are left out of the Inbox
 //! (supersedes the 2026-11-13 decision that asked for Copy as Markdown in this menu, the 2026-11-25
 //! Q4918 word Not needed, and the W770 row Withdraw page of 2026-12-21).
-//! SEE-ALSO: apps/desktop/src/app/native_chat/work_cards.rs (`row_menu`),
+//! SEE-ALSO: apps/desktop/src/app/native_chat/work_cards/row_parts.rs (`row_menu`),
 //! apps/mobile/app/src/chat/native/cards/workItemParts.tsx (`workMenuRows`),
 //! packages/gx-core/src/menu_letters.rs (the letters).
 

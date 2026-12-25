@@ -256,7 +256,7 @@ pub(crate) struct NativeChatView {
     /// The snapshot's `finalIds` as a set, with the snapshot it was built from (message_actions.rs).
     pub(super) final_ids:
         std::cell::RefCell<Option<(std::sync::Weak<Value>, std::collections::HashSet<String>)>>,
-    /// The snapshot's `workCards` indexed by `anchorId` (work_cards.rs).
+    /// The snapshot's `workCards` indexed by `anchorId` (work_cards/).
     pub(super) work_cards_by_anchor: std::cell::RefCell<
         Option<(
             std::sync::Weak<Value>,
@@ -345,7 +345,7 @@ pub(crate) struct NativeChatView {
     /// True while a row of the subagent viewer's transcript renders, where a rewind would act on the wrong conversation.
     pub(super) in_subagent: bool,
     /// True while a summary-mode turn's rows render: its work item cards are drawn under the whole
-    /// turn (work_cards.rs), not under the reply inside its fold.
+    /// turn (work_cards/), not under the reply inside its fold.
     pub(super) in_summary_turn: bool,
     pub(super) context_editor_window: super::context_editor::ContextEditorWindowState,
     pub(crate) maximized_window: Option<gpui::WindowHandle<gpui_component::Root>>,
@@ -557,7 +557,7 @@ pub(crate) struct NativeChatView {
     pub(super) resource_modal_sent: Option<(String, bool)>,
     /// The Session details panel: wanted, docked or floating (session_details/).
     pub(crate) session_details: super::session_details::SessionDetailsView,
-    /// A coordinator's board: open, docked or floating (coordinator_board.rs).
+    /// A coordinator's board: open, docked or floating (coordinator_board/).
     pub(crate) board: super::coordinator_board::CoordinatorBoardView,
     pub(super) files_links_closing: bool,
     pub(super) files_links_jump_revision: u64,

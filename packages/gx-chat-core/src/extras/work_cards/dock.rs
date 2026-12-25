@@ -1249,7 +1249,7 @@ pub fn panel_actions(state: &ChatState, context: &ChatContext, row: &Value) -> V
 }
 
 /// [`panel_actions`], over turns the caller already read: the Work panel asks this of every row
-/// it builds (`coordinator_board.rs`), and a walk of the chat per row was most of its cost.
+/// it builds (`coordinator_board/`), and a walk of the chat per row was most of its cost.
 pub fn panel_actions_with(
     state: &ChatState,
     context: &ChatContext,

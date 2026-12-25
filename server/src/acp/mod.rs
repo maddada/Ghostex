@@ -120,7 +120,7 @@ pub(crate) const FX_HELD_BACK_ASK_REASON: &str = "fx's own check held this back 
 
 /// True for an approval card fx forwarded in Auto after its own check held it back.
 pub(crate) fn is_fx_held_back_ask(reason: Option<&str>) -> bool {
-    // fx's own words follow on the next line when it gives some (host.rs).
+    // fx's own words follow on the next line when it gives some (host/).
     reason.is_some_and(|reason| reason.trim_start().starts_with(FX_HELD_BACK_ASK_REASON))
 }
 
@@ -158,7 +158,7 @@ pub const NATIVE_SWITCH_OFFER_DISMISSED_KEY: &str = "nativeSwitchOfferDismissedA
 /// Has a Native Codex host open its resumed conversation at once instead of at the first message.
 ///
 /// CDXC:AgentProviders 2026-12-24 WHY:
-/// Since 2026-12-13 a resumed Codex host starts Codex only when something is asked of the conversation (`driver_codex.rs` `run`), so after an account switch there was no Codex whose login `restart_verification.rs` could check. It waited out its 30 seconds and every switch of a Native Codex chat ended in "The selected account did not start", which also turned the chat's automatic recovery off (four times on the user's computer, 20 and 21 December). The host an account switch starts opens the conversation right away; every other start still waits.
+/// Since 2026-12-13 a resumed Codex host starts Codex only when something is asked of the conversation (`driver_codex/run.rs` `run`), so after an account switch there was no Codex whose login `restart_verification.rs` could check. It waited out its 30 seconds and every switch of a Native Codex chat ended in "The selected account did not start", which also turned the chat's automatic recovery off (four times on the user's computer, 20 and 21 December). The host an account switch starts opens the conversation right away; every other start still waits.
 pub(crate) const OPEN_NOW_FLAG: &str = "--open-now";
 
 /// Whether `command` invokes `ghostex acp-host` (or `gxserver acp-host`).

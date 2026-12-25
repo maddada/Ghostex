@@ -24,7 +24,7 @@
 //! also in the middle of a job and without a restart (claude_in_place_compaction.rs, where the
 //! user's words are); the move by restart above is for an older one.
 //! SEE-ALSO: server/src/acp/claude_prepared_compaction.rs (the transcript rules, ported from T3
-//! Code, MIT), server/src/acp/driver_codex.rs (Codex's own background compaction), packages/settings-catalog/src/data/official_extensions.rs (the switch).
+//! Code, MIT), server/src/acp/driver_codex/ (Codex's own background compaction), packages/settings-catalog/src/data/official_extensions.rs (the switch).
 
 use std::fs;
 

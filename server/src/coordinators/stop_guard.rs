@@ -199,7 +199,7 @@ pub(crate) fn hook_stop_block(
         return None;
     }
     // Only a real blocking CLI Stop hook (`notify_runtime.rs`) sets `canBlockStop: true`; Native
-    // Chat (`acp/host.rs`) and observers never block here and instead fall through to the
+    // Chat (`acp/host/`) and observers never block here and instead fall through to the
     // turn-end plain-report fallback.
     if params.get("canBlockStop").and_then(Value::as_bool) != Some(true) {
         return None;

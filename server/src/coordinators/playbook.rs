@@ -162,7 +162,7 @@ pub(super) fn digest(text: &str) -> String {
         .collect()
 }
 
-pub(super) fn read_metadata(db: &Connection, key: &str) -> Result<Value, DomainStateError> {
+pub(crate) fn read_metadata(db: &Connection, key: &str) -> Result<Value, DomainStateError> {
     Ok(db
         .query_row("SELECT value FROM metadata WHERE key = ?1", [key], |row| {
             row.get::<_, String>(0)
@@ -174,7 +174,7 @@ pub(super) fn read_metadata(db: &Connection, key: &str) -> Result<Value, DomainS
         .unwrap_or_else(|| json!({})))
 }
 
-pub(super) fn write_metadata(
+pub(crate) fn write_metadata(
     db: &Connection,
     key: &str,
     value: &Value,

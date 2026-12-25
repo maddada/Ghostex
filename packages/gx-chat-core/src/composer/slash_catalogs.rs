@@ -768,7 +768,7 @@ pub(crate) const CODEX: &[SlashCommand] = &[
 ];
 
 /// CDXC:SessionChat 2026-11-24 WHY:
-/// A Native Codex chat talks to Codex's app-server, which has no slash commands: only `/compact` is turned into its own request (`thread/compact/start` in server/src/acp/driver_codex.rs), and the composer completes `/btw` and `/mention` itself. Every other Codex command reached the model as plain text, so `/diff` answered "No changes to report." without looking (found testing Native Codex on Linux). A Native Codex chat offers only these.
+/// A Native Codex chat talks to Codex's app-server, which has no slash commands: only `/compact` is turned into its own request (`thread/compact/start` in server/src/acp/driver_codex/run.rs), and the composer completes `/btw` and `/mention` itself. Every other Codex command reached the model as plain text, so `/diff` answered "No changes to report." without looking (found testing Native Codex on Linux). A Native Codex chat offers only these.
 pub(crate) const CODEX_NATIVE: &[SlashCommand] = &[
     SlashCommand {
         name: "btw",

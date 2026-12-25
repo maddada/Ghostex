@@ -26,7 +26,7 @@ fn show_card(state: &AppState, project_id: &str, session_id: &str) {
 
 /// CDXC:AgentProviders 2026-11-30 DECISION:
 /// User, on the "Codex needs an update" card of a Native chat whose Codex is too old for Ghostex's sandbox check: "Add the update button right there man no need to show terminal view if we're in native chat too (which most people should be on)". The card's Update Codex runs Ghostex's own updater for the copy a new terminal's `codex` is (the same plan and job as Update Codex on a Terminal-based Codex session, session_chat_codex_update.rs), and then starts the chat the way Try again does. While it runs the card says so. A copy Ghostex cannot update (one another tool manages, one it cannot tell the installer of) and an update that fails leave the card with two plain sentences and Try again, the updater's own words behind Details. The card has no Terminal view button.
-/// SEE-ALSO: `startup_error_notice` in startup_error.rs draws the card's four states; `spawn_and_init_codex` in driver_codex.rs writes the message the card is keyed on (`CODEX_TOO_OLD_TAIL`).
+/// SEE-ALSO: `startup_error_notice` in startup_error.rs draws the card's four states; `spawn_and_init_codex` in driver_codex/process.rs writes the message the card is keyed on (`CODEX_TOO_OLD_TAIL`).
 pub(crate) fn answer(state: &AppState, params: &Map<String, Value>) -> Answer {
     // Boxed with its `Send` spelled out: starting the chat afterwards goes through
     // `session_chat_agent_restart::restart`, which is also what calls this.
