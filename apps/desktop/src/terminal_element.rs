@@ -2015,6 +2015,13 @@ impl TerminalView {
         written
     }
 
+    /// [`Self::paste_text`] for words the user did not paste themselves, such as notes. False, and
+    /// nothing sent, while every line break in them would be an Enter: the agent has not drawn since
+    /// this terminal was attached.
+    pub fn paste_as_a_whole(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
+        !self.paste_requires_confirmation(text) && self.paste_text(text, cx)
+    }
+
     /// Host-initiated Return (delayed send, rename submission), encoded
     /// against the live keyboard modes like a pressed Enter key.
     pub fn send_return_key(&mut self, cx: &mut Context<Self>) {

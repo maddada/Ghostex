@@ -23,30 +23,9 @@ pub(super) fn estimated_lines(text: &str) -> usize {
         .sum()
 }
 
-/// The transcript's marker column: the bullet every prose lane hangs its first
-/// line from.
-pub(super) fn lane_marker(color: Hsla, p: &ChatAppearance) -> AnyElement {
-    let s = p.scale;
-    div()
-        .w(px(16.0 * s))
-        .h(px(LINE_HEIGHT * s))
-        .ml(px(2.0 * s))
-        .flex()
-        .justify_center()
-        .flex_shrink_0()
-        .child(
-            div()
-                .mt(px(9.5 * s))
-                .size(px(4.0 * s))
-                .rounded_full()
-                .bg(color),
-        )
-        .into_any_element()
-}
-
 impl NativeChatView {
     /// A reasoning turn that carries no tool calls: the quiet lane React drew
-    /// with `.ghostex-chat-thinking-row`, the same bullet and prose size as the
+    /// with `.ghostex-chat-thinking-row`, the same prose size as the
     /// answer in a muted voice, with a long thought capped so it cannot own the
     /// transcript's scrollbar.
     pub(super) fn thinking_row(
@@ -99,30 +78,21 @@ impl NativeChatView {
         };
         div()
             .flex()
-            .items_start()
+            .flex_col()
             .w_full()
             .min_w_0()
-            .gap(px(6.0 * s))
+            .gap(px(4.0 * s))
             .pb(px(p.inner_gap(super::chat_text_look::THINKING_GAP) * s))
-            .child(lane_marker(lane.prose, p))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.0 * s))
-                    .child(text_body)
-                    .when(capped, |column| {
-                        column.child(self.show_more_toggle(
-                            format!("thinking-toggle:{id}"),
-                            toggle_key,
-                            expanded,
-                            p,
-                            cx,
-                        ))
-                    }),
-            )
+            .child(text_body)
+            .when(capped, |column| {
+                column.child(self.show_more_toggle(
+                    format!("thinking-toggle:{id}"),
+                    toggle_key,
+                    expanded,
+                    p,
+                    cx,
+                ))
+            })
             .into_any_element()
     }
 
