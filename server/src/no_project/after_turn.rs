@@ -291,6 +291,8 @@ pub(crate) fn stayed_card(project_id: &str, session_id: &str) -> Option<SessionC
     ])
     .with_input_blocking(false);
     notice.detected_at = card.at;
+    // Leave it here closes it.
+    notice.owns_dismiss = true;
     Some(notice)
 }
 
@@ -311,7 +313,11 @@ pub(crate) async fn answer_stayed(
         return Ok(());
     };
     if moves {
-        return match move_now(&state, &key, card.job).await {
+        // In a task of its own: the move is a whole request, and one inside another overflows a
+        // worker's stack.
+        let (mover, chat) = (state.clone(), key.clone());
+        let moved = tokio::spawn(async move { move_now(&mover, &chat, card.job).await });
+        return match moved.await.map_err(internal)? {
             Tried::Done => Ok(()),
             Tried::Busy => Err(DomainStateError {
                 code: AGENT_WORKING,
