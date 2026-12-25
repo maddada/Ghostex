@@ -328,9 +328,7 @@ impl GhostexGpuiApp {
             .sidebar_ui
             .state()
             .hidden_items
-            .group_ids
-            .iter()
-            .any(|held| held == group_id)
+            .hides_group(group_id)
     }
 
     fn sidebar_collection_hidden(&self, storage_id: &str) -> bool {
@@ -338,9 +336,7 @@ impl GhostexGpuiApp {
             .sidebar_ui
             .state()
             .hidden_items
-            .collection_keys
-            .iter()
-            .any(|held| held == storage_id)
+            .hides_collection(storage_id)
     }
 }
 

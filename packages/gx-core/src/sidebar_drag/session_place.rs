@@ -245,12 +245,12 @@ fn projects_for(
     let (list, from, row) = placed_row(core, inputs, model, session_id)?;
     let own = &row.key.as_ref()?.machine;
     let here = list.lane_of_group(&from)?;
-    let hidden = &inputs.ui.hidden_items.group_ids;
+    let hidden = &inputs.ui.hidden_items;
     // The same repository on two computers is one place, so it is offered once.
     let mut seen: HashMap<String, usize> = HashMap::new();
     let mut found: Vec<(SessionPlaceProject, bool)> = Vec::new();
     for (group_id, machine, project) in model.placeable() {
-        if project.worktree.is_some() || hidden.contains(group_id) {
+        if project.worktree.is_some() || hidden.hides_group(group_id) {
             continue;
         }
         let Some(lane) = list.lane_of_group(group_id).filter(|lane| *lane != here) else {
