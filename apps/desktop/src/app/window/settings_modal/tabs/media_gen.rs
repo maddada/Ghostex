@@ -557,6 +557,9 @@ impl MediaGenTab {
                 cx,
             );
             let mut controls = h_flex()
+                .max_w_full()
+                .flex_wrap()
+                .justify_end()
                 .gap(px(8.0))
                 .items_center()
                 .child(input_el)
@@ -828,6 +831,7 @@ impl MediaGenTab {
                     .child(
                         h_flex()
                             .gap(px(8.0))
+                            .flex_wrap()
                             .items_center()
                             .child(custom_el)
                             .child(set_custom_btn),

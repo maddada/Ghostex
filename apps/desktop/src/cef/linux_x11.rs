@@ -47,8 +47,9 @@ use std::time::{Duration, Instant};
 use x11rb::connection::Connection as _;
 use x11rb::protocol::shape::{ConnectionExt as _, SK, SO};
 use x11rb::protocol::xproto::{
-    ClipOrdering, ColormapAlloc, ConfigureWindowAux, ConnectionExt as _, CreateWindowAux,
-    InputFocus, Rectangle, StackMode, Window as X11Window, WindowClass,
+    ChangeWindowAttributesAux, ClientMessageEvent, ClipOrdering, ColormapAlloc, ConfigureWindowAux,
+    ConnectionExt as _, CreateWindowAux, EventMask, InputFocus, Rectangle, StackMode,
+    Window as X11Window, WindowClass,
 };
 use x11rb::rust_connection::RustConnection;
 
@@ -61,8 +62,20 @@ const PUMP_PLACEHOLDER_DELAY_MS: i64 = i32::MAX as i64;
 /// preventing tight spin loops from starving GPUI's X11 event loop while keeping BeginFrame ->
 /// OnPaint round-trips sub-millisecond.
 const PUMP_IMMEDIATE_BACKOFF_DELAY_MS: i64 = 1;
-/// Matches GhostexGpuiCEFMessagePumpMaxTimerDelayMs in the macOS shim.
-const PUMP_MAX_TIMER_DELAY_MS: i64 = 1000 / 30;
+/// Safety cap while CEF is bootstrapping (`!context_initialized()`) or while at least one windowed
+/// X11 page is visible: Chromium's UI-thread X11 event source is glib-hosted and drained by
+/// `dispatch_pending_glib_main_context_sources()` (GPUI owns calloop privately without polling
+/// glib's X11 fd), so keep the historical 30 Hz cap to avoid added input lag on clicks, keys, and
+/// scrolls.
+const PUMP_ACTIVE_MAX_TIMER_DELAY_MS: i64 = 1000 / 30;
+/// Steady fallback safety cap while visible pages are all windowless (GPUI forwards all input and
+/// BeginFrames directly into Chromium, so no glib X11 polling is required; 1 Hz matching upstream
+/// OpenCode `AWAKE_IDLE_PUMP_DELAY` 866cfb0858).
+const PUMP_IDLE_MAX_TIMER_DELAY_MS: i64 = 1_000;
+/// Finite fallback safety cap when zero browser pages are visible (~0.03 Hz, matching upstream
+/// OpenCode `DORMANT_IDLE_PUMP_DELAY` 866cfb0858 and honoring CEF 158's periodic
+/// `do_message_loop_work` contract).
+const PUMP_DORMANT_MAX_TIMER_DELAY_MS: i64 = 30_000;
 
 /// Requested pump delays, sent from any thread by CEF's
 /// on_schedule_message_pump_work and consumed by the main-thread driver
@@ -179,10 +192,14 @@ pub(super) fn schedule_message_pump_work(delay_ms: i64) {
         if let Some(sender) = PUMP_SENDER.get() {
             let _ = sender.unbounded_send(());
         }
-    } else if delay_ms != PUMP_PLACEHOLDER_DELAY_MS {
-        // New real CEF work replaces the pending deadline. The host-owned
-        // placeholder never overwrites work already queued by Chromium.
-        *pending_delay_ms = delay_ms;
+    } else if delay_ms < PUMP_PLACEHOLDER_DELAY_MS {
+        // Keep the earliest real deadline while a dispatch wake is already queued so an immediate
+        // (`0`) wake from an IO/renderer thread is never overwritten by a later delayed timer.
+        if *pending_delay_ms >= PUMP_PLACEHOLDER_DELAY_MS {
+            *pending_delay_ms = delay_ms;
+        } else {
+            *pending_delay_ms = (*pending_delay_ms).min(delay_ms);
+        }
     }
 }
 
@@ -249,6 +266,31 @@ async fn drive_message_pump(
     }
 }
 
+/// CDXC:CefRuntime 2026-12-25 WHY:
+/// Clamping `PUMP_PLACEHOLDER_DELAY_MS` to 33 ms kept Linux CEF waking GPUI's main loop at 30 Hz
+/// forever once CEF initialized, even when all browser pages were hidden or idle (adapted from
+/// OpenCode commit 866cfb0858). When zero pages are visible the cap relaxes to 30 s; when only
+/// windowless pages are visible (GPUI forwards all input and BeginFrames directly into Chromium)
+/// it relaxes to 1 s. Visible windowed X11 pages still depend on
+/// `dispatch_pending_glib_main_context_sources()` to read Chromium's X11 connection because GPUI
+/// owns calloop privately without exposing glib fd integration, so they keep the 33 ms cap while
+/// pointer focus and scroll handoffs in `linux_x11_pointer_focus.rs` nudge the pump immediately.
+fn pump_max_timer_delay_ms() -> i64 {
+    if !super::shell::context_initialized() || super::shell::pump_may_have_leftover_work() {
+        return PUMP_ACTIVE_MAX_TIMER_DELAY_MS;
+    }
+    let counts = super::shell::pump_page_counts();
+    if counts.visible == 0 {
+        PUMP_DORMANT_MAX_TIMER_DELAY_MS
+    } else if counts.visible_windowed > 0 {
+        PUMP_ACTIVE_MAX_TIMER_DELAY_MS
+    } else {
+        PUMP_IDLE_MAX_TIMER_DELAY_MS
+    }
+}
+
+/// CDXC:CefRuntime 2026-12-25 WHY:
+/// A new delay never moves pending work later. Immediate work waits out a 1 ms backoff after a burst, and Chromium's own next timer used to replace it. Chromium asks for immediate work only once until it has run, so nothing asked again: with the old 33 ms cap that cost a frame, and with the relaxed caps it could cost 30 seconds.
 fn on_schedule_message_pump_work(
     deadline: &mut Option<Instant>,
     delay_ms: i64,
@@ -259,15 +301,15 @@ fn on_schedule_message_pump_work(
         return;
     }
 
-    if delay_ms == PUMP_PLACEHOLDER_DELAY_MS && PUMP_WORK_PENDING.load(Ordering::SeqCst) {
+    if delay_ms >= PUMP_PLACEHOLDER_DELAY_MS && PUMP_WORK_PENDING.load(Ordering::SeqCst) {
         return;
     }
 
+    let now = Instant::now();
+    let pending = deadline.take();
     PUMP_WORK_PENDING.store(false, Ordering::SeqCst);
-    *deadline = None;
 
     if delay_ms <= 0 {
-        let now = Instant::now();
         if now.saturating_duration_since(*immediate_window_start) >= Duration::from_millis(1) {
             *immediate_window_start = now;
             *immediate_burst = 0;
@@ -283,9 +325,10 @@ fn on_schedule_message_pump_work(
     }
 
     *immediate_burst = 0;
-    let clamped_delay_ms = delay_ms.min(PUMP_MAX_TIMER_DELAY_MS);
+    let clamped_delay_ms = delay_ms.min(pump_max_timer_delay_ms());
     PUMP_WORK_PENDING.store(true, Ordering::SeqCst);
-    *deadline = Some(Instant::now() + Duration::from_millis(clamped_delay_ms as u64));
+    let asked = now + Duration::from_millis(clamped_delay_ms as u64);
+    *deadline = Some(pending.map_or(asked, |pending| pending.min(asked)));
 }
 
 fn run_scheduled_message_pump_work() {
@@ -313,7 +356,7 @@ fn perform_message_loop_work() -> bool {
     PUMP_REENTRANCY_DETECTED.store(false, Ordering::SeqCst);
     PUMP_WORK_ACTIVE.store(true, Ordering::SeqCst);
     dispatch_pending_glib_main_context_sources();
-    cef::do_message_loop_work();
+    super::shell::run_pump_step();
     dispatch_pending_glib_main_context_sources();
     PUMP_WORK_ACTIVE.store(false, Ordering::SeqCst);
 
@@ -591,9 +634,13 @@ pub(super) fn child_window_info(
         );
     };
     let host = create_embed_host_window(parent, bounds);
-    *PENDING_EMBED_HOST
+    let previous = PENDING_EMBED_HOST
         .lock()
-        .expect("pending CEF embed-host mutex should not be poisoned") = Some(host);
+        .expect("pending CEF embed-host mutex should not be poisoned")
+        .replace(host);
+    if let Some(previous) = previous {
+        destroy_embed_host_window(previous);
+    }
     // The CEF window fills the embed host; the host carries the surface
     // position within the GPUI window.
     /*
@@ -636,6 +683,25 @@ pub(super) fn native_view_ptr(handle: cef::sys::cef_window_handle_t) -> *mut c_v
     handle as usize as *mut c_void
 }
 
+fn destroy_embed_host_window(host: X11Window) {
+    let (connection, _) = x11_connection();
+    let _ = connection.destroy_window(host);
+    let _ = connection.flush();
+}
+
+/// Destroys an un-adopted embed host created by `child_window_info` if browser creation returns
+/// early before `prepare_native_view_for_focus` adopts it, preventing an orphaned X11 child window
+/// from lingering or being adopted by a later popup/browser.
+pub(super) fn discard_pending_embed_host() {
+    let pending = PENDING_EMBED_HOST
+        .lock()
+        .expect("pending CEF embed-host mutex should not be poisoned")
+        .take();
+    if let Some(host) = pending {
+        destroy_embed_host_window(host);
+    }
+}
+
 pub(super) fn prepare_native_view_for_focus(native_view: *mut c_void) {
     // The macOS focus subclass exists to route AppKit first-responder and
     // command-key dispatch into the exact CEF NSView. On X11 keyboard focus
@@ -648,7 +714,11 @@ pub(super) fn prepare_native_view_for_focus(native_view: *mut c_void) {
         .lock()
         .expect("pending CEF embed-host mutex should not be poisoned")
         .take();
-    let (Some(cef_window), Some(host)) = (x11_window(native_view), pending) else {
+    let Some(host) = pending else {
+        return;
+    };
+    let Some(cef_window) = x11_window(native_view) else {
+        destroy_embed_host_window(host);
         return;
     };
     EMBED_HOST_BY_CEF_WINDOW
@@ -660,8 +730,17 @@ pub(super) fn prepare_native_view_for_focus(native_view: *mut c_void) {
 }
 
 /// CDXC:CefRuntime 2026-09-27 WHY:
-/// Destroying the embed host before CloseBrowser races Chromium's GPU surface creation: the Linux crash dump shows ANGLE's WindowSurfaceGLX dereferencing a null visual after XGetWindowAttributes fails, and three GPU crashes disable WebGL for every tab.
-/// Detach the unmapped host from the GPUI window so that closing its owner cannot destroy Chromium's children while CEF completes its native close; on_before_close releases the container.
+/// Destroying the embed host before CloseBrowser races Chromium's GPU surface creation: the Linux
+/// crash dump shows ANGLE's WindowSurfaceGLX dereferencing a null visual after XGetWindowAttributes
+/// fails, and three GPU crashes disable WebGL for every tab.
+///
+/// CDXC:CefRuntime 2026-12-25 WHY:
+/// Unmap the embed host but keep it parented in its live GPUI window while `linux_deferred_close`
+/// closes Aura's child window and `CefWindowX11` before `on_before_close` destroys `host`. Avoid
+/// reparenting `host` to X11 root on a normal tab close so the backing XWayland/GLX hierarchy is
+/// not disturbed while the GPU process finishes its last frame; if the owning GPUI window closes
+/// or quits before `on_before_close`, `detach_native_views_from_parent` still detaches `host` to
+/// root before GPUI destroys that window.
 pub(super) fn release_native_view(native_view: *mut c_void) {
     let Some(cef_window) = x11_window(native_view) else {
         return;
@@ -670,15 +749,98 @@ pub(super) fn release_native_view(native_view: *mut c_void) {
     let Some(host) = embed_host_for_cef_window(cef_window) else {
         return;
     };
-    let (connection, screen_index) = x11_connection();
-    let root = connection.setup().roots[*screen_index].root;
+    let (connection, _) = x11_connection();
     let _ = connection.unmap_window(host);
-    let _ = connection.reparent_window(host, root, 0, 0);
-    // The GPUI owner may be destroyed on another connection immediately after
-    // Drop returns, so finish the reparent before allowing that destruction.
-    if let Ok(cookie) = connection.get_input_focus() {
-        let _ = cookie.reply();
+    let _ = connection.flush();
+}
+
+fn wm_protocols_atoms(connection: &RustConnection) -> Option<(u32, u32)> {
+    static ATOMS: OnceLock<Option<(u32, u32)>> = OnceLock::new();
+    *ATOMS.get_or_init(|| {
+        let wm_protocols = connection
+            .intern_atom(false, b"WM_PROTOCOLS")
+            .ok()?
+            .reply()
+            .ok()?
+            .atom;
+        let wm_delete_window = connection
+            .intern_atom(false, b"WM_DELETE_WINDOW")
+            .ok()?
+            .reply()
+            .ok()?
+            .atom;
+        (wm_protocols != 0 && wm_delete_window != 0).then_some((wm_protocols, wm_delete_window))
+    })
+}
+
+/// Phase 1 of Linux windowed browser teardown (`linux_deferred_close.rs`): registers `cef_window`
+/// for `DestroyNotify` delivery on `cef-x11-focus` before selecting `SUBSTRUCTURE_NOTIFY` and
+/// querying its children (eliminating any lost-wakeup window), then sends `WM_DELETE_WINDOW`
+/// directly to each Aura child so `DesktopWindowTreeHostPlatform::CloseNow` completes its
+/// synchronous `DestroyCompositorFrameSink` before destroying the X11 window.
+pub(super) fn request_aura_child_close(browser_id: i32, native_view: *mut c_void) -> Vec<u32> {
+    let Some(cef_window) = x11_window(native_view) else {
+        return Vec::new();
+    };
+    let Some((connection, _)) = try_x11_connection() else {
+        return Vec::new();
+    };
+    let Some((wm_protocols, wm_delete_window)) = wm_protocols_atoms(connection) else {
+        return Vec::new();
+    };
+    pointer_focus::watch_closing_parent(cef_window, browser_id);
+    let _ = connection.change_window_attributes(
+        cef_window,
+        &ChangeWindowAttributesAux::new().event_mask(EventMask::SUBSTRUCTURE_NOTIFY),
+    );
+    let children = connection
+        .query_tree(cef_window)
+        .ok()
+        .and_then(|cookie| cookie.reply().ok())
+        .map(|tree| tree.children)
+        .unwrap_or_default();
+    if children.is_empty() {
+        pointer_focus::forget_closing_parent(browser_id);
+        return Vec::new();
     }
+    for &child in &children {
+        let event = ClientMessageEvent::new(
+            32,
+            child,
+            wm_protocols,
+            [wm_delete_window, x11rb::CURRENT_TIME, 0, 0, 0],
+        );
+        let _ = connection.send_event(false, child, EventMask::NO_EVENT, event);
+    }
+    let _ = connection.flush();
+    children
+}
+
+/// Whether `cef_window` still has any live Aura child X11 window (polled during app shutdown once
+/// GPUI's foreground executor has stopped reading `cef-x11-focus`).
+pub(super) fn has_live_aura_children(native_view: *mut c_void) -> bool {
+    let Some(cef_window) = x11_window(native_view) else {
+        return false;
+    };
+    let Some((connection, _)) = try_x11_connection() else {
+        return false;
+    };
+    connection
+        .query_tree(cef_window)
+        .ok()
+        .and_then(|cookie| cookie.reply().ok())
+        .is_some_and(|tree| !tree.children.is_empty())
+}
+
+pub(super) fn forget_watched_closing_children(browser_id: i32) {
+    pointer_focus::forget_closing_parent(browser_id);
+}
+
+/// Runs one CEF + glib pump step during shutdown after `invalidate_message_pump()` has stopped the
+/// GPUI foreground pump task, so pending Linux deferred closes can finish tearing down their Aura
+/// compositor and `CefWindowX11` cleanly before `cef::shutdown()`.
+pub(super) fn pump_once_for_shutdown() {
+    let _ = perform_message_loop_work();
 }
 
 /// Detaches every embed host still inside the GPUI window `parent`, the same way
@@ -1056,6 +1218,11 @@ pub(super) fn set_native_view_visible(native_view: *mut c_void, visible: bool) {
         let _ = connection.unmap_window(target);
     }
     let _ = connection.flush();
+    if visible && PUMP_INSTALLED.load(Ordering::SeqCst) {
+        // Mapping a windowed X11 host while the pump is sleeping on a dormant timer must wake
+        // immediately so `dispatch_pending_glib_main_context_sources()` drains MapNotify/Expose.
+        schedule_message_pump_work(0);
+    }
 }
 
 /// Not read on Linux: a Code window switch there waits out its fixed hold.
@@ -1170,6 +1337,9 @@ pub(super) fn focus_native_view(native_view: *mut c_void) -> bool {
     let (connection, _) = x11_connection();
     let _ = connection.set_input_focus(InputFocus::PARENT, window, x11rb::CURRENT_TIME);
     let _ = connection.flush();
+    if PUMP_INSTALLED.load(Ordering::SeqCst) {
+        schedule_message_pump_work(0);
+    }
     true
 }
 

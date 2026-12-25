@@ -39,7 +39,7 @@ pub(crate) struct DocsPendingPage {
     pub(crate) source: DocsPageSource,
     pub(crate) title: String,
     /// The chat whose card opened it.
-    pub(crate) origin: Option<TerminalSessionId>,
+    pub(crate) origin: Option<ghostex_gx_core::SessionKey>,
 }
 
 impl PageChangeHost for GhostexGpuiApp {

@@ -11,6 +11,8 @@ use crate::paths::GxserverPaths;
 const UNUSED_MS: i64 = 3 * 3600 * 1000;
 /// Outputs and files of old runs.
 const KEEP_RUNS_MS: i64 = 3 * 24 * 3600 * 1000;
+/// Deleted boxes, for what the last seven days cost (`costs.rs`).
+const KEEP_BOXES_MS: i64 = 8 * 24 * 3600 * 1000;
 
 pub(in crate::cloud_boxes) fn resume_after_start(paths: &GxserverPaths) {
     job::resume_open(paths);
@@ -33,7 +35,9 @@ pub(in crate::cloud_boxes) fn tick(paths: &GxserverPaths) {
         }
     }
     let now = now_ms();
-    for run_id in store::delete_runs_before(paths, now - KEEP_RUNS_MS).unwrap_or_default() {
+    for run_id in store::delete_runs_before(paths, now - KEEP_RUNS_MS, now - KEEP_BOXES_MS)
+        .unwrap_or_default()
+    {
         let _ = std::fs::remove_dir_all(store::run_dir(paths, &run_id));
     }
 }

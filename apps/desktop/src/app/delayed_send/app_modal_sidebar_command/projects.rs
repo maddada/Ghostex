@@ -80,12 +80,8 @@ impl GhostexGpuiApp {
                     .and_then(serde_json::Value::as_str)
                     .map(str::to_string)
                 {
-                    let chat_search_query = command
-                        .get("chatSearchQuery")
-                        .and_then(serde_json::Value::as_str)
-                        .map(str::trim)
-                        .filter(|query| !query.is_empty())
-                        .map(str::to_string);
+                    let chat_search_query =
+                        crate::app::session_chat_surfaces::ChatSearchJump::from_command(command);
                     let focused = if chat_search_query.is_some() {
                         self.dispatch_gpui_command_palette_session_focus_in_chat(&session_id, cx)
                     } else {

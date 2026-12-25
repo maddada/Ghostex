@@ -246,8 +246,8 @@ pub fn usage() -> String {
             "Bring back a closed session as a new session (its agent resumes when it is opened) and print it",
         ),
         format_help_command(
-            "import-chats [scan|run|progress] [--range 7d|30d|all] [--source id] [--project folder] [--include-missing-folders] [--json]",
-            "List or import chats from Claude Code, the Claude desktop app, T3 Code and Codex into their projects",
+            "import-chats [scan|run|progress] [--range 7d|30d|all] [--source id] [--project folder] [--include-missing-folders] [--confirm server:chats] [--json]",
+            "List or import chats from Claude Code, the Claude desktop app, T3 Code and Codex into their projects. From inside a session, run stops first and says which Ghostex it would change and with how many chats; repeat it with --confirm only when the user asked for that import",
         ),
         format_help_command(
             "paired-device-seen --device-id <id> --json",
@@ -365,7 +365,11 @@ pub fn usage() -> String {
         ),
         format_help_command(
             "secret request --label text --reason text [--placeholder text] [--timeout-minutes N] [--ask-again]",
-            "Ask the user for a password, API key or token through a private card in this session's chat, and wait for the answer. The value never enters the chat or your context: when saved, the result names an owner-only file (kept as long as the user picked on the card: no expiry, 1 week or 1 month) to read inside the command that needs it. Use it instead of asking for a secret in chat, and for a sudo password",
+            "Ask the user for a password, API key or token through a private card in this session's chat, and wait for the answer. The value never enters the chat or your context: when saved, the result names an owner-only file (kept as long as the user picked on the card: no expiry, 1 week or 1 month) to read inside the command that needs it. The user can also write back (status \"replied\"): the card stays open, so act on their words and run the same request again to go on waiting. Use it instead of asking for a secret in chat, and for a sudo password",
+        ),
+        format_help_command(
+            "secret withdraw <request id>",
+            "Take back this session's own open secret request when it is no longer needed; its card closes everywhere",
         ),
         format_help_command(
             "grokbot [status] | connect [<url>] [--key-stdin] | notify [--kind ask|blocked|done|report|info] \"<text>\" | test | disconnect | brief | instructions",
@@ -440,6 +444,14 @@ pub fn usage() -> String {
             "Close a project, or every one not used for that long, into Recent Projects (its chats stay), or open one again; pinned projects and ones with a chat running are left alone by --unused-for",
         ),
         format_help_command(
+            "projects find [words] [--json]",
+            "Where a project could be: this computer's projects, other folders in the projects folder, your other computers (with what isn't pushed there and a link that opens it there) and your GitHub; read-only",
+        ),
+        format_help_command(
+            "projects open <project id|name|folder> [--then text]",
+            "For the agent of a chat started with Ask an agent: adds that project to the sidebar if needed and brings the chat into it when the reply is finished; --then is what the chat goes on with there",
+        ),
+        format_help_command(
             "project status [--computer name | --all-computers] [--project-id id] [--json]",
             "This project's git state here and on every connected computer, as one table: uncommitted files, commits not on origin, stashes, and each submodule and worktree; an offline computer shows when it was last seen. Run it before a release; read-only",
         ),
@@ -492,8 +504,8 @@ pub fn usage() -> String {
             "Resolve a repository into its clone URLs",
         ),
         format_help_command(
-            "clone-repository <remoteUrl> <destinationPath> [--workspace name|id] --json",
-            "Clone a repository and register it as a project (waits for the job)",
+            "clone-repository <remoteUrl> <destinationPath> [--new-folder] [--workspace name|id] --json",
+            "Clone a repository and register it as a project (waits for the job); a folder that already holds something becomes the parent, or with --new-folder stops the clone",
         ),
         format_help_command(
             "restore-recent-project --project-id id --json",
@@ -685,7 +697,8 @@ pub fn usage() -> String {
         format_help_command("count-transcript-turns <selector> [--project-id id] [--include-commands true|false] [--include-patches true|false] [--include-reasoning true|false] [--json]", "Count the transcript's turns and the export's size for each last N turns, without writing a file"),
         format_help_command("wait --for <duration> <reason> -- <program> [args...]", "Run a background task in your thread or GBot chat and pause quiet reminders for up to 8h. End it with ghostex wait cancel"),
         format_help_command("wait-for-text <selector> <regex> [--timeout-seconds n] [--interval-seconds n] [--lines n] [--json]", "Poll a session until a scrollback line matches the regex; exits 1 on timeout or dead session"),
-        format_help_command("rename-session <sessionId> <title> [--json]", "Rename a session"),
+        format_help_command("rename <session> <title> [--json]", "Rename a session, by its alias, id or title"),
+        format_help_command("rename-session <sessionId> <title> [--json]", "The same as rename"),
         format_help_command("rename-session --session-id <id> --title <title> [--json]", "Flag form used by Android SSH actions"),
         format_help_command("rename-command <selector> <title>", "Rename a session through its agent's own rename command, waking a sleeping session to deliver it"),
         format_help_command("clear-command <selector> [--timeout <seconds>] [--no-wait] [--json]", "Start a Claude Code or Codex session's conversation over (its own /clear) in the same session, and print the new conversation id; refused while it works, waits on you or has queued messages"),
@@ -959,8 +972,8 @@ pub fn usage() -> String {
             "Check agentbox readiness, list boxes, and print a box session's web app or screen URL",
         ),
         format_help_command(
-            "cloud providers | connect | list | create | resume | stop | delete | spend | cap [--json]",
-            "Run agent sessions on Cloud Boxes: connect Instabox, Boat or Agent 37, start, wake, stop and delete boxes, and see this month's spend (ghostex cloud --help)",
+            "cloud providers | connect | sizes | list | create | resume | stop | delete | spend | cap [--json]",
+            "Run agent sessions on Cloud Boxes: connect Instabox, Boat or Agent 37, see the prices, start, wake, stop and delete boxes, and see what each cost (ghostex cloud --help)",
         ),
         format_help_command(
             "cloud run [--get <file>] -- <command> | look | runs | limit | projects | purpose | guide",

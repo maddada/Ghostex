@@ -60,9 +60,23 @@ const MAX_HELD: usize = 256;
 
 type Key = [u8; 32];
 
+/// What a waiting answer is to: its session, and the row of that chat's Inbox (`item`, empty from
+/// an older client).
+#[derive(PartialEq, Eq)]
+struct HeldFor {
+    project_id: String,
+    session_id: String,
+    item: String,
+}
+
+/// The param that names the Inbox row a call dismisses together with others.
+const UNLESS_ANSWERED_PARAM: &str = "unlessAnswered";
+/// The refusal's code: clients put the row back and say nothing (gx-chat-core dispatch/events.rs).
+const ANSWERED_ELSEWHERE: &str = "answeredElsewhere";
+
 enum Held {
     /// Waiting; the task's own number, so a cancelled hold's task finds itself replaced.
-    Waiting(u64),
+    Waiting(u64, HeldFor),
     /// The copy is going out, or went out: its answer once there is one.
     Sent {
         answer: watch::Receiver<Option<Arc<KeptAnswer>>>,
@@ -83,7 +97,7 @@ fn locked() -> std::sync::MutexGuard<'static, HashMap<Key, Held>> {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     holds.retain(|_, held| match held {
-        Held::Waiting(_) => true,
+        Held::Waiting(..) => true,
         Held::Sent { at, .. } => at.elapsed() < KEPT_FOR,
         Held::Dropped(at) => at.elapsed() < DROPPED_FOR,
     });
@@ -156,7 +170,7 @@ pub(super) fn handle(
         // A chat closed right after Enter and opened again asks while its message is still being
         // typed: "not sent" there would hand the words back for a second send.
         let waiting = match locked().get(&key) {
-            Some(Held::Waiting(_)) => true,
+            Some(Held::Waiting(..)) => true,
             Some(Held::Sent { answer, .. }) => answer.borrow().is_none(),
             _ => false,
         } || crate::session_chat_send_requests::in_flight(&send);
@@ -198,7 +212,12 @@ pub(super) fn handle(
         if holds.len() >= MAX_HELD {
             return refused("Too many answers are waiting.");
         }
-        holds.insert(key, Held::Waiting(number));
+        let held_for = HeldFor {
+            project_id: text("projectId").to_string(),
+            session_id: text("sessionId").to_string(),
+            item: text("item").to_string(),
+        };
+        holds.insert(key, Held::Waiting(number, held_for));
     }
     let state = state.clone();
     let then_state = state.clone();
@@ -206,7 +225,7 @@ pub(super) fn handle(
         tokio::time::sleep(wait).await;
         let sender = {
             let mut holds = locked();
-            if !matches!(holds.get(&key), Some(Held::Waiting(waiting)) if *waiting == number) {
+            if !matches!(holds.get(&key), Some(Held::Waiting(waiting, _)) if *waiting == number) {
                 return;
             }
             let (sender, answer) = watch::channel(None);
@@ -260,6 +279,44 @@ pub(super) fn request_for(
     headers.remove(super::request_once::REQUEST_ONCE_HEADER);
     *request.headers_mut() = headers;
     Some(request)
+}
+
+/// A dismissal sent together with others (`unlessAnswered` names its Inbox row) is refused while an
+/// answer to that row waits out its Undo here, from any device.
+///
+/// CDXC:Inbox 2026-12-25 WHY: Dismiss all sends its calls eight seconds after the press. The user
+/// asked that an answer sent from the phone meanwhile wins, and one still waiting out its own Undo
+/// lost: the dismissal got here first and the answer was refused after it.
+/// SEE-ALSO: packages/gx-chat-core/src/extras/inbox_dismiss_all.rs `tick`,
+/// apps/desktop/src/app/gx_store/inbox/dismiss_all.rs, the phone's src/inbox/dismissAll.ts.
+pub(super) fn answered_elsewhere(
+    endpoint_path: &str,
+    request_id: &str,
+    body_json: &mut Value,
+) -> Option<RoutedResponse> {
+    let params = body_json.get_mut("params")?.as_object_mut()?;
+    let item = params.remove(UNLESS_ANSWERED_PARAM)?.as_str()?.to_string();
+    let text = |name: &str| params.get(name).and_then(Value::as_str).unwrap_or_default();
+    let held_for = HeldFor {
+        project_id: text("projectId").to_string(),
+        session_id: text("sessionId").to_string(),
+        item,
+    };
+    let waits =
+        crate::inbox_list::is_answering(&held_for.project_id, &held_for.session_id, &held_for.item)
+            || (locked().values())
+                .any(|held| matches!(held, Held::Waiting(_, to) if *to == held_for));
+    waits.then(|| {
+        routed_json(
+            Some(endpoint_path.to_string()),
+            StatusCode::CONFLICT,
+            rpc_error(
+                ANSWERED_ELSEWHERE,
+                "An answer from another device is on its way.",
+                Some(request_id.to_string()),
+            ),
+        )
+    })
 }
 
 /// The client's own request took over from its copy: takes `heldAs` out of its params, drops the

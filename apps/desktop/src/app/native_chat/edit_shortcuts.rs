@@ -4,7 +4,8 @@ use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 
 thread_local! {
-    /// The terminal kill buffer Ctrl+U and Ctrl+K fill and Ctrl+Y pastes back.
+    /// The terminal kill buffer Ctrl+U and Ctrl+K (Ctrl+Shift+K on Windows and Linux) fill and
+    /// Ctrl+Y pastes back.
     static KILL_BUFFER: RefCell<String> = const { RefCell::new(String::new()) };
     /// Set while a background keystroke is being replayed into the focused composer.
     static REPLAYING: Cell<bool> = const { Cell::new(false) };
@@ -80,11 +81,28 @@ pub(super) enum ComposerLineCommand {
     ExpandSelection,
 }
 
-/// Option+Up/Down move the selected lines, Option+Shift+Up/Down copy them, Cmd+Shift+K deletes
-/// them and Cmd+L selects the line (Ctrl for Cmd on Windows and Linux).
+/// The terminal editing chords the composer answers itself, as the command
+/// `composer_terminal_edit` takes: Ctrl+U, Ctrl+Y and Ctrl+K, which is Ctrl+Shift+K on Windows and
+/// Linux because plain Ctrl+K opens the search there (CDXC:SessionChat 2026-12-25 DECISION on
+/// `terminal_shortcut` in packages/gx-chat-core/src/composer/keys.rs).
+pub(super) fn composer_terminal_chord(keystroke: &gpui::Keystroke) -> Option<&'static str> {
+    let modifiers = keystroke.modifiers;
+    if !modifiers.control || modifiers.alt || modifiers.platform {
+        return None;
+    }
+    match (keystroke.key.as_str(), modifiers.shift) {
+        ("u", false) => Some("killLineLeft"),
+        ("k", shift) if shift != super::keyboard::chat_mac_keys() => Some("killLineRight"),
+        ("y", false) => Some("yank"),
+        _ => None,
+    }
+}
+
+/// Option+Up/Down move the selected lines, Option+Shift+Up/Down copy them, Cmd+L selects the line
+/// (Ctrl+L on Windows and Linux) and on a Mac Cmd+Shift+K deletes them.
 ///
-/// CDXC:SessionChat 2026-09-24 DECISION:
-/// User: in the GPUI chat composer, Option+Up/Down move the current line and Option+Shift+Up/Down duplicate it, exactly as in VS Code, plus the other popular VS Code line hotkeys.
+/// CDXC:SessionChat 2026-12-25 DECISION:
+/// User: in the GPUI chat composer, Option+Up/Down move the current line and Option+Shift+Up/Down duplicate it, exactly as in VS Code, plus the other popular VS Code line hotkeys (2026-09-24). On Windows and Linux Delete Line gave up its Ctrl+Shift+K, which the user picked for deleting to the end of the line when Ctrl+K became the search; it has no key there.
 /// SEE-ALSO: the React composer's table is the key handler in `session-chat-lexical-input.tsx` and `moveComposerLines` / `COMPOSER_EDITOR_COMMANDS` in `session-chat-lexical/commands.ts`; `line_edit` mirrors those edits.
 pub(super) fn composer_line_command(keystroke: &gpui::Keystroke) -> Option<ComposerLineCommand> {
     let modifiers = keystroke.modifiers;
@@ -103,7 +121,9 @@ pub(super) fn composer_line_command(keystroke: &gpui::Keystroke) -> Option<Compo
         "l" if primary && !modifiers.alt && !modifiers.shift => {
             Some(ComposerLineCommand::ExpandSelection)
         }
-        "k" if primary && !modifiers.alt && modifiers.shift => Some(ComposerLineCommand::Delete),
+        "k" if primary && !modifiers.alt && modifiers.shift && super::keyboard::chat_mac_keys() => {
+            Some(ComposerLineCommand::Delete)
+        }
         _ => None,
     }
 }
@@ -400,13 +420,12 @@ impl NativeChatView {
         });
     }
 
-    /// Ctrl+U, Ctrl+K and Ctrl+Y in the composer. Returns whether the draft changed.
+    /// The chords of `composer_terminal_chord` in the composer. Returns whether the draft changed.
     ///
     /// CDXC:SessionChat 2026-09-18 SEE-ALSO:
-    /// The chord table is `sessionChatTerminalShortcut`
-    /// (`packages/core-ui/chat/session-chat-edit-shortcuts.ts`), carrying the user's 2026-09-08
-    /// decision that these keys behave like the terminal on logical line boundaries; the kill buffer
-    /// is this renderer's own, the way React keeps one per composer.
+    /// `sessionChatTerminalShortcut` (`packages/core-ui/chat/session-chat-edit-shortcuts.ts`) is the
+    /// same chord table; the kill buffer is this renderer's own, the way React keeps one per
+    /// composer.
     pub(super) fn composer_terminal_edit(&mut self, command: &str, cx: &mut Context<Self>) -> bool {
         let Some(input) = self.input.clone() else {
             return false;
@@ -422,7 +441,7 @@ impl NativeChatView {
             "killLineRight" => {
                 let line_end = line_bounds(&self.draft, end).1;
                 if start == line_end && line_end < self.draft.len() {
-                    // Already at the end of the line: Ctrl+K joins the next one, as a terminal does.
+                    // Already at the end of the line: the key joins the next one, as a terminal does.
                     (start, line_end + 1)
                 } else {
                     (start, line_end)
@@ -561,6 +580,12 @@ impl NativeChatView {
         let Some(secret) = self.open_secret_field() else {
             return false;
         };
+        if self.key_under_card(keystroke, window, cx) {
+            return true;
+        }
+        if self.secret_request_inputs.keyboard.under_card {
+            return false;
+        }
         let composer_focused = self
             .input
             .as_ref()

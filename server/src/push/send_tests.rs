@@ -213,7 +213,12 @@ fn assert_no_token_outside_store(root: &Path, store: &Path) {
                 pending.push(entry.expect("entry").path());
             }
         } else if path != store {
-            let text = String::from_utf8_lossy(&fs::read(&path).expect("read")).into_owned();
+            // The server still runs, so a temporary file can be gone by the time it is read.
+            let bytes = match fs::read(&path) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                bytes => bytes.expect("read"),
+            };
+            let text = String::from_utf8_lossy(&bytes).into_owned();
             for token in ALL_TOKENS {
                 assert!(!text.contains(token), "token found in {}", path.display());
             }

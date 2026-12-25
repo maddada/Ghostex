@@ -62,6 +62,10 @@ export interface AgentAccount {
   usageError?: string;
   /** The usage shown is the last reading that refreshed successfully, taken at `usageUpdatedAt`; refreshing has failed since. */
   usageStale?: boolean;
+  /** RFC3339: when this Claude sign-in ends and needs a new one; missing when Claude Swap does not know. */
+  signInEndsAt?: string | null;
+  /** `signInEndsAt` is within a week. */
+  signInEndsSoon?: boolean;
   sessionCount: number;
 }
 export interface AccountHelper {

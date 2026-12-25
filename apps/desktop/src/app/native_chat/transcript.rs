@@ -1,6 +1,7 @@
 use super::disclosure_anchor::DisclosureScope;
 use super::disclosure_body::{DisclosureRail, disclosure_body};
 use super::row_details::RowRef;
+use super::words_arrow::{WORDS_BLEED, WordsArrow, arrow_glyph, arrow_slot};
 use super::{appearance::ChatAppearance, state::NativeChatView};
 use crate::app::native_chat::cursor::ChatCursor as _;
 use ghostex_gx_chat_core::TranscriptItem;
@@ -30,7 +31,7 @@ impl NativeChatView {
     }
 
     /// Flip a row whose default comes from verbose mode, where closing it has to be recorded
-    /// against that default. The chevron in the marker column, the heading beside it and the rail
+    /// against that default. The arrow behind the words, the words themselves and the rail
     /// down the open body all land here, so whichever of them the reader pressed leaves the row in
     /// the same state.
     pub(super) fn toggle_marker_disclosure(
@@ -400,7 +401,7 @@ impl NativeChatView {
                         if let Some(strip) = self.read_picture_strip(
                             &format!("{key}:read"),
                             &pictures,
-                            4.0,
+                            0.0,
                             p.background,
                             &p,
                             cx,
@@ -497,50 +498,45 @@ impl NativeChatView {
         self.message_row(message, p, window, cx)
     }
 
-    /// The chevron a disclosure puts in the transcript's marker column, in place of the dot a plain
-    /// row hangs its first line from. React drew the same glyph through `.ghostex-chat-marker-slot`
-    /// inside its own button, so a heading made of the agent's own Markdown keeps its links and code
-    /// controls clickable; the press stops here for the same reason the React button's did, because
-    /// the heading around it is a trigger too and would toggle the row straight back.
-    pub(super) fn disclosure_marker(
+    /// The words of a line that opens, with the arrow behind them (words_arrow.rs). The arrow is a
+    /// button of its own: the words are the agent's own Markdown, whose links and code controls
+    /// stay clickable, and the press stops here because the line around it is a trigger too and
+    /// would toggle the row straight back.
+    fn words_with_arrow(
         &self,
         id: String,
+        words: AnyElement,
         expanded: bool,
         p: &ChatAppearance,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let s = p.scale;
-        div()
-            .id(gpui::SharedString::from(id.clone()))
-            .role(gpui::Role::Button)
-            .aria_label(if expanded {
-                "Hide tool calls for this message"
-            } else {
-                "Show tool calls for this message"
-            })
-            .w(px(16.0 * s))
-            .ml(px(2.0 * s))
-            .h(px(22.75 * s))
-            .flex()
-            .items_center()
-            .justify_center()
-            .flex_shrink_0()
-            .chat_cursor_pointer()
-            .child(
-                super::disclosure_motion::turned_chevron(self.fold_turn(&id, expanded, cx), true)
-                    .size(px(14.0 * s))
-                    .text_color(p.primary),
-            )
-            .on_click({
-                let row = self.current_disclosure_row();
-                cx.listener(move |this, _, _, cx| {
-                    this.toggle_marker_disclosure(id.clone(), expanded, row, cx);
-                    cx.stop_propagation();
+        let turn = self.fold_turn(&id, expanded, cx);
+        let row = self.current_disclosure_row();
+        let toggle_id = id.clone();
+        let toggle = cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+            this.toggle_marker_disclosure(toggle_id.clone(), expanded, row, cx);
+            cx.stop_propagation();
+        });
+        let appearance = p.clone();
+        WordsArrow::markdown(words, p, move |right_to_left| {
+            arrow_slot()
+                .id(gpui::SharedString::from(id))
+                .role(gpui::Role::Button)
+                .aria_label(if expanded {
+                    "Hide tool calls for this message"
+                } else {
+                    "Show tool calls for this message"
                 })
-            })
-            .into_any_element()
+                .chat_cursor_pointer()
+                .child(arrow_glyph(turn, right_to_left, &appearance))
+                .on_click(toggle)
+                .into_any_element()
+        })
+        .into_any_element()
     }
 
+    /// A line of the app's own words that opens rows below it: the words, then its arrow
+    /// (words_arrow.rs). The whole line is the button.
     pub(crate) fn disclosure(
         &self,
         id: String,
@@ -556,33 +552,21 @@ impl NativeChatView {
             .role(gpui::Role::Button)
             .aria_label(label.clone())
             .aria_expanded(expanded)
-            .flex()
-            .items_start()
-            .w_full()
-            .gap(px(6.0 * s))
+            .mx(px(-WORDS_BLEED * s))
+            .px(px(WORDS_BLEED * s))
             .rounded(px(4.0 * s))
             .text_color(p.primary)
             .chat_cursor_pointer()
             .hover(|style| style.bg(p.border.opacity(0.4)))
-            .child(
-                div()
-                    .w(px(16.0 * s))
-                    .ml(px(2.0 * s))
-                    .h(px(22.75 * s))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .flex_shrink_0()
-                    .child(
-                        super::disclosure_motion::turned_chevron(
-                            self.fold_turn(&id, expanded, cx),
-                            true,
-                        )
-                        .size(px(14.0 * s))
-                        .text_color(p.primary),
-                    ),
-            )
-            .child(div().flex_1().min_w_0().child(self.find_label(&id, label)))
+            .child(WordsArrow::label(self.find_label(&id, label), p, {
+                let turn = self.fold_turn(&id, expanded, cx);
+                let appearance = p.clone();
+                move |right_to_left| {
+                    arrow_slot()
+                        .child(arrow_glyph(turn, right_to_left, &appearance))
+                        .into_any_element()
+                }
+            }))
             .on_click({
                 let row = self.current_disclosure_row();
                 cx.listener(move |this, _, _, cx| {
@@ -977,7 +961,7 @@ impl NativeChatView {
                     if !detail_rows.is_empty() {
                         let body = disclosure_body(
                             p,
-                            DisclosureRail::Marker,
+                            DisclosureRail::Words,
                             8.0,
                             key.clone(),
                             "Collapse thinking",
@@ -990,7 +974,7 @@ impl NativeChatView {
                 } else if let Some(pictures) = self.read_picture_strip(
                     &format!("{key}:read"),
                     &message["readImages"],
-                    super::read_pictures::FOLDED_CALLS_INSET,
+                    0.0,
                     p.background,
                     p,
                     cx,
@@ -1011,14 +995,13 @@ impl NativeChatView {
                 ));
             } else {
                 // React's AgentToolsDisclosure: an agent's own words are the heading its tool calls
-                // hang from, so the marker column carries a chevron instead of the reply dot and
-                // the rows below sit on that disclosure's rail
+                // hang from, so an arrow stands behind them and the rows below sit on that
+                // disclosure's rail
                 // (CDXC:SessionChat 2026-09-13 DECISION in React's rows.tsx, now in git history).
                 let key = format!("tools:{id}");
                 let expanded =
                     tools && self.is_expanded(&key, p.work_open || message["toolsOpen"] == true);
                 let motion = self.disclosure_frame(&key, expanded, cx);
-                let flush = self.is_flush_reply(message);
                 let reply = p.reply_lane();
                 let words = self.rich_markdown_projected(
                     format!("body:{id}"),
@@ -1028,6 +1011,11 @@ impl NativeChatView {
                     reply.as_ref().unwrap_or(p),
                     cx,
                 );
+                let words = if tools {
+                    self.words_with_arrow(key.clone(), words, expanded, p, cx)
+                } else {
+                    words
+                };
                 // Agent replies in a bubble: a turn's final reply wears one (agent_reply_bubble.rs).
                 let final_reply = message["role"] == "assistant" && self.is_final_reply(message);
                 let words = if p.agent_bubble() && final_reply {
@@ -1048,22 +1036,10 @@ impl NativeChatView {
                         .into_any_element(),
                     None => words,
                 };
-                let prose = div().min_w_0().flex_1().child(words);
-                let heading = div()
-                    .flex()
-                    .items_start()
-                    .gap(px(6.0 * s))
-                    .when(!flush, |heading| {
-                        heading.child(if tools {
-                            self.disclosure_marker(key.clone(), expanded, p, cx)
-                        } else {
-                            self.reply_marker(p)
-                        })
-                    })
-                    .child(prose);
-                // The whole heading is the trigger, not just the chevron: React's
+                let heading = div().min_w_0().child(words);
+                // The whole heading is the trigger, not just the arrow: React's
                 // `.ghostex-chat-agent-tools-heading` carried the toggle and the hover fill, and a
-                // one-line commentary with a chevron beside it is read as a line to click. The
+                // one-line commentary with an arrow behind it is read as a line to click. The
                 // controls the Markdown carries (links, file pills, fence and table actions,
                 // pictures) stop the press themselves, and `acts_on_row` keeps a press that
                 // selected text from counting as a click on the row.
@@ -1073,7 +1049,8 @@ impl NativeChatView {
                     heading
                         .id(gpui::SharedString::from(format!("tools-heading:{id}")))
                         .rounded(px(4.0 * s))
-                        .pr(px(5.0 * s))
+                        .mx(px(-WORDS_BLEED * s))
+                        .px(px(WORDS_BLEED * s))
                         .chat_cursor_pointer()
                         .hover(|style| style.bg(p.foreground.opacity(0.05)))
                         .on_click(cx.listener(move |this, event, window, cx| {
@@ -1096,7 +1073,7 @@ impl NativeChatView {
                         if !work.is_empty() {
                             let body = disclosure_body(
                                 p,
-                                DisclosureRail::Marker,
+                                DisclosureRail::Words,
                                 8.0,
                                 key.clone(),
                                 "Collapse tool calls",
@@ -1110,7 +1087,7 @@ impl NativeChatView {
                     } else if let Some(pictures) = self.read_picture_strip(
                         &format!("{key}:read"),
                         &message["readImages"],
-                        super::read_pictures::FOLDED_CALLS_INSET,
+                        0.0,
                         p.background,
                         p,
                         cx,

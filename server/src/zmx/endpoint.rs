@@ -379,6 +379,10 @@ pub fn dispatch_zmx_lifecycle_endpoint(
             })
         }
         "/api/attachSessionMetadata" | "/api/wakeSession" => {
+            // Wait for any in-flight background sleep/close teardown for this session before
+            // inspecting or starting its provider so a fast sleep -> wake never races a dying
+            // daemon or loses its socket.
+            wait_for_session_pending_teardown(repository, params);
             // A wake asks for a working session. A daemon that lost its socket reads as alive to
             // the probe but can never be attached, so the wake stops it first and then finds the
             // session missing and starts it fresh (GitHub #786 follow-up). Self-heal's own wake
@@ -503,6 +507,7 @@ pub fn dispatch_zmx_lifecycle_endpoint(
             }
         }
         "/api/startSessionProvider" => {
+            wait_for_session_pending_teardown(repository, params);
             start_session_provider(repository, params, context, agent_settings)?
         }
         "/api/transitionSession" => {
@@ -846,6 +851,9 @@ pub(crate) fn sleeping_row_still_runs(session: &Value) -> bool {
     let Ok(zmx_name) = provider_zmx_session_name(session) else {
         return false;
     };
+    if has_pending_teardown(&zmx_name) {
+        return false;
+    }
     if zmx_session_daemon_socket_present(&zmx_name) == Some(true)
         || matches!(session_daemon_process_id(&zmx_name), Ok(Some(_)))
     {
@@ -870,6 +878,25 @@ fn native_host_process_found(zmx_name: &str) -> bool {
     )
 }
 
+/// Waits for any in-flight background teardown of the target session's provider to finish.
+/// A request it cannot read is left to the endpoint's own validation to refuse.
+fn wait_for_session_pending_teardown(
+    repository: &DomainRepository<'_>,
+    params: &Map<String, Value>,
+) {
+    let Ok(lifecycle) = read_lifecycle_params(params) else {
+        return;
+    };
+    let Ok(Some(session)) = repository.get_session(&lifecycle.project_id, &lifecycle.session_id)
+    else {
+        return;
+    };
+    let Ok(zmx_name) = provider_zmx_session_name(&session) else {
+        return;
+    };
+    wait_for_pending_teardown(&zmx_name);
+}
+
 /// Stops a woken session's daemon that runs without its socket (`stop_orphaned_session_daemons`).
 /// A request it cannot read is left to the wake's own checks to refuse.
 #[cfg(unix)]
@@ -887,6 +914,7 @@ fn stop_orphaned_daemon_before_wake(
     let Ok(zmx_name) = provider_zmx_session_name(&session) else {
         return Ok(());
     };
+    wait_for_pending_teardown(&zmx_name);
     stop_orphaned_session_daemons(&zmx_name)
         .map(|_| ())
         .map_err(ZmxEndpointError::DependencyUnavailable)
@@ -951,6 +979,10 @@ pub struct ZmxQueuedSessionWrite {
     /// attributing the write to its caller instead of to the queue.
     pub source: String,
     pub text: String,
+    /// `atPromptOnly`: written only while the terminal waits at its shell's prompt, which is
+    /// emptied first.
+    pub at_prompt_only: bool,
+    pub asked: std::time::Instant,
 }
 
 pub fn read_zmx_queued_session_write(
@@ -974,11 +1006,33 @@ pub fn read_zmx_queued_session_write(
         session,
         source: read_diagnostic_input_source(params).to_string(),
         text,
+        at_prompt_only: at_prompt_only(params),
+        asked: std::time::Instant::now(),
     })
+}
+
+fn at_prompt_only(params: &Map<String, Value>) -> bool {
+    params.get("atPromptOnly").and_then(Value::as_bool) == Some(true)
 }
 
 impl ZmxQueuedSessionWrite {
     fn steps(&self) -> Vec<crate::session_chat_send::SessionChatSendStep> {
+        let mut steps = self.write_steps();
+        if self.at_prompt_only {
+            let asked = self.asked;
+            steps.insert(
+                0,
+                crate::session_chat_send::SessionChatSendStep::GuardShellPrompt { asked },
+            );
+        }
+        steps
+    }
+
+    fn write_steps(&self) -> Vec<crate::session_chat_send::SessionChatSendStep> {
+        if self.at_prompt_only {
+            let text = super::prompt_line_clear::interrupted_prompt_text(&self.text);
+            return vec![crate::session_chat_send::SessionChatSendStep::Write(text)];
+        }
         if crate::session_chat_composer::session_chat_composer_agent_id(&self.session).is_none() {
             return vec![super::prompt_line_clear::plain_shell_text_step(&self.text)];
         }
@@ -1004,7 +1058,15 @@ impl ZmxQueuedSessionWrite {
             steps,
         )
         .await
-        .map_err(|error| ZmxEndpointError::DependencyUnavailable(error.message))?;
+        .map_err(|error| match error.failure {
+            crate::session_chat_send::SessionChatSendFailure::TerminalBusy => {
+                ZmxEndpointError::Domain(DomainStateError {
+                    code: super::TERMINAL_BUSY_CODE,
+                    message: error.message,
+                })
+            }
+            _ => ZmxEndpointError::DependencyUnavailable(error.message),
+        })?;
         Ok(self.into_result())
     }
 
@@ -1327,6 +1389,13 @@ pub fn dispatch_zmx_session_interaction_endpoint(
             output.insert("provider".to_string(), json!("zmx"));
             output.insert("session".to_string(), session);
             output.insert("source".to_string(), json!("history"));
+            // Asked to pick a terminal for a command. A server that answers it also knows
+            // `atPromptOnly` of `/api/sendSessionText`; an older one would type without looking.
+            if params.get("withPrompt").and_then(Value::as_bool) == Some(true) {
+                if let Some(at_prompt) = super::zmx_session_is_at_prompt(&zmx_name) {
+                    output.insert("atPrompt".to_string(), Value::Bool(at_prompt));
+                }
+            }
             let (text, suggestion) = super::read_text_suggestion::mark_claude_input_suggestion(
                 agent.as_deref(),
                 &zmx_name,
@@ -1371,6 +1440,8 @@ pub fn dispatch_zmx_session_interaction_endpoint(
                 session,
                 source: diagnostic_source.to_string(),
                 text,
+                at_prompt_only: at_prompt_only(params),
+                asked: std::time::Instant::now(),
             }
             .enqueue())
         }

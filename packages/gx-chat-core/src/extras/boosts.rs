@@ -611,7 +611,7 @@ pub struct BoostsState {
     /// The prompts the user edited, by Boost id, as gxserver last said.
     pub edited: HashMap<String, String>,
     /// Boosts that can't do anything on this computer now (the cloud box ones while no box service
-    /// is connected): out of the menu and the picker. gxserver says which.
+    /// is connected), or that its older gxserver doesn't have: out of the menu and the picker.
     pub hidden: Vec<String>,
     /// The user's own Boosts, in their order.
     pub custom: Vec<CustomBoost>,
@@ -817,13 +817,27 @@ fn apply_answer(state: &mut ChatState, result: &Value) {
             ))
         })
         .collect();
-    boosts.hidden = result
+    // A phone or another computer can be newer than this gxserver: a Boost its list doesn't name
+    // has no prompt there, so it would be offered and then do nothing.
+    let listed: Vec<(&str, bool)> = result
         .get("boosts")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter(|row| row.get("hidden") == Some(&Value::Bool(true)))
-        .filter_map(|row| Some(row.get("id")?.as_str()?.to_string()))
+        .filter_map(|row| {
+            let hidden = row.get("hidden") == Some(&Value::Bool(true));
+            Some((row.get("id")?.as_str()?, hidden))
+        })
+        .collect();
+    boosts.hidden = BOOSTS
+        .iter()
+        .filter(|boost| {
+            listed
+                .iter()
+                .find(|(id, _)| *id == boost.id)
+                .map_or(!listed.is_empty(), |(_, hidden)| *hidden)
+        })
+        .map(|boost| boost.id.to_string())
         .collect();
     boosts.custom = result
         .get("custom")

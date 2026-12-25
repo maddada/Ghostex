@@ -61,7 +61,7 @@ impl NativeChatView {
             let auto_open = ov.toggle.target
                 && dock["rows"].as_array().is_some_and(|rows| {
                     rows.iter().any(|row| {
-                        row["kind"] == "approval"
+                        stops_agent(row)
                             || !ov
                                 .row_keys
                                 .iter()
@@ -161,10 +161,10 @@ impl NativeChatView {
     ) {
         let dock = &self.snapshot["workDock"];
         let core_hidden = dock["hidden"] == true;
-        let has_approval = dock["rows"]
+        let has_stop = dock["rows"]
             .as_array()
-            .is_some_and(|rows| rows.iter().any(|row| row["kind"] == "approval"));
-        if target_hidden && has_approval {
+            .is_some_and(|rows| rows.iter().any(stops_agent));
+        if target_hidden && has_stop {
             self.invoke(json!({ "type": "hideWorkDock" }), cx);
             return;
         }
@@ -356,4 +356,10 @@ impl NativeChatView {
         self.invoke(json!({"type": "coordinatorBoardMore", "group": id}), cx);
         self.notify_board_dock(cx);
     }
+}
+
+/// An approval or a secret request: the Inbox never stays collapsed over one (gx-chat-core
+/// `work_cards::dock`).
+fn stops_agent(row: &Value) -> bool {
+    row["kind"] == "approval" || row["kind"] == "secret"
 }

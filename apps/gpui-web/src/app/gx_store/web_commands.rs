@@ -152,8 +152,8 @@ impl GhostexGpuiApp {
         if command["type"] == "openAutomationsPage" {
             self.dispatch_gpui_workspace_action_toast(
                 "info",
-                "Automations are not available in the browser",
-                "Open this from the Ghostex app.",
+                ghostex_i18n::tr("Automations are not available in the browser"),
+                ghostex_i18n::tr("Open this from the Ghostex app."),
                 cx,
             );
             return;
@@ -236,9 +236,12 @@ impl GhostexGpuiApp {
         session: ghostex_gx_core::SessionKey,
         cx: &mut gpui::Context<Self>,
     ) {
-        // Opening a chat leaves the Inbox, as it turns the desktop's takeover off.
+        // Opening a chat leaves the Inbox, as it turns the desktop's takeover off, and whatever
+        // else covers the chat: a panel with no room beside it and a narrow window's sidebar.
         self.inbox_open = false;
         self.inbox_takeover = None;
+        self.web_uncover_chat();
+        self.web_put_away_narrow_sidebar();
         // A side chat and any floating chat overlay belong to the session they were opened from,
         // so switching to another session closes them (matching desktop's pane hide/restore).
         let previous = self.open_session.clone();
@@ -292,6 +295,8 @@ impl GhostexGpuiApp {
         );
         self.gx_store_prune_untouched_drafts(cx);
         self.web_sync_git_active_project(cx);
+        // The project it belongs to has a side panel of its own.
+        self.web_uncover_chat();
         cx.notify();
     }
 
@@ -437,6 +442,7 @@ impl GhostexGpuiApp {
             })
             .unwrap_or_default();
         let items = if action.is_none() {
+            self.gx_store_prefetch_coordinator_details_for_row(session_id, cx);
             let items = self.with_native_sidebar_chief_rows(session_id, items, cx);
             self.gx_store_with_place_rows(session_id, items)
         } else {

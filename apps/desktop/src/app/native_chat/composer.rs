@@ -778,6 +778,10 @@ impl NativeChatView {
         // CDXC:Coordinators 2026-11-11 DECISION:
         // User, picking on the chat box bars page: "A. The status joins the dock's quiet line",
         // always on that bar while the chat has a dock; a chat with no dock keeps its own bar.
+        // A question takes the box's and the Inbox's place (below).
+        let inbox_shown = !maximized
+            && (approval_in_dock == "prompt" || self.snapshot["prompt"]["kind"] != "question");
+        self.prepare_secret_requests(inbox_shown, window, cx);
         let dock = if maximized {
             None
         } else {
@@ -802,7 +806,7 @@ impl NativeChatView {
         // The working card joins the stack under the dock (below), so it can sit between the dock
         // and the box.
         let mut working_card = working_card;
-        if let Some(requests) = self.render_secret_requests(p, window, cx) {
+        if let Some(requests) = self.render_secret_requests(p, cx) {
             waiting.push(requests);
         }
         if let Some(questions) = self.render_async_questions(p, window, cx) {
@@ -1103,7 +1107,7 @@ impl NativeChatView {
         });
         let options = (!self.collab_guest() && !self.is_page_box())
             .then(|| self.render_option_pills(&model, &effort, p, cx));
-        let toolbar = self.render_toolbar(p, cx);
+        let toolbar = self.render_toolbar(p, window, cx);
         // Quiet lines about the box itself (box_notes.rs), under its text.
         let notes = self
             .render_box_notes(p, cx)

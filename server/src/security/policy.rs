@@ -128,6 +128,8 @@ pub const DOOR_SESSION_ENDPOINTS: &[&str] = &[
     // GBot Settings: another computer, computer use and an approval level above ask are yours
     // alone (CDXC:GBots 2026-12-11 at `Asker::of` in server/src/gbots/endpoint.rs).
     crate::gbots::GBOTS_ENDPOINT,
+    // Settings > Cloud Boxes: a higher daily limit (`makes_owner_clicks` below).
+    "/api/cloudBoxes",
     super::APPROVALS_LIST_ENDPOINT,
     super::APPROVALS_READ_ENDPOINT,
     super::APPROVALS_APPROVE_ENDPOINT,
@@ -187,6 +189,12 @@ impl SecurityState {
             Principal::LocalAgent => !self.has_owner_device(),
             _ => false,
         }
+    }
+
+    /// Whether `caller` can only be the owner clicking: the app's owner session or a paired phone,
+    /// and the token file only while this computer has neither, from outside a Ghostex pane.
+    pub fn makes_owner_clicks(&self, caller: &Principal) -> bool {
+        self.keeps_door(caller) && caller.is_users_own_caller()
     }
 
     /// Keeps the one-time value the app handed over as it started gxserver (`FIRST_KEY_HANDOFF_FILE`).
@@ -525,6 +533,11 @@ impl SecurityState {
             // Turning Easy Connect on asks an agent once, then is remembered.
             Some(AsksWhen::AgentAsks) if action.action == SensitiveAction::EasyConnectEnable => {
                 you || self.is_remembered(EASY_CONNECT_ENABLE)
+            }
+            // Only a click in the app or on a paired phone: the token file is also what an agent's
+            // shell can read (CDXC:CloudBoxes 2026-12-25 in cloud_boxes/runs/limits.rs).
+            Some(AsksWhen::AgentAsks) if action.action.is_made_on_approval() => {
+                self.makes_owner_clicks(caller)
             }
             // What an agent changes only after the user's tap (CDXC:AgentControls 2026-12-24 in
             // agent_controls/mod.rs): one in a Ghostex pane that reads the token file is an agent.

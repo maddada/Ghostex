@@ -182,8 +182,17 @@ impl GhostexGpuiApp {
         let anchor_caret_left = anchor_state.clone();
         let anchor_caret_right = anchor_state.clone();
 
+        // CDXC:Accessibility 2026-12-25 DECISION: User picked "Give every button its name. Nothing looks different." (fix list, 25 Dec): a screen reader says what each header button does, here and in the browser (apps/gpui-web/src/app/web_host/header.rs). The caret is named after the menu it opens.
+        let menu_name = match kind {
+            GpuiTitlebarPopupKind::Actions => ghostex_i18n::tr("Actions"),
+            GpuiTitlebarPopupKind::OpenTargets => ghostex_i18n::tr("Open in"),
+            _ => ghostex_i18n::tr("Git actions"),
+        };
+
         let main = div()
             .id(SharedString::from(format!("{}-main", spec.id)))
+            .role(gpui::Role::Button)
+            .aria_label(spec.label.clone())
             .flex()
             .h_full()
             .items_center()
@@ -264,6 +273,9 @@ impl GhostexGpuiApp {
 
         let caret = div()
             .id(SharedString::from(format!("{}-caret", spec.id)))
+            .role(gpui::Role::Button)
+            .aria_label(menu_name)
+            .aria_expanded(open)
             .flex()
             .h_full()
             .items_center()

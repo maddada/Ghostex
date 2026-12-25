@@ -80,6 +80,7 @@ mod view_menu;
 mod view_pages;
 mod view_pane;
 mod views;
+pub(crate) mod words;
 
 pub(crate) use page_history::ISLAND_PAGE_PANE;
 pub(crate) use switch::Islands;

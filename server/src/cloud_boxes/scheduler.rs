@@ -59,6 +59,7 @@ fn run_tick(state: &AppState, read_spend: bool) {
         return;
     }
     reconcile::reconcile_all(state);
+    let _ = runs::note_stopped(&state.paths);
     archive_rule(state);
     delete_due(state);
     snapshots::expire_previous(state);

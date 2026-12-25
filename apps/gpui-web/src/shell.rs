@@ -69,7 +69,7 @@ impl GhostexGpuiApp {
         }
         let mut visible = std::collections::BTreeSet::new();
         if !self.web_hub_page_open() {
-            // The expanded side panel covers the chat.
+            // A side panel that is expanded, or has no room beside the chat, covers it.
             visible.extend(
                 self.web_visible_session()
                     .filter(|_| !self.web_side_panel_expanded())
@@ -108,6 +108,9 @@ impl Render for GhostexGpuiApp {
         if window.focused(cx).is_none() {
             window.focus(&self.root_action_focus_handle, cx);
         }
+        // What fits this window: the docked sidebar, then the side panel beside the chat.
+        self.sync_web_narrow_window(window.bounds().size.width.as_f32());
+        self.web_sync_panel_room(window);
         self.web_fit_sidebar_width(window);
         self.web_sync_client_viewed_sessions(window, cx);
         self.web_sync_terminal_zmx_visibility(cx);
@@ -115,7 +118,8 @@ impl Render for GhostexGpuiApp {
         // An entry waiting in a sidebar that was just hidden ends at once (native_sidebar/keyboard.rs).
         self.check_native_sidebar_keyboard_entry(cx);
         // The docked sidebar as the desktop's body row draws it: its cached view (native_sidebar/host.rs).
-        let sidebar = (!self.sidebar_collapsed).then(|| self.render_docked_native_sidebar(cx));
+        let sidebar =
+            (!self.sidebar_layout_collapsed()).then(|| self.render_docked_native_sidebar(cx));
         // The rail, left of the sidebar; it stays when the sidebar hides (app/sidebar_rail/).
         let rail = self.render_sidebar_rail(window, cx);
         let status = self.gx_store.status.clone();
@@ -221,6 +225,7 @@ impl Render for GhostexGpuiApp {
         let card_left_gutter = self.work_area_frame_left_gutter(sidebar_shown);
         let floating_sidebar = self.render_web_floating_reveal(window, cx);
         let edge_strip = self.render_web_floating_reveal_edge_strip(cx);
+        let narrow_sidebar_dim = self.render_web_narrow_sidebar_dim(cx);
         // The work area column: the desktop's card (render/root.rs), its header in the card's top.
         let column = v_flex()
             .id("ghostex-gpui-workspace-column")
@@ -264,8 +269,11 @@ impl Render for GhostexGpuiApp {
             // the chat, the tab strip above the side panel, both rows split alike.
             let (strip, panel) = side_panel.unzip();
             let expanded = panel.is_some() && self.web_side_panel_expanded();
+            // With no room for the chat there is none for its header either; the strip ends with
+            // the side panel's button, which brings both back.
+            let covered = self.web_side_panel_covers_chat();
             column
-                .child(self.web_workarea_split_row("header", header, strip, false, window, cx))
+                .child(self.web_workarea_split_row("header", header, strip, covered, window, cx))
                 .child(
                     self.web_workarea_split_row(
                         "body",
@@ -311,7 +319,7 @@ impl Render for GhostexGpuiApp {
             )
             .on_action(cx.listener(
                 |app, action: &crate::app::hotkeys::RunConfiguredGhostexHotkey, window, cx| {
-                    if !app.run_configured_ghostex_hotkey(&action.action_id, window, cx) {
+                    if !app.web_run_pressed_hotkey(&action.action_id, window, cx) {
                         cx.propagate();
                     }
                 },
@@ -329,9 +337,18 @@ impl Render for GhostexGpuiApp {
                     crate::app::gx_store::client_presence::note_user_interaction(cx);
                 }
             }))
-            .capture_key_down(cx.listener(|_, _: &gpui::KeyDownEvent, _, cx| {
+            .capture_key_down(cx.listener(|app, event: &gpui::KeyDownEvent, _, cx| {
                 if crate::app::collab_guest::guest().is_none() {
                     crate::app::gx_store::client_presence::note_user_interaction(cx);
+                }
+                // Escape puts a narrow window's sidebar away before it reaches the chat, where it
+                // would stop the agent. An open menu takes it first.
+                if event.keystroke.key == "escape"
+                    && app.web_narrow_sidebar_open()
+                    && app.native_sidebar.menu.is_none()
+                {
+                    cx.stop_propagation();
+                    app.web_close_floating_reveal(cx);
                 }
             }))
             .child(
@@ -392,6 +409,7 @@ impl Render for GhostexGpuiApp {
                     // The hidden sidebar's hot zone over the card's left edge, then the floating
                     // sidebar itself over the work area (app/floating_reveal/).
                     .children(edge_strip)
+                    .children(narrow_sidebar_dim)
                     .children(floating_sidebar),
             )
             .children(self.render_web_git_menu(cx))

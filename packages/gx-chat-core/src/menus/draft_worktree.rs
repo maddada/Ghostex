@@ -814,13 +814,17 @@ pub fn tray(state: &ChatState) -> Option<Value> {
         },
     );
     value.insert("status".to_string(), status);
+    value.insert(
+        "cloudBoxLine".to_string(),
+        json!(crate::menus::cloud_box::choice_line(answer)),
+    );
     if mode == MODE_CLOUD_BOX {
         if let Some(facts) = crate::menus::cloud_box::facts(answer) {
             let picked = crate::menus::cloud_box::resolved(state, facts);
             value.insert(
                 "cloudBox".to_string(),
                 json!({
-                    "chip": crate::menus::cloud_box::chip(state, &picked),
+                    "chip": crate::menus::cloud_box::chip(state, facts, &picked),
                     "menu": crate::menus::cloud_box::menu(state, facts, &picked),
                 }),
             );
@@ -870,7 +874,7 @@ fn choice_words(mode: &str, tray: &Value) -> (&'static str, &'static str, &'stat
             crate::menus::cloud_box::SEGMENT_LABEL,
             crate::menus::cloud_box::SEGMENT_LABEL,
             crate::menus::cloud_box::ICON,
-            "A box in the cloud that clones the project".to_string(),
+            text(tray, "cloudBoxLine").unwrap_or_default(),
         ),
         _ => match text(tray, "worktreeName") {
             // The chat's project is a worktree: This folder is that worktree.
@@ -1378,7 +1382,7 @@ fn intercept_cloud_send(
     if let Some(reason) = crate::menus::cloud_box::refusal(&facts, &picked) {
         return Some(give_back(state, reason));
     }
-    let label = crate::menus::cloud_box::start_label(&picked);
+    let label = crate::menus::cloud_box::start_label(&facts, &picked);
     let tray_state = &mut state.menus.draft_worktree;
     tray_state.status = Some(MoveStatus::Creating { label });
     tray_state.cloud_start = true;

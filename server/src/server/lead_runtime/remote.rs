@@ -10,6 +10,10 @@ struct RemoteLeadMemory {
     send_ids: HashMap<(RemoteLeadKey, String), String>,
     /// Keyed by the link (lead, worker) that held them.
     held_reports: HashMap<(SessionKey, RemoteLeadKey), Vec<HeldThreadReport>>,
+    /// Per-peer exponential backoff after unanswered snapshot polls.
+    server_retry_at: HashMap<String, i64>,
+    server_failure_streak: HashMap<String, u32>,
+    server_recovery_epoch: HashMap<String, u64>,
 }
 
 struct RemoteLeadDelivery {
@@ -116,6 +120,9 @@ fn tick_remote(state: &AppState, shared: &Mutex<RemoteLeadMemory>) -> Vec<Remote
     memory.held_reports.retain(|k, _| pairs.contains(k));
     memory.retry_at.retain(|k, _| pairs.contains(k));
     if links.is_empty() {
+        memory.server_retry_at.clear();
+        memory.server_failure_streak.clear();
+        memory.server_recovery_epoch.clear();
         return Vec::new();
     }
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
@@ -128,6 +135,15 @@ fn tick_remote(state: &AppState, shared: &Mutex<RemoteLeadMemory>) -> Vec<Remote
             .or_default()
             .push(link);
     }
+    memory
+        .server_retry_at
+        .retain(|server_id, _| by_server.contains_key(server_id));
+    memory
+        .server_failure_streak
+        .retain(|server_id, _| by_server.contains_key(server_id));
+    memory
+        .server_recovery_epoch
+        .retain(|server_id, _| by_server.contains_key(server_id));
     let mut deliveries = Vec::new();
     for (server_id, server_links) in by_server {
         let Some(computer) = crate::connected_computers::find(&server_id) else {
@@ -136,6 +152,32 @@ fn tick_remote(state: &AppState, shared: &Mutex<RemoteLeadMemory>) -> Vec<Remote
         if !computer.agent_access {
             continue;
         }
+        let current_epoch = crate::connected_computers::reachability::route_recovery_epoch(
+            &server_id,
+            crate::connected_computers::reachability::Route::Direct,
+        );
+        if memory
+            .server_recovery_epoch
+            .get(&server_id)
+            .is_some_and(|seen| *seen != current_epoch)
+        {
+            memory.server_retry_at.remove(&server_id);
+            memory.server_failure_streak.remove(&server_id);
+            memory
+                .server_recovery_epoch
+                .insert(server_id.clone(), current_epoch);
+        }
+        if crate::connected_computers::reachability::in_cooldown(
+            &server_id,
+            crate::connected_computers::reachability::Route::Direct,
+        ) || memory
+            .server_retry_at
+            .get(&server_id)
+            .is_some_and(|at| now < *at)
+        {
+            continue;
+        }
+        let started_epoch = current_epoch;
         // Only these workers (`onlySessions`); an older gxserver sends its whole snapshot.
         let only_sessions: Vec<Value> = server_links
             .iter()
@@ -150,8 +192,29 @@ fn tick_remote(state: &AppState, shared: &Mutex<RemoteLeadMemory>) -> Vec<Remote
         });
         memory = guard;
         let Some(snapshot) = snapshot else {
+            let streak = memory
+                .server_failure_streak
+                .entry(server_id.clone())
+                .or_insert(0);
+            *streak = streak.saturating_add(1);
+            let backoff = crate::connected_computers::reachability::cooldown_for_failures(*streak);
+            memory
+                .server_retry_at
+                .insert(server_id.clone(), now_ms() + backoff.as_millis() as i64);
+            memory
+                .server_recovery_epoch
+                .insert(server_id.clone(), started_epoch);
             continue;
         };
+        let recovered_epoch = crate::connected_computers::reachability::record_success(
+            &server_id,
+            crate::connected_computers::reachability::Route::Direct,
+        );
+        memory.server_retry_at.remove(&server_id);
+        memory.server_failure_streak.remove(&server_id);
+        memory
+            .server_recovery_epoch
+            .insert(server_id.clone(), recovered_epoch);
         // The peer answers `{ snapshot: { sessions: [...] } }` (as the remote coordinator
         // watcher reads it); reading `sessions` at the top found nothing, so every worker
         // looked closed.

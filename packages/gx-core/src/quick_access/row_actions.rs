@@ -4,7 +4,7 @@
 //! CDXC:AppModal 2026-09-21 DECISION:
 //! User: make Quick Access look like Raycast. Rows carry no hover buttons any more; everything a row
 //! could do (open, star, tag, copy, edit, delete, remove) is listed here once, reached with
-//! right-click, the Actions panel (Cmd+K) or the action's own hotkey. Supersedes the per-row icon
+//! right-click, the Actions panel (the right arrow) or the action's own hotkey. Supersedes the per-row icon
 //! strips ported from the React rows.
 
 use super::text::{format_hotkey_label, HotkeyPlatform};

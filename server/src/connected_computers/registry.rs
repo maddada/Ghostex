@@ -135,6 +135,7 @@ impl ConnectedComputer {
             "name": self.name,
             "direction": self.direction.as_str(),
             "agentAccess": self.agent_access,
+            "recoveryEpoch": super::reachability::recovery_epoch(&self.server_id),
         });
         if let Some(platform) = &self.platform {
             view["platform"] = json!(platform);
@@ -402,6 +403,7 @@ pub(crate) fn register(registration: Registration) -> bool {
     drop(registry);
     // A computer that is back may have messages waiting for it here.
     if agent_access {
+        super::reachability::record_success(&server_id, super::reachability::Route::Direct);
         super::held_sends::note_registered(&server_id, &name);
     }
     agent_access
@@ -499,6 +501,8 @@ fn issue_grant_by(
             app_connected,
         },
     );
+    drop(registry);
+    super::reachability::record_success(server_id, super::reachability::Route::Direct);
     Ok(Some(token))
 }
 
@@ -553,7 +557,12 @@ pub(crate) fn unregister(server_id: &str) -> bool {
     let mut registry = registry();
     registry.tunnels.retain(|_, (id, _, _)| id != server_id);
     let had_grant = registry.grants.remove(server_id).is_some();
-    registry.computers.remove(server_id).is_some() || had_grant
+    let removed = registry.computers.remove(server_id).is_some() || had_grant;
+    drop(registry);
+    if removed {
+        super::reachability::record_success(server_id, super::reachability::Route::Direct);
+    }
+    removed
 }
 
 /// Forgets how `server_id` is reached if that is still `base_url`, whose tunnel is gone. The token

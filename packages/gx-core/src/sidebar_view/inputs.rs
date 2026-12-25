@@ -340,6 +340,30 @@ pub struct SidebarHiddenItems {
     /// Projects Ghostex hid once on its own (Autopilot's project, `SidebarUiStore::hide_once`), so
     /// one the user shows again is never hidden again.
     pub auto_hidden_group_ids: Vec<String>,
+    /// The hidden projects and collections (their ids above) that are in the list anyway, because a
+    /// chat of them was put on screen. Never saved, like Show Hidden: a restart hides them again.
+    ///
+    /// CDXC:Sidebar 2026-12-25 WHY:
+    /// A new session in a hidden project turned Show Hidden on for its row to be seen, so every hidden project came back with it and stayed until a restart. Now only the hidden thing the row is in comes back. It is not unhidden for good, because a notification or Autopilot opening a chat is not the user's Unhide.
+    pub shown_again: Vec<String>,
+}
+
+impl SidebarHiddenItems {
+    /// Whether the list leaves this project out while Show Hidden is off.
+    pub fn hides_group(&self, group_id: &str) -> bool {
+        self.hides(&self.group_ids, group_id)
+    }
+
+    /// Whether the list leaves this collection out while Show Hidden is off, by its
+    /// `<section key>:<collection id>`.
+    pub fn hides_collection(&self, storage_id: &str) -> bool {
+        self.hides(&self.collection_keys, storage_id)
+    }
+
+    fn hides(&self, hidden: &[String], id: &str) -> bool {
+        let has = |list: &[String]| list.iter().any(|held| held == id);
+        has(hidden) && !has(&self.shown_again)
+    }
 }
 
 /// The sidebar's own state: what is collapsed, hidden, filtered, and selected.
@@ -442,7 +466,7 @@ pub enum UnifiedSessionOrder {
 /// `ordering::order_kind` for the rule.
 ///
 /// CDXC:Sidebar 2026-12-22 DECISION:
-/// User: "let's please make the default for session order and pinned order manual but if i create a new session and send a message in it in a project it should be top of the sessions manual sort ok?". Manual is the default (an unsaved value reads as Manual); someone who picked Recent, Alphabetical or Created keeps it. Moving to Manual, by choice or because the default changed, starts from the order the list showed: the app numbers every project's rows in that order first (gx_store/manual_order_seed.rs, `plan_manual_order_seed`), then saves `manual`, so nobody gets a shuffled or old hidden order. A new session's first message lifts it to the top (server/src/domain/repository/session_manual_order.rs). The Unified sidebar's order has no Manual and keeps Recent.
+/// User: "let's please make the default for session order and pinned order manual but if i create a new session and send a message in it in a project it should be top of the sessions manual sort ok?". Manual is the default (an unsaved value reads as Manual); someone who picked Recent, Alphabetical or Created keeps it. Moving to Manual, by choice or because the default changed, starts from the order the list showed: every project's rows are numbered in that order first (`plan_manual_order_seed`: at gxserver's first start while nothing is saved, server/src/session_order_start.rs, otherwise by the app, gx_store/manual_order_seed.rs), so nobody gets a shuffled or old hidden order. A new session's first message lifts it to the top (server/src/domain/repository/session_manual_order.rs). The Unified sidebar's order has no Manual and keeps Recent.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ProjectSessionOrder {
     /// Needs you first, then the working stint, then the last interaction (`sort_by_activity`).
@@ -565,7 +589,8 @@ pub struct SidebarSettings {
     /// The Unified sidebar's Session order (`unifiedSessionOrder`, Recent by default).
     pub unified_session_order: UnifiedSessionOrder,
     /// Whether `projectSessionOrder` is saved at all. Unsaved reads as Manual, the default since
-    /// 2026-12-22; the app saves it once it has numbered the rows (`plan_manual_order_seed`).
+    /// 2026-12-22, on a computer whose rows are numbered for it (`manual_order_ready`); the app
+    /// then saves it.
     pub project_session_order_saved: bool,
     /// The Project sidebar's Session order (`projectSessionOrder`, Manual by default); Manual also
     /// sets `sort_mode` to Manual.

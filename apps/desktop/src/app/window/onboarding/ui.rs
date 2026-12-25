@@ -8,11 +8,12 @@ use super::super::native_modal_kit::{
 };
 use super::super::settings_modal::fields::row::wrapped_tooltip_text;
 use super::model::AgentFace;
+use crate::app::helpers::ThrottledAnimationExt as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, Div, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled as _, TextRun, Transformation, Window, div, font, px, radians, rgb, svg,
+    AnyElement, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, TextRun, Transformation,
+    Window, div, font, px, radians, rgb, svg,
 };
 use std::time::Duration;
 
@@ -466,9 +467,9 @@ pub(super) fn link_sentence(
 /// A turning loader icon.
 pub(super) fn spinner(color: gpui::Rgba, size: f32) -> AnyElement {
     modal_icon(ICON_LOADER, size, color)
-        .with_animation(
+        .with_throttled_animation(
             SharedString::from(format!("onboarding-spinner-{size}")),
-            Animation::new(Duration::from_millis(900)).repeat(),
+            Duration::from_millis(900),
             |svg, delta| {
                 svg.with_transformation(Transformation::rotate(radians(
                     delta * std::f32::consts::TAU,
