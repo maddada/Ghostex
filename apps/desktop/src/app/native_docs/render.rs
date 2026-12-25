@@ -56,7 +56,7 @@ impl DocsPalette {
 impl GhostexGpuiApp {
     /// The current project's Docs identity, or `None` when this context has no project folder.
     pub(crate) fn native_docs_project(&self) -> Option<DocsProjectKey> {
-        let snapshot = self.latest_sidebar_project_snapshot.as_ref()?;
+        let snapshot = self.view_project_snapshot()?;
         let project_id = snapshot.active_project_id.as_ref()?.0.clone();
         let project_path = snapshot.in_memory_project_path.clone()?;
         let paths = crate::shared_settings::ghostex_storage_paths();

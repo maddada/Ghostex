@@ -333,6 +333,7 @@ impl Render for NativeChatView {
         self.release_held_send(window, cx);
         self.sync_form_inputs(window, cx);
         self.sync_catch_up_find(window, cx);
+        super::card_deck::CardDeck::sync_catch_up_look(self, window, cx);
         self.sync_chat_zoom();
         let p = ChatAppearance::current_with_glass(
             &self.snapshot,
@@ -532,7 +533,7 @@ impl Render for NativeChatView {
         let subagent_viewer = self.render_subagent_viewer(&p, window, cx);
         let edit_menu = self.edit_menu(window, cx);
         let session_details_dock = self.render_session_details_dock(&p, window, cx);
-        // A coordinator's board docks between the chat and Session details (coordinator_board.rs).
+        // A coordinator's board docks between the chat and Session details (coordinator_board/).
         let board_dock = self.render_coordinator_board_dock(&p, cx);
         // A side chat says whose it is, with Bring back and Delete (side_chats.rs).
         let side_chat_bar = self.side_chat_bar(&p, cx);

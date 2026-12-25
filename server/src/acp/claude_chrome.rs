@@ -11,7 +11,7 @@
 //! passes `--no-chrome`. This supersedes the Mode menu's per-chat "Claude in Chrome" switch
 //! (CDXC:SessionChat 2026-11-28, removed): an old chat's saved `claudeChrome` choice is ignored.
 //! `ghostex agents create --chrome` / `start-thread --chrome` are still accepted and change nothing.
-//! A Coordinator v2 session itself stays slim and starts without it (Q1094, driver_claude.rs).
+//! A Coordinator v2 session itself stays slim and starts without it (Q1094, driver_claude/).
 //! WHY: GitHub #790: Claude Code ignores `claudeInChromeDefaultEnabled` in non-interactive
 //! (`stream-json`) mode, so Native Claude needs the explicit flag. Ghostex checks `claude --help`
 //! first so a Claude CLI without the flag skips it instead of failing startup, and leaves out
@@ -44,7 +44,7 @@ const HELP_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 struct ChromeFlags {
     chrome: bool,
     no_chrome: bool,
-    /// `--prompt-suggestions`, which Native Claude passes (driver_claude.rs `PROMPT_SUGGESTION_ENV`).
+    /// `--prompt-suggestions`, which Native Claude passes (driver_claude/launch.rs `PROMPT_SUGGESTION_ENV`).
     prompt_suggestions: bool,
     /// `--tools`, used to whitelist slim built-in tools on Coordinator v2 sessions.
     tools: bool,

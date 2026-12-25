@@ -122,7 +122,7 @@ pub(super) fn work_row(
 /// a quick question keeps its answers on the row; a form's or page's row says Answer with how
 /// many questions and opens them directly; a thread approval shows its command on its card. The
 /// phone does the same, over the air.
-/// SEE-ALSO: apps/desktop/src/app/native_chat/work_cards.rs (`dock_row_look`),
+/// SEE-ALSO: apps/desktop/src/app/native_chat/work_cards/row.rs (`dock_row_look`),
 /// apps/mobile/app/src/chat/native/cards/WorkCards.tsx (`DockRow`).
 ///
 /// CDXC:Coordinators 2026-11-20 DECISION:
@@ -135,7 +135,7 @@ pub(super) fn work_row(
 /// User, of Inbox rows above the composer drawing a second, dimmer preview line under the title:
 /// "sir showing 2 lines here is NOT A THING. please only show the title line for all these work
 /// items in inbox!!!!" `preview` stays on the shared dock row model because Work panel Needs you
-/// cards (`coordinator_board.rs` `BoardRow::dock`) read it, while Inbox renderers on desktop, web
+/// cards (`coordinator_board/` `BoardRow::dock`) read it, while Inbox renderers on desktop, web
 /// and phone (`dock_row_look` with `in_dock`, phone `DockRow`) no longer draw `preview`.
 ///
 /// CDXC:Coordinators 2026-11-25 DECISION:

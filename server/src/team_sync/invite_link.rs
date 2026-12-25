@@ -24,7 +24,7 @@ pub(crate) fn normalize_deployment_url(raw: &str) -> Result<String, String> {
 }
 
 /// Where the deployment serves HTTP actions (Slack and Linear webhooks, `/join`).
-pub(crate) fn site_url(deployment_url: &str) -> Option<String> {
+pub fn site_url(deployment_url: &str) -> Option<String> {
     let url = Url::parse(deployment_url).ok()?;
     let host = url.host_str()?;
     let name = host.strip_suffix(".convex.cloud")?;

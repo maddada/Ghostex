@@ -69,6 +69,7 @@ fn line(
     CloudSpendLine {
         provider,
         usd,
+        today_usd: None,
         scope,
         read_at: Some(super::time::now_iso()),
         estimated,
@@ -220,6 +221,28 @@ pub(super) fn refresh(state: &AppState) {
                         CloudSpendScope::GhostexBoxes,
                         false,
                         Some(message),
+                    ),
+                }
+            }
+            CloudProviderId::Agent37 => {
+                let Ok(key) = super::connect::provider_key(&state.paths, &provider) else {
+                    continue;
+                };
+                let today = super::time::now_iso()[..10].to_string();
+                use ghostex_gx_cloud::agent37;
+                match call(agent37::usage(&key, &today), |r| {
+                    agent37::parse_usage(r, &today)
+                }) {
+                    Ok((usd, daily)) => CloudSpendLine {
+                        today_usd: Some(daily),
+                        ..line(provider.clone(), usd, CloudSpendScope::Account, false, None)
+                    },
+                    Err(e) => line(
+                        provider.clone(),
+                        last_read_usd(state, &provider),
+                        CloudSpendScope::Account,
+                        false,
+                        Some(e.message),
                     ),
                 }
             }

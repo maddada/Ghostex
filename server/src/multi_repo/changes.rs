@@ -240,7 +240,9 @@ async fn multi_repo_diff_uncached(
         }
     }
     let Some(first) = first else {
-        return Ok(json!({ "action": "changesDiff", "exitCode": 0, "isRepo": false }));
+        return Ok(crate::typed_operations::git_changes::not_a_repository(
+            "changesDiff",
+        ));
     };
     let field = |key: &str| first.get(key).cloned().unwrap_or(Value::Null);
     Ok(json!({

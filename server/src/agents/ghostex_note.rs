@@ -113,7 +113,7 @@ pub(crate) const PREVIEW_BROWSER_SETTING_KEY: &str = "agentPreviewBrowser";
 
 /// Where the user wants agents to open a page they built (`agentPreviewBrowser`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PreviewBrowser {
+pub enum PreviewBrowser {
     Ask,
     Ghostex,
     System,
@@ -151,7 +151,7 @@ pub(crate) fn ghostex_note_enabled(paths: &GxserverPaths) -> bool {
 }
 
 /// The user's Agents open pages in choice, read fresh like [`ghostex_note_enabled`].
-pub(crate) fn agent_preview_browser(paths: &GxserverPaths) -> PreviewBrowser {
+pub fn agent_preview_browser(paths: &GxserverPaths) -> PreviewBrowser {
     if cfg!(test) {
         return PreviewBrowser::Ask;
     }

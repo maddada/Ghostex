@@ -22,7 +22,7 @@ impl GhostexGpuiApp {
     ) {
         match message["type"].as_str() {
             Some("toast") => {
-                // A chat's Undo toast (native_chat/work_cards.rs `sync_inbox_undo_toast`): its
+                // A chat's Undo toast (native_chat/work_cards/header.rs `sync_inbox_undo_toast`): its
                 // Undo runs in this session's chat view.
                 if message.get("chatUndo").is_some_and(Value::is_object) {
                     if let Some((_, chat)) = self.native_chats.get(session).cloned() {
@@ -149,7 +149,6 @@ impl GhostexGpuiApp {
                     || message["params"]["collectWithAgent"] == true;
                 self.open_gpui_feedback_modal(collect_with_agent, cx);
             }
-            Some("inboxCatchUpNext") => self.go_on_inbox_tour(cx),
             // A row of a coordinator's Threads panel: that thread's chat, on the same machine.
             // gxserver resumed it first when it was closed (`openCoordinatorThread`). An agent
             // message card's session-name pill opens the other session's chat the same way.

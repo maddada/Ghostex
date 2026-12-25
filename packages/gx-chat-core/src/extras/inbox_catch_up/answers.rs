@@ -76,7 +76,7 @@ pub(super) fn of(state: &ChatState, context: &ChatContext, row: &Value) -> Answe
     }
 }
 
-fn numbered(answers: impl Iterator<Item = Value>) -> Value {
+pub(super) fn numbered(answers: impl Iterator<Item = Value>) -> Value {
     json!(answers
         .enumerate()
         .map(|(index, mut answer)| {
@@ -99,7 +99,6 @@ pub(super) fn may_answer(kind: &ActionKind) -> bool {
             | ActionKind::CoordinatorBoardAnswer
             | ActionKind::FormChoice
             | ActionKind::FormSend
-            | ActionKind::FormSkipAll
             | ActionKind::InboxStatuses
             | ActionKind::InlineAnswer
             | ActionKind::InlineAnswerText

@@ -246,6 +246,24 @@ impl TestHost {
             .collect()
     }
 
+    /// The user's messages the chat shows, words only.
+    fn user_messages(&mut self) -> Vec<String> {
+        self.core
+            .state_mut()
+            .messages
+            .composed
+            .iter()
+            .filter(|message| serde_json::to_value(&message.role).unwrap() == json!("user"))
+            .map(|message| {
+                let message = serde_json::to_value(&**message).unwrap();
+                message["blocks"][0]["text"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string()
+            })
+            .collect()
+    }
+
     fn ping_count(&self) -> u64 {
         self.work_dock()["pingCount"].as_u64().unwrap_or(0)
     }
@@ -593,6 +611,111 @@ fn work_ask_reply_same_frame_dedupe_and_failure_restores_typed_text() {
         "typed reply text must be restored via workReplyFailed, got {:?}",
         host.host_actions
     );
+}
+
+/// 4b. An answer or a Reply given on a card shows in the chat on the press, stays while its record
+/// and message are on their way, is one row once the transcript has it, and leaves the chat again
+/// when it is refused.
+#[test]
+fn card_answers_show_in_the_chat_on_the_press() {
+    let user_row = |text: &str, at: i64| {
+        json!([{
+            "id": "row-1", "role": "user", "source": "transcript", "timestamp": at,
+            "blocks": [{ "type": "text", "text": text }],
+        }])
+    };
+    let reply = |key: &str, item: &str, tag: &str, words: &str| {
+        json!({
+            "type": "coordinatorBoardAnswer", "op": "reply", "key": key, "item": item, "ask": tag,
+            "label": words, "text": format!("{item} {tag}: {words}"),
+        })
+    };
+    let work = work_payload(vec![
+        work_item_with_ask(1, "Task A", "Q1", "2026-12-20T10:00:00Z", true),
+        work_item_with_ask(2, "Task B", "Q2", "2026-12-20T10:01:00Z", true),
+    ]);
+    let start = |work: &Value| {
+        let mut host = TestHost::new("local");
+        host.send_snapshot_frame(
+            1,
+            Some("agent-1"),
+            json!({
+                "inboxVersion": 1,
+                "sessionWork": work,
+                "resourceIndex": [page_resource("page-q", "Colours", "waiting", false)],
+            }),
+        );
+        host.clear_rpcs();
+        host
+    };
+
+    // It goes through: shown at once, and never twice.
+    let mut host = start(&work);
+    host.action(reply("work-ask:W1:Q1", "W1", "Q1", "After the smoke test"));
+    let shown = vec!["W1 Q1: After the smoke test".to_string()];
+    assert_eq!(host.user_messages(), shown, "on the press");
+    let record = host.pending_rpcs[0].0;
+    host.settle_rpc_ok(record, json!({}));
+    assert_eq!(host.user_messages(), shown, "recorded");
+    let message = host.pending_rpcs[0].0;
+    host.settle_rpc_ok(message, json!({}));
+    assert_eq!(host.user_messages(), shown, "delivered");
+    host.now_ms += 5_000.0;
+    let at = host.now_ms as i64;
+    host.send_snapshot_frame(
+        1,
+        Some("agent-1"),
+        json!({ "messages": user_row(&shown[0], at), "totalMessages": 1 }),
+    );
+    assert_eq!(host.user_messages(), shown, "one row once recorded");
+
+    // The record or the message is refused: the message leaves the chat, its words go back.
+    for refuse_message in [false, true] {
+        let mut host = start(&work);
+        host.action(reply("work-ask:W1:Q1", "W1", "Q1", "Not yet"));
+        if refuse_message {
+            let record = host.pending_rpcs[0].0;
+            host.settle_rpc_ok(record, json!({}));
+        }
+        let refused = host.pending_rpcs[0].0;
+        host.settle_rpc_err(refused, Some("refused"), "Not now");
+        assert!(host.user_messages().is_empty(), "refused");
+        assert!(host
+            .host_actions
+            .iter()
+            .any(|(action, params)| action == "workReplyFailed" && params["text"] == "Not yet"));
+        // Sent again, it is shown again.
+        host.action(reply("work-ask:W1:Q1", "W1", "Q1", "Not yet"));
+        assert_eq!(host.user_messages(), vec!["W1 Q1: Not yet".to_string()]);
+    }
+
+    // gxserver does not answer: it stays shown while the app sends it again by itself.
+    let mut host = start(&work);
+    host.action(reply("work-ask:W1:Q1", "W1", "Q1", "Yes please"));
+    let lost = host.pending_rpcs[0].0;
+    host.settle_rpc_err(lost, Some("unreachable"), "No answer");
+    assert_eq!(host.user_messages(), vec!["W1 Q1: Yes please".to_string()]);
+
+    // A Reply on a whole page.
+    let mut host = start(&work);
+    host.action(json!({
+        "type": "questionsReply", "id": "page-q", "text": "Colours (Q1): Use blue", "reply": "Use blue",
+    }));
+    assert_eq!(host.user_messages(), vec!["Colours (Q1): Use blue"]);
+    let refused = host.pending_rpcs[0].0;
+    host.settle_rpc_err(refused, Some("error"), "Send failed");
+    assert!(host.user_messages().is_empty());
+
+    // Another chat's question is answered there, so nothing shows here.
+    let mut other = work.clone();
+    other["work"]["items"][0]["asks"][0]["fromThread"] =
+        json!({ "projectId": "proj-2", "sessionId": "thread-1" });
+    let mut host = start(&other);
+    host.action(reply("work-ask:W1:Q1", "W1", "Q1", "Go ahead"));
+    assert!(host.user_messages().is_empty());
+    let record = host.pending_rpcs[0].0;
+    host.settle_rpc_ok(record, json!({ "forwardedToThread": true }));
+    assert!(host.user_messages().is_empty());
 }
 
 /// 5. Two quick actions on different items stay independent; partial failure restores only the
@@ -1714,6 +1837,53 @@ fn a_page_that_asks_nothing_stays_out_of_pings() {
         assert_eq!(host.ping_count(), 0);
         assert_eq!(host.status_row_keys().len(), 1);
     }
+}
+
+/// Who asked is settled at the press, and saying the same on a page twice is one message.
+#[test]
+fn card_answers_stay_one_message_in_the_chat_they_belong_to() {
+    let mut asked = work_payload(vec![
+        work_item_with_ask(1, "Task A", "Q1", "2026-12-20T10:00:00Z", true),
+        work_item_with_ask(2, "Task B", "Q2", "2026-12-20T10:01:00Z", true),
+    ]);
+    asked["work"]["items"][0]["asks"][0]["fromThread"] =
+        json!({ "projectId": "proj-2", "sessionId": "thread-1" });
+    let frame = |work: &Value| {
+        json!({
+            "inboxVersion": 1,
+            "sessionWork": work,
+            "resourceIndex": [page_resource("page-q", "Colours", "waiting", false)],
+        })
+    };
+    let answer = |item: &str, tag: &str| {
+        json!({
+            "type": "coordinatorBoardAnswer", "op": "reply", "key": format!("work-ask:{item}:{tag}"),
+            "item": item, "ask": tag, "label": "Yes", "text": format!("{item} {tag}: Yes"),
+        })
+    };
+    let mut host = TestHost::new("local");
+    host.send_snapshot_frame(1, Some("agent-1"), frame(&asked));
+    host.clear_rpcs();
+    host.action(answer("W1", "Q1"));
+    // The other chat's card closes before gxserver has answered, then a card of this chat is
+    // answered.
+    let mut closed = asked.clone();
+    closed["work"]["items"].as_array_mut().unwrap().remove(0);
+    host.send_snapshot_frame(1, Some("agent-1"), frame(&closed));
+    host.action(answer("W2", "Q2"));
+    assert_eq!(host.user_messages(), vec!["W2 Q2: Yes"]);
+
+    let mut host = TestHost::new("local");
+    host.send_snapshot_frame(1, Some("agent-1"), frame(&asked));
+    host.clear_rpcs();
+    let page = json!({
+        "type": "questionsReply", "id": "page-q", "text": "Colours (Q1): Use blue", "reply": "Use blue",
+    });
+    host.action(page.clone());
+    let sent = host.pending_rpcs[0].0;
+    host.settle_rpc_ok(sent, json!({}));
+    host.action(page);
+    assert_eq!(host.user_messages(), vec!["Colours (Q1): Use blue"]);
 }
 
 /// A coordinator's Inbox with one thread waiting for an approval of `command`.

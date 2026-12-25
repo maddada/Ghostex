@@ -1,7 +1,7 @@
 //! References to the things a chat names by a tag, beside a message's own (`message_numbers.rs`):
 //! a question (`[Which layout should I build?](question:Q4933)`), a Live page
 //! (`[Settings redesign](page:7fb3c974…)`) and a work item (`[Fix the login check](board:B1071)`,
-//! the board link `extras/coordinator_board.rs` already reads). Every one is a Markdown link whose
+//! the board link `extras/coordinator_board/` already reads). Every one is a Markdown link whose
 //! words are a short label ([`reference_label`]) and whose destination names the thing, so a
 //! paste shows the pill, the agent reads the tag, and gxserver quotes what it points at at the
 //! bottom of the prompt, as it quotes a message (server/src/chat_message_numbers.rs).
@@ -16,7 +16,7 @@
 //! not super short line there in the message reference but up to 25 chatacters then truncate ...
 //! this is so we dont show the message id raw and instead show some text": every reference's
 //! words are [`reference_label`] of its text or title.
-//! SEE-ALSO: transcript/message_numbers.rs (messages), extras/coordinator_board.rs (`board:`),
+//! SEE-ALSO: transcript/message_numbers.rs (messages), extras/coordinator_board/ (`board:`),
 //! questions/answer_pills.rs (`answering:` and `regarding:`, which answer; these only point).
 
 use serde_json::{Map, Value};

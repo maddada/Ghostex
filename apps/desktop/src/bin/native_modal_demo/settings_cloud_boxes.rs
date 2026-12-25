@@ -109,6 +109,7 @@ fn cloud_providers(state: &str) -> Value {
     };
     json!({ "providers": [
         instabox,
+        { "id":"agent37", "label":"Agent 37","state":"notConnected","connectMethods":["key"],"available":false },
         { "id": "boat", "label": "Boat", "state": "notConnected", "connectMethods": ["browser", "key"], "available": false }
     ] })
 }

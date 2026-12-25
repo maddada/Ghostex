@@ -33,7 +33,7 @@ use super::{
 };
 
 pub(crate) const VISUAL_PAGE_EXPORT_SUFFIX: &str = "/export";
-pub(crate) const EXPORT_VISUAL_PAGE_ENDPOINT: &str = "/api/exportVisualPage";
+pub const EXPORT_VISUAL_PAGE_ENDPOINT: &str = "/api/exportVisualPage";
 
 /// An exported page's content policy: the published one (prepare.rs) with no requests at all
 /// (`connect-src 'none'`), so the file talks to nothing and tells nobody it was opened. What the

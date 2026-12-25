@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use ghostex_islands_core::ContentId;
+use ghostex_islands_core::{ContentId, LaneId};
 use ghostex_settings_catalog::built_in_extensions::ISLANDS;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, Focusable as _, IntoElement as _,
@@ -20,16 +20,17 @@ use super::pages::IslandPage;
 use super::popouts::PoppedOut;
 use super::saved::{self, Contents};
 use super::stage::{
-    AddTabAsked, CameToRest, CloseAsked, IslandsStage, KeyboardLeft, OtherViewAsked, Place,
-    PopOutAsked, SlideEnded, StageChanged,
+    AddTabAsked, CameToRest, ChatMenuAsked, CloseAsked, IslandsStage, KeyboardLeft, OtherViewAsked,
+    Place, PopOutAsked, SlideEnded, StageChanged,
 };
 use super::terminals::IslandTerminal;
 use super::view_pane::ViewPane;
 use crate::GhostexGpuiApp;
 use crate::app::helpers::GpuiTerminalRuntimeOscState;
 use crate::app::model::{
-    AgentsTerminalRuntimeSessionId, GpuiPreferredAgentInterface, GpuiViewPaneLayoutKind,
-    PendingKeyboardHandoff, ShellFocusTarget, TerminalSessionId, TitlebarMode,
+    AgentsTerminalRuntimeSessionId, GpuiPreferredAgentInterface, GpuiProjectSnapshot,
+    GpuiViewPaneLayoutKind, PendingKeyboardHandoff, ShellFocusTarget, TerminalSessionId,
+    TitlebarMode,
 };
 use crate::app::native_inbox::InboxPage;
 use crate::app::titlebar::open_targets_and_window_controls::built_in_extension_enabled;
@@ -73,6 +74,10 @@ pub(crate) struct Islands {
     pub(super) focused: Option<ContentId>,
     /// The last island that had the focus: it is nobody's while the overview has the keyboard.
     pub(super) last_focused: Option<ContentId>,
+    /// The chat or terminal each lane had the focus on last.
+    pub(super) last_chats: HashMap<LaneId, ContentId>,
+    /// What the views show (`view_project_snapshot`); `None` while Classic shows.
+    pub(super) project: Option<GpuiProjectSnapshot>,
     /// Classic came back and the keyboard is still with what the strip last drew.
     keyboard_left_behind: bool,
 }
@@ -111,6 +116,8 @@ impl Islands {
             inbox_ground: Default::default(),
             focused: None,
             last_focused: None,
+            last_chats: HashMap::new(),
+            project: None,
             keyboard_left_behind: false,
         }
     }
@@ -149,6 +156,12 @@ impl GhostexGpuiApp {
             false => self.gx_store_leave_flow_list(cx),
         }
         self.capture_view_pane_layout();
+        // The Inbox of the layout that goes keeps its place, but not a browser view on screen.
+        for inbox in [self.inbox_takeover.clone(), self.islands.inbox.clone()] {
+            if let Some(inbox) = inbox {
+                inbox.update(cx, |page, cx| page.off_screen(cx));
+            }
+        }
         self.islands.on = on;
         self.navigation_history_layout_changed();
         self.islands_sidebar(cx);
@@ -170,6 +183,7 @@ impl GhostexGpuiApp {
         } else {
             self.islands_rest(cx);
             self.islands_reconcile(cx);
+            self.islands_follow_project(cx);
             self.return_to_todays_window(cx);
             self.session_popup_settle(cx);
             self.islands.keyboard_left_behind = true;
@@ -318,6 +332,13 @@ impl GhostexGpuiApp {
             this.islands_pop_out(asked.0, cx);
         })
         .detach();
+        cx.subscribe(&stage, |this, _, asked: &ChatMenuAsked, cx| {
+            let asked = asked.clone();
+            this.defer_in_main_window(cx, move |app, window, cx| {
+                app.islands_open_chat_menu(&asked, window, cx);
+            });
+        })
+        .detach();
         cx.subscribe(&stage, |this, _, asked: &LaneAsked, cx| {
             this.islands_lane_asked(asked, cx);
         })
@@ -370,9 +391,7 @@ impl GhostexGpuiApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let notch = self.work_area_card_notch();
-        // The inbox starts past the window's lights, and an island steps around them.
-        let past_lights = left + notch.map_or(0.0, |notch| notch.width);
-        if let Some(inbox) = self.render_islands_inbox(past_lights, window, cx) {
+        if let Some(inbox) = self.render_islands_inbox(left, notch, window, cx) {
             let space = self.render_flow_space_panel_over_islands(window, cx);
             let place = div().relative().size_full();
             return place.child(inbox).children(space).into_any_element();
@@ -385,13 +404,23 @@ impl GhostexGpuiApp {
             to_come: self.work_area_edge_to_come(left),
             lights: notch.map(|notch| (left + notch.width, notch.height)),
         };
+        let open_menu_trigger = self
+            .native_sidebar
+            .menu
+            .as_ref()
+            .and_then(|menu| menu.trigger.clone());
         // What an island says and shows comes from the app, which is notified when it changed.
-        if first || window.view_was_notified(cx.entity_id()) || stage.read(cx).place != place {
+        if first
+            || window.view_was_notified(cx.entity_id())
+            || stage.read(cx).place != place
+            || stage.read(cx).open_menu_trigger != open_menu_trigger
+        {
             let news = self.islands_news(cx);
             let faces = self.island_faces();
             let chat_comes = self.islands_chat_comes();
             stage.update(cx, |stage, _| {
                 stage.chat_comes = chat_comes;
+                stage.open_menu_trigger = open_menu_trigger;
                 stage.show(faces, place);
             });
             window.render_view_this_frame(stage.entity_id());

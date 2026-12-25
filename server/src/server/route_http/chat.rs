@@ -148,7 +148,8 @@ pub(super) async fn route_chat_http(
         | "/api/dismissDictation"
         | "/api/listDictations"
         | "/api/readDictationAudio"
-        | "/api/deleteDictation" => {
+        | "/api/deleteDictation"
+        | "/api/noteDictationRequest" => {
             crate::voice_agent::handle_dictation_recordings_http(
                 &state,
                 endpoint.path,

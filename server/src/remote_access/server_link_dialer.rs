@@ -1,6 +1,6 @@
 //! Server links, the dialing side (GitHub #674; the decision is CDXC:ServerLinks 2026-12-05 in
 //! server_links.rs): this gxserver keeps an Easy Connect tunnel to each computer it linked with,
-//! asks it for its agents' grant every minute (signed with this computer's pairing device key),
+//! asks it for its agents' grant every half minute (signed with this computer's pairing device key),
 //! registers it as a connected computer, and, after `ghostex computers add` here, asks it to pair
 //! back. It also answers `/api/serverLinks` for this computer's own CLI and apps.
 
@@ -29,8 +29,9 @@ use super::server_links::{
     SERVER_LINK_ENDPOINT,
 };
 
-/// How often a linked computer is asked for a fresh grant (it lasts 180 s there).
-const RENEW_EVERY: Duration = Duration::from_secs(60);
+/// How often a linked computer is asked for a fresh grant (it lasts 180 s there). It is also how
+/// soon one that went off is noticed (`note_away`).
+const RENEW_EVERY: Duration = Duration::from_secs(30);
 /// How often a pairing that waits for the owner is asked about.
 const PAIRING_POLL_EVERY: Duration = Duration::from_secs(3);
 /// A failed ask to pair back is tried again after this long.
@@ -142,6 +143,18 @@ fn note_failure(server_id: &str) {
     };
     entry.failures += 1;
     entry.retry_at = now + wait;
+}
+
+/// The next try comes after the shortest wait, for the first ten minutes.
+fn retry_soon(server_id: &str) {
+    if let Some(wait) = backoff()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get_mut(server_id)
+        .filter(|wait| wait.since.elapsed() < Duration::from_secs(10 * 60))
+    {
+        wait.retry_at = Instant::now() + Duration::from_secs(10);
+    }
 }
 
 fn note_success(server_id: &str) {
@@ -436,7 +449,7 @@ impl Drop for InFlightLinkGuard {
 }
 
 /// Starts keeping this computer's server links up: every few seconds while a pairing waits, and
-/// a fresh grant from each linked computer every minute.
+/// a fresh grant from each linked computer every half minute.
 pub(crate) fn start(state: Arc<AppState>) {
     let _ = OWN_SERVER_ID.set(state.metadata.server_id.clone());
     links::note_serving_since(crate::security::now_ms());
@@ -522,7 +535,11 @@ fn sweep_prepare(state: &AppState) -> Vec<OutgoingLink> {
             return Vec::new();
         }
     };
-    UNREADABLE.store(false, Ordering::SeqCst);
+    if UNREADABLE.swap(false, Ordering::SeqCst) {
+        // The other computers were refused meanwhile. This side's asks tell them it answers again
+        // (`heard_from`).
+        note_woke();
+    }
     // Ended links are listed a while, then dropped.
     if file
         .outgoing
@@ -806,6 +823,28 @@ fn drop_tunnel(server_id: &str) {
     }
 }
 
+/*
+CDXC:ServerLinks 2026-12-24 WHY:
+The user picked "A computer that just went off still looks connected": a linked computer stayed listed, and agents kept being sent to it, until its registration ran out after three minutes, although its tunnel was already closed. Once a new tunnel doesn't reach it either, the registration made over the old one goes. One that the desktop app made over its own connection stays: only the address of this link's tunnel is taken out. The next grant brings it back.
+*/
+fn note_away(server_id: &str, registered_at: Option<&str>) {
+    if registered_at.is_some_and(|url| crate::connected_computers::forget_address(server_id, url)) {
+        eprintln!("[gxserver] server link: {server_id} went off");
+    }
+}
+
+/// The name of a computer this one is linked with and may use, whether it answers now or not.
+pub(crate) fn linked_name(paths: &GxserverPaths, server_id: &str) -> Option<String> {
+    let file = links::read(paths);
+    file.outgoing
+        .into_iter()
+        .find(|link| {
+            link.state == LinkState::Linked && link.server_id.as_deref() == Some(server_id)
+        })
+        .filter(|_| !file.access_off.contains(server_id))
+        .map(|link| link.name)
+}
+
 /// A signed ask to the linked computer through its tunnel: the answer, or the refusal's code and
 /// words.
 fn ask(
@@ -922,10 +961,15 @@ fn keep_linked(state: &AppState, link: &OutgoingLink) {
     let paths = &state.paths;
     let own = state.metadata.server_id.clone();
     // This computer's own switch is off for it: registered off, no tunnel, nothing asked.
-    if links::access_off(paths, &server_id) {
-        drop_tunnel(&server_id);
-        register_off(&server_id, &link.name, false);
-        return;
+    match links::access_off(paths, &server_id) {
+        Ok(false) => {}
+        Ok(true) => {
+            drop_tunnel(&server_id);
+            register_off(&server_id, &link.name, false);
+            return;
+        }
+        // Not known just now: nothing is asked, and the next beat looks again.
+        Err(_) => return,
     }
     let due = live()
         .lock()
@@ -936,6 +980,7 @@ fn keep_linked(state: &AppState, link: &OutgoingLink) {
         maybe_connect_back(state, link, &server_id);
         return;
     }
+    let registered_at = diagnostic_address(&server_id);
     let (local_port, answer) = {
         let mut asked = ask_for_grant(paths, &own, link, &server_id);
         // A tunnel that worked before and doesn't answer is most often only a stale one (the other
@@ -949,6 +994,7 @@ fn keep_linked(state: &AppState, link: &OutgoingLink) {
         match asked {
             Ok((port, _, answer)) => (port, answer),
             Err(error) => {
+                note_away(&server_id, registered_at.as_deref());
                 note_failure(&server_id);
                 eprintln!(
                     "[gxserver] server link to {}: no tunnel ({error:#})",
@@ -1029,8 +1075,13 @@ fn keep_linked(state: &AppState, link: &OutgoingLink) {
             if code == "unreachable" {
                 // A new tunnel next time, and a new token with it.
                 drop_tunnel(&server_id);
+                note_away(&server_id, registered_at.as_deref());
             }
             note_failure(&server_id);
+            if code == "internal" {
+                // It is there and answers, but can't look the link up just now: asked again soon.
+                retry_soon(&server_id);
+            }
             eprintln!("[gxserver] server link to {}: {code}: {message}", link.name);
         }
     }
@@ -1370,8 +1421,14 @@ pub(crate) fn answer_local(
             if on && !may_open() {
                 return Err((403, "Only you can turn Agent access back on: in Ghostex, on your phone, or with ghostex in your own terminal.".to_string()));
             }
+            let not_saved = || {
+                (
+                    500,
+                    "Agent access couldn't be saved. Try again.".to_string(),
+                )
+            };
             let known = {
-                let file = links::read(paths);
+                let file = links::read_checked(paths).map_err(|_| not_saved())?;
                 file.pin_for_server(&server_id).is_some()
                     || file.outgoing_for_server(&server_id).is_some()
             };
@@ -1393,6 +1450,10 @@ pub(crate) fn answer_local(
                     Duration::from_secs(10),
                 );
                 drop_tunnel(&server_id);
+                // Off for now, but the next ask would find it on.
+                if links::access_off(paths, &server_id) != Ok(true) {
+                    return Err(not_saved());
+                }
             } else {
                 note_success(&server_id);
                 if let Some(open) = live()

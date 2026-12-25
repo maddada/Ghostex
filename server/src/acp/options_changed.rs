@@ -11,7 +11,7 @@
 //! (`action: "optionsChanged"` on the chat channel), off the reader thread, and gxserver reads
 //! the options again and pushes them to every open chat. A gxserver older than this action
 //! answers 400; the notice is dropped and the chat keeps its scheduled reads.
-//! SEE-ALSO: server/src/pi_chat_channel.rs (`options_changed`), server/src/acp/driver_claude.rs
+//! SEE-ALSO: server/src/pi_chat_channel.rs (`options_changed`), server/src/acp/driver_claude/
 //! (the `system/init` and `assistant` arms that call [`notify`]).
 
 use std::sync::{mpsc, Mutex, OnceLock};

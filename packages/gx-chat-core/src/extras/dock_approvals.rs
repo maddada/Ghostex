@@ -8,7 +8,7 @@
 //!
 //! CDXC:SessionChat 2026-11-20 WHY:
 //! A security review of the first version found an approval could wait undrawn and read as less than it grants. So: a row exists only where it is drawn (no row while a question card takes the dock's place; the dock never stays collapsed over one; the desktop draws the card while the chat box is maximized); the row shows the whole command (a Codex command runs from its `$ ` line to the end of the dialog's body) with "Show N more lines" and the agent's warning; a button shortens only an exact Yes, "Yes, proceed" or No and every other answer keeps the agent's words (`short_label`), and the settled row says "Approved" or "Denied" only for exactly Yes, Allow, "Yes, proceed", No or Deny, otherwise the words picked; and a new row's answers wait 400 ms before taking a click (the renderers).
-//! SEE-ALSO: extras/relayed_approvals.rs (`choices`, `body`: the same answers a coordinator's relayed card sends), apps/desktop/src/app/native_chat/work_cards.rs and apps/mobile/app/src/chat/native/cards/WorkCards.tsx (the rows), native_chat/composer.rs and apps/mobile/app/src/chat/native/cards/NativeChatCards.tsx (`approvalInDock` hides the card).
+//! SEE-ALSO: extras/relayed_approvals.rs (`choices`, `body`: the same answers a coordinator's relayed card sends), apps/desktop/src/app/native_chat/work_cards/ and apps/mobile/app/src/chat/native/cards/WorkCards.tsx (the rows), native_chat/composer.rs and apps/mobile/app/src/chat/native/cards/NativeChatCards.tsx (`approvalInDock` hides the card).
 
 use serde_json::{json, Value};
 

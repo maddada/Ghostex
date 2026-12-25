@@ -17,7 +17,7 @@
 mod client;
 pub(crate) mod cooldown;
 pub(crate) mod launch;
-pub(crate) mod setup;
+pub mod setup;
 pub(crate) mod sidebar;
 mod signin;
 mod store;

@@ -367,6 +367,11 @@ pub fn fold_state(previous: Option<&FoldedSnapshot>, incoming: StateCarrier<'_>)
         .clone()
         .or_else(|| previous_side.and_then(|state| state.returned_prompt.clone()));
 
+    folded.result.state.opened_chat = side
+        .opened_chat
+        .clone()
+        .or_else(|| previous_side.and_then(|state| state.opened_chat.clone()));
+
     folded.result.state.coordinator_threads = if stale_inbox_version {
         previous_side.and_then(|state| state.coordinator_threads.clone())
     } else {

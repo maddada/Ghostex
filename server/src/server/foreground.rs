@@ -392,6 +392,10 @@ pub async fn run_gxserver_foreground(
         version,
         zmx_title_observers: Arc::new(Mutex::new(HashMap::new())),
     });
+    // Before anything reads a Live page's owner: a moved chat's pages name it by its old ref.
+    if let Ok(db) = open_gxserver_database(&paths) {
+        crate::no_project::moved_refs::load_at_start(&db, &metadata.server_id);
+    }
     crate::audit::install_notifier(state.clone());
     // Canvas boards become drawings before the Community Canvas extension is removed
     // (extensions/canvas_migration.rs). Off the startup path: it may read many boards.

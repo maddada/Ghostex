@@ -12,9 +12,9 @@ use serde_json::{json, Map, Value};
 use super::store::{self, NeedsYouRecord, NewItem};
 use crate::domain::{DomainRepository, DomainStateError};
 use crate::security::Principal;
-use crate::server::AppState;
+use crate::server::{after_approval, AppState};
 
-pub(crate) const SESSION_NEEDS_YOU_ENDPOINT: &str = "/api/sessionNeedsYou";
+pub const SESSION_NEEDS_YOU_ENDPOINT: &str = "/api/sessionNeedsYou";
 
 fn text(params: &Map<String, Value>, key: &str) -> String {
     params
@@ -329,6 +329,9 @@ fn item_json(item: &store::NeedsYouItem) -> Value {
     }
     if store::is_reminder(item) {
         value["reminder"] = json!(true);
+    }
+    if item.holds {
+        value["holds"] = json!(true);
     }
     if let Some(window) = item
         .screen_target
@@ -887,6 +890,9 @@ pub(crate) fn handle_needs_you_request_with_window(
                     "Ghostex asked {tag} itself, so only the user answers it or puts it away."
                 )));
             }
+            if after_approval::is_card(db, &project_id, &session_id, &tag) {
+                return Err(bad(after_approval::ONLY_THE_USER));
+            }
             {
                 let _lock = store::write_lock();
                 let session = session_of(repository, &project_id, &session_id)?;
@@ -1433,6 +1439,35 @@ pub(crate) fn update_ghostex_item(
     Ok(true)
 }
 
+/// [`update_ghostex_item`] for a question [`add_ghostex_question`] filed: its detail and answers.
+pub(crate) fn update_ghostex_question(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+    chat: &(String, String),
+    tag: &str,
+    detail: &str,
+    answers: &[String],
+) -> Result<bool, DomainStateError> {
+    let _lock = store::write_lock();
+    let session = session_of(repository, &chat.0, &chat.1)?;
+    let mut record = NeedsYouRecord::of(&session);
+    let Some(item) = record
+        .open
+        .iter_mut()
+        .find(|item| item.tag.eq_ignore_ascii_case(tag))
+    else {
+        return Ok(false);
+    };
+    if item.detail != detail || item.answers != answers {
+        item.detail = detail.to_string();
+        item.answers = answers.to_vec();
+        store::write(db, &chat.0, &chat.1, &record)?;
+        changed(state, db, repository, &chat.0, &chat.1, &record);
+    }
+    Ok(true)
+}
+
 /// Whether the to-do `tag` is still open on the session (the user has not pressed Done).
 pub(crate) fn ghostex_item_open(session: &Value, tag: &str) -> bool {
     NeedsYouRecord::of(session)
@@ -1656,6 +1691,9 @@ pub(crate) fn route_board_answer(
             "Only the user can answer this question about their limit resets. Tell them it is waiting in the Inbox.",
         ));
     }
+    if !owner_caller && after_approval::is_card(db, &project_id, &session_id, &tag) {
+        return Err(bad(after_approval::ONLY_THE_USER));
+    }
     let open_title = record
         .open
         .iter()
@@ -1730,20 +1768,30 @@ pub(crate) fn route_board_answer(
             "standingRuleActivated": activated,
         })));
     }
-    let mut after_approval_triggered = false;
-    if outcome == "answered" && owner_caller {
-        after_approval_triggered = crate::server::notify_after_approval_for_session(
+    let mut reply = json!({ "item": tag, "answered": words, "settled": true });
+    if outcome != "answered" || !owner_caller {
+        return Ok(Some(reply));
+    }
+    let start_card = after_approval::answer_card(state, db, &project_id, &session_id, &tag, &words);
+    if start_card == Some(true) {
+        // The coordinator hears it as its rules starting, so the clients send no message about it
+        // and one from a phone app that still does (11.2.1) is dropped.
+        reply["afterApprovalTriggered"] = json!(true);
+        reply["forwardedToThread"] = json!(true);
+        crate::coordinators::record_forwarded_ask_echo(&coord_key, "", &tag, &words);
+    } else if start_card.is_none() && open_title != after_approval::CARD_TITLE {
+        after_approval::note_answer(
             state,
             db,
             &project_id,
             &session_id,
-            &tag,
-            &open_title,
-        );
-    }
-    let mut reply = json!({ "item": tag, "answered": words, "settled": true });
-    if after_approval_triggered {
-        reply["afterApprovalTriggered"] = json!(true);
+            after_approval::Subject {
+                reference: &tag,
+                title: &open_title,
+            },
+            crate::coordinators::approval_in(&open_title, &words),
+        )
+        .note_in(&mut reply);
     }
     Ok(Some(reply))
 }
@@ -1910,6 +1958,7 @@ pub(crate) fn withdraw_todos_with(
             .filter(|item| {
                 // Ghostex asked it, not this session: only the user takes it off their list.
                 !crate::accounts::reset_asks::is_question(db, project_id, session_id, &item.tag)
+                    && !after_approval::is_card(db, project_id, session_id, &item.tag)
             })
             .filter(|item| {
                 let asked_ms = chrono::DateTime::parse_from_rfc3339(item.asked_at.trim())

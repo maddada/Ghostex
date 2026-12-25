@@ -44,10 +44,10 @@ mod input {
 mod peers;
 mod presence;
 mod readings;
-pub(crate) mod rules;
+pub mod rules;
 mod slow;
 mod start;
-pub(crate) mod view;
+pub mod view;
 
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
@@ -62,14 +62,15 @@ use rules::ComputerRules;
 pub(crate) use peers::{answers, list_computer_states};
 pub(crate) use presence::{drives_this_computer, note_agent_tool, note_native_tool};
 pub(crate) use slow::STARTED_FROM_COMPUTER_KEY;
+pub use start::START_CHECK_PARAM;
 pub(crate) use start::{
-    check_create, mark_started_from, refusal_for, relay_refusal, NOT_FREE_CODE, START_CHECK_PARAM,
+    check_create, mark_started_from, refusal_for, relay_refusal, NOT_FREE_CODE,
 };
 
 /// This computer's own newest reading. Another computer may ask this one, and nothing more.
 pub(crate) const READ_ENDPOINT: &str = "/api/readComputerState";
 /// Every connected computer's reading with the rules applied, for this computer's own clients.
-pub(crate) const LIST_ENDPOINT: &str = "/api/listComputerStates";
+pub const LIST_ENDPOINT: &str = "/api/listComputerStates";
 /// The Ghostex app says how long this Windows computer had no input, for a gxserver that can't
 /// read it itself.
 pub(crate) const REPORT_ENDPOINT: &str = "/api/reportComputerInput";

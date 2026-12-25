@@ -3,6 +3,7 @@
 //! The wire types are in `ghostex_gx_protocol::cloud_box`; this crate holds what turns them into
 //! provider calls and back. gxserver (`server/src/cloud_boxes/`) executes what it builds.
 
+pub mod agent37;
 pub mod boat;
 pub mod http;
 pub mod ids;

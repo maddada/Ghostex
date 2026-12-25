@@ -169,6 +169,7 @@ pub fn mask_document(document: &mut crate::document::Document, kept: &mut Masked
         side_chat,
         ghostex_skills,
         question_card,
+        safety_stop,
         async_questions,
         question_forms,
         resource_modal,
@@ -471,6 +472,7 @@ pub fn mask_document(document: &mut crate::document::Document, kept: &mut Masked
     );
     part(kept, "ghostexSkills", &["name"], ghostex_skills, &mut twins);
     part(kept, "questionCard", &["drafts"], question_card, &mut twins);
+    part(kept, "safetyStop", &[], safety_stop, &mut twins);
     part(
         kept,
         "asyncQuestions",

@@ -63,7 +63,7 @@ pub(super) enum Reads {
     Inline,
     /// `--flag value` only, and `--` before the words (ghostex_cli/agents/arguments.rs).
     Separate,
-    /// `--flag value` only, with no `--` (ghostex_cli/visual.rs).
+    /// `--flag value` only, with no `--` (ghostex_cli/visual_options.rs).
     SeparateWithoutDashes,
 }
 
@@ -427,7 +427,7 @@ fn input_schema(tool: &Tool, portable: bool) -> Value {
 /// The tools as MCP's `tools/list` gives them, reduced to single types without
 /// `additionalProperties` when `portable` is true (clients other than Claude Code and Codex, such
 /// as Antigravity / Gemini).
-pub(crate) fn tool_list_for(portable: bool) -> Vec<Value> {
+pub fn tool_list_for(portable: bool) -> Vec<Value> {
     let mut tools: Vec<Value> = TOOLS
         .iter()
         .map(|tool| {

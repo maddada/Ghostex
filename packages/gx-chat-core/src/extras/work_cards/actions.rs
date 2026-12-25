@@ -447,20 +447,25 @@ pub(crate) fn item_version_for_key(state: &ChatState, key: &str) -> String {
             .unwrap_or_default();
     }
     if let Some(rest) = key.strip_prefix("work-ask:") {
-        if let Some((reference, tag)) = rest.split_once(':') {
-            return work_of(state)
-                .and_then(|work| work["items"].as_array())
-                .and_then(|items| items.iter().find(|item| text(item, "ref") == reference))
-                .and_then(|item| item["asks"].as_array())
-                .and_then(|asks| {
-                    asks.iter()
-                        .find(|ask| text(ask, "tag") == tag && ask["open"] == true)
-                })
+        if rest.contains(':') {
+            return open_ask(state, key)
                 .map(|ask| text(ask, "askedAt").to_string())
                 .unwrap_or_default();
         }
     }
     String::new()
+}
+
+/// The open ask a `work-ask:W3:Q2` card key names.
+pub(crate) fn open_ask<'a>(state: &'a ChatState, key: &str) -> Option<&'a Value> {
+    let (reference, tag) = key.strip_prefix("work-ask:")?.split_once(':')?;
+    work_of(state)?["items"]
+        .as_array()?
+        .iter()
+        .find(|item| text(item, "ref") == reference)?["asks"]
+        .as_array()?
+        .iter()
+        .find(|ask| text(ask, "tag") == tag && ask["open"] == true)
 }
 
 /// Whether an open ask or to-do is snoozed now: gxserver's `snoozedUntil`, or a snooze/unsnooze
@@ -493,7 +498,7 @@ pub(crate) fn snoozed(ask: &Value, key: &str, state: &ChatState, now_ms: i64) ->
 /// Whether an open work ask or to-do is only a reminder: gxserver marked it `reminder: true`
 /// (Ghostex re-filed it, or its snooze ended), or a snooze on it ended by the clock before
 /// gxserver's next frame. Its row carries `reminder: true` and every Inbox draws a clock in place
-/// of its question or page mark (desktop work_cards.rs `row_mark`, phone WorkCards.tsx).
+/// of its question or page mark (desktop work_cards/look.rs `row_mark`, phone WorkCards.tsx).
 /// An Unsnooze sent from here brings a row back as it was, not as a reminder.
 ///
 /// CDXC:Coordinators 2026-12-07 DECISION:

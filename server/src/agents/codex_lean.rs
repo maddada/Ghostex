@@ -55,11 +55,11 @@ pub(crate) const LEAN_CODEX_WORKERS_SETTING: &str = "leanCodexWorkers";
 
 /// The create param `coordinator start-thread` sends, and the runtime setting that keeps it on the
 /// session: this session was started as a coordinator's thread.
-pub(crate) const COORDINATOR_THREAD_KEY: &str = "coordinatorThread";
+pub const COORDINATOR_THREAD_KEY: &str = "coordinatorThread";
 
 /// The runtime setting a lead link writes on a session `agents create --lead` started for its lead
 /// (agents/lead_links `link` with `startedForLead`).
-pub(crate) const LEAD_WORKER_KEY: &str = "leadLinkWorker";
+pub const LEAD_WORKER_KEY: &str = "leadLinkWorker";
 
 const VERSION_CHECK_INTERVAL: Duration = Duration::from_secs(60);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
@@ -206,7 +206,7 @@ pub(crate) fn lean_codex_disabled_features_if_enabled() -> Vec<String> {
 /// session while "Lean Codex workers" is on; every other command as it is.
 ///
 /// CDXC:AgentProviders 2026-11-25 FIX:
-/// GitHub #758: a Native Codex session's command is `ghostex acp-host --agent codex …`, which takes no Codex flags, so the `--disable <feature>` flags added at its first start made every Native Codex thread on a computer with Lean Codex workers on fail with "Unknown acp-host option: --disable" and drop to a shell. A Native Codex gets `--lean-worker` instead (a lead's session is marked only after its plan was made), and the host passes the same `--disable` flags to the Codex it starts (acp/driver_codex.rs).
+/// GitHub #758: a Native Codex session's command is `ghostex acp-host --agent codex …`, which takes no Codex flags, so the `--disable <feature>` flags added at its first start made every Native Codex thread on a computer with Lean Codex workers on fail with "Unknown acp-host option: --disable" and drop to a shell. A Native Codex gets `--lean-worker` instead (a lead's session is marked only after its plan was made), and the host passes the same `--disable` flags to the Codex it starts (acp/driver_codex/).
 pub(crate) fn with_lean_codex_worker(
     family: Option<&str>,
     runtime_settings: Option<&Map<String, Value>>,

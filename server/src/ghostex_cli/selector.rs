@@ -302,7 +302,7 @@ fn id_rule_matches<'a>(
 /// filter, so over rows that hold every id match they pick exactly what they pick over the whole
 /// list. Only a single match is taken here: an alias, a title, no match and several matches go
 /// through the whole list, so their sessions and messages (which number the list) stay as they were.
-pub(crate) fn find_one_by_id(selector: &str, flags: &Flags) -> Option<Value> {
+pub fn find_one_by_id(selector: &str, flags: &Flags) -> Option<Value> {
     let candidates = id_selector_candidates(selector, flags)?;
     let matches = id_rule_matches(
         normalized_selector(selector),
@@ -354,10 +354,7 @@ pub(crate) fn is_stopped_session(session: &Value) -> bool {
 /// session in another project (or an open session in another project). Preferring open sessions
 /// first and the current project first avoids refusing or picking a stopped session in another
 /// project, while leaving ties across two other projects ambiguous.
-pub(crate) fn narrow_short_ref_matches<'a>(
-    matches: Vec<&'a Value>,
-    flags: &Flags,
-) -> Vec<&'a Value> {
+pub fn narrow_short_ref_matches<'a>(matches: Vec<&'a Value>, flags: &Flags) -> Vec<&'a Value> {
     if matches.len() <= 1 {
         return matches;
     }

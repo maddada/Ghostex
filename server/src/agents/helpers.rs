@@ -16,7 +16,7 @@ pub(crate) fn agent_icon_family(icon: &str) -> Option<String> {
         .or_else(|| normalize_agent_id(Some(icon)))
 }
 
-pub(crate) fn default_agent_icon_to_id(icon: &str) -> Option<&'static str> {
+pub fn default_agent_icon_to_id(icon: &str) -> Option<&'static str> {
     match icon {
         "amp-cli" => Some("amp"),
         "antigravity-cli" => Some("antigravity"),

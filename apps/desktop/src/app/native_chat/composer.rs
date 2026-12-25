@@ -771,7 +771,7 @@ impl NativeChatView {
             }
         }
         let has_error_banner = !maximized && !errors.is_empty();
-        // A coordinator's dock (work_cards.rs), built after errors so it knows whether an error
+        // A coordinator's dock (work_cards/), built after errors so it knows whether an error
         // banner is shown above it: with a dock the status rides on its header bar
         // (`work_dock_header`) and has no bar of its own.
         //
@@ -835,6 +835,13 @@ impl NativeChatView {
             }
             waiting.push(prompt.into_any_element());
         }
+        if let Some(card) = self.render_safety_stop(p, cx) {
+            let scope = card_scope("card:safety-stop", &["safetyStop"], &self.snapshot);
+            waiting.push(
+                self.selection_scope_row(&scope, card, cx)
+                    .into_any_element(),
+            );
+        }
         if let Some(note) = self.render_note(p, window, cx) {
             waiting.push(note.into_any_element());
         }
@@ -844,7 +851,7 @@ impl NativeChatView {
         if let Some(card) = self.render_compact_prompt(p, window, cx) {
             waiting.push(card);
         }
-        // Error banners sit at the top of the stack, above the coordinator's dock (work_cards.rs),
+        // Error banners sit at the top of the stack, above the coordinator's dock (work_cards/),
         // which sits above the working card, so the order over the box is: transcript, errors,
         // dock, working card, interactive cards, then the box. With no dock (none, stepped aside
         // for a long message, or the Work panel docked beside the chat) the working card stays

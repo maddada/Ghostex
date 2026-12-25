@@ -1,12 +1,12 @@
 use std::{collections::HashMap, path::Path};
 
 /// The session variable naming the folder that holds the prompt-editor handshake's marker and answer folders (`prompt-stash-requests/`, `prompt-handoffs/`).
-pub(crate) const PROMPT_HANDSHAKE_DIR_ENV: &str = "GHOSTEX_PROMPT_HANDSHAKE_DIR";
+pub const PROMPT_HANDSHAKE_DIR_ENV: &str = "GHOSTEX_PROMPT_HANDSHAKE_DIR";
 
 /// CDXC:PromptEditor 2026-11-03 WHY:
 /// A draft move between the terminal and Chat drops a marker in gxserver's state folder and presses the agent's Ctrl+G; the `ghostex prompt-editor` the agent then runs looked for it in the state folder its own environment resolves. A session shell whose profile sets another XDG_STATE_HOME (or GHOSTEX_HOME) looked in the wrong folder, found nothing, and opened the machine's editor (`vi`) over Claude, which then held every send (GitHub #400). Every session now names gxserver's own state folder, exported after the user's profile ran, and the CLI uses it; a session started before this has no such variable and keeps resolving the folder as before.
 /// SEE-ALSO: `prompt_handshake_dir_with` in server/src/ghostex_cli/editors.rs (the reader), server/src/session_chat_send/draft_capture.rs (the writer), `zmx_provider_prompt_editor_setup_shell_command` in scripts.rs and `start` in scripts_windows.rs (the exports).
-pub(crate) fn prompt_handshake_dir() -> std::path::PathBuf {
+pub fn prompt_handshake_dir() -> std::path::PathBuf {
     crate::paths::get_gxserver_paths(None).app_state_dir
 }
 

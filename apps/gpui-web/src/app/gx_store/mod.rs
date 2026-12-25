@@ -106,7 +106,7 @@ pub(crate) use cloud_boxes::{
 };
 pub(crate) use computer_icons::computer_picked_short_name;
 pub(crate) use host::GxStoreHost;
-pub(crate) use inbox::{InboxItemRef, PageAsk};
+pub(crate) use inbox::{InboxItemRef, InboxWrite, PageAsk};
 #[allow(unused_imports)]
 pub(crate) use primary_launcher::{
     read_agent_choices, read_primary_agent_launcher_id, write_agent_choices,

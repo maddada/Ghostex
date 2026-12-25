@@ -596,7 +596,7 @@ pub(crate) fn hook_subagent_refusal(
 /// - Codex: `--disable multi_agent` / `--disable multi_agent_v2` for each feature listed by the
 ///   installed `codex features list` (only features not already disabled in `command`).
 /// A Native Chat's `ghostex acp-host` command takes no agent flags; its host turns the same tools
-/// and features off itself (`acp/driver_claude.rs`, `acp/driver_codex.rs`, `acp/spec.rs`).
+/// and features off itself (`acp/driver_claude/`, `acp/driver_codex/`, `acp/spec.rs`).
 /// Every other command, agent, worker thread, and ordinary session is left as it is.
 ///
 /// CDXC:Coordinators 2026-12-03 WHY: B of the question-ping fix above. Codex has no flag that

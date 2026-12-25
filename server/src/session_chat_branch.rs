@@ -20,6 +20,10 @@ them:
      resume boundaries that break the chain without ever producing two prompts
      on one parent. This subsumes the older no-descendants rule
      (CDXC:SessionChat 2026-08-18), whose subtree is empty by construction.
+     N also retracts an older ANSWER row on P: going back before the last step
+     of a job (session_chat_rewind_step.rs) leaves the step hanging there. 0 of
+     3,873 prompts in the 400 newest local transcripts sat beside one
+     (2026-12-24), so ordinary chats are untouched.
      A `SessionStart` hook's row between P and N does not count: Claude Code
      writes one when it is resumed (seen on 2.1.358, 2026-12-24), so after a
      rewind that restarts Claude the next prompt hangs off that row and the
@@ -291,6 +295,13 @@ impl ActiveBranchScan {
                 }
                 self.prompt_parents.insert(parent_id);
             }
+        } else if lineage.answer
+            && lineage
+                .parent_id
+                .as_ref()
+                .is_some_and(|parent_id| self.prompt_parents.contains(parent_id))
+        {
+            return self.drop_subtree(&lineage.id);
         }
         self.kept_tree_rows.push((offset, lineage.id.clone()));
         BranchVerdict::Keep

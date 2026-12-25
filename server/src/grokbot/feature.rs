@@ -15,7 +15,7 @@ use serde_json::Value;
 use crate::domain::DomainStateError;
 
 /// The `code` `/api/grokbot` answers with while the extension is off.
-pub(crate) const TURNED_OFF: &str = "turnedOff";
+pub const TURNED_OFF: &str = "turnedOff";
 
 /// Whether Grok Bot Integration is on in `settings` (the defaults when there are none: on).
 pub(crate) fn on_in(settings: Option<&Value>) -> bool {

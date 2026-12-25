@@ -516,7 +516,7 @@ pub(crate) fn chat_desk_for_read(
 }
 
 /// `ghostex gbots desk` in words.
-pub(crate) fn desk_text(desk: &Value) -> String {
+pub fn desk_text(desk: &Value) -> String {
     let mut out = String::new();
     let name = text(desk, "name");
     let title = text(desk, "title");

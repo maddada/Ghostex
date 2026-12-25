@@ -91,7 +91,7 @@ pub(crate) fn worth_compacting(repository: &DomainRepository<'_>, session: &Valu
 }
 
 /// "312K" for 312,400 tokens.
-pub(crate) fn short_tokens(tokens: u64) -> String {
+pub fn short_tokens(tokens: u64) -> String {
     if tokens >= 1_000_000 {
         format!("{:.1}M", tokens as f64 / 1_000_000.0)
     } else {

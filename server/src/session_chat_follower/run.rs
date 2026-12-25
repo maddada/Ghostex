@@ -147,7 +147,7 @@ pub async fn run_session_chat_follower(
     // back-to-back probe burst a `/compact` transcript row starts.
     let mut activity_command_probe_ticks: u64 = 0;
     // CDXC:SessionChat 2026-12-03 WHY: Claude sends the suggested next message a second or two
-    // after its reply ends (`promptSuggestion`, server/src/acp/driver_claude.rs), when this loop has
+    // after its reply ends (`promptSuggestion`, server/src/acp/driver_claude/), when this loop has
     // already dropped to the idle 30-tick probe, so the guess showed up to 30 s late. A Native
     // Claude turn's end probes every tick for a few more ticks instead.
     let mut prompt_suggestion_probe_ticks: u64 = 0;
@@ -672,7 +672,8 @@ pub async fn run_session_chat_follower(
                 refusal card stops being news). Each refusal row is seen by
                 exactly one drain window, so this publishes once per refusal.
                 */
-                if let Some(refusal) = api_refusal {
+                // CDXC:SessionChat 2026-12-24 WHY: a Native chat says it itself (server/src/session_chat_options/detection.rs). Claude also writes this row when the user gives up a stopped reply on the safety check card, and the chat then showed the raw error for a message already taken back.
+                if let Some(refusal) = api_refusal.filter(|_| !live.native) {
                     crate::session_chat_notice::set_session_chat_watchdog_notice(
                         &config.project_id,
                         &config.session_id,

@@ -5,7 +5,7 @@
 //! An approval's row always shows the command or path it allows, and says when some of it is cut:
 //! Allow is one click here, far from the chat that explains it, so it is never offered blind.
 
-use ghostex_gx_core::InboxProject;
+use ghostex_gx_core::{InboxProject, InboxStepId};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _, Rgba,
@@ -14,6 +14,8 @@ use gpui::{
 use gpui_component::{h_flex, v_flex};
 use serde_json::Value;
 
+use super::menus::item_menu;
+use super::motion::{Rows, row_name};
 use super::page::{InboxPage, row_key, session_of};
 use super::parts::{COMMAND_TEXT, PILL_TEXT, ROW_TEXT, age, at, icon_at, small_button};
 use crate::app::native_sidebar::status::{APPROVAL_COLOR, QUESTION_COLOR};
@@ -30,7 +32,7 @@ pub(super) fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value[key].as_str().unwrap_or_default()
 }
 
-fn mark(row: &Value, p: &ModalPalette) -> (&'static str, Rgba) {
+pub(super) fn mark(row: &Value, p: &ModalPalette) -> (&'static str, Rgba) {
     let pink = gpui::rgb(QUESTION_COLOR);
     if row["review"].is_object() {
         return (
@@ -64,15 +66,26 @@ fn short(code: &str) -> (String, bool) {
     (out, cut)
 }
 
+/// Where a row's title starts, and the middle of its line.
+const TITLE_AT: (f32, f32) = (55.0, 18.0);
+
 impl InboxPage {
     pub(super) fn render_row(
         &self,
         project: &InboxProject,
         row: &Value,
+        // In the Urgent group, whose rows say which project they are from.
+        urgent: bool,
+        rows: &Rows,
         p: &ModalPalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let key = row_key(project, row);
+        let extra = row["allows"].is_object() || !text(row, "refused").is_empty();
+        let height = (!extra).then_some(36.0);
+        if let Some(space) = rows.space(row_name(&key), TITLE_AT, height) {
+            return space;
+        }
         let session = session_of(project, row);
         let (icon, color) = mark(row, p);
         let title = masked_string(text(row, "title"));
@@ -93,14 +106,25 @@ impl InboxPage {
             (false, detail) => format!("{from}\n\n{}", masked_string(detail)),
         };
         let wash = ui_hover_wash(p.foreground);
-        let open_session = session.clone();
-        let ask = (!finished).then(|| text(row, "id").to_string());
+        let open_key = key.clone();
+        let menu = item_menu(&session, row, &key, false, false);
+        let more = menu.clone();
+        let menu_name = format!("inbox-row-menu-{key}");
         let refused = text(row, "refused").to_string();
-        v_flex()
+        let group = SharedString::from(format!("inbox-row-group-{key}"));
+        let line = v_flex()
             .id(SharedString::from(format!("inbox-row-{key}")))
+            .group(group.clone())
             .w_full()
             .rounded(at(8.0))
             .hover(move |row| row.bg(hsla(wash)))
+            .on_mouse_down(
+                gpui::MouseButton::Right,
+                cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                    let at = gpui::Bounds::new(event.position, gpui::size(px(1.0), px(1.0)));
+                    this.show_menu(menu_name.clone(), menu.clone(), at, None, window, cx);
+                }),
+            )
             .child(
                 h_flex()
                     .w_full()
@@ -143,7 +167,8 @@ impl InboxPage {
                                 crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)
                             })
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.open_chat(open_session.clone(), ask.clone(), cx)
+                                let id = InboxStepId::One(open_key.clone());
+                                this.with_app(cx, move |app, cx| app.open_in_inbox_run(id, cx));
                             })),
                     )
                     .when(!pill.is_empty(), |line| {
@@ -159,18 +184,43 @@ impl InboxPage {
                                 .child(pill),
                         )
                     })
+                    .when(urgent, |line| {
+                        line.child(
+                            div()
+                                .flex_shrink_0()
+                                .max_w(at(180.0))
+                                .truncate()
+                                .text_size(at(ROW_TEXT))
+                                .text_color(hsla(p.muted))
+                                .child(masked_string(project.name.clone())),
+                        )
+                    })
                     .children(self.row_buttons(project, row, &key, p, cx))
                     .child(
-                        div()
+                        // ⋯ takes the place of the age while the pointer is on the row.
+                        h_flex()
+                            .relative()
                             .flex_shrink_0()
                             .w(at(AGE_WIDTH))
-                            .text_right()
+                            .h(at(26.0))
+                            .justify_end()
                             .text_size(at(ROW_TEXT))
                             .text_color(hsla(p.muted))
-                            .child(age(row["at"].as_i64())),
+                            .child(
+                                div()
+                                    .group_hover(group.clone(), |age| age.invisible())
+                                    .child(age(row["at"].as_i64())),
+                            )
+                            .child(div().absolute().top_0().right_0().child(self.more_button(
+                                SharedString::from(format!("inbox-more-{key}")),
+                                group,
+                                more,
+                                p,
+                                cx,
+                            ))),
                     ),
             )
-            .children(self.allows(row, &key, p, cx))
+            .children(self.allows(row, &key, false, p, cx))
             .when(!refused.is_empty(), |row| {
                 row.child(
                     div()
@@ -181,15 +231,17 @@ impl InboxPage {
                         .text_color(hsla(p.destructive))
                         .child(masked_string(refused)),
                 )
-            })
-            .into_any_element()
+            });
+        rows.row(row_name(&key), TITLE_AT, line)
     }
 
-    /// What an approval lets the agent do, whole or with its cut said.
-    fn allows(
+    /// What an approval lets the agent do, whole or with its cut said; `alone` when it is the one
+    /// item on screen and not a row of the list.
+    pub(super) fn allows(
         &self,
         row: &Value,
         key: &str,
+        alone: bool,
         p: &ModalPalette,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -211,9 +263,7 @@ impl InboxPage {
         let toggle_key = key.to_string();
         Some(
             v_flex()
-                .ml(at(55.0))
-                .mr(at(8.0))
-                .mb(at(8.0))
+                .when(!alone, |column| column.ml(at(55.0)).mr(at(8.0)).mb(at(8.0)))
                 .gap(at(4.0))
                 .when(!text(allows, "path").is_empty(), |column| {
                     column.child(line(text(allows, "path")))
@@ -319,13 +369,13 @@ impl InboxPage {
             } else if row["read"].is_object() {
                 let row = row.clone();
                 buttons.push(
-                    small_button(id("read"), None, "Read", false, p)
+                    small_button(id("read"), None, "Seen", false, p)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.answer(
                                 session.clone(),
                                 &row,
                                 row["read"].clone(),
-                                Some(format!("Read: {title}")),
+                                Some(format!("Seen: {title}")),
                                 cx,
                             )
                         }))

@@ -65,7 +65,7 @@ pub mod wire_cycle;
 mod zsh_startup;
 
 pub use endpoint::*;
-pub(crate) use env::*;
+pub use env::*;
 pub(crate) use foreground_job::{
     zmx_session_agent_front, zmx_session_runs_foreground_command, AgentFront,
 };
@@ -75,6 +75,8 @@ pub use probe_cache::*;
 pub(crate) use process_identity::*;
 pub use provider::*;
 pub(crate) use screen_capture::*;
+#[cfg(not(windows))]
+pub use scripts::zmx_provider_prompt_editor_setup_shell_command;
 pub(crate) use scripts::*;
 pub(crate) use session_glue::*;
 #[cfg(unix)]

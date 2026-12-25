@@ -310,7 +310,7 @@ pub(super) fn normalize_required_project_id(
     .to_string();
     if project_id.is_empty() {
         return Err(CliError::Other(format!(
-            "{command_name} requires --project-id until gxserver active-project routing lands."
+            "{command_name} needs a project: add --project-id <id>. Run `ghostex projects` to see the ids."
         )));
     }
     Ok(project_id)
@@ -356,10 +356,7 @@ pub(super) fn with_resolved_session_params(payload: &Value, flags: &Flags) -> Va
     Value::Object(object)
 }
 
-pub(crate) fn with_resolved_gxserver_session_params(
-    payload: &Value,
-    flags: &Flags,
-) -> CliResult<Value> {
+pub fn with_resolved_gxserver_session_params(payload: &Value, flags: &Flags) -> CliResult<Value> {
     let params = with_resolved_session_params(payload, flags);
     if js_truthy(params.get("projectId")) || !js_truthy(params.get("sessionId")) {
         return Ok(params);

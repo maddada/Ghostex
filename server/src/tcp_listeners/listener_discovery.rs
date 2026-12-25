@@ -4,7 +4,7 @@ use anyhow::Result;
 #[cfg(not(windows))]
 use super::posix_listeners::read_posix_tcp_listeners;
 
-pub(crate) fn read_all_tcp_listeners() -> Result<Vec<TcpListenerDetail>> {
+pub fn read_all_tcp_listeners() -> Result<Vec<TcpListenerDetail>> {
     #[cfg(windows)]
     return super::windows_listeners::read_windows_tcp_listeners();
     #[cfg(not(windows))]
@@ -15,9 +15,9 @@ pub(crate) fn read_all_tcp_listeners() -> Result<Vec<TcpListenerDetail>> {
 /// `command` are absent when the socket belongs to a process this user cannot
 /// inspect.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct TcpListenerDetail {
-    pub(crate) address: String,
-    pub(crate) command: Option<String>,
-    pub(crate) pid: Option<u32>,
-    pub(crate) port: u16,
+pub struct TcpListenerDetail {
+    pub address: String,
+    pub command: Option<String>,
+    pub pid: Option<u32>,
+    pub port: u16,
 }

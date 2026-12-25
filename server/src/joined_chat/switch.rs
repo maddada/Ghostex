@@ -512,6 +512,11 @@ fn new_row(
                     };
                 }
                 launch = fresh_launch;
+                // CDXC:SessionChat 2026-12-24 WHY:
+                // A new launch is queued to run at the next start, and a queued launch goes before the resume: going back to an agent with a model picked started an empty conversation that was told it had this chat before.
+                if let Some(Value::Object(relevant)) = launch.get_mut("runtimeRelevant") {
+                    relevant.insert("queueProviderStartupText".into(), json!(false));
+                }
             }
             runtime.insert("agentSessionId".into(), json!(part.agent_session_id));
             runtime.insert("agentSessionPath".into(), json!(part.agent_session_path));
@@ -968,7 +973,7 @@ async fn watch_start(
                     .is_some_and(|channel| channel.agent.strip_prefix("acp:") == Some(native))
             {
                 // A returning Codex opens its old conversation only when asked to (`open` in
-                // acp/driver_codex.rs). One that can't has reported why by the time it answers.
+                // acp/driver_codex/). One that can't has reported why by the time it answers.
                 if crate::acp::channel::live(project_id, session_id, "open").is_none()
                     || crate::acp::channel::request(
                         project_id,
