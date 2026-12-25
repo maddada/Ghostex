@@ -190,11 +190,17 @@ fn read_project_id(params: &Map<String, Value>) -> Result<String, TypedOperation
         .ok_or_else(|| TypedOperationError::bad_request("projectId is required."))
 }
 
+/// Maximum concurrent `readProjectGitState { checkout: true }` blocking tasks so a burst of
+/// relayed worktree requests cannot flood Tokio's blocking pool while sharing the checkout cache.
+const CONCURRENT_CHECKOUT_READS: usize = 16;
+
 /// `checkout: true`: `{"checkout": …}` for the project's folder, read off the async workers.
 async fn read_checkout(
     params: &Map<String, Value>,
     projects: &[Value],
 ) -> Result<Value, TypedOperationError> {
+    static CHECKOUT_READ_PERMITS: tokio::sync::Semaphore =
+        tokio::sync::Semaphore::const_new(CONCURRENT_CHECKOUT_READS);
     let path = projects
         .first()
         .and_then(|project| project.get("path"))
@@ -206,6 +212,9 @@ async fn read_checkout(
         .get("ifOrigin")
         .and_then(Value::as_str)
         .map(str::to_string);
+    let _permit = CHECKOUT_READ_PERMITS.acquire().await.map_err(|error| {
+        TypedOperationError::bad_request(format!("Reading the checkout failed: {error}"))
+    })?;
     let checkout = tokio::task::spawn_blocking(move || {
         checkout::read_checkout_state(&path, if_origin.as_deref())
     })

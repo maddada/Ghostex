@@ -313,32 +313,28 @@ fn read_computer(local: &Target, computer: &ConnectedComputer, origin: Option<&s
         .filter(|project| !parked(project))
         .cloned()
         .collect();
-    // A folder named like the repository first.
+    // A folder named like the repository first (exact basename match, shortest path first) so the
+    // main checkout runs ahead of linked worktrees and its returned `worktrees` list lets us skip
+    // every redundant linked worktree project without extra relayed RPCs.
     let repo_name = normalize_origin(origin)
         .rsplit('/')
         .next()
         .unwrap_or_default()
         .to_string();
-    candidates.sort_by_key(|project| !text(project, "path").to_lowercase().ends_with(&repo_name));
+    candidates.sort_by_key(|project| {
+        let path = text(project, "path");
+        let lower = path.replace('\\', "/").trim_end_matches('/').to_lowercase();
+        let exact_name = lower.rsplit('/').next() == Some(repo_name.as_str());
+        let ends_with = lower.ends_with(&repo_name);
+        (!exact_name, !ends_with, path.len())
+    });
     // A matching checkout reads its worktrees and submodules too: give it more than the usual 15 s.
     let slow = parse_args(&[
         "--timeout".to_string(),
         CHECKOUT_READ_TIMEOUT_MS.to_string(),
     ])
     .flags;
-    let answers = crate::project_git_state::checkout::parallel_map(candidates, |project| {
-        let answer = request_gxserver_rpc(
-            &target,
-            "/api/readProjectGitState",
-            &json!({
-                "projectId": text(&project, "projectId"),
-                "checkout": true,
-                "ifOrigin": origin,
-            }),
-            &slow,
-        );
-        (text(&project, "path").to_string(), answer)
-    });
+    let answers = read_candidate_checkouts(&target, candidates, origin, &slow);
     let mut row = row;
     for (path, answer) in answers {
         match answer {
@@ -386,6 +382,169 @@ fn read_computer(local: &Target, computer: &ConnectedComputer, origin: Option<&s
         );
     }
     row
+}
+
+/// How many concurrent relayed checkout RPCs `read_computer` runs after probing the lead candidate.
+const REMOTE_CHECKOUT_WORKERS: usize = 8;
+
+/// Reads candidate projects from `target` while skipping any candidate whose path is already
+/// covered by a matching checkout's own `path` or `worktrees[].path` (works identically against
+/// older remote gxservers, which already return those fields since 11.7.1).
+fn read_candidate_checkouts(
+    target: &Target,
+    candidates: Vec<Value>,
+    origin: &str,
+    slow: &Flags,
+) -> Vec<(String, CliResult<Value>)> {
+    use std::collections::HashSet;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Mutex;
+
+    if candidates.is_empty() {
+        return Vec::new();
+    }
+
+    let covered_paths = Mutex::new(HashSet::<String>::new());
+    let abort = AtomicBool::new(false);
+
+    let record_checkout_answer = |answer: &CliResult<Value>| match answer {
+        Ok(value) => match value.get("checkout") {
+            Some(checkout) => {
+                if checkout.get("matches").and_then(Value::as_bool) == Some(true) {
+                    let mut covered = covered_paths
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    let checkout_path = text(checkout, "path");
+                    if !checkout_path.is_empty() {
+                        covered.insert(normalize_remote_path(checkout_path));
+                    }
+                    for worktree in list(checkout, "worktrees") {
+                        let worktree_path = text(worktree, "path");
+                        if !worktree_path.is_empty() {
+                            covered.insert(normalize_remote_path(worktree_path));
+                        }
+                    }
+                }
+            }
+            None => abort.store(true, Ordering::Relaxed),
+        },
+        Err(error) => {
+            let message = error.to_string();
+            if message.contains("Agents can't use")
+                || message.contains("not available to another computer")
+                || message.contains("Agents on another computer can't use")
+            {
+                abort.store(true, Ordering::Relaxed);
+            }
+        }
+    };
+
+    let fetch_one = |project: &Value| {
+        let answer = request_gxserver_rpc(
+            target,
+            "/api/readProjectGitState",
+            &json!({
+                "projectId": text(project, "projectId"),
+                "checkout": true,
+                "ifOrigin": origin,
+            }),
+            slow,
+        );
+        record_checkout_answer(&answer);
+        (text(project, "path").to_string(), answer)
+    };
+
+    let mut iter = candidates.into_iter();
+    let mut results = Vec::new();
+
+    // Probe the top-ranked candidate first (almost always the main repository checkout) so its
+    // `worktrees` list immediately covers every linked worktree project before fanning out.
+    if let Some(first) = iter.next() {
+        results.push(fetch_one(&first));
+    }
+    if abort.load(Ordering::Relaxed) {
+        return results;
+    }
+
+    let remaining: Vec<Value> = {
+        let covered = covered_paths
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        iter.filter(|project| {
+            let path = text(project, "path");
+            path.is_empty() || !covered.contains(&normalize_remote_path(path))
+        })
+        .collect()
+    };
+    if remaining.is_empty() {
+        return results;
+    }
+
+    let total = remaining.len();
+    let queue = Mutex::new(remaining.into_iter().enumerate());
+    let answers = Mutex::new(
+        (0..total)
+            .map(|_| None)
+            .collect::<Vec<Option<(String, CliResult<Value>)>>>(),
+    );
+    let worker_count = REMOTE_CHECKOUT_WORKERS.min(total);
+    std::thread::scope(|scope| {
+        for _ in 0..worker_count {
+            scope.spawn(|| loop {
+                if abort.load(Ordering::Relaxed) {
+                    break;
+                }
+                let next = queue
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .next();
+                let Some((index, project)) = next else {
+                    break;
+                };
+                let path = text(&project, "path");
+                if !path.is_empty() {
+                    let already_covered = covered_paths
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .contains(&normalize_remote_path(path));
+                    if already_covered {
+                        continue;
+                    }
+                }
+                let answer = fetch_one(&project);
+                answers
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())[index] = Some(answer);
+            });
+        }
+    });
+
+    results.extend(
+        answers
+            .into_inner()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .into_iter()
+            .flatten(),
+    );
+    results
+}
+
+fn normalize_remote_path(path: &str) -> String {
+    let mut normalized = path.trim().replace('\\', "/");
+    while normalized.len() > 1 && normalized.ends_with('/') {
+        if normalized.len() == 3 && normalized.as_bytes()[1] == b':' {
+            break;
+        }
+        normalized.pop();
+    }
+    let is_windows_path = (normalized.len() >= 2
+        && normalized.as_bytes()[0].is_ascii_alphabetic()
+        && normalized.as_bytes()[1] == b':')
+        || normalized.starts_with("//");
+    if is_windows_path {
+        normalized.make_ascii_lowercase();
+    }
+    normalized
 }
 
 /// How long one project's checkout read may take through the relay.

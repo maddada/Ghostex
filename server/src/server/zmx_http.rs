@@ -418,11 +418,13 @@ pub(crate) fn kill_all_tracked_zmx_sessions(state: &AppState) -> ZmxStopAllCount
             project_id: project_id.to_string(),
             session_id: session_id.to_string(),
         };
-        match crate::zmx::kill_and_cache_session_provider(&repository, &lifecycle, "sleeping") {
+        match crate::zmx::kill_and_cache_session_provider_sync(&repository, &lifecycle, "sleeping")
+        {
             Ok((kill, _)) if kill.killed => counts.killed += 1,
             _ => counts.failed += 1,
         }
     }
+    crate::zmx::wait_for_all_pending_teardowns();
     counts
 }
 

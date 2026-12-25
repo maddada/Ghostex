@@ -21,8 +21,10 @@
 //! Reads only: `GIT_OPTIONAL_LOCKS=0` keeps `git status` from rewriting the index, and nothing
 //! fetches, so "behind" is as of the checkout's last fetch (`lastFetchMs`).
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, UNIX_EPOCH};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 
@@ -31,14 +33,124 @@ use crate::platform::process::{run_bounded, Keep, RunLimits};
 /// How many changed files and commits one repository lists; the counts are always whole.
 const LIST_LIMIT: usize = 20;
 
+/// How long a scanned repository checkout snapshot stays reusable across concurrent or rapid
+/// worktree reads for the same `commonDir`.
+const CHECKOUT_CACHE_TTL: Duration = Duration::from_secs(8);
+
+/// Maximum distinct repository snapshots kept in the short-TTL checkout cache.
+const CHECKOUT_CACHE_MAX_ENTRIES: usize = 128;
+
+/// Global cap on concurrent checkout `git` subprocesses across the entire daemon, preventing
+/// unbounded nested fan-out when multiple checkout reads overlap.
+const GLOBAL_CHECKOUT_GIT_WORKERS: usize = 8;
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct CheckoutCacheKey {
+    common_dir: String,
+    origin_url: Option<String>,
+}
+
+struct CachedRepoCheckout {
+    main_ref: Option<String>,
+    last_fetch_ms: Option<i64>,
+    stashes: Vec<Value>,
+    main_repo_state: Option<Value>,
+    main_submodules: Vec<Value>,
+    worktrees: Vec<Value>,
+}
+
+struct CachedCheckoutEntry {
+    captured_at: Instant,
+    snapshot: Arc<CachedRepoCheckout>,
+}
+
+#[derive(Default)]
+struct CheckoutCacheState {
+    entries: HashMap<CheckoutCacheKey, CachedCheckoutEntry>,
+    in_flight: HashMap<CheckoutCacheKey, Arc<(Mutex<bool>, Condvar)>>,
+}
+
+fn checkout_cache() -> &'static Mutex<CheckoutCacheState> {
+    static CACHE: OnceLock<Mutex<CheckoutCacheState>> = OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+/// Releases a single-flight entry even if the leader panics so waiters never hang.
+struct CheckoutInFlightGuard {
+    key: CheckoutCacheKey,
+    flight: Arc<(Mutex<bool>, Condvar)>,
+}
+
+impl Drop for CheckoutInFlightGuard {
+    fn drop(&mut self) {
+        {
+            let mut state = checkout_cache()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if state
+                .in_flight
+                .get(&self.key)
+                .is_some_and(|current| Arc::ptr_eq(current, &self.flight))
+            {
+                state.in_flight.remove(&self.key);
+            }
+        }
+        let (lock, cvar) = &*self.flight;
+        let mut done = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        *done = true;
+        cvar.notify_all();
+    }
+}
+
+/// Counting semaphore bounding concurrent checkout `git` subprocesses across all callers.
+struct CheckoutGitBudget {
+    available: Mutex<usize>,
+    cvar: Condvar,
+}
+
+struct CheckoutGitPermit(&'static CheckoutGitBudget);
+
+impl Drop for CheckoutGitPermit {
+    fn drop(&mut self) {
+        let mut available = self
+            .0
+            .available
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *available += 1;
+        self.0.cvar.notify_one();
+    }
+}
+
+fn acquire_checkout_git_permit() -> CheckoutGitPermit {
+    static BUDGET: OnceLock<CheckoutGitBudget> = OnceLock::new();
+    let budget = BUDGET.get_or_init(|| CheckoutGitBudget {
+        available: Mutex::new(GLOBAL_CHECKOUT_GIT_WORKERS),
+        cvar: Condvar::new(),
+    });
+    let mut available = budget
+        .available
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    while *available == 0 {
+        available = budget
+            .cvar
+            .wait(available)
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+    }
+    *available -= 1;
+    CheckoutGitPermit(budget)
+}
+
 /// The checkout at `path`: `{"isRepo": false}` when it is none, and when `if_origin` names another
 /// repository only `{"isRepo", "path", "originUrl", "matches": false}`, read with one git call.
 pub fn read_checkout_state(path: &Path, if_origin: Option<&str>) -> Value {
-    let Some(top) = git(path, &["rev-parse", "--show-toplevel"]) else {
+    let Some((top, common_dir, own_dir)) = rev_parse_repo_paths(path) else {
         return json!({ "isRepo": false, "path": path.to_string_lossy() });
     };
-    let top = PathBuf::from(top.trim());
     let origin_url = git(&top, &["remote", "get-url", "origin"]).map(|url| url.trim().to_string());
+    // Evaluate `if_origin` before consulting the shared repo cache so different `ifOrigin`
+    // filters never collide or leak a non-matching/matching verdict across callers.
     if let Some(wanted) = if_origin
         .map(normalize_origin)
         .filter(|url| !url.is_empty())
@@ -52,37 +164,274 @@ pub fn read_checkout_state(path: &Path, if_origin: Option<&str>) -> Value {
             });
         }
     }
-    let main_ref = main_ref(&top);
-    // Two Ghostex projects can be one repository (a worktree added as a project of its own):
-    // the caller keeps one checkout per `commonDir`.
-    let common_dir = git(
-        &top,
-        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-    )
-    .map(|dir| dir.trim().to_string());
-    let own_dir = git(&top, &["rev-parse", "--path-format=absolute", "--git-dir"])
-        .map(|dir| dir.trim().to_string());
-    let (submodule_states, worktree_states) = std::thread::scope(|scope| {
-        let submodule_states = scope.spawn(|| submodules(&top, main_ref.as_deref()));
-        let worktree_states = worktrees(&top, main_ref.as_deref());
-        (submodule_states.join().unwrap_or_default(), worktree_states)
+    let is_main_worktree = own_dir.is_some() && own_dir == common_dir;
+    let snapshot = match common_dir.as_deref() {
+        Some(dir) => read_repo_checkout_cached(&top, dir, origin_url.as_deref()),
+        None => Arc::new(scan_repo_checkout(&top, None)),
+    };
+    assemble_checkout_state(&top, &snapshot, origin_url, common_dir, is_main_worktree)
+}
+
+/// Reads `top`, `commonDir`, and `ownDir` in a single `git rev-parse` spawn.
+fn rev_parse_repo_paths(path: &Path) -> Option<(PathBuf, Option<String>, Option<String>)> {
+    let output = git(
+        path,
+        &[
+            "rev-parse",
+            "--path-format=absolute",
+            "--show-toplevel",
+            "--git-common-dir",
+            "--git-dir",
+        ],
+    )?;
+    let mut lines = output
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty());
+    let top = PathBuf::from(lines.next()?);
+    let common_dir = lines.next().map(str::to_string);
+    let own_dir = lines.next().map(str::to_string);
+    Some((top, common_dir, own_dir))
+}
+
+/// Single-flight + short-TTL cached repo scan keyed by `(commonDir, originUrl)`. Concurrent
+/// worktree reads for the same repository share one scan instead of running N full scans.
+fn read_repo_checkout_cached(
+    top: &Path,
+    common_dir: &str,
+    origin_url: Option<&str>,
+) -> Arc<CachedRepoCheckout> {
+    let key = CheckoutCacheKey {
+        common_dir: common_dir.to_string(),
+        origin_url: origin_url.map(str::to_string),
+    };
+    let cache = checkout_cache();
+    let guard = loop {
+        let waiter = {
+            let mut state = cache
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Some(entry) = state.entries.get(&key) {
+                if entry.captured_at.elapsed() < CHECKOUT_CACHE_TTL {
+                    return entry.snapshot.clone();
+                }
+            }
+            if let Some(flight) = state.in_flight.get(&key) {
+                Some(flight.clone())
+            } else {
+                let flight = Arc::new((Mutex::new(false), Condvar::new()));
+                state.in_flight.insert(key.clone(), flight.clone());
+                break CheckoutInFlightGuard {
+                    key: key.clone(),
+                    flight,
+                };
+            }
+        };
+        if let Some(flight) = waiter {
+            let (lock, cvar) = &*flight;
+            let mut done = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            while !*done {
+                done = cvar
+                    .wait(done)
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+            }
+        }
+    };
+
+    let snapshot = Arc::new(scan_repo_checkout(top, Some(common_dir)));
+    {
+        let mut state = cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if state.entries.len() >= CHECKOUT_CACHE_MAX_ENTRIES {
+            state
+                .entries
+                .retain(|_, entry| entry.captured_at.elapsed() < CHECKOUT_CACHE_TTL);
+            if state.entries.len() >= CHECKOUT_CACHE_MAX_ENTRIES {
+                state.entries.clear();
+            }
+        }
+        state.entries.insert(
+            key,
+            CachedCheckoutEntry {
+                captured_at: Instant::now(),
+                snapshot: snapshot.clone(),
+            },
+        );
+    }
+    drop(guard);
+    snapshot
+}
+
+enum ScanTask {
+    MainRepo(PathBuf),
+    Submodule {
+        top: PathBuf,
+        marker: char,
+        path: String,
+        pin: Option<String>,
+    },
+    Worktree {
+        path: PathBuf,
+        branch: Option<String>,
+        prunable: bool,
+    },
+}
+
+enum ScanOutcome {
+    MainRepo(Value),
+    Submodule(Value),
+    Worktree(Value),
+}
+
+fn scan_repo_checkout(top: &Path, common_dir: Option<&str>) -> CachedRepoCheckout {
+    let main_ref = main_ref(top);
+    let last_fetch_ms = last_fetch_ms(top, common_dir);
+    let stashes = stashes(top);
+    let (main_worktree_path, linked_worktrees) = list_worktrees(top);
+    let primary_dir = main_worktree_path.as_deref().unwrap_or(top);
+    let (submodule_entries, pinned_on_main) = list_submodules(primary_dir, main_ref.as_deref());
+
+    let mut tasks = Vec::with_capacity(1 + submodule_entries.len() + linked_worktrees.len());
+    let has_main_task = main_worktree_path
+        .as_ref()
+        .is_some_and(|path| path.is_dir());
+    if let Some(main_path) = main_worktree_path.as_ref().filter(|path| path.is_dir()) {
+        tasks.push(ScanTask::MainRepo(main_path.clone()));
+    }
+    for (marker, path) in submodule_entries {
+        let pin = pinned_on_main.get(&path).cloned();
+        tasks.push(ScanTask::Submodule {
+            top: primary_dir.to_path_buf(),
+            marker,
+            path,
+            pin,
+        });
+    }
+    for (path, branch, prunable) in linked_worktrees {
+        tasks.push(ScanTask::Worktree {
+            path,
+            branch,
+            prunable,
+        });
+    }
+
+    // One flat worker pool for main repo, submodules, and linked worktrees instead of nested
+    // 8x8 thread scopes. Every underlying `git()` call also acquires the global checkout budget.
+    let main_ref_ref = main_ref.as_deref();
+    let outcomes = parallel_map(tasks, |task| match task {
+        ScanTask::MainRepo(dir) => ScanOutcome::MainRepo(repository(&dir, main_ref_ref, &[])),
+        ScanTask::Submodule {
+            top,
+            marker,
+            path,
+            pin,
+        } => ScanOutcome::Submodule(scan_submodule(&top, marker, path, pin)),
+        ScanTask::Worktree {
+            path,
+            branch,
+            prunable,
+        } => ScanOutcome::Worktree(scan_worktree(path, branch, prunable, main_ref_ref)),
     });
-    let mut state = repository(&top, main_ref.as_deref(), &[]);
+
+    let mut main_repo_state = None;
+    let mut main_submodules = Vec::new();
+    let mut worktrees = Vec::new();
+    for outcome in outcomes {
+        match outcome {
+            ScanOutcome::MainRepo(value) => main_repo_state = Some(value),
+            ScanOutcome::Submodule(value) => main_submodules.push(value),
+            ScanOutcome::Worktree(value) => worktrees.push(value),
+        }
+    }
+    if !has_main_task && main_repo_state.is_none() {
+        main_repo_state = Some(repository(top, main_ref_ref, &[]));
+    }
+
+    CachedRepoCheckout {
+        main_ref,
+        last_fetch_ms,
+        stashes,
+        main_repo_state,
+        main_submodules,
+        worktrees,
+    }
+}
+
+fn assemble_checkout_state(
+    top: &Path,
+    snapshot: &CachedRepoCheckout,
+    origin_url: Option<String>,
+    common_dir: Option<String>,
+    is_main_worktree: bool,
+) -> Value {
+    let mut state = if is_main_worktree {
+        snapshot
+            .main_repo_state
+            .clone()
+            .unwrap_or_else(|| repository(top, snapshot.main_ref.as_deref(), &[]))
+    } else {
+        find_worktree_state(&snapshot.worktrees, top)
+            .unwrap_or_else(|| repository(top, snapshot.main_ref.as_deref(), &[]))
+    };
     let object = state.as_object_mut().expect("repository answers an object");
+    object.remove("missing");
     object.insert("isRepo".into(), json!(true));
     object.insert("matches".into(), json!(true));
     object.insert("originUrl".into(), json!(origin_url));
-    object.insert("mainRef".into(), json!(main_ref));
-    object.insert("lastFetchMs".into(), json!(last_fetch_ms(&top)));
+    object.insert("mainRef".into(), json!(snapshot.main_ref));
+    object.insert("lastFetchMs".into(), json!(snapshot.last_fetch_ms));
     object.insert("commonDir".into(), json!(common_dir));
-    object.insert(
-        "isMainWorktree".into(),
-        json!(own_dir.is_some() && own_dir == common_dir),
-    );
-    object.insert("stashes".into(), json!(stashes(&top)));
-    object.insert("submodules".into(), json!(submodule_states));
-    object.insert("worktrees".into(), json!(worktree_states));
+    object.insert("isMainWorktree".into(), json!(is_main_worktree));
+    object.insert("stashes".into(), json!(snapshot.stashes));
+    object.insert("submodules".into(), json!(snapshot.main_submodules));
+    object.insert("worktrees".into(), json!(snapshot.worktrees));
     state
+}
+
+fn find_worktree_state(worktrees: &[Value], top: &Path) -> Option<Value> {
+    let top_norm = normalize_checkout_path(&top.to_string_lossy());
+    if let Some(found) = worktrees.iter().find(|entry| {
+        entry.get("missing").and_then(Value::as_bool) != Some(true)
+            && entry.get("unreadable").and_then(Value::as_bool) != Some(true)
+            && entry
+                .get("path")
+                .and_then(Value::as_str)
+                .is_some_and(|path| normalize_checkout_path(path) == top_norm)
+    }) {
+        return Some(found.clone());
+    }
+    let top_canon = std::fs::canonicalize(top).ok()?;
+    worktrees
+        .iter()
+        .find(|entry| {
+            entry.get("missing").and_then(Value::as_bool) != Some(true)
+                && entry.get("unreadable").and_then(Value::as_bool) != Some(true)
+                && entry
+                    .get("path")
+                    .and_then(Value::as_str)
+                    .and_then(|path| std::fs::canonicalize(path).ok())
+                    .is_some_and(|canon| canon == top_canon)
+        })
+        .cloned()
+}
+
+fn normalize_checkout_path(path: &str) -> String {
+    let mut normalized = path.trim().replace('\\', "/");
+    while normalized.len() > 1 && normalized.ends_with('/') {
+        if normalized.len() == 3 && normalized.as_bytes()[1] == b':' {
+            break;
+        }
+        normalized.pop();
+    }
+    let is_windows_path = (normalized.len() >= 2
+        && normalized.as_bytes()[0].is_ascii_alphabetic()
+        && normalized.as_bytes()[1] == b':')
+        || normalized.starts_with("//");
+    if is_windows_path {
+        normalized.make_ascii_lowercase();
+    }
+    normalized
 }
 
 /// `git@github.com:Owner/Repo.git`, `https://github.com/owner/repo` and `ssh://git@github.com/owner/repo/`
@@ -107,82 +456,172 @@ pub fn normalize_origin(url: &str) -> String {
     url.trim_end_matches(".git").to_string()
 }
 
+#[derive(Default)]
+struct ParsedCheckoutStatus {
+    branch: Option<String>,
+    head: Option<String>,
+    is_initial: bool,
+    upstream: Option<String>,
+    ahead_behind: Option<(u64, u64)>,
+    changed: Vec<String>,
+}
+
+fn v2_xy_to_v1(xy: &str) -> String {
+    xy.chars()
+        .map(|ch| if ch == '.' { ' ' } else { ch })
+        .collect()
+}
+
+/// Parses `git status --porcelain=v2 --branch -z --untracked-files=all --ignore-submodules=all`
+/// into the exact branch, head, upstream, ahead/behind, and porcelain-v1 changed-file lines
+/// `repository()` publishes.
+fn parse_checkout_status_v2_z(stdout: &str) -> ParsedCheckoutStatus {
+    let mut parsed = ParsedCheckoutStatus::default();
+    let mut entries = stdout.split('\0');
+    while let Some(entry) = entries.next() {
+        if entry.is_empty() {
+            continue;
+        }
+        if let Some(rest) = entry.strip_prefix("# ") {
+            if let Some(oid) = rest.strip_prefix("branch.oid ") {
+                let oid = oid.trim();
+                if oid == "(initial)" {
+                    parsed.is_initial = true;
+                } else if !oid.is_empty() {
+                    parsed.head = Some(oid.chars().take(10).collect());
+                }
+            } else if let Some(head) = rest.strip_prefix("branch.head ") {
+                let head = head.trim();
+                if !head.is_empty() && head != "(detached)" {
+                    parsed.branch = Some(head.to_string());
+                }
+            } else if let Some(upstream) = rest.strip_prefix("branch.upstream ") {
+                let upstream = upstream.trim();
+                if !upstream.is_empty() {
+                    parsed.upstream = Some(upstream.to_string());
+                }
+            } else if let Some(ab) = rest.strip_prefix("branch.ab ") {
+                let mut parts = ab.split_whitespace();
+                if let (Some(ahead), Some(behind)) = (
+                    parts
+                        .next()
+                        .and_then(|value| value.strip_prefix('+'))
+                        .and_then(|value| value.parse::<u64>().ok()),
+                    parts
+                        .next()
+                        .and_then(|value| value.strip_prefix('-'))
+                        .and_then(|value| value.parse::<u64>().ok()),
+                ) {
+                    parsed.ahead_behind = Some((ahead, behind));
+                }
+            }
+        } else if let Some(path) = entry.strip_prefix("? ") {
+            if !path.is_empty() {
+                parsed.changed.push(format!("?? {path}"));
+            }
+        } else if entry.starts_with("1 ") {
+            // `1 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <path>`
+            let mut parts = entry.splitn(9, ' ');
+            let _tag = parts.next();
+            if let (Some(xy), Some(path)) = (parts.next(), parts.nth(6)) {
+                parsed.changed.push(format!("{} {path}", v2_xy_to_v1(xy)));
+            }
+        } else if entry.starts_with("2 ") {
+            // `2 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <X><score> <path>\0<origPath>`
+            let mut parts = entry.splitn(10, ' ');
+            let _tag = parts.next();
+            let xy = parts.next();
+            let path = parts.nth(7);
+            let orig_path = entries.next();
+            if let (Some(xy), Some(path)) = (xy, path) {
+                let xy_v1 = v2_xy_to_v1(xy);
+                match orig_path {
+                    Some(orig) if !orig.is_empty() => {
+                        parsed.changed.push(format!("{xy_v1} {orig} -> {path}"));
+                    }
+                    _ => parsed.changed.push(format!("{xy_v1} {path}")),
+                }
+            }
+        } else if entry.starts_with("u ") {
+            // `u <XY> <sub> <m1> <m2> <m3> <mW> <h1> <h2> <h3> <path>`
+            let mut parts = entry.splitn(11, ' ');
+            let _tag = parts.next();
+            if let (Some(xy), Some(path)) = (parts.next(), parts.nth(8)) {
+                parsed.changed.push(format!("{} {path}", v2_xy_to_v1(xy)));
+            }
+        }
+    }
+    parsed
+}
+
 /// Branch, HEAD, the upstream's ahead/behind, changed files and the commits not on origin of the
 /// repository at `dir`. `pins` are commits known to be pushed (a submodule's commits its
 /// superproject's main records).
 fn repository(dir: &Path, main_ref: Option<&str>, pins: &[String]) -> Value {
-    let branch = git(dir, &["symbolic-ref", "--quiet", "--short", "HEAD"])
-        .map(|branch| branch.trim().to_string())
-        .filter(|branch| !branch.is_empty());
-    let head = git(dir, &["rev-parse", "--short", "HEAD"]).map(|head| head.trim().to_string());
-    let upstream = git(
-        dir,
-        &[
-            "rev-parse",
-            "--abbrev-ref",
-            "--symbolic-full-name",
-            "@{upstream}",
-        ],
-    )
-    .map(|upstream| upstream.trim().to_string())
-    .filter(|upstream| !upstream.is_empty());
-    // Against the upstream, else origin's main: a detached checkout is still behind main.
-    let (ahead, behind) = upstream
-        .as_deref()
-        .or(main_ref)
-        .and_then(|base| {
-            git(
-                dir,
-                &[
-                    "rev-list",
-                    "--left-right",
-                    "--count",
-                    &format!("HEAD...{base}"),
-                ],
-            )
-        })
-        .and_then(|counts| {
-            let mut parts = counts.split_whitespace().map(|n| n.parse::<u64>().ok());
-            Some((parts.next()??, parts.next()??))
-        })
-        .map_or((Value::Null, Value::Null), |(ahead, behind)| {
-            (json!(ahead), json!(behind))
-        });
-    let changed = changed_files(dir);
-    let (not_on_origin_count, not_on_origin) = commits_not_on_origin(dir, main_ref, pins);
-    json!({
-        "path": dir.to_string_lossy(),
-        "branch": branch,
-        "head": head,
-        "upstream": upstream,
-        "ahead": ahead,
-        "behind": behind,
-        "changedCount": changed.len(),
-        "changed": changed.into_iter().take(LIST_LIMIT).collect::<Vec<_>>(),
-        "notOnOriginCount": not_on_origin_count,
-        "notOnOrigin": not_on_origin,
-    })
-}
-
-/// `git status --porcelain` lines (`M src/a.rs`, `?? notes.md`); submodules report their own.
-fn changed_files(dir: &Path) -> Vec<String> {
-    git(
+    // One `git status --porcelain=v2 --branch -z --untracked-files=all --ignore-submodules=all`
+    // replaces five serial git spawns (`symbolic-ref`, `rev-parse HEAD`, `rev-parse @{upstream}`,
+    // `rev-list --count`, `status --porcelain=v1`). Fall back to `rev-list --left-right --count`
+    // only when detached or without an upstream so detached checkouts still report vs `main_ref`.
+    let status_output = git(
         dir,
         &[
             "status",
-            "--porcelain=v1",
+            "--porcelain=v2",
+            "--branch",
+            "-z",
             "--untracked-files=all",
             "--ignore-submodules=all",
         ],
-    )
-    .map(|status| {
+    );
+    let (status_ok, status) = match status_output {
+        Some(raw) => (true, parse_checkout_status_v2_z(&raw)),
+        None => (false, ParsedCheckoutStatus::default()),
+    };
+    let (ahead, behind) = if let Some((ahead, behind)) = status.ahead_behind {
+        (json!(ahead), json!(behind))
+    } else if status_ok && !status.is_initial {
         status
-            .lines()
-            .filter(|line| !line.trim().is_empty())
-            .map(|line| line.trim_end().to_string())
-            .collect()
+            .upstream
+            .as_deref()
+            .or(main_ref)
+            .and_then(|base| {
+                git(
+                    dir,
+                    &[
+                        "rev-list",
+                        "--left-right",
+                        "--count",
+                        &format!("HEAD...{base}"),
+                    ],
+                )
+            })
+            .and_then(|counts| {
+                let mut parts = counts.split_whitespace().map(|n| n.parse::<u64>().ok());
+                Some((parts.next()??, parts.next()??))
+            })
+            .map_or((Value::Null, Value::Null), |(ahead, behind)| {
+                (json!(ahead), json!(behind))
+            })
+    } else {
+        (Value::Null, Value::Null)
+    };
+    let (not_on_origin_count, not_on_origin) = if status_ok && !status.is_initial {
+        commits_not_on_origin(dir, main_ref, pins)
+    } else {
+        (0, Vec::new())
+    };
+    json!({
+        "path": dir.to_string_lossy(),
+        "branch": status.branch,
+        "head": status.head,
+        "upstream": status.upstream,
+        "ahead": ahead,
+        "behind": behind,
+        "changedCount": status.changed.len(),
+        "changed": status.changed.into_iter().take(LIST_LIMIT).collect::<Vec<_>>(),
+        "notOnOriginCount": not_on_origin_count,
+        "notOnOrigin": not_on_origin,
     })
-    .unwrap_or_default()
 }
 
 /// The commits HEAD has that origin does not: on no remote-tracking branch, not one of `pins`'
@@ -267,12 +706,19 @@ fn main_ref(dir: &Path) -> Option<String> {
 }
 
 /// When the checkout last fetched (FETCH_HEAD's time), so "behind" can say how fresh it is.
-fn last_fetch_ms(dir: &Path) -> Option<i64> {
-    let git_dir = git(
-        dir,
-        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-    )?;
-    std::fs::metadata(Path::new(git_dir.trim()).join("FETCH_HEAD"))
+fn last_fetch_ms(dir: &Path, common_dir: Option<&str>) -> Option<i64> {
+    let owned_dir;
+    let git_dir = match common_dir {
+        Some(path) => path,
+        None => {
+            owned_dir = git(
+                dir,
+                &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+            )?;
+            owned_dir.trim()
+        }
+    };
+    std::fs::metadata(Path::new(git_dir).join("FETCH_HEAD"))
         .and_then(|meta| meta.modified())
         .ok()
         .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
@@ -294,11 +740,13 @@ fn stashes(dir: &Path) -> Vec<Value> {
         .collect()
 }
 
-/// Each initialised submodule: whether its checkout moved off what HEAD records, its changed
-/// files, and its commits not on origin, counting what the superproject's main pins as pushed.
-fn submodules(top: &Path, project_main: Option<&str>) -> Vec<Value> {
+/// Lists submodules and the commits pinned on `project_main` in two cheap root calls.
+fn list_submodules(
+    top: &Path,
+    project_main: Option<&str>,
+) -> (Vec<(char, String)>, HashMap<String, String>) {
     let Some(status) = git(top, &["submodule", "status"]) else {
-        return Vec::new();
+        return (Vec::new(), HashMap::new());
     };
     let entries: Vec<(char, String)> = status
         .lines()
@@ -309,77 +757,100 @@ fn submodules(top: &Path, project_main: Option<&str>) -> Vec<Value> {
         })
         .collect();
     // The commit every submodule has on the superproject's main, read in one call.
-    let mut pinned_on_main = std::collections::HashMap::new();
+    let mut pinned_on_main = HashMap::new();
     if let Some(base) = project_main {
-        let mut args = vec!["ls-tree", base, "--"];
-        args.extend(entries.iter().map(|(_, path)| path.as_str()));
-        for line in git(top, &args).unwrap_or_default().lines() {
-            if let Some((meta, path)) = line.split_once('\t') {
-                if let Some(sha) = meta.split_whitespace().nth(2) {
-                    pinned_on_main.insert(path.to_string(), sha.to_string());
+        if !entries.is_empty() {
+            let mut args = vec!["ls-tree", base, "--"];
+            args.extend(entries.iter().map(|(_, path)| path.as_str()));
+            for line in git(top, &args).unwrap_or_default().lines() {
+                if let Some((meta, path)) = line.split_once('\t') {
+                    if let Some(sha) = meta.split_whitespace().nth(2) {
+                        pinned_on_main.insert(path.to_string(), sha.to_string());
+                    }
                 }
             }
         }
     }
-    parallel_map(entries, |(marker, path)| {
-        if marker == '-' {
-            return json!({ "path": path, "initialized": false });
-        }
-        let dir = top.join(&path);
-        if !answers(&dir) {
-            return json!({ "path": path, "initialized": true, "unreadable": true });
-        }
-        let pins: Vec<String> = pinned_on_main.get(&path).cloned().into_iter().collect();
-        let mut state = repository(&dir, main_ref(&dir).as_deref(), &pins);
-        let object = state.as_object_mut().expect("repository answers an object");
-        object.insert("path".into(), json!(path));
-        object.insert("initialized".into(), json!(true));
-        object.insert("pointerMoved".into(), json!(marker == '+'));
-        object.insert("conflicted".into(), json!(marker == 'U'));
-        state
-    })
+    (entries, pinned_on_main)
 }
 
-/// The checkout's other worktrees (the first entry is the checkout itself): branch or detached,
-/// changed files, and commits not on origin; a missing folder is reported, not read.
-fn worktrees(top: &Path, main_ref: Option<&str>) -> Vec<Value> {
+/// Each initialised submodule: whether its checkout moved off what HEAD records, its changed
+/// files, and its commits not on origin, counting what the superproject's main pins as pushed.
+fn scan_submodule(top: &Path, marker: char, path: String, pin: Option<String>) -> Value {
+    if marker == '-' {
+        return json!({ "path": path, "initialized": false });
+    }
+    let dir = top.join(&path);
+    if !answers(&dir) {
+        return json!({ "path": path, "initialized": true, "unreadable": true });
+    }
+    let pins: Vec<String> = pin.into_iter().collect();
+    let mut state = repository(&dir, main_ref(&dir).as_deref(), &pins);
+    let object = state.as_object_mut().expect("repository answers an object");
+    object.insert("path".into(), json!(path));
+    object.insert("initialized".into(), json!(true));
+    object.insert("pointerMoved".into(), json!(marker == '+'));
+    object.insert("conflicted".into(), json!(marker == 'U'));
+    state
+}
+
+/// Parses `git worktree list --porcelain` into `(main_worktree_path, linked_worktrees)`.
+/// Git always emits the main worktree first (or a bare entry); remaining entries are linked
+/// worktrees.
+fn list_worktrees(top: &Path) -> (Option<PathBuf>, Vec<(PathBuf, Option<String>, bool)>) {
     let listed = git(top, &["worktree", "list", "--porcelain"]).unwrap_or_default();
-    let found: Vec<(PathBuf, Option<String>, bool)> = listed
-        .split("\n\n")
-        .filter_map(|block| {
-            let mut path = None;
-            let mut branch = None;
-            let mut prunable = false;
-            let mut bare = false;
-            for line in block.lines() {
-                if let Some(rest) = line.strip_prefix("worktree ") {
-                    path = Some(PathBuf::from(rest));
-                } else if let Some(rest) = line.strip_prefix("branch ") {
-                    branch = Some(rest.trim_start_matches("refs/heads/").to_string());
-                } else if line.starts_with("prunable") {
-                    prunable = true;
-                } else if line == "bare" {
-                    bare = true;
-                }
+    let mut main_worktree = None;
+    let mut linked = Vec::new();
+    for (index, block) in listed.split("\n\n").enumerate() {
+        let mut path = None;
+        let mut branch = None;
+        let mut prunable = false;
+        let mut bare = false;
+        for line in block.lines() {
+            if let Some(rest) = line.strip_prefix("worktree ") {
+                path = Some(PathBuf::from(rest));
+            } else if let Some(rest) = line.strip_prefix("branch ") {
+                branch = Some(rest.trim_start_matches("refs/heads/").to_string());
+            } else if line.starts_with("prunable") {
+                prunable = true;
+            } else if line == "bare" {
+                bare = true;
             }
-            let path = path?;
-            (!bare).then_some((path, branch, prunable))
-        })
-        .skip(1)
-        .collect();
-    parallel_map(found, |(path, branch, prunable)| {
-        if prunable || !path.is_dir() {
-            return json!({ "path": path.to_string_lossy(), "branch": branch, "missing": true });
         }
-        if !answers(&path) {
-            return json!({ "path": path.to_string_lossy(), "branch": branch, "missing": false, "unreadable": true });
+        let Some(path) = path else {
+            continue;
+        };
+        if bare {
+            continue;
         }
-        let mut state = repository(&path, main_ref, &[]);
-        if let Some(object) = state.as_object_mut() {
-            object.insert("missing".into(), json!(false));
+        if index == 0 {
+            main_worktree = Some(path);
+        } else {
+            linked.push((path, branch, prunable));
         }
-        state
-    })
+    }
+    (main_worktree, linked)
+}
+
+/// One linked worktree: branch or detached, changed files, and commits not on origin; a missing
+/// folder is reported, not read.
+fn scan_worktree(
+    path: PathBuf,
+    branch: Option<String>,
+    prunable: bool,
+    main_ref: Option<&str>,
+) -> Value {
+    if prunable || !path.is_dir() {
+        return json!({ "path": path.to_string_lossy(), "branch": branch, "missing": true });
+    }
+    if !answers(&path) {
+        return json!({ "path": path.to_string_lossy(), "branch": branch, "missing": false, "unreadable": true });
+    }
+    let mut state = repository(&path, main_ref, &[]);
+    if let Some(object) = state.as_object_mut() {
+        object.insert("missing".into(), json!(false));
+    }
+    state
 }
 
 /// How many git readers run at once: the Mac's checkout has 15 worktrees and 10 submodules, and
@@ -417,6 +888,7 @@ const GIT_CALL_TIMEOUT: Duration = Duration::from_secs(10);
 /// One read-only git call in `dir`, ended after `GIT_CALL_TIMEOUT` with everything it started;
 /// `None` when git is missing, the call fails or it ran out of time.
 fn git(dir: &Path, args: &[&str]) -> Option<String> {
+    let _permit = acquire_checkout_git_permit();
     let args = [
         &["-c", "safe.directory=*", "-c", "core.quotePath=false"][..],
         args,
