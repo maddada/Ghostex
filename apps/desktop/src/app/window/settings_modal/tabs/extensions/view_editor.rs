@@ -608,7 +608,9 @@ impl ExtensionsTab {
                         .children(delete)
                         .child(
                             h_flex()
-                                .flex_shrink_0()
+                                .max_w_full()
+                                .flex_wrap()
+                                .justify_end()
                                 .ml_auto()
                                 .gap(px(8.0))
                                 .child(cancel)
