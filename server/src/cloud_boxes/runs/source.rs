@@ -277,10 +277,14 @@ fn pushed_commit(git: &Git) -> Answer<Option<String>> {
     if own.is_empty() {
         return Ok(Some(head));
     }
-    Ok(own
-        .lines()
-        .find_map(|line| line.strip_prefix('-'))
-        .map(str::to_string))
+    // A branch that took in the main one has several: the newest shares the most files.
+    let mut newest = vec!["rev-list", "--no-walk=sorted", "--max-count=1"];
+    let commits = own.lines().filter_map(|line| line.strip_prefix('-'));
+    newest.extend(commits.take(500));
+    if newest.len() == 3 {
+        return Ok(None);
+    }
+    git.text(&newest).map(Some)
 }
 
 /// `origin` as an address that needs no sign-in, when the host is one that has them.

@@ -7,6 +7,7 @@
 //! CDXC:Secrets 2026-12-25 WHY:
 //! Every session may read what the saved secrets are for, but learns a file's path only when the 2026-12-22 reuse rule would hand it that file (its own, or its coordinator's in the same project), so the 2026-11-08 rule that nobody else collects a saved answer still holds. Whoever already has a path may ask what it is.
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use rusqlite::Connection;
@@ -68,6 +69,37 @@ fn card_lines(db: &Connection) -> Vec<About> {
         .unwrap_or_default()
 }
 
+/// The ids of the saved files.
+fn saved_ids(dir: &Path) -> Vec<String> {
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| store::is_request_id(name))
+        .collect()
+}
+
+/// What the chat lines say about files whose own record says nothing, by id. A line speaks only for
+/// the file written closest to it: a wrong name is worse than none.
+fn from_lines(db: &Connection, dir: &Path) -> HashMap<String, About> {
+    let files: Vec<(String, i64)> = saved_ids(dir)
+        .into_iter()
+        .map(|id| {
+            let written = store::written_at_ms(&dir.join(&id));
+            (id, written)
+        })
+        .collect();
+    card_lines(db)
+        .into_iter()
+        .filter_map(|line| {
+            let away = |written: i64| (line.saved_at_ms - written).abs();
+            let (id, written) = files.iter().min_by_key(|(_, written)| away(*written))?;
+            (away(*written) < SAME_MOMENT_MS).then(|| (id.clone(), line))
+        })
+        .collect()
+}
+
 /// The saved file `path` names, when it is one of Ghostex's.
 fn id_of(paths: &crate::paths::GxserverPaths, path: &str) -> Result<String, DomainStateError> {
     let path = Path::new(path.trim());
@@ -100,18 +132,12 @@ pub(super) fn list(
         .transpose()?;
     let ids: Vec<String> = match &only {
         Some(id) => vec![id.clone()],
-        None => std::fs::read_dir(&dir)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter_map(|entry| entry.file_name().into_string().ok())
-            .filter(|name| store::is_request_id(name))
-            .collect(),
+        None => saved_ids(&dir),
     };
     let db = open_gxserver_database(&state.paths)
         .map_err(|error| DomainStateError::corrupt_state(error.to_string()))?;
     let repository = DomainRepository::new(&db, &state.metadata.server_id);
-    let lines = card_lines(&db);
+    let lines = from_lines(&db, &dir);
     // The chats whose saved answers this caller may have again (`store::reusable_save`).
     let (yours, own_chats) = match caller {
         Principal::Session {
@@ -142,12 +168,7 @@ pub(super) fn list(
             let about = record
                 .as_ref()
                 .and_then(|record| record.about.clone())
-                .or_else(|| {
-                    lines
-                        .iter()
-                        .find(|line| (line.saved_at_ms - written).abs() < SAME_MOMENT_MS)
-                        .cloned()
-                })
+                .or_else(|| lines.get(id).cloned())
                 .unwrap_or_default();
             let chat = repository
                 .get_session(&about.project_id, &about.session_id)
@@ -192,7 +213,14 @@ pub(super) fn describe(
     let mut record = store::read_saved_record(&dir, &id).ok_or_else(|| {
         DomainStateError::bad_request("This secret is from an older Ghostex and is deleted soon.")
     })?;
-    let had = record.about.take().unwrap_or_default();
+    let had = record
+        .about
+        .take()
+        .or_else(|| {
+            let db = open_gxserver_database(&state.paths).ok()?;
+            from_lines(&db, &dir).remove(&id)
+        })
+        .unwrap_or_default();
     let own = matches!(caller, Principal::Session { project_id, session_id, .. }
         if *project_id == had.project_id && *session_id == had.session_id);
     if !had.label.is_empty() && !own && !caller.is_users_own_caller() {
