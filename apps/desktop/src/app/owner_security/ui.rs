@@ -715,6 +715,9 @@ impl GhostexGpuiApp {
         } else {
             Vec::new()
         };
+        // Its notices say what to do before approving, so the card comes back while it waits.
+        let again = (!deny && request.action == SensitiveAction::MeshChange)
+            .then(|| (transport.clone(), request.clone()));
         // A phone's ask to change the mesh: this app signs the change itself.
         let decided = if !deny && request.action == SensitiveAction::MeshChange {
             let machine = match &transport {
@@ -812,8 +815,32 @@ impl GhostexGpuiApp {
                         &error,
                         cx,
                     );
+                    if let Some((transport, request)) = again {
+                        this.owner_security_show_card_again(machine_id, transport, request, cx);
+                    }
                 }
             });
+        })
+        .detach();
+    }
+
+    fn owner_security_show_card_again(
+        &mut self,
+        machine_id: Option<String>,
+        transport: Transport,
+        request: ApprovalRequest,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let id = request.id.clone();
+        let waits = cx
+            .background_executor()
+            .spawn(async move { super::card_request(&transport, &id) });
+        cx.spawn(async move |this, cx| {
+            if matches!(waits.await, super::CardRequest::Waiting) {
+                let _ = this.update(cx, |this, cx| {
+                    this.owner_security_show_card(machine_id, request, cx);
+                });
+            }
         })
         .detach();
     }
