@@ -19,7 +19,7 @@ use crate::app::window::native_modal_kit::{
 ///
 /// CDXC:Inbox 2026-12-24 DECISION:
 /// User: "the font here in the full screen inbox is smaller than the font in the actual inbox above the chat box pls fix". Titles, times and buttons take the chat's own sizes, and the whole page follows the chat's text size (`at`), so the two stay equal at any size.
-/// SEE-ALSO: native_chat/work_cards.rs and native_chat/inbox_statuses.rs (the rows above the chat box).
+/// SEE-ALSO: native_chat/work_cards/ and native_chat/inbox_statuses.rs (the rows above the chat box).
 pub(super) const ROW_TEXT: f32 = PROSE_SIZE;
 /// A Review row's pill.
 pub(super) const PILL_TEXT: f32 = 12.0;

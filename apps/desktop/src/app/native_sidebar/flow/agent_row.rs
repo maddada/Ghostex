@@ -184,8 +184,7 @@ impl GhostexGpuiApp {
     ) -> AnyElement {
         let scale = appearance.scale;
         let status = agent.status;
-        let button_owner = menus::MenuOwner::default();
-        let (owner, anchor) = (row.clone(), button_owner.clone());
+        let owner = row.clone();
         div()
             .relative()
             .ml_auto()
@@ -213,21 +212,21 @@ impl GhostexGpuiApp {
                     .invisible()
                     .group_hover(STOP, |button| button.visible())
                     .child(
-                        flow_row_button("More", "titlebar/dots.svg", STOP, appearance)
-                            .on_prepaint(menus::record_menu_owner(&button_owner))
-                            .on_click(cx.listener(move |app, event: &ClickEvent, window, cx| {
+                        flow_row_button("More", "titlebar/dots.svg", STOP, appearance).on_click(
+                            cx.listener(move |app, event: &ClickEvent, window, cx| {
                                 cx.stop_propagation();
                                 Self::show_native_sidebar_menu_hung(
                                     &app.flow_agent_menu(),
                                     owner.get(),
-                                    anchor.get(),
+                                    None,
                                     Some((STOP.to_string(), menus::press_position(event))),
                                     event.position(),
                                     scale,
                                     window,
                                     cx,
                                 );
-                            })),
+                            }),
+                        ),
                     ),
             )
             .into_any_element()

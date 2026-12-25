@@ -60,7 +60,7 @@ impl NativeChatView {
             && !self.worked_line_spent()
     }
 
-    /// The status the dock's header bar carries instead of the card (work_cards.rs
+    /// The status the dock's header bar carries instead of the card (work_cards/
     /// `work_dock_header`): the card's value when it would show above the chat box, `None` when
     /// it would not.
     pub(super) fn dock_status_card(&self) -> Option<Value> {
@@ -177,7 +177,7 @@ impl NativeChatView {
         self.working_line(card, true, p, cx)
     }
 
-    /// The status line as the dock's header bar carries it (work_cards.rs `work_dock_header`): the
+    /// The status line as the dock's header bar carries it (work_cards/header.rs `work_dock_header`): the
     /// capsule's spark and words without the capsule's own padding, cut with an ellipsis before
     /// anything beside it would be overlapped.
     pub(super) fn working_line_in_bar(
@@ -653,7 +653,7 @@ impl NativeChatView {
     /// no rounded box until the capsule records one.
     ///
     /// CDXC:SessionChat 2026-11-11 WHY:
-    /// Since main's coordinator dock (merged 2026-11-11), the working line also rides on the dock's header bar (`working_line_in_bar`, work_cards.rs), where nothing rounded clips it: only that bar's status column clips it, square. The lifted spark kept the capsule's rounded box from the last time the capsule drew, so in a dock it would have been placed against a box that was no longer there. The box is forgotten here and only the capsule records it again (`render_working_card`), so in the bar the spark is clipped as it is in place.
+    /// Since main's coordinator dock (merged 2026-11-11), the working line also rides on the dock's header bar (`working_line_in_bar`, work_cards/), where nothing rounded clips it: only that bar's status column clips it, square. The lifted spark kept the capsule's rounded box from the last time the capsule drew, so in a dock it would have been placed against a box that was no longer there. The box is forgotten here and only the capsule records it again (`render_working_card`), so in the bar the spark is clipped as it is in place.
     pub(super) fn reset_working_lifts(&self) {
         self.indicator_overlay
             .set(indicator_overlay::WORKING_LEAD, None);

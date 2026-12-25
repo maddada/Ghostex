@@ -56,7 +56,7 @@ fn view_chip_icon(id: &str) -> &'static str {
 /// The strip's height (unscaled): a pill's 25px with 5px above and below, and its 1px hairline.
 const STRIP_HEIGHT: f32 = 25.0 + 2.0 * 5.0;
 /// The strip's side padding (unscaled), inside the chat box's border: the gap between the box's
-/// edge and its first and last pill. The Inbox bar above the box (work_cards.rs
+/// edge and its first and last pill. The Inbox bar above the box (work_cards/
 /// `work_dock_header`) keeps its content this far in from its own border too, so its Inbox label
 /// and the pills under it share one edge.
 pub(super) const STRIP_PAD_X: f32 = 10.0;
@@ -65,7 +65,7 @@ pub(super) const STRIP_PAD_X: f32 = 10.0;
 pub(super) const PILLS_FADE: f32 = 24.0;
 
 /// The band's tint over the box's fill; the open Inbox card's header bar takes it too
-/// (`work_dock_header` in work_cards.rs).
+/// (`work_dock_header` in work_cards/header.rs).
 pub(super) const STRIP_TINT: f32 = 0.035;
 
 /// The ramp over a sideways scroller's edge that hides more: `edge`'s colour at the edge, clear
@@ -361,7 +361,7 @@ pub(super) fn strip_menu_left(
 impl NativeChatView {
     /// The panel pills the core lists for the strip, less the Work pill and the red Blocked pill:
     /// on the computer the dock's header has their counts and the button that opens the list
-    /// (work_cards.rs `render_work_dock` has the user's words). The phone keeps both pills.
+    /// (work_cards/dock.rs `render_work_dock` has the user's words). The phone keeps both pills.
     fn strip_pill_ids(&self) -> Vec<&str> {
         self.snapshot["workingCard"]["pills"]
             .as_array()
@@ -773,7 +773,9 @@ impl NativeChatView {
     /// Whether the strip is up with the where pill naming the project: a tier that keeps the
     /// project (`WhereTier::Icon` drops it) and a project to name.
     pub(super) fn where_pill_project_in_strip(&self) -> bool {
-        self.pills_strip_shown()
+        // In Ghostex Flow the pill names the lane.
+        !self.config.in_flow
+            && self.pills_strip_shown()
             && self.pills_strip.plan.borrow().where_tier != super::where_pill::WhereTier::Icon
             && self.where_pill().is_some_and(|pill| {
                 pill["project"]

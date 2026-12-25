@@ -25,7 +25,7 @@ use gpui::{
 use gpui_component::Root;
 use serde_json::Value;
 
-pub(crate) use super::menu_state::menu_left_at_button;
+pub(crate) use super::menu_state::{SidebarMenuAlign, menu_left_at_button};
 
 /// The gap between a sidebar row or button and the menu hung from it.
 pub(crate) const SIDEBAR_MENU_OWNER_GAP: f32 = 3.0;
@@ -37,11 +37,10 @@ pub(crate) const SIDEBAR_MORE_TRIGGER: &str = "sidebar-more";
 pub(crate) struct SidebarMenuOpener {
     /// The row or button the menu opens from; it stays uncovered.
     pub(crate) owner: Bounds<Pixels>,
-    /// What the menu lines up with across: the owner, the button inside it that opened the menu,
-    /// or a zero-width span at a right-click's pointer.
+    /// What the menu lines up with across: the owner, or the button inside it that opened the menu.
     pub(crate) from: Bounds<Pixels>,
-    /// Line the menu's right edge up with the owner's instead of its left edge.
-    pub(crate) align_right: bool,
+    /// Which part of the menu lines up with the same part of `from`.
+    pub(crate) align: SidebarMenuAlign,
     /// The gap to the owner, unscaled.
     pub(crate) gap: f32,
     /// A button that opened the menu, by a stable id, so pressing it again closes the menu.
@@ -61,7 +60,7 @@ impl SidebarMenuOpener {
         Self {
             owner,
             from: owner,
-            align_right: false,
+            align: SidebarMenuAlign::Left,
             gap: SIDEBAR_MENU_OWNER_GAP,
             trigger: None,
             press: None,
@@ -69,22 +68,22 @@ impl SidebarMenuOpener {
         }
     }
 
-    /// The same, lined up with `button`, a button inside the owner: its left edge on the button's,
-    /// or its right edge when the button sits in the owner's right half.
-    pub(crate) fn from_button(mut self, button: Bounds<Pixels>) -> Self {
-        self.align_right = button.center().x > self.owner.center().x;
-        self.from = button;
+    /// The same, centred on the owner: a row's own menu.
+    pub(crate) fn centered(mut self) -> Self {
+        self.align = SidebarMenuAlign::Center;
+        self.from = self.owner;
         self
     }
 
-    /// The same, with its left edge at a right-click's pointer (its right edge there when the
-    /// sidebar has no room to the pointer's right).
-    pub(crate) fn at_pointer(mut self, pointer: Point<Pixels>) -> Self {
-        self.align_right = false;
-        self.from = Bounds {
-            origin: Point::new(pointer.x, self.owner.top()),
-            size: gpui::size(px(0.0), self.owner.size.height),
+    /// The same, lined up with `button`, a button inside the owner: its left edge on the button's,
+    /// or its right edge when the button sits in the owner's right half.
+    pub(crate) fn from_button(mut self, button: Bounds<Pixels>) -> Self {
+        self.align = if button.center().x > self.owner.center().x {
+            SidebarMenuAlign::Right
+        } else {
+            SidebarMenuAlign::Left
         };
+        self.from = button;
         self
     }
 
@@ -186,8 +185,10 @@ impl GhostexGpuiApp {
         );
     }
 
+    /// CDXC:Sidebar 2026-12-25 DECISION:
+    /// User: "the context menu isn't aligned centered with the item in the sidebar pls fix". A sidebar row's own menu (its right-click, its ⋯ and the hotkey that opens it) is centred on the row, and its submenus on the same middle; it moves only as far as staying inside the sidebar takes. This supersedes the part of the 2026-10-13 rule below that put a right-click's left edge at the pointer. A button with a menu of its own (a tag, the new-agent chevron) still lines up with that button, and a right-click on the list's empty space still opens at the pointer.
     /// CDXC:Sidebar 2026-10-13 DECISION:
-    /// User: "make the context menus that appear below the session card not appear aligned to the left always, should be related to where the button that spawned them or the right click that i did is". A menu opened from a sidebar row, such as a session card's tag menu or the project header's new-agent menu, still opens 3px below that row, never covering it, and above it only when there is no room below; the workspace menu likewise opens above its button, 3px away. Across, a right-click's menu puts its left edge at the pointer, and a button's menu lines up with that button (its right edge on the button's when the button sits in the row's right half), switching sides or shifting to stay inside the sidebar. The sidebar menu button keeps its 2026-09-21 right-aligned drop. This supersedes the 2026-10-11 rule that left-aligned every such menu with its row.
+    /// User: "make the context menus that appear below the session card not appear aligned to the left always, should be related to where the button that spawned them or the right click that i did is". A menu opened from a sidebar row, such as a session card's tag menu or the project header's new-agent menu, still opens 3px below that row, never covering it, and above it only when there is no room below; the workspace menu likewise opens above its button, 3px away. Across, a button's menu lines up with that button (its right edge on the button's when the button sits in the row's right half), switching sides or shifting to stay inside the sidebar. The sidebar menu button keeps its 2026-09-21 right-aligned drop. This supersedes the 2026-10-11 rule that left-aligned every such menu with its row.
     /// CDXC:Sidebar 2026-10-11 DECISION:
     /// User: clicking the button that opened a menu while it is open closes it, "as should happen for all menus like this in the app". The outside press dismisses the menu first and records the trigger and where the press went down; the click that same press then makes on the trigger (`press_position`) is the closing half and opens nothing. This supersedes the 2026-09-21 250ms rule that did this for the sidebar menu button alone.
     pub(crate) fn show_native_sidebar_menu_from(
@@ -200,7 +201,7 @@ impl GhostexGpuiApp {
         let placement = SidebarMenuPlacement::Attached {
             owner: opener.owner,
             from: opener.from,
-            align_right: opener.align_right,
+            align: opener.align,
             gap: px(opener.gap * scale),
         };
         let anchor = Point::new(opener.owner.left(), opener.owner.bottom());
@@ -258,7 +259,7 @@ impl GhostexGpuiApp {
         let placement = SidebarMenuPlacement::Attached {
             owner: opener.owner,
             from: opener.from,
-            align_right: opener.align_right,
+            align: opener.align,
             gap: px(opener.gap),
         };
         let anchor = Point::new(opener.owner.left(), opener.owner.bottom());
@@ -390,7 +391,7 @@ impl GhostexGpuiApp {
             SidebarMenuOpener {
                 owner: trigger,
                 from: trigger,
-                align_right: true,
+                align: SidebarMenuAlign::Right,
                 gap: crate::app::consts::HEADER_MENU_TRIGGER_GAP,
                 trigger: None,
                 press: None,
@@ -403,8 +404,8 @@ impl GhostexGpuiApp {
         );
     }
 
-    /// A row's right-click menu: hung below the row (`owner`) when it was painted, its left edge
-    /// at the pointer; else where the pointer is.
+    /// A row's right-click menu: hung below the row (`owner`) and centred on it when it was
+    /// painted; else where the pointer is.
     pub(crate) fn show_native_sidebar_context_menu(
         items: &Value,
         owner: Option<Bounds<Pixels>>,
@@ -416,7 +417,7 @@ impl GhostexGpuiApp {
         match owner {
             Some(owner) => Self::show_native_sidebar_menu_from(
                 items,
-                SidebarMenuOpener::below(owner).at_pointer(pointer),
+                SidebarMenuOpener::below(owner).centered(),
                 scale,
                 window,
                 cx,
@@ -425,9 +426,10 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// A menu hung below `owner` (a row or a button) when it was painted, else where the pointer
-    /// is; `button` is the button inside the row that opened it, for the menu to line up with,
-    /// and `trigger` names the button that toggles it and the press that opened it.
+    /// A menu hung below `owner` when it was painted, else where the pointer is: centred on it, a
+    /// row's own menu, or lined up with `button`, the button inside the row that has this menu to
+    /// itself (or the owner again, when that is a button). `trigger` names the button that toggles
+    /// it and the press that opened it.
     pub(crate) fn show_native_sidebar_menu_hung(
         items: &Value,
         owner: Option<Bounds<Pixels>>,
@@ -441,9 +443,10 @@ impl GhostexGpuiApp {
         match owner {
             Some(owner) => {
                 let mut opener = SidebarMenuOpener::below(owner);
-                if let Some(button) = button {
-                    opener = opener.from_button(button);
-                }
+                opener = match button {
+                    Some(button) => opener.from_button(button),
+                    None => opener.centered(),
+                };
                 if let Some((trigger, press)) = trigger {
                     opener = opener.toggled_by(trigger, press);
                 }
@@ -760,7 +763,11 @@ impl GhostexGpuiApp {
             placement: SidebarMenuPlacement::Attached {
                 owner: row,
                 from,
-                align_right: pointer_x.is_none(),
+                align: if pointer_x.is_none() {
+                    SidebarMenuAlign::Right
+                } else {
+                    SidebarMenuAlign::Left
+                },
                 gap: px(SIDEBAR_MENU_OWNER_GAP * scale),
             },
             ..SidebarMenuPanel::new(items, Point::new(row.left(), row.bottom()))
@@ -949,9 +956,11 @@ impl GhostexGpuiApp {
                 } else {
                     SidebarMenuPlacement::Pointer
                 };
+                let center_x = panel.row_center();
                 truncate_panels(menu, panel_index + 1);
                 let mut child = SidebarMenuPanel {
                     placement,
+                    center_x,
                     ..SidebarMenuPanel::new(
                         children.clone(),
                         Point::new(row_bounds.left(), row_bounds.bottom() + px(4.0 * scale)),
@@ -976,17 +985,21 @@ impl GhostexGpuiApp {
                 }
                 panel.selected = Some(item_index);
                 panel.child_item = Some(item_index);
+                let center_x = panel.row_center();
                 truncate_panels(menu, panel_index + 1);
                 menu.account_panel = command["sessionId"]
                     .as_str()
                     .map(|id| (id.to_owned(), panel_index + 1));
-                menu.panels.push(SidebarMenuPanel::new(
-                    vec![serde_json::json!({"label": "Loading accounts…", "disabled": true})],
-                    Point::new(
-                        row_bounds.left(),
-                        row_bounds.bottom() + px(4.0 * menu.scale),
-                    ),
-                ));
+                menu.panels.push(SidebarMenuPanel {
+                    center_x,
+                    ..SidebarMenuPanel::new(
+                        vec![serde_json::json!({"label": "Loading accounts…", "disabled": true})],
+                        Point::new(
+                            row_bounds.left(),
+                            row_bounds.bottom() + px(4.0 * menu.scale),
+                        ),
+                    )
+                });
             }
             // Confirmed in its row: a busy close does not ask its dialog as well.
             let mut command = command.clone();

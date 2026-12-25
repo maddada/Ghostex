@@ -54,7 +54,7 @@ pub(super) struct ChatPillBounds {
     subagents: Rc<Cell<Bounds<Pixels>>>,
     background: Rc<Cell<Bounds<Pixels>>>,
     side_chats: Rc<Cell<Bounds<Pixels>>>,
-    /// The Board pill (coordinator_board.rs), which its floating card opens against.
+    /// The Board pill (coordinator_board/), which its floating card opens against.
     board: Rc<Cell<Bounds<Pixels>>>,
     /// The Resources pill, which the question list (questions_list.rs) opens against.
     resources: Rc<Cell<Bounds<Pixels>>>,

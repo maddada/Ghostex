@@ -16,7 +16,7 @@
 //! them all).
 //!
 //! CDXC:Coordinators 2026-11-05 DECISION:
-//! User, after the design pages (issues-1027/coordinator-board/board-explained.html, Q1243 "Yes, build it"): groups say who has the ball and tags say what a row is; five groups plus Ideas; "shift Later to be most left one"; and "keep this board light please", read as only current lines of work, old Done dropping off, a capped number of rows per group with "N more", nothing the user cleans up by hand. Rows sort themselves from thread, question and PR/CI state; the coordinator adds what is not a thread with `ghostex coordinator board add/move/note/done/drop`. The chat's questions join Needs you in the chat core (packages/gx-chat-core/src/extras/coordinator_board.rs), which also caps, folds and counts.
+//! User, after the design pages (issues-1027/coordinator-board/board-explained.html, Q1243 "Yes, build it"): groups say who has the ball and tags say what a row is; five groups plus Ideas; "shift Later to be most left one"; and "keep this board light please", read as only current lines of work, old Done dropping off, a capped number of rows per group with "N more", nothing the user cleans up by hand. Rows sort themselves from thread, question and PR/CI state; the coordinator adds what is not a thread with `ghostex coordinator board add/move/note/done/drop`. The chat's questions join Needs you in the chat core (packages/gx-chat-core/src/extras/coordinator_board/), which also caps, folds and counts.
 //! CDXC:Coordinators 2026-11-10 DECISION:
 //! User (Q2096 "replace"): work items replace the board (work.rs). The board's own rows moved into
 //! work items once (migration 0074) and nothing writes `coordinator_board_items` any more. This

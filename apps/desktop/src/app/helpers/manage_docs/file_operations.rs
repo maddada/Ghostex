@@ -64,25 +64,21 @@ pub(crate) fn manage_project_file_preview_with_baseline(
         ));
     }
     let data = fs::read(&target).map_err(|_| "Could not read project file.".to_string())?;
-    if data.contains(&0) {
-        return Ok(manage_unsupported_file_preview(
-            "Binary files are not previewed.",
-            &name,
-            &path.outer,
-            &path.display(context),
-            size,
-            &metadata,
-        ));
-    }
-    let Ok(content) = String::from_utf8(data) else {
-        return Ok(manage_unsupported_file_preview(
-            "This file is not valid UTF-8 text.",
-            &name,
-            &path.outer,
-            &path.display(context),
-            size,
-            &metadata,
-        ));
+    let content = match ghostex_docs::text::read(data) {
+        Ok(content) => content,
+        Err(reason) => {
+            return Ok(manage_unsupported_file_preview(
+                match reason {
+                    ghostex_docs::text::NotText::Binary => "Binary files are not previewed.",
+                    ghostex_docs::text::NotText::NotUtf8 => "This file is not valid UTF-8 text.",
+                },
+                &name,
+                &path.outer,
+                &path.display(context),
+                size,
+                &metadata,
+            ));
+        }
     };
     Ok(serde_json::json!({
         "content": content,
@@ -203,7 +199,11 @@ pub(crate) fn manage_save_project_file(
         ".ghostex-gpui-manage-save-{}.tmp",
         system_time_epoch_millis_string(std::time::SystemTime::now())
     ));
-    fs::write(&temp, content).map_err(|_| "Could not save project file.".to_string())?;
+    let bytes = match fs::read(&target) {
+        Ok(existing) => ghostex_docs::text::encode_like(content, &existing),
+        Err(_) => content.as_bytes().to_vec(),
+    };
+    fs::write(&temp, bytes).map_err(|_| "Could not save project file.".to_string())?;
     if let Ok(metadata) = fs::metadata(&target) {
         // Keeps a script runnable: the new file starts with plain permissions.
         let _ = fs::set_permissions(&temp, metadata.permissions());

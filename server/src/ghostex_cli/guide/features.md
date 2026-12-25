@@ -1625,6 +1625,9 @@ Linux) and swipe sideways with two fingers, or turn the mouse wheel, one Space
 for each notch. In Classic this does nothing while the pointer is over a web page.
 Pick other keys, or Off, in Settings > Hotkeys > Swipe and scroll > Go between
 Spaces (`spaceSwipeKeys`).
+On the phone, hold a Space for Edit Space (its name, colour, icon and projects,
+and Delete Space) and New Space; while you have no Spaces yet, New Space is in
+Menu › More. Logos are uploaded on the computer.
 Each Space has a name, an icon and a colour; change them with Edit Space in the
 Space's right-click menu. The Icon dropdown there picks what its tile shows: Icon
 (one from the list), Color only (the tile filled with its colour), Uploaded logo
@@ -3225,7 +3228,10 @@ it back onto one. When the strip
 is crowded, the other pills drop their labels first, then this pill shortens its
 texts and then drops the project. A new chat shows its worktree tray instead.
 The phone has the same pill: tap the branch half for the list, and the project
-half (or hold either half) for the details.
+half (or hold either half) for the details. In Ghostex Flow the pill names the computer and the
+chat's lane instead, without the project and the branch, also on a phone whose list is set to Ghostex Flow.
+On the computer its details leave the folder and the branch out; on the phone tap the computer for the details, or the lane
+for its coordinator, projects, chats, threads and computers, and to move the chat to another lane.
 Claude panels such as `/status` and `/usage` show as clickable tabs, tables and
 usage meters instead of terminal text.
 Claude Code's permission mode (Full permissions, Auto, Manual, Accept edits or
@@ -6025,7 +6031,10 @@ An agent can also read or search any other thread, including a sleeping one:
 conversation, and `--grep "<words>" --context 1` finds where a topic came up.
 `<session>` can be any id from the sidebar's Ghostex Details (right-click a session,
 Copy > Ghostex Details; its Global Ref is the most precise), or the title. Each
-row of a session's Copy menu names what it copies. It starts with Ghostex Session ID
+row of a session's Copy menu names what it copies and has a fixed letter: with the
+session's menu open, C then C copies the agent's own Session ID (Claude, Codex or any
+other agent) and C then G the Ghostex Session ID. D is Ghostex Details, L Session Link,
+B Branch Name and P PR Link. A row that isn't there leaves its letter doing nothing. It starts with Ghostex Session ID
 (named Copy Reference up to 14.0, Copy ID up to 12.1.1), which copies a mention of
 the session, `[<session title>](<Global Ref>)`, to paste into another chat (it
 shows there as the session's underlined name); dragging the session's row from the sidebar
@@ -6851,6 +6860,14 @@ version of the Projects features in Cursor and Claude Code.
   to add one, or press **+ Add standing rule**. From a terminal:
   `ghostex coordinator rule list|add|remove`. A rule that acts by itself (after a
   merge, for example) waits as **Pending confirm** until you confirm it.
+  An **After your approval** rule starts only on a clear yes, such as "Yes",
+  "Approve", "Go ahead" or "Merge both". When you hold it back with No, Skip,
+  "Not yet" or a yes with a condition, the work waits on one card in the
+  coordinator's Inbox called **Work waits for your yes**, which lists everything
+  that waits. Press **Start** there to start it yourself, or dismiss the card to
+  leave it. Any other answer, such as picking a colour or Done, starts nothing
+  and shows no card. A page with several questions starts the work only when
+  every answer is a clear yes, and a note you add has to read as a yes too.
 - **Playbook overrides**: every coordinator follows Ghostex's playbook (how it
   talks to you, starts and briefs threads, and reports back), which Ghostex
   keeps up to date with each release. To change how your coordinators work,
@@ -7767,10 +7784,16 @@ status, transcript, and an archive action; a run must end with an
   that agent's own chat as a new message: a busy agent gets it when its turn
   ends, a sleeping session is woken, and a closed one is resumed on its own
   conversation. The Reminders tab of the Automate view lists them with who set
-  each one and when it fires, with Cancel while it waits (the phone doesn't
-  list them). Ask an agent "remind yourself to check
+  each one and when it fires, with Cancel while it waits; the phone's Automations
+  page has the same tab. Ask an agent "remind yourself to check
   the release in an hour" and it sets one. `ghostex reminder list` and
   `ghostex reminder cancel R<n>` list and cancel them.
+
+On the phone, Menu › More › Automations lists the selected computer's automations.
+Tap **+** to make one (name, prompt, agent, project and when it runs), or open one
+for Edit, Run now, the on/off switch and Delete. Model and effort, Report to, a
+setup command, cron schedules, events and existing agent threads are set on the
+computer; the phone keeps them when you edit such an automation there.
 
 Everything is also scriptable: `ghostex automations --help` documents
 `automation-save`, `automation-run-now`, `automation-fire`, `automation-set-enabled`,
@@ -12249,6 +12272,14 @@ of several, **Delete lane** for one you made (its chats go back to their project
 the sidebar's ☰ menu lists hidden lanes again, faded, and **Unhide** in such a lane's menu
 brings it back. Classic keeps showing its projects. A project you hid in Classic is no lane here;
 Show Hidden lists it too. A chat's menu has **Move to lane**, with **Its own lane** and **New lane**.
+
+On the phone: Settings > Sessions > **Ghostex Flow**, under Layout, lists your chats in the same lanes
+(off by default, and each phone's own choice, whether or not Flow is on in the computer's window). Home comes
+first in the Space row. Tap a lane to open its coordinator, or its crown to fold it, and hold it for
+New chat here, Rename and its coordinator's own menu. Hold a chat for **Move to lane**, which has the lanes, **Its own
+lane** and **New lane**, with **Undo** after a move. The computer needs a Ghostex that can send its lanes; with an
+older one the phone keeps its Classic list. With the switch off the phone lists your projects, and a
+chat you moved in Flow stays with its own project there.
 
 **New lane** is the button beside the ☰ at the top of the sidebar, where Classic has Add project;
 in Flow **Add Project** is in the ☰ menu. It asks what you are working on. As you type it offers the projects and

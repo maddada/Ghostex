@@ -5,7 +5,7 @@
 //! User, of the underlined letters and a picture of Slack's menu: "I prefer how these guys do it honestly", and of the mockup: "if we have arrow for sub menu then all the hotkeys need to shift so they all align on the right there". So the letter stands at the right of the row in gray instead of underlined in its label, a row with a hotkey of its own shows only that, and a menu with an arrow in any row keeps the arrow's column in every row.
 //! SEE-ALSO: the menus that draw and read these letters: apps/desktop/src/app/helpers/menu_letters.rs
 //! (drawing), native_sidebar/menus.rs, native_chat/option_menu/render.rs, context_menu.rs,
-//! native_chat/coordinator_board.rs and window/visual_page_modal/more_menu_panel.rs.
+//! native_chat/coordinator_board/ and window/visual_page_modal/more_menu_panel.rs.
 
 use serde_json::Value;
 
@@ -188,13 +188,6 @@ const COMMON_ACTIONS: &[(&[&str], &str)] = &[
     (&["tomorrow"], "t"),
     (&["next week"], "n"),
     (&["pick a date"], "p"),
-    // The Copy submenu.
-    (&["ghostex session id", "session id"], "i"),
-    (&["session link"], "l"),
-    (&["ghostex details"], "d"),
-    (&["branch name"], "b"),
-    (&["pr link"], "p"),
-    (&["issue link"], "s"),
     // Last, so an action always wins a letter over the row that only opens further rows.
     (&["more"], "m"),
 ];
@@ -227,17 +220,26 @@ pub struct MenuLetter {
 /// The letter each of a menu's rows gets, `None` for one that has none: a rare action, and the
 /// entries that are no action (`None` in `labels`). No two rows share a letter.
 pub fn menu_letters(labels: &[Option<MenuLabel<'_>>]) -> Vec<Option<MenuLetter>> {
-    let mut letters = vec![None; labels.len()];
+    letters_beside(labels, vec![None; labels.len()])
+}
+
+/// The same for a menu where some rows have a letter of their own already (`letters`), which they
+/// keep and no other row gets.
+fn letters_beside(
+    labels: &[Option<MenuLabel<'_>>],
+    mut letters: Vec<Option<MenuLetter>>,
+) -> Vec<Option<MenuLetter>> {
     let mut rows: Vec<(usize, usize, MenuLabel<'_>)> = labels
         .iter()
         .enumerate()
+        .filter(|(row, _)| letters[*row].is_none())
         .filter_map(|(row, label)| {
             let label = (*label)?;
             Some((common_action(label.english)?, row, label))
         })
         .collect();
     rows.sort_by_key(|(action, row, _)| (*action, *row));
-    let mut taken = Vec::new();
+    let mut taken: Vec<char> = letters.iter().flatten().map(|own| own.letter).collect();
     for (action, row, label) in rows {
         // A translated label may hold none of the action's letters; it takes one of its own then.
         let own = (label.drawn != label.english)
@@ -322,10 +324,18 @@ impl MenuRowLetters {
                     .map(|(english, drawn)| MenuLabel { english, drawn })
             })
             .collect();
+        // A row that names its letter itself (sidebar_menu `MenuItem::letter`).
+        let own = entries
+            .iter()
+            .map(|(_, _, entry)| {
+                let letter = entry["letter"].as_str().and_then(pressed_letter)?;
+                Some(MenuLetter { letter })
+            })
+            .collect();
         Self {
             rows: entries
                 .iter()
-                .zip(menu_letters(&labels))
+                .zip(letters_beside(&labels, own))
                 .filter_map(|((row, tile, entry), letter)| {
                     Some(RowLetter {
                         row: *row,
@@ -597,6 +607,20 @@ mod tests {
         for key in ["1", "enter", "f1", "", "ß", "/"] {
             assert_eq!(pressed_letter(key), None, "{key}");
         }
+    }
+
+    #[test]
+    fn a_row_keeps_the_letter_it_names() {
+        let rows = [
+            json!({"label": "Copy"}),
+            json!({"label": "Antigravity Session ID", "letter": "c"}),
+            json!({"label": "Ghostex Details", "letter": "d", "disabled": true}),
+            json!({"label": "Dismiss"}),
+        ];
+        let letters = MenuRowLetters::new(&rows, str::to_string);
+        assert_eq!(letters.picks('c'), Some((1, None)));
+        assert_eq!(letters.letter(0, None), None, "C is taken");
+        assert_eq!(letters.picks('d'), None, "nobody else gets a dead letter");
     }
 
     #[test]

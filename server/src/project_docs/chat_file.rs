@@ -253,10 +253,8 @@ fn serve(request: &ChatFileRequest) -> Result<Served, String> {
             if data.len() as u64 > CHAT_FILE_MAX_BYTES {
                 return Err(CHAT_FILE_TOO_LARGE.to_string());
             }
-            if data.contains(&0) {
-                return Err(CHAT_FILE_NOT_TEXT.to_string());
-            }
-            let content = String::from_utf8(data).map_err(|_| CHAT_FILE_NOT_TEXT.to_string())?;
+            let content =
+                ghostex_docs::text::read(data).map_err(|_| CHAT_FILE_NOT_TEXT.to_string())?;
             let mut file = described("text");
             file["content"] = json!(content);
             file["displayPath"] = json!(request.path);
