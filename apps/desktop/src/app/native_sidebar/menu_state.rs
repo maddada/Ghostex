@@ -671,7 +671,7 @@ impl SidebarMenuPanel {
         if self.picker.is_some() {
             return crate::app::window::snooze_picker::SNOOZE_PICKER_WIDTH + QUICK_ROW_INSET;
         }
-        let min = if self.search.is_some() {
+        let min: f32 = if self.search.is_some() {
             // The field's placeholder has to fit.
             260.0
         } else if nested {

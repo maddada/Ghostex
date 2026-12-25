@@ -17,8 +17,8 @@ use gpui::{
     AnyElement, FontWeight, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, div, px,
 };
-use gpui_component::h_flex;
 use gpui_component::tooltip::{ManagedTooltipExt as _, ManagedTooltipPlacement};
+use gpui_component::{ElementExt as _, h_flex};
 
 use ghostex_gx_core::{menu_to_json, new_session_menu};
 
@@ -218,7 +218,9 @@ impl GhostexGpuiApp {
                 button.managed_discrete_tooltip_with_placement(
                     ManagedTooltipPlacement::BelowLeft,
                     tooltip_delay,
-                    menu_label,
+                    move |window, cx| {
+                        super::tooltips::sidebar_style_tooltip(menu_label.to_string(), window, cx)
+                    },
                 )
             })
             .on_click(
