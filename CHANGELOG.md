@@ -2,7 +2,9 @@
 
 ## Unreleased
 
+- **Tips on a Live page's top bar can be read.** The page hid most of them, such as the one on the (i) beside Ask for changes. In the Inbox and Catch up, tips no longer cover the button beside them.
 - **Files and Changes in Ghostex Flow follow the chat you are in.** They showed the project selected in Ghostex Classic's sidebar. The Project Board and Automate follow it too.
+- **New pane in Ghostex Flow always opens a new pane.** After you quit and opened Ghostex again, it could go to an empty pane you still had, and of two panes with the same view only one came back.
 - **The pink dot goes when you answer from the Inbox or Catch up.** On a chat you had open before, it stayed until you opened that chat again.
 - **Inbox cards say what they ask.** When a finished worker closes, its last lines no longer become cards; its coordinator reads them and asks you only what is still open, in plain words with choices. Cards already made that way leave the Inbox. A question you haven't answered for a day comes back itself, with its choices or its page, and one that is answered or gone never does. Agents that write an unclear card are told how to write it better.
 - **"After your approval" work starts only on a clear yes.** After No, Skip, "Not yet" or a yes with a condition, a coordinator's work now waits on one quiet Inbox card, **Work waits for your yes**. Press **Start** there when you want it. Other answers, like picking a colour or pressing Done, start nothing.

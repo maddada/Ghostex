@@ -164,48 +164,50 @@ pub(crate) fn session_chat_queue_stuck_notifier(
     state: &Arc<AppState>,
 ) -> crate::session_chat_queue_runtime::SessionChatQueueStuckNotifier {
     let state = state.clone();
-    Arc::new(move |project_id: &str, session_id: &str, body: &str| {
-        let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
-            return;
-        };
-        let repository =
-            crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
-        // CDXC:Notifications 2026-11-14 DECISION (Q3242 in server/src/worker_alerts.rs): the
-        // user's screenshot showed this row for a coordinator's message to its thread, which they
-        // can do nothing about. A thread's stuck message goes to its coordinator, as a held note
-        // it reads at its next stop; the row only while Workers brings them back.
-        if let Some((coordinator_project, coordinator_session)) =
-            crate::worker_alerts::worker_coordinator(&db, project_id, session_id)
-        {
-            if tell_coordinator_message_stuck(
-                &state,
-                &db,
-                &repository,
-                (project_id, session_id),
-                (&coordinator_project, &coordinator_session),
-                body,
-            ) {
-                super::broadcast_session_chat_queue_state(
-                    &state,
-                    &coordinator_project,
-                    &coordinator_session,
-                );
-            }
-            if !crate::worker_alerts::worker_alerts().rows() {
+    Arc::new(
+        move |project_id: &str, session_id: &str, body: &str, visible: &str| {
+            let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
                 return;
+            };
+            let repository =
+                crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
+            // CDXC:Notifications 2026-11-14 DECISION (Q3242 in server/src/worker_alerts.rs): the
+            // user's screenshot showed this row for a coordinator's message to its thread, which they
+            // can do nothing about. A thread's stuck message goes to its coordinator, as a held note
+            // it reads at its next stop; the row only while Workers brings them back.
+            if let Some((coordinator_project, coordinator_session)) =
+                crate::worker_alerts::worker_coordinator(&db, project_id, session_id)
+            {
+                if tell_coordinator_message_stuck(
+                    &state,
+                    &db,
+                    &repository,
+                    (project_id, session_id),
+                    (&coordinator_project, &coordinator_session),
+                    body,
+                ) {
+                    super::broadcast_session_chat_queue_state(
+                        &state,
+                        &coordinator_project,
+                        &coordinator_session,
+                    );
+                }
+                if !crate::worker_alerts::worker_alerts().rows() {
+                    return;
+                }
             }
-        }
-        let mut params = Map::new();
-        params.insert("projectId".to_string(), json!(project_id));
-        params.insert("sessionId".to_string(), json!(session_id));
-        params.insert("body".to_string(), json!(body));
-        let _ = crate::notification_feed::create_notification_endpoint(
-            &state,
-            &repository,
-            &db,
-            &params,
-        );
-    })
+            let mut params = Map::new();
+            params.insert("projectId".to_string(), json!(project_id));
+            params.insert("sessionId".to_string(), json!(session_id));
+            params.insert("body".to_string(), json!(visible));
+            let _ = crate::notification_feed::create_notification_endpoint(
+                &state,
+                &repository,
+                &db,
+                &params,
+            );
+        },
+    )
 }
 
 /// Puts a note in the coordinator's queue that its thread has not taken a message for minutes

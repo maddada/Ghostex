@@ -1000,7 +1000,7 @@ pub(crate) trait CardDeck: Sized + 'static {
             .chat_cursor_pointer()
             .hover(|style| style.bg(p.foreground.opacity(0.08)))
             .child(svg().path(icon).size(px(14.0 * s)).text_color(p.card_muted))
-            .with_tip(tip)
+            .with_tip_above(tip)
             .on_click(cx.listener(|this, _, _, cx| {
                 cx.stop_propagation();
                 this.toggle_catch_up_whole(cx);
