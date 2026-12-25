@@ -518,7 +518,14 @@ fn frame_arrived(state: &mut ChatState, frame: &ChatFrame, context: &ChatContext
             rebuilt = whole;
             &rebuilt
         }
-        crate::session::thread_patch::Resolved::Lost => return resubscribe(state, context),
+        crate::session::thread_patch::Resolved::Lost => {
+            // Re-subscribe on the socket (`Effect::Reconnect` -> fresh `subscribeSessionChat`
+            // without `resume`) so gxserver sends an authoritative snapshot with the full
+            // `coordinatorThreads` list and resets its per-socket patch base.
+            let mut effects = vec![Effect::Reconnect];
+            effects.extend(resubscribe(state, context));
+            return effects;
+        }
     };
     // CDXC:SessionChat 2026-09-22 WHY:
     // An authoritative frame behind the one already accepted, on the same daemon generation, is a

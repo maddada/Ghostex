@@ -46,6 +46,24 @@ pub(crate) fn has_fresh_full_repair(db: &rusqlite::Connection) -> bool {
         .is_some_and(|at| at.elapsed() < REPAIR_EVERY)
 }
 
+/// Whether every requested `(projectId, sessionId)` currently has a fresh per-session repair
+/// stamp (`< REPAIR_EVERY`).
+pub(crate) fn all_session_keys_fresh(keys: &[(String, String)]) -> bool {
+    if keys.is_empty() {
+        return true;
+    }
+    let Ok(repaired) = repaired_at().lock() else {
+        return false;
+    };
+    let now = Instant::now();
+    keys.iter().all(|(project_id, session_id)| {
+        repaired
+            .get(project_id)
+            .and_then(|by_session| by_session.get(session_id))
+            .is_some_and(|at| now.duration_since(*at) < REPAIR_EVERY)
+    })
+}
+
 /// Whether every session row present in `snapshot["sessions"]` currently has a fresh per-session
 /// repair stamp (`< REPAIR_EVERY`). Prevents a `has_fresh_full_repair` marker from an earlier
 /// session inventory from validating a WS-cached snapshot that contains a newly included

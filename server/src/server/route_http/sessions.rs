@@ -13,6 +13,76 @@ use crate::{
 
 use super::*;
 
+fn poll_revision_boot_nonce() -> u64 {
+    static NONCE: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *NONCE.get_or_init(|| {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_nanos() as u64)
+            .unwrap_or(0);
+        let pid = u64::from(std::process::id());
+        nanos ^ pid.rotate_left(21) ^ 0x9e37_79b9_7f4a_7c15
+    })
+}
+
+fn parse_only_sessions_param(
+    params: &serde_json::Map<String, Value>,
+) -> Option<Vec<(String, String)>> {
+    params
+        .get("onlySessions")
+        .and_then(Value::as_array)
+        .map(|keys| {
+            keys.iter()
+                .filter_map(|key| {
+                    Some((
+                        key.get("projectId")?.as_str()?.to_string(),
+                        key.get("sessionId")?.as_str()?.to_string(),
+                    ))
+                })
+                .collect()
+        })
+}
+
+/// Opaque per-process revision token for `onlySessions` + `sessionsOnly` peer polls.
+/// Changes whenever any SQLite session row, presentation revision, presentation delta broadcast,
+/// coordinator thread/work write, sidebar setting, or requested session key/flag tuple changes,
+/// and resets across daemon restarts via `poll_revision_boot_nonce()`.
+fn sessions_only_poll_revision(
+    state: &AppState,
+    keys: &[(String, String)],
+    slim: bool,
+    icon_refs: bool,
+    sidebar_v2_selected: bool,
+) -> String {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+
+    let mut sorted: Vec<(&str, &str)> = keys
+        .iter()
+        .map(|(project_id, session_id)| (project_id.as_str(), session_id.as_str()))
+        .collect();
+    sorted.sort_unstable();
+    sorted.dedup();
+
+    let mut hasher = DefaultHasher::new();
+    poll_revision_boot_nonce().hash(&mut hasher);
+    state.metadata.server_id.hash(&mut hasher);
+    state.paths.state_db_file.hash(&mut hasher);
+    crate::domain::sessions_write_generation().hash(&mut hasher);
+    crate::presentation::presentation_revision_write_generation().hash(&mut hasher);
+    state
+        .event_hub
+        .presentation_change_count()
+        .hash(&mut hasher);
+    crate::coordinators::coordinator_threads_write_generation().hash(&mut hasher);
+    crate::coordinators::work_items_write_generation().hash(&mut hasher);
+    slim.hash(&mut hasher);
+    icon_refs.hash(&mut hasher);
+    sidebar_v2_selected.hash(&mut hasher);
+    sorted.hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
+}
+
 pub(super) async fn route_sessions_http(
     request: RouteHttpRequest,
 ) -> Result<RoutedResponse, RouteHttpRequest> {
@@ -709,7 +779,42 @@ pub(super) async fn route_sessions_http(
                 Ok(json!({ "session": session }))
             },
         ).await,
-        "/api/readPresentationSnapshot" => handle_domain_http_as(
+        "/api/readPresentationSnapshot" => {
+            // Fast path for peer `onlySessions` + `sessionsOnly` polls carrying `ifRevision`:
+            // when every requested session was repaired within `REPAIR_EVERY` and none of the
+            // write/broadcast generations moved, answer `{ unchanged: true }` without borrowing
+            // SQLite, entering `blocking_section`, or serializing a snapshot payload. Older peers
+            // and callers that omit `ifRevision` bypass this completely.
+            if let Ok(pre_params) = crate::domain::read_domain_rpc_params(&body_json) {
+                if let (Some(keys), Some(if_revision)) = (
+                    parse_only_sessions_param(&pre_params)
+                        .filter(|_| slim_payloads::wants(&pre_params, "sessionsOnly")),
+                    pre_params
+                        .get("ifRevision")
+                        .and_then(Value::as_str)
+                        .filter(|value| !value.is_empty()),
+                ) {
+                    if crate::server::session_repair_gate::all_session_keys_fresh(&keys) {
+                        let slim = slim_payloads::wants(&pre_params, "slim");
+                        let icon_refs = slim_payloads::wants(&pre_params, "iconRefs");
+                        let sidebar_v2 = session_lifecycle::read_sidebar_v2_selected(&state.paths);
+                        let current_rev = sessions_only_poll_revision(
+                            &state, &keys, slim, icon_refs, sidebar_v2,
+                        );
+                        if if_revision == current_rev {
+                            return Ok(routed_json(
+                                Some(endpoint.path),
+                                StatusCode::OK,
+                                rpc_success(
+                                    request_id,
+                                    json!({ "unchanged": true, "pollRevision": current_rev }),
+                                ),
+                            ));
+                        }
+                    }
+                }
+            }
+            handle_domain_http_as(
             &state,
             endpoint.path,
             request_id,
@@ -750,19 +855,7 @@ pub(super) async fn route_sessions_http(
                 only them. A gxserver from before this ignores it and sends the whole snapshot,
                 which the asker searches the same way.
                 */
-                let only_sessions: Option<Vec<(String, String)>> = params
-                    .get("onlySessions")
-                    .and_then(Value::as_array)
-                    .map(|keys| {
-                        keys.iter()
-                            .filter_map(|key| {
-                                Some((
-                                    key.get("projectId")?.as_str()?.to_string(),
-                                    key.get("sessionId")?.as_str()?.to_string(),
-                                ))
-                            })
-                            .collect()
-                    });
+                let only_sessions = parse_only_sessions_param(params);
                 let slim = slim_payloads::wants(params, "slim");
                 let icon_refs = slim_payloads::wants(params, "iconRefs");
                 if only_sessions.is_none() {
@@ -830,6 +923,18 @@ pub(super) async fn route_sessions_http(
                     return Ok(SnapshotHttpResponse::Owned(result));
                 }
                 let keys = only_sessions.as_deref().unwrap_or(&[]);
+                let sessions_only = slim_payloads::wants(params, "sessionsOnly");
+                let if_revision = params
+                    .get("ifRevision")
+                    .and_then(Value::as_str)
+                    .filter(|value| !value.is_empty());
+                let sidebar_v2_selected = sessions_only
+                    .then(|| session_lifecycle::read_sidebar_v2_selected(&state.paths));
+                // Capture revision BEFORE reading sessions from SQLite so any concurrent write
+                // during this read invalidates the token for the caller's next poll.
+                let mut poll_revision = sidebar_v2_selected.map(|sidebar_v2| {
+                    sessions_only_poll_revision(&state, keys, slim, icon_refs, sidebar_v2)
+                });
                 let sessions = repository.list_presentation_sessions_for(keys)?;
                 let sessions_changed = run_due_repair_passes(
                     &state,
@@ -838,12 +943,31 @@ pub(super) async fn route_sessions_http(
                     &sessions,
                     "read-presentation-snapshot",
                 )?;
+                if sessions_only && !sessions_changed {
+                    if let (Some(requested), Some(pre_rev), Some(sidebar_v2)) = (
+                        if_revision,
+                        poll_revision.as_deref(),
+                        sidebar_v2_selected,
+                    ) {
+                        let post_rev = sessions_only_poll_revision(
+                            &state, keys, slim, icon_refs, sidebar_v2,
+                        );
+                        if requested == pre_rev && post_rev == pre_rev {
+                            return Ok(SnapshotHttpResponse::Owned(json!({
+                                "unchanged": true,
+                                "pollRevision": pre_rev,
+                            })));
+                        }
+                    }
+                }
                 let sessions = if sessions_changed {
+                    poll_revision = sidebar_v2_selected.map(|sidebar_v2| {
+                        sessions_only_poll_revision(&state, keys, slim, icon_refs, sidebar_v2)
+                    });
                     repository.list_presentation_sessions_for(keys)?
                 } else {
                     sessions
                 };
-                let sessions_only = slim_payloads::wants(params, "sessionsOnly");
                 let snapshot = if sessions_only {
                     read_sessions_only_presentation_snapshot_in_sequence(
                         &state, db, server_id, sessions,
@@ -854,9 +978,15 @@ pub(super) async fn route_sessions_http(
                 let mut result = json!({ "snapshot": snapshot });
                 // Opt-in trims for the CLI inventory (slim_payloads.rs).
                 slim_payloads::slim_presentation_snapshot(&mut result, slim, icon_refs);
+                if let Some(poll_revision) = poll_revision {
+                    if let Some(object) = result.as_object_mut() {
+                        object.insert("pollRevision".to_string(), Value::String(poll_revision));
+                    }
+                }
                 Ok(SnapshotHttpResponse::Owned(result))
             },
-        ).await,
+        ).await
+        },
         // A board card's Mark done on a thread here resolves it as Mark Thread Done does (the chat's
         // own calls carry the coordinator's ids, so the thread's ride as `thread*`).
         "/api/coordinatorBoard" if board_card_resolves_thread(&body_json).is_some() => {
