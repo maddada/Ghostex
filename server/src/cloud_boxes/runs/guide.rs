@@ -23,7 +23,7 @@ fn services(paths: &GxserverPaths) -> Vec<String> {
 /// The paragraph new agents and threads get in a project whose agents may use boxes.
 ///
 /// CDXC:CloudBoxes 2026-12-25 DECISION:
-/// User: "give my agent here. knowledge that i have cloud boxes it can run work remotely on to save on local resources", then, asked when agents should use one: "we need good boosts about this i believe that can be used for these cases". So the paragraph tells them the boxes exist and what they were added for, and leaves the start to the user, a Boost or a brief. Only in projects the user allowed ("ask per project"); other projects hear nothing.
+/// User: "give my agent here. knowledge that i have cloud boxes it can run work remotely on to save on local resources", then, asked when agents should use one: "we need good boosts about this i believe that can be used for these cases". So the paragraph tells them the boxes exist and what they were added for, and leaves the start to the user, a Boost or a brief. Only in projects the user allowed ("ask per project"); other projects hear nothing. It and `guide.md` hold facts and options, never a way of working: on the Boosts' texts the user said "you are being VERY perspective on what to do and that will affect the way the user's agent does the work on the remote boxes". What protects the user is in the command (`job::begin`, `source`, `limits`, `project::approval_for`).
 pub(crate) fn agent_note(paths: &GxserverPaths, folder: &Path) -> Option<String> {
     if !crate::agentbox::cloud_boxes_enabled() {
         return None;
@@ -36,7 +36,7 @@ pub(crate) fn agent_note(paths: &GxserverPaths, folder: &Path) -> Option<String>
     let project = project::of_folder(&folder.to_string_lossy()).ok()?;
     store::project(paths, &project.key).ok()??;
     Some(format!(
-        "The user has cloud boxes for heavy work in this project: {}. You keep working here, and `ghostex cloud run -- <command>` runs one command (a full build, a whole test suite, a long job) on a box with this project's files as they are now; `ghostex cloud look` opens an app there and brings pictures back. Use one when the user, a Boost or your brief asks for it; otherwise you may suggest it, but never start one by yourself. Read `ghostex cloud guide` first.",
+        "The user has cloud boxes for heavy work in this project: {}. `ghostex cloud run -- <command>` runs a command on one with this project's files as they are now, `ghostex cloud look` uses an app there and brings pictures back, and `ghostex cloud guide` has the rest. They cost money, so they are for when the user, a Boost or your brief asks; you can always suggest one.",
         services.join(", ")
     ))
 }

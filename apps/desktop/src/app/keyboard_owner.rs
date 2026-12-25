@@ -575,7 +575,7 @@ impl GhostexGpuiApp {
                 // terminal surface sync releases a Ghostty first responder in the same pass,
                 // because shell focus no longer names an Agents pane.
                 self.reclaim_gpui_root_for_chrome_input_focus();
-                if let Some(inbox) = self.islands_inbox_focus(cx) {
+                if let Some(inbox) = self.islands_cover_focus(cx) {
                     window.focus(&inbox, cx);
                 }
             }

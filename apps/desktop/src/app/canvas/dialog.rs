@@ -22,10 +22,20 @@ pub(crate) enum CanvasDialogKind {
 }
 
 pub(crate) struct CanvasDialog {
+    pub(crate) project_id: String,
     pub(crate) file: String,
     pub(crate) kind: CanvasDialogKind,
     pub(crate) error: Option<String>,
     _subscription: Option<Subscription>,
+}
+
+impl super::CanvasState {
+    /// The dialog over this project's drawing.
+    pub(crate) fn dialog_of(&self, project_id: &str) -> Option<&CanvasDialog> {
+        self.dialog
+            .as_ref()
+            .filter(|dialog| dialog.project_id == project_id)
+    }
 }
 
 impl GhostexGpuiApp {
@@ -35,12 +45,18 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let Some(project) = self.canvas_project() else {
+            return;
+        };
+        let pane = self.view_scope().cloned();
         let input = cx.new(|cx| InputState::new(window, cx).default_value(drawing_name(file)));
         let subscription = cx.subscribe_in(
             &input,
             window,
-            |this: &mut Self, _, event: &InputEvent, window, cx| match event {
-                InputEvent::PressEnter { .. } => this.canvas_submit_dialog(window, cx),
+            move |this: &mut Self, _, event: &InputEvent, window, cx| match event {
+                InputEvent::PressEnter { .. } => {
+                    this.in_view_scope(pane.as_ref(), |this| this.canvas_submit_dialog(window, cx));
+                }
                 InputEvent::Change => {
                     if let Some(dialog) = this.canvas.dialog.as_mut() {
                         dialog.error = None;
@@ -52,6 +68,7 @@ impl GhostexGpuiApp {
         );
         crate::app::native_docs::actions::focus_and_select_all(&input, window);
         self.canvas.dialog = Some(CanvasDialog {
+            project_id: project.id,
             file: file.to_string(),
             kind: CanvasDialogKind::Rename { input },
             error: None,
@@ -61,7 +78,11 @@ impl GhostexGpuiApp {
     }
 
     pub(crate) fn canvas_open_delete(&mut self, file: &str, cx: &mut Context<Self>) {
+        let Some(project) = self.canvas_project() else {
+            return;
+        };
         self.canvas.dialog = Some(CanvasDialog {
+            project_id: project.id,
             file: file.to_string(),
             kind: CanvasDialogKind::Delete,
             error: None,
@@ -105,7 +126,8 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let dialog = self.canvas.dialog.as_ref()?;
+        let project = self.canvas_project()?;
+        let dialog = self.canvas.dialog_of(&project.id)?;
         let p = self.gpui_native_notice_palette();
         let name = drawing_name(&dialog.file);
         let error = dialog.error.clone();
@@ -201,24 +223,27 @@ impl GhostexGpuiApp {
                     .p(px(16.0))
                     .bg(crate::app::helpers::glass_veil(gpui::black().opacity(0.3)))
                     .occlude()
-                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                        match event.keystroke.key.as_str() {
-                            "escape" => this.canvas_close_dialog(cx),
-                            "enter"
-                                if matches!(
-                                    this.canvas.dialog.as_ref().map(|dialog| &dialog.kind),
-                                    Some(CanvasDialogKind::Delete)
-                                ) =>
-                            {
-                                this.canvas_submit_dialog(window, cx)
+                    .on_key_down(self.view_listener(
+                        cx,
+                        |this, event: &KeyDownEvent, window, cx| {
+                            match event.keystroke.key.as_str() {
+                                "escape" => this.canvas_close_dialog(cx),
+                                "enter"
+                                    if matches!(
+                                        this.canvas.dialog.as_ref().map(|dialog| &dialog.kind),
+                                        Some(CanvasDialogKind::Delete)
+                                    ) =>
+                                {
+                                    this.canvas_submit_dialog(window, cx)
+                                }
+                                _ => return,
                             }
-                            _ => return,
-                        }
-                        cx.stop_propagation();
-                    }))
+                            cx.stop_propagation();
+                        },
+                    ))
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(|this, _, _window, cx| {
+                        self.view_listener(cx, |this, _, _window, cx| {
                             this.canvas_close_dialog(cx);
                             cx.stop_propagation();
                         }),

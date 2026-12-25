@@ -102,6 +102,11 @@ pub(super) fn names_security_work(name: &str) -> bool {
             .any(|word| word == "security" || word == "cve")
 }
 
+/// Whether this computer's agents have boxes at all: Cloud Boxes is on and a service is connected.
+pub(crate) fn can_run(paths: &GxserverPaths) -> bool {
+    crate::agentbox::cloud_boxes_enabled() && !connected(paths).is_empty()
+}
+
 /// The services a run can use, in the order they are tried.
 pub(super) fn connected(paths: &GxserverPaths) -> Vec<super::super::store::StoredProvider> {
     [

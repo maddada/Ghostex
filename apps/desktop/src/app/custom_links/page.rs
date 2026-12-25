@@ -85,8 +85,7 @@ pub(crate) fn custom_link_web_view() -> GpuiCustomView {
 
 impl GhostexGpuiApp {
     pub(crate) fn custom_link_surface(&self) -> Option<Entity<CefSurface>> {
-        self.project_workarea_runtime_cef_surfaces
-            .get(&slot())
+        self.web_place_page(WebPlace::Link)
             .map(|entry| entry.surface.clone())
     }
 
@@ -108,7 +107,9 @@ impl GhostexGpuiApp {
 
     /// Closes the page of a removed link.
     pub(crate) fn forget_custom_link_page(&mut self, cx: &mut gpui::Context<Self>) {
-        self.remove_project_workarea_runtime_cef_surface(slot(), cx);
+        self.in_web_place(WebPlace::Link, cx, |this, cx| {
+            this.remove_project_workarea_runtime_cef_surface(slot(), cx);
+        });
         self.parked_project_workarea_surfaces
             .retain(|parked| parked.slot_key != slot());
         with_page(|page| *page = PageState::default());
@@ -443,7 +444,9 @@ impl GhostexGpuiApp {
         }
         set_custom_link_page_profile(profile);
         let (address, ..) = self.custom_link_toolbar_page();
-        self.remove_project_workarea_runtime_cef_surface(slot(), cx);
+        self.in_web_place(WebPlace::Link, cx, |this, cx| {
+            this.remove_project_workarea_runtime_cef_surface(slot(), cx);
+        });
         self.parked_project_workarea_surfaces
             .retain(|parked| parked.slot_key != slot());
         with_page(|page| page.address = address);
@@ -620,7 +623,7 @@ impl GhostexGpuiApp {
                 cx.listener(|this, _: &MouseDownEvent, window, cx| {
                     window.prevent_default();
                     cx.stop_propagation();
-                    this.turn_claude_off(cx);
+                    this.close_web_place(WebPlace::Link, cx);
                 }),
             )
             .managed_tooltip_with_placement(ManagedTooltipPlacement::Left, |window, cx| {
