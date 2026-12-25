@@ -515,6 +515,9 @@ pub struct SearchState {
     /// A walk back through older history for the next match older than the loaded ones
     /// (`extras/search.rs`), one page per settle.
     pub seek: Option<SearchSeek>,
+    /// The message a search result named: Find goes to its words, paging older history in until it
+    /// is loaded, instead of to the newest match.
+    pub target: Option<String>,
 }
 
 /// Find paging older history in until a match turns up older than the loaded ones.

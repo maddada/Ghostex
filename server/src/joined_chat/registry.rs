@@ -47,6 +47,8 @@ type Session = (String, String);
 struct Registry {
     sessions: HashMap<Session, Arc<Joined>>,
     files: HashMap<PathBuf, Session>,
+    /// The transcript each session's row names.
+    named: HashMap<Session, PathBuf>,
 }
 
 fn registry() -> &'static RwLock<Registry> {
@@ -102,9 +104,15 @@ pub(crate) fn note_session(session: &Value) {
         .get("runtimeSettings")
         .and_then(|settings| text(settings, "agentSessionPath"))
     {
-        registry
-            .files
-            .insert(crate::resume_lookup::expand_home(path), key);
+        let path = crate::resume_lookup::expand_home(path);
+        // CDXC:SessionFork 2026-12-25 WHY: a new Codex opens other chats' files while it starts, so the process scan can name the source's file for a fork for some seconds (seen live). Kept, that entry put the fork's copied messages above the source chat too, until gxserver restarted.
+        let before = registry.named.insert(key.clone(), path.clone());
+        if let Some(before) = before.filter(|before| *before != path) {
+            if registry.files.get(&before) == Some(&key) {
+                registry.files.remove(&before);
+            }
+        }
+        registry.files.insert(path, key);
     }
 }
 
@@ -116,6 +124,7 @@ pub(crate) fn forget_session(project_id: &str, session_id: &str) {
 fn forget(key: &Session) {
     if let Ok(mut registry) = registry().write() {
         registry.sessions.remove(key);
+        registry.named.remove(key);
         registry.files.retain(|_, session| session != key);
     }
 }

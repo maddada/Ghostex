@@ -74,7 +74,10 @@ impl GhostexGpuiApp {
                         && let Some(query) = chat_search_query
                         && let Some((_, view)) = self.native_chats.get(&session).cloned()
                     {
-                        view.update(cx, |view, cx| view.open_search_with_query(&query, cx));
+                        let message_id = text("messageId");
+                        view.update(cx, |view, cx| {
+                            view.open_search_with_query(&query, message_id.as_deref(), cx)
+                        });
                     }
                 }
             }
@@ -85,6 +88,17 @@ impl GhostexGpuiApp {
                     self.dispatch_gpui_menu_bar_project_activation(&project_id, cx);
                 }
             }
+            command_type
+                if crate::app::gx_store::QUICK_ACCESS_SEARCH_TYPES.contains(&command_type) =>
+            {
+                self.gx_store_answer_quick_access_search(command_type, &command, cx);
+            }
+            command_type
+                if crate::app::quick_access::open_found::QUICK_ACCESS_FOUND_TYPES
+                    .contains(&command_type) =>
+            {
+                self.open_quick_access_found(command_type, &command, window, cx);
+            }
             // Quick Access's Commands rows, as the desktop runs them (`quick_access/commands.rs`).
             command_type
                 if crate::app::quick_access::commands::QUICK_ACCESS_COMMAND_ROW_TYPES
@@ -93,6 +107,12 @@ impl GhostexGpuiApp {
                 self.run_quick_access_command_row(command_type, &command, window, cx);
             }
             // Search by Prompt (the Commands row and the More menu's entry); other hotkey actions need the desktop.
+            "runGhostexHotkeyAction" if text("actionId").as_deref() == Some("openSearch") => {
+                self.open_app_modal_from_bridge(
+                    json!({ "modal": "quickAccess", "type": "open" }),
+                    cx,
+                );
+            }
             "runGhostexHotkeyAction" if text("actionId").as_deref() == Some("openFindPrompts") => {
                 self.close_gpui_quick_access_window(cx);
                 self.open_app_modal_from_bridge(
@@ -123,7 +143,7 @@ impl GhostexGpuiApp {
             {
                 self.close_gpui_quick_access_window(cx);
                 if let Some(history_id) = self.gx_store_pop_recently_closed_history_id() {
-                    self.web_restore_previous_session_from_history(history_id, None, cx);
+                    self.web_restore_previous_session_from_history(history_id, None, None, cx);
                 }
             }
             "runGhostexHotkeyAction"
@@ -151,11 +171,11 @@ impl GhostexGpuiApp {
             }
             "restorePreviousSession" => {
                 if let Some(history_id) = text("historyId") {
-                    self.close_gpui_quick_access_window(cx);
                     let named = text("title")
                         .filter(|title| !title.trim().is_empty())
                         .map(|title| (title, text("agentIcon")));
-                    self.web_restore_previous_session_from_history(history_id, named, cx);
+                    let found = text("chatSearchQuery").map(|query| (query, text("messageId")));
+                    self.web_restore_previous_session_from_history(history_id, named, found, cx);
                 }
             }
             "openBrowserChat" => {
@@ -266,6 +286,7 @@ impl GhostexGpuiApp {
         &mut self,
         history_id: String,
         named: Option<(String, Option<String>)>,
+        found: Option<(String, Option<String>)>,
         cx: &mut gpui::Context<Self>,
     ) {
         self.gx_store_forget_closed_session_history_id(&history_id);
@@ -326,7 +347,14 @@ impl GhostexGpuiApp {
                     false => crate::app::model::GpuiPreferredAgentInterface::Chat,
                 };
                 let terminal = this.web_surface_is_terminal(&session, preferred);
-                this.web_open_session_in_work_area(session, terminal, cx);
+                this.web_open_session_in_work_area(session.clone(), terminal, cx);
+                if let Some((query, message_id)) = found
+                    && let Some((_, view)) = this.native_chats.get(&session).cloned()
+                {
+                    view.update(cx, |view, cx| {
+                        view.open_search_with_query(&query, message_id.as_deref(), cx)
+                    });
+                }
             });
         })
         .detach();

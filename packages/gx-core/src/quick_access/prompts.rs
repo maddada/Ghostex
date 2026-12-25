@@ -525,6 +525,8 @@ pub(crate) fn prompt_groups(
             key: heading.clone(),
             heading,
             separated: false,
+            more: 0,
+            more_tab: "",
             rows,
         })
         .collect()

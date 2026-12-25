@@ -110,6 +110,7 @@ fn macos_normal_bindings_keep_their_chords() {
         ("createAgentSession", "cmd-n"),
         ("createSession", "cmd-shift-t"),
         ("reopenClosedSession", ""),
+        ("openSearch", "cmd-k"),
         ("openCommandPalette", "cmd-shift-p"),
         ("openSessionSearchPalette", "cmd-p"),
         ("openProjectSearchPalette", "cmd-alt-shift-o"),
@@ -270,13 +271,15 @@ fn macos_normal_bindings_keep_their_chords() {
 }
 
 /// On macOS the Terminal focused section starts as a copy of the normal one, so a terminal
-/// answers the same keys it always did.
+/// answers the same keys it always did. Search is the exception: Cmd+K clears the terminal.
 #[test]
 fn macos_terminal_focused_bindings_equal_the_normal_ones() {
     let normal = normal_keystrokes(Platform::MacOs);
     let terminal = terminal_keystrokes(Platform::MacOs);
     for (id, keystroke) in &terminal {
-        if let Some(normal) = normal.get(id) {
+        if *id == "openSearch" {
+            assert_eq!(keystroke, "cmd-shift-k");
+        } else if let Some(normal) = normal.get(id) {
             assert_eq!(keystroke, normal, "{id}");
         }
     }
@@ -343,6 +346,7 @@ fn windows_and_linux_normal_bindings_are_the_ones_the_app_always_had() {
         ("createAgentSession", "ctrl-n"),
         ("createSession", "ctrl-shift-t"),
         ("reopenClosedSession", ""),
+        ("openSearch", "ctrl-k"),
         ("openCommandPalette", "ctrl-shift-p"),
         ("openSessionSearchPalette", "ctrl-p"),
         ("openProjectSearchPalette", "ctrl-alt-shift-o"),
@@ -638,6 +642,7 @@ fn windows_and_linux_terminal_focused_ghostex_keys() {
         let keystrokes = terminal_keystrokes(platform);
         for (id, keystroke) in [
             ("createAgentSession", "ctrl-shift-d"),
+            ("openSearch", "ctrl-shift-k"),
             ("openSessionSearchPalette", "ctrl-alt-shift-p"),
             ("openQuickAccessFiles", "ctrl-shift-y"),
             ("openHotkeys", "ctrl-alt-/"),
@@ -676,9 +681,9 @@ fn windows_and_linux_terminal_focused_bindings_leave_plain_ctrl_keys_to_the_term
     }
 }
 
-/// The chat box's Delete Line and the Files editor's Strikethrough, Highlight and Redo on Windows
+/// The chat box's delete to the end of the line and the Files editor's Strikethrough, Highlight and Redo on Windows
 /// and Linux (`native_chat/keyboard.rs`, zorite-editor): a default on one of these would win over
-/// the text field.
+/// the text field. Search's Terminal focused Ctrl+Shift+K is the user's pick and never applies in one.
 #[test]
 fn windows_and_linux_leave_text_editing_keys_alone() {
     let editing = [
@@ -688,10 +693,11 @@ fn windows_and_linux_leave_text_editing_keys_alone() {
         "ctrl-shift-z",
     ];
     for platform in WINDOWS_AND_LINUX {
-        for (id, keystroke) in normal_keystrokes(platform)
-            .into_iter()
-            .chain(terminal_keystrokes(platform))
-        {
+        for (id, keystroke) in normal_keystrokes(platform).into_iter().chain(
+            terminal_keystrokes(platform)
+                .into_iter()
+                .filter(|(id, _)| *id != "openSearch"),
+        ) {
             assert!(
                 !editing.contains(&keystroke.as_str()),
                 "{id} takes {keystroke} on {platform:?}"

@@ -2790,8 +2790,10 @@ dependencies = [
  "ghostex-gx-protocol",
  "ghostex-i18n",
  "ghostex-settings-catalog",
+ "memchr",
  "serde",
  "serde_json",
+ "unicode-normalization",
  "unicode-segmentation",
  "unicode-width",
 ]

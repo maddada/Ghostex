@@ -39,6 +39,7 @@ struct CachedExistingSessionNames {
 #[cfg(not(unix))]
 #[derive(Default)]
 struct ListedSessionNamesCache {
+    generation: u64,
     entry: Option<CachedExistingSessionNames>,
     /// CDXC:Zmx 2026-11-18 WHY:
     /// A session host that accepts wmx's ping but never answers makes `list --short` run to its 5 second timeout. Misses are serialized behind `LISTED_SESSION_NAMES_PROBE` and a failed list is remembered for the TTL, so readers queued behind a hung list fail at once instead of each starting their own 5 second list (the identity probe's 2026-09-27 failure memory, for names).
@@ -145,6 +146,15 @@ pub(crate) fn invalidate_zmx_process_identity_cache() {
         shared.output = None;
         shared.generation = shared.generation.wrapping_add(1);
     }
+    #[cfg(not(unix))]
+    if let Some(cache) = EXISTING_SESSION_NAMES_CACHE.get() {
+        let mut guard = cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.entry = None;
+        guard.failed_at = None;
+        guard.generation = guard.generation.wrapping_add(1);
+    }
     #[cfg(unix)]
     {
         let mut shared = SHARED_UNIX_SESSION_PIDS
@@ -154,6 +164,8 @@ pub(crate) fn invalidate_zmx_process_identity_cache() {
         shared.failed_at = None;
         shared.generation = shared.generation.wrapping_add(1);
     }
+    #[cfg(target_os = "linux")]
+    crate::proc_snapshot_linux::invalidate();
     if let Some(cache) = PROCESS_IDENTITIES_CACHE.get() {
         if let Ok(mut cache) = cache.lock() {
             cache.snapshot = None;
@@ -217,19 +229,25 @@ fn read_listed_session_names() -> Result<HashSet<String>, ZmxEndpointError> {
     if let Some(result) = cached() {
         return result;
     }
+    let generation = cache
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .generation;
     let listed = read_zmx_existing_session_names();
     let mut guard = cache
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    match &listed {
-        Ok(names) => {
-            guard.entry = Some(CachedExistingSessionNames {
-                fetched_at: Instant::now(),
-                names: names.clone(),
-            });
-            guard.failed_at = None;
+    if guard.generation == generation {
+        match &listed {
+            Ok(names) => {
+                guard.entry = Some(CachedExistingSessionNames {
+                    fetched_at: Instant::now(),
+                    names: names.clone(),
+                });
+                guard.failed_at = None;
+            }
+            Err(_) => guard.failed_at = Some(Instant::now()),
         }
-        Err(_) => guard.failed_at = Some(Instant::now()),
     }
     listed
 }
@@ -323,11 +341,13 @@ fn read_process_identities_within(
     #[cfg(unix)]
     let probed = shared_unix_session_pids_within(max_age, asked_at).map(|snapshot| {
         (
-            super::provider::zmx_session_process_identities_from_root_pids(
-                &snapshot.pids,
-                &probe_names,
-                home_dir,
-            ),
+            super::session_tree::with_cached_process_tree(|| {
+                super::provider::zmx_session_process_identities_from_root_pids(
+                    &snapshot.pids,
+                    &probe_names,
+                    home_dir,
+                )
+            }),
             snapshot.read_at,
         )
     });

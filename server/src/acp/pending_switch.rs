@@ -10,6 +10,7 @@
 //! server/src/session_chat_queue.rs (`switch_to_native_queued`).
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
@@ -38,6 +39,12 @@ static PENDING_SWITCHES: LazyLock<Mutex<HashMap<(String, String), PendingSwitchE
 /// Switches running now, with the last thing they waited on so the chip keeps its tooltip.
 static IN_FLIGHT: LazyLock<Mutex<HashMap<(String, String), SwitchWait>>> =
     LazyLock::new(Mutex::default);
+static PENDING_SWITCH_GEN: AtomicU64 = AtomicU64::new(1);
+
+/// Monotonic generation bumped whenever queued or in-flight Terminal -> Native switches change.
+pub(crate) fn generation() -> u64 {
+    PENDING_SWITCH_GEN.load(Ordering::Acquire)
+}
 
 pub(crate) fn is_in_flight(project_id: &str, session_id: &str) -> bool {
     let key = (project_id.to_string(), session_id.to_string());
@@ -96,6 +103,7 @@ pub(crate) fn queue(
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .insert(key, entry);
+    PENDING_SWITCH_GEN.fetch_add(1, Ordering::Release);
     pending_switch_wake().notify_one();
 }
 
@@ -106,11 +114,15 @@ fn pending_switch_wake() -> &'static tokio::sync::Notify {
 
 pub(crate) fn cancel(project_id: &str, session_id: &str) -> bool {
     let key = (project_id.to_string(), session_id.to_string());
-    PENDING_SWITCHES
+    let removed = PENDING_SWITCHES
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .remove(&key)
-        .is_some()
+        .is_some();
+    if removed {
+        PENDING_SWITCH_GEN.fetch_add(1, Ordering::Release);
+    }
+    removed
 }
 
 pub(crate) fn start_pending_switch_runtime(state: Arc<AppState>) {
@@ -226,6 +238,7 @@ async fn tick(state: &Arc<AppState>) {
                         changed
                     });
                 if changed {
+                    PENDING_SWITCH_GEN.fetch_add(1, Ordering::Release);
                     broadcast_state(state, &project_id, &session_id).await;
                 }
             }
@@ -245,6 +258,7 @@ async fn tick(state: &Arc<AppState>) {
                             .lock()
                             .unwrap_or_else(|poisoned| poisoned.into_inner())
                             .insert(key.clone(), claimed.wait);
+                        PENDING_SWITCH_GEN.fetch_add(1, Ordering::Release);
                         true
                     } else {
                         false
@@ -267,10 +281,14 @@ async fn tick(state: &Arc<AppState>) {
                         entry.telemetry_client,
                     )
                     .await;
-                    IN_FLIGHT
+                    if IN_FLIGHT
                         .lock()
                         .unwrap_or_else(|poisoned| poisoned.into_inner())
-                        .remove(&(pid.clone(), sid.clone()));
+                        .remove(&(pid.clone(), sid.clone()))
+                        .is_some()
+                    {
+                        PENDING_SWITCH_GEN.fetch_add(1, Ordering::Release);
+                    }
                     if let Err(error) = result {
                         if error.code == "sessionBusy" {
                             // A send or queued prompt grabbed the per-session lock right before us:

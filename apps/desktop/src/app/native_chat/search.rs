@@ -86,7 +86,12 @@ impl NativeChatView {
 
     /// Opens the find bar with `query` already running (used when a chat-text search result opens
     /// this session so the transcript lands on the matching message).
-    pub(crate) fn open_search_with_query(&mut self, query: &str, cx: &mut Context<Self>) {
+    pub(crate) fn open_search_with_query(
+        &mut self,
+        query: &str,
+        message_id: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
         let query = query.trim();
         if query.is_empty() {
             return;
@@ -94,7 +99,10 @@ impl NativeChatView {
         self.search_pending_open = Some(true);
         self.search_pending_query = Some(query.to_string());
         self.search_scrolled_revision = -1;
-        self.invoke(json!({"type": "searchOpen", "query": query}), cx);
+        self.invoke(
+            json!({"type": "searchOpen", "query": query, "messageId": message_id}),
+            cx,
+        );
         cx.notify();
     }
 

@@ -162,6 +162,7 @@ pub(crate) use question_waits::*;
 pub(crate) use quiet_turn_end::*;
 pub use read_grants::*;
 pub use read_only::*;
+pub(crate) use records::coordinator_threads_active_writers;
 pub use records::*;
 pub use relay::*;
 pub use remote_relay::*;
@@ -208,11 +209,14 @@ pub use title::*;
 pub(crate) use turns::read_turn_starts;
 pub use user_lists::*;
 pub use v2_numbers_page::*;
+pub(crate) use v2_rollout::rollout_write_generation;
 pub use v2_rollout::*;
 pub use version_upgrades::*;
 pub use versions::*;
 pub use work::*;
-pub(crate) use work::{clear_window_target_for_coordinator, open_window_targets};
+pub(crate) use work::{
+    clear_window_target_for_coordinator, open_window_targets, work_items_active_writers,
+};
 pub use work_prune::prune;
 pub use work_requests::*;
 pub(crate) use worker_question_ping::*;

@@ -33,6 +33,9 @@ pub(crate) struct WebResize {
     sidebar_width: f32,
     /// The chat column's share of the work area while the side panel is open.
     split_ratio: f32,
+    /// The window has too little room for the chat and an open side panel beside each other
+    /// (`web_sync_panel_room`).
+    no_room_for_panel: bool,
 }
 
 impl WebResize {
@@ -42,6 +45,7 @@ impl WebResize {
             hovered: None,
             sidebar_width: saved_sidebar_width(),
             split_ratio: saved_number(SPLIT_RATIO_KEY).unwrap_or(WORKAREA_SPLIT_DEFAULT_RATIO),
+            no_room_for_panel: false,
         }
     }
 }
@@ -70,26 +74,43 @@ fn save_number(key: &str, value: f32) {
 }
 
 impl GhostexGpuiApp {
-    /// The width inside the work area's card, less the side panel's divider while that is open.
-    fn web_workarea_span(&self, window: &Window) -> f32 {
-        let sidebar = if self.sidebar_collapsed {
-            0.0
+    /// CDXC:WebGpui 2026-12-25 DECISION:
+    /// User (pick-fixes page, "board"): "Share the space. The board takes only the room beside the chat. If there isn't enough for both, it covers the chat, and opening a chat closes the board." Before, the chat kept its 388pt and what was left of the board in a narrow window was a sliver. "Enough for both" is what the desktop keeps for the same two (`workarea_min_width_beside_open_view`), with the sidebar at its narrowest, since it makes way for the panel first. The side panel's other views and the side chat are tabs of the same panel, so they follow the same rule.
+    pub(crate) fn web_side_panel_covers_chat(&self) -> bool {
+        self.web_side_panel_open() && self.web_resize.no_room_for_panel
+    }
+
+    /// Works out whether this window has room for the chat and the side panel. Runs before each
+    /// frame's layout, after `sync_web_narrow_window`.
+    pub(crate) fn web_sync_panel_room(&mut self, window: &Window) {
+        let room = self.web_workarea_width(window, SIDEBAR_MIN_WIDTH);
+        self.web_resize.no_room_for_panel = room < workarea_min_width_beside_open_view();
+    }
+
+    /// The width inside the work area's card, beside a sidebar this wide while one is docked.
+    fn web_workarea_width(&self, window: &Window, sidebar_width: f32) -> f32 {
+        let docked = !self.sidebar_layout_collapsed();
+        let sidebar = if docked {
+            sidebar_width + SIDEBAR_DIVIDER_WIDTH
         } else {
-            self.sidebar_width + SIDEBAR_DIVIDER_WIDTH
+            0.0
         };
+        window.bounds().size.width.as_f32()
+            - self.sidebar_rail_width()
+            - sidebar
+            - self.work_area_frame_left_gutter(docked)
+            - WORK_AREA_FRAME_MARGIN
+            - 2.0 * WORK_AREA_FRAME_BORDER
+    }
+
+    /// The same, less the side panel's divider while that is open.
+    fn web_workarea_span(&self, window: &Window) -> f32 {
         let divider = if self.web_side_panel_open() {
             WORKSPACE_SPLIT_HANDLE_THICKNESS
         } else {
             0.0
         };
-        (window.bounds().size.width.as_f32()
-            - self.sidebar_rail_width()
-            - sidebar
-            - self.work_area_frame_left_gutter(!self.sidebar_collapsed)
-            - WORK_AREA_FRAME_MARGIN
-            - 2.0 * WORK_AREA_FRAME_BORDER
-            - divider)
-            .max(1.0)
+        (self.web_workarea_width(window, self.sidebar_width) - divider).max(1.0)
     }
 
     fn web_split_ratio(&self, window: &Window) -> f32 {
@@ -106,13 +127,26 @@ impl GhostexGpuiApp {
         self.web_workarea_span(window) * share < WORKAREA_HEADER_COMPACT_WIDTH
     }
 
+    /// Whether the header is as narrow as a phone's, where the chat's title needs the room its
+    /// history arrows take. Not beside an open side panel, whose own strip has the panel toggles.
+    pub(crate) fn web_header_phone_sized(&self, window: &Window) -> bool {
+        !self.web_side_panel_open()
+            && self.web_workarea_span(window) < WORKAREA_AGENTS_COLUMN_MIN_WIDTH
+    }
+
     /// The widest the sidebar can be and still leave the work area its room.
     fn web_sidebar_max_width(&self, window: &Window) -> f32 {
+        if self.sidebar_hidden_for_narrow_window {
+            // It opens over the work area, which has its own limit (app/floating_reveal/).
+            return SIDEBAR_MAX_WIDTH;
+        }
         let room = window.bounds().size.width.as_f32()
             - self.sidebar_rail_width()
             - SIDEBAR_DIVIDER_WIDTH
             - WORK_AREA_FRAME_GUTTER_WIDTH
-            - if self.web_side_panel_open() {
+            - if self.web_side_panel_covers_chat() {
+                WORKAREA_VIEW_PANEL_MIN_WIDTH
+            } else if self.web_side_panel_open() {
                 workarea_min_width_beside_open_view()
             } else {
                 WORKSPACE_MIN_WIDTH

@@ -37,6 +37,26 @@ pub(super) fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     }
 }
 
+/// The icon of a row, by its name in the titlebar's set, for the search.
+pub(crate) fn row_icon(row: &Value) -> &'static str {
+    if row["review"].is_object() {
+        let path = crate::app::native_chat::review_icon(&row["review"]);
+        return path
+            .strip_prefix("titlebar/")
+            .and_then(|name| name.strip_suffix(".svg"))
+            .unwrap_or(path);
+    }
+    match text(row, "kind") {
+        "approval" => "shield-alert",
+        "page" => "file-text",
+        "todo" => "checkbox",
+        "blocked" => "barrier-block",
+        "wait" => "clock",
+        _ if row["finished"] == true => "circle-check",
+        _ => "help-circle",
+    }
+}
+
 pub(super) fn mark(row: &Value, p: &ModalPalette) -> (&'static str, Rgba) {
     let pink = gpui::rgb(QUESTION_COLOR);
     if row["review"].is_object() {
