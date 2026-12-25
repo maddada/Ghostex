@@ -24,10 +24,10 @@ use super::{appearance::ChatAppearance, state::NativeChatView};
 use crate::app::native_chat::cursor::ChatCursor as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    Anchor, AnyElement, Context, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseUpEvent, ParentElement as _, Pixels, Point, ScrollEvent,
-    StatefulInteractiveElement as _, Styled as _, Window, anchored, canvas, deferred, div, point,
-    px, svg,
+    Anchor, AnyElement, Context, Focusable as _, InteractiveElement as _, IntoElement,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseUpEvent, ParentElement as _, Pixels, Point,
+    ScrollEvent, StatefulInteractiveElement as _, Styled as _, Window, anchored, canvas, deferred,
+    div, point, px, svg,
 };
 use serde_json::{Value, json};
 
@@ -462,6 +462,41 @@ impl NativeChatView {
         self.open_reply_popover(&command, window, cx);
         cx.notify();
         true
+    }
+
+    /// A Reply box opens while a secret request waits: the private field gives up the keyboard, and
+    /// what is typed before the box's window has it goes into the box (`type_to_reply`). True when
+    /// it did. A chat box being typed in keeps its keyboard.
+    ///
+    /// CDXC:Secrets 2026-12-25 WHY:
+    /// The box is a window of its own, so on a busy computer (or a desktop that never hands it the
+    /// keyboard) the first words of a reply went into the private field behind it, and Enter saved
+    /// them as the secret.
+    pub(super) fn keep_typing_off_the_secret(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let own_window = self.input_window == Some(window.window_handle().window_id());
+        let composing = self
+            .input
+            .as_ref()
+            .is_some_and(|input| input.read(cx).focus_handle(cx).is_focused(window));
+        if !own_window || composing || !self.secret_request_open() {
+            return false;
+        }
+        self.selection_bar.typing_reply = true;
+        self.surface_focus.clone().focus(window, cx);
+        true
+    }
+
+    /// Whether typing belongs to an open Reply box though this window still has the keyboard, and
+    /// never to the private field of a waiting secret request.
+    pub(super) fn reply_box_takes_typing(&self, window: &Window, cx: &gpui::App) -> bool {
+        self.selection_bar.typing_reply
+            && (self.reply_popover.opening || self.reply_popover.handle.is_some())
+            && self.secret_request_open()
+            && !self.chat_text_field_focused(window, cx)
     }
 
     /// Escape closes the bar and goes on to whatever else it does in the chat.

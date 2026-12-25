@@ -574,7 +574,10 @@ impl NativeChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if REPLAYING.with(Cell::get) || keystroke.key == "escape" {
+        if REPLAYING.with(Cell::get)
+            || keystroke.key == "escape"
+            || self.reply_box_takes_typing(window, cx)
+        {
             return false;
         }
         let Some(secret) = self.open_secret_field() else {
