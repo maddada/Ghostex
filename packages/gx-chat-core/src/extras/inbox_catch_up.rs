@@ -1010,6 +1010,9 @@ pub fn intercept(
             _ => {}
         }
     }
+    if answers::goes_at_once(&action.kind) {
+        return None;
+    }
     // Words on a finished page answer it: it is read once they went out.
     let read_after = (status && note_status_id(&id).is_none()).then(|| id.clone());
     let title = text(&row, "title").to_string();

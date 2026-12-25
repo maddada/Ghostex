@@ -2,6 +2,7 @@
 //! approval on the one call it was made for. Saved in `gxserver/auth/approval-requests.json`, so a
 //! request still waiting after a gxserver restart keeps its id, words and expiry.
 
+mod askers;
 mod mesh;
 
 use std::{
@@ -265,6 +266,9 @@ struct StoredRequest {
     /// Why it was withdrawn before anyone answered ([`ApprovalStore::withdraw_by`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     ended: Option<String>,
+    /// The user was alerted about it ([`ApprovalStore::note_announced`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    announced: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -292,6 +296,8 @@ pub struct Created {
     pub request: ApprovalRequest,
     /// `false`: the asker's identical request was still waiting and is given back.
     pub is_new: bool,
+    /// The asker joined one that others wait for ([`ApprovalRequest::also_asked_by`]).
+    pub joined: bool,
     /// The asker's older requests for the same thing this one replaced (now `expired`).
     pub replaced: Vec<ApprovalRequest>,
 }
@@ -394,15 +400,21 @@ impl ApprovalStore {
             stored.request.status == ApprovalStatus::Pending
                 && (stored.requester == *requester || (action.shared && stored.shared))
         };
-        if let Some(existing) = requests.values().find(|stored| {
+        if let Some(existing) = requests.values_mut().find(|stored| {
             same_asker(stored)
                 && stored.request.action == action.action
                 && stored.request.target == action.target
                 && stored.request.params_digest == digest
         }) {
+            let joined = askers::join(existing, requested_by, now_ms);
+            let request = existing.request.clone();
+            if joined {
+                self.save(&requests);
+            }
             return Created {
-                request: existing.request.clone(),
+                request,
                 is_new: false,
+                joined,
                 replaced: Vec::new(),
             };
         }
@@ -415,6 +427,7 @@ impl ApprovalStore {
             params_digest: digest,
             nonce: action.nonce.clone().unwrap_or_else(|| random_b64(32)),
             requested_by,
+            also_asked_by: Vec::new(),
             created_at_ms: now_ms,
             expires_at_ms: now_ms + action.pending_ttl_ms.unwrap_or(PENDING_TTL_MS),
             status: ApprovalStatus::Pending,
@@ -455,12 +468,14 @@ impl ApprovalStore {
                     data: data.clone(),
                 }),
                 ended: None,
+                announced: false,
             },
         );
         self.save(&requests);
         Created {
             request,
             is_new: true,
+            joined: false,
             replaced,
         }
     }
@@ -841,6 +856,10 @@ impl ApprovalStore {
         let mut requests = self.lock();
         let mut withdrawn = Vec::new();
         for stored in requests.values_mut() {
+            // Others may wait for the same answer ([`ApprovalStore::drop_asker`]).
+            if stored.request.action.is_made_on_approval() {
+                continue;
+            }
             if stored.requester == *requester && stored.request.status == ApprovalStatus::Pending {
                 stored.request.status = ApprovalStatus::Expired;
                 stored.request.decided_at_ms = Some(now_ms);

@@ -129,6 +129,7 @@ pub(crate) mod network_status;
 pub mod notification_feed;
 pub mod open_conversation;
 pub(crate) mod opencode_turn_activity;
+pub(crate) mod owner_asks;
 pub mod paths;
 pub(crate) mod pi_chat_actions;
 pub(crate) mod pi_chat_channel;

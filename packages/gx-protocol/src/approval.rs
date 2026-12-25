@@ -365,6 +365,16 @@ pub struct ApprovalRequester {
     pub session_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device_id: Option<String>,
+    /// When one that joined a waiting request asked for it ([`ApprovalRequest::also_asked_by`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked_at_ms: Option<u64>,
+}
+
+impl ApprovalRequester {
+    /// The chat that asked, as `(project id, session id)`.
+    pub fn chat(&self) -> Option<(&str, &str)> {
+        Some((self.project_id.as_deref()?, self.session_id.as_deref()?))
+    }
 }
 
 /// The target of a [`SensitiveAction::RaiseCloudLimit`] that is about one box without a known price.
@@ -391,6 +401,17 @@ impl ApprovalRequest {
             None => self.approve_label.as_deref(),
         }
     }
+
+    /// Everyone who waits for its answer, the first one first.
+    pub fn askers(&self) -> impl Iterator<Item = &ApprovalRequester> {
+        std::iter::once(&self.requested_by).chain(&self.also_asked_by)
+    }
+
+    /// Whether the chat `session_id` is one of [`ApprovalRequest::askers`].
+    pub fn is_asked_by(&self, project_id: &str, session_id: &str) -> bool {
+        self.askers()
+            .any(|asker| asker.chat() == Some((project_id, session_id)))
+    }
 }
 
 /// One request for the owner's approval.
@@ -412,6 +433,10 @@ pub struct ApprovalRequest {
     /// 32 random bytes, base64url without padding.
     pub nonce: String,
     pub requested_by: ApprovalRequester,
+    /// Who else asked for the same while it waited: one answer is for all of them. Older apps
+    /// ignore it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also_asked_by: Vec<ApprovalRequester>,
     pub created_at_ms: u64,
     /// While pending: when the request lapses. Once approved: when the approval lapses unused.
     pub expires_at_ms: u64,

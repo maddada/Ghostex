@@ -100,7 +100,8 @@ pub(crate) fn read_keys(state: &ChatState) -> BTreeSet<String> {
 pub(crate) fn unread_keys(rows: &[Value]) -> Vec<String> {
     let unread_rows: Vec<Value> = rows
         .iter()
-        .filter(|row| row["unread"] == true)
+        // What only the user may allow stays until it is answered.
+        .filter(|row| row["unread"] == true && text(row, "kind") != super::owner_asks::KIND)
         .cloned()
         .collect();
     with_duplicates(&unread_rows)

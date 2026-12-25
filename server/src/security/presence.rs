@@ -119,6 +119,7 @@ fn policy_approval(
         params_digest: action.params_digest(),
         nonce: String::new(),
         requested_by: requester_for(caller, label),
+        also_asked_by: Vec::new(),
         created_at_ms: now_ms,
         expires_at_ms: now_ms,
         status: ApprovalStatus::Consumed,

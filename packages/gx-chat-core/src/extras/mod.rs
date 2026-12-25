@@ -46,6 +46,7 @@ pub mod native_switch;
 pub mod needs_you;
 pub mod needs_you_command;
 pub mod new_chat_tips;
+pub mod owner_asks;
 pub mod panels;
 pub mod recent_answers;
 pub mod relayed_approvals;

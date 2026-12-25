@@ -49,8 +49,13 @@ impl NativeChatView {
                         .filter(|row| row["needs"] == true && row["opened"] != true)
                         .count() as u64
                 });
-            let blocked = rows.iter().filter(|row| row["kind"] == "blocked").count() as u64;
-            vec![("needs", needs), ("blocked", blocked)]
+            let of_kind = |kind: &str| rows.iter().filter(|row| row["kind"] == kind).count() as u64;
+            // What only the user may allow is a ping that counts as blocked, once.
+            let asks = of_kind(ghostex_gx_chat_core::extras::owner_asks::KIND);
+            vec![
+                ("needs", needs.saturating_sub(asks)),
+                ("blocked", of_kind("blocked") + asks),
+            ]
         };
         // CDXC:Coordinators 2026-12-08 DECISION:
         // User, of the Inbox bar running past the chat's edge: "too filled and things overflowing

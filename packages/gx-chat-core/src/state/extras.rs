@@ -112,6 +112,8 @@ pub struct PanelsState {
     pub secret_attachment_name: String,
     pub secret_request_calls: std::collections::BTreeMap<u64, PendingSecretCall>,
     pub secret_request_errors: std::collections::BTreeMap<String, String>,
+    /// The owner asks this client is answering now (`extras::owner_asks`).
+    pub owner_asks_answering: std::collections::BTreeSet<String>,
     /// Secret requests optimistically closed (dismissed via Got it, or declined) on this client
     /// until gxserver's frame confirms or the RPC fails and rolls back.
     pub secret_request_optimistic_closed: std::collections::BTreeMap<String, String>,
@@ -273,6 +275,7 @@ impl Default for PanelsState {
             secret_attachment_name: String::new(),
             secret_request_calls: Default::default(),
             secret_request_errors: Default::default(),
+            owner_asks_answering: Default::default(),
             secret_request_optimistic_closed: Default::default(),
             secret_request_threads: Default::default(),
             secret_request_keep: Default::default(),

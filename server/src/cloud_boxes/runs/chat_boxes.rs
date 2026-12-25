@@ -299,7 +299,7 @@ fn allowed(paths: &GxserverPaths) -> Answer<Map<String, Value>> {
     }
 }
 
-fn is_allowed(paths: &GxserverPaths, key: &str) -> Answer<bool> {
+pub(super) fn is_allowed(paths: &GxserverPaths, key: &str) -> Answer<bool> {
     let day = allowed(paths)?
         .get(key)
         .and_then(Value::as_str)

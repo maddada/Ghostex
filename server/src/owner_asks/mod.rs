@@ -1,0 +1,151 @@
+//! What agents ask gxserver itself for and only the user may allow (a higher daily limit of the
+//! cloud boxes, a box without a known price): each stands in the Inbox of the chat it belongs to as
+//! a blocked line, with its answers, until it is answered or nobody waits for it any more.
+//!
+//! The request is the approval's (security/approvals.rs). [`sync`] decides whose Inbox shows it and
+//! alerts the user once, [`tell`] gives the answer to the agents whose command no longer waits, and
+//! this file holds what the chats read.
+//!
+//! CDXC:Inbox 2026-12-26 DECISION:
+//! User, of the "Raise the cloud box limit?" card, which only stood over the app's window: "This
+//! card has to be in my inbox for the thread, or the coordinator that owns the worker thread that
+//! wants to start this work, or the thread itself. But it has to be a blocker so I can notice it,
+//! and it gets a notification on my phone." So it is in the Inbox of the coordinator that owns the
+//! thread, or of the chat itself when it has none; it counts as Blocked and can't be snoozed or
+//! dismissed; and it alerts like every other blocker. Several threads that wait for the same share
+//! one line that names them.
+//! Its answers stay the owner's own click (`SecurityState::makes_owner_clicks`): neither the
+//! coordinator nor any other agent can give them.
+//! SEE-ALSO: packages/gx-chat-core/src/extras/owner_asks.rs (the line),
+//! apps/desktop/src/app/owner_security/chat_asks.rs and apps/mobile/app/src/chat/native/cards/
+//! (its buttons), server/src/inbox_list/approvals.rs (the Inbox of every project).
+
+mod homes;
+mod sync;
+mod tell;
+
+use std::hash::{Hash, Hasher};
+use std::sync::{RwLock, RwLockReadGuard};
+
+use ghostex_gx_protocol::approval::ApprovalRequest;
+use serde_json::{json, Map, Value};
+
+use crate::coordinators::SessionKey;
+
+pub(crate) use homes::Home;
+pub(crate) use sync::{ended, sync};
+pub(crate) use tell::note_read;
+
+/// A request that waits, and the chats whose Inbox shows it (none for one a terminal asked for,
+/// which stays a card). The first one alerted the user.
+#[derive(Clone)]
+pub(crate) struct OwnerAsk {
+    pub(crate) request: ApprovalRequest,
+    pub(crate) homes: Vec<Home>,
+}
+
+static ASKS: RwLock<Vec<OwnerAsk>> = RwLock::new(Vec::new());
+
+fn asks() -> RwLockReadGuard<'static, Vec<OwnerAsk>> {
+    ASKS.read().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Every one that waits, oldest first.
+pub(crate) fn waiting() -> Vec<OwnerAsk> {
+    asks().clone()
+}
+
+fn replace(next: Vec<OwnerAsk>) -> Vec<OwnerAsk> {
+    let mut asks = ASKS
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    std::mem::replace(&mut *asks, next)
+}
+
+/// How many stand in the chat's Inbox.
+pub(crate) fn count_in(chat: &SessionKey) -> usize {
+    asks()
+        .iter()
+        .filter(|ask| ask.homes.iter().any(|home| home.chat == *chat))
+        .count()
+}
+
+/// The answers a client draws as buttons; each goes through `/api/approveApprovalRequest` or
+/// `/api/denyApprovalRequest` as the owner's own click.
+pub(crate) fn answers(request: &ApprovalRequest) -> Vec<Value> {
+    let command =
+        |approve: bool| json!({ "type": "approvalRequest", "id": request.id, "approve": approve });
+    let mut answers = vec![json!({
+        "label": request.approve_label.as_deref().unwrap_or("Approve"),
+        "tone": "primary",
+        "command": command(true),
+    })];
+    for choice in &request.choices {
+        let mut command = command(true);
+        command["choice"] = json!(choice.id);
+        answers.push(json!({ "label": choice.label, "command": command }));
+    }
+    answers.push(json!({ "label": "Deny", "command": command(false) }));
+    answers
+}
+
+fn rows(project_id: &str, session_id: &str) -> Vec<Value> {
+    let asks = asks();
+    let here = |home: &&Home| home.chat.0 == project_id && home.chat.1 == session_id;
+    asks.iter()
+        .filter_map(|ask| Some((ask, ask.homes.iter().find(here)?)))
+        .map(|(ask, home)| {
+            json!({
+                "id": ask.request.id,
+                "createdAtMs": ask.request.created_at_ms,
+                "title": ask.request.summary,
+                "detail": ask.request.detail,
+                "threads": home.threads,
+                "answers": answers(&ask.request),
+                "request": ask.request,
+            })
+        })
+        .collect()
+}
+
+/// Adds `ownerAsks` to a chat frame or read. Always there, so an empty list takes the line away on
+/// every client. A guest of the chat gets none: only the owner may answer.
+pub(crate) fn insert_owner_asks(
+    frame: &mut Map<String, Value>,
+    project_id: &str,
+    session_id: &str,
+    owner_view: bool,
+) {
+    let rows = if owner_view {
+        rows(project_id, session_id)
+    } else {
+        Vec::new()
+    };
+    frame.insert("ownerAsks".to_string(), Value::Array(rows));
+}
+
+/// A live chat frame as a guest of the chat may see it: without them.
+pub(crate) fn frame_for_guest(event: crate::events::EventPayload) -> crate::events::EventPayload {
+    let filled = event["ownerAsks"]
+        .as_array()
+        .is_some_and(|rows| !rows.is_empty());
+    if !filled {
+        return event;
+    }
+    let mut value = (*event).clone();
+    value["ownerAsks"] = json!([]);
+    value.into()
+}
+
+/// Changes with what [`insert_owner_asks`] gives the chat, so a long-poller hears of it.
+pub(crate) fn owner_asks_identity(project_id: &str, session_id: &str) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    for ask in asks().iter() {
+        for home in &ask.homes {
+            if home.chat.0 == project_id && home.chat.1 == session_id {
+                (&ask.request.id, &home.threads).hash(&mut hasher);
+            }
+        }
+    }
+    hasher.finish()
+}

@@ -315,12 +315,21 @@ pub(crate) fn project_presentation_session_with_local_lookups(
         crate::session_chat_async_questions::pending_question_count(session)
             + crate::session_chat_open_questions::open_question_count(session)
             + crate::session_needs_you::open_count(session);
+    // What only the user may allow (owner_asks/), whether or not the agent runs: work stopped on it.
+    let owner_asks = if allow_local_lookups {
+        crate::owner_asks::count_in(&(
+            string_field(session, "projectId").unwrap_or_default(),
+            string_field(session, "sessionId").unwrap_or_default(),
+        ))
+    } else {
+        0
+    };
     output.insert(
         "pendingQuestionCount".to_string(),
-        Value::from(if lifecycle_state == "running" {
-            unanswered_question_count
-        } else {
-            0
+        Value::from(match lifecycle_state.as_str() {
+            "running" => unanswered_question_count + owner_asks,
+            "sleeping" => owner_asks,
+            _ => 0,
         }),
     );
     // Present only while true, like a daemon that predates it (CDXC:SessionStatus 2026-10-27 in

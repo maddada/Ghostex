@@ -187,6 +187,7 @@ fn alert_event(
         occurred_at_ms,
         worker: false,
         open_session_id: None,
+        inbox_item: None,
         url: None,
         screen_target: None,
     }

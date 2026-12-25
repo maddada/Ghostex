@@ -187,6 +187,7 @@ pub(crate) fn announce_pool_blocked(
         occurred_at_ms: chrono::Utc::now().timestamp_millis(),
         worker: false,
         open_session_id: None,
+        inbox_item: None,
         url: Some("ghostex://accounts".to_string()),
         screen_target: None,
     });
@@ -213,6 +214,7 @@ pub(crate) fn announce_usage_low(
         occurred_at_ms: chrono::Utc::now().timestamp_millis(),
         worker: false,
         open_session_id: None,
+        inbox_item: None,
         url: None,
         screen_target: None,
     });
@@ -245,6 +247,7 @@ pub(crate) fn announce_sign_in_ends(
         occurred_at_ms: chrono::Utc::now().timestamp_millis(),
         worker: false,
         open_session_id: None,
+        inbox_item: None,
         url: Some(url.to_string()),
         screen_target: None,
     });
@@ -332,6 +335,7 @@ fn enqueue_row_alert(
         occurred_at_ms,
         worker: route.worker,
         open_session_id: route.open_session_id,
+        inbox_item: row["inboxItem"].as_str().map(str::to_string),
         url: None,
         screen_target,
     });

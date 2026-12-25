@@ -10296,12 +10296,16 @@ choice in a new chat's setup bar shows once you've connected a provider
   AgentBox below when you or your agent ask for it by name.
 - **The daily limit of those boxes**: all of them together stop at $20 a day.
   Change it in Settings > Cloud Boxes > Daily limit. An agent that needs more
-  asks you with `ghostex cloud limit <dollars> --why "<reason>"`: you get a
-  card in the Inbox and pick For today, Keep from now on, or Deny. Only you can
-  raise it, no agent or Autopilot can, and after a Deny agents can't ask again
-  for an hour. A chat's Cloud Box that an agent or a routine starts counts too:
-  past the limit, or when Ghostex knows no price for it, you get the same card
-  before it starts. One you start yourself in the app just starts, and a chat's
+  asks you with `ghostex cloud limit <dollars> --why "<reason>"`: the question
+  waits as Blocked at the top of that chat's Inbox, or its coordinator's, with
+  For today, Keep from now on and Deny, and your phone gets a notification that
+  opens it. Several threads that need more the same day share one question that
+  names them. Answer it once, on the computer or the phone, and the waiting work
+  goes on by itself. It goes away when nobody waits for it any more or the day
+  is over. Only you can answer it, no agent, coordinator or Autopilot can, and
+  after a Deny agents can't ask again for an hour. A chat's Cloud Box that an agent or a routine starts counts too:
+  past the limit, or when Ghostex knows no price for it, you get the same
+  question before it starts. One you start yourself in the app just starts, and a chat's
   box that already runs is never stopped by this limit.
 - **What boxes cost**: Settings > Cloud Boxes > Prices and `ghostex cloud sizes`
   show each size's price per hour at Instabox, Boat and Agent 37, read from their

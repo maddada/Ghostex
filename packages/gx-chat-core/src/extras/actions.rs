@@ -859,6 +859,13 @@ pub fn handle_with_ids(
                 .into_iter()
                 .collect()
         }
+        ActionKind::AnswerOwnerAsk => crate::extras::owner_asks::answer(state, action)
+            .into_iter()
+            .collect(),
+        ActionKind::OwnerAskSettled => {
+            crate::extras::owner_asks::settled(state, action);
+            Vec::new()
+        }
         ActionKind::ComposerCard
             if action.param("card").and_then(Value::as_str)
                 == Some(crate::extras::chat_extensions::REPLACE_CARD) =>

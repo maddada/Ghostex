@@ -33,5 +33,6 @@ pub(crate) use project::approval_for;
 pub(crate) use project::can_run;
 pub(crate) use raise::{
     approved as raise_approved, asked as raise_asked, denied as raise_denied, hold as hold_raises,
-    may_ask as may_raise, own_raise, refusal as raise_refusal, request as raise_request,
+    is_moot as raise_is_moot, limit_today, may_ask as may_raise, own_raise,
+    refusal as raise_refusal, request as raise_request,
 };
