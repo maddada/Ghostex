@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use ghostex_gx_core::SessionKey;
+use ghostex_gx_core::{ProjectKey, SessionKey};
 use ghostex_islands_core::{
     Column, Content, ContentId, ContentKind, Focus, Lane, LaneId, Lanes, Tile, Width,
 };
@@ -38,6 +38,8 @@ struct Open {
     /// What the user opened a page from, which it goes along with to another lane: a chat, a
     /// terminal or another page.
     from: Option<ContentId>,
+    /// The Action that the top row's Start runs in this terminal.
+    starts: Option<String>,
 }
 
 /// What a computer's list says of a session that is open.
@@ -96,6 +98,23 @@ impl Contents {
         }
     }
 
+    /// The terminal in which Start runs this Action of the project.
+    pub(super) fn id_of_start(&self, project: &ProjectKey, action: &str) -> Option<ContentId> {
+        self.open.iter().find_map(|(id, open)| {
+            let What::Session(session) = &open.what else {
+                return None;
+            };
+            let starts = open.starts.as_deref() == Some(action);
+            (starts && session.project_key() == *project).then_some(*id)
+        })
+    }
+
+    pub(super) fn set_starts(&mut self, id: ContentId, action: String) {
+        if let Some(open) = self.open.get_mut(&id) {
+            open.starts = Some(action);
+        }
+    }
+
     pub(super) fn set_view_mode(&mut self, id: ContentId, mode: TitlebarMode) {
         if let Some(open) = self.open.get_mut(&id)
             && let What::View(view) = &mut open.what
@@ -116,6 +135,7 @@ impl Contents {
                     new_since,
                     as_before: false,
                     from: None,
+                    starts: None,
                 },
             );
             id
@@ -296,6 +316,10 @@ fn content_to(content: Content, now: &Strip) -> Option<Value> {
     }
     if content.kind == ContentKind::Terminal {
         saved["view"] = TERMINAL.into();
+        let open = now.contents.open.get(&content.id);
+        if let Some(action) = open.and_then(|open| open.starts.as_deref()) {
+            saved["starts"] = action.into();
+        }
     }
     Some(saved)
 }
@@ -429,6 +453,9 @@ fn lane_from(id: LaneId, from: &Value, contents: &mut Contents, open: &mut Vec<C
                 && open.contains(&id)
             {
                 id = contents.view_opened(mode).id;
+            }
+            if let Some(action) = saved.get("starts").and_then(Value::as_str) {
+                contents.set_starts(id, action.to_string());
             }
             if let Some((from, _)) = saved.get("from").and_then(content_from) {
                 let from = contents.give(from, None);

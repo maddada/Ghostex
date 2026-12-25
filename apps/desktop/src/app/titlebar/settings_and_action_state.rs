@@ -649,11 +649,6 @@ impl GhostexGpuiApp {
                 self.open_gpui_browser_action_url(url, window, cx);
             }
             GpuiTitlebarActionType::Terminal => {
-                #[cfg(not(ghostex_web))]
-                if self.islands_on() {
-                    self.islands_say_no_actions(cx);
-                    return;
-                }
                 let Some(command) = action
                     .command
                     .as_deref()
@@ -670,6 +665,12 @@ impl GhostexGpuiApp {
                     &command_id,
                 );
                 self.active_action_command_id = Some(command_id.clone());
+                #[cfg(not(ghostex_web))]
+                if self.islands_on() {
+                    self.islands_start(&action, &command, cx);
+                    self.open_gpui_titlebar_action_links(&action.links, window, cx);
+                    return;
+                }
                 /*
                 CDXC:RemoteMachines 2026-08-29:
                 The Action belongs to a remote project, so its command has to run

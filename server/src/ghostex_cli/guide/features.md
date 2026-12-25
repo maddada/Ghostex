@@ -12293,8 +12293,10 @@ press Cmd+Option+1 to 9, which count the projects as the sidebar lists them. Wit
 all of this stays inside that Space.
 
 The slim row over the strip names the project you are in, and its computer when that is another one. On its right are that project's **Start**,
-**Open** and **Commit**, the buttons of Classic's header with the same menus. A web page that Start opens
-comes beside your chats; a command that Start runs still needs Classic. The strips without a project
+**Open** and **Commit**, the buttons of Classic's header with the same menus. A command that Start runs
+opens as a terminal in the strip, beside the island you are in, with the command's name. Start it again and it starts over in
+that same terminal; close the terminal and it ends. A web page that Start opens
+comes beside your chats. The strips without a project
 have none of the three.
 
 **New pane** in that row opens a view island next to your chats where you can
