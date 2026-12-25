@@ -400,6 +400,11 @@ pub(crate) fn pump_page_counts() -> CefPumpPageCounts {
                     }
                 }
             }
+            #[cfg(target_os = "linux")]
+            if has_pending_linux_deferred_closes() {
+                counts.visible += 1;
+                counts.visible_windowed += 1;
+            }
             counts
         })
     })
@@ -1288,6 +1293,7 @@ pub fn shutdown() {
 
     CEF_SHUTDOWN_IN_PROGRESS.store(true, Ordering::Release);
     flush_macos_deferred_closes();
+    flush_linux_deferred_closes();
     cef::shutdown();
     offscreen::gpu_frames::shutdown();
     CEF_CONTEXT_INITIALIZED.store(false, Ordering::Release);
