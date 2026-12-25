@@ -231,7 +231,7 @@ impl GhostexGpuiApp {
     /// The same for an address of `machine`, or of this computer.
     ///
     /// CDXC:Browser 2026-12-25 WHY:
-    /// A project's Browser also shows sites of other computers (Dev Servers), and localhost is a different site on each. So a page that comes from such a one names its computer: taken from the project, another computer's site opened as this one's localhost. A page of another computer is never reused either.
+    /// A project's Browser also shows sites of other computers (Dev Servers), and localhost is a different site on each. So a site picked in Dev Servers, a new window of a page and a visit from History name their computer; taken from the project, another computer's site opened as this one's localhost. Only a page on the same computer is used again.
     pub(super) fn islands_open_page_on(
         &mut self,
         machine: Option<String>,
