@@ -293,7 +293,8 @@ impl GhostexGpuiApp {
                         command,
                         action == "runInTerminal",
                         cx,
-                    );
+                    )
+                    .detach();
                 }
             }
             // A fork picker branch: that branch's chat, woken first when it is stopped, as the

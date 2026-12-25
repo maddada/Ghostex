@@ -2434,7 +2434,19 @@ pub fn handle_coordinator_playbook_endpoint(
                 .or(project_id);
             playbook_view(db, repository, view_project)
         }
-        _ => playbook_view(db, repository, project_id),
+        _ => {
+            if params.get("overridesOnly").and_then(Value::as_bool) == Some(true) {
+                let playbooks = Playbooks::read(db)?;
+                return Ok(json!({
+                    "overrides": playbooks
+                        .overrides
+                        .clone()
+                        .unwrap_or_else(|| json!({ "text": "" })),
+                    "oldCopies": Value::Array(old_copies(&playbooks, repository)),
+                }));
+            }
+            playbook_view(db, repository, project_id)
+        }
     }
 }
 
