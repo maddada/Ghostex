@@ -38,11 +38,13 @@ pub fn resolve(state: &mut ChatState, frame: &ChatFrame) -> Resolved {
             if let Some(threads) = &snapshot.state.coordinator_threads {
                 state.session.coordinator_threads_wire = Some(threads.clone());
             }
+            state.session.coordinator_threads_resync_in_flight = false;
             Resolved::Unchanged
         }
         ChatFrame::State(state_frame) => {
             if let Some(threads) = &state_frame.state.coordinator_threads {
                 state.session.coordinator_threads_wire = Some(threads.clone());
+                state.session.coordinator_threads_resync_in_flight = false;
                 return Resolved::Unchanged;
             }
             let Some(patch) = &state_frame.state.coordinator_threads_patch else {
