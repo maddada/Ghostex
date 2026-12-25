@@ -54,25 +54,22 @@ impl GhostexGpuiApp {
         &mut self,
         session_id: TerminalSessionId,
     ) -> Result<GpuiSessionChatFileResolutionContext, GpuiSessionChatFileResolutionError> {
-        let Some(session_key) = self.local_workspace_key_for_shell_session(session_id) else {
+        // The chat's own project, which is not always the one Classic has on screen: Ghostex Flow
+        // shows chats of any of them.
+        let Some(GpuiWorkspaceTerminalSessionKey::Local(session_key)) =
+            self.workspace_terminal_key_for_shell_session(session_id)
+        else {
             return Err(GpuiSessionChatFileResolutionError::ProjectUnavailable);
         };
+        let project = ghostex_gx_core::ProjectKey::local(session_key.project_id.clone());
         let project_path = self
-            .latest_sidebar_project_snapshot
-            .as_ref()
-            .filter(|snapshot| {
-                snapshot
-                    .active_project_id
-                    .as_ref()
-                    .is_some_and(|project_id| project_id.0 == session_key.project_id)
-            })
-            .and_then(|snapshot| snapshot.in_memory_project_path.clone())
-            .or_else(|| {
-                self.extension_projects
-                    .get(&session_key.project_id)
-                    .and_then(|project| project.path.as_deref())
-                    .map(PathBuf::from)
-            })
+            .gx_store
+            .core
+            .presentation()
+            .project(&project)
+            .and_then(|project| project.path.as_deref())
+            .filter(|path| !path.trim().is_empty())
+            .map(PathBuf::from)
             .ok_or(GpuiSessionChatFileResolutionError::ProjectUnavailable)?;
         let working_directory = self
             .agents_terminal_runtime_sessions

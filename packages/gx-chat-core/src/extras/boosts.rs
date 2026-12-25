@@ -65,6 +65,10 @@
 //! CDXC:Boosts 2026-12-12 DECISION:
 //! User: "in the Triage boost we must show more details about the poster of the issue. right now we often dont even show who sent it!" Every Triage card opens with its poster: avatar, linked name and @login, relation to the project, prior issue count, opened and last-activity times, and the reported Ghostex version and OS.
 //! Q1441-Q1444: also a plain "what they hit" line, then under a Details fold: attachments inline, code area, effort and risk, PRs that may already fix it, duplicates, version gap, reactions, the last comment and who owes a reply, and the poster's past reports. Not reproduction status or labels.
+//! CDXC:Boosts 2026-12-25 DECISION:
+//! User, after seeing four cloud box Boosts: "I don't like that we have four, and two of them are very similar, the first two. ... I think we need just two, okay? - About running the agents on the machine and then running the heavy work on the cloud box. - About running the agent, like telling the coordinator to run the agent itself and the work on the cloud box, because maybe the PC, the machine itself that I'm working on, might not be running. You don't want the work to stop." The second one is parked: "let's keep this fully for later. i dont want agents on remote machine for now ... let's just do the boost for method #1".
+//! On their long prompts: "you are being VERY perspective on what to do and that will affect the way the user's agent does the work on the remote boxes.. please give me another live page with this toned down". So a cloud box Boost says what the user wants and what the agent can't know (the box, the commands, where their help is), never how to test, build, compare or report; what protects the user is in the command.
+//! Where the coordinator lives: "coordinator on local always on machine (warn user about this when using the boost maybe and tell him to make sure he moves the coordinator to an always on machine, this can be text inside the boost and ends up as item in the inbox of the coordinator" and "tell the user to make sure to use coordinator running on local machine". So the prompt asks a coordinator for that one reminder.
 //! SEE-ALSO: server/src/boosts.rs (the prompts, the user's Boosts, `/api/boosts`, the block under
 //! the message), apps/desktop/src/app/native_chat/boosts.rs (pill, menu, preview), apps/desktop/src/app/window/settings_modal/tabs/boosts.rs (Settings > Boosts),
 //! composer/trigger.rs and composer/suggestions.rs (`*`), composer/reference_pills.rs
@@ -98,8 +102,8 @@ pub struct Boost {
     pub description: &'static str,
     /// What the little preview beside the menu draws (`page`, `chart`, `compare`, `map`,
     /// `triage`, `image-gen`, `video-gen`, `form`, `app`, `web`, `browser`, `shots`, `second`,
-    /// `lead`, `workers`, `swarm`, `balance`, `worktree`, `ship`, `docs`, `steps`, `needs-you`,
-    /// `inbox`, `schedule`, `notify`).
+    /// `lead`, `workers`, `swarm`, `balance`, `worktree`, `cloud`, `ship`, `docs`,
+    /// `steps`, `needs-you`, `inbox`, `schedule`, `notify`).
     pub preview: &'static str,
     /// What the agent is told, unless the user edited it.
     pub prompt: &'static str,
@@ -116,7 +120,7 @@ pub const TABS: [(&str, &str); 4] = [
 ];
 
 /// Ghostex's Boosts, in the menu's order.
-pub const BOOSTS: [Boost; 25] = [
+pub const BOOSTS: [Boost; 26] = [
     Boost {
         id: "live-page",
         label: "Live page",
@@ -316,6 +320,15 @@ Put everything on one Live page with Requests and Messages sections and one card
         description: "The agent works in its own worktree, so your folder stays as it is.",
         preview: "worktree",
         prompt: "Do this work in a new git worktree of this project on its own branch, not in the current folder, so my checkout stays as it is; tell me the worktree's path and branch when you're done.",
+    },
+    Boost {
+        id: "cloud-box",
+        label: "Heavy work on a box",
+        icon: "titlebar/cloud.svg",
+        category: "work",
+        description: "The agent stays here; builds and tests run on your cloud box.",
+        preview: "cloud",
+        prompt: "Work on this computer and do the heavy part, yours and your threads', on my cloud box. `ghostex cloud run -- <command>` runs a command there on this project's files as they are now, `ghostex cloud look` uses an app there and brings back pictures, and `ghostex cloud guide` has the rest. If you are a coordinator, remind me once in my Inbox to run you on a computer of my own that stays on.",
     },
     Boost {
         id: "ship-it",
@@ -597,6 +610,9 @@ pub fn toggle_boost(text: &str, id: &str, label: &str) -> String {
 pub struct BoostsState {
     /// The prompts the user edited, by Boost id, as gxserver last said.
     pub edited: HashMap<String, String>,
+    /// Boosts that can't do anything on this computer now (the cloud box ones while no box service
+    /// is connected): out of the menu and the picker. gxserver says which.
+    pub hidden: Vec<String>,
     /// The user's own Boosts, in their order.
     pub custom: Vec<CustomBoost>,
     /// Boosts are switched off in Settings > Boosts: no pill, no picker.
@@ -630,6 +646,7 @@ impl BoostsState {
     fn rows(&self) -> Vec<BoostView> {
         BOOSTS
             .iter()
+            .filter(|boost| !self.hidden.iter().any(|id| id == boost.id))
             .map(|boost| BoostView {
                 id: boost.id.to_string(),
                 label: boost.label.to_string(),
@@ -784,7 +801,7 @@ pub fn read_for_picker(state: &mut ChatState) -> Option<Effect> {
 /// phone's Boosts sheet.
 pub const MENU_PILL_HINT: &str = "Boosts add a one-click extra to your next message: a Live page, a chart, a browser run and more. Type * to pick one.";
 
-/// Takes gxserver's `{boosts: [{id, prompt, edited}], custom: [...], on}`.
+/// Takes gxserver's `{boosts: [{id, prompt, edited, hidden?}], custom: [...], on}`.
 fn apply_answer(state: &mut ChatState, result: &Value) {
     let boosts = &mut state.extras.boosts;
     boosts.edited = result
@@ -799,6 +816,14 @@ fn apply_answer(state: &mut ChatState, result: &Value) {
                 row.get("prompt")?.as_str()?.to_string(),
             ))
         })
+        .collect();
+    boosts.hidden = result
+        .get("boosts")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|row| row.get("hidden") == Some(&Value::Bool(true)))
+        .filter_map(|row| Some(row.get("id")?.as_str()?.to_string()))
         .collect();
     boosts.custom = result
         .get("custom")

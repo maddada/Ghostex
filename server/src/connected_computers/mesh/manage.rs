@@ -5,11 +5,13 @@
 //! itself, writes the one for the user's click and signs it, so nothing gxserver says can get
 //! something else signed. Joining needs the owner session of the computer that joins; every later
 //! change is accepted by its signature alone.
-use super::{file, mesh, start, sync, After, Block, Closed, Id, Joined, Pending, State, BROKEN};
+use super::{
+    file, mesh, requests, start, sync, After, Block, Closed, Id, Joined, Pending, State, BROKEN,
+};
 use crate::{
     connected_computers::pairs,
     paths::GxserverPaths,
-    security::{Principal, SecurityState},
+    security::{ApprovalRequest, Principal, SecurityEvent, SecurityState},
 };
 use anyhow::{bail, ensure, Context, Result};
 use ghostex_pair_route::{
@@ -25,7 +27,7 @@ use std::{
 const UPDATE: &str = "Update Ghostex on this computer to use the mesh.";
 const CHANGED: &str = "The mesh changed while you were deciding. Check it and try again.";
 /// Heard from within this long counts as online: a round is a minute.
-const ONLINE_MS: i64 = 150 * 1000;
+pub(super) const ONLINE_MS: i64 = 150 * 1000;
 
 pub(crate) fn manage(
     paths: &GxserverPaths,
@@ -56,6 +58,7 @@ pub(crate) fn manage(
         return forget_broken(paths, server_id, caller);
     }
     start(paths, server_id)?;
+    let (mut approved, mut from_card) = (None, None);
     let (result, after, notes) = if action == "prepare" {
         (
             prepare(paths, security, server_id, params)?,
@@ -63,17 +66,28 @@ pub(crate) fn manage(
             vec![],
         )
     } else {
-        change(action, params)?
+        change(action, params, |before, after| {
+            if let Some(id) = params["approvalId"].as_str() {
+                let request = requests::approve(paths, security, caller, id, before, after)?;
+                from_card = Some(crate::audit::ApprovalRef::from(&request));
+                approved = Some(request);
+            }
+            Ok(())
+        })?
     };
+    if let Some(request) = approved {
+        note_approved(security, caller, request);
+    }
     for note in notes {
         crate::audit::record(
             crate::audit::Action::new("computers.mesh", note),
             crate::audit::Actor::from(caller),
             crate::audit::Outcome::Done,
-            None,
+            from_card.clone(),
         );
     }
     if action != "prepare" {
+        requests::end_stale(paths, security);
         after.run(paths);
         if mesh().as_ref().is_some_and(|s| s.saved.joined.is_some()) {
             sync::run();
@@ -84,6 +98,22 @@ pub(crate) fn manage(
         );
     }
     Ok(result)
+}
+
+/// The phone's ask was approved with this change: its card closes and the phone reads it.
+fn note_approved(security: &SecurityState, caller: &Principal, request: ApprovalRequest) {
+    let mut logged = crate::audit::Action::from_approval(&request);
+    logged.kind = "approval.approved".to_owned();
+    crate::audit::record(
+        logged,
+        crate::audit::Actor::from(caller),
+        crate::audit::Outcome::ApprovedBy(crate::server::approved_on(caller)),
+        Some(crate::audit::ApprovalRef::from(&request)),
+    );
+    security.publish(SecurityEvent::ApprovalApproved {
+        request,
+        key_id: caller.kind().to_owned(),
+    });
 }
 
 /// The owner keys of this computer's own app: what may change the mesh from here.
@@ -145,10 +175,14 @@ fn text<'a>(params: &'a Value, key: &str) -> Result<&'a str> {
 
 type Changed = (Value, After, Vec<String>);
 
-fn change(action: &str, params: &Value) -> Result<Changed> {
+fn change(
+    action: &str,
+    params: &Value,
+    allow: impl FnOnce(&Mesh, &Mesh) -> Result<()>,
+) -> Result<Changed> {
     match action {
         "join" => join(params),
-        "apply" => apply(params),
+        "apply" => apply(params, allow),
         _ => {
             let mut guard = mesh();
             settle(guard.as_mut().context(UPDATE)?, action, params)
@@ -203,8 +237,9 @@ pub(super) fn join(params: &Value) -> Result<Changed> {
     Ok((json!({"version":1}), after, notes))
 }
 
-/// Takes in what the owner's app signed: all of it, or nothing.
-fn apply(params: &Value) -> Result<Changed> {
+/// Takes in what the owner's app signed: all of it, or nothing. `allow` sees the mesh before and
+/// after, last, right before it counts.
+fn apply(params: &Value, allow: impl FnOnce(&Mesh, &Mesh) -> Result<()>) -> Result<Changed> {
     let offered = records(params)?;
     ensure!(offered.records.len() <= 64, CHANGED);
     let mut guard = mesh();
@@ -220,6 +255,7 @@ fn apply(params: &Value) -> Result<Changed> {
         offered.records.iter().all(|r| joined.mesh.holds(r)),
         CHANGED
     );
+    allow(&before, &joined.mesh)?;
     let notes = describe(&before, &joined.mesh);
     // Turning a switch on here is the owner's word that this computer's settings are right again
     // after a damaged file (`pairs::settings_recovery`).

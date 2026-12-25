@@ -282,6 +282,7 @@ Security's "What still asks" shows): `skips_approval` reads it, so the page and 
 | `easyConnectEnable` | an agent's session token turns Easy Connect on, the first time (remembered for good in `security.json` `rememberedApprovals`; an allow-list that already holds a device counts) | you |
 | `easyConnectAllowList` | an agent's session token adds a device to the allow-list (emptying it closes it, so never asks) | you |
 | `collabShareChat`, `collabEnableSendMode` | an agent's session token makes a share, asks for its link again, or turns on Send mode | you |
+| `meshChange` | a paired phone asks to change the mesh or a computer's Agent access (`/api/meshChangeRequests`, `ai/computer-mesh.md`) | you, only in the Ghostex app on a computer: it signs the change itself, and `/api/approveApprovalRequest` refuses this kind from everybody |
 | every other action | never | |
 
 Your own click in Ghostex is the approval for your own action, so it never makes a card. A

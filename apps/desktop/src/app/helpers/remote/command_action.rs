@@ -139,22 +139,25 @@ pub(crate) fn gpui_command_action_execution_text(command: &str, run_id: &str) ->
     CDXC:CommandPane 2026-06-24-23:36:
     The wrapper stamps only safe command lifecycle fields into the env-provided session-state file before and after the action. That file is how GPUI can clear a reused command-pane tab from Working back to Idle without parsing terminal output, titles, command text, cwd, env, or stdout/stderr.
     */
+    let run = gpui_command_action_run_text(command, run_id);
+    gpui_with_atuin_ignored_shell_history_prefix(format!("{run}\nexec /bin/zsh -l"))
+}
+
+/// The same for a shell that stays as it is afterwards.
+pub(crate) fn gpui_command_action_run_text(command: &str, run_id: &str) -> String {
     let working_stamp = gpui_command_action_status_stamp_text("working", run_id, "0");
     let idle_stamp = gpui_command_action_status_stamp_text("idle", run_id, "$__ghostex_exit");
-    gpui_with_atuin_ignored_shell_history_prefix(
-        [
-            "__ghostex_command_pane_action() {",
-            command,
-            "}",
-            working_stamp.as_str(),
-            "__ghostex_command_pane_action",
-            "__ghostex_exit=$?",
-            "unset -f __ghostex_command_pane_action",
-            idle_stamp.as_str(),
-            "exec /bin/zsh -l",
-        ]
-        .join("\n"),
-    )
+    [
+        "__ghostex_command_pane_action() {",
+        command,
+        "}",
+        working_stamp.as_str(),
+        "__ghostex_command_pane_action",
+        "__ghostex_exit=$?",
+        "unset -f __ghostex_command_pane_action",
+        idle_stamp.as_str(),
+    ]
+    .join("\n")
 }
 
 pub(crate) fn gpui_debug_command_action_initial_input(command: &str) -> String {
@@ -213,9 +216,13 @@ pub(crate) fn create_gpui_command_action_run_id() -> String {
 }
 
 pub(crate) fn gpui_command_action_status_file_path(session_id: CommandSessionId) -> PathBuf {
+    gpui_command_action_status_file_named(&session_id.0.to_string())
+}
+
+pub(crate) fn gpui_command_action_status_file_named(name: &str) -> PathBuf {
     let directory = ghostex_state_root().join("gpui-command-actions");
     prune_stale_gpui_command_action_temp_files(&directory);
-    directory.join(format!("command-session-{}.state", session_id.0))
+    directory.join(format!("command-session-{name}.state"))
 }
 
 pub(crate) fn prune_stale_gpui_command_action_temp_files(directory: &Path) {

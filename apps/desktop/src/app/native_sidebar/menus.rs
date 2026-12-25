@@ -317,8 +317,14 @@ impl GhostexGpuiApp {
             // A row the rail reaches (pinned or under its ⋯) is the rail's
             // (CDXC:Sidebar 2026-11-27 DECISION on gx-core `more_menu_row_rail_key`).
             let not_on_rail = |row: &Value| {
-                ghostex_gx_core::more_menu_row_rail_key(row)
-                    .is_none_or(|key| !self.sidebar_rail_item_state(key, cx).available)
+                ghostex_gx_core::more_menu_row_rail_key(row).is_none_or(|key| {
+                    // A page in a browser has neither page, so it offers no row for them.
+                    #[cfg(ghostex_web)]
+                    if matches!(key, "agentsHub" | "allAutomations") {
+                        return false;
+                    }
+                    !self.sidebar_rail_item_state(key, cx).available
+                })
             };
             rows.retain(not_on_rail);
             let offered = |row: &Value| {

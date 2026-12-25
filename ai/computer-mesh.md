@@ -14,6 +14,16 @@ A computer's place in the mesh (`MemberId`) is a hash of everything about it: se
 - **The app trusts gxserver with nothing** (`device_checks/mesh.rs`, `owner_security/mesh_sign.rs`). It opens and checks the records itself, draws only those, writes the record for the user's click and signs it. gxserver adds how each computer is doing (online, direct or through the hub). The app keeps with its keys which mesh is the user's, so one it didn't start is not changed until the user has looked at its computers and chosen **Yes, use this mesh**, and which computers they added while those were away.
 - **Joining** also needs the owner session on the computer that joins, and the nonce of that approval.
 
+## A change asked for on a phone
+
+The user's decision (2026-12-25): "The phone asks, a computer approves". `/api/meshChangeRequests` (`mesh/requests.rs`) lets a paired phone read who is in the mesh and ask for one change: Agent access on or off, remove a computer, or add one this computer is already connected to. The ask is an ordinary approval request of the kind `meshChange` and changes nothing. On Approve, the desktop app does what a click in Devices does (`device_checks/mesh_asked.rs`): the same checks against its own copy, the same presence prompt, a record it signs itself, handed to `/api/computerMesh` with the ask's id. gxserver takes that only when it does exactly what the card says.
+
+- Only an app with an owner session answers it. A phone neither sees nor answers one, its own or another phone's; the token file can only decline.
+- An ask names the mesh's version and ends when the mesh changes, the phone cancels or isn't paired any more, or ten minutes pass. It is used once.
+- One waits per phone, with five asks in ten minutes.
+- It isn't on the list of calls that cross a link, so another computer can't ask.
+- Taking the asked computer itself out, or turning one back on that turned itself off, stays with that computer's app.
+
 ## Taking a computer out
 
 - Additions and removals are never dropped, and a removal counts for good, from anyone who was ever let in, whatever happens to its signer later. Don't "tidy" either: dropping what a removed computer's additions had signed brought other removed computers back (second review, 2026-12-22).

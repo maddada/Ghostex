@@ -59,6 +59,9 @@ const LOAD_BOOST: Duration = Duration::from_millis(1500);
 /// How long after Chromium's last delivered frame GPUI keeps pumping BeginFrames at display rate
 /// (keeps CSS animations, videos, and requestAnimationFrame loops running smoothly without input).
 const PAINT_TAIL: Duration = Duration::from_millis(250);
+/// The same after a frame that came alone. A blinking caret is one every half second, and with the
+/// whole tail after each it kept the window drawing at full rate half of the time.
+const LONE_PAINT_TAIL: Duration = Duration::from_millis(50);
 /// How often an idle visible page probes Chromium for spontaneous updates (blinking carets,
 /// delayed timers, SSE/fetch DOM updates, newly started videos) without waking GPUI unless
 /// Chromium actually paints a new frame.
@@ -132,6 +135,8 @@ fn driven_frame_rate(refresh: Option<Duration>, gpu: bool) -> c_int {
 struct ExternalBeginFrameState {
     last_begin_frame: Option<Instant>,
     last_paint: Option<Instant>,
+    /// The frame before it came within `PAINT_TAIL`: the page moves.
+    paints_in_a_row: bool,
     boost_until: Option<Instant>,
 }
 
@@ -290,9 +295,13 @@ impl PageFrameRate {
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner());
             let boosted = state.boost_until.is_some_and(|until| now < until);
+            let tail = match state.paints_in_a_row {
+                true => PAINT_TAIL,
+                false => LONE_PAINT_TAIL,
+            };
             let painting = state
                 .last_paint
-                .is_some_and(|last| now.saturating_duration_since(last) < PAINT_TAIL);
+                .is_some_and(|last| now.saturating_duration_since(last) < tail);
             let active = awaiting_frame || boosted || painting;
             let should_send = active
                 && state
@@ -352,6 +361,9 @@ impl PageFrameRate {
                 .external
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner());
+            state.paints_in_a_row = state
+                .last_paint
+                .is_some_and(|last| last.elapsed() < PAINT_TAIL);
             state.last_paint = Some(Instant::now());
         }
         if trace() {

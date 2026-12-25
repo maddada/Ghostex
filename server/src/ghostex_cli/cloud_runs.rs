@@ -35,7 +35,7 @@ USAGE
   look opens an app or a page on the box's own screen, does the steps and brings pictures back.
   Steps, in order: --click x,y --double-click x,y --right-click x,y --move x,y --drag x,y,x,y
   --scroll x,y,lines --type <text> --key <key> --wait <seconds> --shot <name>
-  The first run in a project asks the user once. `ghostex cloud guide` says when to use a box.
+  The first run in a project asks the user once. `ghostex cloud guide` has the rest.
 
 EXAMPLES
   ghostex cloud run -- cargo test --workspace

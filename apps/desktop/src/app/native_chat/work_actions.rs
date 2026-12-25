@@ -150,6 +150,11 @@ fn with_next_waiting(
     tooltip.row(gpui_component::tooltip::TooltipRow::new("Next waiting").keys(keys))
 }
 
+/// A dock row's Details or Open page tooltip: the key that opens the item, then Next waiting.
+fn open_item_tip(tooltip: gpui_component::tooltip::Tooltip) -> gpui_component::tooltip::Tooltip {
+    with_next_waiting(tooltip.keys(super::composer::hotkey_chord(Some("inboxOpenItem"))))
+}
+
 fn text(value: &Value, key: &str) -> String {
     value[key].as_str().unwrap_or_default().to_string()
 }
@@ -615,20 +620,14 @@ impl NativeChatView {
         cx: &Context<Self>,
     ) -> AnyElement {
         let shown = key.to_string();
-        self.tone_square_icon_button(
+        self.tone_square_icon_button_with_tip(
             gpui::SharedString::from(format!("work-row-details:{key}")),
             "Details",
             DETAILS_ICON,
             false,
             p,
+            open_item_tip,
         )
-        .tooltip(|window, cx| {
-            with_next_waiting(
-                crate::app::screenshot_mode::tooltip("Details")
-                    .keys(super::composer::hotkey_chord(Some("inboxOpenItem"))),
-            )
-            .build(window, cx)
-        })
         .on_click(cx.listener(move |this, _, window, cx| {
             cx.stop_propagation();
             this.open_dock_ask_modal(&shown, window, cx);
@@ -661,20 +660,14 @@ impl NativeChatView {
                 ("Details", DETAILS_ICON)
             };
             return Some(
-                self.tone_square_icon_button(
+                self.tone_square_icon_button_with_tip(
                     gpui::SharedString::from(format!("work-row-details:{key}")),
                     label,
                     icon,
                     false,
                     p,
+                    open_item_tip,
                 )
-                .tooltip(move |window, cx| {
-                    with_next_waiting(
-                        crate::app::screenshot_mode::tooltip(label)
-                            .keys(super::composer::hotkey_chord(Some("inboxOpenItem"))),
-                    )
-                    .build(window, cx)
-                })
                 .on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
                     if open.is_object() {
