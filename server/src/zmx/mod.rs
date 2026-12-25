@@ -55,7 +55,7 @@ pub(crate) use lost_folder_access::{
 pub(crate) use session_tree::linux_acp_host_pid;
 #[cfg(unix)]
 pub(crate) use session_tree::{all_process_ids, process_tree_rows_below, process_tree_rows_limit};
-pub(crate) use session_tree::{read_zmx_session_tree, SessionTree};
+pub(crate) use session_tree::{read_zmx_session_tree, SessionProcess, SessionTree};
 mod session_host;
 pub(crate) use session_host::{remove_unused_session_hosts, session_daemon_zmx};
 #[cfg(unix)]

@@ -16,7 +16,6 @@ use crate::GhostexGpuiApp;
 use crate::app::gx_store::{gx_rpc, gx_rpc_with_timeout};
 use crate::app::helpers::*;
 use crate::app::model::*;
-use crate::app::session_chat::run_in_terminal::CLEAR_PROMPT_LINE;
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -359,10 +358,11 @@ impl GhostexGpuiApp {
                 if !read.is_ok_and(|read| read["atPrompt"] == json!(true)) {
                     continue;
                 }
-                // In one step with a last look on the server: it may have become busy since.
+                // In one step with a last look on the server: it may have become busy since. The
+                // server also drops what stands at the prompt.
                 let mut typed = ids;
                 let enter = if submit { "\r" } else { "" };
-                typed["text"] = json!(format!("{CLEAR_PROMPT_LINE}{command}{enter}"));
+                typed["text"] = json!(format!("{command}{enter}"));
                 typed["atPromptOnly"] = json!(true);
                 let sent = gx_rpc(target.clone(), "/api/sendSessionText", typed).await;
                 let code = sent.as_ref().err().and_then(|error| error.code.as_deref());

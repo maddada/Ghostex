@@ -11,7 +11,7 @@ use std::time::Duration;
 use std::time::Instant;
 
 /// `/api/sendSessionText` with `atPromptOnly` found the terminal busy. It promises that nothing was
-/// typed, so the caller may type the command somewhere else; after any other error it may have run.
+/// typed (text left at the prompt may be gone), so the caller may type the command elsewhere; after any other error it may have run.
 pub(crate) const TERMINAL_BUSY_CODE: &str = "terminalBusy";
 
 /// A command typed a moment ago may not have started yet, and would get the next one as its input.
@@ -21,16 +21,21 @@ const SETTLES: Duration = Duration::from_secs(2);
 #[cfg(unix)]
 const TOO_LATE: Duration = Duration::from_secs(10);
 
+/// How long the shell may take to show its prompt again after the interrupt.
+#[cfg(unix)]
+const PROMPT_RETURNS: Duration = Duration::from_secs(3);
+#[cfg(unix)]
+const PROMPT_POLL: Duration = Duration::from_millis(60);
+
 /// CDXC:Terminal 2026-12-25 WHY:
-/// Run in terminal types into a terminal that is already open. Going by the processes in front was not enough: macOS tells nothing about those of root, so `sudo` waiting for a password looked like an empty prompt and would have taken the command as the password, and in `curl … | sh` the program in front is only called `sh`. So the session's own shell must hold the terminal alone, and its line editor must be reading: zsh and bash turn off line mode, echo and the literal-next key while it does, and none of `read`, `read -s` and `read -n1` turns off all three. A shell that does it otherwise counts as busy, as does another shell started inside the first. What this can't tell from a prompt is the line editor itself waiting for something else in the user's own shell: a question asked with it (`vared`, bash's `read -e`, zsh's `select`), or an unfinished command (an open quote, a `for` loop), which the typed command would join.
+/// Run in terminal types into a terminal that is already open. Going by the processes in front was not enough: macOS tells nothing about those of root, so `sudo` waiting for a password looked like an empty prompt and would have taken the command as the password, and in `curl … | sh` the program in front is only called `sh`. So the session's own shell must hold the terminal alone, and its line editor must be reading: zsh and bash turn off line mode, echo and the literal-next key while it does, and none of `read`, `read -s` and `read -n1` turns off all three. Any other shell counts as busy, as does one started inside the first. What this can't tell from a prompt is the line editor itself waiting for something else in the user's own shell: a question asked with it (`vared`, bash's `read -e`, zsh's `select`), which is cancelled, or an unfinished command (an open quote, a `for` loop), which is dropped like any other text at the prompt (`clear_prompt`).
 ///
 /// `Some(false)` when busy, `None` where a terminal has no such state to read (Windows).
 pub(crate) fn zmx_session_is_at_prompt(zmx_name: &str) -> Option<bool> {
     #[cfg(unix)]
     {
-        let tree = super::read_zmx_session_tree(zmx_name).ok().flatten();
-        let terminal = tree.and_then(|tree| crate::accounts::exit::shell_owning_terminal(&tree));
-        Some(terminal.is_some_and(|terminal| line_editor_waits(&terminal)))
+        let shell = shell_in_front(zmx_name);
+        Some(shell.is_some_and(|shell| line_editor_waits(&shell.terminal)))
     }
     #[cfg(not(unix))]
     {
@@ -39,22 +44,22 @@ pub(crate) fn zmx_session_is_at_prompt(zmx_name: &str) -> Option<bool> {
     }
 }
 
-/// The same right before a command is written, in the session's send queue. Of two quick commands
-/// only the first passes.
+/// The same right before a command is written, in the session's send queue, and with the prompt
+/// left empty for it. Of two quick commands only the first passes.
 pub(crate) fn zmx_session_takes_command(zmx_name: &str, asked: Instant) -> bool {
     #[cfg(unix)]
     {
         static TYPED: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Mutex::default);
+        let just_typed = TYPED.lock().map_or(true, |mut typed| {
+            typed.retain(|_, at| at.elapsed() < SETTLES);
+            typed.contains_key(zmx_name)
+        });
+        if just_typed || asked.elapsed() >= TOO_LATE || !clear_prompt(zmx_name) {
+            return false;
+        }
         let Ok(mut typed) = TYPED.lock() else {
             return false;
         };
-        typed.retain(|_, at| at.elapsed() < SETTLES);
-        if asked.elapsed() >= TOO_LATE
-            || typed.contains_key(zmx_name)
-            || zmx_session_is_at_prompt(zmx_name) != Some(true)
-        {
-            return false;
-        }
         typed.insert(zmx_name.to_string(), Instant::now());
         true
     }
@@ -63,6 +68,61 @@ pub(crate) fn zmx_session_takes_command(zmx_name: &str, asked: Instant) -> bool 
         let _ = (zmx_name, asked);
         false
     }
+}
+
+#[cfg(unix)]
+struct ShellInFront {
+    pid: libc::pid_t,
+    terminal: String,
+}
+
+/// The session's own zsh or bash, if it holds the terminal alone.
+#[cfg(unix)]
+fn shell_in_front(zmx_name: &str) -> Option<ShellInFront> {
+    let tree = super::read_zmx_session_tree(zmx_name).ok().flatten()?;
+    let shell = crate::accounts::exit::shell_alone_in_terminal(&tree)?;
+    let program = shell.command.split_whitespace().next()?;
+    let name = program.rsplit('/').next()?.trim_start_matches('-');
+    Some(ShellInFront {
+        pid: libc::pid_t::try_from(shell.pid)
+            .ok()
+            .filter(|pid| *pid > 1)?,
+        terminal: shell.terminal.clone()?,
+    })
+    .filter(|_| matches!(name, "zsh" | "bash"))
+}
+
+/// Drops whatever stands at the prompt, which stays on the screen above the new one. False when the
+/// terminal is busy, or when the prompt does not come back in time.
+///
+/// CDXC:Terminal 2026-12-25 WHY:
+/// Nothing tells whether something is typed at a prompt, and Ctrl-U does not always clear it: bash keeps what is right of the cursor, and after Escape in vi mode or on the second line of an open quote the command joined the old text and ran with it. Ctrl-C clears all of these. As a key it goes to whatever is in front by then, so it could stop a program started since the look, and Linux throws away what is typed right after it. The signal goes to the shell alone. The changed screen says that the shell has dealt with it: until then the prompt still looks free, and the command would be dropped with the old text.
+#[cfg(unix)]
+fn clear_prompt(zmx_name: &str) -> bool {
+    let screen = || super::read_zmx_session_grid_capture(zmx_name).map(|screen| screen.text);
+    let Some(shell) = shell_in_front(zmx_name) else {
+        return false;
+    };
+    let Ok(before) = screen() else {
+        return false;
+    };
+    // SAFETY: a signal to a process that was this session's shell a moment ago.
+    if !line_editor_waits(&shell.terminal) || unsafe { libc::kill(shell.pid, libc::SIGINT) } != 0 {
+        return false;
+    }
+    let sent = Instant::now();
+    let mut free = 0;
+    while sent.elapsed() < PROMPT_RETURNS {
+        std::thread::sleep(PROMPT_POLL);
+        let back = screen().is_ok_and(|now| now != before)
+            && shell_in_front(zmx_name).is_some_and(|now| now.pid == shell.pid)
+            && line_editor_waits(&shell.terminal);
+        free = if back { free + 1 } else { 0 };
+        if free == 2 {
+            return true;
+        }
+    }
+    false
 }
 
 /// Whether a shell's line editor reads the terminal (`ttys003`, `pts/3`) with nothing typed ahead.

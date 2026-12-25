@@ -231,30 +231,35 @@ fn line_mode(_: &str) -> Option<bool> {
 /// Answers the shell's terminal device while the daemon's own shell holds the terminal alone.
 #[cfg(not(windows))]
 pub(crate) fn shell_owning_terminal(tree: &crate::zmx::SessionTree) -> Option<String> {
+    shell_alone_in_terminal(tree).map(|process| process.terminal.clone().unwrap_or_default())
+}
+
+/// The daemon's own shell while it holds the terminal alone.
+#[cfg(not(windows))]
+pub(crate) fn shell_alone_in_terminal(
+    tree: &crate::zmx::SessionTree,
+) -> Option<&crate::zmx::SessionProcess> {
     let processes = &tree.processes;
-    processes
-        .iter()
-        .find(|process| {
-            process.ppid == tree.root
-                && process.group > 0
-                && process.group == process.foreground_group
-                && process
-                    .command
-                    .split_whitespace()
-                    .next()
-                    .and_then(|name| Path::new(name).file_name())
-                    .and_then(|name| name.to_str())
-                    .is_some_and(|name| {
-                        matches!(
-                            name.trim_start_matches('-'),
-                            "sh" | "bash" | "zsh" | "fish" | "ksh" | "dash" | "nu"
-                        )
-                    })
-                && !processes
-                    .iter()
-                    .any(|other| other.pid != process.pid && other.group == process.group)
-        })
-        .map(|process| process.terminal.clone().unwrap_or_default())
+    processes.iter().find(|process| {
+        process.ppid == tree.root
+            && process.group > 0
+            && process.group == process.foreground_group
+            && process
+                .command
+                .split_whitespace()
+                .next()
+                .and_then(|name| Path::new(name).file_name())
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| {
+                    matches!(
+                        name.trim_start_matches('-'),
+                        "sh" | "bash" | "zsh" | "fish" | "ksh" | "dash" | "nu"
+                    )
+                })
+            && !processes
+                .iter()
+                .any(|other| other.pid != process.pid && other.group == process.group)
+    })
 }
 
 // Native Windows has no POSIX foreground process groups. It retains the agent-process exit check above.

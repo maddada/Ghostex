@@ -951,7 +951,8 @@ pub struct ZmxQueuedSessionWrite {
     /// attributing the write to its caller instead of to the queue.
     pub source: String,
     pub text: String,
-    /// `atPromptOnly`: written only while the terminal waits at its shell's prompt.
+    /// `atPromptOnly`: written only while the terminal waits at its shell's prompt, which is
+    /// emptied first.
     pub at_prompt_only: bool,
     pub asked: std::time::Instant,
 }

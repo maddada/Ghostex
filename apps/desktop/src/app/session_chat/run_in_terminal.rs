@@ -12,7 +12,7 @@ use crate::*;
 
 /// Ctrl-U: the shell clears the line being typed at its prompt. Sent through gxserver, which writes
 /// it as the session's own shell's line clear (PowerShell has none on Ctrl-U).
-pub(crate) const CLEAR_PROMPT_LINE: &str = "\u{15}";
+const CLEAR_PROMPT_LINE: &str = "\u{15}";
 
 impl GhostexGpuiApp {
     pub(crate) fn run_session_chat_command_in_terminal(
