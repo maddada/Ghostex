@@ -679,6 +679,12 @@ impl SidebarMenuPanel {
         } else {
             178.0
         };
+        // What the button that opened it asks for, so that they are as wide as each other.
+        let min = self
+            .items
+            .first()
+            .and_then(|item| item["menuMinWidth"].as_f64())
+            .map_or(min, |width| min.max(width as f32));
         // Panel padding 6+6, border 1+1, row inset 10+10, icon 16, gap 8.
         const CHROME: f32 = 58.0;
         // 13px UI font; slightly wide so a label cannot wrap after rounding.

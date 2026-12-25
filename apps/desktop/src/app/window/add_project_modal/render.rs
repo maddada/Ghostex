@@ -468,6 +468,24 @@ impl GpuiAddProjectModalWindow {
                 }),
                 cx,
             ))
+            // CDXC:Projects 2026-12-25 DECISION:
+            // User, of getting a project by chatting with an agent: "Ask an agent in add project is cool".
+            .child(self.command_button(
+                skin,
+                "add-project-ask-agent",
+                super::new_project::ICON_START_AGENT,
+                "Ask an agent",
+                false,
+                d.machine_id.is_none() || busy,
+                action(|this, window, cx| {
+                    let Some(machine_id) = this.machine_id.clone() else {
+                        return;
+                    };
+                    (this.host)(AddProjectModalCommand::AskAnAgent { machine_id }, cx);
+                    this.close(window, cx);
+                }),
+                cx,
+            ))
             .into_any_element()
     }
 

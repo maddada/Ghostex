@@ -503,6 +503,7 @@ fn more_menu(
             input.settings.unified_working_section,
             input.settings.hide_projects_without_sessions,
             input.settings.group_sessions_by_tags,
+            input.settings.show_new_session_button,
         ),
     );
     if let Some(cached) = &cache.more_menu

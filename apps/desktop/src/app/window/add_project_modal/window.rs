@@ -54,6 +54,9 @@ pub(crate) enum AddProjectModalCommand {
         machine_id: String,
         command_id: String,
     },
+    /// Ask an agent: a chat on `machine_id` that finds or clones the project. The dialog closes
+    /// right after sending this.
+    AskAnAgent { machine_id: String },
     /// The dialog removed its own window (Escape, or a project was added).
     Close,
 }

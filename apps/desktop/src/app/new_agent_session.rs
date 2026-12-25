@@ -207,6 +207,27 @@ impl GhostexGpuiApp {
         self.start_new_agent_session_target(target_group_id, cx);
     }
 
+    /// "Agent Adds a Project" and Add Project's "Ask an agent": a chat without a project on this
+    /// computer, or on `machine_id`, its box starting with what the agent is to do. The user adds
+    /// which project.
+    pub(crate) fn start_project_chat(
+        &mut self,
+        machine_id: Option<&str>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let group = self.gx_store_no_project_group_id(machine_id);
+        let Some(agent) = self.last_used_agent_for_group(group.as_deref()) else {
+            return;
+        };
+        self.gx_store_request_agent_launch_with_draft(
+            &agent.agent_id,
+            group.as_deref(),
+            None,
+            Some(ghostex_gx_core::ASK_FOR_PROJECT_DRAFT),
+            cx,
+        );
+    }
+
     /// Starts a new agent draft aimed at `group_id` through the same one-click entry point as
     /// `start_new_agent_session`.
     pub(crate) fn start_new_agent_session_in_group(

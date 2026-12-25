@@ -452,6 +452,18 @@ impl GhostexGpuiApp {
             .is_some_and(|project| project.project_id == project_id)
     }
 
+    /// The sidebar group of No project on this computer, or on `machine_id`.
+    pub(crate) fn gx_store_no_project_group_id(&self, machine_id: Option<&str>) -> Option<String> {
+        let machine = machine_id.map_or(MachineId::Local, |id| MachineId::Remote(id.to_string()));
+        let loaded = self.gx_store.core.presentation().loaded(&machine)?;
+        let project_id = no_project_row(loaded.projects())?.project_id.clone();
+        let project = ProjectKey {
+            machine,
+            project_id,
+        };
+        Some(project.to_sidebar_group_id())
+    }
+
     /// Every computer's No project grouped as one choice, for the "No project" mode's computer
     /// picker (each computer has its own No project, with its own id).
     pub(crate) fn gx_store_no_project_choice(

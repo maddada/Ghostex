@@ -1103,7 +1103,8 @@ first row: a chat in No project, on the computer its chip shows.
 
 On the computer, both sidebars have a wide New session button in a row of its
 own under the top row: a plus and New session, with its shortcut (Cmd+N) shown
-while you point at it or it has the keyboard. The top row holds
+while you point at it or it has the keyboard. The arrow at its end opens a menu with everything else
+you can start: Terminal, Coordinator, Browser and, under a line, **Agent Adds a Project** (below). The top row holds
 Add project, the bell (off by default) and the menu (☰); on a very narrow sidebar Add project
 leaves that row and becomes the menu's first row. The button is there with several computers, while bots are showing and
 in the sidebar that slides in while the sidebar is hidden. Click it (or press
@@ -1133,8 +1134,8 @@ repository, the Active projects star, Space tint, Card details, Session links, b
 coordinator titles, the New session button rows, the unanswered question highlight
 and the computer icon rows (with Hide sessions and projects from computers that
 aren't connected). **New session button** (on by default) shows the wide
-New session button; turn it off to start sessions from each project's header
-instead, and Cmd+N (Ctrl+N on Windows and Linux) still starts one. **Always show
+New session button with its menu; turn it off to start sessions from each project's header
+instead (the menu's rows then stand under New in the ☰ menu), and Cmd+N (Ctrl+N on Windows and Linux) still starts one. **Always show
 new session on headers** (off by default) keeps the new-session button on every
 project and group header instead of only while you point at it. Settings:
 `sidebarShowNewSessionButton`, `sidebarHeaderNewSessionAlwaysShown`,
@@ -1449,8 +1450,7 @@ use Cmd+Alt+] and Cmd+Alt+[ (Ctrl+Alt+] and Ctrl+Alt+[ on Windows and Linux).
 Shortcuts: `focusNextSession`, `focusPreviousSession`, `focusNextPaneTab`,
 `focusPreviousPaneTab`; setting: `sidebarSessionCycleSkipsSleeping`.
 The sidebar's menu (☰, the
-three-lines button at the top of the sidebar) has Sort & Filter and Collapse All;
-then, under a New heading, Terminal, Coordinator and Browser; then Connect a Phone,
+three-lines button at the top of the sidebar) has Sort & Filter and Collapse All; then Connect a Phone,
 Connect a Computer, Import Chats... (in the desktop app) and Keep Awake (on macOS, unless
 hidden in Power settings); then, between lines, Join Discord and Send Bug / Feedback with AI; then, in
 the desktop app, the Ghostex submenu (New Window, Check
@@ -1678,6 +1678,11 @@ the empty sidebar area) joins the Space that is open at the time and appears at
 the top of it; add a project while Other is selected to leave it out of every
 Space. A project made with New project goes where its form says (see
 below).
+To get a project by chatting, pick **Agent Adds a Project** in the menu of the arrow at the end of
+New session, or press **Ask an agent** in Add Project, which starts the chat on the computer picked there. A chat
+without a project opens with the first words already written: add which project you want, such as its name or its
+GitHub address, and send. The agent looks for it on your computers, clones it when it is on none of them, and adds it to the sidebar. Agents use
+`ghostex projects`, `ghostex lookup-repository`, `ghostex clone-repository` and `ghostex add-project` for it.
 Grouping never moves a project out of its Space: a group made with Organise >
 Project Group > New Group joins the Space its project is in, and a project taken out
 of a group (Remove from Group, Delete Group, or dragging it out) stays in that
@@ -7153,7 +7158,7 @@ drawn with its computer icon, this computer first.
   it, or use its ⋯ button, for **History**, **Open Folder**, **Sleep Inactive** and
   **Close Inactive**. It has no New chat, Terminal or
   Coordinator. A chat without a project starts from **New session** or No
-  project's **New Chat**, a coordinator from the sidebar's menu (New > Coordinator,
+  project's **New Chat**, a coordinator from the arrow at the end of New session (Coordinator,
   then No project in the draft's project choice), and a terminal in the home
   folder with `ghostex create-session --no-project` (`ghostex create-agent
   --no-project` starts a chat). It is at the top of Home, the first Space, or of every Space with
@@ -12339,7 +12344,7 @@ and swiping up or down goes from project to project from anywhere; just type, or
 island, to go on writing.
 
 Web pages: a link in a chat or a terminal opens its page beside it, and **Browser** in the
-sidebar's ☰ menu opens a new one beside the island you are using. The page's bar has back,
+menu of the arrow at the end of New session opens a new one beside the island you are using. The page's bar has back,
 forward, reload and the address: click it, or press Cmd+L, to type another one. Cmd+F finds
 something in the page, and Cmd and plus, minus or 0 change its size. Right-click the bar for
 **History** (Cmd+Y), **Copy address**, **Open in default browser** and **Open in Classic**. The

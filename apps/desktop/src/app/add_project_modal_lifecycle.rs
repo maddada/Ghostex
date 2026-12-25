@@ -172,6 +172,11 @@ impl GhostexGpuiApp {
                     (machine_id != GPUI_ADD_PROJECT_DIALOG_LOCAL_MACHINE_ID).then_some(machine_id);
                 self.gx_store_open_shown_command_terminal(machine_id, command_id, None, cx);
             }
+            AddProjectModalCommand::AskAnAgent { machine_id } => {
+                let remote = (machine_id != GPUI_ADD_PROJECT_DIALOG_LOCAL_MACHINE_ID)
+                    .then_some(machine_id.as_str());
+                self.start_project_chat(remote, cx);
+            }
             AddProjectModalCommand::Close => {
                 self.release_native_app_modal_window(kind, cx);
             }

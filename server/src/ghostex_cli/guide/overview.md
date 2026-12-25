@@ -50,7 +50,7 @@ connectors Connecting Slack, Google, GitHub and other apps
 - **Sidebar** (left by default): projects, their sessions, tags and filters
   (every connected computer's projects in one list, a project on several
   computers as one entry, unless Computers is set to A tab each), and the sidebar menu under the three-lines button (☰) at
-  the top right (Sort & Filter, Collapse All, then under a New heading Terminal, Coordinator and Browser, then
+  the top right (Sort & Filter, Collapse All, then
   Connect a Phone, Connect a Computer, Import Chats..., Keep Awake (macOS), then Join Discord and Send Bug / Feedback with AI, then the Ghostex submenu and
   Settings; Commands, Agents Hub, All Automations, Ask Ghostex AI, Extensions, Dev servers and Resources are the
   rail's (pinned or under its ⋯); Ghostex holds New Window, Check for Updates, Restart Ghostex, Quit

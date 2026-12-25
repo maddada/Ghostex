@@ -40,6 +40,10 @@ Other agents
 - A bigger job across several agents: offer `ghostex coordinator promote` (this session becomes a coordinator, told when each thread finishes, no polling). Skip if already a coordinator or thread.
 - On a connected computer (`ghostex computers`): add `--computer <name>` to `ghostex sessions`, `agents create` and `coordinator start-thread`; session refs work unchanged. `auto` starts on a free one.
 
+A project the user wants in Ghostex
+- Look before you clone: `ghostex projects --all` and their code folders here, then `ghostex projects --computer <name>` for each of `ghostex computers`. Several fit: ask which. On another computer only: say so and ask whether to clone it here too.
+- A folder that is here: `ghostex add-project <path>`. A repository: `ghostex lookup-repository github <owner/repo> --json`, then `ghostex clone-repository <url> <folder> --json`, beside their other projects unless they say where. Then name it and where it is.
+
 Secrets
 - A password, API key or token: `ghostex secret request --label <what> --reason <why>`, never in chat. Saved ones: `ghostex secret list`.
 

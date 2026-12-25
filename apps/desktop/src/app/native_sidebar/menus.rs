@@ -152,6 +152,19 @@ fn rail_menu_only_swallows_the_click_that_closed_it() {
     ));
 }
 
+/// Writes the shortcut of each row that names one beside it.
+pub(super) fn label_menu_hotkeys(items: &mut Value) {
+    for row in items.as_array_mut().into_iter().flatten() {
+        if row.get("keyLabel").is_none()
+            && let Some(hotkey) = row["hotkey"].as_str()
+            && let Some(label) = crate::app::hotkeys::gpui_configured_hotkey_label(hotkey)
+                .filter(|label| !label.is_empty())
+        {
+            row["keyLabel"] = Value::from(label);
+        }
+    }
+}
+
 impl GhostexGpuiApp {
     pub(crate) fn show_native_sidebar_menu(
         items: &Value,
@@ -296,6 +309,7 @@ impl GhostexGpuiApp {
         cx: &gpui::App,
     ) -> Value {
         let mut items = items.clone();
+        label_menu_hotkeys(&mut items);
         if let Some(rows) = items.as_array_mut() {
             if let Some(shortcut) = commands_shortcut.filter(|shortcut| !shortcut.is_empty())
                 && let Some(row) = rows.iter_mut().find(|row| {
@@ -304,15 +318,6 @@ impl GhostexGpuiApp {
                 })
             {
                 row["keyLabel"] = Value::from(shortcut);
-            }
-            for row in rows.iter_mut() {
-                if row.get("keyLabel").is_none()
-                    && let Some(hotkey) = row["hotkey"].as_str()
-                    && let Some(label) = crate::app::hotkeys::gpui_configured_hotkey_label(hotkey)
-                        .filter(|label| !label.is_empty())
-                {
-                    row["keyLabel"] = Value::from(label);
-                }
             }
             // A row the rail reaches (pinned or under its ⋯) is the rail's
             // (CDXC:Sidebar 2026-11-27 DECISION on gx-core `more_menu_row_rail_key`).
