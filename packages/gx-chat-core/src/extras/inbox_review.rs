@@ -13,6 +13,9 @@
 //! Then: "We really need one button to approve all ... It's just two checks", and approving means
 //! go ahead (Q2485): the agents are told and merge what was waiting, once the Undo ran out.
 //!
+//! CDXC:Coordinators 2026-12-25 DECISION:
+//! User, of the label on every Review row: "can we please not say "pictures" on each of the ones that have pictures in review? also what other labels we have there? i wanna see if we need to keep any because feels like no need". So Pictures, Page and To check are gone, and only "Not merged" is left, because an Approve means something else there: the work isn't in the app yet. The icon still says which it is.
+//!
 //! gxserver says it keeps the section with `needsYou.review` ({opened, clearedPages}); against one
 //! that does not, nothing is for review and the Inbox reads as it did before.
 //! SEE-ALSO: server/src/session_needs_you/review.rs (why an item is for review, the message),
@@ -111,7 +114,8 @@ pub fn approve_command(rows: &[&Value]) -> Value {
 }
 
 /// Puts what Review shows on a row that belongs there: `review: {why, pill, icon, what, opened,
-/// button: {label, command}, open, onOpen, approve}`. `button` is the row's one button:
+/// button: {label, command}, open, onOpen, approve}`. `pill` is empty on all but work
+/// that is not merged. `button` is the row's one button:
 /// Open first (`command` is `null` when opening means showing the row's own card), then Approve.
 /// `onOpen` goes out along with any opening of the row.
 pub fn mark(state: &ChatState, row: &mut Value, note: Option<&Value>) {
@@ -130,9 +134,9 @@ pub fn mark(state: &ChatState, row: &mut Value, note: Option<&Value>) {
     let (pill, icon) = match why {
         "" => return,
         "notMerged" => ("Not merged", "git-pull-request"),
-        "page" if note.is_none() && has_pictures(state, &id) => ("Pictures", "photo"),
-        "page" => ("Page", "file-text"),
-        _ => ("To check", "eye"),
+        "page" if note.is_none() && has_pictures(state, &id) => ("", "photo"),
+        "page" => ("", "file-text"),
+        _ => ("", "eye"),
     };
     let opened = is_opened(state, &id);
     let open = if note.is_some() {

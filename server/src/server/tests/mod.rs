@@ -6,6 +6,7 @@ mod approval_cards;
 mod attention_stint;
 mod built_in_switch_routes;
 mod chat_linked_files;
+mod computer_link_from_phone;
 mod computer_mesh;
 mod connected_computers_routes;
 mod coordinator_panel_switches;

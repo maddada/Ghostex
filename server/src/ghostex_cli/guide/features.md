@@ -3674,8 +3674,8 @@ counts the same), along with **Ask for changes**.
 In a narrow window, what does not fit moves into the ⋯ menu.
 The window's ⋯ menu is sorted like an Inbox row's: Off my list (Snooze, Dismiss), Use elsewhere
 (Copy reference, Share link…, Open in browser), then **More** with Star page, Export page, Import
-answers and a Light theme switch. The phone's open page has the same rows, with Ask for changes and
-without Open in browser. Versions before this one listed them all in one long menu.
+answers and Light theme, which turns the page light (Dark theme while it is light). The phone's open
+page has the same rows, with Ask for changes and without Open in browser. Versions before this one listed them all in one long menu.
 You can also pick **Ask for changes…** (to send a note with your picks so far so the
 agent publishes a replacement in its place; the page closes as soon as you send it and
 the note goes out in the background, and if it can't be sent the page is back in your
@@ -3831,10 +3831,10 @@ stays in the chat, for when you ask). When a coordinator or its thread ends a lo
 Ghostex builds the same kind of page from the reply itself, and shows it only
 when it passes the same checks as `ghostex show` (its text shows, nothing
 overflows, and its title says what happened rather than the session's name).
-The reader switches a page between dark
-and light with **More > Light theme** in the ⋯ menu of the floating page window and of the
-phone's open page, or in the ⋯ menu of the Files view's page header (in a browser, the switch stays
-beside the page's title).
+The reader turns a page light with **More > Light theme**,
+and dark again with **More > Dark theme**, in the ⋯ menu of the floating page window and of the
+phone's open page; the same button is in the ⋯ menu of the Files view's page header. In a browser,
+and beside the list in the Inbox and Catch up, Dark and Light are next to the page's title.
 
 **Exported pages.** Any Live page can go to someone who doesn't use Ghostex.
 Choose Export page in the ⋯ menu at the top right of the page's card in the chat,
@@ -6467,9 +6467,8 @@ version of the Projects features in Cursor and Claude Code.
   read). Ghostex puts something under Review when it is a new Live page, has
   pictures, or belongs to a pull request that is not merged yet, and an agent
   can put anything else there with a line saying what to check. Each Review row
-  has a blue icon, a tag that says why it is there (**Page**, **Pictures**,
-  **Not merged** or **To check**) and one button: **Open**, which turns into
-  **Approve** once you opened it. An opened one stays, dimmed, until you press
+  has a blue icon and one button: **Open**, which turns into **Approve** once you
+  opened it. Work that is not in the app yet also says **Not merged**. An opened one stays, dimmed, until you press
   **Approve**. Approving means go ahead: the agent is told, and merges what was
   waiting for you. A row's ⋯ menu (point at the row, or
   right-click it; long press on the phone) has **Approve**, **Reply…**, **Snooze**,
@@ -9238,6 +9237,12 @@ agents, a connection from either side is enough.
   says where to approve "Let <this computer> manage <that computer>?". A
   computer this one isn't connected to right now is named, to reconnect it
   first.
+  From a phone: Settings > Devices > the computer > Manage > Connect to another
+  computer. You confirm on the phone and nothing has to be clicked on the
+  computers; a computer shows its own question only when the phone hasn't
+  answered within half a minute. Each try ends with what happened and Try
+  again. When only one direction was made, the row says which, and you can let
+  the other one in or undo it there.
   Each computer approves letting the other's agents in, so the other computer
   asks first and then the one you ran it on asks to be linked back; when the
   Ghostex app you approve the first ask in also owns the computer you ran it

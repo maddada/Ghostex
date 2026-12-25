@@ -728,6 +728,11 @@ pub fn begin_pairing(
         }
     }
     let now = now_ms();
+    // Only a computer's plain pairing: a phone or a server link always shows its card at once.
+    let phone_answers = pairing_runtime.take_phone_linking(&secret_hash, now);
+    if params.kind == PairingDeviceKind::Computer && params.server_link.is_none() {
+        action = action.phone_answers_until(phone_answers);
+    }
     let requester = ApprovalRequester {
         kind: "newDevice".to_string(),
         label: format!(
