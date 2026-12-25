@@ -137,8 +137,10 @@ pub(super) fn connected(broadcast: bool) -> Vec<(ConnectedComputer, Read)> {
     let mut listed = Vec::new();
     for computer in computers {
         let stamp = ConnectionStamp::of(&computer);
-        let current_epoch =
-            crate::connected_computers::reachability::recovery_epoch(&computer.server_id);
+        let current_epoch = crate::connected_computers::reachability::route_recovery_epoch(
+            &computer.server_id,
+            crate::connected_computers::reachability::Route::Direct,
+        );
         let entry = entries
             .entry(computer.server_id.clone())
             .or_insert_with(|| Entry {
@@ -189,7 +191,10 @@ pub(super) fn connected(broadcast: bool) -> Vec<(ConnectedComputer, Read)> {
         let in_cooldown = needs_network
             && !connection_changed
             && !recovered
-            && crate::connected_computers::reachability::in_cooldown(&computer.server_id);
+            && crate::connected_computers::reachability::in_cooldown(
+                &computer.server_id,
+                crate::connected_computers::reachability::Route::Direct,
+            );
         if in_cooldown {
             if entry.read.is_none() {
                 entry.read = Some(Read::Unavailable("Can't be reached"));
@@ -242,8 +247,10 @@ pub(super) fn connected(broadcast: bool) -> Vec<(ConnectedComputer, Read)> {
                 let (outcome, self_epoch) =
                     read_cached(&reading, effective_prev_fp, read_broadcast, started_epoch);
                 let current_broadcast = super::broadcast::broadcast_on();
-                let settled_epoch =
-                    crate::connected_computers::reachability::recovery_epoch(&reading.server_id);
+                let settled_epoch = crate::connected_computers::reachability::route_recovery_epoch(
+                    &reading.server_id,
+                    crate::connected_computers::reachability::Route::Direct,
+                );
                 if let Some(entry) = cache().get_mut(&reading.server_id) {
                     entry.reading = false;
                     // Drop stale results if connectivity or Broadcast mode changed while the
@@ -415,14 +422,17 @@ fn fetch_remote_snapshot_bytes(
         .send(body)
     {
         Ok(response) => {
-            let epoch =
-                crate::connected_computers::reachability::record_success(&computer.server_id);
+            let epoch = crate::connected_computers::reachability::record_success(
+                &computer.server_id,
+                crate::connected_computers::reachability::Route::Direct,
+            );
             (response, Some(epoch))
         }
         Err(error) => {
             if crate::http_agent::never_connected(&error) {
                 crate::connected_computers::reachability::record_transport_failure(
                     &computer.server_id,
+                    crate::connected_computers::reachability::Route::Direct,
                     started_epoch,
                 );
             }

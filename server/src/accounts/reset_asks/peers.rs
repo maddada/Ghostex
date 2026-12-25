@@ -125,7 +125,7 @@ pub(in crate::accounts) async fn read_peers(state: &Arc<AppState>) -> Vec<PeerAs
         if computer.server_id != state.metadata.server_id
             && computer.agent_access
             && computer.waiting_message().is_none()
-            && !crate::connected_computers::reachability::in_cooldown(&computer.server_id)
+            && !crate::connected_computers::relay_in_cooldown(&computer.server_id, READ_ENDPOINT)
             && !skip_older.contains(&computer.server_id)
         {
             reads.spawn(read_one(state.clone(), computer.server_id));

@@ -1592,21 +1592,21 @@ pub(super) fn exchange_call(
         .iter()
         .find(|end| *end != &me.public)
         .map(|end| end.server_id.clone());
-    let started_epoch = peer_server_id
-        .as_deref()
-        .map_or(0, super::reachability::recovery_epoch);
+    let started_epoch = peer_server_id.as_deref().map_or(0, |peer| {
+        super::reachability::route_recovery_epoch(peer, super::reachability::Route::Pair)
+    });
     let pair = for_tests_block_direct(pair, me)?;
     let (route, reply) = match ghostex_pair_route::exchange(&pair, me, &request, backup) {
         Ok(result) => {
             if let Some(peer) = peer_server_id.as_deref() {
-                super::reachability::record_success(peer);
+                super::reachability::record_success(peer, super::reachability::Route::Pair);
             }
             result
         }
         Err(e) if e.is::<ghostex_pair_route::AccessOff>() => {
             // Peer answered with AccessOff: it is reachable, so never enter offline cooldown.
             if let Some(peer) = peer_server_id.as_deref() {
-                super::reachability::record_success(peer);
+                super::reachability::record_success(peer, super::reachability::Route::Pair);
             }
             return access_off_reply(access_off);
         }
@@ -1617,7 +1617,11 @@ pub(super) fn exchange_call(
                 && e.chain().any(|cause| cause.is::<std::io::Error>())
             {
                 if let Some(peer) = peer_server_id.as_deref() {
-                    super::reachability::record_transport_failure(peer, started_epoch);
+                    super::reachability::record_transport_failure(
+                        peer,
+                        super::reachability::Route::Pair,
+                        started_epoch,
+                    );
                 }
             }
             let why = no_answer_message(&e, no_answer);
@@ -1816,7 +1820,7 @@ impl Handler for Incoming {
     }
     fn handle(&self, id: &Id, sender: &str, request: Vec<u8>) -> Result<Vec<u8>> {
         // Mutual TLS already authenticated `sender`: receiving a call proves the peer is reachable.
-        super::reachability::record_success(sender);
+        super::reachability::record_success(sender, super::reachability::Route::Pair);
         let call: Call = serde_json::from_slice(&request)?;
         let permitted = if super::mesh::is_mesh_link(id) {
             super::mesh::authorizes(id, sender).is_some()

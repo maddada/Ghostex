@@ -105,7 +105,10 @@ async fn ask_all(state: &Arc<AppState>) {
         if computer.server_id == state.metadata.server_id
             || !computer.agent_access
             || computer.waiting_message().is_some()
-            || crate::connected_computers::reachability::in_cooldown(&computer.server_id)
+            || crate::connected_computers::relay_in_cooldown(
+                &computer.server_id,
+                super::READ_ENDPOINT,
+            )
         {
             continue;
         }

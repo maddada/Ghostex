@@ -403,7 +403,7 @@ pub(crate) fn register(registration: Registration) -> bool {
     drop(registry);
     // A computer that is back may have messages waiting for it here.
     if agent_access {
-        super::reachability::record_success(&server_id);
+        super::reachability::record_success(&server_id, super::reachability::Route::Direct);
         super::held_sends::note_registered(&server_id, &name);
     }
     agent_access
@@ -502,7 +502,7 @@ fn issue_grant_by(
         },
     );
     drop(registry);
-    super::reachability::record_success(server_id);
+    super::reachability::record_success(server_id, super::reachability::Route::Direct);
     Ok(Some(token))
 }
 
@@ -560,7 +560,7 @@ pub(crate) fn unregister(server_id: &str) -> bool {
     let removed = registry.computers.remove(server_id).is_some() || had_grant;
     drop(registry);
     if removed {
-        super::reachability::record_success(server_id);
+        super::reachability::record_success(server_id, super::reachability::Route::Direct);
     }
     removed
 }

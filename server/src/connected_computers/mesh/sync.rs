@@ -281,7 +281,10 @@ fn sync_with(member: &str) -> Result<()> {
         let pair = super::pairs::for_tests_block_direct(pair, &me)?;
         let (route, reply) =
             ghostex_pair_route::exchange_mesh(&pair, &me, &serde_json::to_vec(&ask)?, backup)?;
-        crate::connected_computers::reachability::record_success(&peer_server_id);
+        crate::connected_computers::reachability::record_success(
+            &peer_server_id,
+            crate::connected_computers::reachability::Route::Pair,
+        );
         let reply: Message = serde_json::from_slice(&reply).context("Unreadable mesh reply.")?;
         if let Some(bundle) = &reply.bundle {
             take_in(member, bundle)?;
@@ -358,7 +361,10 @@ pub(in crate::connected_computers) fn answer(id: &Id, request: &[u8]) -> Result<
     );
     let reply = message(state, version != request.version).context("No mesh.")?;
     drop(guard);
-    crate::connected_computers::reachability::record_success(&sender_server_id);
+    crate::connected_computers::reachability::record_success(
+        &sender_server_id,
+        crate::connected_computers::reachability::Route::Pair,
+    );
     Ok(serde_json::to_vec(&reply)?)
 }
 

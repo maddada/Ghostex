@@ -588,14 +588,17 @@ fn peer_rpc(
         .send(body.to_string())
     {
         Ok(response) => {
-            *attempt_epoch =
-                crate::connected_computers::reachability::record_success(&computer.server_id);
+            *attempt_epoch = crate::connected_computers::reachability::record_success(
+                &computer.server_id,
+                crate::connected_computers::reachability::Route::Direct,
+            );
             response
         }
         Err(error) => {
             if crate::http_agent::never_connected(&error) {
                 crate::connected_computers::reachability::record_transport_failure(
                     &computer.server_id,
+                    crate::connected_computers::reachability::Route::Direct,
                     *attempt_epoch,
                 );
             }
@@ -655,8 +658,10 @@ fn refresh_remotes(shared: &Arc<Shared>, remotes: &mut Remotes, now: i64) -> Opt
         remotes.in_flight.remove(&read.server_id);
         match read.result {
             Some((rows, launchers)) => {
-                let epoch =
-                    crate::connected_computers::reachability::recovery_epoch(&read.server_id);
+                let epoch = crate::connected_computers::reachability::route_recovery_epoch(
+                    &read.server_id,
+                    crate::connected_computers::reachability::Route::Direct,
+                );
                 remotes.failure_streak.remove(&read.server_id);
                 remotes.retry_at.remove(&read.server_id);
                 remotes.recovery_epoch.insert(read.server_id.clone(), epoch);
@@ -682,9 +687,11 @@ fn refresh_remotes(shared: &Arc<Shared>, remotes: &mut Remotes, now: i64) -> Opt
                 let cap = 120_000_i64.max(base);
                 let factor = 1_i64 << (*streak - 1).min(4);
                 let local_backoff_ms = base.saturating_mul(factor).min(cap);
-                let cooldown_ms =
-                    crate::connected_computers::reachability::cooldown_remaining(&read.server_id)
-                        .map_or(0, |d| d.as_millis() as i64);
+                let cooldown_ms = crate::connected_computers::reachability::cooldown_remaining(
+                    &read.server_id,
+                    crate::connected_computers::reachability::Route::Direct,
+                )
+                .map_or(0, |d| d.as_millis() as i64);
                 let next = now + local_backoff_ms.max(cooldown_ms);
                 remotes.retry_at.insert(read.server_id.clone(), next);
                 remotes
@@ -741,15 +748,18 @@ fn refresh_remotes(shared: &Arc<Shared>, remotes: &mut Remotes, now: i64) -> Opt
             // Its read wakes the worker when it finishes.
             continue;
         }
-        let current_epoch =
-            crate::connected_computers::reachability::recovery_epoch(&computer.server_id);
+        let current_epoch = crate::connected_computers::reachability::route_recovery_epoch(
+            &computer.server_id,
+            crate::connected_computers::reachability::Route::Direct,
+        );
         if remotes
             .recovery_epoch
             .get(&computer.server_id)
             .is_some_and(|seen| *seen != current_epoch)
         {
-            let had_failure = remotes.failure_streak.remove(&computer.server_id).is_some()
-                || remotes.retry_at.remove(&computer.server_id).is_some();
+            let had_streak = remotes.failure_streak.remove(&computer.server_id).is_some();
+            let had_retry = remotes.retry_at.remove(&computer.server_id).is_some();
+            let had_failure = had_streak || had_retry;
             if let Some(list) = remotes.lists.get_mut(&computer.server_id) {
                 if had_failure || list.unanswered {
                     list.next_read = 0;
@@ -759,9 +769,11 @@ fn refresh_remotes(shared: &Arc<Shared>, remotes: &mut Remotes, now: i64) -> Opt
                 .recovery_epoch
                 .insert(computer.server_id.clone(), current_epoch);
         }
-        let cooldown_due =
-            crate::connected_computers::reachability::cooldown_remaining(&computer.server_id)
-                .map_or(0, |remaining| now + remaining.as_millis() as i64);
+        let cooldown_due = crate::connected_computers::reachability::cooldown_remaining(
+            &computer.server_id,
+            crate::connected_computers::reachability::Route::Direct,
+        )
+        .map_or(0, |remaining| now + remaining.as_millis() as i64);
         let due = remotes
             .lists
             .get(&computer.server_id)

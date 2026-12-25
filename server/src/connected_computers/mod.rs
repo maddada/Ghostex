@@ -39,7 +39,7 @@ pub(crate) use relay::parse_relay_path;
 #[cfg(test)]
 pub(crate) use relay::relayed_user_header;
 pub(crate) use relay::{
-    access_off_message, peer_refusal, relay, relay_base_url, RELAY_ROUTE_PREFIX,
+    access_off_message, peer_refusal, relay, relay_base_url, relay_in_cooldown, RELAY_ROUTE_PREFIX,
 };
 pub(crate) use scope::{board_action, is_peer_allowed, marked_board_request, BOARD_ENDPOINT};
 

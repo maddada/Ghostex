@@ -152,7 +152,10 @@ fn tick_remote(state: &AppState, shared: &Mutex<RemoteLeadMemory>) -> Vec<Remote
         if !computer.agent_access {
             continue;
         }
-        let current_epoch = crate::connected_computers::reachability::recovery_epoch(&server_id);
+        let current_epoch = crate::connected_computers::reachability::route_recovery_epoch(
+            &server_id,
+            crate::connected_computers::reachability::Route::Direct,
+        );
         if memory
             .server_recovery_epoch
             .get(&server_id)
@@ -164,11 +167,13 @@ fn tick_remote(state: &AppState, shared: &Mutex<RemoteLeadMemory>) -> Vec<Remote
                 .server_recovery_epoch
                 .insert(server_id.clone(), current_epoch);
         }
-        if crate::connected_computers::reachability::in_cooldown(&server_id)
-            || memory
-                .server_retry_at
-                .get(&server_id)
-                .is_some_and(|at| now < *at)
+        if crate::connected_computers::reachability::in_cooldown(
+            &server_id,
+            crate::connected_computers::reachability::Route::Direct,
+        ) || memory
+            .server_retry_at
+            .get(&server_id)
+            .is_some_and(|at| now < *at)
         {
             continue;
         }
@@ -201,13 +206,15 @@ fn tick_remote(state: &AppState, shared: &Mutex<RemoteLeadMemory>) -> Vec<Remote
                 .insert(server_id.clone(), started_epoch);
             continue;
         };
-        crate::connected_computers::reachability::record_success(&server_id);
+        let recovered_epoch = crate::connected_computers::reachability::record_success(
+            &server_id,
+            crate::connected_computers::reachability::Route::Direct,
+        );
         memory.server_retry_at.remove(&server_id);
         memory.server_failure_streak.remove(&server_id);
-        memory.server_recovery_epoch.insert(
-            server_id.clone(),
-            crate::connected_computers::reachability::recovery_epoch(&server_id),
-        );
+        memory
+            .server_recovery_epoch
+            .insert(server_id.clone(), recovered_epoch);
         // The peer answers `{ snapshot: { sessions: [...] } }` (as the remote coordinator
         // watcher reads it); reading `sessions` at the top found nothing, so every worker
         // looked closed.
