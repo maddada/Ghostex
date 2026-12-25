@@ -49,6 +49,14 @@ pub struct InboxProject {
     pub snoozed: Vec<Value>,
 }
 
+/// Secret requests lead what is urgent, the oldest of them first, whichever project they are from
+/// (CDXC:Secrets 2026-12-25 in gx-chat-core `extras/secret_requests.rs`); the rest keeps its order.
+pub(crate) fn secrets_first(row: &Value) -> (bool, i64) {
+    let secret = row["kind"] == "secret";
+    let at = row["at"].as_i64().filter(|_| secret);
+    (!secret, at.unwrap_or(0))
+}
+
 impl InboxProject {
     /// Its place in lists and menus that hold several computers' projects.
     pub fn key(&self) -> String {
@@ -101,10 +109,13 @@ impl InboxList {
         if self.shown().map(InboxProject::open).sum::<usize>() < 2 {
             return Vec::new();
         }
-        self.shown()
+        let mut rows: Vec<(&InboxProject, &Value)> = self
+            .shown()
             .flat_map(|project| project.pings.iter().map(move |row| (project, row)))
             .filter(|(_, row)| row["urgent"] == true)
-            .collect()
+            .collect();
+        rows.sort_by_key(|(_, row)| secrets_first(row));
+        rows
     }
 
     /// The number on the sidebar's Inbox row.

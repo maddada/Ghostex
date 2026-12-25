@@ -12164,7 +12164,7 @@
     {
       "key": "stillAsks",
       "title": "What still asks",
-      "subtitle": "What asks for an Approve on this computer: a phone or computer asking to pair, a Collab guest's message in a share set to Ask me, a phone asking to change your mesh or a computer's Agent access, and, when an agent asks, turning on Easy Connect, letting a device connect through it, sharing a chat, turning on Send mode, changing which model new threads use, turning a feature or extension on, or waking a sleeping computer. Everything else works without asking, and your own clicks never ask.",
+      "subtitle": "What asks for an Approve on this computer: a phone or computer asking to pair, a Collab guest's message in a share set to Ask me, a phone asking to change your computers or a computer's Agent access, and, when an agent asks, turning on Easy Connect, letting a device connect through it, sharing a chat, turning on Send mode, changing which model new threads use, turning a feature or extension on, or waking a sleeping computer. Everything else works without asking, and your own clicks never ask.",
       "tab": "permissions",
       "tabTitle": "Agent Permissions",
       "section": "stillAsks",
@@ -13951,9 +13951,42 @@
       "agentWritable": false
     },
     {
+      "key": "agentboxStatus",
+      "title": "AgentBox",
+      "subtitle": "A free, open-source command that makes boxes in Docker on this computer or on your own server, with no account. Install it here, see its version and whether Docker is running, and run its check.",
+      "tab": "cloudBoxes",
+      "tabTitle": "Cloud Boxes",
+      "section": "cloudProviders",
+      "sectionTitle": "Providers",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "cloudBoxesPrices",
+      "title": "Prices",
+      "subtitle": "What a box costs an hour at Instabox, Boat and Agent 37 for every size, what each service's plan costs, and what a new account gets for free.",
+      "tab": "cloudBoxes",
+      "tabTitle": "Cloud Boxes",
+      "section": "cloudPrices",
+      "sectionTitle": "Prices",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
       "key": "cloudBoxesSpend",
       "title": "This month",
       "subtitle": "What your Cloud Boxes cost this month, per provider and in total. Instabox and Agent 37 count the whole account. Boat counts only Ghostex boxes.",
+      "tab": "cloudBoxes",
+      "tabTitle": "Cloud Boxes",
+      "section": "cloudSpending",
+      "sectionTitle": "Spending",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "cloudBoxesDailyLimit",
+      "title": "Daily limit",
+      "subtitle": "What the boxes agents run commands on (ghostex cloud run) and the chat boxes agents start may cost together in a day, $20 unless you change it. The commands stop there, and an agent has to ask you before it starts another box. Only you can raise it.",
       "tab": "cloudBoxes",
       "tabTitle": "Cloud Boxes",
       "section": "cloudSpending",
@@ -14096,17 +14129,6 @@
       "tabTitle": "Cloud Boxes",
       "section": "cloudAgentLogins",
       "sectionTitle": "Agent logins for boxes",
-      "type": "ui",
-      "agentWritable": false
-    },
-    {
-      "key": "agentboxStatus",
-      "title": "agentbox",
-      "subtitle": "Install agentbox, the free open-source command line tool Ghostex uses to run agent sessions in boxes, see its version and whether Docker is running, and run its check.",
-      "tab": "cloudBoxes",
-      "tabTitle": "Cloud Boxes",
-      "section": "overview",
-      "sectionTitle": "More providers (agentbox)",
       "type": "ui",
       "agentWritable": false
     },
@@ -16267,8 +16289,8 @@
     },
     {
       "key": "computerMesh",
-      "title": "Your mesh",
-      "subtitle": "Add a computer to your mesh once and it reaches all your others. Each one needs Tailscale.",
+      "title": "Your main computer",
+      "subtitle": "Pick one computer. Every computer you connect can then use all the others. Each one needs Tailscale.",
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "yourComputers",
@@ -16279,7 +16301,7 @@
     {
       "key": "computerMeshAgentAccess",
       "title": "Agent access",
-      "subtitle": "While it is on for two computers in your mesh, their agents can read, message and start chats on each other.",
+      "subtitle": "While it is on for two of your computers, their agents can read, message and start chats on each other.",
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "yourComputers",

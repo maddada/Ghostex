@@ -59,6 +59,8 @@ pub(super) fn from(state: &ChatState, row: &Value, named: &str, item: Item) -> S
         ("Finished", "by")
     } else if item == Item::Suggestion {
         ("Suggestion", "from")
+    } else if text(row, "kind") == "secret" {
+        ("Secret requested", "by")
     } else if text(row, "kind") == "approval" || text(row, "waitKind") == "approval" {
         ("Approval", "from")
     } else if !page_id(row).is_empty() {

@@ -116,7 +116,10 @@ impl WorkspacesTab {
             );
         }
         h_flex()
-            .gap(px(8.0))
+            .max_w_full()
+            .flex_wrap()
+            .gap_x(px(8.0))
+            .gap_y(px(2.0))
             .items_center()
             .child(
                 div()
@@ -259,6 +262,7 @@ impl WorkspacesTab {
                 cx,
             ));
         let control = v_flex()
+            .max_w_full()
             .gap(px(6.0))
             .when(!broadcast, |control| control.child(site).child(email))
             .child(token)

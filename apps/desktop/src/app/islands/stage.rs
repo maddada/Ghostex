@@ -13,7 +13,7 @@ use ghostex_islands_core::{
 };
 use gpui::{
     Bounds, Context, EventEmitter, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, Point, Render, SharedString, Styled as _, Task, Window, div,
+    Pixels, Render, SharedString, Styled as _, Task, WeakEntity, Window, div,
 };
 
 use super::body::Body;
@@ -24,6 +24,7 @@ use super::page_swipe::Asked;
 use super::picture::Pictures;
 use super::pointer::Hold;
 use super::view_menu::ViewRow;
+use crate::GhostexGpuiApp;
 use crate::app::element::GroundCards;
 use crate::app::model::{BrowserFaviconFetchSource, BrowserFaviconImage};
 use crate::app::panel_motion::{panel_motion_duration, panel_motion_pace};
@@ -83,21 +84,6 @@ pub(crate) struct OtherViewAsked(pub(super) ContentId);
 /// A menu row wants the session in a window of its own.
 pub(crate) struct PopOutAsked(pub(super) ContentId);
 
-/// A menu row wants a new view island beside this one.
-pub(crate) struct NewPaneAsked;
-
-/// The three-dot menu button on a chat island's bar was pressed.
-#[derive(Clone)]
-pub(crate) struct ChatMenuAsked {
-    pub(super) tile: TileId,
-    pub(super) content: ContentId,
-    pub(super) both: bool,
-    pub(super) button: Option<Bounds<Pixels>>,
-    pub(super) press: Option<Point<Pixels>>,
-    pub(super) position: Point<Pixels>,
-    pub(super) room: Bounds<Pixels>,
-}
-
 /// The `+` button in a view island's bar wants a new tab added inside that same island.
 pub(crate) struct AddTabAsked(pub(super) TileId);
 
@@ -112,6 +98,8 @@ struct Whereabouts {
 }
 
 pub(crate) struct IslandsStage {
+    /// For the buttons of the app's in a bar (`bar_project`).
+    pub(super) app: WeakEntity<GhostexGpuiApp>,
     pub(crate) scene: Scene,
     pub(super) place: Place,
     pub(super) driver: Driver,
@@ -165,14 +153,13 @@ impl EventEmitter<KeyboardLeft> for IslandsStage {}
 impl EventEmitter<CloseAsked> for IslandsStage {}
 impl EventEmitter<OtherViewAsked> for IslandsStage {}
 impl EventEmitter<PopOutAsked> for IslandsStage {}
-impl EventEmitter<NewPaneAsked> for IslandsStage {}
-impl EventEmitter<ChatMenuAsked> for IslandsStage {}
 impl EventEmitter<PageAsked> for IslandsStage {}
 impl EventEmitter<AddTabAsked> for IslandsStage {}
 
 impl IslandsStage {
-    pub(super) fn new(lanes: Lanes) -> Self {
+    pub(super) fn new(app: WeakEntity<GhostexGpuiApp>, lanes: Lanes) -> Self {
         Self {
+            app,
             scene: Scene::new(lanes),
             place: Place::default(),
             driver: Driver::new(),
@@ -319,8 +306,17 @@ impl IslandsStage {
 
     /// Runs a key's or a button's action. Returns whether it did anything.
     pub(super) fn act(&mut self, action: Action, cx: &mut Context<Self>) -> bool {
+        self.change(|scene| scene.act(action), cx)
+    }
+
+    /// The same on an island that may not have the focus yet.
+    pub(super) fn act_on(&mut self, id: TileId, action: Action, cx: &mut Context<Self>) -> bool {
+        self.change(|scene| scene.act_on(id, action), cx)
+    }
+
+    fn change(&mut self, change: impl FnOnce(&mut Scene) -> bool, cx: &mut Context<Self>) -> bool {
         self.catch_up();
-        let did = self.scene.act(action);
+        let did = change(&mut self.scene);
         if did {
             self.note_change();
             self.nudge(cx);

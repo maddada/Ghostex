@@ -46,8 +46,8 @@ pub(crate) fn your_computers() -> Section {
         "yourComputers",
         "Your computers",
         vec![
-            row("computerMesh", "Your mesh", "Add a computer to your mesh once and it reaches all your others. Each one needs Tailscale."),
-            row("computerMeshAgentAccess", "Agent access", "While it is on for two computers in your mesh, their agents can read, message and start chats on each other."),
+            row("computerMesh", "Your main computer", "Pick one computer. Every computer you connect can then use all the others. Each one needs Tailscale."),
+            row("computerMeshAgentAccess", "Agent access", "While it is on for two of your computers, their agents can read, message and start chats on each other."),
         ],
     )
 }

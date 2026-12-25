@@ -19,14 +19,13 @@ use gpui_component::{Sizable as _, Size as ComponentSize, h_flex, v_flex};
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::Arc;
 
 // Included by path so the native-modal demo, which compiles this file on its own, builds it too.
 #[path = "space_editor_logo.rs"]
 mod space_editor_logo;
-use space_editor_logo::*;
 #[path = "space_editor_logo_input.rs"]
-mod space_editor_logo_input;
+pub(crate) mod space_editor_logo_input;
+use space_editor_logo_input::{PictureField, TakesPicture, other_ways};
 
 /// `APP_MODAL_HOST_SIDEBAR_SPACE_EDITOR_WINDOW_WIDTH`.
 pub(crate) const SPACE_EDITOR_MODAL_WIDTH: f32 = 480.0;
@@ -77,7 +76,7 @@ const PICKER_EMPTY_HEIGHT: f32 = 10.0 + 17.4 + 10.0;
 pub(crate) struct SpaceEditorIcon {
     pub(crate) id: &'static str,
     pub(crate) label: &'static str,
-    asset: &'static str,
+    pub(crate) asset: &'static str,
 }
 
 macro_rules! icon {
@@ -151,6 +150,14 @@ pub(crate) const SPACE_EDITOR_ICONS: [SpaceEditorIcon; 59] = [
     icon!("wand", "Generate", "wand"),
     icon!("world", "Browser", "world"),
 ];
+
+/// The drawing of a project's icon (`ghostex_gx_protocol::PROJECT_ICON_IDS`, these same ids).
+pub(crate) fn project_icon_asset(id: &str) -> Option<&'static str> {
+    SPACE_EDITOR_ICONS
+        .iter()
+        .find(|icon| icon.id == id)
+        .map(|icon| icon.asset)
+}
 
 /// The rows of the Icon dropdown, in order (CDXC:Spaces 2026-12-22 DECISION in gx-protocol
 /// space_icon.rs). Each shows only the controls it needs; the others keep their values.
@@ -270,17 +277,8 @@ pub(crate) struct GpuiSpaceEditorModalWindow {
     newer_icon_source: Option<String>,
     source_select: ModalSelect,
     color: String,
-    /// The uploaded logo (CDXC:Spaces 2026-12-07 in gx-protocol side_state.rs `is_space_logo`)
-    /// and its decoded preview.
-    logo: Option<String>,
-    logo_image: Option<Arc<gpui::Image>>,
-    /// Why the last picture could not become a logo.
-    logo_error: Option<&'static str>,
-    /// The picture being read, checked and shrunk; dropping it cancels that. Saving waits for it, or
-    /// the Space would keep its old logo.
-    logo_load: Option<gpui::Task<()>>,
-    /// The clipboard being read for Ctrl+V, which may turn out to hold no picture.
-    logo_paste: Option<gpui::Task<()>>,
+    /// The uploaded logo.
+    logo: PictureField,
     picker_open: bool,
     picker_search: gpui::Entity<InputState>,
     /// cmdk's `data-selected` row, as an index into the filtered results.
@@ -337,7 +335,7 @@ impl GpuiSpaceEditorModalWindow {
             config.initial_icon.as_deref().unwrap_or_default(),
             config.initial_logo.as_deref(),
         );
-        let mut this = Self {
+        Self {
             host,
             palette: config.palette,
             mode: config.mode,
@@ -352,11 +350,7 @@ impl GpuiSpaceEditorModalWindow {
             color: config
                 .initial_color
                 .unwrap_or_else(|| SPACE_EDITOR_COLORS[0].0.to_string()),
-            logo: None,
-            logo_image: None,
-            logo_error: None,
-            logo_load: None,
-            logo_paste: None,
+            logo: PictureField::new(config.initial_logo),
             picker_open: false,
             picker_search,
             picker_highlight: None,
@@ -365,28 +359,21 @@ impl GpuiSpaceEditorModalWindow {
             fit: ModalFit::new(),
             focus_handle,
             _subscriptions: subscriptions,
-        };
-        this.set_logo(
-            config
-                .initial_logo
-                .filter(|logo| ghostex_gx_protocol::is_space_logo(logo)),
-        );
-        this
+        }
     }
 
-    fn set_logo(&mut self, logo: Option<String>) {
-        self.logo_image = logo
-            .as_deref()
-            .and_then(space_logo_png)
-            .map(|png| Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, png)));
-        self.logo = logo;
+    fn logo_chosen(&self) -> bool {
+        IconSourceRow::of(self.icon_choice) == IconSourceRow::Logo
     }
 
-    fn remove_logo(&mut self, cx: &mut Context<Self>) {
-        self.logo_error = None;
-        self.cancel_logo_load();
-        self.set_logo(None);
-        cx.notify();
+    /// The line under the logo buttons.
+    fn logo_hint(&self) -> String {
+        let ways = other_ways();
+        if self.logo.url.is_some() {
+            format!("To use another picture, {ways}.")
+        } else {
+            format!("Upload a picture, {ways}. Until then, the Space keeps its icon.")
+        }
     }
 
     fn trimmed_name(&self, cx: &App) -> String {
@@ -395,7 +382,7 @@ impl GpuiSpaceEditorModalWindow {
 
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.trimmed_name(cx);
-        if name.is_empty() || self.logo_pending() {
+        if name.is_empty() || self.logo.pending() {
             return;
         }
         let icon = self
@@ -405,11 +392,11 @@ impl GpuiSpaceEditorModalWindow {
             name,
             icon: icon.to_string(),
             color: self.color.clone(),
-            logo: self.logo.clone(),
+            logo: self.logo.url.clone(),
             icon_source: self
                 .newer_icon_source
                 .clone()
-                .or_else(|| self.icon_choice.stored(icon, self.logo.as_deref())),
+                .or_else(|| self.icon_choice.stored(icon, self.logo.url.as_deref())),
         };
         self.close_window_and_send(command, window, cx);
     }
@@ -469,8 +456,7 @@ impl GpuiSpaceEditorModalWindow {
             own,
             first_project: IconSourceRow::ALL[index] == IconSourceRow::FirstProject,
         };
-        self.logo_error = None;
-        self.cancel_logo_load();
+        self.logo.settle();
         self.close_source_menu(cx);
     }
 
@@ -636,7 +622,7 @@ impl GpuiSpaceEditorModalWindow {
                 }
                 self.submit(window, cx);
             }
-            _ if self.paste_logo_key(event, window, cx) => {}
+            _ if self.paste_picture_key(event, window, cx) => {}
             _ => return,
         }
         cx.stop_propagation();
@@ -994,72 +980,13 @@ impl GpuiSpaceEditorModalWindow {
         )
     }
 
-    /// `.space-editor-color-strip`: thirteen 22px round swatches, 8px apart;
-    /// the selected one takes the foreground border and the 2px surface + 3px
-    /// foreground double ring.
     fn render_color_strip(&self, cx: &mut Context<Self>) -> AnyElement {
-        let p = self.palette;
-        let swatch_border = if p.light {
-            modal_rgba(0x000000, 0.24)
-        } else {
-            modal_rgba(0xffffff, 0.16)
-        };
-        let selected_border = if p.light {
-            rgb(0x262626)
-        } else {
-            rgb(0xffffff)
-        };
-        // The light override recolors only the border; the 3px ring stays `#fff` in both appearances.
-        let selected_ring = rgb(0xffffff);
-        h_flex()
-            .w_full()
-            .gap(px(8.0))
-            .children(
-                SPACE_EDITOR_COLORS
-                    .iter()
-                    .enumerate()
-                    .map(|(index, (color, _label))| {
-                        let selected = self.color.eq_ignore_ascii_case(color)
-                            || (is_space_gray(color) && is_space_gray(&self.color));
-                        let fill = parse_hex_color(space_display_color(color, p.light))
-                            .unwrap_or(p.raised);
-                        div()
-                            .id(("space-editor-color-swatch", index))
-                            .flex_shrink_0()
-                            .size(px(22.0))
-                            .rounded_full()
-                            .border_1()
-                            .border_color(hsla(if selected {
-                                selected_border
-                            } else {
-                                swatch_border
-                            }))
-                            .bg(hsla(fill))
-                            .cursor_pointer()
-                            .when(selected, |this| {
-                                this.shadow(vec![
-                                    BoxShadow {
-                                        color: hsla(selected_ring),
-                                        offset: point(px(0.0), px(0.0)),
-                                        blur_radius: px(0.0),
-                                        spread_radius: px(3.0),
-                                        inset: false,
-                                    },
-                                    BoxShadow {
-                                        color: hsla(p.solid_surface),
-                                        offset: point(px(0.0), px(0.0)),
-                                        blur_radius: px(0.0),
-                                        spread_radius: px(2.0),
-                                        inset: false,
-                                    },
-                                ])
-                            })
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                                this.choose_color(color, cx);
-                            }))
-                    }),
-            )
-            .into_any_element()
+        color_strip(
+            &self.palette,
+            &self.color,
+            |this: &mut Self, color, cx| this.choose_color(color, cx),
+            cx,
+        )
     }
 
     /// The three fields as one body column at the form's 20px rhythm, so the
@@ -1077,7 +1004,7 @@ impl GpuiSpaceEditorModalWindow {
                     .child(modal_text_input_with_paste(
                         &p,
                         &self.name,
-                        Self::logo_paste_handler(cx),
+                        Self::picture_paste_handler(cx),
                         window,
                         cx,
                     ))
@@ -1152,7 +1079,7 @@ impl GpuiSpaceEditorModalWindow {
     /// a line that says a picture can be pasted or dropped, or why the last one was refused.
     fn render_logo_controls(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
-        let preview = self.logo_image.clone().map(|image| {
+        let preview = self.logo.image.clone().map(|image| {
             div()
                 .flex_shrink_0()
                 .size(px(MODAL_CONTROL_HEIGHT))
@@ -1168,7 +1095,7 @@ impl GpuiSpaceEditorModalWindow {
         let mut buttons = vec![modal_action_button(
             &p,
             "space-editor-upload-logo",
-            if self.logo.is_some() {
+            if self.logo.url.is_some() {
                 REPLACE_LOGO
             } else {
                 UPLOAD_LOGO
@@ -1176,10 +1103,10 @@ impl GpuiSpaceEditorModalWindow {
             None,
             ModalButtonTone::Neutral,
             false,
-            |this, _window, cx| this.pick_logo(cx),
+            |this, _window, cx| this.pick_picture(UPLOAD_LOGO, cx),
             cx,
         )];
-        if self.logo.is_some() {
+        if self.logo.url.is_some() {
             buttons.push(modal_action_button(
                 &p,
                 "space-editor-remove-logo",
@@ -1187,7 +1114,10 @@ impl GpuiSpaceEditorModalWindow {
                 None,
                 ModalButtonTone::Neutral,
                 false,
-                |this, _window, cx| this.remove_logo(cx),
+                |this, _window, cx| {
+                    this.logo.remove();
+                    cx.notify();
+                },
                 cx,
             ));
         }
@@ -1210,7 +1140,7 @@ impl GpuiSpaceEditorModalWindow {
                     .children(preview)
                     .children(buttons),
             )
-            .child(match self.logo_error {
+            .child(match self.logo.error {
                 Some(error) => self.render_hint(error, true),
                 None => self.render_hint(self.logo_hint(), false),
             })
@@ -1251,11 +1181,98 @@ impl GpuiSpaceEditorModalWindow {
             },
             None,
             ModalButtonTone::Neutral,
-            self.trimmed_name(cx).is_empty() || self.logo_pending(),
+            self.trimmed_name(cx).is_empty() || self.logo.pending(),
             |this, window, cx| this.submit(window, cx),
             cx,
         ));
         modal_footer(buttons)
+    }
+}
+
+/// `.space-editor-color-strip`: thirteen 22px round swatches, 8px apart;
+/// the selected one takes the foreground border and the 2px surface + 3px
+/// foreground double ring.
+pub(crate) fn color_strip<V: 'static>(
+    p: &ModalPalette,
+    chosen: &str,
+    choose: impl Fn(&mut V, &'static str, &mut Context<V>) + Clone + 'static,
+    cx: &mut Context<V>,
+) -> AnyElement {
+    let swatch_border = if p.light {
+        modal_rgba(0x000000, 0.24)
+    } else {
+        modal_rgba(0xffffff, 0.16)
+    };
+    let selected_border = if p.light {
+        rgb(0x262626)
+    } else {
+        rgb(0xffffff)
+    };
+    // The light override recolors only the border; the 3px ring stays `#fff` in both appearances.
+    let selected_ring = rgb(0xffffff);
+    h_flex()
+        .w_full()
+        .gap(px(8.0))
+        .children(
+            SPACE_EDITOR_COLORS
+                .iter()
+                .enumerate()
+                .map(|(index, (color, _label))| {
+                    let selected = chosen.eq_ignore_ascii_case(color)
+                        || (is_space_gray(color) && is_space_gray(chosen));
+                    let fill =
+                        parse_hex_color(space_display_color(color, p.light)).unwrap_or(p.raised);
+                    let choose = choose.clone();
+                    div()
+                        .id(("space-editor-color-swatch", index))
+                        .flex_shrink_0()
+                        .size(px(22.0))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(hsla(if selected {
+                            selected_border
+                        } else {
+                            swatch_border
+                        }))
+                        .bg(hsla(fill))
+                        .cursor_pointer()
+                        .when(selected, |this| {
+                            this.shadow(vec![
+                                BoxShadow {
+                                    color: hsla(selected_ring),
+                                    offset: point(px(0.0), px(0.0)),
+                                    blur_radius: px(0.0),
+                                    spread_radius: px(3.0),
+                                    inset: false,
+                                },
+                                BoxShadow {
+                                    color: hsla(p.solid_surface),
+                                    offset: point(px(0.0), px(0.0)),
+                                    blur_radius: px(0.0),
+                                    spread_radius: px(2.0),
+                                    inset: false,
+                                },
+                            ])
+                        })
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                            choose(this, color, cx);
+                        }))
+                }),
+        )
+        .into_any_element()
+}
+
+impl TakesPicture for GpuiSpaceEditorModalWindow {
+    fn picture(&mut self) -> &mut PictureField {
+        &mut self.logo
+    }
+
+    fn picture_chosen(&self) -> bool {
+        self.logo_chosen()
+    }
+
+    fn typing(&self, window: &Window, cx: &Context<Self>) -> bool {
+        self.name.read(cx).focus_handle(cx).is_focused(window)
     }
 }
 
@@ -1304,7 +1321,7 @@ impl Render for GpuiSpaceEditorModalWindow {
         .when(self.logo_chosen(), |shell| {
             shell.group(DROP_GROUP).on_drop(cx.listener(
                 |this, paths: &ExternalPaths, _window, cx| {
-                    this.drop_logo(paths, cx);
+                    this.drop_picture(paths, cx);
                     cx.stop_propagation();
                 },
             ))

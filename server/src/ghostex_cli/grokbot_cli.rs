@@ -259,6 +259,11 @@ fn key_from_card(
             "Ghostex couldn't show the key card.".to_string(),
         ));
     };
+    if let Some(reply) = outcome.get("reply").and_then(Value::as_str) {
+        return Err(CliError::Other(format!(
+            "No key yet. The user wrote back: {reply}\nThe card is still open. Answer them, then run the same command again."
+        )));
+    }
     let Some(file) = outcome.get("file").and_then(Value::as_str) else {
         return Err(CliError::Other(format!(
             "No key: the card ended {}.",

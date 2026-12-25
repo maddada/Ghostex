@@ -7,10 +7,12 @@
 //! the answer, so closing the app never loses it.
 //! Dismiss all is the exception (`dismiss_all.rs`).
 
+mod approvals;
 mod asked;
 mod dismiss_all;
 mod machines;
 mod run;
+mod secret;
 
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -114,8 +116,15 @@ impl InboxHost {
             return;
         }
         *applied = call;
+        // A secret request is never open again once it was answered.
+        self.leaving.retain(|leaving| {
+            leaving.session.machine != *machine
+                || !leaving.item.starts_with("secret:")
+                || list.as_ref().is_some_and(|list| holds(list, leaving))
+        });
         match list {
-            Some(list) => {
+            Some(mut list) => {
+                approvals::offer(&mut list);
                 self.lists.insert(machine.clone(), list);
             }
             None => {
@@ -311,6 +320,12 @@ impl GhostexGpuiApp {
         undo: Option<String>,
         cx: &mut gpui::Context<Self>,
     ) {
+        let (approvals, answers): (Vec<InboxAnswer>, Vec<InboxAnswer>) = answers
+            .into_iter()
+            .partition(|answer| approvals::is_approval(&answer.command));
+        for answer in approvals {
+            self.gx_store_answer_approval(answer, cx);
+        }
         let host = &mut self.gx_store.inbox;
         let wait = if undo.is_some() { UNDO.as_millis() } else { 0 };
         let mut held = Vec::new();
@@ -536,6 +551,17 @@ impl GhostexGpuiApp {
             }
         }
     }
+}
+
+/// Whether `item` is among the pings of `list`.
+fn holds(list: &Value, item: &InboxItemRef) -> bool {
+    list["projects"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|project| project["projectId"] == item.session.project_id.as_str())
+        .flat_map(|project| project["pings"].as_array().into_iter().flatten())
+        .any(|row| row["id"] == item.item.as_str())
 }
 
 /// Sends one change, and gives the list from after it with its number. A list asked for while the

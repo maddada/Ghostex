@@ -6,7 +6,7 @@ use ghostex_gx_cloud::run_box::{
     boat_resume_request, create_request, grow_disk_request, run_sizes, size_refused,
     stay_awake_request, RunBoxSpec, RunSize, BOAT_AWAKE_SECONDS, DELETE_AFTER_SECONDS,
 };
-use ghostex_gx_cloud::{agent37, boat, instabox};
+use ghostex_gx_cloud::{agent37, agentbox, boat, instabox};
 use ghostex_gx_protocol::cloud_box::{CloudBoxState, CloudProviderId};
 
 use super::super::http::call;
@@ -43,7 +43,9 @@ pub(super) fn ready(
             && run
                 .provider
                 .as_ref()
-                .is_none_or(|wanted| *wanted == row.provider)
+                .map_or(!agentbox::is(&row.provider), |wanted| {
+                    *wanted == row.provider
+                })
     });
     if let Some(row) = had {
         if deleted_before(&row, now_ms() + run.sure_minutes() as i64 * 60_000) {
@@ -146,7 +148,38 @@ impl From<ProviderError> for Refused {
     }
 }
 
+/// A box AgentBox makes in Docker. It costs nothing Ghostex knows of, so no limit holds it back.
+fn make_with_agentbox(
+    paths: &GxserverPaths,
+    run: &Run,
+    provider: &CloudProviderId,
+    say: &dyn Fn(String),
+) -> Answer<(RunBox, Remote)> {
+    let ops = Ops::for_provider(paths, provider).map_err(|error| error.message)?;
+    let (Ops::AgentBox { engine }, Some(place)) = (&ops, agentbox::place(provider)) else {
+        return Err("This isn't an AgentBox box.".to_string());
+    };
+    engine.installed()?;
+    let size = engine.size()?;
+    say(format!(
+        "Starting a box with {} ({}; {}).",
+        place.label(),
+        size.label(),
+        place.price()
+    ));
+    if engine.needs_image() {
+        say(
+            "The first box there gets AgentBox's image, about 3 GB. That can take some minutes."
+                .to_string(),
+        );
+    }
+    make_at(paths, run, provider, size, None, false).map_err(|refused| refused.message)
+}
+
 fn make(paths: &GxserverPaths, run: &Run, say: &dyn Fn(String)) -> Answer<(RunBox, Remote)> {
+    if let Some(provider) = run.provider.as_ref().filter(|wanted| agentbox::is(wanted)) {
+        return make_with_agentbox(paths, run, provider, say);
+    }
     limits::check(paths, true)?;
     let allowed = store::project(paths, &run.project_key)?.unwrap_or_default();
     let mut refusals: Vec<String> = Vec::new();
@@ -240,6 +273,23 @@ fn make_at(
             }
         })
     };
+    let new_row = |provider_box_id: String| RunBox {
+        id: id.clone(),
+        project_key: run.project_key.clone(),
+        project_name: run.project_name.clone(),
+        worktree: run.worktree.clone(),
+        name: run.box_name.clone(),
+        provider: provider.clone(),
+        provider_box_id,
+        size,
+        root: String::new(),
+        have: Default::default(),
+        created_ms: now_ms(),
+        deleted_ms: None,
+        uses: vec![(now_ms(), None)],
+        awake_since_ms: 0,
+        awake_until_ms: awake_from_now(provider),
+    };
     let mut operation = None;
     let provider_box_id = match &ops {
         Ops::Instabox { key } => {
@@ -270,6 +320,18 @@ fn make_at(
                 call(request.clone(), boat::parse_sandbox).map(|machine| machine.provider_box_id)
             })?
         }
+        Ops::AgentBox { engine } => {
+            // Saved first: AgentBox goes on by itself when Ghostex is stopped meanwhile, and a box
+            // with a row is deleted later.
+            store::save_box(paths, &new_row(id.clone()))?;
+            if let Err(message) = engine.make(&id, &size) {
+                if engine.state(&id).is_ok_and(|state| state.is_none()) {
+                    store::change_box(paths, &id, |row| row.deleted_ms = Some(now_ms()))?;
+                }
+                return Err(message.into());
+            }
+            id.clone()
+        }
         Ops::Local { .. } => {
             return Err("Local boxes don't run commands this way."
                 .to_string()
@@ -277,23 +339,7 @@ fn make_at(
         }
     };
     // Saved before anything else can fail: a box nobody knows of keeps costing.
-    let mut row = RunBox {
-        id,
-        project_key: run.project_key.clone(),
-        project_name: run.project_name.clone(),
-        worktree: run.worktree.clone(),
-        name: run.box_name.clone(),
-        provider: provider.clone(),
-        provider_box_id,
-        size,
-        root: String::new(),
-        have: Default::default(),
-        created_ms: now_ms(),
-        deleted_ms: None,
-        uses: vec![(now_ms(), None)],
-        awake_since_ms: 0,
-        awake_until_ms: awake_from_now(provider),
-    };
+    let mut row = new_row(provider_box_id);
     if let Err(error) = store::save_box(paths, &row) {
         let _ = ops.delete(&target(&row));
         return Err(error.into());
@@ -389,7 +435,7 @@ pub(in crate::cloud_boxes) fn drop_provider(
             _ => {}
         }
     }
-    Ok(())
+    super::chat_boxes::forget_provider(paths, provider)
 }
 
 /// Keeps the box awake until `until_ms` with or without this computer, or lets it sleep soon again

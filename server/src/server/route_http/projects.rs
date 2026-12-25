@@ -440,6 +440,12 @@ pub(super) async fn route_projects_http(
                 let mut update = serde_json::Map::new();
                 update.insert("projectId".to_string(), json!(project_id));
                 update.insert("name".to_string(), json!(new_name));
+                if let Some(icon) = crate::project_icon::chosen::identity_icon_renamed(
+                    current.get("identityIcon"),
+                    &new_name,
+                ) {
+                    update.insert("identityIcon".to_string(), icon);
+                }
                 let project = repository.update_project(&update)?;
                 schedule_presentation_project_delta(
                     &state,
@@ -449,6 +455,85 @@ pub(super) async fn route_projects_http(
                     "projectUpdated",
                 )?;
                 Ok(json!({ "project": project, "previousName": previous_name }))
+            },
+        ).await,
+        // The icon a user gives a project (project_icon/chosen.rs), from Edit Project or
+        // `ghostex project-icon`.
+        "/api/setProjectIcon" => handle_domain_http(
+            &state,
+            endpoint.path,
+            request_id,
+            &body_json,
+            |repository, db, params, _| {
+                let project_id = resolve_sidebar_collection_project_id(repository, params)?;
+                let current = repository.get_project(&project_id)?.ok_or_else(|| {
+                    DomainStateError::not_found(format!("Project {project_id} does not exist."))
+                })?;
+                if let Some(owner) = crate::project_icon::chosen::worktree_project(repository, &current)? {
+                    let name = |project: &Value| project["name"].as_str().unwrap_or_default().to_string();
+                    return Err(DomainStateError::bad_request(format!(
+                        "{} is a worktree and shows the icon of its project. Change the icon of {} instead.",
+                        name(&current),
+                        name(&owner),
+                    )));
+                }
+                let icon = crate::project_icon::chosen::identity_icon_with(
+                    current.get("identityIcon"),
+                    params.get("icon").unwrap_or(&Value::Null),
+                    current
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default(),
+                )?;
+                let mut update = serde_json::Map::new();
+                update.insert("projectId".to_string(), json!(project_id));
+                update.insert("identityIcon".to_string(), icon);
+                let project = repository.update_project(&update)?;
+                schedule_presentation_project_delta(
+                    &state,
+                    db,
+                    repository,
+                    &project_id,
+                    "projectUpdated",
+                )?;
+                Ok(json!({ "project": project }))
+            },
+        ).await,
+        // Edit Project's "Found:" line and its Look again: reads the project's folder for its logo
+        // now, not at the next pass, and says which file it is.
+        "/api/findProjectIcon" => handle_domain_http(
+            &state,
+            endpoint.path,
+            request_id,
+            &body_json,
+            |repository, db, params, _| {
+                let project_id = resolve_sidebar_collection_project_id(repository, params)?;
+                let project = repository.get_project(&project_id)?.ok_or_else(|| {
+                    DomainStateError::not_found(format!("Project {project_id} does not exist."))
+                })?;
+                let owner = crate::project_icon::chosen::worktree_project(repository, &project)?;
+                let (source, changed) = crate::project_icon::look_again(&project);
+                if changed {
+                    schedule_presentation_project_delta(
+                        &state,
+                        db,
+                        repository,
+                        &project_id,
+                        "projectUpdated",
+                    )?;
+                }
+                Ok(json!({
+                    "projectId": project_id,
+                    "name": project.get("name"),
+                    "icon": owner
+                        .as_ref()
+                        .unwrap_or(&project)
+                        .get("identityIcon")
+                        .and_then(|icon| icon.get("icon")),
+                    "source": source,
+                    "discoveredIconDataUrl": crate::project_icon::project_icon_key(&project)
+                        .and_then(|path| crate::project_icon::published_project_icon_data_url(&path)),
+                }))
             },
         ).await,
         // A project's extra folders (domain/project_folders.rs): add one, take one out, or swap
