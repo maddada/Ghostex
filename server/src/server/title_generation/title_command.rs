@@ -114,7 +114,6 @@ pub(crate) const BACKGROUND_MODEL_AUTO_NAME_SESSIONS_KEY: &str = "backgroundMode
 pub(crate) const BACKGROUND_MODEL_NAME_BOARD_ITEMS_KEY: &str = "backgroundModelNameBoardItems";
 pub(crate) const BACKGROUND_MODEL_GBOT_MEMORY_KEY: &str = "backgroundModelGbotMemory";
 pub(crate) const BACKGROUND_MODEL_COMMIT_MESSAGES_KEY: &str = "backgroundModelCommitMessages";
-pub(crate) const BACKGROUND_MODEL_FLOW_LANES_KEY: &str = "backgroundModelFlowLanes";
 
 /// Built-in Background model agents in fallback preference order.
 pub(crate) const BACKGROUND_MODEL_FALLBACK_ORDER: [&str; 5] =

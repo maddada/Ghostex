@@ -190,6 +190,10 @@ pub(crate) fn flush_unified_sidebar_write() {
 #[derive(Default)]
 pub(crate) struct UnifiedSidebarHost {
     lanes: BTreeMap<MachineId, MachineLane>,
+    /// A list in `lanes` changed in the update under way.
+    moved: bool,
+    /// This window shows Ghostex Flow, whose strips keep the chats of a computer out of reach.
+    keeps_out_of_reach: bool,
     /// What the header's filter bar keeps.
     pub(crate) filter: UnifiedFilter,
     /// The filter's picks, the open shelves and the folded groups, kept across restarts.
@@ -561,8 +565,8 @@ impl UnifiedSidebarHost {
         worktrees
     }
 
-    /// Brings every machine's list up to date with `changes`. Returns whether any of them moved, or
-    /// a machine came or went. Ghostex Flow's sidebar draws from these too (flow_lanes.rs).
+    /// Brings every machine's list up to date with `changes`, and notes whether any of them moved
+    /// or a machine came or went. Ghostex Flow's strips are worked out from these too (flow_lanes.rs).
     #[allow(clippy::too_many_arguments)]
     pub(super) fn update_lanes(
         &mut self,
@@ -573,7 +577,7 @@ impl UnifiedSidebarHost {
         menu_host: &MenuHost,
         hud: &Arc<Value>,
         now_ms: u64,
-    ) -> bool {
+    ) {
         let known = self.lanes.len();
         self.lanes
             .retain(|machine, _| machines.iter().any(|(id, _)| id == machine));
@@ -635,7 +639,7 @@ impl UnifiedSidebarHost {
             lane.cached_menu_host = Some(menu_host.clone());
             lane.cached_populated = true;
         }
-        moved
+        self.moved |= moved;
     }
 
     /// Every machine's list, for Ghostex Flow's lanes (flow_lanes.rs).
@@ -646,40 +650,6 @@ impl UnifiedSidebarHost {
         self.lanes
             .iter()
             .map(|(machine, lane)| (machine, lane.model.view()))
-    }
-
-    /// The drawn row of a session and the group it is in, from the computer that lists it: its
-    /// coordinator's for a thread on another one, which knows what the thread is doing.
-    #[cfg_attr(ghostex_web, allow(dead_code))]
-    pub(crate) fn drawn_row(
-        &self,
-        row: &ghostex_gx_core::SessionRow,
-    ) -> Option<(Arc<NativeSidebarSession>, Arc<NativeSidebarGroup>)> {
-        let own = row.key.as_ref().map(|key| &key.machine);
-        let held = |own_lane: bool| {
-            self.lanes
-                .iter()
-                .filter(move |(machine, _)| (Some(*machine) == own) == own_lane)
-                .find_map(|(_, lane)| {
-                    let session = lane.cached_sessions.get(&row.sidebar_session_id)?;
-                    let group = lane.cached_session_groups.get(&row.sidebar_session_id)?;
-                    Some((session.clone(), lane.cached_groups.get(group)?.clone()))
-                })
-        };
-        held(false).or_else(|| held(true))
-    }
-
-    /// A project's group on the computer that lists it, without its rows.
-    #[cfg_attr(ghostex_web, allow(dead_code))]
-    pub(super) fn group(&self, group_id: &str) -> Option<&Arc<NativeSidebarGroup>> {
-        let mut lanes = self.lanes.values();
-        lanes.find_map(|lane| lane.cached_groups.get(group_id))
-    }
-
-    /// Lets the lists go; the next update builds them again.
-    #[cfg_attr(ghostex_web, allow(dead_code))]
-    pub(super) fn forget_lanes(&mut self) {
-        self.lanes.clear();
     }
 
     /// Brings every machine's list up to date with `changes` and builds the Unified list.
@@ -696,15 +666,12 @@ impl UnifiedSidebarHost {
         self.ensure_saved_read();
         let store = core.presentation();
         let machines = unified_machines(core, list_inputs);
-        self.update_lanes(
-            core,
-            list_inputs,
-            &machines,
-            changes,
-            menu_host,
-            hud,
-            now_ms,
-        );
+        // With the ones out of reach, whose chats Ghostex Flow keeps in their strips.
+        let all = match self.keeps_out_of_reach {
+            true => flow_machines(core, list_inputs),
+            false => machines.clone(),
+        };
+        self.update_lanes(core, list_inputs, &all, changes, menu_host, hud, now_ms);
 
         if let Some(project_id) = self.pending_project.clone() {
             let views: Vec<&ghostex_gx_core::SidebarView> = machines
@@ -1350,20 +1317,63 @@ impl UnifiedSidebarHost {
 }
 
 impl GhostexGpuiApp {
-    /// The list moved: rebuild the Unified sidebar when it is the one selected, or let it go when
-    /// it is not. `changes` is what the store changed since the previous call.
+    /// The list moved: the Unified sidebar follows, and the strips of Ghostex Flow, which read the
+    /// same list of every computer (flow_lanes.rs). `changes` is what the store changed since the
+    /// previous call.
     pub(crate) fn gx_store_unified_sidebar_changed(
+        &mut self,
+        changes: &ChangeSummary,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.gx_store.unified_sidebar.moved = false;
+        #[cfg(not(ghostex_web))]
+        {
+            self.gx_store.unified_sidebar.keeps_out_of_reach = self.islands_on();
+        }
+        self.gx_store_rebuild_unified_sidebar(changes, cx);
+        #[cfg(not(ghostex_web))]
+        {
+            self.gx_store_read_machine_lists(changes);
+            let moved = self.gx_store.unified_sidebar.moved;
+            self.gx_store_flow_strips_changed(moved, changes, cx);
+        }
+    }
+
+    /// Brings the lists of the computers up to date for Ghostex Flow while the Unified sidebar,
+    /// which does that itself, is not the one selected.
+    #[cfg(not(ghostex_web))]
+    fn gx_store_read_machine_lists(&mut self, changes: &ChangeSummary) {
+        let settings = &self.gx_store.sidebar_list.last_inputs.settings;
+        if !self.islands_on() || settings.unified_sidebar {
+            return;
+        }
+        let Some(hud) = self.gx_store_sidebar_hud() else {
+            self.gx_store.unified_sidebar.lanes.clear();
+            return;
+        };
+        let menu_host = self.gx_store_menu_host();
+        let store = &mut self.gx_store;
+        let inputs = &store.sidebar_list.last_inputs;
+        let machines = flow_machines(&store.core, inputs);
+        store.unified_sidebar.update_lanes(
+            &store.core,
+            inputs,
+            &machines,
+            changes,
+            &menu_host,
+            &hud,
+            super::host::now_ms(),
+        );
+    }
+
+    /// Rebuilds the Unified sidebar when it is the one selected, or lets it go when it is not.
+    fn gx_store_rebuild_unified_sidebar(
         &mut self,
         changes: &ChangeSummary,
         cx: &mut gpui::Context<Self>,
     ) {
         // Read with the Project sidebar selected too: the tray's project chip reads and writes it.
         self.gx_store.unified_sidebar.ensure_saved_read();
-        // Ghostex Flow draws its lanes in place of either sidebar's list (flow_lanes.rs).
-        #[cfg(not(ghostex_web))]
-        if self.gx_store_flow_sidebar_changed(changes, cx) {
-            return;
-        }
         if !self
             .gx_store
             .sidebar_list

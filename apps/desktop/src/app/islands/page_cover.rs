@@ -29,7 +29,6 @@ impl GhostexGpuiApp {
     /// Broadcast mode was turned on or off, or a page allowed.
     pub(crate) fn cover_island_pages(&mut self, cx: &mut Context<Self>) {
         if self.islands_on() {
-            self.islands_list_lone_pages(cx);
             self.islands_reconcile(cx);
         }
     }

@@ -43,7 +43,10 @@ pub(crate) struct ChatSpace {
 /// What a chat's Space is worked out from, as this computer has it now.
 pub(super) struct Here {
     server_id: String,
+    /// Everything saved, for what the Spaces hold.
     document: FlowDocument,
+    /// Where the chats are, as the windows have it (`FlowDocument::for_strips`).
+    strips: FlowDocument,
     places: FlowPlaces,
     /// Each project's key in the lanes; a project whose chats are outside every lane has none.
     keys: HashMap<String, String>,
@@ -90,7 +93,7 @@ pub(super) fn browser_sign_ins(db: &Connection) -> Map<String, Value> {
         return Map::new();
     };
     let sign_ins = |line: FlowChatLine| {
-        let space = here.document.space_of_chat(&line, &here.places)?;
+        let space = here.strips.space_of_chat(&line, &here.places)?;
         let holds = here.document.space_holds(&space, &here.places.spaces);
         super::holds::sign_ins_value(&holds.browser)
     };
@@ -202,6 +205,7 @@ fn read_here(db: &Connection) -> Option<Here> {
     if !document.any_space_holds() {
         return None;
     }
+    let strips = document.for_strips();
     let server_id = crate::identity::read_gxserver_identity(&paths)
         .ok()??
         .server_id;
@@ -228,7 +232,7 @@ fn read_here(db: &Connection) -> Option<Here> {
         at_home,
         mut projects,
     } = DomainRepository::new(db, &server_id)
-        .with_project_metadata(|projects| project_places(projects, &server_id, &document, space_of))
+        .with_project_metadata(|projects| project_places(projects, &server_id, &strips, space_of))
         .ok()?;
     // A project only the other computers have still says which Space its lane is in.
     for (key, space) in crate::settings_sync::synced_project_spaces(db) {
@@ -241,6 +245,7 @@ fn read_here(db: &Connection) -> Option<Here> {
     let mut here = Here {
         server_id,
         document,
+        strips,
         places: FlowPlaces {
             spaces,
             projects,
@@ -366,7 +371,7 @@ impl Here {
     fn own_lanes(&self, db: &Connection) -> HashMap<String, Option<FlowSpaceRef>> {
         let repository = DomainRepository::new(db, &self.server_id);
         let mut found = HashMap::new();
-        for (lane, chat) in self.document.own_lanes() {
+        for (lane, chat) in self.strips.own_lanes() {
             let here = chat
                 .strip_prefix(&self.server_id)
                 .and_then(|chat| chat.strip_prefix(':')?.split_once(':'));
@@ -382,7 +387,7 @@ impl Here {
             let mut line = self.line(db, &session, None);
             // Without its own place it is where it came from.
             line.chats.remove(0);
-            let space = self.document.space_of_chat(&line, &self.places);
+            let space = self.strips.space_of_chat(&line, &self.places);
             found.insert(lane.to_string(), space);
         }
         found
@@ -395,7 +400,7 @@ impl Here {
         made_by: Option<&str>,
     ) -> Option<ChatSpace> {
         let line = self.line(db, session, made_by);
-        let space = self.document.space_of_chat(&line, &self.places)?;
+        let space = self.strips.space_of_chat(&line, &self.places)?;
         let holds = self.document.space_holds(&space, &self.places.spaces);
         Some(ChatSpace { space, holds })
     }

@@ -76,10 +76,6 @@ impl GhostexGpuiApp {
             self.gx_store.session_slot.counters.declined_source += 1;
             return;
         }
-        if self.flow_lanes_listed() {
-            self.gx_store_run_flow_chat_slot(slot_number.into(), cx);
-            return;
-        }
         let started = Instant::now();
         let plan = ghostex_gx_core::session_slot_plan(
             self.gx_store.sidebar_list.view(),

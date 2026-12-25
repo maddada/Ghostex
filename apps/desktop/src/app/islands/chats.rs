@@ -5,7 +5,9 @@
 use std::collections::{BTreeSet, HashMap};
 use std::time::Duration;
 
-use ghostex_gx_core::{MachineId, SessionKey, session_chat_view_unavailable_showing_cloud_pages};
+use ghostex_gx_core::{
+    Intent, MachineId, SessionKey, session_chat_view_unavailable_showing_cloud_pages,
+};
 use ghostex_islands_core::{Content, ContentId, ContentKind};
 use ghostex_settings_catalog::experience::offers_switch_to_terminal_based;
 use gpui::{AppContext as _, Context, Entity, Hsla, SharedString, Window, rgb};
@@ -15,9 +17,7 @@ use super::saved::Listing;
 use super::stage::Face;
 use crate::app::helpers::*;
 use crate::app::model::*;
-use crate::app::native_chat::state::{
-    FlowPillLane, NativeChatConfig, NativeChatEvent, NativeChatView,
-};
+use crate::app::native_chat::state::{NativeChatConfig, NativeChatEvent, NativeChatView};
 use crate::app::native_sidebar::status::{
     APPROVAL_COLOR, ATTENTION_COLOR, QUESTION_COLOR, WORKING_COLOR, background_work_color,
 };
@@ -274,13 +274,11 @@ impl GhostexGpuiApp {
             self.ensure_island_chats(chats, false, cx);
             self.show_popped_out_only(&popped, cx);
         }
-        self.islands_list_lone_pages(cx);
         self.islands.saved = super::saved::to_json(&super::saved::Strip {
             on: self.islands_on(),
             lanes: &stage.read(cx).scene.lanes,
             contents: &self.islands.contents,
             book: &self.islands.lanes,
-            new_chat: &|session| self.gx_store_flow_empty_chat(session),
         });
         self.persist_shell_layout_state();
         cx.notify();
@@ -318,8 +316,13 @@ impl GhostexGpuiApp {
                 self.gx_store_select_opened_session(&key, cx);
                 self.gx_store_persist_remembered_sessions(cx);
             }
+        } else if self.islands.focused.is_some()
+            && let Some(project) = self.islands_project_in_view(cx)
+            && self.gx_store.core.focus().active_project.as_ref() != Some(&project)
+        {
+            // A page or a view is no session, so the sidebar shows whose it is.
+            self.gx_store_focus_intent(Intent::FocusProject { project }, cx);
         }
-        self.gx_store_flow_focus_moved(cx);
         self.navigation_history_sidebar_changed(cx);
         self.islands_hand_over_keyboard();
     }
@@ -373,7 +376,10 @@ impl GhostexGpuiApp {
         let shell_session_id = shell_id(id);
         let config = self.island_chat_config(&session, shell_session_id, cx);
         let view = cx.new(|cx| NativeChatView::new(config, cx));
-        if self.gx_store_flow_chat_leads(&session) {
+        // New coordinator asked for this draft.
+        let row = self.gx_store.core.presentation().session(&session);
+        let coordinates = &self.gx_store.unified_sidebar.carry_coordinator_draft;
+        if row.is_some_and(|row| row.is_draft) && coordinates.replace(false) {
             view.update(cx, |view, _| view.draft_coordinator_mode = true);
         }
         self.host_island_chat(id, &session, view, cx);
@@ -495,39 +501,6 @@ impl GhostexGpuiApp {
                 shown: false,
             },
         );
-        self.name_lane_of_chat(id, cx);
-    }
-
-    /// Tells every chat the lane it is in, for its where pill.
-    pub(super) fn islands_name_lanes(&mut self, cx: &mut Context<Self>) {
-        for id in self.islands.chats.keys().copied().collect::<Vec<_>>() {
-            self.name_lane_of_chat(id, cx);
-        }
-    }
-
-    fn name_lane_of_chat(&self, id: ContentId, cx: &mut Context<Self>) {
-        let Some((chat, session)) = self
-            .islands
-            .chats
-            .get(&id)
-            .zip(self.islands.contents.key(id))
-        else {
-            return;
-        };
-        let list = self.gx_store_flow_list();
-        let lane = self
-            .gx_store_flow_lane_of(session)
-            .flatten()
-            .and_then(|lane| {
-                let lane = list.as_ref()?.lane(&lane)?;
-                let lead = lane.coordinator.as_ref();
-                Some(FlowPillLane {
-                    name: lane.name.clone(),
-                    has_coordinator: lead.is_some_and(|lead| lead.is_coordinator),
-                })
-            });
-        chat.view
-            .update(cx, |view, cx| view.set_flow_lane(lane, cx));
     }
 
     /// An island chat's host action. Most go through the Agents chat's own switch, which resolves

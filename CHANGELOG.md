@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Ghostex Flow has Classic's sidebar, and every project its own strip.** The lanes are gone. The sidebar is the same in both windows, with your projects, groups, menus and dragging. Click a chat to open it in its project's strip, and click a project to go back to what you had open there. Every chat is still there, with its project. Closing an island never closes its chat.
+- **Ghostex Flow's pill names the project.** Above the chat box it shows the computer and the project the chat works in.
 - **Tips on a Live page's top bar can be read.** The page hid most of them, such as the one on the (i) beside Ask for changes. In the Inbox and Catch up, tips no longer cover the button beside them.
 - **A chat's model no longer changes by accident.** Enter could pick the model the mouse was resting on. Now it picks only one you reached with the arrow keys or by typing. The effort, permission and other lists in the message box work the same way.
 - **You see every model change in the chat.** One line says "Model changed from Opus 5.6 to Haiku 5.5", whoever changed it, with a button to go back. In a coordinator's chat it also warns when the new model is too small for the job.

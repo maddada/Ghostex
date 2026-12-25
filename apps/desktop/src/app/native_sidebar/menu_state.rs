@@ -938,12 +938,8 @@ impl SidebarMenuState {
             if let Some(command) = item.get("command") {
                 return Some(command.to_string());
             }
-            let filters = [
-                ghostex_gx_core::SHOW_ONLY_TAGGED_LABEL,
-                ghostex_gx_core::SHOW_ONLY_COMPUTERS_LABEL,
-            ];
             let label = item["label"].as_str().unwrap_or_default();
-            if item["children"].is_array() && filters.contains(&label) {
+            if item["children"].is_array() && label == ghostex_gx_core::SHOW_ONLY_TAGGED_LABEL {
                 return Some(format!("submenu:{label}"));
             }
             order_menu_command(item).map(|command| format!("choice:{command}"))

@@ -106,7 +106,6 @@ impl Scene {
         // A lane out of sight has the focus where it had it.
         let focus = go || (was.had_focus() && in_view != Some(id));
         settle(lane, content, was, focus);
-        lane.waits = false;
         if go {
             self.unfocused = false;
             let at = self.lanes.index(id).unwrap_or_default();

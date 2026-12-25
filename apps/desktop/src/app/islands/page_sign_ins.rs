@@ -54,8 +54,9 @@ impl GhostexGpuiApp {
             return PagePlace::Unseen;
         };
         let lane = self.islands.lanes.flow(lane);
-        match lane.and_then(|lane| self.gx_store_flow_lane_now(lane)) {
-            Some(lane) => PagePlace::Lane(lane),
+        let list = self.gx_store_flow_list();
+        match lane.filter(|lane| list.is_some_and(|list| list.lane(lane).is_some())) {
+            Some(lane) => PagePlace::Lane(lane.to_string()),
             None => PagePlace::Loose,
         }
     }

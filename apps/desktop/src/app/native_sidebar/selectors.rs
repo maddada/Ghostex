@@ -99,9 +99,24 @@ impl GhostexGpuiApp {
                     .into_iter()
                     .flat_map(|row| [gap(row_gap).into_any_element(), row]),
             )
+            .children(self.render_space_panel_here(appearance, window, cx))
             .child(gap(SIDEBAR_TOP_LIST_GAP))
             .children(self.render_native_sidebar_chief(snapshot, appearance, false, cx))
             .into_any_element()
+    }
+
+    /// What the picked Space holds, hanging from the Space row (flow/space_panel_view.rs).
+    pub(super) fn render_space_panel_here(
+        &self,
+        _appearance: &SidebarAppearance,
+        _window: &gpui::Window,
+        _cx: &mut gpui::Context<Self>,
+    ) -> Option<gpui::Div> {
+        #[cfg(not(ghostex_web))]
+        if let Some(panel) = self.render_flow_space_panel(_appearance, _window, _cx) {
+            return Some(div().relative().child(panel));
+        }
+        None
     }
 
     /// The row of the computers (with more than this one, `with_machines`) and the selected
@@ -310,25 +325,11 @@ impl GhostexGpuiApp {
         )
     }
 
-    /// What a tile's dot counts, and whether the open session is in it: of the Space's sessions,
-    /// or of its lanes while the window shows Ghostex Flow.
+    /// What a tile's dot counts, and whether the open session is in it.
     pub(super) fn native_space_tile_state(
         &self,
         space: &NativeSidebarSpace,
     ) -> (super::status::TileCounts, bool) {
-        #[cfg(not(ghostex_web))]
-        {
-            let flow = self.native_sidebar.flow.view.as_ref();
-            if let Some((counts, holds)) = flow.and_then(|view| view.space_tile(&space.id)) {
-                // Its chats are on screen (CDXC:Spaces 2026-10-21 in gx-core assemble.rs).
-                let counts = if space.selected {
-                    Default::default()
-                } else {
-                    counts
-                };
-                return (counts, holds);
-            }
-        }
         (space.tile_counts(), space.contains_active_session)
     }
 
@@ -555,7 +556,7 @@ impl GhostexGpuiApp {
         }
         #[cfg(not(ghostex_web))]
         if self.flow_space_has_panel(space_id) {
-            items.push(json!({"label": "Accounts and connectors", "icon": "key", "command": {"type": "flowMenu", "do": "holds", "space": space_id}}));
+            items.push(json!({"label": "Accounts and connectors", "icon": "key", "command": {"type": "spaceHolds", "space": space_id}}));
         }
         items.push(json!({"label": "New Space", "icon": "plus", "command": {"type": "editSpace"}}));
         // Another workspace's Space shown here hides from this row alone: Hide Here, or Unhide

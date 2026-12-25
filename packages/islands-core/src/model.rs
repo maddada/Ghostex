@@ -152,15 +152,13 @@ pub struct Focus {
 #[derive(Clone, Debug)]
 pub struct Lane {
     pub id: LaneId,
-    /// Empty for a chat of its own, and for a new lane until it is named.
+    /// Empty for what is in none of the app's lanes, and for a lane the app has not named yet.
     pub name: String,
     /// One chat that is in none of the user's lanes.
     ///
     /// CDXC:Islands 2026-12-23 DECISION:
     /// The user on chats without a lane: "Ungrouped, and each chat there has it's own lane until it's dragged into one of the lanes basically". They come after the user's lanes, and one is gone once its chat closes or goes into another lane.
     pub ungrouped: bool,
-    /// Made a moment ago in the overview, so it is here although nothing is open in it yet.
-    pub waits: bool,
     pub columns: Vec<Column>,
     pub focus: Focus,
     /// How far the strip is scrolled where it rests. The scene starts here and keeps it.
@@ -173,7 +171,6 @@ impl Lane {
             id,
             name: String::new(),
             ungrouped: false,
-            waits: false,
             columns: Vec::new(),
             focus: Focus::default(),
             scroll: 0.0,

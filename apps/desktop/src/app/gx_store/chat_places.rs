@@ -1,6 +1,6 @@
 //! Where the user put chats in Ghostex Classic's list: read from this computer's gxserver, handed to
-//! gx-core with the rest of the list's inputs, and changed there. While the window shows Ghostex
-//! Flow its lanes have the same places (flow_lanes.rs) and this rests.
+//! gx-core with the rest of the list's inputs, and changed there. The strips of Ghostex Flow are
+//! worked out from the same places (flow_lanes.rs).
 
 use std::sync::Arc;
 
@@ -60,17 +60,14 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         #[cfg(not(ghostex_web))]
-        {
-            self.gx_store_sign_ins_read(answer, cx);
-            if self.gx_store.flow_lanes.running() {
-                return;
-            }
-        }
+        self.gx_store_sign_ins_read(answer, cx);
         let wire = answer.get("flowLanes");
         let is_newest = self.gx_store.chat_places.request == request;
         if let Some(wire) = wire.filter(|_| is_newest) {
             self.gx_store_set_chat_places(Some(FlowDocument::from_wire(wire)), cx);
         }
+        #[cfg(not(ghostex_web))]
+        self.flow_space_read_accounts(cx);
     }
 
     pub(super) fn gx_store_set_chat_places(
@@ -83,6 +80,8 @@ impl GhostexGpuiApp {
             return;
         }
         host.chat_places = places.map(Arc::new);
+        #[cfg(not(ghostex_web))]
+        self.gx_store_flow_places_changed(cx);
         // The list may be in the middle of being built.
         self.gx_store.sidebar_list.mark_dirty();
         cx.spawn(async move |this, cx| {
@@ -108,10 +107,10 @@ impl GhostexGpuiApp {
         // gxserver's words are Ghostex Flow's, and there are no lanes here.
         let own_line = !matches!(place.lands, SessionPlaceLands::On(_));
         let says = own_line.then(|| ghostex_i18n::tr("On its own line").to_string());
-        self.gx_store_send_chat_place(change, Some((place.row, says)), cx);
+        self.gx_store_send_chat_place(change, Some((Some(place.row), says)), cx);
     }
 
-    fn gx_store_chat_places(&self) -> Option<Arc<FlowDocument>> {
+    pub(super) fn gx_store_chat_places(&self) -> Option<Arc<FlowDocument>> {
         let inputs = &self.gx_store.sidebar_list.last_inputs;
         inputs.host.chat_places.clone()
     }
@@ -121,10 +120,12 @@ impl GhostexGpuiApp {
         self.gx_store_send_chat_place(json!({ "undo": id }), None, cx);
     }
 
-    fn gx_store_send_chat_place(
+    /// `undo_beside`: the change is undone from a notice beside this sidebar row, which says this or
+    /// what gxserver calls the change.
+    pub(super) fn gx_store_send_chat_place(
         &mut self,
         change: Value,
-        undo_beside: Option<(String, Option<String>)>,
+        undo_beside: Option<(Option<String>, Option<String>)>,
         cx: &mut gpui::Context<Self>,
     ) {
         let request = self.gx_store.chat_places.next_request();
@@ -137,7 +138,7 @@ impl GhostexGpuiApp {
                     if let (Some((row, says)), Some(id), Some(said)) =
                         (undo_beside, text("edit"), text("text"))
                     {
-                        this.lanes_undo_record(id, says.unwrap_or(said), Some(row), cx);
+                        this.lanes_undo_record(id, says.unwrap_or(said), row, cx);
                     }
                 }
                 Err(error) => {
@@ -149,7 +150,7 @@ impl GhostexGpuiApp {
         .detach();
     }
 
-    fn gx_store_chat_not_moved(&mut self, reason: &str, cx: &mut gpui::Context<Self>) {
+    pub(super) fn gx_store_chat_not_moved(&mut self, reason: &str, cx: &mut gpui::Context<Self>) {
         self.dispatch_gpui_workspace_action_toast("error", "Couldn't move the chat", reason, cx);
     }
 
@@ -199,17 +200,13 @@ impl GhostexGpuiApp {
     /// A chat's menu with where else it can stand: with another project, on a line of its own, or
     /// back with its own project.
     ///
-    /// CDXC:Sidebar 2026-12-24 WHY: Move to project, the row above, really moves the chat, and these only change where it stands. So they are a part of the menu of their own and the page of projects says it. Ghostex Flow has Move to lane instead.
+    /// CDXC:Sidebar 2026-12-24 WHY: Move to project, the row above, really moves the chat, and these only change where it stands. So they are a part of the menu of their own and the page of projects says it.
     /// SEE-ALSO: apps/mobile/app/src/contract/chatPlaces.ts and the phone's long press.
     pub(crate) fn gx_store_with_place_rows(
         &self,
         session_id: &str,
         mut rows: Vec<Value>,
     ) -> Vec<Value> {
-        #[cfg(not(ghostex_web))]
-        if self.gx_store.flow_lanes.running() {
-            return rows;
-        }
         if rows.is_empty() {
             return rows;
         }
