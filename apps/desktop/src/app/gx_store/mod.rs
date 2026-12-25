@@ -71,7 +71,7 @@ mod computer_icons;
 #[cfg(all(target_os = "windows", not(ghostex_web)))]
 pub(crate) mod computer_input_report;
 pub(crate) mod computer_presence;
-mod coordinator_actions;
+pub(crate) mod coordinator_actions;
 mod create;
 mod custom_tags_sync;
 mod default_agent;

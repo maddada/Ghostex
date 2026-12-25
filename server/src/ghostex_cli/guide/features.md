@@ -12367,7 +12367,7 @@ Flow has no Start, Open and Commit buttons yet; commit from **Changes**. An Acti
 hotkey opens as a terminal in the strip, beside the island you are in, with the Action's name. Start
 it again and it starts over in that same terminal; close the terminal and it ends. A web page that an
 Action opens comes beside your chats. **Run in terminal**
-in a chat opens a new terminal beside it too.
+in a chat uses a terminal of the strip that is not busy, or opens a new one beside the chat.
 
 **New pane** in the sidebar, or in the right-click menu of an island's bar, opens a view island next to your chats where you can
 pick what Classic offers for the project: Files, Changes, Project Board, Automate, VS Code, Canvas,
