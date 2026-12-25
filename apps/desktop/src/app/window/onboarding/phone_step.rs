@@ -1,8 +1,8 @@
 //! Ghostex on your phone: a picture of the phone app beside the computer, Get the app… and the
-//! download sheet (a QR code for the App Store or Google Play, both links, Done and Pair…).
+//! download sheet (a QR code for the App Store or Google Play, both links, Done and Pair).
 //!
 //! CDXC:Onboarding 2026-12-25 DECISION:
-//! User, on the reference flow page (steps 9 and 10, keep): the phone gets a step of its own, as the reference's "Install on iOS and iPadOS" step, with a sheet whose QR code downloads the app; an iPhone / Android switch picks what the code opens. Pair… queues Connect a phone to open as soon as setup closes (only one app dialog can be open at a time, so it cannot open over setup). On 2026-12-25: "Both iOS and Android are on the Play Store and App Store already, so please change it", so Android's code and link open Google Play; this supersedes the 2026-12-10 choice of the APK from GitHub, made while the app was not on Google Play. The APK link stays on the website.
+//! User, on the reference flow page (steps 9 and 10, keep): the phone gets a step of its own, as the reference's "Install on iOS and iPadOS" step, with a sheet whose QR code downloads the app; an iPhone / Android switch picks what the code opens. Pair queues Connect a phone to open as soon as setup closes (only one app dialog can be open at a time, so it cannot open over setup). On 2026-12-25: "Both iOS and Android are on the Play Store and App Store already, so please change it", so Android's code and link open Google Play; this supersedes the 2026-12-10 choice of the APK from GitHub, made while the app was not on Google Play. The APK link stays on the website.
 use super::super::connect_device_modal::{GHOSTEX_ANDROID_INSTALL_URL, GHOSTEX_IPHONE_INSTALL_URL};
 use super::super::native_modal_kit::words::tr_text;
 use super::super::native_modal_kit::{
@@ -42,7 +42,7 @@ impl GpuiOnboardingWindow {
         cx.notify();
     }
 
-    /// Pair…: Connect a phone opens once setup closes; setup goes on to You're all set.
+    /// Pair: Connect a phone opens once setup closes; setup goes on to You're all set.
     fn pair_phone(&mut self, cx: &mut Context<Self>) {
         self.phone_queued = true;
         self.phone.sheet_open = false;
@@ -142,40 +142,42 @@ impl GpuiOnboardingWindow {
             .rounded(px(16.0))
             .bg(hsla(gpui::rgb(0xffffff)))
             .child(qr_code(grid.as_ref(), QR_SIZE));
-        let stores = div()
-            .flex()
-            .items_center()
-            .gap(px(4.0))
-            .text_size(px(13.0))
-            .text_color(hsla(p.muted))
-            .child(tr_text("Or get it on"))
-            .child(ui::link_button(
-                &p,
-                "onboarding-phone-app-store",
-                "the App Store",
-                bind_press(cx, |this: &mut Self, _, cx| {
-                    this.send(
-                        OnboardingCommand::OpenExternalUrl(GHOSTEX_IPHONE_INSTALL_URL.to_string()),
-                        cx,
-                    )
-                }),
-            ))
-            .child(tr_text("or"))
-            .child(ui::link_button(
-                &p,
-                "onboarding-phone-google-play",
-                "Google Play",
-                bind_press(cx, |this: &mut Self, _, cx| {
-                    this.send(
-                        OnboardingCommand::OpenExternalUrl(GHOSTEX_ANDROID_INSTALL_URL.to_string()),
-                        cx,
-                    )
-                }),
-            ));
+        let stores = ui::link_sentence(
+            &p,
+            ghostex_i18n::tr("Or get it on {app_store} or {google_play}"),
+            vec![
+                ui::SentenceLink {
+                    place: "app_store",
+                    id: "onboarding-phone-app-store",
+                    label: "the App Store",
+                    press: bind_press(cx, |this: &mut Self, _, cx| {
+                        this.send(
+                            OnboardingCommand::OpenExternalUrl(
+                                GHOSTEX_IPHONE_INSTALL_URL.to_string(),
+                            ),
+                            cx,
+                        )
+                    }),
+                },
+                ui::SentenceLink {
+                    place: "google_play",
+                    id: "onboarding-phone-google-play",
+                    label: "Google Play",
+                    press: bind_press(cx, |this: &mut Self, _, cx| {
+                        this.send(
+                            OnboardingCommand::OpenExternalUrl(
+                                GHOSTEX_ANDROID_INSTALL_URL.to_string(),
+                            ),
+                            cx,
+                        )
+                    }),
+                },
+            ],
+        );
         let pair = ui::big_button(
             &p,
             "onboarding-phone-pair",
-            "Pair…",
+            "Pair",
             ModalButtonTone::Neutral,
             false,
             false,
@@ -211,7 +213,7 @@ impl GpuiOnboardingWindow {
             .child(
                 ui::subtitle(
                     &p,
-                    "Point your phone's camera at this code to get the app. Then press Pair… to connect your phone.",
+                    "Point your phone's camera at this code to get the app. Then press Pair to connect your phone.",
                 )
                 .max_w(px(360.0)),
             )

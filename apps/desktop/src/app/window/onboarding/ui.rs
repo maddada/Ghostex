@@ -376,6 +376,66 @@ pub(super) fn link_button(
         .into_any_element()
 }
 
+/// A link inside [`link_sentence`].
+pub(super) struct SentenceLink {
+    /// Its `{place}` in the sentence, without the braces.
+    pub(super) place: &'static str,
+    pub(super) id: &'static str,
+    pub(super) label: &'static str,
+    pub(super) press: BoundPress,
+}
+
+/// One centred sentence with links in it, wrapping between words like plain text. `sentence` is the
+/// already translated text with a `{place}` for each link; the only space around a link is the one
+/// written there.
+pub(super) fn link_sentence(p: &ModalPalette, sentence: &str, links: Vec<SentenceLink>) -> Div {
+    let ring = p.focus_border;
+    let mut row = div()
+        .flex()
+        .flex_wrap()
+        .justify_center()
+        .text_size(px(13.0))
+        .line_height(px(19.0))
+        .text_color(hsla(p.muted));
+    // A flex item drops the ordinary space at its end, so each word keeps a no-break one.
+    let words = |mut row: Div, text: &str| {
+        for word in text.split_inclusive(' ') {
+            row = row.child(word.replace(' ', "\u{a0}"));
+        }
+        row
+    };
+    let mut links = links;
+    let mut rest = sentence;
+    while let Some((at, index)) = links
+        .iter()
+        .enumerate()
+        .filter_map(|(index, link)| Some((rest.find(&format!("{{{}}}", link.place))?, index)))
+        .min()
+    {
+        let link = links.remove(index);
+        row = words(row, &rest[..at]);
+        rest = &rest[at + link.place.len() + 2..];
+        let label = tr_text(link.label);
+        row = row.child(
+            div()
+                .id(link.id)
+                .role(gpui::Role::Link)
+                .aria_label(label.clone())
+                .flex_none()
+                .rounded(px(3.0))
+                .text_color(hsla(p.foreground))
+                .cursor_pointer()
+                .hover(|this| this.underline())
+                .focusable()
+                .tab_stop(true)
+                .focus_visible(move |this| this.shadow(ui_focus_ring_inset(ring)))
+                .on_bound_press(link.press)
+                .child(label),
+        );
+    }
+    words(row, rest)
+}
+
 /// A turning loader icon.
 pub(super) fn spinner(color: gpui::Rgba, size: f32) -> AnyElement {
     modal_icon(ICON_LOADER, size, color)

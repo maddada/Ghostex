@@ -89,7 +89,7 @@ pub(crate) enum FinishTarget {
 /// What setup queued for after it closes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct AfterSetup {
-    /// Pair… on the phone step: the Connect a Device window opens as soon as setup closes.
+    /// Pair on the phone step: the Connect a Device window opens as soon as setup closes.
     pub(crate) pair_phone: bool,
 }
 
@@ -257,7 +257,7 @@ pub(crate) struct GpuiOnboardingWindow {
     integrations: integrations::IntegrationsState,
     chats: migrate::ChatsState,
     phone: phone_step::PhoneState,
-    /// Pair… on the phone step's sheet: Connect a Device opens once setup closes.
+    /// Pair on the phone step's sheet: Connect a Device opens once setup closes.
     phone_queued: bool,
     notice: Option<Notice>,
     closed: bool,
