@@ -6,8 +6,9 @@ use std::collections::HashSet;
 use std::sync::OnceLock;
 
 use ghostex_settings_catalog::{
-    availability, built_in_extensions, extra_pages, general_navigation, general_sections, Platform,
-    Section, DEVICES_PAGES, GENERAL_GROUPS,
+    availability, built_in_extensions, default_value, extra_pages, general_navigation,
+    general_sections, power_user_flags, reset_value, Platform, Section, DEVICES_PAGES,
+    GENERAL_GROUPS, J,
 };
 use serde_json::Value;
 
@@ -126,11 +127,22 @@ fn catalog(platform: HotkeyPlatform) -> &'static [SettingName] {
 /// The settings and pages Settings shows now, pages first.
 pub(crate) fn shown_settings(data: &QuickAccessData) -> Vec<&'static SettingName> {
     let settings = data.settings();
-    let flag = |key: &str| settings[key].as_bool();
-    let read = |key: &str| match &settings[key] {
+    // A setting that was never saved holds its default, as in Settings.
+    let value = |key: &str| match &settings[key] {
+        Value::Null => default_value(key).map_or(Value::Null, J::to_value),
+        saved => saved.clone(),
+    };
+    let flag = |key: &str| value(key).as_bool();
+    let read = |key: &str| match value(key) {
         Value::Null => None,
-        Value::String(text) => Some(text.clone()),
+        Value::String(text) => Some(text),
         other => Some(other.to_string()),
+    };
+    let is_modified = |key: &str| {
+        reset_value(key).is_some_and(|default| match (value(key), default.to_value()) {
+            (Value::Number(saved), Value::Number(default)) => saved.as_f64() != default.as_f64(),
+            (saved, default) => saved != default,
+        })
     };
     let platform = match data.platform() {
         HotkeyPlatform::Mac => Platform::MacOs,
@@ -141,6 +153,24 @@ pub(crate) fn shown_settings(data: &QuickAccessData) -> Vec<&'static SettingName
         .into_iter()
         .collect();
     hidden.extend(availability::hidden_row_keys(platform, read));
+    // SEE-ALSO: `refresh_search` in apps/desktop/src/app/window/settings_modal/store.rs, which
+    // hides the same rows from the Settings search a row found here opens.
+    hidden.extend(
+        power_user_flags::hidden_keys(
+            power_user_flags::level_is_advanced(&value),
+            platform,
+            &is_modified,
+            &read,
+        )
+        .into_iter()
+        .filter(|key| !power_user_flags::found_by_search(key)),
+    );
+    if flag("keepAwakeAlways") == Some(true) && flag("keepAwakePreventLidSleep") != Some(true) {
+        hidden.insert("keepAwakeWhileWorkingSessions");
+    }
+    if flag("keepAwakeScreenUnlocked") == Some(true) {
+        hidden.insert("keepAwakeAllowDisplaySleep");
+    }
     let mut hidden_pages: HashSet<&'static str> = HashSet::new();
     let mut shown_pages: HashSet<&'static str> = HashSet::new();
     catalog(data.platform())
