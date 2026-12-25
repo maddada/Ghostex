@@ -125,7 +125,7 @@ impl GhostexGpuiApp {
                                 .coordinator_parent
                                 .as_ref()
                                 .map(|parent| parent.to_sidebar_session_id()),
-                            own: row.is_users_own() && !row.is_worker(),
+                            own: row.is_users_own(),
                         })
                         .collect(),
                 });

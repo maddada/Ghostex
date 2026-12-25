@@ -920,14 +920,12 @@ impl SessionRow {
     /// The user started it themselves: not a coordinator's thread on any computer, and not a session
     /// that an agent opened. Lists the user picks a chat from show only these.
     ///
-    /// CDXC:Coordinators 2026-12-05 DECISION: User (Q575): "we need to make sure that workers aren't shown in "closed sessions" list or when searching for a session they need to be fully ignored since they aren't launched by the user themselves". A coordinator is the user's own: they start it.
+    /// CDXC:Coordinators 2026-12-05 DECISION: User (Q575): "we need to make sure that workers aren't shown in "closed sessions" list or when searching for a session they need to be fully ignored since they aren't launched by the user themselves". On 2026-12-26: "Only top-level coordinators and sessions". So a coordinator is the user's own unless it stands under another one. `started_by_coordinator` says nothing about it: a handover starts the new top-level coordinator that way.
     /// SEE-ALSO: server/src/coordinators/user_lists.rs (`ThreadSessions`, the same rule for the lists gxserver makes).
     pub fn is_users_own(&self) -> bool {
         !self.is_borrowed_thread()
-            && (self.is_coordinator
-                || !(self.stays_under_coordinator()
-                    || self.started_by_coordinator
-                    || self.is_subworker))
+            && !self.stays_under_coordinator()
+            && (self.is_coordinator || !(self.started_by_coordinator || self.is_subworker))
     }
 
     /// A worker that counts as working for its coordinator's yellow dot (`crew_working_dot`): its
