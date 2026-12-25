@@ -40,8 +40,8 @@ pub(crate) use api::{
     ghostex_item_open, handle_needs_you_request_with_window, highest_tag, hold_tags,
     insert_needs_you, needs_you_identity, require_writer, reserve_tag, route_board_answer,
     settle_chat_answers, settle_done_statuses_for_page, todo_pill_answers, todo_question,
-    todo_tag_state, todo_tags, turn_ended, update_ghostex_item, withdraw_todos_with,
-    GhostexQuestion, StatusNoteExtras,
+    todo_tag_state, todo_tags, turn_ended, update_ghostex_item, update_ghostex_question,
+    withdraw_todos_with, GhostexQuestion, StatusNoteExtras,
 };
 pub use review::what_to_check as review_what_to_check;
 pub(crate) use review::{

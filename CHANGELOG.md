@@ -4,6 +4,7 @@
 
 - **Files and Changes in Ghostex Flow follow the chat you are in.** They showed the project selected in Ghostex Classic's sidebar. The Project Board and Automate follow it too.
 - **The pink dot goes when you answer from the Inbox or Catch up.** On a chat you had open before, it stayed until you opened that chat again.
+- **"After your approval" work starts only on a clear yes.** After No, Skip, "Not yet" or a yes with a condition, a coordinator's work now waits on one quiet Inbox card, **Work waits for your yes**. Press **Start** there when you want it. Other answers, like picking a colour or pressing Done, start nothing.
 
 ## 14.2.0 - 2026-12-25
 
