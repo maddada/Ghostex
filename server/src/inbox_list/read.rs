@@ -157,11 +157,14 @@ fn print_of(
     let pages = crate::session_chat_resources::frame_index(db, project_id, session_id);
     let waiting = |page: &Value| page["kind"] == "page" && page["status"] == "waiting";
     let page = pages.iter().any(waiting);
-    if !(approval || questions || todos || page || coordinator) {
+    // Its own, and those of the threads that show theirs here.
+    let secrets = !crate::secret_requests::list_for_session(project_id, session_id).is_empty();
+    if !(approval || questions || todos || page || coordinator || secrets) {
         return None;
     }
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     (approval, questions).hash(&mut hasher);
+    crate::secret_requests::secret_requests_identity(project_id, session_id).hash(&mut hasher);
     // Every field the user's own marks and the agent's questions are kept in.
     for (name, value) in runtime.as_object().into_iter().flatten() {
         if name.starts_with("sessionChat") || name == crate::session_needs_you::RUNTIME_KEY {
@@ -203,7 +206,9 @@ pub(crate) async fn chat_of(
         "/api/readSessionChat".to_string(),
         uuid::Uuid::new_v4().to_string(),
         &body,
-        false,
+        // As the user reads it, so a secret request says it can be written back about. Whoever is
+        // answering is checked when the answer comes (`answerSecretRequest`).
+        true,
         false,
     ))
     .await;
@@ -447,6 +452,20 @@ fn grouped(
     marks
         .refused
         .retain(|_, (at, _)| at.elapsed() < REFUSAL_SHOWN);
+    // Where a request is listed under the thread that asked: in the chat it is forwarded to.
+    let mut forwarded: Vec<(&str, &str)> = Vec::new();
+    for seen in seen {
+        let items = kept.get(&seen.key).and_then(|kept| kept.items.as_ref());
+        for item in items
+            .and_then(|items| items["pings"].as_array())
+            .into_iter()
+            .flatten()
+        {
+            if item["secret"]["forwarded"] == true {
+                forwarded.push((&seen.key.0, text(item, "id")));
+            }
+        }
+    }
     let mut count = 0;
     let mut listed = Vec::new();
     for (project_id, name) in projects {
@@ -488,12 +507,24 @@ fn grouped(
             }
         }
         pings.extend(own.remove(project_id).unwrap_or_default());
+        // A linked session keeps its own rows here, and its request shows in its Lead's chat too,
+        // maybe in another project: only that row stays, unless its project is not looked at.
+        pings.retain(|item| {
+            item["kind"] != "secret"
+                || item["secret"]["forwarded"] == true
+                || !forwarded.iter().any(|(project, id)| {
+                    *id == text(item, "id")
+                        && (project == project_id
+                            || projects.iter().any(|(listed, _)| listed == project)
+                                && !choice.muted.contains(*project)
+                                && !choice.left_out.contains(*project))
+                })
+        });
         let known = muted || left_out;
         if pings.is_empty() && finished.is_empty() && snoozed.is_empty() && !known {
             continue;
         }
-        // What waits now first (an approval names no time), then the newest.
-        pings.sort_by_key(|item| std::cmp::Reverse(item["at"].as_i64().unwrap_or(i64::MAX)));
+        pings.sort_by_key(ping_order);
         finished.sort_by_key(|item| std::cmp::Reverse(item["at"].as_i64().unwrap_or(0)));
         let unread = pings.iter().filter(|item| item["unread"] == true).count();
         if !known {
@@ -511,6 +542,19 @@ fn grouped(
         }));
     }
     json!({ "projects": listed, "count": count })
+}
+
+/// Secret requests first, the oldest of them first, as the chat's own Pings has them; then what
+/// waits now (an approval names no time), then the newest.
+fn ping_order(item: &Value) -> (bool, i64) {
+    let at = item["at"].as_i64();
+    let secret = item["kind"] == "secret";
+    let order = if secret {
+        at.unwrap_or(0)
+    } else {
+        at.map_or(i64::MIN, |at| -at)
+    };
+    (!secret, order)
 }
 
 /// What a row offered when it was shown, sent back with the answer to it.

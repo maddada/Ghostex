@@ -350,7 +350,8 @@ impl InboxRun {
             entry.urgent && self.entries.len() > 1 && !self.is_off(&entry.project)
         };
         let mut sections = Vec::new();
-        let stopped: Vec<_> = self.entries.iter().filter(|entry| urgent(entry)).collect();
+        let mut stopped: Vec<_> = self.entries.iter().filter(|entry| urgent(entry)).collect();
+        stopped.sort_by_key(|entry| crate::inbox_list::secrets_first(&entry.row));
         if !stopped.is_empty() {
             sections.push(InboxRunSection {
                 project: None,
@@ -721,6 +722,26 @@ impl InboxRun {
             });
             entry.leaving = true;
         }
+        if here {
+            self.undo = None;
+            self.advance();
+        }
+    }
+
+    /// A secret request was saved or declined from here: for good, so it has no Undo. The list can
+    /// have dropped it before this was known, and the reader can have gone on with Later.
+    pub fn secret_settled(&mut self, key: &str) {
+        let here = self.current_keys().iter().any(|on| on == key);
+        let Some(entry) = self
+            .entries
+            .iter_mut()
+            .find(|entry| entry.key == key && !entry.mark.is_some_and(InboxMark::settles))
+        else {
+            return;
+        };
+        entry.mark = Some(InboxMark::Answered);
+        entry.gone = false;
+        entry.leaving = true;
         if here {
             self.undo = None;
             self.advance();

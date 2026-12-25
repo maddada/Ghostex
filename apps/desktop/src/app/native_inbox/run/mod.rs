@@ -16,6 +16,7 @@ mod live_page;
 #[path = "live_page_web.rs"]
 mod live_page;
 mod parts;
+mod secret;
 
 use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap};
@@ -76,6 +77,8 @@ pub(in crate::app::native_inbox) struct RunView {
     shown: Option<(InboxRunPhase, Option<InboxStepId>)>,
     came: Option<Instant>,
     reply: Option<ReplyBox>,
+    /// The private field of the secret request on screen.
+    secret: Option<secret::SecretBox>,
     /// The words of a reply that was put aside, by its item.
     drafts: HashMap<String, String>,
     /// The answers ticked where several can be.
@@ -333,8 +336,12 @@ impl InboxPage {
         self.run_view.came = Some(Instant::now());
         self.run_view.ticks.clear();
         self.run_view.reveal.set(true);
+        self.run_view.secret = None;
         self.take_keyboard_after_draw(window, cx);
-        cx.defer_in(window, |this, window, cx| this.start_writing(window, cx));
+        cx.defer_in(window, |this, window, cx| {
+            this.open_run_secret(window, cx);
+            this.start_writing(window, cx)
+        });
     }
 
     /// Reply or Ask for changes from a row's menu: the item is on screen now, so its box opens.
@@ -408,7 +415,10 @@ impl InboxPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.reply_has_keyboard(window, cx) && !self.live_page_types(window, cx) {
+        if !self.reply_has_keyboard(window, cx)
+            && !self.secret_has_keyboard(window, cx)
+            && !self.live_page_types(window, cx)
+        {
             window.focus(&self.focus, cx);
         }
     }
@@ -532,6 +542,15 @@ impl InboxPage {
             }
             return false;
         }
+        // Everything typed in the private field is the secret's. Escape gives the keys back.
+        if self.secret_has_keyboard(window, cx) {
+            if keys.key == "escape" && plain {
+                self.take_keyboard(window, cx);
+                cx.notify();
+                return true;
+            }
+            return false;
+        }
         if let Some(took) = self.live_page_key(event, window, cx) {
             return took;
         }
@@ -620,7 +639,7 @@ impl InboxPage {
         if row["busy"] == true {
             return false;
         }
-        if bound("catchUpReply", keys) && row["reply"].is_object() {
+        if bound("catchUpReply", keys) && secret::takes_reply(&row) {
             self.open_run_reply(&on, window, cx);
             return true;
         }
@@ -702,6 +721,7 @@ fn kind_label(row: &Value) -> &'static str {
         InboxPart::Finished => "Finished",
         InboxPart::Page => "Live page",
         InboxPart::Quick => match text(row, "kind") {
+            "secret" => "Secret request",
             "approval" => "Approval",
             "todo" => "To-do",
             "blocked" => "Blocked",

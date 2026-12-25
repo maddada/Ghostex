@@ -173,7 +173,8 @@ impl NativeChatView {
     /// CDXC:SessionChat 2026-12-25 DECISION:
     /// User: "Show the numbers only when they work. No number stands there while the box has the keyboard. Nothing can be answered by accident." The question card and a terminal question's numbered rows share it; the place of the number stays free, so no row moves when it comes back.
     pub(super) fn number_keys_answer(&self, window: &Window, cx: &gpui::App) -> bool {
-        !self.chat_text_field_focused(window, cx)
+        // While a secret request waits, a digit goes to its private field (`secret_card_key`).
+        !self.secret_request_open() && !self.chat_text_field_focused(window, cx)
     }
 
     pub(super) fn composer_bound_key(
@@ -275,7 +276,12 @@ impl NativeChatView {
                 .chain(self.note_input.iter())
                 .chain(self.form_inputs.values().map(|entry| &entry.input))
                 .chain(self.board.topic_edit.iter().map(|(input, _)| input))
-                .any(|input| input.read(cx).focus_handle(cx).is_focused(window));
+                .any(|input| input.read(cx).focus_handle(cx).is_focused(window))
+            // Everything but Escape typed in a private field is the secret's.
+            || event.keystroke.key != "escape"
+                && self
+                    .secret_fields()
+                    .any(|input| input.focus_handle(cx).is_focused(window));
         if !draft_typed && !other_field_focused && self.inbox_catch_up_key_down(event, window, cx) {
             cx.stop_propagation();
             window.prevent_default();
@@ -903,7 +909,7 @@ impl NativeChatView {
             cx.notify();
             return false;
         }
-        let limit = dock["limit"].as_u64().unwrap_or(4) as usize;
+        let limit = super::work_cards::dock_limit(dock, &rows);
         let visible_count = if self.expanded.contains("dock-rows:all") {
             rows.len()
         } else {
@@ -944,7 +950,7 @@ impl NativeChatView {
         // The rows as drawn, held in place while the pointer is over the list (inbox_hold.rs).
         let rows = self.inbox_rows_shown().0;
         let dock = &self.snapshot["workDock"];
-        let limit = dock["limit"].as_u64().unwrap_or(4) as usize;
+        let limit = super::work_cards::dock_limit(dock, &rows);
         let visible_count = if self.expanded.contains("dock-rows:all") {
             rows.len()
         } else {
@@ -966,6 +972,9 @@ impl NativeChatView {
         }
         let row = &rows[index];
         if action_id == "inboxOpenItem" {
+            if self.focus_secret_row(row, window, cx) {
+                return true;
+            }
             let key = row["key"].as_str().unwrap_or_default().to_string();
             if row["open"].is_object() {
                 self.open_work_target(row["open"].clone(), window, cx);
