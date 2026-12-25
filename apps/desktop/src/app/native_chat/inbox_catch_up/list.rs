@@ -59,6 +59,7 @@ impl NativeChatView {
                         header.child(div().flex_1()).child(dock_header_all_button(
                             id,
                             text(&section["readAll"], "label"),
+                            &text(&section["readAll"], "hint"),
                             command,
                             p,
                             cx,

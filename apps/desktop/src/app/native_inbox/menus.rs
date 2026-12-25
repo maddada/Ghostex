@@ -2,6 +2,7 @@
 //! project's and the whole Inbox's ⋯, and which projects the Inbox shows. Their rows come back as `inboxMenu` commands
 //! (native_sidebar/actions.rs).
 
+use ghostex_gx_chat_core::extras::inbox_hints::PINGS_READ;
 use ghostex_gx_core::{InboxList, InboxMark, InboxProject, InboxStepId, MachineId, SessionKey};
 use gpui::{
     AnyElement, Bounds, Context, InteractiveElement as _, IntoElement as _,
@@ -228,20 +229,20 @@ fn sweep_rows<'a>(
     projects: impl Iterator<Item = &'a InboxProject> + Clone,
     of: Value,
 ) -> Vec<Value> {
-    let row = |label: &str, icon: &str, mut command: Value| {
+    let row = |label: &str, icon: &str, hint: &str, mut command: Value| {
         if let (Some(command), Some(of)) = (command.as_object_mut(), of.as_object()) {
             command.extend(of.clone());
         }
-        json!({ "label": label, "icon": icon, "command": command })
+        json!({ "label": label, "icon": icon, "tooltip": hint, "command": command })
     };
     let read = projects.clone().any(can_read_pings).then(|| {
         let command = json!({ "type": "inboxMenu", "op": "readPings" });
-        row("Mark all pings as read", "mail-opened", command)
+        row("Mark all pings as read", "mail-opened", PINGS_READ, command)
     });
     let sweeps = offered(projects).into_iter().map(|sweep| {
         let (label, icon) = sweep.menu_row();
         let command = json!({ "type": "inboxMenu", "op": "sweep", "sweep": sweep.name() });
-        row(label, icon, command)
+        row(label, icon, sweep.hint(), command)
     });
     read.into_iter().chain(sweeps).collect()
 }

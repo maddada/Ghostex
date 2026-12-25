@@ -15,7 +15,7 @@ use super::menus::{PROJECTS_MENU, all_menu, project_menu, projects_menu};
 use super::motion::{Rows, Side, SplitFrame, finished_name, head_name};
 use super::page::{InboxPage, session_of};
 use super::parts::{
-    LOOK_AT_FINISHED, ROW_TEXT, at, finished_to_see, icon_at, icon_button, small_button,
+    LOOK_AT_FINISHED, ROW_TEXT, at, finished_to_see, hint_tip, icon_at, icon_button, small_button,
     suggestions_tile, urgent_tile,
 };
 use super::rows::text;
@@ -373,15 +373,21 @@ impl InboxPage {
                     )
                     .when(can_sweep(project, InboxSweep::ClearFinished), |line| {
                         let id = SharedString::from(format!("inbox-finished-clear-{key}"));
-                        line.child(small_button(id, None, "Clear all", false, p).on_click(
-                            cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                let project = Some(clear.clone());
-                                this.with_app(cx, move |app, cx| {
-                                    app.gx_store_sweep_inbox(InboxSweep::ClearFinished, project, cx)
-                                });
-                            }),
-                        ))
+                        line.child(
+                            small_button(id, None, "Clear all", false, p)
+                                .tooltip(hint_tip(InboxSweep::ClearFinished))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    let project = Some(clear.clone());
+                                    this.with_app(cx, move |app, cx| {
+                                        app.gx_store_sweep_inbox(
+                                            InboxSweep::ClearFinished,
+                                            project,
+                                            cx,
+                                        )
+                                    });
+                                })),
+                        )
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if !this.finished.remove(&finished_key) {
@@ -485,6 +491,7 @@ impl InboxPage {
                                     false,
                                     p,
                                 )
+                                .tooltip(hint_tip(read))
                                 .on_click(cx.listener(
                                     move |this, _, _, cx| {
                                         this.with_app(cx, move |app, cx| {

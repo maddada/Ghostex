@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 use super::take_many::Picked;
 use super::{INBOX_REMOVE_ANSWERS, InboxItemRef};
 use crate::GhostexGpuiApp;
+use ghostex_gx_chat_core::extras::inbox_hints;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum InboxSweep {
@@ -67,6 +68,17 @@ impl InboxSweep {
             Self::ClearFinished => ("Clear all finished", "circle-check"),
             Self::ReadSuggestions => ("Mark all as read", "mail-opened"),
             Self::RemoveAnswers => ("Remove all answers not sent", "trash"),
+        }
+    }
+
+    /// What it does, said on hover.
+    pub(crate) fn hint(self) -> &'static str {
+        match self {
+            Self::DismissPings => inbox_hints::PINGS_DISMISS,
+            Self::ApproveReview => inbox_hints::REVIEW_APPROVE,
+            Self::ClearFinished => inbox_hints::FINISHED_CLEAR,
+            Self::ReadSuggestions => inbox_hints::SUGGESTIONS_READ,
+            Self::RemoveAnswers => inbox_hints::ANSWERS_REMOVE,
         }
     }
 

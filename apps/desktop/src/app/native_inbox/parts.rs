@@ -8,9 +8,11 @@ use gpui::{
 use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::{Placement, h_flex};
 
+use crate::app::gx_store::InboxSweep;
 use crate::app::native_chat::chat_text_look::PROSE_SIZE;
 use crate::app::native_chat::zoom::chat_scale;
 use crate::app::native_sidebar::status::QUESTION_COLOR;
+use crate::app::native_sidebar::tooltips::compact_card_tooltip;
 use crate::app::window::native_modal_kit::{
     MODAL_RADIUS_CONTROL, ModalPalette, hsla, modal_icon, neutral_button_fills,
     ui_focus_ring_inset, ui_hover_wash,
@@ -35,6 +37,13 @@ pub(super) fn at(length: f32) -> Pixels {
 /// `modal_icon` at the chat's text size, never squeezed by a long title beside it.
 pub(super) fn icon_at(path: &'static str, size: f32, color: Rgba) -> Svg {
     modal_icon(path, size * chat_scale(), color).flex_shrink_0()
+}
+
+/// What a button that takes many rows at once does, said on hover: its name is on it already.
+pub(super) fn hint_tip(
+    sweep: InboxSweep,
+) -> impl Fn(&mut gpui::Window, &mut gpui::App) -> gpui::AnyView + 'static {
+    move |window, cx| compact_card_tooltip(sweep.hint(), 280.0, window, cx)
 }
 
 /// A small filled button; the caller adds its click.
