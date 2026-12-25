@@ -439,7 +439,7 @@ pub struct Document {
     #[serde(default)]
     pub where_pill: Value,
     /// The Boosts (`extras/boosts.rs`): the strip's Boost pill and its menu, every Boost with its
-    /// prompt, the open prompt editor and the one-time hint; `null` while gxserver has none.
+    /// prompt and the open prompt editor; `null` while gxserver has none.
     /// Family f.
     #[serde(default)]
     pub boosts: Value,

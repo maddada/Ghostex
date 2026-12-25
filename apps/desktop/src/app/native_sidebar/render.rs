@@ -110,6 +110,7 @@ impl GhostexGpuiApp {
                         .child(self.render_native_sidebar_new_session_row(&appearance, window, cx))
                         .child(gap(super::selectors::SIDEBAR_INBOX_ROW_GAP))
                 })
+                .children(self.render_new_pane_row_here(&appearance, cx))
                 .child(self.render_native_sidebar_inbox_row(&appearance, cx))
                 .child(gap(super::selectors::SIDEBAR_TOP_ROW_GAP))
                 .child(self.render_native_unified_header(unified, &appearance, window, cx))

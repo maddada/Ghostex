@@ -13,7 +13,7 @@ use ghostex_islands_core::{
 };
 use gpui::{
     Bounds, Context, EventEmitter, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, Point, Render, SharedString, Styled as _, Window, div,
+    Pixels, Point, Render, SharedString, Styled as _, Task, Window, div,
 };
 
 use super::body::Body;
@@ -129,6 +129,8 @@ pub(crate) struct IslandsStage {
     /// The lanes changed since `StageChanged` last said so.
     changed: bool,
     whereabouts: Option<Whereabouts>,
+    /// Runs when something is due although nothing moves (`Scene::wakes_in`).
+    pub(super) due: Option<Task<()>>,
     on_screen: BTreeSet<ContentId>,
     /// The chats are kept from putting anything up while they slide.
     pub(super) hushed: bool,
@@ -179,6 +181,7 @@ impl IslandsStage {
             asked: None,
             changed: false,
             whereabouts: None,
+            due: None,
             on_screen: BTreeSet::new(),
             hushed: false,
             under_way: false,

@@ -8,7 +8,6 @@ use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, IntoElement as _, ParentElement as _,
     Styled as _, Task, Window, div,
 };
-use gpui_component::v_flex;
 use serde_json::Value;
 
 use super::chats::{IslandChat, shell_id};
@@ -24,7 +23,6 @@ use super::stage::{
     Place, PopOutAsked, SlideEnded, StageChanged,
 };
 use super::terminals::IslandTerminal;
-use super::top_row::TOP_ROW_HEIGHT;
 use super::view_pane::ViewPane;
 use crate::GhostexGpuiApp;
 use crate::app::helpers::GpuiTerminalRuntimeOscState;
@@ -391,8 +389,7 @@ impl GhostexGpuiApp {
             left,
             margin: crate::app::helpers::WORK_AREA_FRAME_MARGIN,
             to_come: self.work_area_edge_to_come(left),
-            // What of the lights the top row does not have beside it.
-            lights: notch.map(|notch| (left + notch.width, notch.height - TOP_ROW_HEIGHT)),
+            lights: notch.map(|notch| (left + notch.width, notch.height)),
         };
         let open_menu_trigger = self
             .native_sidebar
@@ -432,21 +429,12 @@ impl GhostexGpuiApp {
         // An island's menu is drawn here, from the stage's own area (`show_menu`).
         let menu = self.render_native_region_menu(window, cx);
         let space = self.render_flow_space_panel_over_islands(window, cx);
-        let past_lights = notch.map_or(0.0, |notch| notch.width);
-        let row = self.render_islands_top_row(left, past_lights, window, cx);
-        let strip = div()
-            .relative()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .child(stage.cached(gpui::StyleRefinement::default().size_full()))
-            .child(drawn)
-            .children(menu);
-        v_flex()
+        div()
             .relative()
             .size_full()
-            .child(row)
-            .child(strip)
+            .child(stage.cached(gpui::StyleRefinement::default().size_full()))
+            .child(drawn)
+            .children(menu)
             .children(space)
             .into_any_element()
     }

@@ -522,7 +522,7 @@ pub(super) fn side_button(
                     .text_size(px(11.0 * s))
                     .line_height(px(15.0 * s))
                     .text_color(p.muted)
-                    .child(key),
+                    .child(crate::hotkey_label::key_cap_label(key)),
             )
         })
         .into_any_element()

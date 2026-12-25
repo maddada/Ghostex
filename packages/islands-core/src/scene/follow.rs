@@ -111,6 +111,9 @@ impl Scene {
         self.jump = None;
         self.lane_pos.snap(self.lanes.at() as f32);
         self.unfocused = false;
+        if to != current && !self.in_overview() {
+            self.arrive();
+        }
         self.relayout(true);
         for (rank, lane) in self.lanes.list().iter().enumerate() {
             if let Some(strip) = self.strips.get_mut(&lane.id) {
@@ -236,6 +239,9 @@ impl Scene {
         }
         for closing in self.closing.iter_mut().filter(|c| c.lane == lane) {
             closing.lane = to;
+        }
+        if let Some(arrived) = self.arrived.as_mut().filter(|a| a.lane == lane) {
+            arrived.lane = to;
         }
     }
 
