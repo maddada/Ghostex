@@ -95,7 +95,7 @@ impl GhostexGpuiApp {
                     bounds.bottom().as_f32(),
                 );
             })
-            .child(self.render_web_breadcrumb(compact, cx))
+            .child(self.render_web_breadcrumb(compact, !self.web_header_phone_sized(window), cx))
             .child(
                 h_flex()
                     .flex_shrink_0()
@@ -126,7 +126,12 @@ impl GhostexGpuiApp {
 
     /// The arrows and the project / session breadcrumb, at the desktop's sizes and colours
     /// (`render/workarea_header/breadcrumb.rs`).
-    fn render_web_breadcrumb(&self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn render_web_breadcrumb(
+        &self,
+        compact: bool,
+        arrows: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let titles = self.open_session_titles();
         // The chat's where pill names the project already.
         let pill_names_project = self.web_visible_session().is_some_and(|session| {
@@ -142,7 +147,9 @@ impl GhostexGpuiApp {
             .h(px(TITLEBAR_CONTROL_HEIGHT))
             .min_w_0()
             .items_center()
-            .child(self.render_titlebar_navigation_history_buttons(cx))
+            .when(arrows, |row| {
+                row.child(self.render_titlebar_navigation_history_buttons(cx))
+            })
             .when_some(titles, |row, (project, session)| {
                 let show_project = !compact && !project.is_empty() && !pill_names_project;
                 row.child(
