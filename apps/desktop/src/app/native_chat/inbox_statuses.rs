@@ -576,8 +576,8 @@ impl NativeChatView {
         }
     }
 
-    /// One item to review: its blue mark, its title, why it is here, its one button (Open, then
-    /// Approve once opened) and when it came. A press on the row opens it; its ⋯ on hover and a
+    /// One item to review: its blue mark, its title, "Not merged" on work that isn't, its one button
+    /// (Open, then Approve once opened) and when it came. A press on the row opens it; its ⋯ on hover and a
     /// right-click have its actions (`row_menu`).
     fn dock_review_row(
         &self,
@@ -605,7 +605,7 @@ impl NativeChatView {
         let whole = dock_rows_width(self) - 2.0 * DOCK_ROW_PAD_X - 13.0 - DOCK_GAP - end_room;
         let pill_room = dock_text_width(&pill, 12.0, p, cx) + 2.0 * PILL_PAD + DOCK_GAP;
         // In a narrow chat the pill gives its room to the title; the item's card says the rest.
-        let pill_shown = whole - pill_room >= LEAST_TITLE;
+        let pill_shown = !pill.is_empty() && whole - pill_room >= LEAST_TITLE;
         let title_room = if pill_shown { whole - pill_room } else { whole };
         let title_cut = dock_text_cut(&title, 14.0, medium, title_room, p, cx);
         let label = div()

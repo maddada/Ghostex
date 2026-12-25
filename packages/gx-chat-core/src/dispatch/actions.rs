@@ -210,6 +210,7 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::SwitchToTerminal
         | ActionKind::SelectForkBranch
         | ActionKind::BringBackFork
+        | ActionKind::GoBackToModel
         | ActionKind::ContextEdit
         | ActionKind::ContextCancel
         | ActionKind::ContextQuery

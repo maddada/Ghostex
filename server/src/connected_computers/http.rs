@@ -253,6 +253,9 @@ pub(crate) fn handle_connected_computers_http(
         _ => json!({
             "serverId": state.metadata.server_id,
             "name": this_computer_name(),
+            // The computers saved here (Settings > Devices > Saved computers), connected now or
+            // not, so a phone can tell which of two computers opens the other; null when unknown.
+            "savedServerIds": super::pairs::saved_server_ids(&state.paths),
             "computers": registry::list()
                 .iter()
                 .map(registry::ConnectedComputer::public_view)

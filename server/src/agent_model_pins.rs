@@ -884,6 +884,26 @@ pub(crate) fn session_marker(origin: &str, pin: Option<&ModelPin>) -> Value {
     Value::Object(marker)
 }
 
+/// The model and level a live reading (the agent's statusline or screen) names.
+pub(crate) fn live_reading(detected: &SessionChatTerminalDetection) -> Option<ModelPin> {
+    let options = detected.options.as_ref().filter(|_| detected.attempted)?;
+    live_pin(&options.selection.model, &options.selection.effort)
+}
+
+/// The model `agent`'s session was last known to run, remembered across gxserver restarts.
+pub(crate) fn last_session_model(
+    project_id: &str,
+    session_id: &str,
+    agent: &str,
+) -> Option<ModelPin> {
+    let store = store().lock().ok()?;
+    let reading = store
+        .file
+        .sessions
+        .get(&session_key(project_id, session_id))?;
+    (pin_family(agent) == Some(reading.family.as_str())).then(|| reading.pin.clone())
+}
+
 /// A live reading (the agent's statusline or screen) teaches the session's last model, and the
 /// default when the session runs the agent's own choice. Cheap when nothing changed: the session
 /// row is read only for a reading that differs from the remembered one.
