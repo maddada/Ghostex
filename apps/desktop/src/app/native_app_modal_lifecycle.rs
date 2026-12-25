@@ -93,7 +93,7 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         let settings = kind.uses_settings_slot();
-        self.session_popup_asks_for_dialog(kind, cx);
+        let popup = self.session_popup_asking_for_dialog(kind, cx);
         self.remove_gpui_app_modal_window_without_focus_restore(cx);
         // A Ghostex page is put aside rather than closed, so opening a second page (or any other
         // modal) over it loses nothing (app/visual_page_hidden.rs). Onboarding steps aside for
@@ -103,6 +103,8 @@ impl GhostexGpuiApp {
         } else if !self.hide_visual_page_modal(cx) {
             self.remove_native_app_modal_window(cx);
         }
+        // Only now: a page put aside gives the keyboard back, which uses up the note.
+        self.session_popup_note_dialog(popup);
         if settings {
             self.remove_settings_window(cx);
         }

@@ -47,6 +47,7 @@ mod shortcuts;
 mod tabs;
 
 use std::collections::HashMap;
+use std::time::Instant;
 
 use ghostex_gx_core::SessionKey;
 use gpui::{
@@ -58,6 +59,7 @@ use gpui_component::Root;
 use crate::GhostexGpuiApp;
 use crate::app::ghostex_capture::platform;
 use crate::app::model::*;
+use crate::app::window::popup_dismissal::workspace_window_used_since;
 
 pub(crate) use render::SessionPopupRoot;
 pub(crate) use tabs::SessionPopupTabDrag;
@@ -84,8 +86,8 @@ pub(crate) struct SessionPopups {
     reopened: bool,
     /// The popup last brought forward, which a newly popped-out session joins.
     last_active: Option<SessionPopupId>,
-    /// The popup the open dialog was asked for in (`session_popup_asks_for_dialog`).
-    asked_for_dialog: Option<SessionPopupId>,
+    /// The popup the open dialog was asked for in, and when (`session_popup_asking_for_dialog`).
+    asked_for_dialog: Option<(SessionPopupId, Instant)>,
     /// The tab being dragged out of a popup's tab bar (tabs.rs), so a release outside every window
     /// knows what it carried.
     pub(crate) drag: Option<SessionPopupTabDrag>,
@@ -593,39 +595,75 @@ impl GhostexGpuiApp {
         });
     }
 
-    /// A dialog of `kind` opens: one about a chat remembers the popup the user is in.
+    /// The popup the user is in as a dialog of `kind` opens, when the dialog is about a chat.
     ///
     /// CDXC:SessionPopup 2026-12-25 WHY:
-    /// Rename, Delayed Send and Note belong to the main window, which comes forward as they close, over the popup whose shortcut opened them. The popup comes forward instead. Not for other dialogs: what is picked in Quick Access, for one, shows in the main window.
-    pub(crate) fn session_popup_asks_for_dialog(&mut self, kind: GpuiAppModalKind, cx: &App) {
+    /// Rename, Delayed Send and Note belong to the main window, which comes forward as they close, over the popup whose shortcut opened them. The popup comes forward instead, unless the user went to the main window meanwhile (a click there closes Rename) or the dialog led to another one (Rename's link to Settings). Not for other dialogs: what is picked in Quick Access, for one, shows in the main window.
+    pub(crate) fn session_popup_asking_for_dialog(
+        &self,
+        kind: GpuiAppModalKind,
+        cx: &App,
+    ) -> Option<SessionPopupId> {
         let about_a_chat = matches!(
             kind,
             GpuiAppModalKind::RenameSession
                 | GpuiAppModalKind::DelayedSend
                 | GpuiAppModalKind::SessionNote
         );
-        let active = cx.active_window().filter(|_| about_a_chat);
+        let active = cx.active_window().filter(|_| about_a_chat)?;
         let mut popups = self.session_popups.windows.iter();
-        self.session_popups.asked_for_dialog = active
-            .and_then(|active| popups.find(|popup| popup.window == active))
-            .map(|popup| popup.id);
+        popups
+            .find(|popup| popup.window == active)
+            .map(|popup| popup.id)
+    }
+
+    /// The dialog that opens now was asked for in `popup`, or in the main window.
+    pub(crate) fn session_popup_note_dialog(&mut self, popup: Option<SessionPopupId>) {
+        self.session_popups.asked_for_dialog = popup.map(|id| (id, Instant::now()));
     }
 
     /// The dialog closed: brings the popup it was asked for in forward. `false` when that was the
-    /// main window, or the popup is gone.
+    /// main window, the user went there meanwhile, or the popup is gone.
     pub(crate) fn session_popup_back_after_dialog(&mut self, cx: &mut Context<Self>) -> bool {
-        let popup = self.session_popups.asked_for_dialog.take();
-        let popup = popup.filter(|id| self.session_popups.get(*id).is_some());
-        if let Some(id) = popup {
-            self.session_popup_activate(id, cx);
+        let Some((id, asked_at)) = self.session_popups.asked_for_dialog.take() else {
+            return false;
+        };
+        let Some(popup) = self.session_popups.get(id) else {
+            return false;
+        };
+        if workspace_window_used_since(asked_at, popup.window.window_id(), cx) {
+            return false;
         }
-        popup.is_some()
+        let settings_id = |app: &Self| {
+            let settings = app.settings_window.as_ref();
+            settings.map(|settings| settings.window.window_id())
+        };
+        let settings_before = settings_id(self);
+        let app = cx.weak_entity();
+        // Once the close is over: what it opened instead keeps the front. Settings that was open
+        // all along does not count, it stays open beside everything.
+        cx.defer(move |cx| {
+            let _ = app.update(cx, |app, cx| {
+                let settings = settings_id(app);
+                if app.native_app_modal.is_none()
+                    && app.app_modal_window.is_none()
+                    && (settings.is_none() || settings == settings_before)
+                {
+                    app.session_popup_activate(id, cx);
+                }
+            });
+        });
+        true
     }
 
     /// The popup window `id` was brought forward by the user, so the next popped-out session
     /// joins it.
     pub(crate) fn session_popup_note_active(&mut self, id: SessionPopupId) {
         self.session_popups.last_active = Some(id);
+        // Clicked while a dialog is open: this popup is the one to come back to.
+        if let Some((popup, _)) = &mut self.session_popups.asked_for_dialog {
+            *popup = id;
+        }
     }
 
     /// Opens a popup window with `keys` as its tabs, the first selected. `frame` places it (in
