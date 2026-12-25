@@ -128,3 +128,8 @@ pub(crate) const CRASH_REPORT_MODAL_INITIAL_HEIGHT: f32 = 300.0;
 /// `app_modal_kind.rs` reads; the page never opens that window.
 pub(crate) const CONNECT_DEVICE_MODAL_WIDTH: f32 = 560.0;
 pub(crate) const CONNECT_DEVICE_MODAL_INITIAL_HEIGHT: f32 = 560.0;
+
+/// The "Pick your main computer" window's size (`window/main_computer_modal.rs` on the desktop),
+/// which [`crate::app::GpuiAppModalKind`] names; only the desktop app opens that window.
+pub(crate) const MAIN_COMPUTER_MODAL_WIDTH: f32 = 440.0;
+pub(crate) const MAIN_COMPUTER_MODAL_INITIAL_HEIGHT: f32 = 320.0;

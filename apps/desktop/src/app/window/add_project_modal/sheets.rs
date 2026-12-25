@@ -1,7 +1,7 @@
 //! The picker's side panels, drawn where the preview is: Clone a repo (the five sources with their
 //! readiness and CLI install, the repository, where it goes, the branch and the two clone options,
 //! then the clone's progress) and New project (the name, where it is made, Space, Group and Start,
-//! with each field's list). The folders stay on the left, so the destination is picked there.
+//! with each field's list); Ask an agent is ask_agent.rs. The folders stay on the left, so the destination is picked there.
 use super::super::native_modal_kit::*;
 use super::copy::*;
 use super::new_project::*;
@@ -19,7 +19,11 @@ use gpui_component::input::{Input, InputState};
 use gpui_component::{Sizable as _, Size as ComponentSize, h_flex, v_flex};
 
 impl GpuiAddProjectModalWindow {
-    fn sheet_label(&self, skin: &AddProjectSkin, text: impl Into<SharedString>) -> AnyElement {
+    pub(super) fn sheet_label(
+        &self,
+        skin: &AddProjectSkin,
+        text: impl Into<SharedString>,
+    ) -> AnyElement {
         div()
             .text_size(px(12.0))
             .font_weight(FontWeight::MEDIUM)
@@ -28,7 +32,7 @@ impl GpuiAddProjectModalWindow {
             .into_any_element()
     }
 
-    fn sheet_hint(
+    pub(super) fn sheet_hint(
         &self,
         skin: &AddProjectSkin,
         text: impl Into<SharedString>,
@@ -118,7 +122,7 @@ impl GpuiAddProjectModalWindow {
     }
 
     /// The folder something is made in or cloned into, shown in full.
-    fn destination_box(
+    pub(super) fn destination_box(
         &self,
         skin: &AddProjectSkin,
         text: impl Into<SharedString>,
@@ -196,6 +200,11 @@ impl GpuiAddProjectModalWindow {
             Some(Sheet::Clone) => {
                 let header = self.sheet_header(skin, ICON_GIT_BRANCH, "Clone a repo", cx);
                 let (body, footer) = self.clone_sheet(skin, d, window, cx);
+                (header, body, footer)
+            }
+            Some(Sheet::AskAgent) => {
+                let header = self.sheet_header(skin, ICON_ASK, "Ask an agent", cx);
+                let (body, footer) = self.ask_sheet(skin, d, window, cx);
                 (header, body, footer)
             }
             Some(Sheet::NewProjectPick(field)) => {

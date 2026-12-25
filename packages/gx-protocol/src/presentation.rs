@@ -113,6 +113,10 @@ pub struct PresentationCapabilities {
     /// (`Q4771`, `Q4772`). Absent on older daemons.
     #[serde(default, deserialize_with = "crate::de::null_as_default")]
     pub native_mode_switch: bool,
+    /// The daemon numbered its rows for Manual, so a Session order nobody saved is Manual on it.
+    /// Without it such a computer still draws Recent until its app has numbered them.
+    #[serde(default, deserialize_with = "crate::de::null_as_default")]
+    pub manual_session_order: bool,
 }
 
 /// One synthetic group per project today (`<projectId>:active`). User-made groups live in

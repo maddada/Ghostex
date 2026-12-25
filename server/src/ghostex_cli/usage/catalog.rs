@@ -440,6 +440,14 @@ pub fn usage() -> String {
             "Close a project, or every one not used for that long, into Recent Projects (its chats stay), or open one again; pinned projects and ones with a chat running are left alone by --unused-for",
         ),
         format_help_command(
+            "projects find [words] [--json]",
+            "Where a project could be: this computer's projects, other folders in the projects folder, your other computers (with what isn't pushed there and a link that opens it there) and your GitHub; read-only",
+        ),
+        format_help_command(
+            "projects open <project id|name|folder> [--then text]",
+            "For the agent of a chat started with Ask an agent: adds that project to the sidebar if needed and brings the chat into it when the reply is finished; --then is what the chat goes on with there",
+        ),
+        format_help_command(
             "project status [--computer name | --all-computers] [--project-id id] [--json]",
             "This project's git state here and on every connected computer, as one table: uncommitted files, commits not on origin, stashes, and each submodule and worktree; an offline computer shows when it was last seen. Run it before a release; read-only",
         ),
@@ -496,8 +504,8 @@ pub fn usage() -> String {
             "Resolve a repository into its clone URLs",
         ),
         format_help_command(
-            "clone-repository <remoteUrl> <destinationPath> [--workspace name|id] --json",
-            "Clone a repository and register it as a project (waits for the job)",
+            "clone-repository <remoteUrl> <destinationPath> [--new-folder] [--workspace name|id] --json",
+            "Clone a repository and register it as a project (waits for the job); a folder that already holds something becomes the parent, or with --new-folder stops the clone",
         ),
         format_help_command(
             "restore-recent-project --project-id id --json",
@@ -964,8 +972,8 @@ pub fn usage() -> String {
             "Check agentbox readiness, list boxes, and print a box session's web app or screen URL",
         ),
         format_help_command(
-            "cloud providers | connect | list | create | resume | stop | delete | spend | cap [--json]",
-            "Run agent sessions on Cloud Boxes: connect Instabox, Boat or Agent 37, start, wake, stop and delete boxes, and see this month's spend (ghostex cloud --help)",
+            "cloud providers | connect | sizes | list | create | resume | stop | delete | spend | cap [--json]",
+            "Run agent sessions on Cloud Boxes: connect Instabox, Boat or Agent 37, see the prices, start, wake, stop and delete boxes, and see what each cost (ghostex cloud --help)",
         ),
         format_help_command(
             "cloud run [--get <file>] -- <command> | look | runs | limit | projects | purpose | guide",

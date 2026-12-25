@@ -1,0 +1,129 @@
+//! The window goes along with the chat it shows when that chat becomes another project's, moved by
+//! its gxserver (Ask an agent in Add Project, server/src/no_project/after_turn.rs), and to a project
+//! a chat links.
+//!
+//! Ghostex Flow keeps a moved chat open where it is by itself (app/islands/).
+
+use std::time::Duration;
+
+use ghostex_gx_core::protocol::GlobalSessionRef;
+use ghostex_gx_core::{MachineId, ProjectKey, SessionKey, SidebarUiIntent, moved_session};
+use serde_json::json;
+
+use super::rpc::gx_rpc;
+use crate::GhostexGpuiApp;
+
+/// How long a project that was opened again may take to be listed.
+const OPENED_POLL: Duration = Duration::from_millis(250);
+const OPENED_POLLS: usize = 40;
+
+impl GhostexGpuiApp {
+    /// `left` had the focus and is gone. When it is another project's now, it is focused there.
+    pub(super) fn gx_store_follow_moved_chat(
+        &mut self,
+        left: &SessionKey,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        let store = self.gx_store.core.presentation();
+        let now = store.loaded_live(&left.machine).and_then(|loaded| {
+            moved_session(
+                store,
+                &GlobalSessionRef {
+                    server_id: &loaded.server_id,
+                    project_id: &left.project_id,
+                    session_id: &left.session_id,
+                },
+            )
+        });
+        let Some(now) = now else {
+            return false;
+        };
+        let focus = json!({ "type": "focusSession", "sessionId": now.to_sidebar_session_id() });
+        cx.spawn(async move |this, cx| {
+            let _ = this.update(cx, |this, cx| {
+                this.dispatch_native_sidebar_command(focus, cx);
+            });
+        })
+        .detach();
+        true
+    }
+
+    /// A `project:` link in a chat (gx-chat-core's item_references.rs): opens the project on the
+    /// computer it is on, as Quick Access does; one closed there is opened again first.
+    pub(crate) fn gx_store_open_linked_project(
+        &mut self,
+        server_id: &str,
+        project_id: &str,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let store = self.gx_store.core.presentation();
+        let is_its = |machine: &&MachineId| {
+            let loaded = store.loaded_live(machine);
+            loaded.is_some_and(|loaded| loaded.server_id == server_id)
+        };
+        let machine = store.machines().map(|(machine, _)| machine).find(is_its);
+        // `None` inside is this computer.
+        let target = machine.and_then(|machine| match machine.remote_id() {
+            None => Some(None),
+            Some(machine_id) => self
+                .gpui_remote_gxserver_request_target(machine_id)
+                .map(Some),
+        });
+        let (Some(machine), Some(target)) = (machine, target) else {
+            self.gx_store_create_toast(
+                "warning",
+                "Couldn't open the project",
+                Some(
+                    "Ghostex here isn't connected to its computer. Connect to it, then try again.",
+                ),
+                cx,
+            );
+            return;
+        };
+        let project = ProjectKey {
+            machine: machine.clone(),
+            project_id: project_id.to_string(),
+        };
+        if self.show_linked_project(&project, cx) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let params = json!({ "projectId": project.project_id });
+            let opened = gx_rpc(target, "/api/restoreRecentProject", params).await;
+            // Its row arrives with that computer's next update.
+            for _ in 0..OPENED_POLLS {
+                if opened.is_err() {
+                    break;
+                }
+                cx.background_executor().timer(OPENED_POLL).await;
+                match this.update(cx, |this, cx| this.show_linked_project(&project, cx)) {
+                    Ok(false) => {}
+                    Ok(true) | Err(_) => return,
+                }
+            }
+            let _ = this.update(cx, |this, cx| {
+                this.gx_store_create_toast(
+                    "warning",
+                    "Couldn't open the project",
+                    Some("It isn't in Ghostex on that computer any more."),
+                    cx,
+                );
+            });
+        })
+        .detach();
+    }
+
+    /// `false` while its computer doesn't list it.
+    fn show_linked_project(&mut self, project: &ProjectKey, cx: &mut gpui::Context<Self>) -> bool {
+        let loaded = self.gx_store.core.presentation().loaded(&project.machine);
+        if loaded.is_none_or(|loaded| loaded.project(&project.project_id).is_none()) {
+            return false;
+        }
+        let machine_id = match project.machine.remote_id() {
+            Some(machine_id) => machine_id.to_string(),
+            None => ghostex_gx_core::LOCAL_MACHINE_ID.to_string(),
+        };
+        self.gx_store_apply_sidebar_ui_intent(SidebarUiIntent::SelectMachine { machine_id }, cx);
+        self.dispatch_gpui_menu_bar_project_activation(&project.to_workspace_project_id(), cx)
+    }
+}

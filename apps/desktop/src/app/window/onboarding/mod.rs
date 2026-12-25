@@ -862,7 +862,7 @@ impl Render for GpuiOnboardingWindow {
                 Some(self.render_permissions_sheet(cx))
             }
             Screen::Phone if self.phone.sheet_open => Some(self.render_phone_sheet(window, cx)),
-            Screen::Welcome if self.video_open => Some(self.render_video_popup(cx)),
+            Screen::Welcome if self.video_open => Some(self.render_video_popup(window, cx)),
             _ => None,
         };
         let pointer = self.render_notification_pointer();
@@ -890,7 +890,7 @@ impl Render for GpuiOnboardingWindow {
                     .px(px(48.0))
                     .pt(px(36.0))
                     .pb(px(28.0))
-                    .children(self.screen_icon().map(|icon| {
+                    .children(self.screen_icon(window).map(|icon| {
                         div()
                             .flex_none()
                             .mb(px(16.0))
@@ -924,9 +924,12 @@ impl Render for GpuiOnboardingWindow {
 
 impl GpuiOnboardingWindow {
     /// The large icon over the screen's title.
-    fn screen_icon(&self) -> Option<AnyElement> {
+    fn screen_icon(&self, window: &Window) -> Option<AnyElement> {
         let p = &self.palette;
         Some(match self.screen {
+            Screen::Welcome if window.viewport_size().height < px(welcome::ICON_FROM) => {
+                return None;
+            }
             Screen::Welcome => ui::app_icon(p, 88.0, false),
             Screen::Look => ui::step_icon(p, "modals/settings/palette.svg"),
             Screen::Pick => ui::step_icon(p, "modals/settings/sparkles.svg"),

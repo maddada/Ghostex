@@ -150,11 +150,16 @@ impl GpuiAddProjectModalWindow {
         .into_iter()
         .find(|(_, input)| input.read(cx).focus_handle(cx).is_focused(window))
         .map(|(field, _)| field)
+        .or_else(|| {
+            let ask = self.ask_input.read(cx).focus_handle(cx);
+            ask.is_focused(window).then_some(Field::Ask)
+        })
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Field {
+    Ask,
     Path,
     FolderName,
     Repository,

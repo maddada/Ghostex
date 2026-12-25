@@ -27,6 +27,8 @@ const SHORT_LINES: usize = 3;
 const SHORT_CHARS: usize = 240;
 /// The width the ages take, so every row's buttons end on one line.
 const AGE_WIDTH: f32 = 40.0;
+/// The least room a title keeps beside the buttons; with less they take a line of their own.
+const TITLE_ROOM: f32 = 180.0;
 
 pub(super) fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     let words = value[key].as_str().unwrap_or_default();
@@ -107,7 +109,9 @@ impl InboxPage {
     ) -> AnyElement {
         let key = row_key(project, row);
         let saved = row["kind"] == "savedAnswer";
-        let extra = saved || row["allows"].is_object() || !text(row, "refused").is_empty();
+        // One gxserver itself carries out says what it is about in plain words, not as a command.
+        let plain = saved || row["approvalRequest"].is_object();
+        let extra = plain || row["allows"].is_object() || !text(row, "refused").is_empty();
         let height = (!extra).then_some(36.0);
         if let Some(space) = rows.space(row_name(&key), TITLE_AT, height) {
             return space;
@@ -159,10 +163,12 @@ impl InboxPage {
             .child(
                 h_flex()
                     .w_full()
+                    // The rows of one line keep their height (`height` above).
+                    .when(extra, |line| line.flex_wrap())
                     .min_h(at(36.0))
                     .pl(at(30.0))
                     .pr(at(8.0))
-                    .gap(at(10.0))
+                    .gap_x(at(10.0))
                     .child(
                         h_flex()
                             .id(SharedString::from(format!("inbox-open-{key}")))
@@ -170,6 +176,7 @@ impl InboxPage {
                             .aria_label(title.clone())
                             .tab_index(0)
                             .flex_1()
+                            .when(extra, |title| title.flex_basis(at(TITLE_ROOM)))
                             .min_w_0()
                             .h(at(36.0))
                             .gap(at(10.0))
@@ -202,58 +209,74 @@ impl InboxPage {
                                 this.with_app(cx, move |app, cx| app.open_in_inbox_run(id, cx));
                             })),
                     )
-                    .when(!pill.is_empty(), |line| {
-                        line.child(
-                            div()
-                                .flex_shrink_0()
-                                .px(at(8.0))
-                                .rounded_full()
-                                .bg(hsla(p.raised))
-                                .text_size(at(PILL_TEXT))
-                                .line_height(at(20.0))
-                                .text_color(hsla(p.muted))
-                                .child(pill),
-                        )
-                    })
-                    .when(urgent, |line| {
-                        line.child(
-                            div()
-                                .flex_shrink_0()
-                                .max_w(at(180.0))
-                                .truncate()
-                                .text_size(at(ROW_TEXT))
-                                .text_color(hsla(p.muted))
-                                .child(masked_string(project.name.clone())),
-                        )
-                    })
-                    .children(self.row_buttons(project, row, &key, p, cx))
                     .child(
-                        // ⋯ takes the place of the age while the pointer is on the row.
                         h_flex()
-                            .relative()
                             .flex_shrink_0()
-                            .w(at(AGE_WIDTH))
-                            .h(at(26.0))
+                            .max_w_full()
+                            .when(extra, |line| line.flex_wrap())
                             .justify_end()
-                            .text_size(at(ROW_TEXT))
-                            .text_color(hsla(p.muted))
+                            .ml_auto()
+                            .min_h(at(36.0))
+                            .gap_x(at(10.0))
+                            .gap_y(at(4.0))
+                            .when(!pill.is_empty(), |line| {
+                                line.child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .px(at(8.0))
+                                        .rounded_full()
+                                        .bg(hsla(p.raised))
+                                        .text_size(at(PILL_TEXT))
+                                        .line_height(at(20.0))
+                                        .text_color(hsla(p.muted))
+                                        .child(pill),
+                                )
+                            })
+                            .when(urgent, |line| {
+                                line.child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .max_w(at(180.0))
+                                        .truncate()
+                                        .text_size(at(ROW_TEXT))
+                                        .text_color(hsla(p.muted))
+                                        .child(masked_string(project.name.clone())),
+                                )
+                            })
+                            .children(self.row_buttons(project, row, &key, p, cx))
                             .child(
-                                div()
-                                    .group_hover(group.clone(), |age| age.invisible())
-                                    .child(age(row["at"].as_i64())),
-                            )
-                            .child(div().absolute().top_0().right_0().child(self.more_button(
-                                SharedString::from(format!("inbox-more-{key}")),
-                                group,
-                                more,
-                                p,
-                                cx,
-                            ))),
+                                // ⋯ takes the place of the age while the pointer is on the row.
+                                h_flex()
+                                    .relative()
+                                    .flex_shrink_0()
+                                    .w(at(AGE_WIDTH))
+                                    .h(at(26.0))
+                                    .justify_end()
+                                    .text_size(at(ROW_TEXT))
+                                    .text_color(hsla(p.muted))
+                                    .child(
+                                        div()
+                                            .group_hover(group.clone(), |age| age.invisible())
+                                            .child(age(row["at"].as_i64())),
+                                    )
+                                    .child(div().absolute().top_0().right_0().child(
+                                        self.more_button(
+                                            SharedString::from(format!("inbox-more-{key}")),
+                                            group,
+                                            more,
+                                            p,
+                                            cx,
+                                        ),
+                                    )),
+                            ),
                     ),
             )
             .children(self.allows(row, &key, false, p, cx))
-            .when(saved, |line| {
-                let preview = short(text(row, "command")).0;
+            .when(plain, |line| {
+                let words = match short(text(row, "command")).0 {
+                    preview if preview.is_empty() => detail.to_string(),
+                    preview => format!("{detail}\n{preview}"),
+                };
                 line.child(
                     div()
                         .pl(at(55.0))
@@ -261,7 +284,7 @@ impl InboxPage {
                         .pb(at(8.0))
                         .text_size(at(COMMAND_TEXT))
                         .text_color(hsla(p.muted))
-                        .child(masked_string(format!("{detail}\n{preview}"))),
+                        .child(masked_string(words)),
                 )
             })
             .when(!refused.is_empty(), |row| {
@@ -447,8 +470,12 @@ impl InboxPage {
             .as_array()
             .filter(|_| row["multiple"] != true);
         match answers.map(Vec::as_slice) {
-            // Few enough to stand on the row: Done, or Deny and Allow.
-            Some(few @ ([_] | [_, _])) if few.len() == 1 || text(row, "kind") == "approval" => {
+            // Few enough to stand on the row: Done, or Deny and Allow, with another way to allow.
+            Some(few @ ([_] | [_, _] | [_, _, _]))
+                if few.len() == 1
+                    || (text(row, "kind") == "approval"
+                        && (few.len() == 2 || row["approvalRequest"].is_object())) =>
+            {
                 // Allow ends the row, where the other rows' one button is.
                 for (index, answer) in few.iter().enumerate().rev() {
                     let (session, row) = (session.clone(), row.clone());

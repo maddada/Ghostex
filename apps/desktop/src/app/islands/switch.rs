@@ -19,8 +19,8 @@ use super::pages::IslandPage;
 use super::popouts::PoppedOut;
 use super::saved::{self, Contents};
 use super::stage::{
-    AddTabAsked, CameToRest, ChatMenuAsked, CloseAsked, IslandsStage, KeyboardLeft, NewPaneAsked,
-    OtherViewAsked, Place, PopOutAsked, SlideEnded, StageChanged,
+    AddTabAsked, CameToRest, CloseAsked, IslandsStage, KeyboardLeft, OtherViewAsked, Place,
+    PopOutAsked, SlideEnded, StageChanged,
 };
 use super::start::ChatCommand;
 use super::terminals::IslandTerminal;
@@ -304,7 +304,8 @@ impl GhostexGpuiApp {
             ..
         } = &mut self.islands;
         let lanes = saved::lanes_from(saved, contents, lanes);
-        let stage = cx.new(|_| IslandsStage::new(lanes));
+        let app = cx.weak_entity();
+        let stage = cx.new(|_| IslandsStage::new(app, lanes));
         cx.subscribe(&stage, |this, _, _: &StageChanged, cx| {
             this.islands_reconcile(cx);
         })
@@ -338,19 +339,8 @@ impl GhostexGpuiApp {
             this.island_view_asked(asked.clone(), cx);
         })
         .detach();
-        cx.subscribe(&stage, |this, _, _: &NewPaneAsked, cx| {
-            this.islands_open_new_pane(cx);
-        })
-        .detach();
         cx.subscribe(&stage, |this, _, asked: &PopOutAsked, cx| {
             this.islands_pop_out(asked.0, cx);
-        })
-        .detach();
-        cx.subscribe(&stage, |this, _, asked: &ChatMenuAsked, cx| {
-            let asked = asked.clone();
-            this.defer_in_main_window(cx, move |app, window, cx| {
-                app.islands_open_chat_menu(&asked, window, cx);
-            });
         })
         .detach();
         cx.subscribe(&stage, |this, _, taken: &TakenAway, cx| {

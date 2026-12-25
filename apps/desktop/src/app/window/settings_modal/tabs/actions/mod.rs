@@ -33,6 +33,8 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 
 const ICON_PENCIL: &str = "modals/settings/pencil.svg";
+/// The Settings window's width under which a row keeps its buttons to what its name leaves.
+const NARROW_BELOW: f32 = 640.0;
 
 /// Creates the Actions page view.
 pub(crate) fn actions_tab_view(
@@ -289,6 +291,7 @@ impl ActionsTab {
         scope: CommandScope,
         command: &CommandButton,
         index: usize,
+        narrow: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let list = scope.list_id();
@@ -356,21 +359,24 @@ impl ActionsTab {
             .gap(px(4.0))
             .opacity(0.0)
             .group_hover(group.clone(), |this| this.opacity(1.0))
-            .child(settings_icon_button(
-                p,
-                SharedString::from(format!("{list}-pencil-{index}")),
-                ICON_PENCIL,
-                16.0,
-                28.0,
-                ButtonVariant::Ghost,
-                None,
-                false,
-                move |tab: &mut Self, _window, cx| {
-                    tab.editor = Some(ActionEditor::edit(scope, &pencil_command));
-                    cx.notify();
-                },
-                cx,
-            ))
+            // The row's own click edits too, so in a narrow window the name takes the pencil's room.
+            .children((!narrow).then(|| {
+                settings_icon_button(
+                    p,
+                    SharedString::from(format!("{list}-pencil-{index}")),
+                    ICON_PENCIL,
+                    16.0,
+                    28.0,
+                    ButtonVariant::Ghost,
+                    None,
+                    false,
+                    move |tab: &mut Self, _window, cx| {
+                        tab.editor = Some(ActionEditor::edit(scope, &pencil_command));
+                        cx.notify();
+                    },
+                    cx,
+                )
+            }))
             .child(settings_icon_button(
                 p,
                 SharedString::from(format!("{list}-delete-{index}")),
@@ -391,9 +397,9 @@ impl ActionsTab {
             .group(group)
             .w_full()
             .min_h(px(56.0))
-            .px(px(16.0))
+            .px(px(if narrow { 6.0 } else { 16.0 }))
             .py(px(6.0))
-            .gap(px(10.0))
+            .gap(px(if narrow { 4.0 } else { 10.0 }))
             .items_center()
             .hover(move |this| this.bg(hsla(row_hover)))
             .child(reorder_handle(p, list, index, title, grip))
@@ -413,6 +419,7 @@ impl ActionsTab {
         description: &'static str,
         empty_title: &'static str,
         empty_description: &'static str,
+        narrow: bool,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let list = scope.list_id();
@@ -433,6 +440,8 @@ impl ActionsTab {
             )
         };
         let actions = h_flex()
+            .max_w_full()
+            .flex_wrap()
             .items_center()
             .gap(px(8.0))
             .child(add("Terminal Action", ActionType::Terminal, cx))
@@ -455,7 +464,7 @@ impl ActionsTab {
                 .enumerate()
                 .map(|(slot, index)| {
                     let index = *index;
-                    let row = self.command_row(p, scope, &commands[index], index, cx);
+                    let row = self.command_row(p, scope, &commands[index], index, narrow, cx);
                     let ids = ids.clone();
                     reorder_row(
                         self,
@@ -549,6 +558,7 @@ impl Render for ActionsTab {
             if !configured {
                 blocks.push(PageBlock::plain(unconfigured_note(&p)));
             }
+            let narrow = f32::from(window.viewport_size().width) < NARROW_BELOW;
             if let Some(section) = self.actions_section(
                 &p,
                 CommandScope::Global,
@@ -557,6 +567,7 @@ impl Render for ActionsTab {
                 "They follow you to every app that connects to this computer, under Global in each project's Start menu.",
                 "No global actions yet",
                 "Add a terminal or browser action that should be available in every project.",
+                narrow,
                 cx,
             ) {
                 blocks.push(PageBlock::section("globalActions", section));
@@ -570,6 +581,7 @@ impl Render for ActionsTab {
                 "Shared with the project's worktrees. They show in the project's Start menu.",
                 "No actions yet",
                 "Add a terminal or browser action.",
+                narrow,
                 cx,
             ) {
                 blocks.push(PageBlock::section("actions", section));

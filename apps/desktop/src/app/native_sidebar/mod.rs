@@ -15,7 +15,7 @@ mod cloud_box;
 mod collections;
 pub(crate) mod computer_mark;
 mod decorations;
-mod device_checks;
+pub(crate) mod device_checks;
 mod disclosure;
 pub(crate) mod drag;
 mod drag_source;

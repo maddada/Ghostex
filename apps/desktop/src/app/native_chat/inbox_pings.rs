@@ -1,7 +1,7 @@
 //! The Inbox's Pings header (gx-chat-core `extras::inbox_pings`, the dock's `pings`): "Pings" over
 //! the asks at the top of the open Inbox, drawn as the Statuses header is. It folds the pings and,
 //! while they show, carries a ⋯ left of the chevron with Snooze all (the dock row's snooze lengths
-//! as a submenu, led by "Snooze all N for") and Mark all as read. Suggestions and Finished show
+//! as a submenu, led by "Snooze all N for"), Mark all as read and Dismiss all. Suggestions and Finished show
 //! Mark all as read as their own double-check button (`dock_header_mark_read_button`). The GPUI
 //! web build compiles this file too.
 //!
@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 pub(super) const PINGS_MOTION: &str = "work-dock:pings";
 
 impl NativeChatView {
-    /// The Pings header: its label, then (unfolded) a ⋯ with Snooze all and Mark all as read, and
+    /// The Pings header: its label, then (unfolded) a ⋯ with Snooze all, Mark all as read and Dismiss all, and
     /// its chevron. A click on the header folds or unfolds the pings; the ⋯ stops the click.
     pub(super) fn work_dock_pings_header(
         &self,
@@ -78,8 +78,8 @@ impl NativeChatView {
             )
             .child({
                 // While the pings show, a ⋯ holds Snooze all (a submenu of the dock row's snooze
-                // lengths) and Mark all as read, which is rare on pings (CDXC:Coordinators
-                // 2026-12-12 in gx-chat-core extras/inbox_pings.rs).
+                // lengths), Mark all as read and Dismiss all, which are rare on pings
+                // (CDXC:Coordinators 2026-12-12 in gx-chat-core extras/inbox_pings.rs).
                 let mut rows = Vec::new();
                 if snooze_all.is_object() {
                     let mut choices = vec![json!({
@@ -101,6 +101,13 @@ impl NativeChatView {
                         "label": text(&value["markAllRead"], "label"),
                         "iconPath": "titlebar/checks.svg",
                         "command": mark_all,
+                    }));
+                }
+                if value["dismissAll"]["command"].is_object() {
+                    rows.push(json!({
+                        "label": text(&value["dismissAll"], "label"),
+                        "iconPath": "titlebar/x.svg",
+                        "command": value["dismissAll"]["command"],
                     }));
                 }
                 let mut buttons = Vec::new();

@@ -870,7 +870,12 @@ impl AccountsTab {
                 "Refresh this login",
                 Some(
                     div()
-                        .child("Keep the same identity and preferences.")
+                        .child(match account.sign_in_ends() {
+                            Some(ends) => {
+                                format!("{ends}. Signing in again keeps this account's settings.")
+                            }
+                            None => "Keep the same identity and preferences.".to_string(),
+                        })
                         .into_any_element(),
                 ),
                 Some(button),
