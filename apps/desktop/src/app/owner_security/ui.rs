@@ -86,7 +86,10 @@ fn now_ms() -> u64 {
 /// The notice's title: what the person is asked to approve.
 fn approval_title(request: &ApprovalRequest) -> &'static str {
     if request.action == SensitiveAction::RaiseCloudLimit {
-        return "Raise the cloud box limit?";
+        return match request.target.as_deref() {
+            Some(ghostex_gx_protocol::approval::CLOUD_BOX_WITHOUT_PRICE) => "Start a cloud box?",
+            _ => "Raise the cloud box limit?",
+        };
     }
     if request.action != SensitiveAction::PairingApproveDevice {
         return "Approval needed";

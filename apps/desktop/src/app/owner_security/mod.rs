@@ -280,6 +280,24 @@ fn is_door_call(path: &str, params: &Value) -> bool {
     }
 }
 
+/// A call that may start one of the user's cloud boxes for a chat: gxserver starts it at once for the
+/// owner's click, and counts it toward the daily limit, or asks first, for anyone else
+/// (server/src/cloud_boxes/runs/chat_boxes.rs). A message or a new chat never waits for this app to
+/// become an owner, so without that it goes as every other call does.
+fn may_start_cloud_box(path: &str, params: &Value) -> bool {
+    let is = |key: &str, names: &[&str]| {
+        params
+            .get(key)
+            .and_then(Value::as_str)
+            .is_some_and(|name| names.contains(&name))
+    };
+    match path {
+        "/api/cloudBoxes" => is("action", &["create", "resume"]),
+        "/api/gbots" => is("op", &["newChat", "openMain"]),
+        _ => false,
+    }
+}
+
 /// The token for a call to this computer's gxserver that makes a pairing code (`openTunnel`) or
 /// approves: the owner session, opened first if needed (blocks: never on the main thread).
 /// `Some(Err)` while this app waits for its own Approve on a phone, instead of sending the call
@@ -313,6 +331,9 @@ fn door_token_for(
             .strip_prefix("/api/computers/")
             .and_then(|p| p.strip_suffix("/relay/api/coordinatorBoard"))
             .is_some_and(|sid| !sid.is_empty() && !sid.contains('/'));
+    if may_start_cloud_box(path, params) {
+        return quiet_owner_session(transport).map(Ok);
+    }
     if !linked_board && !is_door_call(path, params) {
         return None;
     }

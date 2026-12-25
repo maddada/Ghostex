@@ -184,18 +184,25 @@ pub(crate) fn gate(
     if let Some(message) = coordinator_refusal(caller, endpoint_path, &params) {
         return Some(forbidden(endpoint_path, request_id, message));
     }
-    let own_raise = (endpoint_path == "/api/cloudBoxes")
-        .then(|| crate::cloud_boxes::own_raise(&params))
+    // More for the cloud boxes: a higher daily limit, or a chat's box that needs it to start.
+    let _one_ask = (endpoint_path == "/api/cloudBoxes" && crate::cloud_boxes::may_raise(&params))
+        .then(crate::cloud_boxes::hold_raises);
+    let more = _one_ask
+        .is_some()
+        .then(|| crate::cloud_boxes::raise_asked(state, caller, &params))
         .flatten();
-    let _one_ask = own_raise.is_some().then(crate::cloud_boxes::hold_raises);
-    if own_raise.is_some() {
+    if let Some(ask) = &more {
         if let Some(message) =
-            crate::cloud_boxes::raise_refusal(&state.paths, &state.security, caller, &params)
+            crate::cloud_boxes::raise_refusal(&state.paths, &state.security, caller, ask, &params)
         {
             return Some(forbidden(endpoint_path, request_id, &message));
         }
     }
-    let action = sensitive_action(state, caller, endpoint_path, &params)?;
+    let own_raise = more.as_ref().and_then(crate::cloud_boxes::own_raise);
+    let action = match &more {
+        Some(ask) => crate::cloud_boxes::raise_request(&state.paths, ask, &params),
+        None => sensitive_action(state, caller, endpoint_path, &params)?,
+    };
     // Only what lets someone new in asks (CDXC:Security 2026-11-10 in security/policy.rs).
     if state.security.skips_approval(caller, &action) {
         if let Some(raise) = own_raise {

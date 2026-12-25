@@ -126,7 +126,7 @@ pub(super) fn connected(paths: &GxserverPaths) -> Vec<super::super::store::Store
     .collect()
 }
 
-/// The approval a run action needs: the first one in a project, and a higher daily limit (`raise.rs`).
+/// The approval a run action needs: the first one in a project. A higher daily limit is `raise.rs`.
 ///
 /// CDXC:CloudBoxes 2026-12-25 DECISION:
 /// User, on which projects may use the boxes: "ask per project". One card the first time an agent wants a box in a project; its other worktrees, chats and later runs never ask again.
@@ -168,7 +168,6 @@ pub(crate) fn approval_for(
                 .shared(),
             )
         }
-        "runLimit" => super::raise::request(paths, params),
         _ => None,
     }
 }

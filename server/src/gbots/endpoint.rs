@@ -153,7 +153,12 @@ pub(crate) async fn handle_gbots_http(
             Err(error) => error_response(endpoint_path, request_id, error),
         };
     }
-    let outcome = tokio::task::spawn_blocking(move || run(&state, &caller, &params)).await;
+    // For a chat that wakes the GBot's Cloud Box (cloud_boxes/runs/chat_boxes.rs).
+    let starter = crate::cloud_boxes::Starter::of(&state, &caller);
+    let outcome = tokio::task::spawn_blocking(move || {
+        crate::cloud_boxes::started_by(starter, || run(&state, &caller, &params))
+    })
+    .await;
     match outcome {
         Ok(Ok(result)) => routed_json(
             Some(endpoint_path),

@@ -13974,7 +13974,7 @@
     {
       "key": "cloudBoxesDailyLimit",
       "title": "Daily limit",
-      "subtitle": "What the boxes agents run commands on (ghostex cloud run) may cost together in a day, $20 unless you change it. Everything on them stops there. An agent that needs more asks you, and only you can raise it.",
+      "subtitle": "What the boxes agents run commands on (ghostex cloud run) and the chat boxes agents start may cost together in a day, $20 unless you change it. The commands stop there, and an agent has to ask you before it starts another box. Only you can raise it.",
       "tab": "cloudBoxes",
       "tabTitle": "Cloud Boxes",
       "section": "cloudSpending",

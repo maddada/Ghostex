@@ -1,5 +1,5 @@
-//! Asking for a higher daily limit: the agent's one command, the card, and what its answer does.
-//! The rules are the DECISION in `limits.rs`.
+//! Asking for a higher daily limit, with the agent's one command or by starting a chat's box past it
+//! (`chat_boxes.rs`): the card, and what its answer does. The rules are the DECISION in `limits.rs`.
 //!
 //! gxserver raises the limit itself at the owner's click, with what it kept of the request. The
 //! asker gets nothing to spend, so a yes for today can't be repeated as one for good.
@@ -7,10 +7,13 @@
 use ghostex_gx_protocol::approval::{ApprovalRequest, SensitiveAction};
 use serde_json::{json, Map, Value};
 
+use super::chat_boxes::{self, Needs, Start, Starter};
 use super::limits::{self, Limit};
 use super::store::{self, now_ms, Answer};
+use crate::domain::DomainStateError;
 use crate::paths::GxserverPaths;
-use crate::security::{ActionRequest, Principal, SecurityState};
+use crate::security::{ActionRequest, PresenceOutcome, Principal, SecurityState};
+use crate::server::AppState;
 
 /// Held from an ask's check until its card is there, and from a no until it is noted, so no card
 /// appears right after one.
@@ -40,34 +43,84 @@ fn money(usd: f64) -> String {
     }
 }
 
-/// The amount a call means to raise the limit to.
-fn asked(params: &Map<String, Value>) -> Option<f64> {
-    (params.get("action").and_then(Value::as_str) == Some("runLimit")
-        && params.get("raise") == Some(&json!(true)))
-    .then(|| params.get("usd").and_then(Value::as_f64))
-    .flatten()
+/// What a call asks the user for.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Ask {
+    /// A higher limit, and the box that waits for it when the call starts one.
+    More { usd: f64, start: Option<Start> },
+    /// A box Ghostex knows no price for.
+    Unpriced(Start),
+}
+
+/// Whether a call can be one that asks, so [`asked`] is worth its look at the boxes. It runs under
+/// [`hold`].
+pub(crate) fn may_ask(params: &Map<String, Value>) -> bool {
+    match params.get("action").and_then(Value::as_str) {
+        Some("runLimit") => params.get("raise") == Some(&json!(true)),
+        Some("create" | "resume") => true,
+        _ => false,
+    }
+}
+
+/// What the call asks for: to raise the limit, or to start a chat's box that may not start by itself.
+pub(crate) fn asked(
+    state: &AppState,
+    caller: &Principal,
+    params: &Map<String, Value>,
+) -> Option<Ask> {
+    if !may_ask(params) {
+        return None;
+    }
+    if params.get("action") == Some(&json!("runLimit")) {
+        let usd = params.get("usd").and_then(Value::as_f64)?;
+        return Some(Ask::More { usd, start: None });
+    }
+    if Starter::of(state, caller) == Starter::User {
+        return None;
+    }
+    // What can't be read is refused where the box would start.
+    for_start(state, chat_boxes::start_of(state, params)?).ok()?
+}
+
+fn for_start(state: &AppState, start: Start) -> Answer<Option<Ask>> {
+    let paths = &state.paths;
+    Ok(match chat_boxes::needs(paths, &start)? {
+        None => None,
+        Some(Needs::APrice) => Some(Ask::Unpriced(start)),
+        Some(Needs::MoreMoney) => {
+            let next = limits::next_step(limits::daily_limit(paths), limits::spent_today(paths)?);
+            // A card that waits already may be enough.
+            let waiting = waiting(&state.security).and_then(|kept| kept["usd"].as_f64());
+            Some(Ask::More {
+                usd: waiting.filter(|usd| *usd >= next).unwrap_or(next),
+                start: Some(start),
+            })
+        }
+    })
 }
 
 /// The asker's reason as one short line that can't pass for the card's own words.
 fn reason(params: &Map<String, Value>) -> Option<String> {
-    let plain: String = params
-        .get("why")
-        .and_then(Value::as_str)?
-        .chars()
-        .map(|c| match c {
-            '"' | '‘' | '’' | '‚' | '‛' | '′' | '´' | 'ʼ' | '“' | '”' | '„' | '‟' | '«' | '»'
-            | '″' | '`' | '＂' | '❝' | '❞' | '〝' | '〞' | '〟' | 'ʺ' | 'ˮ' | '״' | '＇' => {
-                '\''
-            }
-            c if c.is_control() || !is_plain(c) => ' ',
-            c => c,
-        })
-        .collect();
+    one_line(params.get("why").and_then(Value::as_str)?, LONGEST_REASON)
+}
+
+/// Someone else's words, short, on one line and without quotes that could end the card's own.
+pub(super) fn one_line(text: &str, longest: usize) -> Option<String> {
+    let plain: String =
+        text.chars()
+            .map(|c| match c {
+                '"' | '‘' | '’' | '‚' | '‛' | '′' | '´' | 'ʼ' | '“' | '”' | '„' | '‟' | '«'
+                | '»' | '″' | '`' | '＂' | '❝' | '❞' | '〝' | '〞' | '〟' | 'ʺ' | 'ˮ' | '״'
+                | '＇' => '\'',
+                c if c.is_control() || !is_plain(c) => ' ',
+                c => c,
+            })
+            .collect();
     let mut words = plain.split_whitespace().collect::<Vec<_>>().join(" ");
     while words.contains("''") {
         words = words.replace("''", "'");
     }
-    let mut short: String = words.chars().take(LONGEST_REASON).collect();
+    let mut short: String = words.chars().take(longest).collect();
     if short.len() < words.len() {
         short.push('…');
     }
@@ -89,9 +142,9 @@ pub(crate) fn refusal(
     paths: &GxserverPaths,
     security: &SecurityState,
     caller: &Principal,
+    ask: &Ask,
     params: &Map<String, Value>,
 ) -> Option<String> {
-    let usd = asked(params)?;
     if security.makes_owner_clicks(caller) {
         return None;
     }
@@ -102,18 +155,20 @@ pub(crate) fn refusal(
             ),
         );
     }
-    if !limits::is_amount(usd) {
-        return Some(format!(
-            "Give the daily limit in dollars, up to {:.0}.",
-            limits::MOST_USD
-        ));
-    }
     let limit = Limit::read(paths);
-    if usd <= limit.today() {
-        return Some(format!(
-            "The daily limit is already {}.",
-            money(limit.today())
-        ));
+    if let Ask::More { usd, .. } = ask {
+        if !limits::is_amount(*usd) {
+            return Some(format!(
+                "Give the daily limit in dollars, up to {:.0}.",
+                limits::MOST_USD
+            ));
+        }
+        if *usd <= limit.today() {
+            return Some(format!(
+                "The daily limit is already {}.",
+                money(limit.today())
+            ));
+        }
     }
     let refused_until = store::setting(paths, REFUSED_UNTIL)
         .ok()
@@ -124,88 +179,157 @@ pub(crate) fn refusal(
     // One further off than an hour was noted before the clock was set back.
     if (1..=AFTER_A_NO_MS).contains(&wait) {
         return Some(format!(
-            "The user said no to a higher limit. It can be asked again in {} min; until then the limit is {}.",
+            "The user said no to more for cloud boxes. It can be asked again in {} min; until then the limit is {}.",
             (wait + 59_999) / 60_000,
             money(limit.today())
         ));
     }
-    if !caller.is_users_own_caller() && reason(params).is_none() {
-        return Some(format!(
-            "Say why, for the user's card: `ghostex cloud limit {usd} --why \"<reason>\"`."
-        ));
+    if let Ask::More { usd, start: None } = ask {
+        if !caller.is_users_own_caller() && reason(params).is_none() {
+            return Some(format!(
+                "Say why, for the user's card: `ghostex cloud limit {usd} --why \"<reason>\"`."
+            ));
+        }
     }
-    let waiting = waiting_usd(security)?;
-    (waiting != usd).then(|| {
+    let waiting = waiting(security)?;
+    (waiting != kept(ask)).then(|| {
         format!(
             "A card asking for {} already waits for the user. It has to be answered first.",
-            money(waiting)
+            match waiting["usd"].as_f64() {
+                Some(usd) => money(usd),
+                None => "another box".to_string(),
+            }
         )
     })
 }
 
-/// The amount of the card that waits now.
-fn waiting_usd(security: &SecurityState) -> Option<f64> {
+/// What gxserver keeps of the ask with its card, and does at the yes.
+fn kept(ask: &Ask) -> Value {
+    match ask {
+        Ask::More { usd, .. } => json!({ "usd": usd }),
+        Ask::Unpriced(start) => json!({ "box": start.key() }),
+    }
+}
+
+/// What was kept with the card that waits now.
+fn waiting(security: &SecurityState) -> Option<Value> {
     security
         .approvals
         .resumable(RESUME, crate::security::now_ms())
         .into_iter()
-        .find_map(|(_, kept)| kept["usd"].as_f64())
+        .map(|(_, kept)| kept)
+        .next()
 }
 
 /// The owner's own raise in Settings, for the security log.
-pub(crate) fn own_raise(params: &Map<String, Value>) -> Option<ActionRequest> {
-    let usd = asked(params)?;
+pub(crate) fn own_raise(ask: &Ask) -> Option<ActionRequest> {
+    let Ask::More { usd, start: None } = ask else {
+        return None;
+    };
     Some(ActionRequest::new(
         SensitiveAction::RaiseCloudLimit,
-        format!("Set the daily cloud box limit to {}", money(usd)),
+        format!("Set the daily cloud box limit to {}", money(*usd)),
     ))
 }
 
-/// The card for a call that raises the limit. It ends with the day it is about.
-pub(super) fn request(paths: &GxserverPaths, params: &Map<String, Value>) -> Option<ActionRequest> {
-    let usd = asked(params)?;
+/// The card for an ask. It ends with the day it is about.
+pub(crate) fn request(
+    paths: &GxserverPaths,
+    ask: &Ask,
+    params: &Map<String, Value>,
+) -> ActionRequest {
     let limit = Limit::read(paths);
-    let spent = limits::spent_today(paths).unwrap_or(0.0);
-    let mut detail = format!(
-        "It is {} now, and ${spent:.2} of it is used.",
-        money(limit.today())
-    );
+    let (summary, mut detail, target) = match ask {
+        Ask::More { usd, start } => {
+            let spent = limits::spent_today(paths).unwrap_or(0.0);
+            let mut detail = format!(
+                "It is {} now, and ${spent:.2} of it is used.",
+                money(limit.today())
+            );
+            if let Some(start) = start {
+                detail.push_str(&format!(" Asked to start {}", start.what));
+                if let Some(usd) = start.usd_per_hour {
+                    detail.push_str(&format!(", ${usd:.3} an hour"));
+                }
+                detail.push('.');
+            }
+            let summary = format!("Raise today's cloud box limit to {}", money(*usd));
+            (summary, detail, "limit")
+        }
+        Ask::Unpriced(start) => (
+            format!("Let agents start {}", start.what),
+            format!(
+                "Ghostex knows no price for it, so it can't count toward the {} a day.",
+                money(limit.today())
+            ),
+            // The app's title for the card goes by this one.
+            ghostex_gx_protocol::approval::CLOUD_BOX_WITHOUT_PRICE,
+        ),
+    };
     if let Some(reason) = reason(params) {
         detail.push_str(&format!(" The reason given: \"{reason}\""));
     }
     let until_midnight = limits::midnight_ms(1) - now_ms();
-    let request = ActionRequest::new(
-        SensitiveAction::RaiseCloudLimit,
-        format!("Raise today's cloud box limit to {}", money(usd)),
-    )
-    .detail(detail)
-    .target("limit")
-    .params(json!({ "usd": usd }))
-    .shared()
-    .pending_ttl(until_midnight.max(1) as u64)
-    .resume(RESUME, json!({ "usd": usd }));
-    // Up to the user's own number only today's was lowered, so there is nothing more to keep.
-    Some(if usd > limit.kept {
-        request.choice("For today", KEEP, "Keep from now on")
-    } else {
-        request
-    })
+    let request = ActionRequest::new(SensitiveAction::RaiseCloudLimit, summary)
+        .detail(detail)
+        .target(target)
+        .params(kept(ask))
+        .shared()
+        .pending_ttl(until_midnight.max(1) as u64)
+        .resume(RESUME, kept(ask));
+    match ask {
+        // Up to the user's own number only today's was lowered, so there is nothing more to keep.
+        Ask::More { usd, .. } if *usd <= limit.kept => request,
+        _ => request.choice("For today", KEEP, "Keep from now on"),
+    }
 }
 
-/// The owner said yes to `request`: raises the limit and spends the request.
+/// The card for a box that is to start without a request that could wait for it; `Ok` when it may
+/// start as things are.
+pub(super) fn ask_inside(
+    state: &AppState,
+    chat: &Principal,
+    start: Start,
+) -> Result<(), DomainStateError> {
+    let told = |message: String| Err(DomainStateError::bad_request(message));
+    let _one_ask = hold();
+    let ask = match for_start(state, start) {
+        Ok(None) => return Ok(()),
+        Ok(Some(ask)) => ask,
+        Err(error) => return told(error),
+    };
+    let none = Map::new();
+    if let Some(message) = refusal(&state.paths, &state.security, chat, &ask, &none) {
+        return told(message);
+    }
+    let card = request(&state.paths, &ask, &none);
+    let summary = card.summary.clone();
+    match crate::server::presence_outcome(state, chat, card, &Value::Null) {
+        PresenceOutcome::Refused { message } => told(message),
+        _ => told(format!(
+            "The user has to allow it first: {summary}. The card is in their Inbox. Start it again once they did."
+        )),
+    }
+}
+
+/// The owner said yes to `request`: does what it asked for and spends it.
 pub(crate) fn approved(
     paths: &GxserverPaths,
     security: &SecurityState,
     request: &ApprovalRequest,
 ) -> Answer<()> {
-    let usd = security
+    let kept = security
         .approvals
         .resume_of(&request.id, RESUME)
-        .and_then(|kept| kept["usd"].as_f64())
-        .ok_or("This request no longer says which limit it asked for.")?;
+        .ok_or("This request no longer says what it asked for.")?;
     // Spent first: whatever saving does, this yes counts once.
     security.approvals.spend_approved(&request.id);
-    limits::raise(paths, usd, request.decided_choice.as_deref() == Some(KEEP))
+    let keep = request.decided_choice.as_deref() == Some(KEEP);
+    match (kept["usd"].as_f64(), kept["box"].as_str()) {
+        (Some(usd), _) => limits::raise(paths, usd, keep),
+        (None, Some(key)) => chat_boxes::allow(paths, key, keep),
+        (None, None) => Err("This request no longer says what it asked for.".to_string()),
+    }
 }
 
 /// The owner said no: nobody asks again for an hour.
