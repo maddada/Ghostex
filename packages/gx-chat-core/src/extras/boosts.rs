@@ -337,7 +337,7 @@ Put everything on one Live page with Requests and Messages sections and one card
         label: "Test it on a cloud box",
         icon: "titlebar/device-desktop.svg",
         category: "work",
-        description: "Builds the app on your cloud box, uses it there and shows you pictures.",
+        description: "Builds the app on your box, uses it there and shows pictures.",
         preview: "app",
         prompt: "Test this by using the real app on my cloud box, never on my screen. Read `ghostex cloud guide` first. Build it there with `ghostex cloud run -- <build>`, open it with `ghostex cloud look -- <command that starts it>` (add `--url <address>` for a web page), then click, type and take a picture of each state (`--click`, `--type`, `--key`, `--shot`), and open every picture to see it for yourself. Try what this message is about, then what sits next to it and could have broken. Fix what is wrong and look again. Finish with the pictures of the result, what you tried, what you could not test there, and what it cost.",
     },

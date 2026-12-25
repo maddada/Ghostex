@@ -323,10 +323,15 @@ fn finish(run_id: &str, run: &Value, get: &[Get]) -> CliResult<()> {
     } else {
         brought = put_files(run, get)?;
     }
+    let usd = run["runUsd"].as_f64().unwrap_or(0.0);
+    let cost = if usd < 0.01 {
+        "less than $0.01".to_string()
+    } else {
+        format!("about ${usd:.2}")
+    };
     let mut line = format!(
-        "cloud: {run_id} on {box_label}: {ended}, {}, about ${:.2} (today ${:.2} of ${:.2}).",
+        "cloud: {run_id} on {box_label}: {ended}, {}, {cost} (today ${:.2} of ${:.2}).",
         duration(run["seconds"].as_i64().unwrap_or(0)),
-        run["runUsd"].as_f64().unwrap_or(0.0),
         run["todayUsd"].as_f64().unwrap_or(0.0),
         run["limitUsd"].as_f64().unwrap_or(0.0),
     );
