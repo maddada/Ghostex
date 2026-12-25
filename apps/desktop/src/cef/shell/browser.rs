@@ -522,11 +522,13 @@ impl CefBrowser {
                 uses_system_page_appearance,
                 keyboard_zoom_enabled,
             );
-            if (profile == "session-chat" || profile == "app-modal") && !native_view.is_null() {
-                SYSTEM_APP_PAGE_APPEARANCE_CEF_NATIVE_VIEWS.with(|views| {
-                    views.borrow_mut().insert(native_view as usize);
+            if let Some(appearance) = app_page_appearance(profile)
+                && !native_view.is_null()
+            {
+                APP_PAGE_APPEARANCE_CEF_NATIVE_VIEWS.with(|views| {
+                    views.borrow_mut().insert(native_view as usize, appearance);
                 });
-                apply_page_color_scheme(&browser, BrowserPageAppearance::System);
+                apply_page_color_scheme(&browser, appearance);
             }
         }
         install_page_input_tracker(&browser);
@@ -1697,7 +1699,7 @@ pub(crate) fn unregister_native_view_browser(native_view: *mut c_void) {
     SYSTEM_PAGE_APPEARANCE_CEF_NATIVE_VIEWS.with(|views| {
         views.borrow_mut().remove(&(native_view as usize));
     });
-    SYSTEM_APP_PAGE_APPEARANCE_CEF_NATIVE_VIEWS.with(|views| {
+    APP_PAGE_APPEARANCE_CEF_NATIVE_VIEWS.with(|views| {
         views.borrow_mut().remove(&(native_view as usize));
     });
     set_cef_native_view_hidden(native_view, false);
@@ -1708,12 +1710,12 @@ pub(crate) fn unregister_native_view_browser(native_view: *mut c_void) {
 
 pub(crate) fn refresh_system_page_appearance_for_native_view(native_view: *mut c_void) -> c_int {
     if !native_view.is_null()
-        && SYSTEM_APP_PAGE_APPEARANCE_CEF_NATIVE_VIEWS
-            .with(|views| views.borrow().contains(&(native_view as usize)))
+        && let Some(appearance) = APP_PAGE_APPEARANCE_CEF_NATIVE_VIEWS
+            .with(|views| views.borrow().get(&(native_view as usize)).copied())
         && let Some(browser) = CEF_BROWSERS_BY_NATIVE_VIEW
             .with(|browsers| browsers.borrow().get(&(native_view as usize)).cloned())
     {
-        apply_page_color_scheme(&browser, BrowserPageAppearance::System);
+        apply_page_color_scheme(&browser, appearance);
         return 1;
     }
     if native_view.is_null()

@@ -112,7 +112,7 @@ pub(crate) fn set_browser_page_appearance(
 }
 
 pub(crate) fn refresh_browser_page_appearances() {
-    refresh_chat_page_appearances();
+    refresh_app_page_appearances();
     let browsers = SYSTEM_PAGE_APPEARANCE_CEF_NATIVE_VIEWS.with(|views| {
         CEF_BROWSERS_BY_NATIVE_VIEW.with(|browsers| {
             let browsers = browsers.borrow();
@@ -131,7 +131,19 @@ pub(crate) fn refresh_browser_page_appearances() {
 thread_local! {
     /// CDXC:Theming 2026-09-12 WHY:
     /// The native app pins its own dark appearance, so app pages must read the OS preference independently and keep following it even when Browser appearance is overridden.
-    pub(crate) static SYSTEM_APP_PAGE_APPEARANCE_CEF_NATIVE_VIEWS: RefCell<HashSet<usize>> = RefCell::new(HashSet::new());
+    /// The Code view's pages are here with Ghostex's own light or dark instead (`app_page_appearance`).
+    pub(crate) static APP_PAGE_APPEARANCE_CEF_NATIVE_VIEWS: RefCell<HashMap<usize, BrowserPageAppearance>> = RefCell::new(HashMap::new());
+}
+
+/// The light or dark an app page of this profile is told to use; `None` leaves the page alone.
+/// VS Code follows it when its settings ask for that (app/helpers/source_server/source_code_theme.js),
+/// whatever the Browser menu's Appearance is set to.
+pub(crate) fn app_page_appearance(profile: &str) -> Option<BrowserPageAppearance> {
+    match profile {
+        "session-chat" | "app-modal" => Some(BrowserPageAppearance::System),
+        crate::app::model::CODE_VIEW_CEF_PROFILE => Some(BrowserPageAppearance::MatchGhostex),
+        _ => None,
+    }
 }
 
 pub(crate) fn system_page_color_scheme() -> Option<&'static str> {
@@ -179,18 +191,18 @@ pub(crate) fn apply_page_color_scheme(browser: &cef::Browser, appearance: Browse
     );
 }
 
-pub(crate) fn refresh_chat_page_appearances() {
-    let browsers = SYSTEM_APP_PAGE_APPEARANCE_CEF_NATIVE_VIEWS.with(|views| {
+pub(crate) fn refresh_app_page_appearances() {
+    let browsers = APP_PAGE_APPEARANCE_CEF_NATIVE_VIEWS.with(|views| {
         CEF_BROWSERS_BY_NATIVE_VIEW.with(|browsers| {
             let browsers = browsers.borrow();
             views
                 .borrow()
                 .iter()
-                .filter_map(|view| browsers.get(view).cloned())
+                .filter_map(|(view, appearance)| Some((browsers.get(view).cloned()?, *appearance)))
                 .collect::<Vec<_>>()
         })
     });
-    for browser in browsers {
-        apply_page_color_scheme(&browser, BrowserPageAppearance::System);
+    for (browser, appearance) in browsers {
+        apply_page_color_scheme(&browser, appearance);
     }
 }

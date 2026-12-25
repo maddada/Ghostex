@@ -204,11 +204,12 @@ impl GhostexGpuiApp {
         window.prevent_default();
         cx.stop_propagation();
 
-        let max_width = current_sidebar_max_width(window, self.active_mode);
+        let max_width = self.sidebar_max_width(window);
         let delta = event.position.x.as_f32() - drag.start_x;
         let next_width = clamp_sidebar_width(drag.start_width + delta, max_width);
         if (next_width - self.sidebar_width).abs() >= 0.5 {
             self.sidebar_width = next_width;
+            self.sidebar_chosen_width = next_width;
             cx.notify();
         }
     }
@@ -236,18 +237,29 @@ impl GhostexGpuiApp {
     }
 
     pub(crate) fn reset_sidebar_width(&mut self, window: &Window) {
-        let max_width = current_sidebar_max_width(window, self.active_mode);
         let reset_width = read_sidebar_default_width_setting().unwrap_or(SIDEBAR_RESET_WIDTH);
-        self.sidebar_width = clamp_sidebar_width(reset_width, max_width);
+        self.sidebar_chosen_width = reset_width;
+        self.sidebar_width = clamp_sidebar_width(reset_width, self.sidebar_max_width(window));
         self.cancel_sidebar_divider_interaction_state();
         self.persist_sidebar_width_if_lead_window();
+    }
+
+    /// The widest the sidebar may be drawn in this window now. In Flow the views are islands that
+    /// scroll, so none of them takes its minimum from the sidebar.
+    pub(crate) fn sidebar_max_width(&self, window: &Window) -> f32 {
+        let mode = if self.islands_on() {
+            TitlebarMode::Agents
+        } else {
+            self.active_mode
+        };
+        current_sidebar_max_width(window, mode)
     }
 
     /// The saved width is the one the next launch opens with, which is the lead window's; a New
     /// Window keeps its own width to itself (app/workspace_windows/).
     fn persist_sidebar_width_if_lead_window(&self) {
         if self.is_lead_window() {
-            persist_sidebar_width_setting(self.sidebar_width);
+            persist_sidebar_width_setting(self.sidebar_chosen_width);
         }
     }
 
