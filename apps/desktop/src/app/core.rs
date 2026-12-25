@@ -667,7 +667,7 @@ pub struct GhostexGpuiApp {
         ),
     >,
     /// The Storybook page whose page bridge Annotate's Send is heard on (`app/storybook.rs`).
-    pub(crate) storybook_annotation_bridge: Option<gpui::WeakEntity<CefSurface>>,
+    pub(crate) storybook_annotation_bridges: Vec<gpui::WeakEntity<CefSurface>>,
     /// Chat-to-terminal drafts waiting for the exact terminal owner to remount.
     /// Each entry names the Saved Prompts row that holds the same text, so
     /// dropping the entry (teardown, a session that never comes back) leaves a

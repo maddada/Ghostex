@@ -70,11 +70,13 @@ impl GhostexGpuiApp {
         surface: &Entity<CefSurface>,
         cx: &mut gpui::Context<Self>,
     ) {
-        if self
-            .storybook_annotation_bridge
-            .as_ref()
-            .and_then(|listening| listening.upgrade())
-            .is_some_and(|listening| listening.entity_id() == surface.entity_id())
+        // Several projects can have theirs open. A page heard twice would be heard by neither: the
+        // second listener takes the place of the first, and the page answers only the first.
+        let heard = &mut self.storybook_annotation_bridges;
+        heard.retain(|page| page.upgrade().is_some());
+        if heard
+            .iter()
+            .any(|page| page.entity_id() == surface.entity_id())
         {
             return;
         }
@@ -82,7 +84,7 @@ impl GhostexGpuiApp {
             return;
         };
         let page = surface.downgrade();
-        self.storybook_annotation_bridge = Some(page.clone());
+        self.storybook_annotation_bridges.push(page.clone());
         cx.spawn(async move |this, cx| {
             while let Some(message) = bridge.next().await {
                 let Ok(message) = serde_json::from_str::<serde_json::Value>(&message) else {

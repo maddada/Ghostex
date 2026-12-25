@@ -10,7 +10,7 @@ use gpui::{
 };
 use gpui_component::ElementExt as _;
 
-use super::page_bar::{PAGE_CONTROLS_LEAST, PageAsked, PageFace, PageWish};
+use super::page_bar::{PageAsked, PageFace, PageWish, page_controls_least};
 use super::stage::{AddTabAsked, ChatMenuAsked, CloseAsked, Face, Favicon, IslandsStage};
 use super::tabs::{BETWEEN, readable};
 use crate::app::consts::{TITLEBAR_ICON_DOTS, TITLEBAR_ICON_TERMINAL};
@@ -31,6 +31,8 @@ const GAP: f32 = 2.0;
 const END: f32 = 6.0;
 /// How much of the bar a page's title has at least.
 const LEAST: f32 = 0.2;
+/// What the tabs beside a page keep before Annotate's button goes.
+const TABS_LEAST: f32 = 120.0;
 const BAR_GROUP: &str = "island-bar";
 
 /// CDXC:Islands 2026-12-24 DECISION:
@@ -138,14 +140,26 @@ pub(super) fn still_button(
     keys: &'static str,
 ) -> Stateful<Div> {
     let label = ghostex_i18n::tr(label).to_string();
-    let tip = SharedString::from(if keys.is_empty() {
+    let tip = if keys.is_empty() {
         label.clone()
     } else {
         format!(
             "{label} ({})",
             crate::hotkey_label::terminal_overlay_hotkey_chord_label(keys)
         )
-    });
+    };
+    button_that_says(id, icon, size, side, label.into(), tip.into())
+}
+
+/// The same with a tooltip that is not its name and a fixed key.
+pub(super) fn button_that_says(
+    id: &'static str,
+    icon: &'static str,
+    size: f32,
+    side: f32,
+    label: SharedString,
+    tip: SharedString,
+) -> Stateful<Div> {
     div()
         .id(id)
         .role(Role::Button)
@@ -221,6 +235,14 @@ impl IslandsStage {
         let menu_open =
             is_chat && self.open_menu_trigger.as_deref() == Some(chat_menu_trigger(id).as_str());
         let room = width - 2.0 - start - END;
+        // In a narrow bar a page's address gets shorter first, then its title goes, and Annotate,
+        // which has its shortcut too, goes last.
+        let beside = match alone {
+            true => room * LEAST,
+            false => TABS_LEAST,
+        };
+        let annotate =
+            room - beside - add_tab_room - buttons - 2.0 * GAP >= page_controls_least(true);
         let add_tab_btn = has_view.then(|| {
             button("add-tab", "titlebar/plus.svg", 13.5, BUTTON, "Add tab", "").on_click(
                 cx.listener(move |_, _, _, cx| {
@@ -247,7 +269,7 @@ impl IslandsStage {
                     let shows = page.is_none_or(|page| {
                         // It has the space left of a page's buttons and address, which are in the
                         // middle, and a fifth of the bar at least.
-                        let controls = self.page_controls_width(content, page, window);
+                        let controls = self.page_controls_width(content, page, annotate, window);
                         let side = (room - controls) / 2.0 - GAP;
                         let title = side.max(room * LEAST) - ICON - 9.0;
                         readable(text_width(&face.title, TEXT, window), title)
@@ -259,7 +281,7 @@ impl IslandsStage {
                         .children(self.speaker(content, face, cx))
                         .children(add_tab_btn)
                 } else {
-                    let page = page.map_or(0.0, |_| PAGE_CONTROLS_LEAST + GAP);
+                    let page = page.map_or(0.0, |_| page_controls_least(annotate) + GAP);
                     let room = (room - buttons - GAP - page - add_tab_room).max(0.0);
                     what.gap(px(BETWEEN))
                         .children(self.tabs(tile, room, window, cx))
@@ -289,7 +311,7 @@ impl IslandsStage {
             )
             .child(what)
             .children(page.map(|page| {
-                let controls = self.page_controls(id, content, page, cx);
+                let controls = self.page_controls(id, content, page, annotate, cx);
                 let middle = div().min_w_0().flex().justify_center().child(controls);
                 middle.when(!alone, |middle| middle.flex_1())
             }))

@@ -12364,7 +12364,8 @@ the chat you are in, so a commit made in Changes there goes to that one. Files, 
 extensions and websites stay with the one you opened them for and there is one of each per project, so
 opening it again goes to it; its bar names the project when it is in another project's strip. Use **+** in the island's bar to add more views as tabs inside that same
 island, drag a tab out to split it into its own island, or drag the island anywhere in the strip or to
-another one. Right-click a view's bar for **Reload** and what else it has, such as **Drawings…** in Canvas.
+another one. Right-click a view's bar for **Reload** and what else it has, such as **Drawings…** in Canvas or
+**Annotate with Agentation** in Storybook.
 
 A view keeps running while it is out of sight, with what you typed in it, and going from Classic to Flow
 moves it: VS Code or an extension is never open twice for a project. One that ran in Classic may load
@@ -12388,7 +12389,12 @@ island, to go on writing.
 Web pages: a link in a chat or a terminal opens its page beside it, and **Browser** in the
 sidebar's ☰ menu opens a new one beside the island you are using. The page's bar has back,
 forward, reload and the address: click it, or press Cmd+L, to type another one. Cmd+F finds
-something in the page, and Cmd and plus, minus or 0 change its size. Right-click the bar for
+something in the page, and Cmd and plus, minus or 0 change its size. The pen beside the address,
+or Cmd+Ctrl+A in the page, turns Annotate on and off as in Classic; in a very narrow pane only the
+keys are left. Send puts your notes in the chat in front of the strip. Notes on a page that is in
+another project's strip go to a chat of its own project instead: the one you opened it from, or the
+one you used last, and a card names it when it is out of sight. Nothing is sent to the agent
+until you send it. Right-click the bar for
 **History** (Cmd+Y), **Copy address**, **Open in default browser** and **Open in Classic**. The
 pages are the tabs of the project's Browser in Classic, with the same sign-ins and the same
 history, so closing one closes it there too. A page that has been out of view for its Browser
