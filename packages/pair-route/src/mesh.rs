@@ -1100,7 +1100,7 @@ pub(crate) fn hash(parts: &[&[u8]]) -> [u8; 32] {
         .expect("SHA-256 is 32 bytes")
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 

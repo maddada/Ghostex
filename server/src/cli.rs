@@ -264,6 +264,9 @@ const ENDPOINT_CAPABILITIES: [&str; 31] = [
     // A paired device may register its own Easy Connect key for this computer
     // (`/api/registerEasyConnectClientKey`, CDXC:RemotePairing 2026-11-10 in remote_access/paired_devices.rs).
     "easyConnectClientKeys",
+    // A phone paired here can use the user's other computers without pairing with each
+    // (`/api/computerPhones`, connected_computers/mesh/phone_page.rs).
+    "computerPhones",
     // `/api/registerPushToken` takes the phone's "Show session names" switch (`sessionNames`), and an alert leads
     // with the session's title only while it is on (CDXC:Notifications 2026-11-11 in push/message.rs); an older
     // daemon refuses the field, so the phone sends it only here.
@@ -1453,6 +1456,7 @@ mod tests {
                 Value::from("pairOverSshEasyConnectOnRequest"),
                 Value::from("plainApprovals"),
                 Value::from("easyConnectClientKeys"),
+                Value::from("computerPhones"),
                 Value::from("pushSessionNames"),
                 Value::from("liveActivityPush"),
                 Value::from("pushAlertChoices"),

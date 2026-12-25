@@ -2,7 +2,8 @@
 //! change. This is the only thing a mesh link carries while Agent access is off.
 use super::{
     door::{self, MeshWays},
-    easy, mesh, now_ms, After, Block, Blocked, Closed, Heard, Id, Joined, Saved, State,
+    easy, mesh, now_ms, phone_rows, phones, After, Block, Blocked, Closed, Heard, Id, Joined,
+    Saved, State,
 };
 use anyhow::{Context, Result};
 use ghostex_pair_route::{
@@ -49,6 +50,12 @@ pub(super) struct Message {
         skip_serializing_if = "Option::is_none"
     )]
     easy: Option<easy::Part>,
+    #[serde(
+        default,
+        deserialize_with = "easy::lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
+    phones: Option<phones::Part>,
 }
 
 static DUE: Mutex<bool> = Mutex::new(false);
@@ -254,6 +261,7 @@ fn tell_the_removed() {
                     agreement: Id::default(),
                     bundle: Some(owed.words.clone()),
                     easy: None,
+                    phones: None,
                 };
                 let ways = MeshWays::to_owed(&id, &owed);
                 let Ok(message) = serde_json::to_vec(&message) else {
@@ -310,6 +318,7 @@ fn message(state: &State, with_bundle: bool) -> Option<Message> {
         },
         bundle: with_bundle.then(|| mesh.bundle()),
         easy: Some(state.easy.part(mesh, with_bundle)),
+        phones: Some(state.phones.part(mesh, with_bundle)),
     })
 }
 
@@ -353,6 +362,26 @@ fn take_in_easy(from: &str, part: &easy::Part) {
     }
 }
 
+/// Follows what `from` sent about the user's phones, as [`take_in_easy`] does.
+fn take_in_phones(from: &str, part: &phones::Part) {
+    let Some((phones, hosts)) = part.whole() else {
+        return;
+    };
+    let changed = {
+        let mut guard = mesh();
+        let Some(state) = guard.as_mut() else { return };
+        if state.mesh().and_then(|mesh| mesh.member(from)).is_none() {
+            return;
+        }
+        state.with_phones(|book, mesh| book.merge(phones, hosts, mesh))
+    };
+    if changed == Some(true) {
+        phone_rows::wake();
+        // The others hear it from here, too.
+        wake();
+    }
+}
+
 fn sync_with(member: &str) -> Result<()> {
     let mut with_bundle = false;
     for _ in 0..3 {
@@ -390,6 +419,9 @@ fn sync_with(member: &str) -> Result<()> {
         if let Some(part) = &reply.easy {
             take_in_easy(member, part);
         }
+        if let Some(part) = &reply.phones {
+            take_in_phones(member, part);
+        }
         let mut guard = mesh();
         let Some(state) = guard.as_mut() else {
             return Ok(());
@@ -409,6 +441,8 @@ fn sync_with(member: &str) -> Result<()> {
         // One from before it says nothing about Easy Connect.
         let same = |part| state.with_easy(|easy, mesh| easy.same(member, part, mesh));
         let same = reply.easy.as_ref().and_then(same) != Some(false);
+        let alike = |part| state.with_phones(|book, mesh| book.same(part, mesh));
+        let same = same && reply.phones.as_ref().and_then(alike) != Some(false);
         if version == reply.version && same {
             return Ok(());
         }
@@ -435,6 +469,7 @@ pub(in crate::connected_computers) fn answer(id: &Id, request: &[u8]) -> Result<
                 agreement: Id::default(),
                 bundle: Some(Bundle { records }),
                 easy: None,
+                phones: None,
             })?);
         }
         let (a, b) = view.links.get(id).context("Not one of your computers.")?;
@@ -449,6 +484,9 @@ pub(in crate::connected_computers) fn answer(id: &Id, request: &[u8]) -> Result<
     }
     if let Some(part) = &request.easy {
         take_in_easy(&sender, part);
+    }
+    if let Some(part) = &request.phones {
+        take_in_phones(&sender, part);
     }
     door::try_again(Some(&sender));
     let mut guard = mesh();
@@ -474,11 +512,16 @@ pub(in crate::connected_computers) fn answer(id: &Id, request: &[u8]) -> Result<
     );
     let same = |part| state.with_easy(|easy, mesh| easy.same(&sender, part, mesh));
     let same = request.easy.as_ref().and_then(same) != Some(false);
+    let alike = |part| state.with_phones(|book, mesh| book.same(part, mesh));
+    let same = same && request.phones.as_ref().and_then(alike) != Some(false);
     let mut reply =
         message(state, version != request.version || !same).context("No other computers.")?;
     if request.easy.is_none() {
         // One from before it: spared the bytes.
         reply.easy = None;
+    }
+    if request.phones.is_none() {
+        reply.phones = None;
     }
     drop(guard);
     crate::connected_computers::reachability::record_success(
@@ -537,6 +580,7 @@ impl LastWords {
                 agreement: mesh.agreement(),
                 bundle: Some(bundle),
                 easy: None,
+                phones: None,
             },
             door: (!is_in && !mesh.left_by_itself(other))
                 .then(|| door_of(state, other))
@@ -583,6 +627,7 @@ fn dropped_out(state: &State, before: &Joined, after: &Joined) -> Vec<LastWords>
                         records: removals(),
                     }),
                     easy: None,
+                    phones: None,
                 },
                 door: door_of(state, &m.id),
                 ways: state.ways(&m.id, true),

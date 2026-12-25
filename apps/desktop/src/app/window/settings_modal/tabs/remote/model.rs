@@ -280,6 +280,8 @@ pub(crate) struct PairedDevice {
     pub(super) legacy: bool,
     /// Paired through its own SSH login (Tailscale, the local network), GitHub #495.
     pub(super) over_ssh: bool,
+    /// It was let in for all of the user's computers, so Remove takes it out of all of them.
+    pub(super) all_computers: bool,
 }
 
 /// `GxserverPendingDevice`: a phone that scanned the QR and waits for the owner's approval
@@ -358,6 +360,7 @@ pub(super) fn read_paired_devices_result(value: &Value) -> Result<Vec<PairedDevi
             tailcat_client_key: non_empty(device, "tailcatClientKey"),
             legacy: text(device, "status").as_deref() == Some("legacy"),
             over_ssh: device.get("overSsh").and_then(Value::as_bool) == Some(true),
+            all_computers: device.get("allComputers").and_then(Value::as_bool) == Some(true),
         })
         .collect())
 }

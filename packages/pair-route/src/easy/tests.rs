@@ -1,5 +1,8 @@
 use super::*;
-use crate::mesh::{tests::Computer, Access};
+use crate::{
+    mesh::{tests::Computer, Access},
+    Identity,
+};
 
 fn rule(who: &Computer, rules: &Rules, mesh: &Mesh, on: bool) -> Rules {
     let rule = rules.set(mesh, &who.id(), on, 0).unwrap();

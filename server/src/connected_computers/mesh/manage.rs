@@ -18,6 +18,7 @@ use anyhow::{bail, ensure, Context, Result};
 use ghostex_pair_route::{
     easy::{Doors, Rules, SignedDoor},
     mesh::{Access, Bundle, Mesh},
+    phones::{Card, Hosts, Phones},
     Identity, Route,
 };
 use serde_json::{json, Value};
@@ -62,6 +63,11 @@ pub(crate) fn manage(
     if action == "door" {
         start(paths, server_id)?;
         return own_door(paths, params["wait"] == true);
+    }
+    if action == "phoneHere" {
+        // The owner's click for the administrator prompt Windows shows (phone_rows.rs).
+        super::phone_rows::with_prompt(text(params, "phone")?)?;
+        return Ok(json!({"version":1}));
     }
     if action == "forget" && mesh().is_none() {
         return forget_broken(paths, server_id, caller);
@@ -233,6 +239,32 @@ fn take_easy(state: &mut State, rules: &Rules, doors: &Doors) -> Vec<String> {
     (on != was_on).then_some(note).into_iter().collect()
 }
 
+/// The phones the app let in, beside the records.
+fn phones(params: &Value) -> Result<Phones> {
+    let sent: Option<Phones> = serde_json::from_value(params["phones"].clone()).context(CHANGED)?;
+    Ok(sent.unwrap_or_default())
+}
+
+fn take_phones(state: &mut State, phones: &Phones) -> Vec<String> {
+    let mut notes = vec![];
+    for (key, _) in phones.iter() {
+        if let Some(card) = state
+            .phones
+            .cards()
+            .get(key)
+            .and_then(|c| Card::open(c).ok())
+        {
+            notes.push(format!("{} can use all your computers", card.name));
+        }
+    }
+    let changed = state.with_phones(|book, mesh| book.merge(phones, &Hosts::default(), mesh));
+    if changed == Some(true) {
+        notes
+    } else {
+        vec![]
+    }
+}
+
 /// Whether this computer has its own door and Tailscale. `wait` gives the door a moment to be
 /// there, before or after this computer is in a mesh.
 fn own_door(paths: &GxserverPaths, wait: bool) -> Result<Value> {
@@ -325,6 +357,7 @@ fn apply(params: &Value, allow: impl FnOnce(Side<'_>, Side<'_>) -> Result<()>) -
     let offered = records(params)?;
     ensure!(offered.records.len() <= 64, CHANGED);
     let (rules, doors) = easy(params)?;
+    let let_in = phones(params)?;
     let mut guard = mesh();
     let state = guard.as_mut().context(UPDATE)?;
     let mut next = state.saved.clone();
@@ -341,13 +374,18 @@ fn apply(params: &Value, allow: impl FnOnce(Side<'_>, Side<'_>) -> Result<()>) -
     let mut after = state.easy.rules().clone();
     after.merge(&rules, &joined.mesh);
     ensure!(after.hold(&rules), CHANGED);
+    let mut with_them = state.phones.phones().clone();
+    with_them.merge(&let_in, &joined.mesh, super::now_ms().unsigned_abs());
+    ensure!(with_them.hold(&let_in), CHANGED);
     let was = Side {
         mesh: &before,
         easy: state.easy.on(&before),
+        phones: state.phones.phones(),
     };
     let is = Side {
         mesh: &joined.mesh,
         easy: state.easy.would_be_on(&rules, &joined.mesh),
+        phones: &with_them,
     };
     allow(was, is)?;
     let notes = describe(&before, &joined.mesh);
@@ -360,6 +398,7 @@ fn apply(params: &Value, allow: impl FnOnce(Side<'_>, Side<'_>) -> Result<()>) -
     let more: Vec<String> = more
         .into_iter()
         .chain(take_easy(state, &rules, &doors))
+        .chain(take_phones(state, &let_in))
         .collect();
     // The owner took this computer out from here, so there is nothing to tell them.
     if state.saved.joined.is_none() {
@@ -492,6 +531,10 @@ fn status(state: &State) -> Value {
     json!({
         "version":1, "serverId":state.server_id, "name":super::super::this_computer_name(),
         "mesh":mesh, "blocked":blocked, "easy":about_easy(state),
+        "phones":{
+            "all":state.phones.phones(), "cards":state.phones.cards(),
+            "takes":state.takes_phones(), "waiting":state.phones.waiting, "lines":state.phones.lines(),
+        },
         "wasRemoved":state.saved.was_removed, "broken":BROKEN.load(Ordering::SeqCst),
     })
 }

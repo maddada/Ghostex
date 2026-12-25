@@ -281,6 +281,17 @@ impl GhostexGpuiApp {
                 None,
             ));
         }
+        if let Some(phone) = shown.phones_that_left().first() {
+            let here = Operation::Local(json!({"action":"phoneHere","phone":"left"}));
+            out.push(warning(
+                ghostex_i18n::tr_args(
+                    "{name} is out, but its key is still here",
+                    &[("name", phone)],
+                ),
+                "Windows asks you before the key goes.",
+                Some(self.mesh_press("Delete the key", 19, Look::Secondary, here, cx)),
+            ));
+        }
         let Some(mesh) = &shown.mesh else {
             return out;
         };
@@ -302,6 +313,15 @@ impl GhostexGpuiApp {
                 format!("Two computers say they are {}", twice.member.end.name),
                 "Agents use neither. Remove the one you don’t know.",
                 None,
+            ));
+        }
+        // Windows asks for an administrator before a phone gets in, or its key goes.
+        for (index, (phone, approval)) in shown.phones_that_wait().into_iter().enumerate() {
+            let here = Operation::Local(json!({"action":"phoneHere","phone":approval}));
+            out.push(warning(
+                ghostex_i18n::tr_args("{name} can’t use this computer yet", &[("name", &phone)]),
+                "Windows asks you first.",
+                Some(self.mesh_press("Let it in", 20 + index, Look::Secondary, here, cx)),
             ));
         }
         let hub = members.iter().find(|m| m.id == mesh.hub());

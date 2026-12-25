@@ -37,6 +37,10 @@ static APPROVED: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
 
 /// The user approved `request` on this computer, in this app.
 pub(crate) fn note_approved(request: &ApprovalRequest) {
+    // A phone never comes in as a computer.
+    if ghostex_gx_protocol::plain_ask::pairs_a_phone(request) {
+        return super::mesh_phones::note_approved(request);
+    }
     let Some(key) = request.asking_key.clone() else {
         return;
     };

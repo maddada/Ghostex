@@ -108,6 +108,14 @@ fn words(ask: &Ask, shown: Option<&Shown>, busy: bool) -> Option<Words> {
                 [one] => line += &format!(" {one}, which it added, stays."),
                 more => line += &format!(" {}, which it added, stay.", names(more)),
             }
+            let phones = shown.phones_let_in_by(id);
+            if !phones.is_empty() {
+                line += " ";
+                line += &ghostex_i18n::tr_args(
+                    "{names} was let in there and goes too. Pair it with another computer again.",
+                    &[("names", &names(&phones))],
+                );
+            }
             Words {
                 title: format!("Remove {}?", mesh.member(id)?.member.end.name),
                 line,

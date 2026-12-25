@@ -210,7 +210,15 @@ pub(crate) async fn handle_remote_access_http(
         "/api/pairedDevices" => {
             tokio::task::spawn_blocking(move || {
                 let db = open_gxserver_database(&paths)?;
-                let devices = list_paired_devices_json(&db)?;
+                let mut devices = list_paired_devices_json(&db)?;
+                // `allComputers`: a phone that may use every computer of the user.
+                let everywhere = crate::connected_computers::mesh::phones_everywhere();
+                for device in devices.as_array_mut().into_iter().flatten() {
+                    let id = device["deviceKeyId"].as_str();
+                    if id.is_some_and(|id| everywhere.contains(id)) {
+                        device["allComputers"] = json!(true);
+                    }
+                }
                 let phone_apps = super::phone_apps::phone_apps_json(&devices);
                 Ok(json!({
                     "devices": devices,
@@ -301,6 +309,15 @@ pub(crate) async fn handle_remote_access_http(
                     return Err(RemoteAccessHttpError::unknown_device(&device_id));
                 };
                 forget_approver_key(&security, &device, &caller);
+                // Out on this computer is out on all of them (CDXC:RemotePairing 2026-12-26 in
+                // packages/pair-route/src/phones.rs).
+                if let Some(key) = device
+                    .device_key
+                    .as_ref()
+                    .filter(|_| device.api_token_hash.is_some())
+                {
+                    crate::connected_computers::mesh::phone_removed(&key.public_key);
+                }
                 let retired_owner_devices =
                     security.retire_trusted_manager_keys_for_device_ids(&device.id);
                 // A server link to it ends both ways (CDXC:ServerLinks 2026-12-05 in server_links.rs).

@@ -532,7 +532,7 @@ fn approval_action(
         req = req.pin(pin);
     }
     // A server link's computer never signs in here, so it doesn't connect back that way.
-    if params.kind == PairingDeviceKind::Computer && params.server_link.is_none() {
+    if params.server_link.is_none() {
         req.asking_key = Some(key_id.to_owned());
     }
     req
