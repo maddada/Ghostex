@@ -1,0 +1,137 @@
+//! A project's icon as the sidebar draws it: its picture, or a small tile of glass with the letter
+//! or icon it has instead.
+//!
+//! CDXC:Icons 2026-12-25 DECISION:
+//! User (Q150 A, "Clear glass", on the page "Project icons for the sidebar Classic and Flow share"): a project without a logo shows its first letter on a small tile of clear glass, no colour of its own, in Classic and in Flow. It replaces the flat grey square of CDXC:Icons 2026-09-24. A letter or icon given a colour in Edit Project takes that colour; the glass stays clear.
+//! SEE-ALSO: packages/gx-protocol/src/project_icon.rs (what is stored), apps/mobile/app/src/components/sessions/ProjectTile.tsx (the phone's tile).
+
+use crate::app::window::native_modal_kit::modal_icon;
+use crate::app::window::space_editor_modal::project_icon_asset;
+use ghostex_gx_protocol::{ProjectIconTile, project_letter};
+use gpui::{
+    AnyElement, BoxShadow, FontWeight, Hsla, IntoElement as _, ParentElement as _, Styled as _,
+    div, img, linear_color_stop, linear_gradient, point, px, rgb,
+};
+use serde_json::Value;
+use std::sync::Arc;
+
+/// The slot of a project's icon in a row, at the sidebar's own size.
+const ROW_SIZE: f32 = 16.0;
+
+/// What a project shows when it does not show the first letter of its name.
+#[derive(Clone, Debug)]
+pub(crate) enum ProjectMark {
+    Picture(Arc<gpui::Image>),
+    /// Chosen in Edit Project.
+    Tile(ProjectIconTile),
+}
+
+impl ProjectMark {
+    /// From a project row's context (gx_store/sidebar_snapshot.rs): the one chosen for the project,
+    /// else the logo found in its folder.
+    pub(crate) fn of_context(project: Option<&Value>) -> Option<Self> {
+        let project = project?;
+        let tile = project.get("iconTile").and_then(ProjectIconTile::from_icon);
+        tile.map(Self::Tile).or_else(|| {
+            project
+                .get("iconDataUrl")
+                .or_else(|| project.get("discoveredIconDataUrl"))
+                .and_then(Value::as_str)
+                .and_then(super::images::sidebar_image)
+                .map(Self::Picture)
+        })
+    }
+}
+
+/// `name`'s icon in a row.
+pub(crate) fn project_icon_element(
+    mark: Option<&ProjectMark>,
+    name: &str,
+    light: bool,
+    scale: f32,
+) -> AnyElement {
+    let size = ROW_SIZE * scale;
+    match mark {
+        Some(ProjectMark::Picture(image)) => img(image.clone())
+            .size(px(size))
+            .flex_shrink_0()
+            .into_any_element(),
+        Some(ProjectMark::Tile(tile)) => glass_tile(Some(tile), name, light, size),
+        None => glass_tile(None, name, light, size),
+    }
+}
+
+/// The glass tile, `size` wide: `tile`'s letter or icon, else the first letter of `name`.
+pub(crate) fn glass_tile(
+    tile: Option<&ProjectIconTile>,
+    name: &str,
+    light: bool,
+    size: f32,
+) -> AnyElement {
+    let ink = ink(tile.and_then(|tile| tile.color.as_deref()), light);
+    let icon = tile
+        .and_then(|tile| tile.icon.as_deref())
+        .and_then(project_icon_asset);
+    let (top, bottom, edge) = match light {
+        true => (0.9, 0.5, black(0.14)),
+        false => (0.17, 0.06, white(0.19)),
+    };
+    let unit = size / 18.0;
+    let shine = |color, y: f32, blur: f32, inset| BoxShadow {
+        color,
+        offset: point(px(0.0), px(y * unit)),
+        blur_radius: px(blur * unit),
+        spread_radius: px(0.0),
+        inset,
+    };
+    let content = match icon {
+        Some(asset) => modal_icon(asset, 12.0 * unit, ink.into()).into_any_element(),
+        None => project_letter(name).into_any_element(),
+    };
+    div()
+        .size(px(size))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(5.0 * unit))
+        .border(px((0.75 * unit).max(0.5)))
+        .border_color(edge)
+        .bg(linear_gradient(
+            180.0,
+            linear_color_stop(white(top), 0.0),
+            linear_color_stop(white(bottom), 1.0),
+        ))
+        .shadow(vec![match light {
+            true => shine(black(0.08), 1.0, 1.5, false),
+            false => shine(white(0.15), 0.75, 0.0, true),
+        }])
+        .text_color(ink)
+        .text_size(px((11.0 * unit).max(size * 0.66)))
+        .line_height(px(size))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(content)
+        .into_any_element()
+}
+
+/// The letter's or icon's colour on the glass: the chosen one, moved a little towards the text so
+/// a dark blue still reads on a dark sidebar.
+fn ink(color: Option<&str>, light: bool) -> Hsla {
+    let chosen = color
+        .and_then(|color| u32::from_str_radix(color.strip_prefix('#')?, 16).ok())
+        .map(|color| Hsla::from(rgb(color)));
+    match (chosen, light) {
+        (Some(color), true) => color.blend(black(0.12)),
+        (Some(color), false) => color.blend(white(0.3)),
+        (None, true) => Hsla::from(rgb(0x14141a)).opacity(0.72),
+        (None, false) => white(0.86),
+    }
+}
+
+fn white(alpha: f32) -> Hsla {
+    gpui::white().opacity(alpha)
+}
+
+fn black(alpha: f32) -> Hsla {
+    gpui::black().opacity(alpha)
+}

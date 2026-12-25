@@ -9049,5 +9049,15 @@
  "Waiting for an account": "En attente de compte",
  "You stopped this chat at its usage limit. Write to the chat again to send this.": "Vous avez arrêté ce chat à la limite d’utilisation. Écrivez à nouveau pour envoyer ce message.",
  "The chat option change failed: {message}": "Impossible de modifier l’option du chat : {message}",
- "The change to {selection} failed: {message}": "Impossible de passer à {selection} : {message}"
+ "The change to {selection} failed: {message}": "Impossible de passer à {selection} : {message}",
+ "Choose picture": "Choisir une image",
+ "Edit Project": "Modifier le projet",
+ "Found: {file}": "Trouvé : {file}",
+ "Letter": "Lettre",
+ "Look again": "Chercher à nouveau",
+ "Looking for a logo in the project's folder…": "Recherche d'un logo dans le dossier du projet…",
+ "No logo found, so it shows its first letter.": "Aucun logo trouvé, la première lettre est donc affichée.",
+ "Replace picture": "Remplacer l'image",
+ "Shows the logo in the project's folder, or else its first letter.": "Affiche le logo du dossier du projet, ou sinon sa première lettre.",
+ "This kind of folder has its own icon.": "Ce type de dossier a sa propre icône."
 }

@@ -695,6 +695,9 @@ fn project_context(group: &GroupView) -> Option<Value> {
         "discoveredIconDataUrl",
         context.discovered_icon_data_url.clone(),
     );
+    if let Some(tile) = &context.icon_tile {
+        object.insert("iconTile".to_string(), tile.to_icon());
+    }
     if !context.repos.is_empty() {
         object.insert("repos".to_string(), json!(context.repos));
     }

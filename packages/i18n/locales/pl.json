@@ -9050,5 +9050,15 @@
  "Waiting for an account": "Czeka na konto",
  "You stopped this chat at its usage limit. Write to the chat again to send this.": "Czat zatrzymano po osiągnięciu limitu. Napisz ponownie, aby wysłać tę wiadomość.",
  "The chat option change failed: {message}": "Nie udało się zmienić opcji czatu: {message}",
- "The change to {selection} failed: {message}": "Nie udało się zmienić ustawienia na {selection}: {message}"
+ "The change to {selection} failed: {message}": "Nie udało się zmienić ustawienia na {selection}: {message}",
+ "Choose picture": "Wybierz obraz",
+ "Edit Project": "Edytuj projekt",
+ "Found: {file}": "Znaleziono: {file}",
+ "Letter": "Litera",
+ "Look again": "Szukaj ponownie",
+ "Looking for a logo in the project's folder…": "Szukanie logo w folderze projektu…",
+ "No logo found, so it shows its first letter.": "Nie znaleziono logo, więc widać pierwszą literę.",
+ "Replace picture": "Zmień obraz",
+ "Shows the logo in the project's folder, or else its first letter.": "Pokazuje logo z folderu projektu, a jeśli go nie ma, pierwszą literę.",
+ "This kind of folder has its own icon.": "Ten rodzaj folderu ma własną ikonę."
 }

@@ -899,6 +899,9 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/removeProject"
         // Like updateProject: a sidebar showing another computer's projects renames one there, and `ghostex rename-project --computer` relays it. Display name only; the caller names a project, never a folder.
         | "/api/renameProject"
+        // The same for the project's icon. Looking for its logo reads only the project's own folder.
+        | "/api/setProjectIcon"
+        | "/api/findProjectIcon"
         // A project's extra folders from a sidebar or phone showing that computer: take one out or
         // make one the main folder. Both only reorder the project's own list; adding a folder
         // names a new path for agents, so it stays with the computer's own clients.

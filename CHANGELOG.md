@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Project icons look nicer, and you can pick your own.** A project without a logo shows its first letter on clear glass. Ghostex now also finds the icons of Mac, iPhone, Tauri, Electron and Expo apps. **Edit Project** in a project's menu takes the place of Rename Project: change the name, and pick a letter, one of 59 icons or your own picture. It shows on every computer and the phone.
 - **Submit on a Live page sits with the content.** On the computer it floats in line with the right edge of the cards instead of in the window's corner. It keeps the same spot while you scroll, and the page leaves room for it at the end.
 - **Tips on a Live page's top bar can be read.** The page hid most of them, such as the one on the (i) beside Ask for changes. In the Inbox and Catch up, tips no longer cover the button beside them.
 - **A chat's model no longer changes by accident.** Enter could pick the model the mouse was resting on. Now it picks only one you reached with the arrow keys or by typing. The effort, permission and other lists in the message box work the same way.

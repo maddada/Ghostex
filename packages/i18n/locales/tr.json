@@ -9050,5 +9050,15 @@
  "Waiting for an account": "Hesap bekleniyor",
  "You stopped this chat at its usage limit. Write to the chat again to send this.": "Kullanım sınırında sohbeti durdurdunuz. Göndermek için sohbete tekrar yazın.",
  "The chat option change failed: {message}": "Sohbet seçeneği değiştirilemedi: {message}",
- "The change to {selection} failed: {message}": "{selection} seçeneğine geçilemedi: {message}"
+ "The change to {selection} failed: {message}": "{selection} seçeneğine geçilemedi: {message}",
+ "Choose picture": "Resim seç",
+ "Edit Project": "Projeyi düzenle",
+ "Found: {file}": "Bulundu: {file}",
+ "Letter": "Harf",
+ "Look again": "Yeniden ara",
+ "Looking for a logo in the project's folder…": "Proje klasöründe logo aranıyor…",
+ "No logo found, so it shows its first letter.": "Logo bulunamadı, bu yüzden ilk harfi gösteriliyor.",
+ "Replace picture": "Resmi değiştir",
+ "Shows the logo in the project's folder, or else its first letter.": "Proje klasöründeki logoyu, yoksa ilk harfini gösterir.",
+ "This kind of folder has its own icon.": "Bu tür klasörün kendi simgesi var."
 }

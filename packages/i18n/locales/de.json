@@ -9047,5 +9047,15 @@
  "Waiting for an account": "Warte auf Konto",
  "You stopped this chat at its usage limit. Write to the chat again to send this.": "Du hast den Chat am Nutzungslimit gestoppt. Schreibe erneut, um die Nachricht zu senden.",
  "The chat option change failed: {message}": "Die Chat-Einstellung konnte nicht geändert werden: {message}",
- "The change to {selection} failed: {message}": "Der Wechsel zu {selection} ist fehlgeschlagen: {message}"
+ "The change to {selection} failed: {message}": "Der Wechsel zu {selection} ist fehlgeschlagen: {message}",
+ "Choose picture": "Bild auswählen",
+ "Edit Project": "Projekt bearbeiten",
+ "Found: {file}": "Gefunden: {file}",
+ "Letter": "Buchstabe",
+ "Look again": "Erneut suchen",
+ "Looking for a logo in the project's folder…": "Logo im Projektordner wird gesucht…",
+ "No logo found, so it shows its first letter.": "Kein Logo gefunden, daher wird der erste Buchstabe gezeigt.",
+ "Replace picture": "Bild ersetzen",
+ "Shows the logo in the project's folder, or else its first letter.": "Zeigt das Logo aus dem Projektordner oder sonst den ersten Buchstaben.",
+ "This kind of folder has its own icon.": "Diese Art von Ordner hat ein eigenes Symbol."
 }

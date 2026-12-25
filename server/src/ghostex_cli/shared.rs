@@ -285,6 +285,7 @@ pub fn is_known_command(name: &str) -> bool {
         "remove-project",
         "relocate-project",
         "rename-project",
+        "project-icon",
         "project-folder",
         "move-project-folder",
         "restore-recent-project",

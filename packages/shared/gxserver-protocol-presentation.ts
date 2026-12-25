@@ -221,7 +221,7 @@ export interface GxserverPresentationProject {
   This is NOT the icon a user attached to the project by hand — that one is
   host-owned and reaches the sidebar through the project overlay's `icon` /
   `iconDataUrl`. They stay SEPARATE wire fields so the client can rank them: a
-  user-uploaded image outranks this, and this outranks a typed Tabler glyph.
+  picture, glyph or letter the user chose outranks this.
   Merging them into one field would make that ordering impossible to express.
   */
   discoveredIconDataUrl?: string;

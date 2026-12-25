@@ -98,8 +98,8 @@ pub(crate) fn project_presentation_project_with_mounts(
     Two states only: a data URL, or an absent key for a project that has not been
     probed yet, has no discoverable icon, or is served by an older daemon. It is
     deliberately SEPARATE from the client-side `iconDataUrl` overlay (the icon a
-    user attached by hand) so the client can RANK the two: an uploaded image
-    outranks this, and this outranks a typed Tabler glyph.
+    user attached by hand) so the client can RANK the two: whatever the user chose
+    in Edit Project (a picture, an icon or the letter) outranks this.
     */
     insert_present_value(
         &mut output,

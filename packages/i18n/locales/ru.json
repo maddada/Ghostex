@@ -9052,5 +9052,15 @@
  "Waiting for an account": "Ждём аккаунт",
  "You stopped this chat at its usage limit. Write to the chat again to send this.": "Вы остановили чат при достижении лимита. Напишите в чат ещё раз для отправки.",
  "The chat option change failed: {message}": "Не удалось изменить настройку чата: {message}",
- "The change to {selection} failed: {message}": "Не удалось переключиться на {selection}: {message}"
+ "The change to {selection} failed: {message}": "Не удалось переключиться на {selection}: {message}",
+ "Choose picture": "Выбрать картинку",
+ "Edit Project": "Изменить проект",
+ "Found: {file}": "Найдено: {file}",
+ "Letter": "Буква",
+ "Look again": "Искать снова",
+ "Looking for a logo in the project's folder…": "Поиск логотипа в папке проекта…",
+ "No logo found, so it shows its first letter.": "Логотип не найден, поэтому показана первая буква.",
+ "Replace picture": "Заменить картинку",
+ "Shows the logo in the project's folder, or else its first letter.": "Показывает логотип из папки проекта, а если его нет, первую букву.",
+ "This kind of folder has its own icon.": "У папок этого вида свой значок."
 }

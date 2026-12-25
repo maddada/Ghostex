@@ -9048,5 +9048,15 @@
  "Waiting for an account": "Menunggu akun",
  "You stopped this chat at its usage limit. Write to the chat again to send this.": "Anda menghentikan chat saat batas penggunaan tercapai. Tulis lagi untuk mengirim ini.",
  "The chat option change failed: {message}": "Gagal mengubah opsi chat: {message}",
- "The change to {selection} failed: {message}": "Gagal beralih ke {selection}: {message}"
+ "The change to {selection} failed: {message}": "Gagal beralih ke {selection}: {message}",
+ "Choose picture": "Pilih gambar",
+ "Edit Project": "Edit Proyek",
+ "Found: {file}": "Ditemukan: {file}",
+ "Letter": "Huruf",
+ "Look again": "Cari lagi",
+ "Looking for a logo in the project's folder…": "Mencari logo di folder proyek…",
+ "No logo found, so it shows its first letter.": "Logo tidak ditemukan, jadi huruf pertamanya yang ditampilkan.",
+ "Replace picture": "Ganti gambar",
+ "Shows the logo in the project's folder, or else its first letter.": "Menampilkan logo di folder proyek, atau huruf pertamanya jika tidak ada.",
+ "This kind of folder has its own icon.": "Jenis folder ini punya ikon sendiri."
 }

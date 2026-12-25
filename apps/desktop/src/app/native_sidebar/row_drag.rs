@@ -2,8 +2,7 @@ use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, FontWeight, Hsla, Image, IntoElement, ParentElement, Pixels, Styled, Window, div,
-    img, px,
+    AnyElement, FontWeight, Hsla, IntoElement, ParentElement, Pixels, Styled, Window, div, px,
 };
 
 use ghostex_gx_core::flow_lanes::LaneTile;
@@ -17,7 +16,9 @@ pub(super) const LANDS_COLOR: u32 = 0x60a5fa;
 #[derive(Clone)]
 pub(crate) enum RowDragIdentity {
     Project {
-        image: Option<Arc<Image>>,
+        mark: Option<super::project_tile::ProjectMark>,
+        /// Without a mark it shows its name's first letter, not a folder.
+        lettered: bool,
         show_icon: bool,
     },
     Collection {
@@ -75,7 +76,11 @@ impl RowDragPreview {
             .text_color(appearance.foreground);
         let row = match &self.identity {
             // The header box's own insets, so the icon and name stay where they were grabbed.
-            RowDragIdentity::Project { image, show_icon } => row
+            RowDragIdentity::Project {
+                mark,
+                lettered,
+                show_icon,
+            } => row
                 .h(px(30.0 * scale))
                 .pl(px((5.0
                     + super::project_header::PROJECT_HEADER_CHEVRON_GUTTER)
@@ -85,12 +90,16 @@ impl RowDragPreview {
                 .rounded(px(super::appearance::SIDEBAR_ROW_RADIUS * scale))
                 .bg(appearance.hover)
                 .when(*show_icon, |row| {
-                    row.child(match image {
-                        Some(image) => img(image.clone())
-                            .size(px(16.0 * scale))
-                            .flex_shrink_0()
-                            .into_any_element(),
-                        None => titlebar_svg_icon(
+                    row.child(match mark {
+                        mark if mark.is_some() || *lettered => {
+                            super::project_tile::project_icon_element(
+                                mark.as_ref(),
+                                title,
+                                appearance.light,
+                                scale,
+                            )
+                        }
+                        _ => titlebar_svg_icon(
                             TITLEBAR_ICON_FOLDER_OPEN,
                             16.0 * scale,
                             appearance.muted,

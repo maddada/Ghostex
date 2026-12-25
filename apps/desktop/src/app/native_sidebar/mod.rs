@@ -64,6 +64,7 @@ pub(crate) mod project_folders;
 mod project_header;
 pub(crate) mod project_hover;
 pub(crate) mod project_status;
+pub(crate) mod project_tile;
 mod project_tooltip;
 mod rename;
 pub(crate) mod render;
