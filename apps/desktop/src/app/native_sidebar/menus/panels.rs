@@ -415,33 +415,30 @@ impl GhostexGpuiApp {
                         })
                         .when_some(icon, |row, icon| {
                             use crate::app::window::native_modal_kit::{
-                                LETTERED_MARK_SIZE, MODAL_MONO_FONT, is_computer_asset,
-                                lettered_mark,
+                                MODAL_MONO_FONT, is_computer_asset, lettered_computer,
                             };
-                            // A computer's icon, with its letters if it has any, on the other
-                            // icons' column.
+                            // A computer's icon, with its letters if it has any.
                             if is_computer_asset(&icon) {
                                 let mark = gpui::svg()
                                     .path(icon)
                                     .text_color(icon_color)
-                                    .size(px(LETTERED_MARK_SIZE * scale))
+                                    .size(px(16.0 * scale))
                                     .flex_shrink_0();
-                                let inset = px((16.0 - LETTERED_MARK_SIZE) / 2.0 * scale);
                                 return match item["iconLetters"]
                                     .as_str()
                                     .filter(|letters| !letters.is_empty())
                                 {
                                     Some(letters) => row.child(
-                                        lettered_mark(
+                                        lettered_computer(
                                             mark,
                                             letters.to_string(),
                                             icon_color,
                                             MODAL_MONO_FONT,
+                                            16.0 * scale,
                                             scale,
-                                        )
-                                        .m(inset),
+                                        ),
                                     ),
-                                    None => row.child(mark.m(inset)),
+                                    None => row.child(mark),
                                 };
                             }
                             row.child(
