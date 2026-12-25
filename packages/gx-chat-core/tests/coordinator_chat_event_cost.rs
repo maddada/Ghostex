@@ -1,5 +1,5 @@
 //! What one event costs on a long coordinator chat with a full Work panel (CDXC:SessionChat
-//! 2026-11-11 in `extras/work_cards/turns.rs` on `Turns`, and in `extras/coordinator_board.rs` on
+//! 2026-11-11 in `extras/work_cards/turns.rs` on `Turns`, and in `extras/coordinator_board/` on
 //! `ages_change_at`).
 //!
 //! The chat engine runs every chat on one thread, and a message sent from the chat box waits for

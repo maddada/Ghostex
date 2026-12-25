@@ -16,7 +16,7 @@
 //! and whether it holds it up; a row in Moving says who is on it, its steps and how many things
 //! it asks of the user. Chores never show (Q2094). Rows keep the board's group ids (`hold` is
 //! Waiting, `done` Finished) so the renderers' glyphs and colours carry over.
-//! SEE-ALSO: packages/gx-chat-core/src/extras/coordinator_board.rs (the wording, folds and menus),
+//! SEE-ALSO: packages/gx-chat-core/src/extras/coordinator_board/ (the wording, folds and menus),
 //! packages/gx-chat-core/src/extras/work_cards/cards.rs (the same items as cards in the chat).
 
 use ghostex_gx_protocol::snooze;
