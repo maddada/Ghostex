@@ -575,8 +575,13 @@ pub(crate) fn create_agent_session_params_for_project(
             // says (`gbot_asks_first`).
             let gbot_asks = gbot_asks_first(&runtime_settings, &launch_settings);
             let launch_level = super::permission_level::launch_level(&settings, project);
-            let full_gbot =
-                crate::connectors::full_gbot_terminal(project, &runtime_settings, &launch_settings);
+            let full_gbot = crate::connectors::full_gbot_terminal(
+                project,
+                &runtime_settings,
+                &launch_settings,
+                &agent_config,
+                launch_level,
+            );
             let mut plan = build_session_launch_plan_for_workspace(
                 AgentLaunchInput {
                     // Autopilot's supervisor runs without asking whatever its agent's own
@@ -895,15 +900,26 @@ pub(crate) fn create_agent_session_params_for_project(
                             {
                                 // Local GBot chat: read the configured approval directly from
                                 // Ghostex's server-side GBot DB record (never from client params).
-                                Some(match crate::gbots::read_bot(db, bot_id).ok().flatten() {
-                                    Some(bot) => match bot.approval.as_str() {
+                                match crate::gbots::read_bot(db, bot_id).ok().flatten() {
+                                    // It follows the computer, as every other chat does.
+                                    Some(bot) if bot.approval == crate::gbots::FOLLOWS_COMPUTER => {
+                                        crate::acp::approval::resolve_explicit_starting_level_in(
+                                            fam,
+                                            &runtime_settings,
+                                            &agent_config,
+                                            &launch_settings,
+                                            &settings,
+                                            Some(project),
+                                        )
+                                    }
+                                    Some(bot) => Some(match bot.approval.as_str() {
                                         "edits" => crate::acp::AcpApprovalLevel::AutoEdits,
                                         "auto" => crate::acp::AcpApprovalLevel::Auto,
                                         "full" => crate::acp::AcpApprovalLevel::FullAccess,
                                         _ => crate::acp::AcpApprovalLevel::Ask,
-                                    },
-                                    None => crate::acp::AcpApprovalLevel::Ask,
-                                })
+                                    }),
+                                    None => Some(crate::acp::AcpApprovalLevel::Ask),
+                                }
                             } else if let Some(remote_approval) = runtime_settings
                                 .get("gbotHome")
                                 .and_then(|g| g.get("approval"))

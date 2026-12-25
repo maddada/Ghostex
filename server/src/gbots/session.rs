@@ -126,7 +126,8 @@ pub(crate) fn check_agent_asks(
     agent_id: &str,
     approval: &str,
 ) -> Result<(), DomainStateError> {
-    if approval == "full" {
+    // A GBot that follows the computer runs its agent as every other chat here does.
+    if matches!(approval, "full" | super::level::FOLLOW) {
         return Ok(());
     }
     let Some(row) = rows
@@ -303,14 +304,14 @@ pub(super) fn chat_title(bot: &Bot, task: Option<&str>) -> String {
 
 /*
 CDXC:GBots 2026-11-08 WHY:
-The approval level is applied through the launch the way every session's is: `ask` and `edits` turn off a "Run without asking" the launcher or the user's global setting would add (`acceptAllMode: disabled`), `edits` adds the agent's own accept-edits mode (Claude `--permission-mode acceptEdits`, Codex `--sandbox workspace-write --ask-for-approval on-request`), and `full` runs without asking (`acceptAllMode: enabled`). `auto` launches like `edits` for now: Autopilot never acts in bot chats (CDXC:Bots 2026-11-08 in bot_projects.rs), and its Decide tier would also answer the bot's questions, which Chief of Staff does for the bots it leads; whether `auto` should mean Autopilot is decided with delegation.
+The approval level is applied through the launch the way every session's is: `ask` and `edits` turn off a "Run without asking" the launcher or the user's global setting would add (`acceptAllMode: disabled`), `edits` adds the agent's own accept-edits mode (Claude `--permission-mode acceptEdits`, Codex `--sandbox workspace-write --ask-for-approval on-request`), and `full` runs without asking (`acceptAllMode: enabled`). `auto` launches like `edits` for now: Autopilot never acts in bot chats (CDXC:Bots 2026-11-08 in bot_projects.rs), and its Decide tier would also answer the bot's questions, which Chief of Staff does for the bots it leads; whether `auto` should mean Autopilot is decided with delegation. `follow` (level.rs) names nothing, so the launch falls back to the computer's permission level.
 */
 /*
-CDXC:GBots 2026-11-09 DECISION:
-User: "Codex GBots start at Edits or Full", no sandbox carve-out. Codex's own sandbox below Full (`workspace-write`, which Edits maps to, and the `ghostex-home` profile's workspace shape) has the network off, and that blocks the loopback connection, so every `ghostex` call fails with "Could not connect to local gxserver"; only Full reaches gxserver. A new Codex GBot therefore starts at Full unless its approval is given; Claude's start at Ask as before.
+CDXC:GBots 2026-12-25 WHY:
+Codex's own sandbox below Full (`workspace-write`, which Edits maps to, and the `ghostex-home` profile's workspace shape) has the network off, and that blocks the loopback connection, so every `ghostex` call fails with "Could not connect to local gxserver"; only Full reaches gxserver (the user's rule of 2026-11-09 had no sandbox carve-out). Every new GBot started at this level then; since level.rs a new GBot follows the computer, and only the Day Watcher still starts here.
 */
-/// The approval level a new bot on `agent_id` starts at when none is given.
-pub(crate) fn default_approval(rows: &[Value], agent_id: &str) -> &'static str {
+/// The level of its own the Day Watcher starts at on `agent_id` (day_watch/ops.rs).
+pub(crate) fn unattended_approval(rows: &[Value], agent_id: &str) -> &'static str {
     let family = rows
         .iter()
         .find(|row| row.get("agentId").and_then(Value::as_str) == Some(agent_id))
@@ -342,6 +343,11 @@ pub(crate) fn apply_approval(
     let Some(launch) = launch.as_object_mut() else {
         return;
     };
+    // As every other chat: the agent's own permission mode, else the project's or computer's level.
+    if approval == super::level::FOLLOW {
+        launch.remove("acceptAllMode");
+        return;
+    }
     let mode = if approval == "full" {
         "enabled"
     } else {
@@ -439,11 +445,113 @@ pub(crate) fn create_bot_chat_with(
     bot: &Bot,
     opening: &ChatOpening<'_>,
 ) -> Result<(Value, bool), DomainStateError> {
-    let (opened_by, task) = (opening.opened_by, opening.task);
+    let task = opening.task;
     // A GBot given a connected computer opens its chats there (computer/).
     if let Some(opened) = super::computer::start_elsewhere(state, db, repository, bot, opening)? {
         return Ok(opened);
     }
+    let ChatStart {
+        params,
+        project,
+        project_id,
+        family,
+        local_claude,
+    } = chat_start(state, db, repository, bot, opening)?;
+    let task = task.map(str::trim).filter(|task| !task.is_empty());
+    let create_params = create_agent_session_params_for_project(db, &project, &params)?;
+    let created = repository.create_session(&create_params, false)?;
+    let session = apply_created_session_identity(repository, &created, &create_params)?;
+    register_created_coordinator(db, &params, &session)?;
+    let session_id = session
+        .get("sessionId")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    if let Some((coordinator_project, coordinator_session, thread_task)) = opening.link {
+        crate::coordinators::link_thread(
+            db,
+            &project_id,
+            &session_id,
+            coordinator_project,
+            coordinator_session,
+            thread_task,
+        )?;
+    }
+    // A GBot given a Cloud Box: the chat made here is handed to the box and never starts here.
+    if super::computer::box_for_chat(db, bot, opening) {
+        restore_parked_project_for_new_session(state, db, repository, &project_id)?;
+        schedule_presentation_session_delta(state, db, repository, &project_id, &session_id)?;
+        return super::computer::hand_to_box(
+            state,
+            db,
+            repository,
+            bot,
+            &project_id,
+            &session_id,
+            task,
+        );
+    }
+    // Every agent gets it, a custom one Ghostex can't name included: it is how the bot's name,
+    // instructions and memory reach an agent that reads no instruction file. The session exists:
+    // a message that would not queue is reported by the chat, not a reason to leave a session
+    // nobody started. Its playbook comes from `ghostex gbots guide`.
+    crate::session_chat_opencode::queue_start_model(db, &project, &session);
+    let family = crate::agents::session_agent_family_id(&project, &session).or(family);
+    let recalled = task.map(|task| super::memory::with_recall(&state.paths, bot, task, task));
+    let first = if local_claude {
+        let prefix = ghostex_gx_chat_core::composer::skill_invocation::SKILL_LINE_PREFIX;
+        message_with_instructions(
+            bot,
+            recalled.as_deref(),
+            &format!("{prefix}the GBot playbook in CLAUDE.md."),
+            CLAUDE_INSTRUCTIONS,
+        )
+    } else {
+        first_message(bot, family.as_deref(), recalled.as_deref())
+    };
+    // On an agent Ghostex can't watch, the first message waits for the user's Start
+    // (CDXC:GBots 2026-11-30 in user_start.rs).
+    if super::chat_waits_for_user_start(&session) {
+        let _ = crate::session_chat_first_message::hold(state, &project_id, &session_id, &first);
+    } else {
+        let _ = queue_session_chat_prompt(state, &project_id, &session_id, &first, true);
+    }
+    restore_parked_project_for_new_session(state, db, repository, &project_id)?;
+    schedule_presentation_session_delta(state, db, repository, &project_id, &session_id)?;
+    // A plain start failure is tried once more; a chat nobody supervises that still did not start
+    // is a problem for Chief of Staff (problems/), while a linked chat's sender hears it from `ask`.
+    let started = crate::chief::start_provider(state, db, repository, &project_id, &session_id)
+        || crate::chief::start_provider(state, db, repository, &project_id, &session_id);
+    if !started && opening.link.is_none() {
+        super::problems::chat_did_not_start(db, &bot.bot_id, &project_id, &session_id);
+    }
+    let session = repository
+        .get_session(&project_id, &session_id)?
+        .unwrap_or(session);
+    Ok((session, started))
+}
+
+/// What a new chat is created from ([`chat_start`]).
+struct ChatStart {
+    /// The params of `create_agent_session_params_for_project`.
+    params: Map<String, Value>,
+    project: Value,
+    project_id: String,
+    family: Option<String>,
+    /// Whether its agent is Claude reading the brief from the GBot folder's CLAUDE.md.
+    local_claude: bool,
+}
+
+/// The project, agent and launch of a new chat with `bot` on this computer, before anything is
+/// created.
+fn chat_start(
+    state: &AppState,
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+    bot: &Bot,
+    opening: &ChatOpening<'_>,
+) -> Result<ChatStart, DomainStateError> {
+    let (opened_by, task) = (opening.opened_by, opening.task);
     let agent_rows = bot_agent_rows(repository)?;
     check_agent(&agent_rows, &bot.agent_id)?;
     let project = super::project::bot_project(repository, bot)?.ok_or_else(|| {
@@ -518,6 +626,7 @@ pub(crate) fn create_bot_chat_with(
         params.insert("cwd".into(), json!(cwd));
     }
     params.insert("requireLaunchCommand".into(), json!(true));
+    let approval = opening.approval.unwrap_or(&bot.approval);
     if let Some(runtime) = params
         .get_mut("runtimeSettings")
         .and_then(Value::as_object_mut)
@@ -538,87 +647,22 @@ pub(crate) fn create_bot_chat_with(
         if opening.main {
             record["main"] = json!(true);
         }
+        if approval == super::level::FOLLOW {
+            record[super::level::FOLLOWS_KEY] = json!(true);
+        }
         // Whether its launch keeps the screen tools (agents/gbot_computer_use.rs).
         record["computerUse"] = json!(super::computer::computer_use(db, &bot.bot_id));
         runtime.insert(CHAT_KEY.to_string(), record);
     }
-    apply_approval(
-        &mut params,
-        opening.approval.unwrap_or(&bot.approval),
-        family.as_deref(),
-    );
+    apply_approval(&mut params, approval, family.as_deref());
     let params = prepare_coordinator_create_params(&params)?;
-    let create_params = create_agent_session_params_for_project(db, &project, &params)?;
-    let created = repository.create_session(&create_params, false)?;
-    let session = apply_created_session_identity(repository, &created, &create_params)?;
-    register_created_coordinator(db, &params, &session)?;
-    let session_id = session
-        .get("sessionId")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string();
-    if let Some((coordinator_project, coordinator_session, thread_task)) = opening.link {
-        crate::coordinators::link_thread(
-            db,
-            &project_id,
-            &session_id,
-            coordinator_project,
-            coordinator_session,
-            thread_task,
-        )?;
-    }
-    // A GBot given a Cloud Box: the chat made here is handed to the box and never starts here.
-    if super::computer::box_for_chat(db, bot, opening) {
-        restore_parked_project_for_new_session(state, db, repository, &project_id)?;
-        schedule_presentation_session_delta(state, db, repository, &project_id, &session_id)?;
-        return super::computer::hand_to_box(
-            state,
-            db,
-            repository,
-            bot,
-            &project_id,
-            &session_id,
-            task,
-        );
-    }
-    // Every agent gets it, a custom one Ghostex can't name included: it is how the bot's name,
-    // instructions and memory reach an agent that reads no instruction file. The session exists:
-    // a message that would not queue is reported by the chat, not a reason to leave a session
-    // nobody started. Its playbook comes from `ghostex gbots guide`.
-    crate::session_chat_opencode::queue_start_model(db, &project, &session);
-    let family = crate::agents::session_agent_family_id(&project, &session).or(family);
-    let recalled = task.map(|task| super::memory::with_recall(&state.paths, bot, task, task));
-    let first = if local_claude {
-        let prefix = ghostex_gx_chat_core::composer::skill_invocation::SKILL_LINE_PREFIX;
-        message_with_instructions(
-            bot,
-            recalled.as_deref(),
-            &format!("{prefix}the GBot playbook in CLAUDE.md."),
-            CLAUDE_INSTRUCTIONS,
-        )
-    } else {
-        first_message(bot, family.as_deref(), recalled.as_deref())
-    };
-    // On an agent Ghostex can't watch, the first message waits for the user's Start
-    // (CDXC:GBots 2026-11-30 in user_start.rs).
-    if super::chat_waits_for_user_start(&session) {
-        let _ = crate::session_chat_first_message::hold(state, &project_id, &session_id, &first);
-    } else {
-        let _ = queue_session_chat_prompt(state, &project_id, &session_id, &first, true);
-    }
-    restore_parked_project_for_new_session(state, db, repository, &project_id)?;
-    schedule_presentation_session_delta(state, db, repository, &project_id, &session_id)?;
-    // A plain start failure is tried once more; a chat nobody supervises that still did not start
-    // is a problem for Chief of Staff (problems/), while a linked chat's sender hears it from `ask`.
-    let started = crate::chief::start_provider(state, db, repository, &project_id, &session_id)
-        || crate::chief::start_provider(state, db, repository, &project_id, &session_id);
-    if !started && opening.link.is_none() {
-        super::problems::chat_did_not_start(db, &bot.bot_id, &project_id, &session_id);
-    }
-    let session = repository
-        .get_session(&project_id, &session_id)?
-        .unwrap_or(session);
-    Ok((session, started))
+    Ok(ChatStart {
+        params,
+        project,
+        project_id,
+        family,
+        local_claude,
+    })
 }
 
 /// A chat as `/api/gbots` answers it.
@@ -712,6 +756,10 @@ pub(crate) fn sleep_chat(state: &AppState, project_id: &str, session_id: &str) {
         params,
     );
 }
+
+#[cfg(test)]
+#[path = "session_level_tests.rs"]
+mod level_tests;
 
 #[cfg(test)]
 mod tests {

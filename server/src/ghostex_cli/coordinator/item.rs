@@ -752,6 +752,14 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
         &Value::Object(params.clone()),
         &flags,
     )?;
+    if verb == "ask" && params.contains_key("text") {
+        let words = |key: &str| params.get(key).and_then(Value::as_str).unwrap_or_default();
+        if let Some(warning) =
+            crate::coordinators::inside_words_warning(words("text"), words("detail"))
+        {
+            eprintln!("Warning: {warning}");
+        }
+    }
     if json_out {
         print_json(&item);
         return Ok(());
@@ -1158,10 +1166,6 @@ fn print_item(item: &Value, full: bool) {
     if !reopened.is_empty() {
         println!("      marked done, but thread active again: {reopened}");
     }
-    let escalated = agents::text(item, "escalatedAsk");
-    if !escalated.is_empty() {
-        println!("      escalated to Needs you: {escalated} unanswered for over 24 hours");
-    }
     let overdue = agents::text(item, "overdue");
     if !overdue.is_empty() {
         println!("      overdue: {overdue}");
@@ -1405,9 +1409,6 @@ fn print_check(work: &Value, problems: &[Problem]) {
                     .into_iter()
                     .flatten()
                     .any(|ask| ask["open"] == true)
-                    || row["escalatedAsk"]
-                        .as_str()
-                        .is_some_and(|tag| !tag.is_empty())
                     || row["threads"]
                         .as_array()
                         .into_iter()

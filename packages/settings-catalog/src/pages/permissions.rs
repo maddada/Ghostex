@@ -9,7 +9,14 @@ pub(crate) fn page() -> Page {
         id: "permissions",
         title: "Agent Permissions",
         sections: [
-            vec![level(), deletes(), everyday(), overrides(), guardrails()],
+            vec![
+                level(),
+                deletes(),
+                everyday(),
+                gbots(),
+                overrides(),
+                guardrails(),
+            ],
             super::security::sections(),
         ]
         .concat(),
@@ -45,6 +52,14 @@ fn everyday() -> Section {
             row("permissionsOpenPages", "Open preview pages in the Browser", "Let agents open and switch Browser pages without asking. The same switch as Settings > Browser."),
             row("autopilotReadOnlyLeavePlan", "Let read-only helper threads leave plan mode", "Off by default. When on, a read-only helper's request to stop planning and start changing files is approved instead of keeping it in plan mode."),
         ],
+    )
+}
+
+fn gbots() -> Section {
+    section(
+        "gbots",
+        "GBots",
+        vec![row("permissionsGbotLevels", "GBot levels", "How much each GBot may do without asking. A new GBot follows this computer's level; give one its own (Ask first, Allow edits, Autopilot or Full permissions), or press Follow this computer to put it back. New chats start at it; an open chat's Mode menu changes that chat. Also in GBot Settings > Profile.")],
     )
 }
 

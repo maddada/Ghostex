@@ -96,6 +96,9 @@ pub struct MenuItem {
     /// The hotkey action id (`ghostex-hotkeys.ts`) that runs the same action; the renderer shows
     /// its current binding in the button's tooltip.
     pub hotkey: Option<String>,
+    /// The letter that picks this row in every language, instead of one its label earns it
+    /// (crate::menu_letters). No other row of the menu gets it.
+    pub letter: Option<char>,
     /// Text behind an (i) icon at the row's end, shown as a tooltip while it is hovered (a tap
     /// shows it on the phone).
     pub info: Option<String>,
@@ -176,6 +179,11 @@ impl MenuItem {
         self
     }
 
+    pub(crate) fn with_letter(mut self, letter: char) -> Self {
+        self.letter = Some(letter);
+        self
+    }
+
     /// A header button that starts a session (`starts_session`).
     pub(crate) fn starting_session(mut self) -> Self {
         self.starts_session = true;
@@ -232,6 +240,7 @@ impl MenuItem {
         text("menuOwner", &self.menu_owner);
         text("hotkey", &self.hotkey);
         text("info", &self.info);
+        text("letter", &self.letter.map(String::from));
         let mut flag = |key: &str, value: bool| {
             if value {
                 object.insert(key.to_string(), Value::Bool(true));

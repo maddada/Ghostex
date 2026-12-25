@@ -32,9 +32,9 @@ pub(crate) use face::GbotPictureReply;
 #[allow(unused_imports)]
 pub(crate) use memory::GbotMemoryReply;
 pub(crate) use model::{
-    GBOT_SETTINGS_MODAL_INITIAL_HEIGHT, GBOT_SETTINGS_MODAL_WIDTH, GbotSettingsRecord,
-    gbot_agent_choices, gbot_codex_agents, gbot_never_asks_agents, gbot_screen_held_agents,
-    gbot_skips_asking_agents,
+    GBOT_APPROVALS, GBOT_FOLLOW, GBOT_FOLLOW_LABEL, GBOT_SETTINGS_MODAL_INITIAL_HEIGHT,
+    GBOT_SETTINGS_MODAL_WIDTH, GbotSettingsRecord, gbot_agent_choices, gbot_approval_of,
+    gbot_codex_agents, gbot_never_asks_agents, gbot_screen_held_agents, gbot_skips_asking_agents,
 };
 pub(crate) use routines::GbotRoutinesReply;
 #[allow(unused_imports)]

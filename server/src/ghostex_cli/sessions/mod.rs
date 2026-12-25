@@ -17,6 +17,7 @@ difference.
 mod attach_metadata;
 mod cli_session;
 mod command;
+mod flow_lanes;
 mod human_list;
 mod icon_refs;
 mod inventory;
@@ -29,6 +30,7 @@ mod summary_memo;
 pub use attach_metadata::*;
 use cli_session::*;
 pub use command::*;
+use flow_lanes::*;
 use human_list::*;
 pub(crate) use icon_refs::swap_icons_for_refs;
 use icon_refs::*;

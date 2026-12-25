@@ -227,7 +227,9 @@ impl GhostexGpuiApp {
                         app.open_app_modal_from_bridge(message, cx);
                     });
                 }
-                QuickAccessEffect::CopyText(text) => self.gpui_copy_session_details_text(&text, cx),
+                QuickAccessEffect::CopyText(text) => {
+                    self.gpui_copy_session_details_text(&text, None, cx)
+                }
                 QuickAccessEffect::SchedulePublish => {
                     cx.spawn(async move |this, cx| {
                         cx.background_executor()

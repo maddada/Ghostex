@@ -34,6 +34,17 @@ pub(crate) const CLOUD_BOXES_FRAME: &str = "cloudBoxesList";
 /// the same `requestId`, for a phone that needs a list read after something it just did.
 pub(crate) const READ_MESSAGE: &str = "readSessionsList";
 
+/// What a socket asked its list to have beside what every phone gets.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct SummaryShape {
+    /// `iconRefs=1`: projects carry `discoveredIconRef`.
+    pub(crate) icon_refs: bool,
+    /// `recentPreview=1`.
+    pub(crate) recent_preview: bool,
+    /// `flowLanes=1`: the phone's list is set to Ghostex Flow (ghostex_cli/sessions/flow_lanes.rs).
+    pub(crate) flow_lanes: bool,
+}
+
 /// One socket's list stream; dropping it stops the task.
 pub(crate) struct SessionsListStream {
     task: JoinHandle<()>,
@@ -41,15 +52,13 @@ pub(crate) struct SessionsListStream {
 }
 
 impl SessionsListStream {
-    /// `icon_refs`: the socket asked for `iconRefs=1`, so projects carry `discoveredIconRef`.
     pub(crate) fn start(
         state: Arc<AppState>,
         outbound: EventClientSender,
-        icon_refs: bool,
-        recent_preview: bool,
+        shape: SummaryShape,
     ) -> Self {
         let (reads, read_rx) = mpsc::unbounded_channel();
-        let task = tokio::spawn(run(state, outbound, read_rx, icon_refs, recent_preview));
+        let task = tokio::spawn(run(state, outbound, read_rx, shape));
         Self { task, reads }
     }
 
@@ -75,17 +84,14 @@ struct BuiltSummary {
     at: u64,
     summary: Summary,
 }
-async fn shared_summary(
-    stamp: &str,
-    icon_refs: bool,
-    recent_preview: bool,
-) -> Option<(Summary, u64)> {
+async fn shared_summary(stamp: &str, shape: SummaryShape) -> Option<(Summary, u64)> {
     // Each wire shape has its own build slot. Patches, sequence numbers and
     // request acknowledgements remain per socket. Rebuild for clock changes too.
-    static SLOTS: std::sync::OnceLock<[tokio::sync::Mutex<Option<BuiltSummary>>; 4]> =
+    static SLOTS: std::sync::OnceLock<[tokio::sync::Mutex<Option<BuiltSummary>>; 8]> =
         std::sync::OnceLock::new();
-    let slot = &SLOTS.get_or_init(Default::default)
-        [2 * usize::from(icon_refs) + usize::from(recent_preview)];
+    let slot = &SLOTS.get_or_init(Default::default)[4 * usize::from(shape.flow_lanes)
+        + 2 * usize::from(shape.icon_refs)
+        + usize::from(shape.recent_preview)];
     let mut held = slot.lock().await;
     let now = now_ms();
     if let Some(old) = held
@@ -94,7 +100,7 @@ async fn shared_summary(
     {
         return Some((old.summary.clone(), old.at));
     }
-    let summary = Arc::new(build(icon_refs, recent_preview).await?);
+    let summary = Arc::new(build(shape).await?);
     // A cold build can itself take a full refresh interval. Start the
     // freshness window on completion, keeping the pre-build change stamp.
     let now = now_ms();
@@ -106,18 +112,19 @@ async fn shared_summary(
     Some((summary, now))
 }
 
-async fn build(icon_refs: bool, recent_preview: bool) -> Option<Map<String, Value>> {
+async fn build(shape: SummaryShape) -> Option<Map<String, Value>> {
     tokio::task::spawn_blocking(move || {
         let mut flags = parse_args(&[]).flags;
         // The snapshot read inside sends refs already (ghostex_cli/sessions/inventory.rs).
-        if icon_refs {
+        if shape.icon_refs {
             flags.insert_bool("iconRefs", true);
         }
-        flags.insert_bool("recentPreview", recent_preview);
+        flags.insert_bool("recentPreview", shape.recent_preview);
+        flags.insert_bool("flowLanes", shape.flow_lanes);
         match mobile_summary_value(&flags, false) {
             Ok(Value::Object(mut map)) => {
                 keep_read_git_fields(&mut map);
-                if icon_refs {
+                if shape.icon_refs {
                     swap_icons_for_refs(&mut map);
                 }
                 Some(map)
@@ -164,8 +171,7 @@ async fn run(
     state: Arc<AppState>,
     outbound: EventClientSender,
     mut reads: mpsc::UnboundedReceiver<Value>,
-    icon_refs: bool,
-    recent_preview: bool,
+    shape: SummaryShape,
 ) {
     let mut sent: Option<Summary> = None;
     let mut sent_boxes: Option<Value> = None;
@@ -207,7 +213,7 @@ async fn run(
             }
         }
         if due && may_push {
-            if let Some((next, at)) = shared_summary(&stamp, icon_refs, recent_preview).await {
+            if let Some((next, at)) = shared_summary(&stamp, shape).await {
                 built_stamp = stamp;
                 built_at = at;
                 frame = match &sent {

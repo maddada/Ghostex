@@ -124,12 +124,22 @@ pub fn needs_you_command(args: &[String]) -> CliResult<()> {
                 .find_map(crate::coordinators::image_path_warning)
         })
         .flatten();
+    let words_warning = (subcommand == "add")
+        .then(|| {
+            let words = |key: &str| params.get(key).and_then(Value::as_str).unwrap_or_default();
+            crate::coordinators::inside_words_warning(words("title"), words("detail"))
+        })
+        .flatten();
     let answer = call_gxserver_rpc(
         crate::session_needs_you::SESSION_NEEDS_YOU_ENDPOINT,
         &Value::Object(params),
         &parsed.flags,
     )?;
-    if let Some(warning) = picture_warning {
+    for warning in picture_warning
+        .map(str::to_string)
+        .into_iter()
+        .chain(words_warning)
+    {
         eprintln!("Warning: {warning}");
     }
     if parsed.flags.truthy("json") {

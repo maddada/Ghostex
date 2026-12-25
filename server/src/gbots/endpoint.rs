@@ -42,6 +42,7 @@ use axum::http::StatusCode;
 use rusqlite::Connection;
 use serde_json::{json, Map, Value};
 
+use super::level::summary_with_level;
 use super::record::{
     bot_summary, delete_bot, insert_bot, list_bots, new_id, read_bot, record_change, require_bot,
     update_bot, Bot, BotFields, DEFAULT_ICON, MAX_BOTS,
@@ -200,7 +201,7 @@ fn required<'a>(params: &'a Map<String, Value>, key: &str) -> Result<&'a str, Do
     text(params, key).ok_or_else(|| DomainStateError::bad_request(format!("Pass {key}.")))
 }
 
-fn run(
+pub(super) fn run(
     state: &AppState,
     caller: &Principal,
     params: &Map<String, Value>,
@@ -355,6 +356,11 @@ fn run(
                 |before| {
                     let mut restore = Map::new();
                     restore.insert("bot".into(), json!(before.bot_id));
+                    // Named only when it changed since: naming a level above Ask is the owner's.
+                    let same_level = read_bot(&db, &before.bot_id)?
+                        .is_some_and(|now| {
+                            now.agent_id == before.agent_id && now.approval == before.approval
+                        });
                     for (key, value) in [
                         ("name", json!(before.name)),
                         ("title", json!(before.title)),
@@ -367,7 +373,9 @@ fn run(
                         ("effort", json!(before.effort)),
                         ("approval", json!(before.approval)),
                     ] {
-                        restore.insert(key.into(), value);
+                        if key != "approval" || !same_level {
+                            restore.insert(key.into(), value);
+                        }
                     }
                     // Its department too, unless that department is gone since.
                     let department = before
@@ -480,7 +488,7 @@ fn list(
     let bots = list_bots(db)?
         .iter()
         .map(|bot| {
-            let mut summary = bot_summary(bot);
+            let mut summary = summary_with_level(db, repository, bot);
             summary["departmentName"] = json!(bot
                 .department_id
                 .as_deref()
@@ -523,7 +531,7 @@ fn show(
     reference: &str,
 ) -> Result<Value, DomainStateError> {
     let bot = require_bot(db, reference)?;
-    let mut summary = bot_summary(&bot);
+    let mut summary = summary_with_level(db, repository, &bot);
     summary["soul"] = json!(bot.soul);
     summary["folder"] = json!(super::folder::bot_folder(&state.paths, &bot.bot_id));
     if let Some(department) = bot
@@ -715,6 +723,21 @@ pub(super) fn create(
     params: &Map<String, Value>,
     created_by: &str,
 ) -> Result<Value, DomainStateError> {
+    create_starting_at(state, db, repository, asker, params, created_by, |_, _| {
+        super::level::FOLLOW
+    })
+}
+
+/// [`create`] with the approval level the GBot starts at on its agent when `params` name none.
+pub(super) fn create_starting_at(
+    state: &AppState,
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+    asker: Asker,
+    params: &Map<String, Value>,
+    created_by: &str,
+    start_approval: impl FnOnce(&[Value], &str) -> &'static str,
+) -> Result<Value, DomainStateError> {
     let fields = BotFields::from_params(params);
     if fields
         .name
@@ -723,7 +746,10 @@ pub(super) fn create(
     {
         return Err(DomainStateError::bad_request("Give the GBot a name."));
     }
-    check_approval(asker, &fields)?;
+    // Following the computer is where a new GBot starts anyway, so anyone who may add one names it.
+    if !fields.follows_level() {
+        check_approval(asker, &fields)?;
+    }
     if asker == Asker::Chief {
         super::changes::check_chief_add_caps(db)?;
     }
@@ -747,7 +773,7 @@ pub(super) fn create(
         })?,
     };
     super::session::check_agent(&rows, &agent_id)?;
-    let approval = super::session::default_approval(&rows, &agent_id).to_string();
+    let approval = start_approval(&rows, &agent_id).to_string();
     let now = now_iso();
     let mut bot = Bot {
         bot_id: new_id("b_"),
@@ -808,7 +834,7 @@ pub(super) fn create(
     }
     let change_id = record_change(db, "botAdded", &bot.bot_id, None, Some(&bot), asker.label())?;
     super::brief::refresh_all_instruction_files(&state.paths, db);
-    let mut summary = bot_summary(&bot);
+    let mut summary = summary_with_level(db, repository, &bot);
     summary["folder"] = json!(folder);
     let mut answer = json!({ "bot": summary, "changeId": change_id });
     // Chief of Staff's adds are told to the user in one card in its chat (card.rs).
@@ -842,16 +868,17 @@ fn edit(
     let others = list_bots(db)?;
     let mut bot = before.clone();
     fields.apply(&mut bot, &others)?;
-    // CDXC:GBots 2026-11-30 WHY: GBots on every agent (PR #918 review): a GBot moved to another
-    // agent kept its approval level, so a Codex GBot at Full (its start level, 2026-11-09) moved
+    // CDXC:GBots 2026-12-25 WHY: GBots on every agent (PR #918 review, 2026-11-30): a GBot moved to
+    // another agent kept its approval level, so a Codex GBot at Full (its start level then) moved
     // by Ghostex AI to Claude Code or Amp ran without asking there, though nobody chose Full for
-    // it. A new agent starts the GBot at that agent's own start level unless the same request
-    // names one (which `check_approval` holds to the user's devices). Its model and effort belong
+    // it. So a move by anyone but the owner's own device drops a level above Ask to Ask, and no
+    // move raises one: Ask stays Ask, and following the computer stays that (level.rs). The owner's
+    // device shows the level beside the agent and keeps it. Its model and effort belong
     // to the old agent and are cleared too, so a chat isn't refused for a model the new agent
     // doesn't take; pickers and older phones then read the cleared values.
     if bot.agent_id != before.agent_id {
-        if !names_approval {
-            bot.approval = super::session::default_approval(&rows, &bot.agent_id).to_string();
+        if !names_approval && asker != Asker::OwnerDevice && bot.approval != super::level::FOLLOW {
+            bot.approval = "ask".to_string();
         }
         if !names_model {
             bot.model = None;
@@ -872,7 +899,7 @@ fn edit(
         bot = read_bot(db, &bot.bot_id)?.unwrap_or(bot);
     }
     if bot == before {
-        return Ok(json!({ "bot": bot_summary(&bot), "changed": false }));
+        return Ok(json!({ "bot": summary_with_level(db, repository, &bot), "changed": false }));
     }
     let moved = bot.department_id != before.department_id || bot.is_lead != before.is_lead;
     if bot.soul != before.soul {
@@ -914,7 +941,9 @@ fn edit(
             "projectUpdated",
         );
     }
-    Ok(json!({ "bot": bot_summary(&bot), "changed": true, "changeId": change_id }))
+    Ok(
+        json!({ "bot": summary_with_level(db, repository, &bot), "changed": true, "changeId": change_id }),
+    )
 }
 
 fn remove(

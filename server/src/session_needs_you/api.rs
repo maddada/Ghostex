@@ -944,46 +944,6 @@ pub(crate) fn add_ghostex_item(
     title: &str,
     detail: &str,
 ) -> Result<String, DomainStateError> {
-    add_ghostex_item_of_kind(
-        state, db, repository, project_id, session_id, title, detail, "",
-    )
-}
-
-/// [`add_ghostex_item`] for a to-do that only brings back something the user was already asked
-/// (an older coordinator's open ask moved to its successor): marked a reminder
-/// (`store::REMINDER_KIND`), so every Inbox draws it with a clock.
-pub(crate) fn add_ghostex_reminder(
-    state: &AppState,
-    db: &rusqlite::Connection,
-    repository: &DomainRepository<'_>,
-    project_id: &str,
-    session_id: &str,
-    title: &str,
-    detail: &str,
-) -> Result<String, DomainStateError> {
-    add_ghostex_item_of_kind(
-        state,
-        db,
-        repository,
-        project_id,
-        session_id,
-        title,
-        detail,
-        store::REMINDER_KIND,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn add_ghostex_item_of_kind(
-    state: &AppState,
-    db: &rusqlite::Connection,
-    repository: &DomainRepository<'_>,
-    project_id: &str,
-    session_id: &str,
-    title: &str,
-    detail: &str,
-    kind: &str,
-) -> Result<String, DomainStateError> {
     crate::session_chat_open_questions::read_up_to_date(
         state, db, repository, project_id, session_id,
     );
@@ -1007,11 +967,6 @@ fn add_ghostex_item_of_kind(
         floor,
         &crate::coordinators::now_iso(),
     )?;
-    if !kind.is_empty() {
-        if let Some(open) = record.open.iter_mut().find(|open| open.tag == item.tag) {
-            open.kind = kind.to_string();
-        }
-    }
     store::write(db, project_id, session_id, &record)?;
     changed(state, db, repository, project_id, session_id, &record);
     Ok(item.tag)
@@ -1466,6 +1421,32 @@ pub(crate) fn update_ghostex_question(
         changed(state, db, repository, &chat.0, &chat.1, &record);
     }
     Ok(true)
+}
+
+/// Marks the open to-dos among `tags` as reminders: work has waited a day on them
+/// (coordinators/question_waits.rs).
+pub(crate) fn remind_of(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+    chat: &(String, String),
+    tags: &std::collections::HashSet<String>,
+) -> Result<(), DomainStateError> {
+    let _lock = store::write_lock();
+    let session = session_of(repository, &chat.0, &chat.1)?;
+    let mut record = NeedsYouRecord::of(&session);
+    let mut marked = false;
+    for item in &mut record.open {
+        if item.kind.is_empty() && tags.contains(&item.tag.to_ascii_uppercase()) {
+            item.kind = store::REMINDER_KIND.to_string();
+            marked = true;
+        }
+    }
+    if marked {
+        store::write(db, &chat.0, &chat.1, &record)?;
+        changed(state, db, repository, &chat.0, &chat.1, &record);
+    }
+    Ok(())
 }
 
 /// Whether the to-do `tag` is still open on the session (the user has not pressed Done).
