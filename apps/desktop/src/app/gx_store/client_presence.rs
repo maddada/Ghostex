@@ -47,6 +47,20 @@ fn last_interaction_at() -> &'static Mutex<Option<Instant>> {
     LAST.get_or_init(|| Mutex::new(None))
 }
 
+static LAST_KEY: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// A key was pressed in one of Ghostex's windows or a page in it.
+pub(crate) fn note_key() {
+    *LAST_KEY.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+}
+
+/// Whether somebody pressed a key in Ghostex within `within`.
+#[cfg_attr(target_family = "wasm", allow(dead_code))]
+pub(crate) fn typed_within(within: Duration) -> bool {
+    let at = *LAST_KEY.lock().unwrap_or_else(PoisonError::into_inner);
+    at.is_some_and(|at| Instant::now().saturating_duration_since(at) < within)
+}
+
 /// Time elapsed since the last recorded user keystroke, click, or window activation.
 #[cfg_attr(target_family = "wasm", allow(dead_code))]
 pub(crate) fn last_user_interaction_elapsed() -> Option<Duration> {
@@ -147,6 +161,7 @@ pub(crate) fn watch_keystrokes(cx: &mut gpui::App) {
     static WATCHING: Once = Once::new();
     WATCHING.call_once(|| {
         cx.intercept_keystrokes(|_event, _window, cx| {
+            note_key();
             note_user_interaction(cx);
         })
         .detach();

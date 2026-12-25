@@ -15,6 +15,7 @@ mod git_menu;
 mod header;
 pub(crate) mod header_menu;
 mod host_messages;
+pub(crate) mod hotkeys;
 mod inbox;
 pub(crate) mod kanban;
 mod main_hub_card;
