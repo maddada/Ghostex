@@ -1160,7 +1160,9 @@ agents, and Configure). A project's worktrees sit inside its header: right-click
 or right-click a session in a worktree for its own Delete Worktree. Both open the
 same Delete worktree dialog as the Project sidebar.
 A project you hid in the Project sidebar leaves this
-list and its filter too, until you turn on Show Hidden. In the ☰ menu, Sort &
+list and its filter too, until you turn on Show Hidden. In both sidebars, starting or
+opening a chat in a hidden project or project group brings back that one alone, until you hide it
+again or restart Ghostex. In the ☰ menu, Sort &
 Filter offers Show Hidden, Group by Project, Group by tags and Moving
 Section here (Moving Section only while grouping is off), and Collapse All folds
 the project groups while Group by Project is on and Group sessions by tags is off.
@@ -2502,6 +2504,9 @@ first, and repeats send only turns added since the last Bring back:
   (default 30d), `--source claudeCode|claudeDesktop|t3Code|codex`, `--project
   <folder>`, `--include-missing-folders` and `--no-skip-duplicates` (refresh
   titles and read-only copies) narrow or widen it, and `--json` prints JSON.
+  When an agent runs it, nothing is imported at first: it says which Ghostex it
+  would change and how many chats it would bring in, and goes on only when
+  repeated with the `--confirm` it prints.
 - The Sessions search also finds a chat by what was said in it: type words from
   a chat (yours or the agent's) in Quick Access > Sessions, and every open or
   closed chat whose title or messages contain all the words is listed in one
@@ -10100,12 +10105,12 @@ CLI: `ghostex create-agent claude-cloud --project-id <id> --prompt "<task>"`,
 `ghostex claude-cloud status <session>`, `ghostex claude-cloud send <session>
 <message>`, `ghostex claude-cloud bring-back <session>`.
 
-## Cloud Boxes (sessions on a machine in the cloud)
+## Cloud Boxes (heavy work on a machine in the cloud)
 
 A Cloud Box is a Linux machine on your own Instabox (instabox.sh), Boat
-(boat.dev) or Agent 37 (agent37.com) account that runs a Ghostex session: the agent works there, not on
-this computer, and keeps working when this computer sleeps. Ghostex never
-bills; your provider account does. Cloud Boxes is a built-in extension, off by
+(boat.dev) or Agent 37 (agent37.com) account. Your agent works on this computer
+and sends its heavy work there: builds, test suites, test copies of an app.
+Ghostex never bills; your provider account does. Cloud Boxes is a built-in extension, off by
 default (Settings > Extensions > Staff picks, `cloudBoxesEnabled`); it stays on
 for anyone who had already set up a Cloud Box or provider. Its Settings page is
 in the sidebar only while it is on; turning it off hides it everywhere and keeps
@@ -10117,8 +10122,7 @@ choice in a new chat's setup bar shows once you've connected a provider
   Connect signs in in your browser. Boat's Connect asks for your Boat email,
   opens Boat's page and shows a 6-digit code to type there. Paste Key takes an
   API key instead. For Agent 37, click Paste Key and save the API key from
-  your Agent 37 dashboard. Pick Agent 37 and a size under Cloud Box in a new
-  chat. Running boxes share 32 GB of memory before the first top-up. If you
+  your Agent 37 dashboard. Running boxes share 32 GB of memory before the first top-up. If you
   hit that limit, stop another box or pick a smaller size. Agent 37 charges
   for disk even while stopped. Delete the box to end charges. Spending shows
   the whole workspace for today (UTC) and this month. Compute can take up
@@ -10129,31 +10133,29 @@ choice in a new chat's setup bar shows once you've connected a provider
   says its limit is reached, the message names the sandbox holding the slot:
   delete a Ghostex box in Your boxes, or one made outside Ghostex at
   dashboard.instabox.sh or with `instabox rm <name>`.
-- **Start one**: in a new chat pick Cloud Box in the setup bar's where part
-  (Option+W); the choice is
-  remembered per project. The bar's last part then picks what the box starts from:
-  a snapshot (★ is the project's Default), a Blank box, or a running box to
-  reuse (the chat gets its own worktree there), plus the provider and size
-  with their price per hour. Nothing starts or bills until you send the first
-  message; it waits with a progress card while the box starts, fetches the
-  code and starts the agent, then the chat opens on the box. The box chip in
-  the session's header shows its state, running time and about-$ cost; its
+- **Start a chat with one**: in a new chat pick Cloud Box in the setup bar's
+  where part (Option+W); the choice is remembered per project. The agent runs on
+  this computer, in the project's folder, and does its editing there. Your
+  message carries the Heavy work on a box Boost, so builds, test suites and test
+  copies of an app run on the box, which starts as soon as you send. The bar's
+  last part picks the service it runs at. Nothing starts or bills before you
+  send, and picking Cloud Box is your yes for the project, so no card asks
+  again. Keep this computer on: when it sleeps, the agent stops too.
+- **Set up cloud box**: Settings > Projects > Cloud box opens a new chat with a
+  prompt that installs the project on a box, runs its tests there, writes the
+  steps to `.ghostex/cloud-setup.sh` and saves the box, so new boxes start ready.
+  Check it and press Enter.
+- **Chats that run on a box**: new chats no longer start their agent on the box.
+  The ones you started that way earlier go on working. The box chip in the
+  session's header shows its state, running time and about-$ cost; its
   menu has Open terminal, Save as snapshot, Update snapshot, Pull branch, Open
-  PR, Stop and Delete. Cloud sessions sit in their project in the sidebar with
+  PR, Stop and Delete. They sit in their project in the sidebar with
   a cloud badge whose dot shows the box's state (blue starting, green running,
   amber idle, grey paused or stopped, red failed); the sidebar menu's Sort &
-  Filter > Cloud Box Sessions shows only them. Each box session works on its own new branch, cut from the
-  latest base branch and named from the first message; pictures attached to
-  that message go to the box with it. The agent pushes the branch (a GitHub
-  login saved in the project's snapshot lets it; a private repository needs
-  that login to be fetched at all, and a box without one says so), and Pull branch brings it to
+  Filter > Cloud Box Sessions shows only them. Each works on its own branch,
+  which the agent pushes, and Pull branch brings it to
   this computer as a worktree of the project (an existing worktree of that
   branch is brought up to date).
-- **Set up cloud box**: Settings > Projects > Cloud box opens a new chat on a
-  blank box with a setup prompt (install the project, run its tests, write
-  `.ghostex/cloud-setup.sh`, sign in to GitHub with you). Check it, press
-  Enter, and when it's done use Save as snapshot on the box chip so new boxes
-  start ready.
 - **Snapshots**: a project's snapshot holds its tools and caches, so a box
   starts ready; the code is always fetched fresh. Settings > Projects > Cloud
   box lists them: the Default (★) is what new boxes start from, Update saves a

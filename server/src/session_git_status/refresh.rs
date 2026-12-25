@@ -295,8 +295,19 @@ fn probe_and_validate(
     if tier == SessionGitPollTier::Sleeping {
         let pre_inv_gen = git_stamp::invalidation_generation(layout);
         let pre_meta = git_stamp::compute_git_meta_stamp(layout);
-        let probe = prober.probe_git(cwd);
-        let validated = probe.is_some()
+        let Some((probe, reused_partial)) = prober.probe_git_with_meta(cwd) else {
+            return (
+                None,
+                Some(ValidatedSessionStamp {
+                    git_meta: None,
+                    full_stamp: None,
+                    walked_all: false,
+                    invalidation_gen: pre_inv_gen,
+                    validated: false,
+                }),
+            );
+        };
+        let validated = !reused_partial
             && git_stamp::invalidation_generation(layout) == pre_inv_gen
             && git_stamp::compute_git_meta_stamp(layout) == pre_meta;
         let stamp = if validated {
@@ -316,12 +327,23 @@ fn probe_and_validate(
                 validated: false,
             }
         };
-        return (probe, Some(stamp));
+        return (Some(probe), Some(stamp));
     }
     let pre = git_stamp::capture_pre_read_stamp(layout);
-    let probe = prober.probe_git(cwd);
-    if probe.is_none() {
+    let Some((probe, reused_partial)) = prober.probe_git_with_meta(cwd) else {
         return (None, None);
+    };
+    if reused_partial {
+        return (
+            Some(probe),
+            Some(ValidatedSessionStamp {
+                git_meta: None,
+                full_stamp: None,
+                walked_all: false,
+                invalidation_gen: pre.invalidation_gen,
+                validated: false,
+            }),
+        );
     }
     let latest_paths = git_stamp::known_dirty_paths(&layout.worktree_root);
     let stamp = match git_stamp::validate_post_read_stamp(layout, &pre, Some(latest_paths)) {
@@ -340,7 +362,7 @@ fn probe_and_validate(
             validated: false,
         },
     };
-    (probe, Some(stamp))
+    (Some(probe), Some(stamp))
 }
 
 fn prepare_stamped_inputs(

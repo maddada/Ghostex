@@ -344,14 +344,22 @@ impl SidebarUiStore {
             }
             SidebarUiIntent::ToggleShowHidden => {
                 self.state.show_hidden = !self.state.show_hidden;
+                // Turned off, it hides everything the user hid.
+                self.state.hidden_items.shown_again.clear();
                 changed(SidebarPersistSet::default())
+            }
+            SidebarUiIntent::ShowHiddenItem { id } => {
+                let moved = insert_unique(&mut self.state.hidden_items.shown_again, id);
+                outcome(moved, SidebarPersistSet::default())
             }
             SidebarUiIntent::ToggleShowAllProjects => {
                 self.state.show_all_projects = !self.state.show_all_projects;
                 changed(SidebarPersistSet::default())
             }
             SidebarUiIntent::HideGroup { group_id } => {
-                let moved = insert_unique(&mut self.state.hidden_items.group_ids, group_id);
+                let items = &mut self.state.hidden_items;
+                let again = remove_entry(&mut items.shown_again, &group_id);
+                let moved = insert_unique(&mut items.group_ids, group_id) || again;
                 outcome(moved, SidebarPersistSet::hidden_items())
             }
             SidebarUiIntent::UnhideGroup { group_id } => {
@@ -359,7 +367,9 @@ impl SidebarUiStore {
                 outcome(moved, SidebarPersistSet::hidden_items())
             }
             SidebarUiIntent::HideCollection { storage_id } => {
-                let moved = insert_unique(&mut self.state.hidden_items.collection_keys, storage_id);
+                let items = &mut self.state.hidden_items;
+                let again = remove_entry(&mut items.shown_again, &storage_id);
+                let moved = insert_unique(&mut items.collection_keys, storage_id) || again;
                 outcome(moved, SidebarPersistSet::hidden_items())
             }
             SidebarUiIntent::UnhideCollection { storage_id } => {

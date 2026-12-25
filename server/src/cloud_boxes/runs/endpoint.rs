@@ -284,7 +284,7 @@ fn list(paths: &GxserverPaths, request: &CloudRunsParams) -> store::Answer<Value
         .map(|row| {
             let run = open
                 .iter()
-                .find(|run| run.worktree == row.worktree && run.box_name == row.name);
+                .find(|run| run.worktree == row.worktree && run.box_name == row.name && !run.early);
             json!({
                 "id": row.id,
                 "name": row.name,
@@ -300,6 +300,7 @@ fn list(paths: &GxserverPaths, request: &CloudRunsParams) -> store::Answer<Value
         .collect();
     let runs: Vec<Value> = store::runs(paths, request.limit.unwrap_or(15).clamp(1, 200) as i64)?
         .iter()
+        .filter(|run| !run.early)
         .map(|run| {
             json!({
                 "runId": run.id,
