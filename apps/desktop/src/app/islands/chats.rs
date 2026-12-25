@@ -422,6 +422,24 @@ impl GhostexGpuiApp {
         self.refresh_session_chat_runtime_endpoints(false, cx);
     }
 
+    /// Starts a chat that was not on screen since Ghostex started, for words that wait for its chat
+    /// box: it takes them once it is ready and saves them as the chat's draft, so they are still
+    /// there after a restart.
+    pub(super) fn start_island_chat_out_of_sight(
+        &mut self,
+        shell: TerminalSessionId,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(id) = content_id(shell).filter(|id| !self.islands.chats.contains_key(id)) else {
+            return;
+        };
+        self.ensure_island_chat(id, cx);
+        if let Some(chat) = self.islands.chats.get(&id) {
+            chat.view
+                .update(cx, |view, cx| view.set_document_paused(true, cx));
+        }
+    }
+
     /// The same machine id and storage scope an Agents tab's chat of this session would use
     /// (`ensure_native_chat`), so its drafts and option pills are the session's own.
     pub(super) fn island_chat_config(

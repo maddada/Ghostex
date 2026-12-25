@@ -25,7 +25,7 @@ pub(crate) enum IslandWords {
 /// A website or view that keeps its own project, which notes were written on.
 ///
 /// CDXC:Islands 2026-12-25 WHY:
-/// Such a pane can be in the strip of another project, and its notes went to the chat in front there, which works on something else. They go to a chat of the pane's own project: the one it was opened from, else the one the user was with last, in whichever strip that is. In its own project's strip they go to the chat in front like all others.
+/// Such a pane can be in the strip of another project, and its notes went to the chat in front there, which works on something else. They go to a chat of the pane's own project: the one it was opened from, else the one the user was with last, in whichever strip that is. In its own project's strip, which its worktrees share, they go to the chat in front like all others.
 pub(crate) struct NotedPage {
     project: ProjectKey,
     /// What its project is called in a sentence.
@@ -60,7 +60,7 @@ impl GhostexGpuiApp {
 
     fn noted_page(&self, project: &str, pane: Option<ContentId>, cx: &App) -> Option<NotedPage> {
         let key = ProjectKey::parse_workspace_project_id(project)?;
-        let away = self.islands_on() && self.islands_project_in_view(cx).as_ref() != Some(&key);
+        let away = self.islands_on() && !self.strip_in_view_is_of(&key, cx);
         away.then(|| {
             let name = Some(self.island_project_name(project));
             let name = name.filter(|name| !name.is_empty());
@@ -70,6 +70,16 @@ impl GhostexGpuiApp {
                 pane,
             }
         })
+    }
+
+    /// Whether the strip on screen works in `project`, or is the one it shares with its worktrees.
+    fn strip_in_view_is_of(&self, project: &ProjectKey, cx: &App) -> bool {
+        let stage = self.islands.stage.as_ref().map(|stage| stage.read(cx));
+        let lane = stage.and_then(|stage| stage.scene.lanes.current());
+        let strip = lane.and_then(|lane| self.islands.lanes.flow(lane.id));
+        let own = self.gx_store_flow_lane_of_project(project);
+        self.islands_project_in_view(cx).as_ref() == Some(project)
+            || strip.is_some_and(|strip| own.as_deref() == Some(strip))
     }
 
     /// The chat, or the agent in a terminal, that notes written on `page` go to.
@@ -102,14 +112,9 @@ impl GhostexGpuiApp {
         chat.map(shell_id)
     }
 
-    /// Whether the island is in the strip on screen or in a popup.
-    pub(crate) fn island_is_near(&self, shell: TerminalSessionId, cx: &App) -> bool {
-        let Some(id) = content_id(shell) else {
-            return false;
-        };
-        let stage = self.islands.stage.as_ref().map(|stage| stage.read(cx));
-        let lane = stage.and_then(|stage| stage.scene.lanes.current());
-        self.is_popped_out(id) || lane.is_some_and(|lane| lane.place(id).is_some())
+    /// Whether the user sees the island now, in the strip or in a popup.
+    pub(crate) fn island_in_sight(&self, shell: TerminalSessionId) -> bool {
+        content_id(shell).is_some_and(|id| self.island_works(id))
     }
 
     /// The chat, or the agent in a terminal, that words from this strip go to.
@@ -182,6 +187,7 @@ impl GhostexGpuiApp {
         let taken = match self.island_takes_words(shell, cx) {
             Some(IslandWords::Chat) => {
                 self.append_to_session_chat_composer(shell, text, cx);
+                self.start_island_chat_out_of_sight(shell, cx);
                 true
             }
             Some(IslandWords::Terminal) => {
