@@ -22,7 +22,8 @@ use super::super::rail::{rail_pages, render_no_matches};
 use super::super::store::{SettingsStore, post_store_message, store_gxserver_rpc};
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Context, ElementId, Entity, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, Styled as _, Task, Window, div, px,
+    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Task, Window, div, px,
 };
 use gpui_component::{h_flex, v_flex};
 use serde_json::{Map, Value, json};
@@ -61,6 +62,7 @@ const WATCH_INTERVAL: Duration = Duration::from_secs(10);
 const WATCH_WINDOW: Duration = Duration::from_secs(5 * 60);
 
 const AGENTBOX_REPO_URL: &str = "https://github.com/madarco/agentbox";
+const AGENTBOX_HOMEPAGE: &str = "https://agent-box.sh";
 
 pub(crate) fn cloud_boxes_tab_view(
     store: &Entity<SettingsStore>,
@@ -353,12 +355,29 @@ pub(super) fn info_row(
     state: Option<String>,
     controls: Vec<AnyElement>,
 ) -> AnyElement {
+    linked_info_row(p, id, status, icon, title, None, tooltip, state, controls)
+}
+
+/// An [`info_row`] with a link beside its title ([`homepage_link`]).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn linked_info_row(
+    p: &SettingsPalette,
+    id: &str,
+    status: Option<ListItemStatus>,
+    icon: &'static str,
+    title: impl Into<SharedString>,
+    link: Option<AnyElement>,
+    tooltip: impl Into<SharedString>,
+    state: Option<String>,
+    controls: Vec<AnyElement>,
+) -> AnyElement {
     let group: SharedString = format!("cloud-boxes-row-{id}").into();
     let title_line = h_flex()
         .min_w_0()
         .items_center()
         .gap(px(4.0))
         .child(div().min_w_0().child(title.into()))
+        .children(link.map(|link| div().flex_shrink_0().ml(px(4.0)).child(link)))
         .child(description_info_button(
             p,
             ElementId::Name(format!("cloud-boxes-row-{id}-info").into()),
@@ -385,6 +404,32 @@ pub(super) fn info_row(
                     .into_any_element()
             }),
         ))
+        .into_any_element()
+}
+
+/// A service's homepage as a plain link that reads as its address ("instabox.sh") and opens in the
+/// user's browser.
+///
+/// CDXC:CloudBoxes 2026-12-25 DECISION:
+/// User: "for each option please make it have link to their homepage (in settings)".
+pub(super) fn homepage_link(
+    p: &SettingsPalette,
+    id: &str,
+    url: &'static str,
+    cx: &mut Context<CloudBoxesTab>,
+) -> AnyElement {
+    let address = url
+        .trim_start_matches("https://")
+        .trim_start_matches("www.");
+    div()
+        .id(SharedString::from(format!("cloud-boxes-homepage-{id}")))
+        .role(gpui::Role::Link)
+        .text_size(px(13.0))
+        .text_color(gpui::Hsla::from(p.muted))
+        .underline()
+        .cursor_pointer()
+        .child(address)
+        .on_click(cx.listener(move |page, _, _, cx| page.open_url(url, cx)))
         .into_any_element()
 }
 
@@ -504,12 +549,13 @@ impl CloudBoxesTab {
         let tooltip = format!(
             "agentbox is the free, open-source command line tool Ghostex uses to run boxes. Run Check shows its own health check. {full}"
         );
-        info_row(
+        linked_info_row(
             p,
             "agentbox",
             Some(dot),
             ICON_BOX,
-            "agentbox",
+            "AgentBox",
+            Some(homepage_link(p, "agentbox", AGENTBOX_HOMEPAGE, cx)),
             tooltip.trim().to_string(),
             Some(state),
             controls,

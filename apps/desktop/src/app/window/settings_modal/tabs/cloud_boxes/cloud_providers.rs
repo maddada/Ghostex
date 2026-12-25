@@ -7,7 +7,7 @@ use super::super::super::fields::{
 };
 use super::super::super::palette::SettingsPalette;
 use super::cloud_state::ConnectForm;
-use super::{CloudBoxesTab, info_row};
+use super::{CloudBoxesTab, homepage_link, info_row, linked_info_row};
 use ghostex_gx_protocol::cloud_box::{
     CloudConnectMethod, CloudProvider, CloudProviderConnectionState, ConnectResult, ProvidersResult,
 };
@@ -35,6 +35,16 @@ const LISTED: [(&str, &str); 3] = [
     ("boat", "Boat"),
     ("agent37", "Agent 37"),
 ];
+
+/// Each service's own page. Local has none.
+fn homepage(id: &str) -> Option<&'static str> {
+    match id {
+        "instabox" => Some("https://instabox.sh"),
+        "boat" => Some("https://boat.dev"),
+        "agent37" => Some("https://www.agent37.com"),
+        _ => None,
+    }
+}
 
 fn provider_tooltip(id: &str) -> &'static str {
     match id {
@@ -253,12 +263,14 @@ impl CloudBoxesTab {
                 }
             }
         }
-        info_row(
+        let link = homepage(id).map(|url| homepage_link(p, id, url, cx));
+        linked_info_row(
             p,
             &format!("cloud-provider-{id}"),
             Some(dot),
             if id == "local" { ICON_BOX } else { ICON_CLOUD },
             label,
+            link,
             provider_tooltip(id),
             Some(state),
             controls,
