@@ -36,6 +36,7 @@ mod lane_tooltip;
 mod list;
 mod machines;
 pub(crate) mod own_lanes;
+mod phone;
 mod plan;
 mod plan_holds;
 mod project_groups;
@@ -71,6 +72,7 @@ pub use list::{
     FlowList, FlowNewChat, FlowNewChats, FlowProjectInput, FlowSpace,
 };
 pub use machines::{flow_input, flow_lane_groups, flow_lane_projects, flow_list, FlowMachineInput};
+pub use phone::FlowPhoneLanes;
 pub use project_groups::group_lane_id;
 pub use sidebar::{
     flow_scope, flow_space_to_show, flow_spaces, FlowMark, FlowScope, FlowSpaceTile,

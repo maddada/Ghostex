@@ -437,7 +437,6 @@ pub(super) fn board_row(row: &Value, now_ms: i64, picked: Option<&str>) -> Board
             .filter(|v| v.is_object())
             .cloned()
             .unwrap_or(Value::Null),
-        escalated_ask: text(row, "escalatedAsk").to_string(),
         unpasted_page: false,
     }
 }

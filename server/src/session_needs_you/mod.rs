@@ -38,10 +38,10 @@ pub(crate) use api::{
     add_auto_status_note, add_auto_status_note_with_extras, add_ghostex_item, add_ghostex_question,
     add_ghostex_question_item, add_question_item, changed as notify_changed, drop_ghostex_item,
     ghostex_item_open, handle_needs_you_request_with_window, highest_tag, hold_tags,
-    insert_needs_you, needs_you_identity, require_writer, reserve_tag, route_board_answer,
-    settle_chat_answers, settle_done_statuses_for_page, todo_pill_answers, todo_question,
-    todo_tag_state, todo_tags, turn_ended, update_ghostex_item, update_ghostex_question,
-    withdraw_todos_with, GhostexQuestion, StatusNoteExtras,
+    insert_needs_you, needs_you_identity, remind_of, require_writer, reserve_tag,
+    route_board_answer, settle_chat_answers, settle_done_statuses_for_page, todo_pill_answers,
+    todo_question, todo_tag_state, todo_tags, turn_ended, update_ghostex_item,
+    update_ghostex_question, withdraw_todos_with, GhostexQuestion, StatusNoteExtras,
 };
 pub use review::what_to_check as review_what_to_check;
 pub(crate) use review::{
@@ -58,7 +58,6 @@ pub(crate) use store::{
 };
 pub(crate) use suggestion_answers::resume as resume_suggestion_answers;
 pub(crate) use thread::{
-    add_for_thread_with, add_left_over_ask, forward_answer, thread_ask_of, ThreadAsk,
-    ThreadAskOptions,
+    add_for_thread_with, forward_answer, thread_ask_of, ThreadAsk, ThreadAskOptions,
 };
 pub(crate) use window::{clear_closed_window_target, resolve_http_window_for_request};

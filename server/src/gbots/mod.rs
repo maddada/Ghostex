@@ -21,6 +21,7 @@
 //!   instructions.
 //! - [`desk`]: a GBot's desk (`/api/gbots` `desk`, `ghostex gbots desk`, `coordinatorThreads.gbotDesk`):
 //!   what it is doing, its next run, routines, open work, recent results, memory peek and files.
+//! - [`level`]: the approval level, and following the computer's permission level.
 //! - [`changes`]: the change journal read back, Undo, Chief of Staff's caps; [`card`]: the "GBot
 //!   added" card.
 //! - [`endpoint`]: `/api/gbots`.
@@ -60,6 +61,7 @@ mod desk;
 mod endpoint;
 mod feature;
 mod folder;
+mod level;
 pub(crate) mod look;
 mod main_computer;
 mod markers;
@@ -106,6 +108,7 @@ pub(crate) use endpoint::{handle_gbots_http, GBOTS_ENDPOINT};
 pub use feature::{gbots_off_message, gbots_on, gbots_shown};
 pub(crate) use folder::gbots_dir as gbots_folder;
 pub(crate) use folder::write_atomic as write_private_file;
+pub(crate) use level::{chat_follows, FOLLOW as FOLLOWS_COMPUTER};
 pub(crate) use markers::keep_gbot_marks;
 pub(crate) use memory::{
     coordinator_remember as gbot_coordinator_remember, observe_activity as observe_gbot_activity,

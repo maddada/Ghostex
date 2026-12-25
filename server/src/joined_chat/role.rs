@@ -246,6 +246,11 @@ impl Role {
         };
         let approval = bot_approval(bot, session);
         let text = |key: &str| launch.get(key).and_then(Value::as_str).unwrap_or_default();
+        if approval == crate::gbots::FOLLOWS_COMPUTER {
+            return !matches!(text("acceptAllMode"), "" | "inherit")
+                || crate::gbots::edits_flags(family)
+                    .is_some_and(|flags| text("agentCommand").contains(flags));
+        }
         let runs_without_asking = text("acceptAllMode") == "enabled";
         let edits = crate::gbots::edits_flags(family)
             .is_some_and(|flags| text("agentCommand").contains(flags));
@@ -401,7 +406,14 @@ fn bot_approval<'a>(bot: &'a Bot, session: &Value) -> &'a str {
         .pointer("/launchSettings/acceptAllMode")
         .and_then(Value::as_str)
         == Some("disabled");
-    if asks && bot.approval == "full" {
+    let follows = session
+        .get("runtimeSettings")
+        .and_then(Value::as_object)
+        .is_some_and(crate::gbots::chat_follows);
+    // A chat that didn't start following the computer isn't let do more by a change of agent.
+    if (asks && bot.approval == "full")
+        || (bot.approval == crate::gbots::FOLLOWS_COMPUTER && !follows)
+    {
         "ask"
     } else {
         &bot.approval

@@ -437,17 +437,23 @@ pub(crate) mod message {
         json!({ "type": "moveSessionToGroup", "sessionId": session_id, "groupId": group_id })
     }
 
-    pub(crate) fn copy_session_details(session_id: &str, details_text: &str) -> Value {
+    pub(crate) fn copy_session_details(session_id: &str, details_text: &str, name: &str) -> Value {
         json!({
             "type": "copySessionDetails",
             "sessionId": session_id,
             "detailsText": details_text,
+            "name": name,
         })
     }
 
     /// Any text a Copy row offers (a branch, a Linear ID, a link), straight to the clipboard.
     pub(crate) fn copy_text(text: &str) -> Value {
         json!({ "type": "copyText", "text": text })
+    }
+
+    /// The same, with what the text is, which the copied notice says.
+    pub(crate) fn copy_named_text(text: &str, name: &str) -> Value {
+        json!({ "type": "copyText", "text": text, "name": name })
     }
 
     pub(crate) fn postpone_delayed_send(session_id: &str, delay_ms: i64) -> Value {

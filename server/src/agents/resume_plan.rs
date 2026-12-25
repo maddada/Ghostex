@@ -539,7 +539,13 @@ fn resume_input_for(
     let extra_folders = super::extra_folders::launch_extra_folders_opening_db(project);
     let launch_level = super::permission_level::launch_level(settings, project);
     let full_gbot = matches!(target, ResumeTarget::SameSession)
-        && crate::connectors::full_gbot_terminal(project, &runtime_settings, &launch_settings);
+        && crate::connectors::full_gbot_terminal(
+            project,
+            &runtime_settings,
+            &launch_settings,
+            &agent_config,
+            launch_level,
+        );
     let runtime_command = agent_id
         .as_ref()
         .and_then(|agent_id| {

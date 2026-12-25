@@ -28,11 +28,10 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
         Some((verb, rest)) if !verb.starts_with('-') => (verb.as_str(), rest),
         _ => ("list", args),
     };
-    // Where a chat stands counts in Ghostex Classic too; the rest is Flow's.
-    let in_classic = [
-        "list", "show", "history", "undo", "own", "add", "remove", "move",
-    ];
-    if !in_classic.contains(&verb) {
+    // The lanes are there while Flow is off on this computer: Ghostex Classic shows where a chat was
+    // put, and a phone can list them. What Flow's agent and a Space's accounts do waits for it.
+    let waits_for_flow = ["holds", "suggestions"];
+    if waits_for_flow.contains(&verb) {
         require_built_in_extension(ISLANDS)?;
     }
     let parsed = parse_args(rest);
@@ -63,8 +62,8 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
 
 const HELP: &str = "Ghostex Flow's lanes (beta)
 
-Every project is a lane of its own until you put it in another, and the projects of a Group are one
-lane. A lane holds the chats of its projects and any chat that you, Flow or another agent put in it.
+Every project is a lane of its own until you put it in another, also one in a Group. A
+lane holds the chats of its projects and any chat that you, Flow or another agent put in it.
 A chat can have a lane of its own too, which its threads go to with it. Ghostex AI and the chats
 without a project are at Home, the first Space. The lanes are the same on all your computers while
 Sidebar organization is on in Settings > Sync, and nothing here changes your projects, Groups or
