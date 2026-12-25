@@ -11,8 +11,9 @@
 //!   another SSH key beside a real phone.
 //! - A [`LetIn`] is signed by an owner's app for that very card. It counts only while the computer
 //!   of that app is in the mesh.
-//! - Taking a phone out only closes, so it needs no signature: any computer passes it on. It is
-//!   about one [`LetIn`], and the next pairing makes another.
+//! - Taking a phone out only closes, so it needs no signature: any computer passes it on. Each
+//!   time has a mark of its own, and a [`LetIn`] names the ones its app knew. One it doesn't name
+//!   holds, in whatever order they arrive, until the phone is let in again.
 //! - Like Easy Connect (`easy.rs`) it travels beside the records, for copies from before it.
 use crate::{
     mesh::{can_sign, hash, hex, tailnet, MemberId, Mesh, Signed},
@@ -20,7 +21,10 @@ use crate::{
 };
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, net::IpAddr};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    net::IpAddr,
+};
 
 const CARD_DOMAIN: &str = "ghostex-phone-card-v1\n";
 const LET_IN_DOMAIN: &str = "ghostex-mesh-phone-v1\n";
@@ -29,7 +33,9 @@ const ROW_DOMAIN: &[u8] = b"GXMESH1-PHONE-ROW\0";
 const HOST_DOMAIN: &[u8] = b"GXMESH1-HOST\0";
 const VERSION_DOMAIN: &[u8] = b"GXMESH1-PHONES\0";
 const MAX_CARD: usize = 4 * 1024;
-const MAX_LET_IN: usize = 1024;
+const MAX_LET_IN: usize = 4 * 1024;
+/// So often one phone can be taken out. After that it stays out of this mesh.
+const MAX_OUTS: usize = 64;
 /// Those that were taken out count, too: they are what keeps them out.
 const MAX_PHONES: usize = 256;
 const INVALID: &str = "Invalid phone details.";
@@ -113,6 +119,9 @@ pub struct LetIn {
     /// The hash of the card, as the phone signed it.
     pub card: String,
     pub n: u64,
+    /// The times it was taken out before ([`Phone::outs`]).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub after: BTreeSet<String>,
 }
 
 impl LetIn {
@@ -126,17 +135,19 @@ impl LetIn {
     }
 
     /// For the app of `by` to sign, once its owner let the phone with `card` in.
-    pub fn new(mesh: &Mesh, by: &str, card: &Signed, last: u64, now_ms: u64) -> Result<Self> {
+    pub fn new(mesh: &Mesh, by: &str, card: &Signed, known: &Phones, now_ms: u64) -> Result<Self> {
         ensure!(
             mesh.member(by).is_some(),
             "This computer isn't connected to the others."
         );
-        Card::open(card)?;
+        let held = known.get(&Card::open(card)?.device_key);
+        let last = held.and_then(Phone::let_in).map_or(0, |last| last.n);
         Ok(Self {
             mesh: mesh.id().to_owned(),
             by: by.to_owned(),
             card: hex(&hash(&[card.body.as_bytes()])),
             n: last.saturating_add(1).max(now_ms),
+            after: held.map(|held| held.outs.clone()).unwrap_or_default(),
         })
     }
 
@@ -164,6 +175,9 @@ pub struct Phone {
     /// When it was taken out. What it had with one computer alone is over then, too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub out_ms: Option<u64>,
+    /// A mark for each time it was taken out.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    outs: BTreeSet<String>,
 }
 
 impl Phone {
@@ -172,6 +186,7 @@ impl Phone {
             card,
             let_in,
             out_ms: None,
+            outs: BTreeSet::new(),
         }
     }
 
@@ -194,9 +209,25 @@ impl Phone {
         Some((self.let_in()?.n, &self.let_in.body))
     }
 
-    fn leave(&mut self, out_ms: u64, now_ms: u64) {
-        self.out_ms = self.out_ms.max(Some(out_ms.min(now_ms)));
+    /// Takes in what another copy knows of the times it was taken out, `out_ms` the last of them.
+    fn hear(&mut self, outs: &BTreeSet<String>, out_ms: Option<u64>, now_ms: u64) {
+        let mark = |mark: &&String| mark.len() == 16 && mark.bytes().all(|b| b.is_ascii_hexdigit());
+        self.outs.extend(outs.iter().filter(mark).cloned());
+        while self.outs.len() > MAX_OUTS {
+            self.outs.pop_last();
+        }
+        let after = self.let_in().map(|let_in| let_in.after).unwrap_or_default();
+        self.out_ms = (self.outs.len() == MAX_OUTS || !self.outs.is_subset(&after))
+            .then(|| self.out_ms.max(out_ms.map(|at| at.min(now_ms))))
+            .map(|at| at.unwrap_or(now_ms));
     }
+}
+
+/// Another one each time.
+fn mark() -> String {
+    let random = ring::rand::generate::<[u8; 8]>(&ring::rand::SystemRandom::new());
+    let random = random.map(|random| random.expose()).unwrap_or_default();
+    hex(&random)
 }
 
 /// The last approval of each phone, by its device key.
@@ -225,9 +256,7 @@ impl Phones {
                 .get_mut(key)
                 .filter(|held| held.let_in.body == new.let_in.body)
             {
-                if let Some(out) = new.out_ms {
-                    held.leave(out, now_ms);
-                }
+                held.hear(&new.outs, new.out_ms, now_ms);
                 continue;
             }
             let higher = self.0.get(key).and_then(Phone::rank) < new.rank();
@@ -237,11 +266,16 @@ impl Phones {
                 || !Card::open(&new.card).is_ok_and(|card| card.device_key == *key)
                 || LetIn::open(&new.let_in, &new.card, mesh).is_none()
             {
+                // An older approval, and maybe one it was taken out after.
+                if let Some(held) = self.0.get_mut(key) {
+                    held.hear(&new.outs, new.out_ms, now_ms);
+                }
                 continue;
             }
             let mut taken = Phone::new(new.card.clone(), new.let_in.clone());
-            if let Some(out) = new.out_ms {
-                taken.leave(out, now_ms);
+            taken.hear(&new.outs, new.out_ms, now_ms);
+            if let Some(held) = self.0.get(key) {
+                taken.hear(&held.outs, held.out_ms, now_ms);
             }
             self.0.insert(key.clone(), taken);
         }
@@ -251,7 +285,10 @@ impl Phones {
     /// Takes the phone with this device key out. Returns whether that is news.
     pub fn take_out(&mut self, key: &str, now_ms: u64) -> bool {
         let live = self.0.get_mut(key).filter(|phone| phone.out_ms.is_none());
-        live.map(|phone| phone.leave(now_ms, now_ms)).is_some()
+        let Some(phone) = live else { return false };
+        let mark = mark();
+        phone.hear(&BTreeSet::from([mark]), Some(now_ms), now_ms);
+        true
     }
 
     pub fn get(&self, key: &str) -> Option<&Phone> {
@@ -268,18 +305,12 @@ impl Phones {
         live.filter_map(|phone| Some((phone, phone.read()?)))
     }
 
-    /// The number of the last approval of this phone, for the next one.
-    pub fn last(&self, key: &str) -> u64 {
-        let last = self.0.get(key).and_then(Phone::let_in);
-        last.map_or(0, |let_in| let_in.n)
-    }
-
-    /// Whether every approval in `offered` is one of these.
+    /// Whether every approval in `offered` is one of these, and none was taken out since.
     pub fn hold(&self, offered: &Self) -> bool {
         offered.0.iter().all(|(key, new)| {
-            self.0
-                .get(key)
-                .is_some_and(|held| held.let_in == new.let_in && held.card == new.card)
+            self.0.get(key).is_some_and(|held| {
+                held.let_in == new.let_in && held.card == new.card && held.out_ms.is_none()
+            })
         })
     }
 
@@ -386,6 +417,9 @@ pub fn version(phones: &Phones, hosts: &Hosts, mesh: &Mesh) -> [u8; 32] {
         parts.push(phone.let_in.body.clone().into_bytes());
         let out = phone.out_ms.map(|at| at.to_string());
         parts.push(out.unwrap_or_default().into_bytes());
+        for mark in &phone.outs {
+            parts.push(mark.clone().into_bytes());
+        }
     }
     hosts.mark(mesh, &mut parts);
     let parts: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();

@@ -227,13 +227,13 @@ impl Change {
             target => super::mesh::call(target, &asked.name, json!({"action":"status"})).await?,
         };
         let card = card(&there, asked, request).ok_or(NOT_THAT_PHONE)?;
-        let key = asked.phone_key.as_deref().unwrap_or_default();
-        let known = |status: &Value| {
-            let phones: Phones = serde_json::from_value(status["phones"]["all"].clone()).ok()?;
-            Some(phones.checked(&mesh, now_ms()).last(key))
-        };
-        let last = known(&there).max(known(&self.shown.status)).unwrap_or(0);
-        let let_in = LetIn::new(&mesh, &me, &card, last, now_ms()).map_err(|e| e.to_string())?;
+        let mut known = Phones::default();
+        for status in [&there, &self.shown.status] {
+            if let Ok(phones) = serde_json::from_value(status["phones"]["all"].clone()) {
+                known.merge(&phones, &mesh, now_ms());
+            }
+        }
+        let let_in = LetIn::new(&mesh, &me, &card, &known, now_ms()).map_err(|e| e.to_string())?;
         let let_in = self.signer.sign_let_in(&let_in)?;
         let phones = Phones::one(Phone::new(card, let_in));
         self.send_phones(&mesh, phones).await

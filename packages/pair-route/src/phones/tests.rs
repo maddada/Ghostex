@@ -31,8 +31,7 @@ fn card(phone: &Computer, signer: &Computer, name: &str) -> Signed {
 }
 
 fn let_in(who: &Computer, phones: &Phones, mesh: &Mesh, card: &Signed) -> Phones {
-    let last = Card::open(card).map_or(0, |card| phones.last(&card.device_key));
-    let let_in = LetIn::new(mesh, &who.id(), card, last, 0).unwrap();
+    let let_in = LetIn::new(mesh, &who.id(), card, phones, 0).unwrap();
     let body = let_in.body().unwrap();
     let payload = LetIn::signing_payload(&body);
     Phones::one(Phone::new(card.clone(), who.sign_as(body, &payload)))
@@ -78,6 +77,13 @@ fn a_phone_that_was_taken_out_stays_out_until_it_is_let_in_again() {
     let again = let_in(&b, &phones, &mesh, &its_card);
     assert!(phones.merge(&again, &mesh, NOW) && phones.live().count() == 1);
     assert!(!phones.merge(&away, &mesh, NOW));
+    // Taken out on a copy that hasn't heard of the last approval: that counts, too.
+    let mut behind = first.clone();
+    assert!(behind.take_out(&key(&phone), NOW));
+    assert!(behind.merge(&phones, &mesh, NOW) && behind.live().count() == 0);
+    assert!(phones.merge(&behind, &mesh, NOW) && phones == behind);
+    let again = let_in(&b, &phones, &mesh, &its_card);
+    assert!(phones.merge(&again, &mesh, NOW) && phones.live().count() == 1);
     // The computer whose app said so is taken out.
     a.remove(&mut mesh, &b);
     assert!(phones.merge(&Phones::default(), &mesh, NOW) && phones.is_empty());

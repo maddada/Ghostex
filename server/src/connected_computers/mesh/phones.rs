@@ -39,6 +39,8 @@ pub(super) struct Book {
     saved: Saved,
     /// Approvals that wait for one click here (Windows keeps the keys behind a prompt).
     pub(super) waiting: BTreeSet<String>,
+    /// The file couldn't be written yet.
+    unsaved: bool,
 }
 
 /// What the check-ins carry of it. Copies from before it skip this part.
@@ -64,12 +66,20 @@ impl Book {
             path,
             saved: saved.and_then(Result::ok).unwrap_or_default(),
             waiting: BTreeSet::new(),
+            unsaved: false,
         }
     }
 
-    fn save(&self) {
-        if let Ok(bytes) = serde_json::to_vec(&self.saved) {
+    fn save(&mut self) {
+        self.unsaved = !serde_json::to_vec(&self.saved).is_ok_and(|bytes| {
             crate::remote_access::server_links::write_private(&self.path, &bytes);
+            std::fs::read(&self.path).is_ok_and(|written| written == bytes)
+        });
+    }
+
+    pub(super) fn save_again(&mut self) {
+        if self.unsaved {
+            self.save();
         }
     }
 
@@ -116,7 +126,11 @@ impl Book {
 
     pub(super) fn part(&self, mesh: &Mesh, whole: bool) -> Part {
         Part {
-            version: phones::version(&self.saved.phones, &self.saved.hosts, mesh),
+            // As for Easy Connect: the others go on telling this computer.
+            version: match self.unsaved {
+                true => rand::random(),
+                false => phones::version(&self.saved.phones, &self.saved.hosts, mesh),
+            },
             phones: whole.then(|| self.saved.phones.clone()),
             hosts: whole.then(|| self.saved.hosts.clone()),
         }
