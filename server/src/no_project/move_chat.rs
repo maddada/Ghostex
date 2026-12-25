@@ -119,6 +119,12 @@ fn plan(state: &AppState, params: &Map<String, Value>) -> Result<Plan, DomainSta
     let asks_undo = params.get("undo").and_then(Value::as_bool) == Some(true);
     let back = came_from(&session, &target_id, asks_undo);
     let undo = back.is_some();
+    // It moved on since the notice was offered, so this would be a new move nobody was asked about.
+    if asks_undo && !undo {
+        return Err(DomainStateError::bad_request(
+            "The chat has moved again since, so this can't be undone.",
+        ));
+    }
     let mut target = repository
         .get_project(&target_id)?
         .ok_or_else(|| DomainStateError::not_found(format!("No project {target_id}.")))?;
@@ -226,7 +232,12 @@ async fn check_move(
 fn changed_files(folder: &str) -> usize {
     crate::worktree_sessions::run_worktree_git(
         folder,
-        &["--no-optional-locks", "status", "--porcelain"],
+        &[
+            "--no-optional-locks",
+            "status",
+            "--porcelain",
+            "--untracked-files=all",
+        ],
         crate::worktree_sessions::WORKTREE_GIT_COMMAND_TIMEOUT,
     )
     .map_or(0, |status| {
@@ -348,8 +359,12 @@ fn move_in_place(state: &AppState, plan: &Plan) -> Result<(Value, bool), DomainS
     let fresh = placed.as_ref().is_some_and(|placed| placed.fresh);
     let (moved, moves) = crate::server::presentation_write(state, &db, |events| {
         let mut new_ids: Vec<String> = Vec::new();
+        let last_id =
+            came_from(&plan.session, &target_id, true).map(|from| text(from, "sessionId"));
         let mut fresh_id = |old: &str| -> String {
-            let earlier = super::moved_refs::earlier_id(&db, (&plan.project_id, old), &target_id);
+            let chat = (plan.project_id.as_str(), old);
+            let last = last_id.as_deref().filter(|_| old == plan.session_id);
+            let earlier = super::moved_refs::earlier_id(&db, chat, &target_id, last);
             if let Some(id) = earlier.filter(|id| !new_ids.contains(id)) {
                 new_ids.push(id.clone());
                 return id;
