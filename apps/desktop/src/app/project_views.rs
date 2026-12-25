@@ -305,6 +305,12 @@ impl GhostexGpuiApp {
         cx.notify();
     }
     pub(crate) fn ensure_custom_project_views(&mut self, cx: &mut gpui::Context<Self>) {
+        // What Classic knows of its project stands still while Flow is on screen. It took GitHub
+        // away again from the strip of that project. Flow asks for the strip's (view_pages.rs).
+        #[cfg(not(ghostex_web))]
+        if self.wants_strip_project() {
+            return;
+        }
         let Some(snapshot) = self.latest_sidebar_project_snapshot.as_ref() else {
             return;
         };

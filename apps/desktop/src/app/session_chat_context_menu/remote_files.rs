@@ -51,6 +51,20 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        if self.wants_strip_project() {
+            let project = gpui_remote_scoped_project_id(&key.remote_machine_id, &key.project_id);
+            return self.in_project_of_strip(project, cx, |this, cx| {
+                this.open_remote_session_chat_file_for_key(
+                    key,
+                    path,
+                    line,
+                    column,
+                    requested_view,
+                    window,
+                    cx,
+                );
+            });
+        }
         if path.is_empty()
             || path.contains('\0')
             || path.chars().count() > GPUI_PROJECT_CONTRACT_STRING_MAX_CHARS

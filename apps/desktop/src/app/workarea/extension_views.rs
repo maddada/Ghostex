@@ -303,14 +303,9 @@ impl GhostexGpuiApp {
                                     let _ = response_app.update_in(
                                         &mut response_async_cx,
                                         |this, _window, cx| {
-                                            let pane = this.view_scope_of_page(slot_key, &page);
-                                            let surface =
-                                                this.in_view_scope(pane.as_ref(), |this| {
-                                                    this.project_workarea_runtime_cef_surfaces
-                                                        .get(&slot_key)
-                                                        .map(|owned| owned.surface.clone())
-                                                });
-                                            let Some(surface) = surface else {
+                                            let Some((_, surface)) =
+                                                this.extension_page(slot_key, &page)
+                                            else {
                                                 return;
                                             };
                                             surface.update(cx, |surface, _| {
@@ -334,10 +329,10 @@ impl GhostexGpuiApp {
                                     let _ = close_app.update_in(
                                         &mut close_async_cx,
                                         |this, window, cx| {
-                                            let pane = this.view_scope_of_page(slot_key, &page);
-                                            if let Some(pane) = pane {
-                                                this.close_view_pane(&pane, cx);
-                                            } else if this.set_active_mode(
+                                            if this.close_extension_page(slot_key, &page, cx) {
+                                                return;
+                                            }
+                                            if this.set_active_mode(
                                                 TitlebarMode::Agents,
                                                 window,
                                                 cx,
@@ -349,11 +344,10 @@ impl GhostexGpuiApp {
                                 })
                                 .detach();
                         });
-                        let pane = this.view_scope_of_page(slot_key, &loaded);
-                        this.in_view_scope(pane.as_ref(), |this| {
+                        this.for_extension_page(slot_key, &loaded, |this| {
                             this.handle_extension_bridge_event(
                                 event,
-                                this.extension_surface_context(GpuiExtensionPlacement::View),
+                                this.extension_view_context(),
                                 responder,
                                 Some(close_handler),
                                 cx,

@@ -40,7 +40,8 @@ impl GhostexGpuiApp {
                 return;
             }
         };
-        if self.command_pane_belongs_to_session_project(&session) {
+        // Flow has no Commands panel: there the terminal is a pane beside the chat.
+        if !self.islands_on() && self.command_pane_belongs_to_session_project(&session) {
             self.send_session_chat_command_to_command_pane(command, submit, window, cx);
             return;
         }
