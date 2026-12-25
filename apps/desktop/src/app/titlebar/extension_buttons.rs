@@ -197,6 +197,9 @@ impl GhostexGpuiApp {
                 "ghostex-gpui-titlebar-pinned-extension-{}",
                 button.id.as_str()
             ))
+            .role(gpui::Role::Button)
+            .aria_label(button.title.clone())
+            .aria_expanded(open)
             .relative()
             .flex()
             .h(px(TITLEBAR_CONTROL_HEIGHT))

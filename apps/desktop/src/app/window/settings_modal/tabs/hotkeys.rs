@@ -6,7 +6,7 @@ use super::super::super::native_modal_kit::*;
 use super::super::catalog::settings_catalog;
 use super::super::fields::{
     ButtonVariant, CONTROL_LANE_WIDTH, FieldStates, HotkeyRecorder, HotkeyRecorderHost,
-    ROW_MIN_HEIGHT, RowCardTone, RowSpec, SettingsPage, hotkey_recorder_field, is_reserved_hotkey,
+    ROW_MIN_HEIGHT, RowCardTone, RowSpec, SettingsPage, TERMINAL_ROW_PREFIX, hotkey_recorder_field,
     normalize_hotkey_text, row_card, row_card_dismiss, row_card_folded, row_card_reopen,
     setting_row, settings_button, settings_section, settings_section_heading, toggle_field,
     with_row_card,
@@ -103,7 +103,7 @@ fn legacy_hotkey<'a>(source: &'a Map<String, Value>, action_id: &str) -> Option<
 }
 
 /// `normalizeghostexHotkeySettings`: every action's chord, the platform default where nothing
-/// (or a retired default, the macOS default on another platform, or a reserved chord) is saved,
+/// (or a retired default, or the macOS default on another platform) is saved,
 /// and an explicit blank kept as unassigned.
 fn normalize_hotkeys(candidate: &Value, definitions: &[HotkeyDefinition]) -> Vec<(String, String)> {
     let empty = Map::new();
@@ -129,7 +129,7 @@ fn normalize_hotkeys(candidate: &Value, definitions: &[HotkeyDefinition]) -> Vec
                             .as_deref()
                             .is_some_and(|key| !key.is_empty())
                         && text == definition.default_key;
-                    if retired || mac_default_elsewhere || is_reserved_hotkey(&text) {
+                    if retired || mac_default_elsewhere {
                         platform_default
                     } else {
                         text
@@ -141,9 +141,6 @@ fn normalize_hotkeys(candidate: &Value, definitions: &[HotkeyDefinition]) -> Vec
         })
         .collect()
 }
-
-/// The id prefix of a Terminal focused row's recorder, so one action's two rows record apart.
-const TERMINAL_ROW_PREFIX: &str = "terminal:";
 
 /// Every Terminal focused binding (CDXC:Hotkeys 2026-10-27 DECISION in
 /// packages/settings-catalog/src/hotkey_definitions.rs): what `candidate` (the saved

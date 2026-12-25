@@ -86,7 +86,12 @@ impl NativeChatView {
 
     /// Opens the find bar with `query` already running (used when a chat-text search result opens
     /// this session so the transcript lands on the matching message).
-    pub(crate) fn open_search_with_query(&mut self, query: &str, cx: &mut Context<Self>) {
+    pub(crate) fn open_search_with_query(
+        &mut self,
+        query: &str,
+        message_id: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
         let query = query.trim();
         if query.is_empty() {
             return;
@@ -94,7 +99,10 @@ impl NativeChatView {
         self.search_pending_open = Some(true);
         self.search_pending_query = Some(query.to_string());
         self.search_scrolled_revision = -1;
-        self.invoke(json!({"type": "searchOpen", "query": query}), cx);
+        self.invoke(
+            json!({"type": "searchOpen", "query": query, "messageId": message_id}),
+            cx,
+        );
         cx.notify();
     }
 
@@ -234,13 +242,13 @@ impl NativeChatView {
 
     /// `text` with the find's occurrences highlighted, when `key` is a label the core searches
     /// (a tool row's name or preview, a thinking headline) in a row that holds a match.
-    pub(super) fn find_label(&self, key: &str, text: String) -> AnyElement {
+    pub(super) fn find_label(&self, key: &str, text: String) -> gpui::StyledText {
         let highlights = self.label_highlights(key, &text);
         if highlights.is_empty() {
-            return text.into_any_element();
+            return gpui::StyledText::new(text);
         }
-        gpui::StyledText::new(text)
-            .with_highlights(highlights.into_iter().map(|(range, background)| {
+        gpui::StyledText::new(text).with_highlights(highlights.into_iter().map(
+            |(range, background)| {
                 (
                     range,
                     gpui::HighlightStyle {
@@ -248,8 +256,8 @@ impl NativeChatView {
                         ..Default::default()
                     },
                 )
-            }))
-            .into_any_element()
+            },
+        ))
     }
 
     /// The byte ranges of the find's occurrences in label `key`, each with its background.

@@ -175,6 +175,10 @@ impl SessionPopupRoot {
                 crate::app::workspace_windows::schedule_release_all_popups_held_for_return(cx);
             } else {
                 crate::app::gx_store::client_presence::clear_window_viewed_sessions(window_id, cx);
+                // A held Dictate ends as if let go, as in the main window (workspace_windows/open.rs).
+                let _ = active_app.update(cx, |app, cx| {
+                    app.dictate_hotkey_window_deactivated(window, cx);
+                });
             }
         });
         Self {
@@ -209,17 +213,23 @@ impl SessionPopupRoot {
     }
 
     /// The Ghostex hotkeys pressed in this window. Open in a Popup (`popOutPane`) brings the
-    /// selected tab's session back; the rest run in the main window, as the floating sidebar's do
-    /// (floating_reveal/window.rs).
+    /// selected tab's session back, and those about a chat are for that one (shortcuts.rs); the
+    /// rest run in the main window, as the floating sidebar's do (floating_reveal/window.rs).
     fn run_hotkey(
         &mut self,
         action: &crate::app::hotkeys::RunConfiguredGhostexHotkey,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(app) = self.app.upgrade() else {
             return;
         };
+        let popup = self.id;
+        if app.update(cx, |app, cx| {
+            app.run_session_popup_hotkey(popup, &action.action_id, window, cx)
+        }) {
+            return;
+        }
         match action.action_id.as_str() {
             "popOutPane" => {
                 if let Some(row_id) = self.active_row(cx) {
@@ -280,6 +290,17 @@ impl Render for SessionPopupRoot {
             .children(art)
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::run_hotkey))
+            // The Dictate shortcut's key coming up (voice_agent/dictate_hotkey.rs), as in the main
+            // window (render/root.rs).
+            .capture_key_up(cx.listener(|root, event: &gpui::KeyUpEvent, window, cx| {
+                let Some(app) = root.app.upgrade() else {
+                    return;
+                };
+                if app.update(cx, |app, cx| app.dictate_hotkey_key_up(event, window, cx)) {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            }))
             .on_action(cx.listener(
                 |root, _: &crate::app::actions::CloseFocusedSurface, _, cx| root.close_tab(cx),
             ))
@@ -951,6 +972,8 @@ fn header_button(
     };
     div()
         .id(id)
+        .role(gpui::Role::Button)
+        .aria_label(ghostex_i18n::tr(tooltip))
         .flex_shrink_0()
         .size(px(26.0))
         .flex()

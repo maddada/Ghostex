@@ -1,10 +1,25 @@
 //! `--computer <name>` and session refs of another computer: requests go to this computer's
 //! gxserver, which relays them over the connection the desktop app already has to that computer.
 
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
 use serde_json::{json, Value};
 
 use super::args::Flags;
 use super::rpc::{request_gxserver_rpc, CliError, CliResult, Target};
+
+/// Cache `/api/listConnectedComputers` briefly per process so multi-RPC CLI commands (e.g.
+/// `ghostex sessions --computer`) do not repeat identical local discovery RPCs.
+const CONNECTED_COMPUTERS_CACHE_TTL: Duration = Duration::from_secs(5);
+
+type ConnectedComputersCache = HashMap<(String, String), (Instant, Vec<ConnectedComputer>)>;
+
+fn connected_computers_cache() -> &'static Mutex<ConnectedComputersCache> {
+    static CACHE: OnceLock<Mutex<ConnectedComputersCache>> = OnceLock::new();
+    CACHE.get_or_init(Mutex::default)
+}
 
 /// A computer this one is connected to, as `listConnectedComputers` reports it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -19,6 +34,18 @@ pub struct ConnectedComputer {
 
 /// Every computer the local gxserver can relay to. An older gxserver without the endpoint has none.
 pub fn connected_computers(local: &Target) -> Vec<ConnectedComputer> {
+    let key = (local.base_url.clone(), local.token.clone());
+    {
+        let cache = connected_computers_cache()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let now = Instant::now();
+        if let Some((cached_at, computers)) = cache.get(&key) {
+            if now.saturating_duration_since(*cached_at) < CONNECTED_COMPUTERS_CACHE_TTL {
+                return computers.clone();
+            }
+        }
+    }
     let Ok(answer) = request_gxserver_rpc(
         local,
         "/api/listConnectedComputers",
@@ -27,7 +54,7 @@ pub fn connected_computers(local: &Target) -> Vec<ConnectedComputer> {
     ) else {
         return Vec::new();
     };
-    answer
+    let computers: Vec<ConnectedComputer> = answer
         .get("computers")
         .and_then(Value::as_array)
         .into_iter()
@@ -50,7 +77,16 @@ pub fn connected_computers(local: &Target) -> Vec<ConnectedComputer> {
                     .map(str::to_string),
             })
         })
-        .collect()
+        .collect();
+    let now = Instant::now();
+    let mut cache = connected_computers_cache()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    cache.retain(|_, (cached_at, _)| {
+        now.saturating_duration_since(*cached_at) < CONNECTED_COMPUTERS_CACHE_TTL
+    });
+    cache.insert(key, (now, computers.clone()));
+    computers
 }
 
 /// The target that relays to `server_id` through the local gxserver.

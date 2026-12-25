@@ -693,6 +693,10 @@ pub fn work_items_write_generation() -> u64 {
     WORK_ITEMS_WRITE_GEN.load(std::sync::atomic::Ordering::Acquire)
 }
 
+pub(crate) fn work_items_active_writers() -> usize {
+    WORK_ITEMS_ACTIVE_WRITERS.load(std::sync::atomic::Ordering::Acquire)
+}
+
 #[derive(Default)]
 struct AllItemsCache {
     db_path: Option<String>,

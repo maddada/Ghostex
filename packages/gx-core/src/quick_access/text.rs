@@ -250,6 +250,20 @@ pub(crate) fn relative_time(
     (format!("{}d", hours / 24), Some("ago"))
 }
 
+/// How long ago `at` (epoch ms) was, as rows show it; empty when unknown.
+pub(crate) fn time_since(at: i64, now_ms: i64) -> String {
+    if at <= 0 {
+        return String::new();
+    }
+    let minutes = (now_ms - at).max(0) / 60_000;
+    match minutes {
+        0 => "now".to_string(),
+        1..60 => format!("{minutes}m"),
+        60..1_440 => format!("{}h", minutes / 60),
+        _ => format!("{}d", minutes / 1_440),
+    }
+}
+
 /// `formatFileSize` (the deleted native-quick-access/sessions.ts) for a known size. The value is a dyadic
 /// fraction of the byte count, so JavaScript's `toFixed(1)` and `Math.round` (both round half up on
 /// the exact value) are done in integers rather than through Rust's float formatting, which rounds

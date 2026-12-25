@@ -62,6 +62,45 @@ pub(crate) fn floating_glass_backdrop_over(
     ))
 }
 
+/// The backdrop of a menu in a small window of its own (the chat's menus and pickers): the first
+/// child of the card, over the card's own solid colour. In the app that window blurs what is behind
+/// it, so there is none.
+///
+/// CDXC:WebGpui 2026-12-25 DECISION:
+/// User picked, of a menu in the browser with the chat's words shining through it: "The same as in the app. The blurred picture on themes with a picture, a solid menu on the others." A page cannot blur what is under such a menu, so the menu paints the theme's blurred artwork itself, lined up with the page's ([`artwork_place`]), and without an artwork its card stays solid (`ChatAppearance::menu_surface`).
+pub(crate) fn popup_window_backdrop(
+    radii: Corners<Pixels>,
+    fill: Hsla,
+    light: bool,
+) -> Option<AnyElement> {
+    if cfg!(ghostex_web) {
+        floating_glass_backdrop(radii, fill, light)
+    } else {
+        None
+    }
+}
+
+/// Where the main window's artwork lies, in `window`'s own coordinates. In the app that is the
+/// window itself, unless the caller knows better (`main` in [`floating_glass_backdrop_over`]). In
+/// the browser every window is a canvas laid over the page, so it is the page around it.
+fn artwork_place(window: &Window, cx: &gpui::App) -> Bounds<Pixels> {
+    let own = Bounds {
+        origin: point(gpui::px(0.0), gpui::px(0.0)),
+        size: window.viewport_size(),
+    };
+    if !cfg!(ghostex_web) {
+        return own;
+    }
+    let Some(display) = window.display(cx) else {
+        return own;
+    };
+    let at = window.bounds().origin;
+    Bounds {
+        origin: point(-at.x, -at.y),
+        size: display.visible_bounds().size,
+    }
+}
+
 /// The frosted artwork, placed where the artwork itself is drawn in the window, under `layers`
 /// (bottom first), filling the piece it is the first child of.
 fn frost_under(
@@ -72,11 +111,8 @@ fn frost_under(
 ) -> AnyElement {
     gpui::canvas(
         |_, _, _| {},
-        move |bounds, _, window, _| {
-            let whole = main.unwrap_or_else(|| gpui::Bounds {
-                origin: gpui::point(gpui::px(0.0), gpui::px(0.0)),
-                size: window.viewport_size(),
-            });
+        move |bounds, _, window, cx| {
+            let whole = main.unwrap_or_else(|| artwork_place(window, cx));
             let placed = ObjectFit::Cover.get_bounds(whole, image.size(0));
             let _ = window.paint_image(bounds, placed, radii, image.clone(), 0, false);
             for layer in &layers {

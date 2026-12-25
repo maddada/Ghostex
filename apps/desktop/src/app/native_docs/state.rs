@@ -407,7 +407,7 @@ pub(crate) struct DocsDocument {
     /// Bumped by Reload so the browser area loads the file again.
     pub(crate) embed_revision: u64,
     /// The agent session this document was opened from; its notes go back there.
-    pub(crate) origin_session: Option<crate::TerminalSessionId>,
+    pub(crate) origin_session: Option<ghostex_gx_core::SessionKey>,
     /// A published page (`DocsFileKind::Page`): where it is served from.
     pub(crate) page: Option<super::published_page::DocsPageSource>,
     /// An agent reply under review: the session it came from, by title.
@@ -555,7 +555,7 @@ pub(crate) struct NativeDocsState {
     pub(crate) stat_in_flight: bool,
     /// The agent session the next opened file or reply came from (a chat link or Reply by
     /// Annotating); taken by that open.
-    pub(crate) pending_origin: Option<crate::TerminalSessionId>,
+    pub(crate) pending_origin: Option<ghostex_gx_core::SessionKey>,
     /// A file asked for before Docs synced to the current project.
     pub(crate) pending_open: Option<String>,
     /// Remote files outside the project that a session's chat linked to, by their absolute path:

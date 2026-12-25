@@ -33,6 +33,7 @@ struct PooledConnection {
     work_items_dirty: Arc<AtomicBool>,
     coordinator_threads_dirty: Arc<AtomicBool>,
     sessions_dirty: Arc<AtomicBool>,
+    notification_feed_dirty: Arc<AtomicBool>,
     last_used: Instant,
 }
 
@@ -53,6 +54,7 @@ pub struct GxserverDatabase {
     work_items_dirty: Arc<AtomicBool>,
     coordinator_threads_dirty: Arc<AtomicBool>,
     sessions_dirty: Arc<AtomicBool>,
+    notification_feed_dirty: Arc<AtomicBool>,
     path: PathBuf,
 }
 
@@ -92,7 +94,10 @@ impl GxserverDatabase {
             crate::coordinators::note_coordinator_threads_write_finished();
         }
         if self.sessions_dirty.swap(false, Ordering::AcqRel) {
-            crate::domain::note_sessions_written();
+            crate::domain::note_sessions_write_finished();
+        }
+        if self.notification_feed_dirty.swap(false, Ordering::AcqRel) {
+            crate::notification_feed::store::note_notification_feed_write_finished();
         }
     }
 }
@@ -102,30 +107,14 @@ impl Drop for GxserverDatabase {
         // A turn in the busy queue this thread still holds ends with its connection.
         super::fair_busy::release_current_thread();
         let Some(connection) = self.connection.take() else {
-            if self.work_items_dirty.swap(false, Ordering::AcqRel) {
-                crate::coordinators::note_work_items_write_finished();
-            }
-            if self.coordinator_threads_dirty.swap(false, Ordering::AcqRel) {
-                crate::coordinators::note_coordinator_threads_write_finished();
-            }
-            if self.sessions_dirty.swap(false, Ordering::AcqRel) {
-                crate::domain::note_sessions_written();
-            }
+            self.release_marks();
             return;
         };
         if !connection.is_autocommit() {
             // Closing an uncommitted connection rolls back its transaction first, then clears any
             // active-writer marks so `*_ACTIVE_WRITERS` can never leak.
             drop(connection);
-            if self.work_items_dirty.swap(false, Ordering::AcqRel) {
-                crate::coordinators::note_work_items_write_finished();
-            }
-            if self.coordinator_threads_dirty.swap(false, Ordering::AcqRel) {
-                crate::coordinators::note_coordinator_threads_write_finished();
-            }
-            if self.sessions_dirty.swap(false, Ordering::AcqRel) {
-                crate::domain::note_sessions_written();
-            }
+            self.release_marks();
             return;
         }
         // `is_autocommit()` is true, so any write on this connection has already committed to WAL.
@@ -137,6 +126,7 @@ impl Drop for GxserverDatabase {
             work_items_dirty: Arc::clone(&self.work_items_dirty),
             coordinator_threads_dirty: Arc::clone(&self.coordinator_threads_dirty),
             sessions_dirty: Arc::clone(&self.sessions_dirty),
+            notification_feed_dirty: Arc::clone(&self.notification_feed_dirty),
             last_used: now,
         };
         let path = std::mem::take(&mut self.path);
@@ -188,13 +178,19 @@ pub(super) fn borrow_gxserver_database(
             .and_then(|pool| pool.idle.pop())
     };
     // rusqlite 0.41+: installing a hook or busy handler needs `&mut Connection`.
-    let (mut connection, work_items_dirty, coordinator_threads_dirty, sessions_dirty) = match pooled
-    {
+    let (
+        mut connection,
+        work_items_dirty,
+        coordinator_threads_dirty,
+        sessions_dirty,
+        notification_feed_dirty,
+    ) = match pooled {
         Some(pooled) => (
             pooled.connection,
             pooled.work_items_dirty,
             pooled.coordinator_threads_dirty,
             pooled.sessions_dirty,
+            pooled.notification_feed_dirty,
         ),
         None => {
             let mut connection = open_unpooled_gxserver_database(path, busy_timeout)?;
@@ -202,6 +198,7 @@ pub(super) fn borrow_gxserver_database(
             let work_items_dirty = Arc::new(AtomicBool::new(false));
             let coordinator_threads_dirty = Arc::new(AtomicBool::new(false));
             let sessions_dirty = Arc::new(AtomicBool::new(false));
+            let notification_feed_dirty = Arc::new(AtomicBool::new(false));
             // A write that commits or rolls back ends its thread's turn in the busy queue.
             connection.commit_hook(Some(|| {
                 super::fair_busy::release_current_thread();
@@ -210,6 +207,7 @@ pub(super) fn borrow_gxserver_database(
             let dirty_for_rollback = Arc::clone(&work_items_dirty);
             let threads_dirty_for_rollback = Arc::clone(&coordinator_threads_dirty);
             let sessions_dirty_for_rollback = Arc::clone(&sessions_dirty);
+            let notif_dirty_for_rollback = Arc::clone(&notification_feed_dirty);
             connection.rollback_hook(Some(move || {
                 super::fair_busy::release_current_thread();
                 if dirty_for_rollback.swap(false, Ordering::AcqRel) {
@@ -219,12 +217,16 @@ pub(super) fn borrow_gxserver_database(
                     crate::coordinators::note_coordinator_threads_write_finished();
                 }
                 if sessions_dirty_for_rollback.swap(false, Ordering::AcqRel) {
-                    crate::domain::note_sessions_written();
+                    crate::domain::note_sessions_write_finished();
+                }
+                if notif_dirty_for_rollback.swap(false, Ordering::AcqRel) {
+                    crate::notification_feed::store::note_notification_feed_write_finished();
                 }
             }))?;
             let dirty_for_update = Arc::clone(&work_items_dirty);
             let threads_dirty_for_update = Arc::clone(&coordinator_threads_dirty);
             let sessions_dirty_for_update = Arc::clone(&sessions_dirty);
+            let notif_dirty_for_update = Arc::clone(&notification_feed_dirty);
             connection.update_hook(Some(
                 move |_action: rusqlite::hooks::Action, _db: &str, table: &str, _rowid: i64| {
                     if table == "coordinator_work_items" {
@@ -240,8 +242,17 @@ pub(super) fn borrow_gxserver_database(
                             crate::coordinators::note_coordinator_threads_written();
                         }
                     } else if table == "sessions" {
-                        sessions_dirty_for_update.store(true, Ordering::Release);
-                        crate::domain::note_sessions_written();
+                        if !sessions_dirty_for_update.swap(true, Ordering::AcqRel) {
+                            crate::domain::note_sessions_write_started();
+                        } else {
+                            crate::domain::note_sessions_written();
+                        }
+                    } else if table == "notification_feed" {
+                        if !notif_dirty_for_update.swap(true, Ordering::AcqRel) {
+                            crate::notification_feed::store::note_notification_feed_write_started();
+                        } else {
+                            crate::notification_feed::store::note_notification_feed_written();
+                        }
                     }
                 },
             ))?;
@@ -250,6 +261,7 @@ pub(super) fn borrow_gxserver_database(
                 work_items_dirty,
                 coordinator_threads_dirty,
                 sessions_dirty,
+                notification_feed_dirty,
             )
         }
     };
@@ -263,6 +275,7 @@ pub(super) fn borrow_gxserver_database(
         work_items_dirty,
         coordinator_threads_dirty,
         sessions_dirty,
+        notification_feed_dirty,
         path: path.to_path_buf(),
     })
 }
