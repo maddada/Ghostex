@@ -3,6 +3,8 @@
 ## Unreleased
 
 - **Tips on a Live page's top bar can be read.** The page hid most of them, such as the one on the (i) beside Ask for changes. In the Inbox and Catch up, tips no longer cover the button beside them.
+- **A chat's model no longer changes by accident.** Enter could pick the model the mouse was resting on. Now it picks only one you reached with the arrow keys or by typing. The effort, permission and other lists in the message box work the same way.
+- **You see every model change in the chat.** One line says "Model changed from Opus 5.6 to Haiku 5.5", whoever changed it, with a button to go back. In a coordinator's chat it also warns when the new model is too small for the job.
 - **Files and Changes in Ghostex Flow follow the chat you are in.** They showed the project selected in Ghostex Classic's sidebar. The Project Board and Automate follow it too.
 - **New pane in Ghostex Flow always opens a new pane.** After you quit and opened Ghostex again, it could go to an empty pane you still had, and of two panes with the same view only one came back.
 - **The pink dot goes when you answer from the Inbox or Catch up.** On a chat you had open before, it stayed until you opened that chat again.

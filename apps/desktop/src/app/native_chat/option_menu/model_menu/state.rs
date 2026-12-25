@@ -12,13 +12,38 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState};
 use serde_json::{Value, json};
 
+/// Where the picker's keyboard and pointer are.
+#[derive(Debug, Default)]
+pub(super) struct ListCursor {
+    /// Model rows first, then the Legacy models row, the Mode row and the footer buttons, as one cursor the arrows walk straight through.
+    pub(super) active: usize,
+    /// The user put the cursor on `active` with the arrow keys, Option+1 to Option+9 or by typing in the search field.
+    ///
+    /// CDXC:SessionChat 2026-12-25 DECISION:
+    /// User: "this session switched the model to haiku 5.5 out of no where when i came back to it today (I didn't do this) ... this is a huge deal". Pointing at a row used to move this cursor and Enter picked it, so an Enter meant for the message changed a coordinator's model for 14 hours. The pointer now only shades a row, and Enter acts only on a stop reached by keys; before that it closes the list and changes nothing. Supersedes hover moving the keyboard cursor.
+    pub(super) reached: bool,
+    /// The model row under the pointer, which only the degraded note follows.
+    pub(super) pointed: Option<usize>,
+}
+
+impl ListCursor {
+    /// The pointer is over a model row: only the note about the model follows.
+    pub(super) fn point_at(&mut self, row: usize) {
+        self.pointed = Some(row);
+    }
+
+    /// The stop Enter acts on: none until a key reached one (`reached`).
+    pub(super) fn enter_stop(&self) -> Option<usize> {
+        self.reached.then_some(self.active)
+    }
+}
+
 /// CDXC:SessionChat 2026-09-21 SEE-ALSO:
 /// What the picker shows (tabs, row order, search ranking, favorites, the footer rows and the pill's label) is decided in the core (packages/gx-chat-core/src/menus/picker/model_menu.rs) and projected as the snapshot's `modelMenu`; the core answers `modelMenuView`, `modelMenuPick`, `modelMenuTrait` and `modelMenuFavorite`. This side owns only the cursor and the open side list.
 pub(in crate::app::native_chat::option_menu) struct ModelMenuState {
     /// The snapshot's `modelMenu` this panel last drew, with the chat's `mode` in it (`menu_view`).
     pub(super) view: Value,
-    /// Model rows first, then the Legacy models row, the Mode row and the footer buttons, as one cursor the arrows walk straight through.
-    pub(super) active: usize,
+    pub(super) cursor: ListCursor,
     pub(super) flyout: Option<usize>,
     /// Actual button positions after the model list shrinks or scrolls.
     pub(super) button_tops: std::rc::Rc<std::cell::RefCell<Vec<Pixels>>>,
@@ -188,6 +213,7 @@ impl ModelMenuState {
         crate::app::native_chat::focus::reclaim_keyboard_focus(window);
         // A card re-placed while a filter is typed keeps it.
         let query = view["query"].as_str().unwrap_or_default().to_owned();
+        let filtered = !query.is_empty();
         let placeholder = view["placeholder"].as_str().unwrap_or_default().to_owned();
         let search = cx.new(|cx| {
             InputState::new(window, cx)
@@ -201,7 +227,9 @@ impl ModelMenuState {
                 if matches!(event, InputEvent::Change) {
                     let query = input.read(cx).value().to_string();
                     if let Some(state) = panel.model_menu.as_mut() {
-                        state.active = 0;
+                        state.cursor.active = 0;
+                        state.cursor.reached = !query.is_empty();
+                        state.cursor.pointed = None;
                         state.scroll.scroll_to_item(0, ScrollStrategy::Top);
                     }
                     panel.model_menu_send(json!({"type":"modelMenuView","query":query}), cx);
@@ -214,7 +242,11 @@ impl ModelMenuState {
         let cursor = &rows[0]["modelMenu"]["cursor"];
         let kept = kept_stop(&view, cursor);
         let state = Self {
-            active: kept.unwrap_or_else(|| selected_row(&view)),
+            cursor: ListCursor {
+                active: kept.unwrap_or_else(|| selected_row(&view)),
+                reached: filtered || (kept.is_some() && cursor["reached"] == true),
+                pointed: None,
+            },
             view,
             flyout: None,
             button_tops: Default::default(),
@@ -288,11 +320,24 @@ impl ModelMenuState {
         drawn_stops(&self.view)
     }
 
+    /// The stop drawn as the keyboard's, the one Enter acts on.
+    pub(super) fn shown_stop(&self) -> usize {
+        self.cursor.enter_stop().unwrap_or(usize::MAX)
+    }
+
+    /// Whether the rows shown answer what the search field holds now. Rows arrive a moment after a
+    /// key, and Enter in that moment would pick from the list as it was.
+    pub(super) fn search_settled(&self, cx: &gpui::App) -> bool {
+        self.view["searchEnabled"] != true
+            || self.view["query"].as_str().unwrap_or_default()
+                == self.search.read(cx).value().as_ref()
+    }
+
     /// The row the Reasoning button follows: the highlighted model, else the one the cursor last
     /// rested on, else the model in use.
     pub(super) fn browsed_row(&self) -> Option<&Value> {
         let rows = self.rows();
-        rows.get(self.active)
+        rows.get(self.cursor.active)
             .or_else(|| {
                 let key = self.last_row.as_deref()?;
                 rows.iter().find(|row| row["key"].as_str() == Some(key))
@@ -317,7 +362,11 @@ impl ModelMenuState {
     /// at the level a pick of it carries, is marked degraded (gx-chat-core `mark_degraded`).
     pub(super) fn degraded_note(&self, effort: Option<&str>) -> Option<String> {
         let note = self.view["degradedNote"].as_str()?;
-        let row = self.browsed_row()?;
+        let row = self
+            .cursor
+            .pointed
+            .and_then(|index| self.rows().get(index))
+            .or_else(|| self.browsed_row())?;
         let level = self.effort_for(row, effort);
         let degraded = row["efforts"]
             .as_array()
@@ -353,7 +402,7 @@ fn reasoning_for(setting: &Value, row: Option<&Value>, effort: Option<&str>) -> 
         .filter(|efforts| !efforts.is_empty())
     else {
         // CDXC:SessionChat 2026-11-25 WHY:
-        // User: "doing left/right arrow here doesn't work". Hover moves the keyboard cursor, so with the pointer resting on a model without levels (Antigravity's Orchestrator rows) Left and Right only shook while the button still showed the session's level ("High"), as if they could change it. The button now says that model has no level to move, like a session on such a model shows it.
+        // User: "doing left/right arrow here doesn't work". Left and Right follow the keyboard cursor, so with it on a model without levels (Antigravity's Orchestrator rows) Left and Right only shook while the button still showed the session's level ("High"), as if they could change it. The button now says that model has no level to move, like a session on such a model shows it.
         if setting["id"] == "effort" && row["selected"] != true {
             return no_levels(setting);
         }
@@ -491,17 +540,18 @@ impl ChatOptionMenuPanel {
             marker["reopen"] = true.into();
             // The card made again for the Mode row's note keeps its cursor (`kept_stop`).
             if !buttons_changed && next["tab"] == state.view["tab"] {
-                let stop = if state.mode_stop() == Some(state.active) {
+                let stop = if state.mode_stop() == Some(state.cursor.active) {
                     json!({"mode": true})
-                } else if state.fold_stop() == Some(state.active) {
+                } else if state.fold_stop() == Some(state.cursor.active) {
                     json!({"fold": true})
-                } else if let Some(row) = state.rows().get(state.active) {
+                } else if let Some(row) = state.rows().get(state.cursor.active) {
                     json!({"row": row["key"]})
                 } else {
-                    json!({"button": state.active.saturating_sub(state.footer_start())})
+                    json!({"button": state.cursor.active.saturating_sub(state.footer_start())})
                 };
                 marker["cursor"] = stop;
                 marker["cursor"]["lastRow"] = json!(state.last_row);
+                marker["cursor"]["reached"] = state.cursor.reached.into();
             }
             let depth = self.depth;
             self.menu.update(cx, |menu, cx| {
@@ -517,21 +567,23 @@ impl ChatOptionMenuPanel {
             state.fold_open(),
         );
         state.view = next;
+        state.cursor.pointed = None;
         if moved {
-            state.active = selected_row(&state.view);
-            state.scroll_to_stop(state.active, ScrollStrategy::Top);
+            state.cursor.active = selected_row(&state.view);
+            state.cursor.reached = false;
+            state.scroll_to_stop(state.cursor.active, ScrollStrategy::Top);
         } else {
             // The Legacy models row opening or closing moves the rows and the buttons after it:
             // the cursor stays on the same row, the fold or the same button.
             let new_footer = state.footer_start();
-            if old_fold == Some(state.active) {
-                state.active = state.fold_stop().unwrap_or(state.active);
-            } else if old_mode == Some(state.active) {
-                state.active = state.mode_stop().unwrap_or(state.active);
-            } else if state.active >= old_footer {
-                state.active = new_footer + (state.active - old_footer);
-            } else if state.active >= state.rows().len() {
-                state.active = state.fold_stop().unwrap_or(new_footer);
+            if old_fold == Some(state.cursor.active) {
+                state.cursor.active = state.fold_stop().unwrap_or(state.cursor.active);
+            } else if old_mode == Some(state.cursor.active) {
+                state.cursor.active = state.mode_stop().unwrap_or(state.cursor.active);
+            } else if state.cursor.active >= old_footer {
+                state.cursor.active = new_footer + (state.cursor.active - old_footer);
+            } else if state.cursor.active >= state.rows().len() {
+                state.cursor.active = state.fold_stop().unwrap_or(new_footer);
             }
             // Opening the list scrolls to the Legacy models row, its models under it, so the click
             // or the key shows what it added.
@@ -543,7 +595,7 @@ impl ChatOptionMenuPanel {
             }
         }
         let count = state.footer_start() + state.traits().len();
-        state.active = state.active.min(count.saturating_sub(1));
+        state.cursor.active = state.cursor.active.min(count.saturating_sub(1));
         cx.notify();
     }
 
@@ -682,7 +734,7 @@ impl NativeChatView {
 
 #[cfg(test)]
 mod tests {
-    use super::{drawn_stops, fold_split, footer_start, list_item};
+    use super::{ListCursor, drawn_stops, fold_split, footer_start, list_item};
     use serde_json::{Value, json};
 
     /// A Claude tab: four current models and, when `open`, Fable 5.1 from its Legacy models list.
@@ -737,5 +789,18 @@ mod tests {
         assert_eq!(drawn_stops(&view), vec![0, 1]);
         assert_eq!(list_item(&view, 1), Some(1));
         assert_eq!(list_item(&view, 2), None);
+    }
+
+    /// CDXC:SessionChat 2026-12-25 DECISION: see `ListCursor::reached`. This fault ran unseen for 14 hours, so the rule has a test.
+    #[test]
+    fn enter_never_picks_a_row_the_mouse_only_pointed_at() {
+        let mut cursor = ListCursor::default();
+        cursor.point_at(3);
+        assert_eq!(cursor.enter_stop(), None);
+
+        cursor.active = 1;
+        cursor.reached = true;
+        cursor.point_at(3);
+        assert_eq!(cursor.enter_stop(), Some(1));
     }
 }

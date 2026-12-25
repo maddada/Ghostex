@@ -191,6 +191,10 @@ pub struct ComposeKey {
     pub agent_restarted_at: Vec<i64>,
     pub secret_lines: Vec<ghostex_gx_protocol::SecretLine>,
     pub compaction: crate::transcript::compaction::CompactionSwitches,
+    /// The model the chat runs, which decides the way back on its last model change.
+    pub running_model: Option<String>,
+    /// That model is less than a coordinator needs, which its last model change says.
+    pub below_coordinator_minimum: bool,
     pub autopilot: AutopilotRunsKey,
     pub published_pages: crate::transcript::published_pages::PublishedPagesKey,
     pub forked_from: Option<crate::transcript::forked_from::ForkedFromMark>,
@@ -282,6 +286,10 @@ pub fn compose_cached(state: &mut ChatState, preview_text: Option<&str>, working
         agent_restarted_at: state.session.agent_restarted_at.clone(),
         secret_lines: state.session.secret_lines.clone().unwrap_or_default(),
         compaction: crate::transcript::compaction::for_rows(state),
+        running_model: crate::transcript::model_change::running_model(state),
+        below_coordinator_minimum: crate::transcript::model_change::below_coordinator_minimum(
+            state,
+        ),
         autopilot: AutopilotRunsKey::of(state),
         published_pages: crate::transcript::published_pages::PublishedPagesKey::of(state),
         forked_from: crate::transcript::forked_from::forked_from_mark(state),
@@ -341,6 +349,10 @@ pub struct TranscriptPartKey {
     pub agent_restarted_at: Vec<i64>,
     pub secret_lines: Vec<ghostex_gx_protocol::SecretLine>,
     pub compaction: crate::transcript::compaction::CompactionSwitches,
+    /// The model the chat runs, which decides the way back on its last model change.
+    pub running_model: Option<String>,
+    /// That model is less than a coordinator needs, which its last model change says.
+    pub below_coordinator_minimum: bool,
     pub autopilot: AutopilotRunsKey,
     pub published_pages: crate::transcript::published_pages::PublishedPagesKey,
     pub forked_from: Option<crate::transcript::forked_from::ForkedFromMark>,
@@ -454,6 +466,10 @@ fn compose_after(
         agent_restarted_at: state.session.agent_restarted_at.clone(),
         secret_lines: state.session.secret_lines.clone().unwrap_or_default(),
         compaction: crate::transcript::compaction::for_rows(state),
+        running_model: crate::transcript::model_change::running_model(state),
+        below_coordinator_minimum: crate::transcript::model_change::below_coordinator_minimum(
+            state,
+        ),
         autopilot: AutopilotRunsKey::of(state),
         published_pages: crate::transcript::published_pages::PublishedPagesKey::of(state),
         forked_from: crate::transcript::forked_from::forked_from_mark(state),
@@ -481,6 +497,10 @@ fn compose_after(
             && part.key.agent_restarted_at == key.agent_restarted_at
             && part.key.secret_lines == key.secret_lines
             && part.key.compaction == key.compaction
+            && part.key.running_model == key.running_model
+            && part.key.below_coordinator_minimum == key.below_coordinator_minimum
+            // A new change takes the way back from the one before it.
+            && !crate::transcript::model_change::any_change(&boundaried[*from..])
             && part.key.autopilot == key.autopilot
             && part.key.published_pages == key.published_pages
             && part.key.forked_from == key.forked_from
@@ -591,6 +611,11 @@ fn compose_after(
             let mut transcript = crate::transcript::helper_stops::with_helper_stop_rows(transcript);
             retire_async_questions(state, &mut transcript);
             crate::transcript::compaction::stamp_switches(&mut transcript, &key.compaction);
+            crate::transcript::model_change::stamp_go_back(
+                &mut transcript,
+                key.running_model.as_deref(),
+                key.below_coordinator_minimum,
+            );
             let len = transcript.len();
             let revision = state
                 .messages

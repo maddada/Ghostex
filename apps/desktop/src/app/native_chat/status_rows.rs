@@ -151,7 +151,10 @@ impl NativeChatView {
                     delivery_preview.as_deref(),
                     retry,
                     (index == 0)
-                        .then(|| self.compaction_menu_button(id, &suppressed["compaction"], p, cx))
+                        .then(|| {
+                            self.compaction_menu_button(id, &suppressed["compaction"], p, cx)
+                                .or_else(|| self.go_back_button(id, &suppressed["goBack"], p, cx))
+                        })
                         .flatten(),
                     p,
                     cx,

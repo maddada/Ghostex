@@ -1376,15 +1376,9 @@ fn persist_session_chat_model_resume(
     let agent = crate::acp::session_acp_family(&target.session)
         .or_else(|| crate::session_chat_follower::session_chat_agent_for_session(&target.session))
         .unwrap_or_default();
-    let Some(family) = crate::agent_model_pins::pin_family(&agent) else {
-        return Ok(());
-    };
     if model.is_empty() {
         return Ok(());
     }
-    // Hermes' `/model`, Pi's `/model` and OMP's `/switch` change one session, and the picker and
-    // the guide say their picks never change a default (gx-chat-core `model_picker_scope_reason`).
-    let session_only = session_only || matches!(family, "hermes-agent" | "pi" | "omp");
     // CDXC:AgentProviders 2026-10-07: a pick saved as the default is what new sessions start on;
     // a pick for this session alone is never remembered as the default.
     let pin = crate::agent_model_pins::ModelPin {
@@ -1392,6 +1386,20 @@ fn persist_session_chat_model_resume(
         effort: (!effort.is_empty()).then(|| effort.to_string()),
         ..Default::default()
     };
+    crate::session_chat_model_trail::picked(
+        state,
+        &target.project_id,
+        &target.session_id,
+        &agent,
+        &pin,
+        session_only,
+    );
+    let Some(family) = crate::agent_model_pins::pin_family(&agent) else {
+        return Ok(());
+    };
+    // Hermes' `/model`, Pi's `/model` and OMP's `/switch` change one session, and the picker and
+    // the guide say their picks never change a default (gx-chat-core `model_picker_scope_reason`).
+    let session_only = session_only || matches!(family, "hermes-agent" | "pi" | "omp");
     if !session_only {
         crate::agent_model_pins::record_default(&agent, pin.clone());
     }
