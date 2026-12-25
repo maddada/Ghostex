@@ -24,8 +24,9 @@ USAGE
   ghostex cloud list [--project <project-id>] [--all] [--json]
   ghostex cloud show <box-id> [--json]
   ghostex cloud create --project <project-id> [--snapshot <id|name>] [--provider <provider>]
-                       [--size <2x4>] [--blank] [--idempotency-key <key>] [--wait] [--json]
-  ghostex cloud resume <box-id> [--wait] [--json]
+                       [--size <2x4>] [--blank] [--idempotency-key <key>] [--why \"<reason>\"]
+                       [--wait] [--json]
+  ghostex cloud resume <box-id> [--why \"<reason>\"] [--wait] [--json]
   ghostex cloud stop <box-id> [--json]
   ghostex cloud delete <box-id> [--force] [--json]
   ghostex cloud connect-info <box-id> --json
@@ -45,7 +46,9 @@ USAGE
   A box is a machine at your provider running Ghostex, where an agent works on its
   own branch. create returns at once with the box starting; --wait waits until it
   runs (or fails). Sending a message to a stopped box's session wakes it; resume
-  does the same by hand. delete refuses a box with unpushed work unless --force.
+  does the same by hand. A box you start this way counts toward the daily limit until it
+  stops; past the limit, or when its price isn't known, the user gets a card first and the
+  command waits for it (--why puts your reason on the card). delete refuses a box with unpushed work unless --force.
   cap sets the monthly spending cap: at 80% Ghostex warns, at 100% it refuses new
   boxes, and running boxes keep running. attach makes this terminal the session's
   terminal on a running box (the ids are the box's own, as `ghostex cloud show` lists
@@ -219,11 +222,17 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
             if flags.contains("blank") {
                 params.insert("blank".into(), json!(true));
             }
+            if let Some(why) = flags.string_value("why") {
+                params.insert("why".into(), json!(why));
+            }
             let result = request("create", params)?;
             maybe_wait(result, &flags, &request)?
         }
         "resume" => {
             params.insert("boxId".into(), json!(arg(1, "a box id")?));
+            if let Some(why) = flags.string_value("why") {
+                params.insert("why".into(), json!(why));
+            }
             let result = request("resume", params)?;
             maybe_wait(result, &flags, &request)?
         }

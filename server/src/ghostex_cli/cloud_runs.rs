@@ -517,7 +517,7 @@ fn other(verb: &str, args: &[String]) -> CliResult<()> {
             if !json_output {
                 let usd = |key: &str| result[key].as_f64().unwrap_or(0.0);
                 println!(
-                    "{}Cloud runs cost ${:.2} today, of ${:.2} {}.",
+                    "{}Cloud boxes cost ${:.2} today, of ${:.2} {}.",
                     if allowed { "The user allowed it. " } else { "" },
                     usd("todayUsd"),
                     usd("limitUsd"),

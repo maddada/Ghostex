@@ -13,7 +13,8 @@
 //! SEE-ALSO: docs/2026-10-01/agentbox/PLAN.md (wire contract 3), server/src (the `/api/agentbox` endpoint), apps/desktop/src/app/os_integration/agentbox_settings.rs (the terminal commands and the setup chat), packages/core-ui/settings-modal/tabs/cloud-boxes.tsx (deleted 2026-10-01) (the React twin that feeds search, Help and Storybook).
 use super::super::fields::{
     ButtonVariant, FieldStates, ListItemStatus, SettingsPage, advanced_fold_header, card_inset,
-    description_info_button, settings_button, settings_icon, settings_list_item, settings_section,
+    description_info_button, settings_button, settings_icon, settings_list_item_stacking,
+    settings_section,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -378,7 +379,9 @@ pub(super) fn linked_info_row(
     let icon = settings_icon(icon, 17.0, p.muted).into_any_element();
     let controls = (!controls.is_empty()).then(|| {
         h_flex()
+            .flex_wrap()
             .items_center()
+            .justify_end()
             .gap(px(8.0))
             .children(controls)
             .into_any_element()
@@ -399,7 +402,7 @@ pub(super) fn linked_info_row(
         .id(ElementId::Name(group.clone()))
         .group(group)
         .w_full()
-        .child(settings_list_item(
+        .child(settings_list_item_stacking(
             p,
             status,
             Some(icon),

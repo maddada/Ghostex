@@ -287,7 +287,7 @@ pub const STILL_ASKS: &[(SensitiveAction, AsksWhen, &str)] = &[
     (
         SensitiveAction::RaiseCloudLimit,
         AsksWhen::AgentAsks,
-        "An agent or a terminal asking to raise the daily limit of your cloud boxes",
+        "An agent or a terminal asking to raise the daily limit of your cloud boxes, or to start one past it or without a known price",
     ),
 ];
 
@@ -366,6 +366,10 @@ pub struct ApprovalRequester {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device_id: Option<String>,
 }
+
+/// The target of a [`SensitiveAction::RaiseCloudLimit`] that is about one box without a known price.
+/// Any other is about the limit.
+pub const CLOUD_BOX_WITHOUT_PRICE: &str = "boxWithoutPrice";
 
 /// One more way to say yes on a card, beside plain Approve.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

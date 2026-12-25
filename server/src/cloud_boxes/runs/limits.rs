@@ -1,4 +1,5 @@
-//! The daily limit of the boxes commands run on, and what they cost today.
+//! The daily limit of the boxes commands run on, and what they cost today, with the chat boxes agents
+//! started (`chat_boxes.rs`).
 //!
 //! CDXC:CloudBoxes 2026-12-25 DECISION:
 //! User: "Make it 20 by default and allow agent to show me a ping to change it if needed if i accept
@@ -76,7 +77,7 @@ impl Limit {
 
 static CHANGES: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-fn today() -> String {
+pub(super) fn today() -> String {
     chrono::Local::now().date_naive().to_string()
 }
 
@@ -218,16 +219,30 @@ pub(super) fn spent_today(paths: &GxserverPaths) -> Answer<f64> {
     Ok(store::boxes(paths, since)?
         .iter()
         .map(|row| box_cost(row, since, now))
-        .fold(0.0, |total, cost| total + cost))
+        .fold(
+            super::chat_boxes::cost(paths, since, now)?,
+            |total, cost| total + cost,
+        ))
+}
+
+/// Whether today has room for one more command, on a box that has to be made or woken when `new_box`.
+pub(super) fn has_room(paths: &GxserverPaths, new_box: bool) -> Answer<bool> {
+    let part = if new_box { NEW_BOX_PART } else { STOP_PART };
+    Ok(spent_today(paths)? < daily_limit(paths) * part)
+}
+
+/// The next round limit that has room again after `spent`.
+pub(super) fn next_step(limit: f64, spent: f64) -> f64 {
+    let used = limit.max(spent / NEW_BOX_PART);
+    (((used / 10.0).floor() + 1.0) * 10.0).min(MOST_USD)
 }
 
 /// Whether a command may start now, on a box that has to be made when `new_box`.
 pub(super) fn check(paths: &GxserverPaths, new_box: bool) -> Answer<()> {
-    let (limit, spent) = (daily_limit(paths), spent_today(paths)?);
-    let part = if new_box { NEW_BOX_PART } else { STOP_PART };
-    if spent < limit * part {
+    if has_room(paths, new_box)? {
         return Ok(());
     }
+    let (limit, spent) = (daily_limit(paths), spent_today(paths)?);
     Err(format!(
         "Today's cloud boxes cost ${spent:.2} of the ${limit:.2} daily limit, so {}. It starts again at midnight. If the work can't wait or run here, ask the user for more: `ghostex cloud limit <dollars> --why \"<reason>\"`.",
         if new_box {

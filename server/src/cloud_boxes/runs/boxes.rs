@@ -435,7 +435,7 @@ pub(in crate::cloud_boxes) fn drop_provider(
             _ => {}
         }
     }
-    Ok(())
+    super::chat_boxes::forget_provider(paths, provider)
 }
 
 /// Keeps the box awake until `until_ms` with or without this computer, or lets it sleep soon again

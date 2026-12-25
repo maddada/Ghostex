@@ -75,6 +75,23 @@ pub(crate) fn box_for_chat(db: &Connection, bot: &Bot, opening: &ChatOpening<'_>
             .is_ok_and(|computer| matches!(computer.place, Place::CloudBox(_)))
 }
 
+/// Whether the GBot's Cloud Box may start for this chat. Ask before the chat is made or an old one
+/// is closed for it, so a no changes nothing.
+pub(crate) fn box_may_start(
+    state: &AppState,
+    db: &Connection,
+    bot: &Bot,
+    opening: &ChatOpening<'_>,
+) -> Result<(), DomainStateError> {
+    if !box_for_chat(db, bot, opening) {
+        return Ok(());
+    }
+    match store::read(db, &bot.bot_id)?.place {
+        Place::CloudBox(box_id) => crate::cloud_boxes::for_gbots::may_wake(state, &box_id),
+        _ => Ok(()),
+    }
+}
+
 /// Hands a chat made here (not started) to the GBot's Cloud Box.
 pub(crate) fn hand_to_box(
     state: &AppState,

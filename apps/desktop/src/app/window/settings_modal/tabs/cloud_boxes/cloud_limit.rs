@@ -200,7 +200,7 @@ impl CloudBoxesTab {
             Some(dot),
             ICON_CLOCK,
             "Daily limit",
-            "What the boxes agents run commands on may cost together in a day. Everything on them stops there. An agent that needs more asks you, and only you can raise it.",
+            "What the boxes agents run commands on and the chat boxes agents start may cost together in a day. The commands stop there, and an agent has to ask you before it starts another box. Only you can raise it.",
             Some(state),
             controls,
         )

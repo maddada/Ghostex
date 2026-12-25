@@ -10220,7 +10220,10 @@ choice in a new chat's setup bar shows once you've connected a provider
   asks you with `ghostex cloud limit <dollars> --why "<reason>"`: you get a
   card in the Inbox and pick For today, Keep from now on, or Deny. Only you can
   raise it, no agent or Autopilot can, and after a Deny agents can't ask again
-  for an hour.
+  for an hour. A chat's Cloud Box that an agent or a routine starts counts too:
+  past the limit, or when Ghostex knows no price for it, you get the same card
+  before it starts. One you start yourself in the app just starts, and a chat's
+  box that already runs is never stopped by this limit.
 - **What boxes cost**: Settings > Cloud Boxes > Prices and `ghostex cloud sizes`
   show each size's price per hour at Instabox, Boat and Agent 37, read from their
   price pages on the day shown; a new chat's Cloud Box pick shows it for the box
