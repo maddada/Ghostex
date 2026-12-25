@@ -675,6 +675,7 @@ impl GhostexGpuiApp {
                                     // CDXC:AgentLauncher 2026-09-18 DECISION:
                                     // User: no gap between the last-used agent button and the Select agent chevron; the two halves join into one split button like the React header (24px action, 17px chevron, only the outer corners rounded).
                                     let split = item["split"].as_str();
+                                    let row_menu = item["icon"] == "dots";
                                     let image = item["imageDataUrl"].as_str().and_then(|value| {
                                         super::images::agent_image(
                                             value,
@@ -755,7 +756,12 @@ impl GhostexGpuiApp {
                                             Self::show_native_sidebar_menu_hung(
                                                 children,
                                                 header_bounds.get(),
-                                                button_owner.get(),
+                                                // The ⋯ opens the row's own menu, where a right-click opens it.
+                                                if row_menu {
+                                                    None
+                                                } else {
+                                                    button_owner.get()
+                                                },
                                                 Some((
                                                     trigger_id.clone(),
                                                     super::menus::press_position(event),

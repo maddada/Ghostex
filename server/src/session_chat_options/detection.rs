@@ -1372,7 +1372,7 @@ pub fn detect_session_chat_terminal_state(
                 ),
                 _ => None,
             };
-            // The host reports the chat's size itself once its channel is up (acp/driver_claude.rs).
+            // The host reports the chat's size itself once its channel is up (acp/driver_claude/).
             let context_usage = (family == "claude")
                 .then(|| {
                     let runtime = |key: &str| session["runtimeSettings"][key].as_str();

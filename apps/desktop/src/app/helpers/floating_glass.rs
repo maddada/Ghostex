@@ -36,6 +36,18 @@ pub(crate) fn floating_glass_backdrop(
     fill: Hsla,
     light: bool,
 ) -> Option<AnyElement> {
+    floating_glass_backdrop_over(None, radii, fill, light)
+}
+
+/// [`floating_glass_backdrop`] for a piece in a window of its own laid over the main one: `main` is
+/// the main window in this window's coordinates, so the artwork lines up with the one around it.
+/// `None` for a piece inside the window that paints the artwork.
+pub(crate) fn floating_glass_backdrop_over(
+    main: Option<gpui::Bounds<Pixels>>,
+    radii: Corners<Pixels>,
+    fill: Hsla,
+    light: bool,
+) -> Option<AnyElement> {
     let (frost, wash) = super::window_art_floating_frost()?;
     let tint = fill.opacity(if light {
         FLOATING_TINT_LIGHT
@@ -46,6 +58,7 @@ pub(crate) fn floating_glass_backdrop(
         radii,
         frost.image,
         vec![wash.opacity(frost.dim), tint],
+        main,
     ))
 }
 
@@ -55,14 +68,15 @@ fn frost_under(
     radii: Corners<Pixels>,
     image: std::sync::Arc<gpui::RenderImage>,
     layers: Vec<Hsla>,
+    main: Option<gpui::Bounds<Pixels>>,
 ) -> AnyElement {
     gpui::canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
-            let whole = gpui::Bounds {
+            let whole = main.unwrap_or_else(|| gpui::Bounds {
                 origin: gpui::point(gpui::px(0.0), gpui::px(0.0)),
                 size: window.viewport_size(),
-            };
+            });
             let placed = ObjectFit::Cover.get_bounds(whole, image.size(0));
             let _ = window.paint_image(bounds, placed, radii, image.clone(), 0, false);
             for layer in &layers {
@@ -112,7 +126,12 @@ pub(crate) fn live_page_glass_backdrop(radii: Corners<Pixels>, light: bool) -> O
     let (frost, _) = super::window_art_floating_frost()?;
     let column = super::workspace_column_background();
     let tint = live_page_art_tint(Rgba::from(column.opacity(1.0)), column.a, frost.dim, light);
-    Some(frost_under(radii, frost.image, vec![Hsla::from(tint)]))
+    Some(frost_under(
+        radii,
+        frost.image,
+        vec![Hsla::from(tint)],
+        None,
+    ))
 }
 
 /// The Live page background for a place inside a window that shows Live pages itself (Catch up): the

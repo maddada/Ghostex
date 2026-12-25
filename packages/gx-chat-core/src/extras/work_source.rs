@@ -5,7 +5,7 @@
 //! reads only the thread list, so nothing else of a coordinator's reaches an ordinary session.
 //!
 //! CDXC:Coordinators 2026-11-18 SEE-ALSO: server/src/coordinators/session_work.rs (the user's
-//! decision and the field), packages/gx-chat-core/src/extras/coordinator_board.rs (the panel).
+//! decision and the field), packages/gx-chat-core/src/extras/coordinator_board/ (the panel).
 
 use serde_json::Value;
 

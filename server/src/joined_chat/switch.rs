@@ -973,7 +973,7 @@ async fn watch_start(
                     .is_some_and(|channel| channel.agent.strip_prefix("acp:") == Some(native))
             {
                 // A returning Codex opens its old conversation only when asked to (`open` in
-                // acp/driver_codex.rs). One that can't has reported why by the time it answers.
+                // acp/driver_codex/). One that can't has reported why by the time it answers.
                 if crate::acp::channel::live(project_id, session_id, "open").is_none()
                     || crate::acp::channel::request(
                         project_id,

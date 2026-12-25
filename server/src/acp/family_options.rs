@@ -1,9 +1,9 @@
-//! Kiro, fx and saved local ACP commands on the generic ACP host (`host.rs`): how each one's
+//! Kiro, fx and saved local ACP commands on the generic ACP host (`host/`): how each one's
 //! approval level, model, effort and agent map onto its ACP session config options.
 //!
 //! CDXC:AgentProviders 2026-11-29 DECISION:
 //! User (agent GUI picks, items 8 and 9): Kiro CLI runs Native as `kiro-cli acp --agent-engine=v3 --auth-method=cli` with "model, effort, agent and autopilot as ACP config options; Kiro's mode option for its agents", and fx runs Native as `fx acp` (fx 0.0.13+) with "backends shown as model groups; Ask can stall since fx doesn't forward sub-agent prompts, so steer to Auto". So: Kiro's `autopilot` is on only at Full access (Ghostex answers every other level's prompts itself, with Allow once only, because Kiro's Always allow saves a workspace-wide rule), Kiro's `mode` select stays its agent picker, never an approval mode, and Keep default reads Kiro's own autopilot. fx's `mode` is `ask`, `auto` (`code` on 0.0.13) or `full-access` (0.0.14+), always written once a session opens because fx enforces its saved default until a client writes the mode; Keep default starts fx in Auto, and in Auto every prompt fx forwards (only what it refused itself) goes to the user. fx models are `<backend>:<model>`, one picker group per backend.
-//! SEE-ALSO: server/src/acp/host.rs (the calls), server/src/acp/spec.rs (KIRO_SPEC, FX_SPEC), packages/gx-chat-core/src/menus/option_catalog.rs (the picker for these families).
+//! SEE-ALSO: server/src/acp/host/ (the calls), server/src/acp/spec.rs (KIRO_SPEC, FX_SPEC), packages/gx-chat-core/src/menus/option_catalog.rs (the picker for these families).
 
 use serde_json::{json, Map, Value};
 

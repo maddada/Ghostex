@@ -2,7 +2,7 @@
 //!
 //! CDXC:SessionStatus 2026-12-24 WHY:
 //! User: "dude i can't fro the life of me approve this". Autopilot allowed a thread's approval while gxserver was slow after a restart: the report that stored the card got no answer in time, and the "working again" change arrived while that report waited to be tried again. Each reporter had its own copy of the loop, which took that change out of the channel and then waited for another one, so gxserver never heard the approval was over; and after three tries a report was dropped for good. The card stayed in the Inbox for the rest of the turn and refused every Allow. A change that arrives during the wait is now what the next try sends, and a report is tried until gxserver takes it.
-//! SEE-ALSO: server/src/acp/waiting_request.rs (gxserver's own check of a stored card against the host), server/src/acp/host.rs (`report_activity_with_error`).
+//! SEE-ALSO: server/src/acp/waiting_request.rs (gxserver's own check of a stored card against the host), server/src/acp/host/endpoint.rs (`report_activity_with_error`).
 
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::Duration;

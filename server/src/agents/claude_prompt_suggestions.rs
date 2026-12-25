@@ -4,7 +4,7 @@
 //!
 //! CDXC:SessionChat 2026-12-03 DECISION:
 //! User (Q5936): "yes turn them on in ghostex in settings for claude agent if i have them on then we force them in ghostex basically we don't listen to the user's claude code settings basically". Ghostex's switch decides for the Claude it starts in Native chats, never the account's own `promptSuggestionEnabled`: on, Native Claude starts with `--prompt-suggestions true` and `CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=1`; off, with the variable at `false` (which Claude Code 2.1.335 reads before its settings) and no flag, and gxserver drops any guess a Claude started while it was on still sends, so the guess goes away at once. The phone's switch (Settings > Chat > Claude Code) and its pill's "Disable suggested prompts" save this same key through `updateSettingsPatch`. Terminal-based Claude is left alone (Q5821 note: "all care about is native chat").
-//! SEE-ALSO: server/src/acp/driver_claude.rs (`PROMPT_SUGGESTION_ENV`), server/src/session_chat_options/detection.rs (`promptSuggestion`), apps/desktop/src/app/window/settings_modal/tabs/agents/claude_context.rs (the row), packages/gx-chat-core/src/composer/next_message.rs.
+//! SEE-ALSO: server/src/acp/driver_claude/launch.rs (`PROMPT_SUGGESTION_ENV`), server/src/session_chat_options/detection.rs (`promptSuggestion`), apps/desktop/src/app/window/settings_modal/tabs/agents/claude_context.rs (the row), packages/gx-chat-core/src/composer/next_message.rs.
 
 use serde_json::Value;
 
