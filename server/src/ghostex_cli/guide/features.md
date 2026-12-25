@@ -998,11 +998,14 @@ for changes…** on a Live page, **Mark answered**, **Snooze**, **Dismiss**, **S
 reference**. On the phone, tap an item to open it, or hold it for its answers and the same menu. A
 coordinator's threads aren't listed on their own: what they need is in their coordinator's Inbox.
 
-On the phone the Inbox is a card above the bottom bar, one item at a time, project by project. Swipe
-it left or right for the next one or the one before, answer right on it, or swipe
-it down to tuck it into one line and tap that line to open it again. **Open Live page** shows the page
-full screen, and closing it brings you back. **See all** opens the whole list, which is also under
-**Inbox** in the ☰ menu. Nothing shows when nothing waits.
+On the phone the Inbox is a card above the bottom bar, one item at a time, project by project. Answer
+right on it, or swipe it left to skip it: it stays away from the card, and still waits under **See all**
+and on your computer. Swipe right for the one before. The **✕** on a card dismisses it on every device,
+with **Undo** for a moment; an approval has none, it waits for your answer. Drag the card down to fold it
+into one line, and tap that line or drag it up to open it again. Once you skipped every card it folds by
+itself; opening it goes through them again, and something new opens it on that item. **Open Live page**
+shows the page full screen, and closing it brings you back. **See all** opens the whole list, which is
+also under **Inbox** in the ☰ menu. Nothing shows when nothing waits.
 
 - **Catch up on every project**: the play button on the Inbox row, or **Catch up** at the top of the
   list. The list moves to the side and stays there. Beside it you see how much there is: untick the
