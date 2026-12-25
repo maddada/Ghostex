@@ -3669,7 +3669,7 @@ holds up clearing its conversation. A page with
 questions shows "N of M answered" in its send bar: at the top on a computer, across
 from the window's round buttons, and flat on the bottom edge on a phone, right above the
 keyboard while you type. Submit is always in reach: on a computer it floats at the
-bottom right of the page, with a row of its own below the last answer, and on a phone
+bottom, in line with the right edge of the cards, with a row of its own below the last answer, and on a phone
 it is in that bar, so one press sends (the count
 reads "N suggested" until you change something, then "1 answered · 21 suggested",
 counting the cards you touched yourself and the suggested picks you kept above
