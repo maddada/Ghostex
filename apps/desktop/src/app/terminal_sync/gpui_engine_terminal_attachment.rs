@@ -392,9 +392,9 @@ impl GhostexGpuiApp {
             }
             ManageFilesBridgeSideEffect::AddToSessionContext(prompt) => {
                 use crate::app::docs_annotation_feedback::{NO_CHAT_IN_FRONT, TERMINAL_NOT_READY};
-                let (none, refused) = match self.islands_on() {
-                    true => (NO_CHAT_IN_FRONT, TERMINAL_NOT_READY),
-                    false => ["No active agent session is available."; 2].into(),
+                let none = match self.islands_on() {
+                    true => NO_CHAT_IN_FRONT,
+                    false => "No active agent session is available.",
                 };
                 let session_id = self
                     .manage_session_context_target_session_id()
@@ -404,7 +404,7 @@ impl GhostexGpuiApp {
                 {
                     Ok(())
                 } else {
-                    Err(refused.to_string())
+                    Err(TERMINAL_NOT_READY.to_string())
                 }
             }
         }
@@ -491,17 +491,17 @@ impl GhostexGpuiApp {
                 true
             }
             SessionContextDestination::Terminal => {
-                self.ensure_agents_gpui_engine_terminal_view(shell_session_id, cx);
                 let Some(view) = self
                     .agents_gpui_engine_terminals
                     .get(&shell_session_id)
                     .map(|record| record.view.clone())
                 else {
+                    // Attached again, but its agent has not drawn yet.
+                    self.ensure_agents_gpui_engine_terminal_view(shell_session_id, cx);
                     return false;
                 };
-                view.update(cx, |view, cx| view.paste_text(prompt, cx));
                 cx.notify();
-                true
+                view.update(cx, |view, cx| view.paste_as_a_whole(prompt, cx))
             }
         }
     }

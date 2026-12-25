@@ -74,9 +74,9 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// Adds `text` to what is written in the chat box of an island, or pastes it into its terminal,
-    /// which is attached again when it was let go. `reveal` goes to the island, also when its
-    /// terminal can't take the words yet. False when nothing there took them.
+    /// Adds `text` to what is written in the chat box of an island, or pastes it into its terminal.
+    /// One that was let go is attached again and takes nothing yet. `reveal` goes to the island either
+    /// way. False when nothing there took the words.
     pub(crate) fn add_words_to_island(
         &mut self,
         shell: TerminalSessionId,
@@ -93,10 +93,14 @@ impl GhostexGpuiApp {
                 true
             }
             Some(IslandWords::Terminal) => {
-                self.attach_island_terminal_again(shell, cx);
                 let terminal = self.island_terminal_record(shell);
-                let view = terminal.map(|terminal| terminal.view.clone());
-                view.is_some_and(|view| view.update(cx, |view, cx| view.paste_text(text, cx)))
+                match terminal.map(|terminal| terminal.view.clone()) {
+                    Some(view) => view.update(cx, |view, cx| view.paste_as_a_whole(text, cx)),
+                    None => {
+                        self.attach_island_terminal_again(shell, cx);
+                        false
+                    }
+                }
             }
             None => false,
         };

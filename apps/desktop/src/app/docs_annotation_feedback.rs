@@ -22,7 +22,7 @@ const DOCS_ANNOTATION_FEEDBACK_READINESS_TIMEOUT: Duration = Duration::from_secs
 
 /// Said in Ghostex Flow when no chat can take what was written.
 pub(crate) const NO_CHAT_IN_FRONT: &str = "No chat of this project is open beside it.";
-/// Said there when the agent's terminal is not attached yet.
+/// Said when the agent's terminal was attached only just now.
 pub(crate) const TERMINAL_NOT_READY: &str =
     "The agent's terminal isn't ready yet. Try again in a moment.";
 
