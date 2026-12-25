@@ -302,7 +302,8 @@ Whole branch otherwise (Session details opens Whole branch); **VS Code** opens t
 VS Code view. When the chosen view is turned off the other one opens, and when both
 are off a notice says so, with a button to the views' settings. Opening a file to
 edit it keeps following the other File opening settings. In
-Ghostex Web the right-panel button in the header shows Changes beside the chat.
+Ghostex Web the side panel button in the header opens the same **Open a view** picker, with
+Changes and, when it is on, Beads.
 Hide it with `changesViewTabHidden`; give it a key with the **Switch to Changes**
 hotkey (`switchChangesView`).
 On the phone, **Changes** in a session's ⋯ menu or its long-press menu opens the
