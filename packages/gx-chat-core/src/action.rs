@@ -118,7 +118,6 @@ action_kinds! {
     SetBoostTab => "setBoostTab",
     RefreshBoosts => "refreshBoosts",
     SaveAsBoost => "saveAsBoost",
-    DismissBoostHint => "dismissBoostHint",
     DismissNativeSwitchOffer => "dismissNativeSwitchOffer",
     SetCoordinatorQualityCollapsed => "setCoordinatorQualityCollapsed",
     // A new chat's Coordinator switch, `{on}` (menus/draft_coordinator.rs).

@@ -52,11 +52,8 @@
 //! and Schedule it (one Boost for "check back later" and "make it a routine"). Inbox it! means the
 //! agent does not answer in the chat: the ask and its result go together on one Needs you card
 //! (`ghostex needs-you add`, which works in every session), for any ask, a question too.
-//! CDXC:Boosts 2026-11-24 DECISION:
-//! The first-time Boost hint (`hint`) sits inside the chat box at its top-right corner as a small
-//! dismissible chip with an x: clicking x dismisses it (`dismissBoostHint`), and clicking the chip
-//! opens Boosts and dismisses it. Supersedes the 2026-11-20 floating callout bubble above the
-//! Boost pill.
+//! CDXC:Boosts 2026-12-25 DECISION:
+//! User: "Please remove the new boosts notice that appears for new users, or whatever. Just remove it. It's causing bugs also. Just take it out, please." The one-time "New: Boosts" hint is gone on every client: no chip in the chat box, no callout, nothing that announces Boosts to a new user. Do not add one back. Supersedes the 2026-11-20 callout and the 2026-11-24 chip.
 //! CDXC:Boosts 2026-11-24 DECISION:
 //! User: "please remove suggested boosts also, i dont like this feature." Do not surface inline
 //! contextual Boost suggestions above the chat box while typing; keep the Boost menu, `*` picker
@@ -71,8 +68,7 @@
 //! CDXC:Boosts 2026-12-25 DECISION:
 //! User, after seeing four cloud box Boosts: "I don't like that we have four, and two of them are very similar, the first two. ... I think we need just two, okay? - About running the agents on the machine and then running the heavy work on the cloud box. - About running the agent, like telling the coordinator to run the agent itself and the work on the cloud box, because maybe the PC, the machine itself that I'm working on, might not be running. You don't want the work to stop." So exactly two, `cloud-box` and `cloud-agent`; testing in the real app, comparing two versions and long jobs are lines in the first one's prompt, never Boosts of their own. The rules and commands are in `ghostex cloud guide` (server/src/cloud_boxes/runs/guide.md).
 //! SEE-ALSO: server/src/boosts.rs (the prompts, the user's Boosts, `/api/boosts`, the block under
-//! the message), apps/desktop/src/app/native_chat/boosts.rs (pill, menu, preview, hint chip, Try a
-//! Boost), apps/desktop/src/app/window/settings_modal/tabs/boosts.rs (Settings > Boosts),
+//! the message), apps/desktop/src/app/native_chat/boosts.rs (pill, menu, preview), apps/desktop/src/app/window/settings_modal/tabs/boosts.rs (Settings > Boosts),
 //! composer/trigger.rs and composer/suggestions.rs (`*`), composer/reference_pills.rs
 //! (`ReferenceKind::Boost`), transcript/markdown_links.rs (the pill in a sent message), the
 //! phone's apps/mobile/app/src/chat/native/cards/Boosts.tsx.
@@ -100,7 +96,7 @@ pub struct Boost {
     pub icon: &'static str,
     /// Its tab: `show`, `do` or `work`.
     pub category: &'static str,
-    /// One line on what the agent does, for the menu, the picker and the callout.
+    /// One line on what the agent does, for the menu and the picker.
     pub description: &'static str,
     /// What the little preview beside the menu draws (`page`, `chart`, `compare`, `map`,
     /// `triage`, `image-gen`, `video-gen`, `form`, `app`, `web`, `browser`, `shots`, `second`,
@@ -635,9 +631,8 @@ pub struct BoostsState {
     pub custom: Vec<CustomBoost>,
     /// Boosts are switched off in Settings > Boosts: no pill, no picker.
     pub off: bool,
-    /// Whether the one-time callout was seen (on any client of this computer); `None` until
-    /// gxserver answered, so it never flashes.
-    pub hint_seen: Option<bool>,
+    /// gxserver has answered, so the pill and the picker know what they offer.
+    pub loaded: bool,
     /// The call in flight; an answer to another id is dropped.
     pub request: Option<u64>,
     /// The first read went out.
@@ -725,7 +720,7 @@ fn custom_description(prompt: &str) -> String {
 /// The Boosts the `*` picker filters, from the chat's state: each `(id, label, description)`.
 /// Empty while Boosts are off or gxserver has not answered.
 pub fn picker_choices(state: &BoostsState) -> Vec<(String, String, String)> {
-    if state.off || state.unsupported || state.hint_seen.is_none() {
+    if state.off || state.unsupported || !state.loaded {
         return Vec::new();
     }
     state
@@ -820,7 +815,7 @@ pub fn read_for_picker(state: &mut ChatState) -> Option<Effect> {
 /// phone's Boosts sheet.
 pub const MENU_PILL_HINT: &str = "Boosts add a one-click extra to your next message: a Live page, a chart, a browser run and more. Type * to pick one.";
 
-/// Takes gxserver's `{boosts: [{id, prompt, edited, hidden?}], custom: [...], on, hintSeen}`.
+/// Takes gxserver's `{boosts: [{id, prompt, edited, hidden?}], custom: [...], on}`.
 fn apply_answer(state: &mut ChatState, result: &Value) {
     let boosts = &mut state.extras.boosts;
     boosts.edited = result
@@ -850,7 +845,7 @@ fn apply_answer(state: &mut ChatState, result: &Value) {
         .and_then(|custom| serde_json::from_value(custom).ok())
         .unwrap_or_default();
     boosts.off = result.get("on") == Some(&Value::Bool(false));
-    boosts.hint_seen = Some(result.get("hintSeen") == Some(&Value::Bool(true)));
+    boosts.loaded = true;
 }
 
 /// Whether a refused Boosts read means the gxserver has no Boosts at all: it does not know
@@ -899,7 +894,7 @@ pub fn settle_rpc(
                     ),
                 }]);
             }
-            if state.extras.boosts.hint_seen.is_none() && gxserver_has_no_boosts(code.as_deref()) {
+            if !state.extras.boosts.loaded && gxserver_has_no_boosts(code.as_deref()) {
                 state.extras.boosts.unsupported = true;
             }
         }
@@ -914,8 +909,7 @@ fn param<'a>(action: &'a UserAction, name: &str) -> Option<&'a str> {
 
 /// The Boost actions: `toggleBoost {id, text?}` (in or out of the draft; `text` is the chat box's
 /// text when the renderer has it, else the core's copy), `setBoostTab {tab}`, `refreshBoosts`
-/// (the menu opened: read the prompts and the user's Boosts again, which Settings may have changed)
-/// and `dismissBoostHint`.
+/// (the menu opened: read the prompts and the user's Boosts again, which Settings may have changed).
 pub fn handle(
     state: &mut ChatState,
     action: &UserAction,
@@ -938,20 +932,12 @@ pub fn handle(
                 .map(str::to_string)
                 .unwrap_or_else(|| state.composer.text.clone());
             let content = toggle_boost(&text, &row.id, &row.label);
-            let mut effects = Vec::new();
-            // Using a Boost is what the callout asked for: it does not come back.
-            if state.extras.boosts.hint_seen == Some(false) {
-                state.extras.boosts.hint_seen = Some(true);
-                state.core.request_publish();
-                effects.push(read(state, next_request_id(), json!({ "op": "hintSeen" })));
-            }
             let caret = content.encode_utf16().count();
-            effects.push(Effect::SetComposerText {
+            vec![Effect::SetComposerText {
                 content,
                 caret: Some(caret),
                 from_history: false,
-            });
-            effects
+            }]
         }
         ActionKind::SetBoostTab => {
             let tab = param(action, "tab").unwrap_or_default();
@@ -988,14 +974,6 @@ pub fn handle(
                 next_request_id(),
                 json!({ "op": "addCustom", "label": label, "prompt": text }),
             )]
-        }
-        ActionKind::DismissBoostHint => {
-            if state.extras.boosts.hint_seen == Some(true) {
-                return Vec::new();
-            }
-            state.extras.boosts.hint_seen = Some(true);
-            state.core.request_publish();
-            vec![read(state, next_request_id(), json!({ "op": "hintSeen" }))]
         }
         _ => Vec::new(),
     }
@@ -1092,18 +1070,16 @@ pub fn pill_menu_rows(id: &str, can_expand: bool) -> Vec<Value> {
 pub const BOOST_PILL: &str = "boost";
 
 /// The `boosts` document key: `null` while there are no Boosts here (an older gxserver, no answer
-/// yet, or Boosts switched off), else `{pill, tabs, tab, list, hint}`:
+/// yet, or Boosts switched off), else `{pill, tabs, tab, list}`:
 /// - `pill`: the strip's Boost pill (`label`, `ariaLabel`, `hint`, `active` while the draft has a
 ///   Boost).
 /// - `tabs`: `[{id, label, count}]`, Custom only once the user has a Boost of their own; `tab`
 ///   the open one.
 /// - `list`: every Boost with `id`, `label`, `iconPath`, `category`, `description`, `preview`,
 ///   `prompt`, `edited`, `custom`, `tooltip` and `inDraft`.
-/// - `hint`: the one-time callout's `{title, text}` while it has not been seen and this chat has
-///   no messages sent yet (`allow_hint`), or `null`.
-pub fn document(state: &ChatState, allow_hint: bool) -> Value {
+pub fn document(state: &ChatState) -> Value {
     let boosts = &state.extras.boosts;
-    if boosts.unsupported || boosts.off || boosts.hint_seen.is_none() {
+    if boosts.unsupported || boosts.off || !boosts.loaded {
         return Value::Null;
     }
     let in_draft: Vec<String> = boosts_in(&state.composer.text)
@@ -1158,9 +1134,5 @@ pub fn document(state: &ChatState, allow_hint: bool) -> Value {
         "tabs": tabs,
         "tab": tab,
         "list": list,
-        "hint": (allow_hint && boosts.hint_seen == Some(false)).then(|| json!({
-            "title": "New: Boosts",
-            "text": "Pages, charts, maps and more.",
-        })),
     })
 }
