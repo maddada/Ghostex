@@ -9193,5 +9193,13 @@
  "Could not change the icon": "Nie udało się zmienić ikony",
  "Could not open the project": "Nie udało się otworzyć projektu",
  "That computer's Ghostex is too old for this. Update it, then try again.": "Ghostex na tym komputerze jest na to zbyt stary. Zaktualizuj go i spróbuj ponownie.",
- "Choose Edit Project again to retry.": "Wybierz ponownie Edytuj projekt, aby spróbować jeszcze raz."
+ "Choose Edit Project again to retry.": "Wybierz ponownie Edytuj projekt, aby spróbować jeszcze raz.",
+ "Can't reach {computer}": "Nie można połączyć się z {computer}",
+ "Can't connect to {computer}": "Nie udało się nawiązać połączenia z {computer}",
+ "{computer} isn't answering": "{computer} nie odpowiada",
+ "Connecting to {computer}…": "Łączenie z {computer}…",
+ "checking…": "sprawdzanie…",
+ "last seen {time} ago": "ostatnio widziany {time} temu",
+ "last seen just now": "widziany przed chwilą",
+ "just now": "przed chwilą"
 }

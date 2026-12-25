@@ -9196,5 +9196,13 @@
  "Could not change the icon": "アイコンを変更できませんでした",
  "Could not open the project": "プロジェクトを開けませんでした",
  "That computer's Ghostex is too old for this. Update it, then try again.": "そのコンピュータのGhostexは古すぎて対応していません。更新してからもう一度お試しください。",
- "Choose Edit Project again to retry.": "もう一度「プロジェクトを編集」を選ぶと再試行できます。"
+ "Choose Edit Project again to retry.": "もう一度「プロジェクトを編集」を選ぶと再試行できます。",
+ "Can't reach {computer}": "{computer} に到達できません",
+ "Can't connect to {computer}": "{computer} に接続できません",
+ "{computer} isn't answering": "{computer} が応答しません",
+ "Connecting to {computer}…": "{computer} に接続中…",
+ "checking…": "確認中…",
+ "last seen {time} ago": "最終確認: {time}前",
+ "last seen just now": "最終確認: たった今",
+ "just now": "たった今"
 }

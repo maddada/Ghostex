@@ -44,6 +44,9 @@ impl NativeChatView {
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if text(row, "kind") == "computer" {
+            return self.computer_row(row, p, cx);
+        }
         if text(row, "kind") == "collab" {
             self.board
                 .approval_seen
@@ -791,7 +794,11 @@ impl NativeChatView {
     }
 
     /// A dock row's clickable surface: its one line.
-    fn dock_row_press(key: &str, line: gpui::Div, p: &ChatAppearance) -> gpui::Stateful<gpui::Div> {
+    pub(super) fn dock_row_press(
+        key: &str,
+        line: gpui::Div,
+        p: &ChatAppearance,
+    ) -> gpui::Stateful<gpui::Div> {
         let s = p.scale;
         div()
             .id(gpui::SharedString::from(format!("dock-row-head:{key}")))

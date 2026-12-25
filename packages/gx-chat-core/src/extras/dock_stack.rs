@@ -207,6 +207,7 @@ fn rows(state: &ChatState, document: &Document) -> Vec<Value> {
             // "last seen 2h ago", or "checking…" while it is being checked.
             "age": notice.detail.clone().unwrap_or_default(),
             "body": notice.hint.clone().unwrap_or_default(),
+            "shortAge": notice.age.clone().unwrap_or_default(),
             "detail": [],
             "buttons": if notice.checking {
                 json!([])
