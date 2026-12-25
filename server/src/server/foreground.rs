@@ -567,6 +567,8 @@ pub async fn run_gxserver_foreground(
     if let Ok(db) = open_gxserver_database(&paths) {
         crate::project_git_remote::seed_project_git_remote_cache_from_db(&db);
     }
+    // Which project is which depends on those origins, and no chat may start before it.
+    crate::flow_lanes::keep_spaces_at_startup(&paths, &metadata.server_id);
     // Every coordinator's old setup moves into the shared one before any request can read it
     // (coordinators/settings.rs `migrate_shared_setup`, its only caller).
     if let Err(error) = open_gxserver_database(&paths)

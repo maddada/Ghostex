@@ -1,32 +1,34 @@
-//! The strip's lanes are the lanes of the sidebar (gx_store/flow_lanes.rs). The window keeps which
-//! of them have something open, where and how wide; their names, chats, order and Spaces come from
-//! there. What the user does to lanes in the strip goes there first, and then every window and
-//! computer follows, this one too.
+//! Each strip is a project of the sidebar, or a chat on a line of its own there, or the chats without
+//! a project (gx_store/flow_lanes.rs). The window keeps which of them have something open, where and
+//! how wide; their names, chats, order and Spaces come from there. A chat taken to another strip is
+//! shown under that project in the sidebar first, and then every window and computer follows, this
+//! one too.
+//!
+//! CDXC:Islands 2026-12-25 DECISION:
+//! User (Q135, "One strip per project"): "for each project you have in sidebar that's 1 project in flow mode and u can open sessions and view panes and close them in the flow mode main area". So a strip can't be made, named, merged or deleted. The sidebar's No project and Ghostex AI are one strip each like any project, where every chat of theirs had one of its own before.
 
 use std::collections::HashMap;
 use std::time::Duration;
 
-use ghostex_gx_core::SessionKey;
-use ghostex_gx_core::flow_lanes::{FlowEdit, FlowList, FlowMark, flow_chat_ref, made_lane_id};
-use ghostex_islands_core::{ContentId, LaneId, Lanes, Row};
+use ghostex_gx_core::flow_lanes::FlowList;
+use ghostex_gx_core::{ProjectKey, SessionKey};
+use ghostex_islands_core::{Action, ContentId, LaneId, Lanes, Row};
 use gpui::{App, Context, Entity};
 
-use super::lanes::{Known, LaneAsked, lane_name};
+use super::lanes::lane_name;
 use super::stage::IslandsStage;
 use crate::GhostexGpuiApp;
+use crate::app::gx_store::flow_lanes::{GHOSTEX_AI_STRIP, NO_PROJECT_STRIP};
 use crate::app::gx_store::space_switch_restores;
-use crate::app::native_sidebar::flow::{lane_row_id, ungrouped_row_id};
 
 /// How long an empty Space is there before it gets its message box.
 const BOX_DELAY: Duration = Duration::from_millis(300);
 
-/// Which lane of the sidebar each lane of the strip is.
+/// Which project of the sidebar each strip is.
 #[derive(Default)]
 pub(super) struct LaneBook {
     flow: HashMap<LaneId, String>,
     ids: HashMap<String, LaneId>,
-    /// Lanes of an earlier beta, which the window kept for itself, until the sidebar has them.
-    pub(super) old: Vec<OldLane>,
     /// The lanes gone to, the last one last.
     visited: Vec<LaneId>,
     /// The empty message box was put up since the strip had something open.
@@ -36,17 +38,6 @@ pub(super) struct LaneBook {
     /// The window came back from Classic, where another Space may have been picked since, and the
     /// lanes are not read yet.
     pub(super) back: bool,
-}
-
-/// CDXC:Islands 2026-12-23 WHY:
-/// The first beta builds kept lanes in the window's saved layout, made and named there. Each is made once as a lane of the sidebar with its chats in it, under an id worked out from its old one, so a second try makes no second lane.
-#[derive(Clone)]
-pub(super) struct OldLane {
-    pub(super) id: LaneId,
-    pub(super) name: String,
-    pub(super) chats: Vec<SessionKey>,
-    /// The sidebar has the lane; only `chats` are still to go in it.
-    pub(super) made: bool,
 }
 
 impl LaneBook {
@@ -91,16 +82,10 @@ impl GhostexGpuiApp {
 
     /// The lanes of the sidebar changed, or the picked Space did: the strip follows.
     pub(crate) fn islands_follow_lanes(&mut self, cx: &mut Context<Self>) {
-        self.islands_name_lanes(cx);
         let Some((stage, list)) = self.islands.stage.clone().zip(self.gx_store_flow_list()) else {
             return;
         };
-        if let Some(edits) = self.islands_old_lanes(&list) {
-            // The changed list comes back here.
-            self.gx_store_edit_flow_lanes(edits, cx);
-            return;
-        }
-        let (rows, known) = self.islands_rows(&stage, &list, cx);
+        let rows = self.islands_rows(&stage, &list, cx);
         if std::mem::take(&mut self.islands.lanes.back) && space_switch_restores() {
             let focused = stage.read(cx).scene.focused().map(|t| t.content().id);
             let there = |row: &Row| focused.is_some_and(|id| row.contents.contains(&id));
@@ -110,7 +95,7 @@ impl GhostexGpuiApp {
             }
         }
         let stays = std::mem::take(&mut self.islands.lanes.stays);
-        stage.update(cx, |stage, cx| stage.follow(&rows, known, stays, cx));
+        stage.update(cx, |stage, cx| stage.follow(&rows, stays, cx));
         self.islands_put_message_box(cx);
     }
 
@@ -127,17 +112,16 @@ impl GhostexGpuiApp {
         self.islands.lanes.stays &= self.islands_sliding(cx);
     }
 
-    /// The sidebar's lanes with what of each is open here, and every ungrouped chat that is.
+    /// The strips of the sidebar with what of each is open here.
     ///
-    /// CDXC:Islands 2026-12-24 DECISION: User: "my lanes inside the shortpoint profile" (2026-12-23). The strip has the lanes of the picked Space, in the sidebar's order, so up and down, the overview and the lane keys stay in it. Chats and pages without a lane are in the strip at Home only, as the page they approved with Home said ("In other Spaces you no longer swipe into loose chats"); until then they were in every Space.
+    /// CDXC:Islands 2026-12-24 DECISION: User: "my lanes inside the shortpoint profile" (2026-12-23). The strip has the projects of the picked Space, in the sidebar's order, so up and down, the overview and the lane keys stay in it. Chats without a project are in the strip at Home only, as the page they approved with Home said ("In other Spaces you no longer swipe into loose chats"); until then they were in every Space.
     fn islands_rows(
         &mut self,
         stage: &Entity<IslandsStage>,
         list: &FlowList,
         cx: &mut Context<Self>,
-    ) -> (Vec<Row>, Known) {
-        let mut lanes: HashMap<String, Vec<ContentId>> = HashMap::new();
-        let mut loose: HashMap<String, ContentId> = HashMap::new();
+    ) -> Vec<Row> {
+        let mut open: HashMap<String, Vec<ContentId>> = HashMap::new();
         for id in self.islands.contents.ids() {
             let Some(session) = self.islands.contents.key(id) else {
                 continue;
@@ -145,101 +129,97 @@ impl GhostexGpuiApp {
             if self.is_popped_out(id) {
                 continue;
             }
-            match self.gx_store_flow_lane_of(session) {
-                Some(Some(lane)) => lanes.entry(lane).or_default().push(id),
-                Some(None) => {
-                    if let Some(place) = self.gx_store_flow_place(session) {
-                        loose.insert(place.chat.clone(), id);
-                    }
-                }
-                // Nobody can say yet, so it stays where it is.
-                None => {}
+            // When nobody can say yet, it stays where it is.
+            if let Some(lane) = self.gx_store_flow_lane_of(session) {
+                open.entry(lane).or_default().push(id);
             }
         }
-        let mut known = Known::default();
         let scope = self.gx_store_flow_scope().clone();
-        let book = &mut self.islands.lanes;
-        let rows = stage.update(cx, |stage, _| {
-            let strip = &mut stage.scene.lanes;
-            let mut rows = Vec::new();
-            for lane in list.lanes() {
-                let id = book.id_of(&lane.id, strip);
-                if lane.made && !lane.own {
-                    known.made.insert(id);
-                }
-                let here = scope.has(list, &lane.id);
-                if here {
-                    known.lanes.push((id, lane.name.clone().into()));
-                }
-                rows.push(Row {
-                    away: !here,
-                    name: lane.name.clone(),
-                    contents: lanes.remove(&lane.id).unwrap_or_default(),
-                    ..Row::new(id, false)
-                });
-            }
-            let home = list.flow_chats().chain(&list.ghostex_ai);
-            for chat in home.chain(&list.recent).chain(&list.more) {
-                let Some(id) = loose.remove(&chat.id) else {
-                    continue;
-                };
-                let own = strip.place(id).map(|place| place.lane);
-                let own = own.filter(|lane| strip.get(*lane).is_some_and(|lane| lane.ungrouped));
-                let own = own.filter(|lane| rows.iter().all(|row: &Row| row.lane != *lane));
-                rows.push(Row {
-                    contents: vec![id],
-                    ..Row::new(own.unwrap_or_else(|| strip.fresh_id()), true)
-                });
-            }
-            rows
+        let settings = &self.gx_store.sidebar_list.last_inputs.settings;
+        let ai_everywhere = settings.chief_show_on_all_spaces;
+        // First in the sidebar too.
+        let home = [
+            (GHOSTEX_AI_STRIP, "Ghostex AI", ai_everywhere),
+            (NO_PROJECT_STRIP, "No project", false),
+        ];
+        let home = home.map(|(id, name, everywhere)| {
+            let name = ghostex_i18n::tr(name).to_string();
+            (id, name, everywhere || scope.has_home())
         });
-        let mut rows = rows;
+        let projects = list.lanes().map(|lane| {
+            (
+                lane.id.as_str(),
+                lane.name.clone(),
+                scope.has(list, &lane.id),
+            )
+        });
+        let strips = home.into_iter().chain(projects);
+        let book = &mut self.islands.lanes;
+        let mut rows = stage.update(cx, |stage, _| {
+            let strip = &mut stage.scene.lanes;
+            let rows = strips.map(|(lane, name, here)| Row {
+                away: !here,
+                name,
+                contents: open.remove(lane).unwrap_or_default(),
+                ..Row::new(book.id_of(lane, strip), false)
+            });
+            rows.collect::<Vec<_>>()
+        });
         self.put_pages_in_rows(&mut rows, &stage.read(cx).scene.lanes);
         for row in rows.iter_mut().filter(|row| row.ungrouped) {
             row.away = !scope.has_home();
         }
-        (rows, known)
+        rows
     }
 
-    /// What the window is called in Flow: the lane in view, or for an ungrouped chat or page its own
-    /// title. `None` in Classic, which goes by its project.
+    /// What the window is called in Flow: the project of the strip in view. `None` in Classic, which
+    /// goes by its own.
     pub(crate) fn islands_window_name(&self, cx: &App) -> Option<String> {
         let stage = self.islands.stage.as_ref().filter(|_| self.islands_on())?;
-        let stage = stage.read(cx);
-        let name = stage.scene.lanes.current().and_then(|lane| {
-            if !lane.ungrouped {
-                return Some(lane_name(lane));
-            }
-            Some(stage.face(lane.focused()?.content().id)?.title.clone())
-        });
-        Some(name.unwrap_or_default().to_string())
+        let lane = stage.read(cx).scene.lanes.current();
+        Some(lane.map(lane_name).unwrap_or_default().to_string())
+    }
+
+    /// The sessions the strip has, popped out ones too.
+    pub(crate) fn islands_open_sessions(&self) -> impl Iterator<Item = &SessionKey> {
+        let contents = &self.islands.contents;
+        contents.ids().into_iter().filter_map(|id| contents.key(id))
+    }
+
+    /// Goes to the strip of the project `group` is in the sidebar, as it was left. Returns whether
+    /// there was anything to do: something of it is open, and another strip is in view.
+    ///
+    /// CDXC:Islands 2026-12-25 WHY:
+    /// A click on a project folds it in Classic. The page the user approved for one strip per project (Q135) said "Pick a project and its strip comes back the way you left it", so in Flow the click goes there first, and folds like Classic's once it is there or when nothing of it is open.
+    pub(crate) fn islands_go_to_project(&mut self, group: &str, cx: &mut Context<Self>) -> bool {
+        let project = ProjectKey::parse_sidebar_group_id(group).filter(|_| self.islands_on());
+        let lane = project.and_then(|project| self.gx_store_flow_lane_of_project(&project));
+        lane.is_some_and(|lane| self.islands_go_to_strip(&lane, cx))
+    }
+
+    fn islands_go_to_strip(&mut self, lane: &str, cx: &mut Context<Self>) -> bool {
+        let Some((stage, lane)) = self
+            .islands
+            .stage
+            .clone()
+            .zip(self.islands.lanes.lane(lane))
+        else {
+            return false;
+        };
+        let lanes = &stage.read(cx).scene.lanes;
+        let in_view = lanes.current().is_some_and(|current| current.id == lane);
+        let at = lanes.list().iter().position(|open| open.id == lane);
+        let Some(at) = at.filter(|_| !in_view || self.islands_inbox().is_some()) else {
+            return false;
+        };
+        self.islands_act(Action::Lane(at), cx);
+        true
     }
 
     /// The session of the focused island.
     pub(crate) fn islands_focused_session(&self) -> Option<&SessionKey> {
         let focused = self.islands.focused.filter(|_| self.islands_on())?;
         self.islands.contents.key(focused)
-    }
-
-    /// Where the sidebar says the user is while the focused island shows a web page, which is no
-    /// chat; `None` on a chat or a terminal. It stays there while the overview has the keyboard, as
-    /// a chat's does.
-    pub(crate) fn islands_flow_mark(&self, cx: &App) -> Option<FlowMark> {
-        let focused = self.islands.last_focused.filter(|_| self.islands_on())?;
-        if self.islands.contents.key(focused).is_some() {
-            return None;
-        }
-        if self.islands_lone_pages().iter().any(|page| page.focused) {
-            return Some(FlowMark::Page);
-        }
-        let lanes = &self.islands.stage.as_ref()?.read(cx).scene.lanes;
-        let lane = lanes.get(lanes.place(focused)?.lane)?;
-        if let Some(flow) = self.islands.lanes.flow(lane.id) {
-            return Some(FlowMark::Lane(flow.to_string()));
-        }
-        let mut chats = lane.contents();
-        let chat = chats.find_map(|content| self.islands.contents.key(content.id));
-        chat.map(|chat| FlowMark::Chat(chat.to_sidebar_session_id()))
     }
 
     /// The lane a session opens in, when it is not open yet, and the lanes' order with that one.
@@ -253,7 +233,7 @@ impl GhostexGpuiApp {
         let list = self.gx_store_flow_list();
         let mut order = Vec::new();
         if let Some(list) = &list {
-            let (rows, _) = self.islands_rows(&stage, list, cx);
+            let rows = self.islands_rows(&stage, list, cx);
             order.extend(rows.iter().map(|row| row.lane));
             let open = |row: &Row| id.is_some_and(|id| row.contents.contains(&id));
             if let Some(row) = rows.into_iter().find(open) {
@@ -261,7 +241,7 @@ impl GhostexGpuiApp {
             }
         }
         // A session the list doesn't have yet.
-        let lane = self.gx_store_flow_lane_of(session).flatten();
+        let lane = self.gx_store_flow_lane_of(session);
         let book = &mut self.islands.lanes;
         let row = stage.update(cx, |stage, _| {
             let strip = &mut stage.scene.lanes;
@@ -278,146 +258,44 @@ impl GhostexGpuiApp {
         (row, order)
     }
 
-    /// The user did something to a lane in the strip.
-    pub(super) fn islands_lane_asked(&mut self, asked: &LaneAsked, cx: &mut Context<Self>) {
-        match asked {
-            LaneAsked::New(lane, name) => {
-                let (id, edit) = self.flow_new_lane_edit(name);
-                self.islands.lanes.is(*lane, &id);
-                self.gx_store_edit_flow_lanes_with_undo(vec![edit], Some(lane_row_id(&id)), cx);
-            }
-            LaneAsked::Rename(lane, name) => {
-                if let Some(id) = self.islands.lanes.flow(*lane).map(str::to_string) {
-                    self.finish_flow_lane_name(&id, Some(name.clone()), cx);
-                }
-            }
-            LaneAsked::Delete(lane) => {
-                if let Some(id) = self.islands.lanes.flow(*lane).map(str::to_string) {
-                    let beside = Some(lane_row_id(&id));
-                    let edit = FlowEdit::Delete { lane: id };
-                    self.gx_store_edit_flow_lanes_with_undo(vec![edit], beside, cx);
-                }
-            }
-            LaneAsked::Open(lane) => {
-                if let Some(id) = self.islands.lanes.flow(*lane).map(str::to_string) {
-                    let _ = self.go_to_flow_lane(&id, cx);
-                }
-            }
-            LaneAsked::Moved(moved) => self.islands_moved(moved, cx),
-        }
-    }
-
-    /// The user took chats to other lanes in the strip, so they are in those lanes everywhere.
-    fn islands_moved(&mut self, moved: &[ContentId], cx: &mut Context<Self>) {
+    /// The user took chats to other strips, so they are shown under those projects everywhere.
+    pub(super) fn islands_moved(&mut self, moved: &[ContentId], cx: &mut Context<Self>) {
         self.pages_were_moved(moved, cx);
         let Some((stage, list)) = self.islands.stage.clone().zip(self.gx_store_flow_list()) else {
             return;
         };
-        let mut to: Vec<(LaneId, bool, String, Vec<ContentId>)> = Vec::new();
+        let mut to: Vec<(String, Vec<String>)> = Vec::new();
+        let mut beside = None;
         for id in moved {
+            let lanes = &stage.read(cx).scene.lanes;
+            let lane = lanes.place(*id).map(|place| place.lane);
+            let lane = lane.and_then(|lane| self.islands.lanes.flow(lane));
             let session = self.islands.contents.key(*id);
             let place = session.and_then(|session| self.gx_store_flow_place(session));
-            if place.is_some_and(|place| list.is_flow_chat(&place.chat)) {
-                // The chat with Flow is in no lane, and goes back.
-                continue;
-            }
-            let lanes = &stage.read(cx).scene.lanes;
-            let place = lanes.place(*id);
-            let Some(lane) = place.and_then(|place| lanes.get(place.lane)) else {
+            let (Some(lane), Some(session), Some(place)) = (lane, session, place) else {
                 continue;
             };
-            match to
-                .iter_mut()
-                .find(|(known, loose, ..)| *known == lane.id || (*loose && lane.ungrouped))
-            {
-                Some((.., chats)) => chats.push(*id),
-                None => to.push((lane.id, lane.ungrouped, lane.name.clone(), vec![*id])),
+            // Nothing goes in or out of Ghostex AI, as in the sidebar.
+            if [lane, &place.lane].contains(&GHOSTEX_AI_STRIP) || place.lane == lane {
+                continue;
+            }
+            beside = Some(session.to_sidebar_session_id());
+            match to.iter_mut().find(|(known, _)| known == lane) {
+                Some((_, chats)) => chats.push(place.chat.clone()),
+                None => to.push((lane.to_string(), vec![place.chat.clone()])),
             }
         }
-        let mut edits = Vec::new();
-        let mut beside = None;
-        for (lane, ungrouped, name, contents) in to {
-            let flow = match self.islands.lanes.flow(lane) {
-                _ if ungrouped => None,
-                Some(flow) => Some(flow.to_string()),
-                None => {
-                    let (flow, edit) = self.flow_new_lane_edit(&name);
-                    self.islands.lanes.is(lane, &flow);
-                    edits.push(edit);
-                    Some(flow)
-                }
-            };
-            let mut chats = Vec::new();
-            for id in contents {
-                let Some(session) = self.islands.contents.key(id).cloned() else {
-                    continue;
-                };
-                // A chat with nothing in it yet is saved where it is once something is typed.
-                if !self.gx_store_flow_new_chat_goes(&session, flow.as_deref(), cx)
-                    && let Some(place) = self.gx_store_flow_place(&session)
-                {
-                    chats.push(place.chat.clone());
-                }
-            }
-            if !chats.is_empty() {
-                edits.push(list.put_chats(&chats, flow.as_deref()));
-            }
-            beside = Some(flow.map_or_else(ungrouped_row_id, |flow| lane_row_id(&flow)));
-        }
+        let edits = to.iter().map(|(lane, chats)| {
+            let lane = Some(lane.as_str()).filter(|lane| *lane != NO_PROJECT_STRIP);
+            list.put_chats(chats, lane)
+        });
+        let edits = edits.collect::<Vec<_>>();
         self.islands_stay_while(cx, |app, cx| match edits.is_empty() {
-            // The sidebar knows nothing of pages. A lane that had nothing open gets its name and place.
+            // The sidebar knows nothing of pages, and what can't be there goes back.
             true => app.islands_follow_lanes(cx),
             // The pages that go along with a chat still have to.
             false => app.gx_store_edit_flow_lanes_with_undo(edits, beside, cx),
         });
-    }
-
-    /// Makes the lanes an earlier beta kept in the window, with their chats. Those of a computer
-    /// that isn't connected yet follow once it is.
-    fn islands_old_lanes(&mut self, list: &FlowList) -> Option<Vec<FlowEdit>> {
-        let old = std::mem::take(&mut self.islands.lanes.old);
-        let mut edits = Vec::new();
-        // Each new lane comes first in its Space.
-        for mut lane in old.into_iter().rev() {
-            let id = made_lane_id(&format!("beta-{}", lane.id.0));
-            let there = list.lane(&id).is_some();
-            if lane.made && !there {
-                continue;
-            }
-            self.islands.lanes.is(lane.id, &id);
-            let presentation = self.gx_store.core.presentation();
-            let (known, later): (Vec<_>, Vec<_>) = lane
-                .chats
-                .into_iter()
-                .partition(|session| presentation.loaded(&session.machine).is_some());
-            let places = known.iter().filter_map(|session| {
-                let server = &presentation.loaded(&session.machine)?.server_id;
-                let place = self.gx_store_flow_place(session);
-                Some((
-                    flow_chat_ref(server, &session.project_id, &session.session_id),
-                    place.and_then(|place| place.lane.clone()),
-                ))
-            });
-            let places = places.collect::<Vec<_>>();
-            if !there {
-                let home = places.iter().find_map(|(_, lane)| lane.as_deref());
-                edits.push(FlowEdit::New {
-                    lane: Some(id.clone()),
-                    name: Some(lane.name.clone()),
-                    space: home.and_then(|home| self.gx_store_flow_space_of(home)),
-                });
-            }
-            let chats = places.into_iter().map(|(chat, _)| chat);
-            let chats = chats.collect::<Vec<_>>();
-            if !chats.is_empty() {
-                edits.push(list.put_chats(&chats, Some(&id)));
-            }
-            if !later.is_empty() {
-                (lane.made, lane.chats) = (true, later);
-                self.islands.lanes.old.insert(0, lane);
-            }
-        }
-        (!edits.is_empty()).then_some(edits)
     }
 
     /// Notes which lane is in view, for going back to it with its Space.
@@ -481,7 +359,7 @@ impl GhostexGpuiApp {
         let Some((stage, list)) = self.islands.stage.clone().zip(self.gx_store_flow_list()) else {
             return;
         };
-        let (rows, known) = self.islands_rows(&stage, &list, cx);
+        let rows = self.islands_rows(&stage, &list, cx);
         let lanes = &stage.read(cx).scene.lanes;
         let open: Vec<LaneId> = lanes.all().map(|lane| lane.id).collect();
         let there = |row: &&Row| !row.away && open.contains(&row.lane);
@@ -496,12 +374,12 @@ impl GhostexGpuiApp {
         let to = to.or_else(|| current.filter(|id| there.iter().any(|row| row.lane == *id)));
         let to = to.or_else(|| Some(there.first()?.lane));
         if to.is_some() && to == current {
-            stage.update(cx, |stage, cx| stage.follow(&rows, known, false, cx));
+            stage.update(cx, |stage, cx| stage.follow(&rows, false, cx));
             return;
         }
         // Not a new chat for every Space that is only passed on the way to another.
         self.islands.lanes.boxed = true;
-        stage.update(cx, |stage, cx| stage.show_space(&rows, known, to, cx));
+        stage.update(cx, |stage, cx| stage.show_space(&rows, to, cx));
         self.islands_reconcile(cx);
         cx.spawn(async move |app, cx| {
             cx.background_executor().timer(BOX_DELAY).await;
@@ -527,12 +405,12 @@ impl GhostexGpuiApp {
             self.islands.lanes.boxed = false;
         } else if !self.islands.lanes.boxed && self.gx_store_flow_chat_can_start() {
             self.islands.lanes.boxed = true;
-            // A new chat of a Space without lanes is at Home, so going to look at one would lead
+            // A new chat of a Space without projects is at Home, so going to look at one would lead
             // straight there.
             let scope = self.gx_store_flow_scope();
             let list = self.gx_store_flow_list();
             if scope.has_home() || list.is_some_and(|list| !scope.is_empty(&list)) {
-                self.gx_store_start_flow_chat_beside_open(cx);
+                self.gx_store_start_flow_chat(cx);
             }
         }
     }

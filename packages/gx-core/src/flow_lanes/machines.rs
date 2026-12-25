@@ -1,12 +1,13 @@
 //! The list's input from the per-machine lists the Unified sidebar reads, so Flow shows what
 //! Ghostex Classic shows and nothing it hides.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use crate::keys::{MachineId, ProjectKey, SessionKey};
 use crate::presentation_store::PresentationStore;
 use crate::sidebar_view::close_successor::close_project_successor_group_order;
 use crate::sidebar_view::ordering::session_is_snoozed;
+use crate::sidebar_view::projects::build_project_meta;
 use crate::sidebar_view::{
     GroupView, SessionRow, SidebarInputs, SidebarView, SpacesState, OTHER_SPACE_ID,
 };
@@ -15,8 +16,9 @@ use crate::unified_sidebar::{
 };
 
 use super::build::build_flow_list;
+use super::copies::{flow_project_keys, FlowCopies};
 use super::document::{FlowDocument, FlowSpaceRef};
-use super::keys::{flow_chat_ref, flow_project_key, flow_repo_keys, FlowProjectIdentity};
+use super::keys::{flow_chat_ref, FlowProjectIdentity};
 use super::list::{FlowChatInput, FlowInput, FlowLane, FlowList, FlowNewChats, FlowProjectInput};
 use super::project_groups::group_lane_id;
 
@@ -34,6 +36,7 @@ pub fn flow_list<'a>(
     views: impl IntoIterator<Item = (&'a MachineId, &'a SidebarView)>,
     document: &FlowDocument,
     new_chats: &FlowNewChats,
+    copies: FlowCopies,
     now_ms: u64,
 ) -> FlowList {
     let machines: Vec<FlowMachineInput<'_>> = views
@@ -51,7 +54,7 @@ pub fn flow_list<'a>(
         })
         .collect();
     let parking = list_inputs.settings.enable_session_parking;
-    let mut input = flow_input(&machines, document, parking, now_ms);
+    let mut input = flow_input(&machines, document, copies, parking, now_ms);
     if !new_chats.is_empty() {
         for chat in &mut input.chats {
             if let Some(new) = new_chats.get(&chat.id) {
@@ -101,6 +104,25 @@ pub fn flow_lane_projects(store: &PresentationStore, lane: &FlowLane) -> Vec<Pro
     projects
 }
 
+/// The project `project` is a worktree of, as the sidebar puts it under one. A lane's projects name
+/// that one only ([`flow_lane_projects`]). `None` when it is no worktree.
+pub fn flow_worktree_parent(store: &PresentationStore, project: &ProjectKey) -> Option<ProjectKey> {
+    let machine = store.machine(&project.machine)?;
+    let row = machine.loaded()?.project(&project.project_id)?;
+    let domain = machine.domain_projects.get(&project.project_id);
+    let known = row.worktree.is_some() || domain.is_some_and(|row| row.get("worktree").is_some());
+    if !known {
+        return None;
+    }
+    // Only the overlays are read, so the order and the parked set do not matter here.
+    let meta = build_project_meta(machine, &[], &BTreeSet::new());
+    let worktree = meta.overlay(&project.project_id)?.worktree.as_ref()?;
+    Some(ProjectKey {
+        machine: project.machine.clone(),
+        project_id: worktree.parent_project_id.clone(),
+    })
+}
+
 /// The groups of Ghostex Classic's sidebar that make up a lane: its projects, their worktrees and
 /// their session groups, on every computer.
 pub fn flow_lane_groups<'a>(
@@ -126,13 +148,18 @@ pub fn flow_lane_groups<'a>(
 pub fn flow_input(
     machines: &[FlowMachineInput<'_>],
     document: &FlowDocument,
+    copies: FlowCopies,
     parking: bool,
     now_ms: u64,
 ) -> FlowInput {
     let mut input = FlowInput::default();
     let identities: Vec<HashMap<&str, FlowProjectIdentity>> =
         machines.iter().map(identities_of).collect();
-    let repos = flow_repo_keys(identities.iter().flat_map(HashMap::values), document);
+    let in_order = machines.iter().zip(&identities).flat_map(|(machine, of)| {
+        let owners = machine.list.view.groups.iter().filter_map(project_of_group);
+        owners.filter_map(|owner| of.get(owner))
+    });
+    let keys = flow_project_keys(in_order, document, copies);
     // A thread on another computer: its coordinator's computer knows whose it is, its own computer
     // which project it is in (`SessionRow::is_borrowed_thread`).
     let borrowed: HashMap<&SessionKey, &std::sync::Arc<SessionRow>> = machines
@@ -180,9 +207,10 @@ pub fn flow_input(
                 context.is_home || context.is_no_project || context.gbot.is_some()
             });
             input.projects.push(FlowProjectInput {
-                key: identity
-                    .filter(|_| !homeless)
-                    .map(|identity| flow_project_key(identity, &repos)),
+                key: identity.filter(|_| !homeless).and_then(|identity| {
+                    let of = (identity.server_id.as_str(), identity.project_id.as_str());
+                    keys.get(&of).cloned()
+                }),
                 server_id: machine.server_id.clone(),
                 project_id: owner.unwrap_or_default().to_string(),
                 label: identity.map_or_else(

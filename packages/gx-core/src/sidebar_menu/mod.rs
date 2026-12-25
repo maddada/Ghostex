@@ -74,8 +74,8 @@ pub use menus::{FocusedSessionMenuAction, SidebarMenus};
 pub use navigation::{
     more_menu_row_rail_key, ADD_PROJECT_ACTION, COLLAPSE_ALL_ICON, COMMANDS_ACTION,
     EXPAND_ALL_ICON, MENU_PANEL_DEV_SERVERS, MENU_PANEL_EXTENSIONS, MENU_PANEL_HELP,
-    MENU_PANEL_MESSAGE_TYPE, MENU_PANEL_RESOURCES, NEW_COORDINATOR_ACTION,
-    SHOW_ONLY_COMPUTERS_LABEL, SHOW_ONLY_TAGGED_LABEL, UNIFIED_TOGGLE_GROUPS_ACTION,
+    MENU_PANEL_MESSAGE_TYPE, MENU_PANEL_RESOURCES, NEW_COORDINATOR_ACTION, SHOW_ONLY_TAGGED_LABEL,
+    UNIFIED_TOGGLE_GROUPS_ACTION,
 };
 pub use project::{unified_delete_worktree_menu, without_project_rename};
 pub use project_folders::{folder_display_name, project_folder_menu};

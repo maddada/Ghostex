@@ -19,7 +19,6 @@ use gpui::{
 use super::body::Body;
 use super::driver::Driver;
 use super::element::StageElement;
-use super::lanes::{Known, Naming};
 use super::page_bar::{Address, PageAsked, PageFace};
 use super::page_swipe::Asked;
 use super::picture::Pictures;
@@ -81,6 +80,9 @@ pub(crate) struct OtherViewAsked(pub(super) ContentId);
 /// A menu row wants the session in a window of its own.
 pub(crate) struct PopOutAsked(pub(super) ContentId);
 
+/// A menu row wants a new view island beside this one.
+pub(crate) struct NewPaneAsked;
+
 /// The three-dot menu button on a chat island's bar was pressed.
 #[derive(Clone)]
 pub(crate) struct ChatMenuAsked {
@@ -123,15 +125,10 @@ pub(crate) struct IslandsStage {
     faces: HashMap<ContentId, Face>,
     /// With nothing open: a chat is being started.
     pub(super) chat_comes: bool,
-    /// The lane whose name is being typed.
-    pub(super) naming: Option<Naming>,
     /// The page whose address is being typed.
     pub(super) address: Option<Address>,
     /// The page the last swipe began over.
     pub(super) asked: Option<Asked>,
-    pub(super) known: Known,
-    /// The empty lane gone into, until something opens in it.
-    pub(super) opening: Option<LaneId>,
     /// The lanes changed since `StageChanged` last said so.
     changed: bool,
     whereabouts: Option<Whereabouts>,
@@ -165,6 +162,7 @@ impl EventEmitter<KeyboardLeft> for IslandsStage {}
 impl EventEmitter<CloseAsked> for IslandsStage {}
 impl EventEmitter<OtherViewAsked> for IslandsStage {}
 impl EventEmitter<PopOutAsked> for IslandsStage {}
+impl EventEmitter<NewPaneAsked> for IslandsStage {}
 impl EventEmitter<ChatMenuAsked> for IslandsStage {}
 impl EventEmitter<PageAsked> for IslandsStage {}
 impl EventEmitter<AddTabAsked> for IslandsStage {}
@@ -183,11 +181,8 @@ impl IslandsStage {
             pinched: None,
             faces: HashMap::new(),
             chat_comes: true,
-            naming: None,
             address: None,
             asked: None,
-            known: Known::default(),
-            opening: None,
             changed: false,
             whereabouts: None,
             due: None,
@@ -485,14 +480,9 @@ impl IslandsStage {
 
     /// Tells the app when the sessions in view, the focus or the lanes are not what they were.
     pub(super) fn announce(&mut self, cx: &mut Context<Self>) {
-        // Its field is only there in the overview.
-        if !self.scene.in_overview() {
-            self.end_naming(true, cx);
-        }
         let focused = self.scene.focused().map(|tile| tile.content().id);
         let shown = focused.filter(|_| !self.scene.in_overview());
         self.keep_address_of(shown, cx);
-        self.leave_waiting_lanes(cx);
         let mut on_screen = self
             .scene
             .frame()

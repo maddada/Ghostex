@@ -3,17 +3,6 @@
 use super::*;
 use crate::action::Action;
 
-/// Where `Scene::move_to` puts something.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Destination {
-    /// One of the user's, right of the island that has the focus there. It may have nothing open
-    /// yet.
-    Lane(LaneId),
-    NewLane,
-    /// Out of its lane: each of its chats is one of its own from then on.
-    Ungrouped,
-}
-
 impl Scene {
     /// Returns false when there was nothing to do.
     pub fn act(&mut self, action: Action) -> bool {
@@ -110,67 +99,21 @@ impl Scene {
         changed
     }
 
-    /// One more lane for the overview, under the user's others, which comes into view. It has
-    /// nothing in it and is gone again once the overview is left.
-    pub fn new_lane(&mut self) -> LaneId {
-        let mut lane = Lane::new(self.lanes.fresh_id());
-        lane.waits = true;
-        let id = lane.id;
-        self.unfocused = false;
-        self.add_lane(lane);
-        self.relayout(true);
-        let at = self.lanes.index(id).unwrap_or_default();
-        self.go_lane(at as i32);
-        id
-    }
-
-    /// Takes lanes out that wait for something to open in them.
-    pub fn drop_waiting(&mut self, which: impl Fn(LaneId) -> bool) -> bool {
-        let waits = |l: &Lane| l.waits && which(l.id);
-        if self.drag.is_some() || !self.lanes.list().iter().any(waits) {
-            return false;
-        }
-        for lane in self.lanes.list_mut().iter_mut().filter(|l| waits(l)) {
-            lane.waits = false;
-        }
-        self.finish_swipe();
-        self.tidy();
-        self.relayout(true);
-        true
-    }
-
-    /// Whether it can get a lane of its own outside the user's lanes: not what has one already.
-    pub fn can_ungroup(&self, source: DragSource) -> bool {
-        let (DragSource::Tile(id) | DragSource::Tab(id, _)) = source;
-        self.lanes.lane_of(id).is_some_and(|lane| {
-            let tabs = lane.tile(id).map_or(0, |tile| tile.tabs.len());
-            let all = matches!(source, DragSource::Tile(_)) || tabs == 1;
-            !lane.ungrouped || !all || lane.tiles().count() > 1
-        })
-    }
-
-    /// Puts an island, or one of its tabs, somewhere else. The view stays where it is, or goes
-    /// along when that was all there was in it.
-    pub fn move_to(&mut self, source: DragSource, to: Destination) -> bool {
+    /// Puts an island, or one of its tabs, in another lane, right of the island that has the focus
+    /// there. It may have nothing open yet. The view stays where it is, or goes along when that was
+    /// all there was in it.
+    pub fn move_to(&mut self, source: DragSource, to: LaneId) -> bool {
         let (DragSource::Tile(id) | DragSource::Tab(id, _)) = source;
         let Some(from) = self.lanes.lane_of(id) else {
             return false;
         };
-        let possible = match to {
-            Destination::Lane(to) => {
-                from.id != to && self.lanes.get(to).is_none_or(|l| !l.ungrouped)
-            }
-            Destination::NewLane => true,
-            Destination::Ungrouped => self.can_ungroup(source),
-        };
+        let possible = from.id != to && self.lanes.get(to).is_none_or(|l| !l.ungrouped);
         if self.drag.is_some() || !possible {
             return false;
         }
         let from = from.id;
         let in_view = self.lanes.current().is_some_and(|l| l.id == from);
-        if let Destination::Lane(to) = to {
-            self.recall(|l| l.id == to);
-        }
+        self.recall(|l| l.id == to);
         // In the overview it flies over; otherwise it goes out of sight and fades where it was.
         let over = self.in_overview();
         let frame = self.frame();
@@ -190,57 +133,29 @@ impl Scene {
 
     /// Takes something out of its lane and puts it there. Returns the island it is in now, the
     /// first one when it is several. `seen` is where on the stage its way starts.
-    pub(crate) fn put(
-        &mut self,
-        source: DragSource,
-        to: Destination,
-        seen: Option<Rect>,
-    ) -> Option<TileId> {
+    fn put(&mut self, source: DragSource, to: LaneId, seen: Option<Rect>) -> Option<TileId> {
         self.note_left(&self.contents_of(source));
         let (tile, _) = self.take(source)?;
-        let new = match to {
-            Destination::Ungrouped => {
-                let mut tabs = tile.tabs;
-                // The one that showed comes first.
-                tabs.rotate_left(tile.active);
-                let mut first = None;
-                for tab in tabs {
-                    self.moved.push(tab.content.id);
-                    let lane = Lane::ungrouped(self.lanes.fresh_id(), tab.content);
-                    first = first.or(lane.focused().map(|t| (lane.id, t.id)));
-                    self.add_lane(lane);
-                }
-                first
-            }
-            Destination::Lane(_) | Destination::NewLane => {
-                let to = match to {
-                    Destination::Lane(to) => to,
-                    _ => self.lanes.fresh_id(),
-                };
-                if self.lanes.get(to).is_none() {
-                    self.add_lane(Lane::new(to));
-                }
-                let id = tile.id;
-                self.moved.extend(tile.tabs.iter().map(|t| t.content.id));
-                self.tiles.remove(&id);
-                let lane = self.lanes.get_mut(to)?;
-                let at = if lane.columns.is_empty() {
-                    0
-                } else {
-                    lane.focus.col + 1
-                };
-                let tile = Tile { share: 1.0, ..tile };
-                lane.columns
-                    .insert(at, Column::new(vec![tile], Width::Auto));
-                lane.focus = Focus { col: at, tile: 0 };
-                Some((to, id))
-            }
+        if self.lanes.get(to).is_none() {
+            self.add_lane(Lane::new(to));
+        }
+        let id = tile.id;
+        self.moved.extend(tile.tabs.iter().map(|t| t.content.id));
+        self.tiles.remove(&id);
+        let lane = self.lanes.get_mut(to)?;
+        let at = if lane.columns.is_empty() {
+            0
+        } else {
+            lane.focus.col + 1
         };
+        let tile = Tile { share: 1.0, ..tile };
+        lane.columns
+            .insert(at, Column::new(vec![tile], Width::Auto));
+        lane.focus = Focus { col: at, tile: 0 };
         self.tidy();
         self.relayout(true);
-        let (lane, id) = new?;
         if let Some(seen) = seen {
-            self.grow_from(id, lane, seen);
+            self.grow_from(id, to, seen);
             self.relayout(true);
         }
         Some(id)
@@ -328,7 +243,6 @@ impl Scene {
             lane.columns
                 .insert(at, Column::new(vec![tile], Width::Auto));
             lane.focus = Focus { col: at, tile: 0 };
-            lane.waits = false;
         }
         let at = self.lanes.index(id).unwrap_or_default();
         self.go_lane(at as i32);
@@ -561,9 +475,8 @@ impl Scene {
                 lane.focus.col = col;
             }
             lane.clamp_focus();
-            lane.waits &= lane.is_empty();
         }
-        let gone = |l: &&Lane| l.is_empty() && !l.waits;
+        let gone = |l: &&Lane| l.is_empty();
         while let Some(id) = self.lanes.list().iter().find(gone).map(|l| l.id) {
             self.lanes.remove(id);
         }

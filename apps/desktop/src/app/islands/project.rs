@@ -69,6 +69,20 @@ impl GhostexGpuiApp {
         gpui_project_snapshot_from_sidebar_contract_value(&payload).ok()
     }
 
+    /// The project of the strip in view: its own, else the one of what is open in it.
+    pub(crate) fn islands_project_in_view(&self, cx: &App) -> Option<ProjectKey> {
+        let stage = self.islands.stage.as_ref()?.read(cx);
+        let lane = stage.scene.lanes.current()?;
+        self.islands_own_project(lane)
+            .or_else(|| self.islands_lane_project(lane))
+    }
+
+    fn islands_own_project(&self, lane: &Lane) -> Option<ProjectKey> {
+        let list = self.gx_store_flow_list()?;
+        let lane = list.lane(self.islands.lanes.flow(lane.id)?)?;
+        self.gx_store_flow_lane_project(lane)
+    }
+
     /// The project of the chat or terminal the user is in or was in last in this lane, else of the
     /// one its focused page or view was opened from, else of any other in it, else the lane's own.
     fn islands_lane_project(&self, lane: &Lane) -> Option<ProjectKey> {
@@ -82,11 +96,7 @@ impl GhostexGpuiApp {
         let mut chats = last.into_iter().chain(from).filter(here).chain(open);
         let chat = chats.find_map(|id| contents.key(id));
         chat.map(SessionKey::project_key)
-            .or_else(|| {
-                let list = self.gx_store_flow_list()?;
-                let lane = list.lane(self.islands.lanes.flow(lane.id)?)?;
-                self.gx_store_flow_lane_project(lane)
-            })
+            .or_else(|| self.islands_own_project(lane))
             .or_else(|| Some(contents.key(from?)?.project_key()))
     }
 }

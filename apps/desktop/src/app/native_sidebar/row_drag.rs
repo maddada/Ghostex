@@ -27,17 +27,11 @@ pub(crate) enum RowDragIdentity {
     Session {
         session: Arc<NativeSidebarSession>,
     },
-    /// A lane of Ghostex Flow's list (flow/lane_header.rs).
+    /// A line of its own in the list (own_line.rs).
     #[cfg_attr(ghostex_web, allow(dead_code))]
     Lane {
         /// `None` for a chat on a line of its own in Ghostex Classic (own_line.rs).
         tile: Option<LaneTile>,
-    },
-    /// A web page of that list (flow/page_row.rs).
-    #[cfg(not(ghostex_web))]
-    Page {
-        image: Option<crate::app::model::BrowserFaviconImage>,
-        fetch: Option<crate::app::model::BrowserFaviconFetchSource>,
     },
 }
 
@@ -160,28 +154,6 @@ impl RowDragPreview {
                     )
                     .into_any_element(),
                 }),
-            #[cfg(not(ghostex_web))]
-            RowDragIdentity::Page { image, fetch } => row
-                .h(px(super::session_list::SESSION_HEIGHT * scale))
-                .pl(px(super::flow::PAGE_INDENT * scale))
-                .pr(px(6.0 * scale))
-                .gap(px(6.0 * scale))
-                .rounded(px(DRAG_GHOST_RADIUS * scale))
-                .bg(session_backing)
-                .opacity(opacity)
-                .child(
-                    div()
-                        .size(px(15.0 * scale))
-                        .flex_shrink_0()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(browser_favicon_element(
-                            super::flow::PAGE_ICON * scale,
-                            image.as_ref(),
-                            fetch.as_ref(),
-                        )),
-                ),
         };
         // GPUI draws the preview with its origin at the pointer minus the grab offset, so a row with
         // no padding around it sits exactly where it was grabbed.

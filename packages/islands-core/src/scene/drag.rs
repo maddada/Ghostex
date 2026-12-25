@@ -11,21 +11,14 @@ pub enum DragSource {
     Tab(TileId, usize),
 }
 
-/// Where a dragged thing would land.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum DropAt {
-    Lane(LaneId, Drop),
-    NewLane,
-    Ungrouped,
-}
-
 pub(crate) struct Drag {
     source: DragSource,
     start: Point,
     pos: Point,
     /// The pointer moved far enough to mean it.
     pub(crate) active: bool,
-    pub(crate) drop: Option<DropAt>,
+    /// Where it would land.
+    pub(crate) drop: Option<(LaneId, Drop)>,
     pub(crate) lift: Spring,
 }
 
@@ -174,8 +167,8 @@ impl Scene {
             return false;
         }
         let from = self.lifted_rect(&d).unwrap_or(ghost_rect(&d));
-        if let Some(at) = d.drop {
-            self.land(d.source, at, from);
+        if let Some((to, drop)) = d.drop {
+            self.land(d.source, to, drop, from);
         } else {
             self.put_back(&d);
         }
@@ -200,17 +193,14 @@ impl Scene {
         })
     }
 
-    fn drop_at(&self, pos: Point) -> Option<DropAt> {
+    fn drop_at(&self, pos: Point) -> Option<(LaneId, Drop)> {
         if pos.x < self.view.x - 4.0 {
             return None;
         }
         let over = self.in_overview();
         let l = if over {
             // The lane under the pointer; its name counts as part of it.
-            match self.lane_at(pos) {
-                Some(id) => self.lanes.get(id)?,
-                None => return self.drop_beside_lanes(pos),
-            }
+            self.lanes.get(self.lane_at(pos)?)?
         } else {
             // Beside an ungrouped chat there are only the pages opened from it.
             let own = self.drag.as_ref().map(|d| match d.source {
@@ -219,7 +209,7 @@ impl Scene {
             let own = |l: &Lane| own.is_some_and(|id| l.tile(id).is_some());
             self.lanes.current().filter(|l| !l.ungrouped || own(l))?
         };
-        let at = |drop| Some(DropAt::Lane(l.id, drop));
+        let at = |drop| Some((l.id, drop));
         let skip = self.drag.as_ref().and_then(|d| d.lifted_tile());
         // Hit testing uses the row without the opening, so the opening never moves things from
         // under the pointer and back.
@@ -278,31 +268,7 @@ impl Scene {
         None
     }
 
-    /// Where a thing lands that is let go over none of the user's lanes.
-    fn drop_beside_lanes(&self, pos: Point) -> Option<DropAt> {
-        let button = self.new_lane_button();
-        if button.contains(pos) {
-            return Some(DropAt::NewLane);
-        }
-        let source = self.drag.as_ref()?.source;
-        (pos.y > button.bottom() && self.can_ungroup(source)).then_some(DropAt::Ungrouped)
-    }
-
-    fn land(&mut self, source: DragSource, at: DropAt, from_rect: Rect) {
-        let (to, drop) = match at {
-            DropAt::Lane(to, drop) => (to, drop),
-            DropAt::NewLane | DropAt::Ungrouped => {
-                let to = if at == DropAt::NewLane {
-                    Destination::NewLane
-                } else {
-                    Destination::Ungrouped
-                };
-                if let Some(id) = self.put(source, to, Some(from_rect)) {
-                    self.focus_tile(id);
-                }
-                return;
-            }
-        };
+    fn land(&mut self, source: DragSource, to: LaneId, drop: Drop, from_rect: Rect) {
         let (DragSource::Tile(was) | DragSource::Tab(was, _)) = source;
         let away = self.lanes.lane_of(was).is_some_and(|l| l.id != to);
         if away {

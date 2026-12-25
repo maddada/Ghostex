@@ -28,7 +28,7 @@ pub(super) struct Look {
 
 #[derive(Clone)]
 pub(super) enum Mark {
-    /// A coordinator's crown, gold for the one that leads its lane or project.
+    /// A coordinator's crown, gold for the one that leads its project.
     Crown {
         leads: bool,
     },
@@ -43,7 +43,6 @@ fn moment(at: Option<&str>) -> i64 {
 impl GhostexGpuiApp {
     pub(super) fn hey_ghostex_chats(&self) -> (Vec<Target>, HashMap<String, Look>) {
         let now = chrono::Utc::now().timestamp_millis().max(0) as u64;
-        let lanes = self.gx_store_flow_lane_names();
         let projects = self.gx_store_capture_targets(now);
         let titles: HashMap<String, String> = projects
             .iter()
@@ -57,27 +56,18 @@ impl GhostexGpuiApp {
                     continue;
                 };
                 let id = session.sidebar_session_id;
-                let (lane, leads) = match lanes.get(&id) {
-                    Some((lane, leads)) => (Some(lane.clone()), *leads),
-                    None => (None, false),
-                };
                 let parent = session.parent.and_then(|parent| titles.get(&parent));
-                let place = match (&lane, parent) {
-                    (Some(lane), _) if leads => format!("Leads the {lane} lane"),
-                    (Some(lane), _) if session.coordinator => {
-                        format!("Coordinator in the {lane} lane")
-                    }
-                    (None, _) if session.main_coordinator => format!("Leads {}", project.title),
-                    (None, _) if session.coordinator => format!("Coordinator in {}", project.title),
-                    (_, Some(parent)) => format!("Worker of {parent}"),
-                    (Some(lane), None) => format!("In the {lane} lane"),
-                    (None, None) => format!("In {}", project.title),
+                let place = match parent {
+                    _ if session.main_coordinator => format!("Leads {}", project.title),
+                    _ if session.coordinator => format!("Coordinator in {}", project.title),
+                    Some(parent) => format!("Worker of {parent}"),
+                    None => format!("In {}", project.title),
                 };
                 let look = Look {
                     place,
-                    mark: if session.coordinator || leads {
+                    mark: if session.coordinator {
                         Mark::Crown {
-                            leads: leads || (lane.is_none() && session.main_coordinator),
+                            leads: session.main_coordinator,
                         }
                     } else {
                         Mark::Agent(agent)
@@ -92,8 +82,8 @@ impl GhostexGpuiApp {
                     computer: project.machine.clone(),
                     coordinator: session.coordinator,
                     main: session.main_coordinator,
-                    lane,
-                    leads,
+                    lane: None,
+                    leads: false,
                 };
                 let used = moment(session.last_interaction_at.as_deref());
                 chats.push(((!look.running, -used), target, look));
