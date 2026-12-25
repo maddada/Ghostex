@@ -226,6 +226,12 @@ pub(crate) fn is_computer_link_path(path: &str) -> bool {
 fn is_door_call(path: &str, params: &Value) -> bool {
     match path {
         "/api/remotePairingCode" => params.get("openTunnel").and_then(Value::as_bool) == Some(true),
+        // Settings > Cloud Boxes: the daily limit, which gxserver raises for the owner alone
+        // (server/src/cloud_boxes/runs/raise.rs).
+        "/api/cloudBoxes" => {
+            params.get("action").and_then(Value::as_str) == Some("runLimit")
+                && params.get("raise") == Some(&Value::Bool(true))
+        }
         "/api/approveApprovalRequest"
         | "/api/removePairedDevice"
         | "/api/signComputerConnectBack"
@@ -274,6 +280,24 @@ fn is_door_call(path: &str, params: &Value) -> bool {
     }
 }
 
+/// A call that may start one of the user's cloud boxes for a chat: gxserver starts it at once for the
+/// owner's click, and counts it toward the daily limit, or asks first, for anyone else
+/// (server/src/cloud_boxes/runs/chat_boxes.rs). A message or a new chat never waits for this app to
+/// become an owner, so without that it goes as every other call does.
+fn may_start_cloud_box(path: &str, params: &Value) -> bool {
+    let is = |key: &str, names: &[&str]| {
+        params
+            .get(key)
+            .and_then(Value::as_str)
+            .is_some_and(|name| names.contains(&name))
+    };
+    match path {
+        "/api/cloudBoxes" => is("action", &["create", "resume"]),
+        "/api/gbots" => is("op", &["newChat", "openMain", "clearMain"]),
+        _ => false,
+    }
+}
+
 /// Why a background retry didn't reach a computer this app doesn't manage. Never shown by itself:
 /// the user's own click asks there and says where to approve.
 pub(crate) const NOT_OWNER_IN_BACKGROUND: &str =
@@ -312,6 +336,9 @@ fn door_token_for(
             .strip_prefix("/api/computers/")
             .and_then(|p| p.strip_suffix("/relay/api/coordinatorBoard"))
             .is_some_and(|sid| !sid.is_empty() && !sid.contains('/'));
+    if may_start_cloud_box(path, params) {
+        return quiet_owner_session(transport).map(Ok);
+    }
     if !linked_board && !is_door_call(path, params) {
         return None;
     }
