@@ -4,7 +4,7 @@
 //!
 //! These run before the app's own handlers (render/root_actions.rs).
 
-use ghostex_islands_core::Action;
+use ghostex_islands_core::{Action, ContentId};
 use gpui::{Context, Div, InteractiveElement as _, KeyDownEvent, Window};
 
 use super::page_bar::PageWish;
@@ -133,6 +133,14 @@ impl GhostexGpuiApp {
     /// The key of Classic's Commands pane: the terminal of this strip that was used last, or a new
     /// one.
     pub(super) fn islands_terminal(&mut self, cx: &mut Context<Self>) {
+        match self.strip_terminals(cx).first() {
+            Some(last) => self.islands_go_to(*last, cx),
+            None => self.islands_new_terminal(cx),
+        }
+    }
+
+    /// The terminals of the strip in view, the newest first.
+    pub(super) fn strip_terminals(&mut self, cx: &mut Context<Self>) -> Vec<ContentId> {
         let stage = self.islands_stage(cx);
         let lanes = &stage.read(cx).scene.lanes;
         let open = lanes.current().into_iter().flat_map(|lane| lane.contents());
@@ -143,16 +151,17 @@ impl GhostexGpuiApp {
             let session = self.islands.contents.key(content.id);
             session.is_some_and(|session| self.session_chat_agent(session).is_none())
         });
-        let last = open.map(|content| content.id).max();
-        match last {
-            Some(last) => {
-                self.islands_uncover();
-                stage.update(cx, |stage, cx| stage.focus_content(last, cx));
-                self.islands_reconcile(cx);
-                self.islands_hand_over_keyboard();
-            }
-            None => self.islands_new_terminal(cx),
-        }
+        let mut open = open.map(|content| content.id).collect::<Vec<_>>();
+        open.sort_by(|one, other| other.cmp(one));
+        open
+    }
+
+    pub(super) fn islands_go_to(&mut self, content: ContentId, cx: &mut Context<Self>) {
+        self.islands_uncover();
+        let stage = self.islands_stage(cx);
+        stage.update(cx, |stage, cx| stage.focus_content(content, cx));
+        self.islands_reconcile(cx);
+        self.islands_hand_over_keyboard();
     }
 
     pub(crate) fn with_islands_keys(&self, root: Div, cx: &mut Context<Self>) -> Div {

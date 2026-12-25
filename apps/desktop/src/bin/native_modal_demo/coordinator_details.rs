@@ -42,6 +42,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 eprintln!("save overrides: {overrides:?}");
                 reply.finish(Ok(()), cx);
             }
+            CoordinatorDetailsModalCommand::RetryLoad => eprintln!("retry"),
             CoordinatorDetailsModalCommand::Cancel => eprintln!("cancel"),
         }
         cx.quit();
@@ -66,6 +67,9 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
             .starts_with("overrides")
             .then(|| Ok(super::new_coordinator_demo::demo_guide())),
         on_playbook: demo.state == "overrides-playbook",
+        loaded: true,
+        fresh_synced: true,
+        remote_computer_name: None,
         palette: demo.palette,
     };
     let open_view = demo.state == "overrides-view";
