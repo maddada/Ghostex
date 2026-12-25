@@ -85,16 +85,21 @@ pub(crate) struct GhostexGpuiApp {
     pub(crate) settings_window: Option<crate::app::native_app_modal_lifecycle::NativeAppModal>,
     /// The Git menu the header's Git button opens, as the desktop's titlebar holds it (`gx_store/git/hud.rs` writes it).
     pub(crate) titlebar_git_menu_state: Option<crate::app::model::GpuiTitlebarGitMenuState>,
-    /// The Changes view (the desktop's `app/native_changes/`), drawn beside the chat while
-    /// `changes_open` (`web_host/changes.rs`).
+    /// The Changes view (the desktop's `app/native_changes/`), a view of the side panel
+    /// (`web_host/changes.rs`).
     pub(crate) native_changes: Option<Entity<crate::app::native_changes::ChangesView>>,
     pub(crate) native_changes_preset: Option<crate::app::native_changes::ChangesPreset>,
-    pub(crate) changes_open: bool,
-    /// The Beads view (the desktop's `app/native_beads/`), drawn beside the chat while
-    /// `beads_open` (`web_host/beads.rs`).
+    /// The Beads view (the desktop's `app/native_beads/`), a view of the side panel
+    /// (`web_host/beads.rs`).
     pub(crate) native_beads: Option<Entity<crate::app::native_beads::BeadsView>>,
-    pub(crate) beads_open: bool,
-    pub(crate) beads_width: f32,
+    /// Each project's side panel: its open views and the one on screen (`web_host/side_panel.rs`).
+    pub(crate) side_panels: crate::app::web_host::side_panel::WebSidePanels,
+    /// Whether the side panel's picker has the keyboard, under the desktop's name so its picker file compiles unchanged.
+    pub(crate) shell_focus: crate::app::model::ShellFocusTarget,
+    pub(crate) view_picker_focus_pending: bool,
+    pub(crate) view_picker_scroll: gpui::ScrollHandle,
+    /// Extensions are installed on the computer's disk, so the page offers none of their views.
+    pub(crate) extensions_snapshot: crate::app::model::WebExtensionsSnapshot,
     /// The Inbox (the desktop's `app/native_inbox/`), drawn in the work area while `inbox_open`
     /// (`web_host/inbox.rs`).
     pub(crate) inbox_takeover: Option<Entity<crate::app::native_inbox::InboxPage>>,
@@ -113,7 +118,6 @@ pub(crate) struct GhostexGpuiApp {
     pub(crate) native_kanban_shown: bool,
     /// The side chat drawn beside the chat (`web_host/side_chat.rs`), opened by `openSideChat`.
     pub(crate) side_chat_open: Option<ghostex_gx_core::SessionKey>,
-    pub(crate) changes_width: f32,
     /// Export's Reveal path; an export never lands on a page's disk, so it stays empty.
     pub(crate) pending_export_transcript_reveal_path: Option<String>,
     /// The agents a worktree or New Thread dialog offers (the HUD's `agents`).
@@ -176,10 +180,12 @@ impl GhostexGpuiApp {
             native_chats: HashMap::new(),
             native_changes: None,
             native_changes_preset: None,
-            changes_open: false,
             native_beads: None,
-            beads_open: false,
-            beads_width: 980.0,
+            side_panels: Default::default(),
+            shell_focus: Default::default(),
+            view_picker_focus_pending: false,
+            view_picker_scroll: Default::default(),
+            extensions_snapshot: Default::default(),
             inbox_takeover: None,
             inbox_open: false,
             storage_takeover: None,
@@ -189,7 +195,6 @@ impl GhostexGpuiApp {
             native_kanban: Default::default(),
             native_kanban_shown: false,
             side_chat_open: None,
-            changes_width: 620.0,
             chat_presentations: HashMap::new(),
             terminals: HashMap::new(),
             show_terminal: false,

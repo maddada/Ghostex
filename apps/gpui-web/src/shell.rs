@@ -2,7 +2,7 @@
 //!
 //! CDXC:WebGpui 2026-12-08 DECISION: User: "make the web build draw just like the dekstop app in terms of the layout of stuff please so we can use it for testing later". The page draws the desktop's frame with the desktop's own pieces (helpers/work_area_frame.rs, element/work_area_frame.rs, native_sidebar/host.rs, app/sidebar_rail/), so a change to the card, the gutter or the sidebar's forms shows here the same way; what still differs is listed in apps/gpui-web/README.md (Known gaps).
 //!
-//! CDXC:WebGpui 2026-09-22 DECISION: User: "just disable some buttons that don't apply for the web version (show them in ui but disabled)", and earlier "you can hide the stuff like Code/Docs/Automate in the web version". So Start, Open, Commit, the more menu and the panel toggles are drawn where the desktop draws them and do nothing, and the view tabs other than Agents are not drawn at all.
+//! CDXC:WebGpui 2026-09-22 DECISION: User: "just disable some buttons that don't apply for the web version (show them in ui but disabled)", and earlier "you can hide the stuff like Code/Docs/Automate in the web version". So Start, Open, Commit, the more menu and the bottom panel toggle are drawn where the desktop draws them and do nothing (the side panel's opens Changes and Beads: web_host/side_panel.rs), and the view tabs other than Agents are not drawn at all.
 use gpui::{
     AnyElement, Context, Hsla, IntoElement, Render, SharedString, Window, div, prelude::*, px, rgb,
 };
@@ -153,9 +153,7 @@ impl GhostexGpuiApp {
                 TITLEBAR_ICON_PANEL_BOTTOM,
                 None,
             ))
-            .child(self.render_web_beads_button(cx))
-            .child(self.render_web_changes_button(cx))
-            .child(self.render_web_privacy_button(cx))
+            .child(self.render_web_side_panel_button(cx))
             .into_any_element()
     }
 
@@ -337,63 +335,6 @@ impl GhostexGpuiApp {
                 .on_prepaint(move |painted, _, _| bounds.set(painted))
                 .into_any_element(),
         )
-    }
-
-    /// The right-panel button shows and hides the Changes view beside the chat; the page has no
-    /// view panel, so this panel is where the desktop's Changes tab lives here.
-    fn render_web_changes_button(&self, cx: &mut Context<Self>) -> AnyElement {
-        let text = titlebar_active_text_color();
-        let open = self.changes_open;
-        div()
-            .id("web-header-panel-right")
-            .size(px(TITLEBAR_CONTROL_HEIGHT))
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .rounded(px(6.0))
-            .cursor_pointer()
-            .when(open, |button| button.bg(titlebar_popup_menu_hover_color()))
-            .hover(|button| button.bg(titlebar_popup_menu_hover_color()))
-            .child(titlebar_svg_icon(TITLEBAR_ICON_PANEL_RIGHT, 16.0, text))
-            .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(if open {
-                    "Hide Changes"
-                } else {
-                    "Show Changes"
-                })
-                .build(window, cx)
-            })
-            .on_click(cx.listener(|app, _, _, cx| app.web_toggle_changes(cx)))
-            .into_any_element()
-    }
-
-    /// The Beads button shows and hides the Beads view beside the chat, as Changes does.
-    fn render_web_beads_button(&self, cx: &mut Context<Self>) -> AnyElement {
-        let text = titlebar_active_text_color();
-        let open = self.beads_open;
-        div()
-            .id("web-header-beads")
-            .size(px(TITLEBAR_CONTROL_HEIGHT))
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .rounded(px(6.0))
-            .cursor_pointer()
-            .when(open, |button| button.bg(titlebar_popup_menu_hover_color()))
-            .hover(|button| button.bg(titlebar_popup_menu_hover_color()))
-            .child(titlebar_svg_icon("titlebar/route.svg", 16.0, text))
-            .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(if open {
-                    "Hide Beads"
-                } else {
-                    "Show Beads"
-                })
-                .build(window, cx)
-            })
-            .on_click(cx.listener(|app, _, _, cx| app.web_toggle_beads(cx)))
-            .into_any_element()
     }
 
     /// Commit opens the Git menu, as the desktop's Commit split button's main half does (`CDXC:Git 2026-09-20`).
@@ -620,8 +561,7 @@ impl Render for GhostexGpuiApp {
             });
         }
         let header = self.render_workarea_header(cx);
-        let changes = self.render_web_changes_panel(window, cx);
-        let beads = self.render_web_beads_panel(window, cx);
+        let side_panel = self.render_web_side_panel(window, cx);
         let inbox = self.render_web_inbox_page(window, cx);
         let storage = self.render_web_storage_page(window, cx);
         let media_gen = self.render_web_media_gen_page(window, cx);
@@ -685,8 +625,7 @@ impl Render for GhostexGpuiApp {
                                 .text_color(rgb(0x8a8a8a))
                                 .child(status.unwrap_or_else(|| "Select a session".to_string())),
                         })
-                        .children(beads)
-                        .children(changes)
+                        .children(side_panel)
                         .children(side_chat),
                 )
                 .children(terminal_bar)
@@ -729,7 +668,9 @@ impl Render for GhostexGpuiApp {
                 },
             ))
             .on_key_down(cx.listener(|app, event: &gpui::KeyDownEvent, window, cx| {
-                if app.handle_web_switch_request_key_down(event, cx) {
+                let picked = app.root_action_focus_handle.is_focused(window)
+                    && app.open_view_from_view_picker_keystroke(&event.keystroke, window, cx);
+                if picked || app.handle_web_switch_request_key_down(event, cx) {
                     window.prevent_default();
                     cx.stop_propagation();
                 }
@@ -812,7 +753,6 @@ impl Render for GhostexGpuiApp {
                     .children(floating_sidebar),
             )
             .children(self.render_web_git_menu(cx))
-            .children(self.render_web_privacy_dialog(cx))
             .children(self.render_web_toasts())
             .into_any_element()
     }
