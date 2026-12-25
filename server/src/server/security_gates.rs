@@ -453,7 +453,7 @@ const SESSION_EVENT_ROUTES: &[&str] = &[
 ///
 /// CDXC:Security 2026-11-30 WHY:
 /// These routes write to the session the request names: a hook event sets which conversation and transcript the session has (a wake then opens that conversation) and may settle a question or an approval it waits on, an activity event sets what the session is doing and marks its attention seen, and a title event names it. They say what a session's own agent did, so a session's token posts them for that session only, the rule `/api/agentChatChannel` has for a session's chat channel. The agents' hook programs post with the token file and Ghostex's own apps with the user's devices, neither of which is a session's token, and gxserver's own watchers call the handlers directly, so all of those post as before.
-/// SEE-ALSO: server/src/server/route_http/agents.rs (the routes, and the chat channel's rule), server/src/agent_hooks/notify_runtime.rs (the hook program's post), server/src/acp/host.rs (a Native chat's host, which posts for its own session).
+/// SEE-ALSO: server/src/server/route_http/agents.rs (the routes, and the chat channel's rule), server/src/agent_hooks/notify_runtime.rs (the hook program's post), server/src/acp/host/ (a Native chat's host, which posts for its own session).
 fn other_session_event_refused(caller: &Principal, endpoint_path: &str, body: &Value) -> bool {
     let Principal::Session {
         project_id: own_project,

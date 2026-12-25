@@ -479,10 +479,10 @@ const NAMED_TOOLS: &[&str] = &[
     "Muse Code",
     "web_fetch",
     "web_search",
-    // The ACP kinds the host names a call by when it has no name (acp/host.rs).
+    // The ACP kinds the host names a call by when it has no name (acp/host/).
     "execute",
     "delete",
-    // A question that carries no questions, stored as an approval (acp/host.rs).
+    // A question that carries no questions, stored as an approval (acp/host/).
     "AskUserQuestion",
 ];
 
