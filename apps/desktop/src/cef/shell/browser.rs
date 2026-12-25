@@ -1410,6 +1410,20 @@ impl Drop for CefBrowser {
                 return;
             }
         }
+        #[cfg(target_os = "linux")]
+        if let Some(host) = self.browser.borrow().host() {
+            let native_view = platform::native_view_ptr(host.window_handle());
+            unregister_native_view_browser(native_view);
+            platform::release_native_view(native_view);
+            begin_linux_deferred_close(
+                self.browser.borrow().clone(),
+                self._client.take(),
+                self._request_context.clone(),
+                native_view,
+            );
+            return;
+        }
+        #[cfg(not(target_os = "linux"))]
         if let Some(host) = self.browser.borrow().host() {
             #[cfg(not(target_os = "macos"))]
             {
@@ -1441,8 +1455,9 @@ impl Drop for CefBrowser {
             skips DoClose and close_browser is a no-op backstop. Callbacks that
             can fire synchronously in that window (on_before_close) touch only
             thread-local registries, never the gpui App.
-            On Linux release_native_view only unmaps and reparents the embed
-            host; CEF closes its child before on_before_close removes the host.
+            On Linux `begin_linux_deferred_close` above tears down Aura's child
+            window first and then lets CEF close `CefWindowX11` before
+            on_before_close removes the embed host.
             */
             platform::schedule_message_pump_work(0);
         }

@@ -756,10 +756,17 @@ wrap_life_span_handler! {
                 handler(BrowserPageMetadataEvent::CloseRequested);
             }
             // CEF's Linux CloseHostWindow sends WM_DELETE_WINDOW to its own
-            // CefWindowX11, not the GPUI ancestor. Let that native close tear
-            // down Chromium's compositor before removing our embed host.
+            // CefWindowX11, not the GPUI ancestor. Hold DoClose while phase 1 of
+            // `linux_deferred_close` is still closing Aura's child window so a
+            // duplicate close cannot trigger CefWindowX11::Close() early and
+            // destroy the GLX drawable out from under the GPU process.
             #[cfg(target_os = "linux")]
-            if self.app_initiated_close.get() || self.register_created_native_view {
+            if (self.app_initiated_close.get()
+                && !is_linux_deferred_close_pending(
+                    browser.as_ref().map(|browser| browser.identifier()),
+                ))
+                || self.register_created_native_view
+            {
                 return 0;
             }
             1
@@ -792,8 +799,11 @@ wrap_life_span_handler! {
             let native_view = host_view_key(&host);
             unregister_native_view_browser(native_view);
             #[cfg(target_os = "linux")]
-            if !is_windowless_view_key(native_view) {
-                platform::browser_native_close_finished(native_view);
+            {
+                forget_linux_deferred_close(browser.identifier());
+                if !is_windowless_view_key(native_view) {
+                    platform::browser_native_close_finished(native_view);
+                }
             }
         }
 

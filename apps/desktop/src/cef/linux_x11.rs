@@ -47,8 +47,9 @@ use std::time::{Duration, Instant};
 use x11rb::connection::Connection as _;
 use x11rb::protocol::shape::{ConnectionExt as _, SK, SO};
 use x11rb::protocol::xproto::{
-    ClipOrdering, ColormapAlloc, ConfigureWindowAux, ConnectionExt as _, CreateWindowAux,
-    InputFocus, Rectangle, StackMode, Window as X11Window, WindowClass,
+    ChangeWindowAttributesAux, ClientMessageEvent, ClipOrdering, ColormapAlloc, ConfigureWindowAux,
+    ConnectionExt as _, CreateWindowAux, EventMask, InputFocus, Rectangle, StackMode,
+    Window as X11Window, WindowClass,
 };
 use x11rb::rust_connection::RustConnection;
 
@@ -633,9 +634,15 @@ pub(super) fn child_window_info(
         );
     };
     let host = create_embed_host_window(parent, bounds);
-    *PENDING_EMBED_HOST
+    let previous = PENDING_EMBED_HOST
         .lock()
-        .expect("pending CEF embed-host mutex should not be poisoned") = Some(host);
+        .expect("pending CEF embed-host mutex should not be poisoned")
+        .replace(host);
+    if let Some(previous) = previous {
+        let (connection, _) = x11_connection();
+        let _ = connection.destroy_window(previous);
+        let _ = connection.flush();
+    }
     // The CEF window fills the embed host; the host carries the surface
     // position within the GPUI window.
     /*
@@ -702,8 +709,17 @@ pub(super) fn prepare_native_view_for_focus(native_view: *mut c_void) {
 }
 
 /// CDXC:CefRuntime 2026-09-27 WHY:
-/// Destroying the embed host before CloseBrowser races Chromium's GPU surface creation: the Linux crash dump shows ANGLE's WindowSurfaceGLX dereferencing a null visual after XGetWindowAttributes fails, and three GPU crashes disable WebGL for every tab.
-/// Detach the unmapped host from the GPUI window so that closing its owner cannot destroy Chromium's children while CEF completes its native close; on_before_close releases the container.
+/// Destroying the embed host before CloseBrowser races Chromium's GPU surface creation: the Linux
+/// crash dump shows ANGLE's WindowSurfaceGLX dereferencing a null visual after XGetWindowAttributes
+/// fails, and three GPU crashes disable WebGL for every tab.
+///
+/// CDXC:CefRuntime 2026-12-25 WHY:
+/// Unmap the embed host but keep it parented in its live GPUI window while `linux_deferred_close`
+/// closes Aura's child window and `CefWindowX11` before `on_before_close` destroys `host`. Avoid
+/// reparenting `host` to X11 root on a normal tab close so the backing XWayland/GLX hierarchy is
+/// not disturbed while the GPU process finishes its last frame; if the owning GPUI window closes
+/// or quits before `on_before_close`, `detach_native_views_from_parent` still detaches `host` to
+/// root before GPUI destroys that window.
 pub(super) fn release_native_view(native_view: *mut c_void) {
     let Some(cef_window) = x11_window(native_view) else {
         return;
@@ -712,15 +728,97 @@ pub(super) fn release_native_view(native_view: *mut c_void) {
     let Some(host) = embed_host_for_cef_window(cef_window) else {
         return;
     };
-    let (connection, screen_index) = x11_connection();
-    let root = connection.setup().roots[*screen_index].root;
+    let (connection, _) = x11_connection();
     let _ = connection.unmap_window(host);
-    let _ = connection.reparent_window(host, root, 0, 0);
-    // The GPUI owner may be destroyed on another connection immediately after
-    // Drop returns, so finish the reparent before allowing that destruction.
-    if let Ok(cookie) = connection.get_input_focus() {
-        let _ = cookie.reply();
+    let _ = connection.flush();
+}
+
+fn wm_protocols_atoms(connection: &RustConnection) -> Option<(u32, u32)> {
+    static ATOMS: OnceLock<Option<(u32, u32)>> = OnceLock::new();
+    *ATOMS.get_or_init(|| {
+        let wm_protocols = connection
+            .intern_atom(false, b"WM_PROTOCOLS")
+            .ok()?
+            .reply()
+            .ok()?
+            .atom;
+        let wm_delete_window = connection
+            .intern_atom(false, b"WM_DELETE_WINDOW")
+            .ok()?
+            .reply()
+            .ok()?
+            .atom;
+        (wm_protocols != 0 && wm_delete_window != 0).then_some((wm_protocols, wm_delete_window))
+    })
+}
+
+/// Phase 1 of Linux windowed browser teardown (`linux_deferred_close.rs`): selects
+/// `SUBSTRUCTURE_NOTIFY` on `cef_window` before querying its children (eliminating any lost-wakeup
+/// window), registers those Aura child windows for `DestroyNotify` delivery on `cef-x11-focus`,
+/// and sends `WM_DELETE_WINDOW` directly to each child so `DesktopWindowTreeHostPlatform::CloseNow`
+/// completes its synchronous `DestroyCompositorFrameSink` before destroying the X11 window.
+pub(super) fn request_aura_child_close(browser_id: i32, native_view: *mut c_void) -> Vec<u32> {
+    let Some(cef_window) = x11_window(native_view) else {
+        return Vec::new();
+    };
+    let Some((connection, _)) = try_x11_connection() else {
+        return Vec::new();
+    };
+    let Some((wm_protocols, wm_delete_window)) = wm_protocols_atoms(connection) else {
+        return Vec::new();
+    };
+    let _ = connection.change_window_attributes(
+        cef_window,
+        &ChangeWindowAttributesAux::new().event_mask(EventMask::SUBSTRUCTURE_NOTIFY),
+    );
+    let children = connection
+        .query_tree(cef_window)
+        .ok()
+        .and_then(|cookie| cookie.reply().ok())
+        .map(|tree| tree.children)
+        .unwrap_or_default();
+    if children.is_empty() {
+        return Vec::new();
     }
+    for &child in &children {
+        pointer_focus::watch_closing_child(child, browser_id);
+        let event = ClientMessageEvent::new(
+            32,
+            child,
+            wm_protocols,
+            [wm_delete_window, x11rb::CURRENT_TIME, 0, 0, 0],
+        );
+        let _ = connection.send_event(false, child, EventMask::NO_EVENT, event);
+    }
+    let _ = connection.flush();
+    children
+}
+
+/// Whether `cef_window` still has any live Aura child X11 window (polled during app shutdown once
+/// GPUI's foreground executor has stopped reading `cef-x11-focus`).
+pub(super) fn has_live_aura_children(native_view: *mut c_void) -> bool {
+    let Some(cef_window) = x11_window(native_view) else {
+        return false;
+    };
+    let Some((connection, _)) = try_x11_connection() else {
+        return false;
+    };
+    connection
+        .query_tree(cef_window)
+        .ok()
+        .and_then(|cookie| cookie.reply().ok())
+        .is_some_and(|tree| !tree.children.is_empty())
+}
+
+pub(super) fn forget_watched_closing_children(browser_id: i32) {
+    pointer_focus::forget_closing_children(browser_id);
+}
+
+/// Runs one CEF + glib pump step during shutdown after `invalidate_message_pump()` has stopped the
+/// GPUI foreground pump task, so pending Linux deferred closes can finish tearing down their Aura
+/// compositor and `CefWindowX11` cleanly before `cef::shutdown()`.
+pub(super) fn pump_once_for_shutdown() {
+    let _ = perform_message_loop_work();
 }
 
 /// Detaches every embed host still inside the GPUI window `parent`, the same way

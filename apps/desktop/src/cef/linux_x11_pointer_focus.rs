@@ -9,6 +9,9 @@ use x11rb::protocol::xinput::{
 };
 
 static OWNERS: Mutex<Option<HashMap<X11Window, X11Window>>> = Mutex::new(None);
+/// Aura child X11 windows undergoing two-phase close (`linux_deferred_close.rs`), mapped to their
+/// CEF browser id so `DestroyNotify` wakes phase 2 as soon as `CloseNow()` destroys them.
+static WATCHED_CLOSING_CHILDREN: Mutex<Option<HashMap<X11Window, i32>>> = Mutex::new(None);
 /// GPUI's scale for each CEF window, from `set_native_view_frame`; Chromium draws at the same scale
 /// (`append_platform_command_line_switches`), so it turns X pixels into the page's view coordinates.
 static SCALES: Mutex<Option<HashMap<X11Window, f64>>> = Mutex::new(None);
@@ -20,13 +23,19 @@ enum PointerMessage {
         time: u32,
     },
     /// A wheel or touchpad scroll in the page (buttons 4 to 7, real or emulated).
-    Scroll { owner: X11Window },
+    Scroll {
+        owner: X11Window,
+    },
     LostScroll {
         owner: X11Window,
         x: f64,
         y: f64,
         modifiers: u32,
         lost: LostScroll,
+    },
+    AuraChildDestroyed {
+        browser_id: i32,
+        child: X11Window,
     },
 }
 
@@ -146,6 +155,15 @@ pub(super) fn install(cx: &gpui::App) {
                             .set_devices(scroll_axes_by_device(connection), touchpads(connection));
                         continue;
                     }
+                    x11rb::protocol::Event::DestroyNotify(event) => {
+                        let Some(browser_id) = take_watched_closing_child(event.window) else {
+                            continue;
+                        };
+                        PointerMessage::AuraChildDestroyed {
+                            browser_id,
+                            child: event.window,
+                        }
+                    }
                     _ => continue,
                 };
                 if tx.unbounded_send(message).is_err() {
@@ -170,6 +188,9 @@ pub(super) fn install(cx: &gpui::App) {
                         modifiers,
                         lost,
                     } => deliver_lost_scroll(owner, x, y, modifiers, lost),
+                    PointerMessage::AuraChildDestroyed { browser_id, child } => {
+                        super::super::shell::note_linux_aura_child_destroyed(browser_id, child);
+                    }
                 }
             }
         })
@@ -380,5 +401,31 @@ pub(super) fn forget(owner: X11Window) {
     }
     if let Some(scales) = SCALES.lock().expect("CEF pointer scale registry").as_mut() {
         scales.remove(&owner);
+    }
+}
+
+pub(super) fn watch_closing_child(child: X11Window, browser_id: i32) {
+    WATCHED_CLOSING_CHILDREN
+        .lock()
+        .expect("CEF closing-child registry")
+        .get_or_insert_with(HashMap::new)
+        .insert(child, browser_id);
+}
+
+fn take_watched_closing_child(child: X11Window) -> Option<i32> {
+    WATCHED_CLOSING_CHILDREN
+        .lock()
+        .expect("CEF closing-child registry")
+        .as_mut()
+        .and_then(|children| children.remove(&child))
+}
+
+pub(super) fn forget_closing_children(browser_id: i32) {
+    if let Some(children) = WATCHED_CLOSING_CHILDREN
+        .lock()
+        .expect("CEF closing-child registry")
+        .as_mut()
+    {
+        children.retain(|_, registered_browser| *registered_browser != browser_id);
     }
 }
