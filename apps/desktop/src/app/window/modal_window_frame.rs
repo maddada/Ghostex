@@ -366,9 +366,27 @@ fn open_corner_close_window(
     };
     let opened = cx.open_window(options, move |window, cx| {
         attach_corner_close_window(window, modal_native);
+        #[cfg(all(target_os = "linux", not(ghostex_web)))]
+        let round_window = crate::app::helpers::cef_parent_native_view(window)
+            .ok()
+            .and_then(|id| {
+                crate::linux_x11_round_window::RoundWindow::without_compositor(id as usize as u32)
+            });
         let view = cx.new(|cx| ModalCornerCloseButton {
+            #[cfg(all(target_os = "linux", not(ghostex_web)))]
+            round_window,
             _subscriptions: vec![
-                cx.observe(&reveal, |_, _, cx| cx.notify()),
+                cx.observe_in(
+                    &reveal,
+                    window,
+                    |button: &mut ModalCornerCloseButton, reveal, window, cx| {
+                        // A window cut to nothing counts as hidden and is not drawn, so the cut must open before the next frame can come.
+                        if reveal.read(cx).visible() {
+                            button.cut_round(true, window);
+                        }
+                        cx.notify();
+                    },
+                ),
                 // The frame's palette follows the app's theme (`ModalWindowFrame::set_palette`).
                 cx.observe(&frame, |button: &mut ModalCornerCloseButton, frame, cx| {
                     button.palette = frame.read(cx).palette;
@@ -399,10 +417,37 @@ struct ModalCornerCloseButton {
     dismiss: Rc<dyn Fn(&mut Window, &mut App)>,
     palette: ModalPalette,
     fade: ModalCornerCloseFade,
+    /// Set on a display that draws no see-through windows, where the button's window is cut round.
+    #[cfg(all(target_os = "linux", not(ghostex_web)))]
+    round_window: Option<crate::linux_x11_round_window::RoundWindow>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl ModalCornerCloseButton {
+    /// On a display that draws no see-through windows, cuts the window to the X's circle, or to
+    /// nothing while the X is hidden. Elsewhere it does nothing.
+    fn cut_round(&mut self, shown: bool, window: &Window) {
+        #[cfg(all(target_os = "linux", not(ghostex_web)))]
+        if let Some(round_window) = &mut self.round_window {
+            let diameter = MODAL_CORNER_CLOSE_SIZE * window.scale_factor();
+            let fill = u32::from(super::native_modal_kit::modal_corner_close_fill(
+                &self.palette,
+            )) >> 8;
+            round_window.cut(if shown { diameter as u16 } else { 0 }, fill);
+        }
+        #[cfg(not(all(target_os = "linux", not(ghostex_web))))]
+        let _ = (shown, window);
+    }
+
+    /// The display draws no see-through windows: a half-faded X would be half black, so there it
+    /// shows and hides at once.
+    fn cannot_fade(&self) -> bool {
+        #[cfg(all(target_os = "linux", not(ghostex_web)))]
+        return self.round_window.is_some();
+        #[cfg(not(all(target_os = "linux", not(ghostex_web))))]
+        false
+    }
+
     /// Keeps the X shown while the pointer is on it, also where it overhangs the modal.
     fn pointer_tracker(reveal: Entity<CornerCloseReveal>) -> impl IntoElement {
         canvas(
@@ -431,8 +476,10 @@ impl ModalCornerCloseButton {
 impl Render for ModalCornerCloseButton {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let visible = self.reveal.read(cx).visible();
-        self.fade.set(visible, cx.reduce_motion());
+        self.fade
+            .set(visible, cx.reduce_motion() || self.cannot_fade());
         let opacity = self.fade.opacity(window);
+        self.cut_round(opacity > 0.0, window);
         div()
             .relative()
             .size_full()
