@@ -913,6 +913,7 @@ pub(super) async fn route_sessions_http(
                 let only_sessions = parse_only_sessions_param(params);
                 let slim = slim_payloads::wants(params, "slim");
                 let icon_refs = slim_payloads::wants(params, "iconRefs");
+                let sessions_only = slim_payloads::wants(params, "sessionsOnly");
                 if only_sessions.is_none() {
                     // When all presentation sessions in the cached snapshot were already repaired
                     // within REPAIR_EVERY and the in-memory revision cache hits, serve the
@@ -978,7 +979,28 @@ pub(super) async fn route_sessions_http(
                     return Ok(SnapshotHttpResponse::Owned(result));
                 }
                 let keys = only_sessions.as_deref().unwrap_or(&[]);
-                let sessions_only = slim_payloads::wants(params, "sessionsOnly");
+                if !sessions_only && has_fresh_full_repair(db) {
+                    if let Some(cached) = try_get_cached_full_presentation_snapshot_in_sequence(
+                        &state, db, server_id,
+                    )?
+                    .filter(|cached| all_snapshot_sessions_fresh(db, &cached.snapshot(false)))
+                    {
+                        let base = if icon_refs {
+                            cached.http_icon_refs_snapshot()
+                        } else {
+                            cached.snapshot(false)
+                        };
+                        if let Some(filtered) =
+                            filter_cached_snapshot_for_sessions(&base, keys, slim)
+                        {
+                            let mut result = json!({ "snapshot": filtered });
+                            if slim {
+                                slim_payloads::slim_presentation_snapshot(&mut result, true, false);
+                            }
+                            return Ok(SnapshotHttpResponse::Owned(result));
+                        }
+                    }
+                }
                 let if_revision = params
                     .get("ifRevision")
                     .and_then(Value::as_str)
@@ -2120,4 +2142,93 @@ fn caller_session(caller: &crate::security::Principal) -> Option<(&str, &str)> {
         } => Some((project_id.as_str(), session_id.as_str())),
         _ => None,
     }
+}
+
+/// Serves an `onlySessions` (`sessionsOnly: false`) request by filtering a warm cached full
+/// presentation snapshot instead of rebuilding every project and base64 icon from SQLite.
+/// Keeps the cached snapshot's session order and filters `groups[*].sessionIds` when `!slim`.
+/// Returns `None` if any requested `(projectId, sessionId)` key is absent from the full cache
+/// (for example, an older stopped session beyond `select_presentation_sessions`'s per-project
+/// cap) so the caller falls back to the keyed SQLite read.
+fn filter_cached_snapshot_for_sessions(
+    base: &Value,
+    keys: &[(String, String)],
+    slim: bool,
+) -> Option<Value> {
+    let root = base.as_object()?;
+    let wanted: std::collections::HashSet<(&str, &str)> = keys
+        .iter()
+        .map(|(project_id, session_id)| (project_id.as_str(), session_id.as_str()))
+        .collect();
+    let mut matched: std::collections::HashSet<(&str, &str)> =
+        std::collections::HashSet::with_capacity(wanted.len());
+    let mut kept_sessions = Vec::with_capacity(keys.len());
+    let mut kept_by_project: std::collections::HashMap<String, std::collections::HashSet<String>> =
+        std::collections::HashMap::new();
+    if let Some(sessions) = root.get("sessions").and_then(Value::as_array) {
+        for session in sessions {
+            let (Some(project_id), Some(session_id)) = (
+                session.get("projectId").and_then(Value::as_str),
+                session.get("sessionId").and_then(Value::as_str),
+            ) else {
+                continue;
+            };
+            if wanted.contains(&(project_id, session_id)) {
+                matched.insert((project_id, session_id));
+                if !slim {
+                    kept_by_project
+                        .entry(project_id.to_string())
+                        .or_default()
+                        .insert(session_id.to_string());
+                }
+                kept_sessions.push(session.clone());
+            }
+        }
+    }
+    if matched.len() < wanted.len() {
+        return None;
+    }
+    let mut kept_sessions = Some(kept_sessions);
+    let mut out = serde_json::Map::with_capacity(root.len());
+    for (key, value) in root {
+        if key == "sessions" {
+            out.insert(
+                key.clone(),
+                Value::Array(kept_sessions.take().unwrap_or_default()),
+            );
+            continue;
+        }
+        if key == "groups" {
+            if slim {
+                continue;
+            }
+            if let Some(groups) = value.as_array() {
+                let filtered_groups: Vec<Value> = groups
+                    .iter()
+                    .map(|group| {
+                        let Some(obj) = group.as_object() else {
+                            return group.clone();
+                        };
+                        let project_id = obj
+                            .get("projectId")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default();
+                        let kept_ids = kept_by_project.get(project_id);
+                        let mut next_group = obj.clone();
+                        if let Some(Value::Array(session_ids)) = next_group.get_mut("sessionIds") {
+                            session_ids.retain(|id| {
+                                id.as_str()
+                                    .is_some_and(|id| kept_ids.is_some_and(|set| set.contains(id)))
+                            });
+                        }
+                        Value::Object(next_group)
+                    })
+                    .collect();
+                out.insert(key.clone(), Value::Array(filtered_groups));
+                continue;
+            }
+        }
+        out.insert(key.clone(), value.clone());
+    }
+    Some(Value::Object(out))
 }
