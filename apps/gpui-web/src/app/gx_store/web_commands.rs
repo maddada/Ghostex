@@ -442,6 +442,7 @@ impl GhostexGpuiApp {
             })
             .unwrap_or_default();
         let items = if action.is_none() {
+            self.gx_store_prefetch_coordinator_details_for_row(session_id, cx);
             let items = self.with_native_sidebar_chief_rows(session_id, items, cx);
             self.gx_store_with_place_rows(session_id, items)
         } else {

@@ -1,99 +1,172 @@
 //! Open and save for the native Goal & Instructions, Memory and Playbook overrides editors of an
 //! orchestrator.
 //! SEE-ALSO: apps/desktop/src/app/window/coordinator_details_modal.rs (the window), apps/desktop/src/app/gx_store/coordinator_actions.rs (the menu rows that open it).
+use crate::app::gx_store::coordinator_actions::{
+    ActiveDetailsModal, ActiveDetailsTarget, CachedCoordinatorDetails, CachedCoordinatorPlaybook,
+    CoordinatorCacheKey, PlaybookCacheKey, coordinator_machine_key,
+};
 use crate::app::gx_store::gx_rpc;
 use crate::app::model::GpuiRemoteGxserverRequestTarget;
 use crate::app::window::*;
 use crate::*;
+use ghostex_gx_core::SessionKey;
 use serde_json::{Value, json};
+use std::cell::RefCell;
+use std::rc::Rc;
 
 impl GhostexGpuiApp {
-    /// Opens the editor for an orchestrator read from `/api/readCoordinator` (`coordinator`); the
-    /// Overrides mode also takes the `/api/readCoordinatorPlaybook` answer (`playbook`) and the
-    /// guide that coordinator reads (`guide`, from `/api/readCoordinatorGuide`) for View playbook,
-    /// whose page it opens on when `on_playbook` (the menus' View playbook rows).
-    pub(crate) fn open_gpui_coordinator_details_modal(
+    /// Opens Goal & Instructions, Memory, Playbook Overrides, or View Playbook immediately in the
+    /// same frame as the click, seeded from `cached_details` / `cached_playbook` when available
+    /// and registered with `coordinator_cache.active_details_modal` so an in-flight prefetch or
+    /// quiet background refresh updates it in place without clobbering user edits.
+    pub(crate) fn open_gpui_coordinator_details_modal_instant(
         &mut self,
         mode: CoordinatorDetailsMode,
+        session: SessionKey,
         remote: Option<GpuiRemoteGxserverRequestTarget>,
-        coordinator: &Value,
-        playbook: Option<&Value>,
-        guide: Option<Result<String, String>>,
+        cached_details: Option<&CachedCoordinatorDetails>,
+        cached_playbook: Option<&CachedCoordinatorPlaybook>,
         on_playbook: bool,
         cx: &mut gpui::Context<Self>,
     ) {
-        let text = |key: &str| {
-            coordinator
-                .get(key)
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string()
+        let machine_key = coordinator_machine_key(&session.machine);
+        let details_key: CoordinatorCacheKey = (
+            machine_key.clone(),
+            session.project_id.clone(),
+            session.session_id.clone(),
+        );
+        let playbook_key: PlaybookCacheKey = (machine_key.clone(), session.project_id.clone());
+        let known_title = cached_details
+            .map(|cached| cached.title.as_str())
+            .filter(|title| !title.trim().is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| self.coordinator_known_title(&session));
+        let loaded = match mode {
+            CoordinatorDetailsMode::Goal | CoordinatorDetailsMode::Memory => {
+                cached_details.is_some()
+            }
+            CoordinatorDetailsMode::Overrides => {
+                cached_playbook.is_some_and(|cached| cached.supported)
+            }
         };
-        let project_id = text("projectId");
-        let session_id = text("sessionId");
-        let title = text("title");
         let config = CoordinatorDetailsModalConfig {
             mode,
-            title: if title.trim().is_empty() {
-                "this coordinator".to_string()
-            } else {
-                title
-            },
-            goal: text("goal"),
-            instructions: text("instructions"),
-            notes: coordinator
-                .get("memory")
-                .and_then(Value::as_array)
-                .map(|notes| {
-                    notes
-                        .iter()
-                        .filter_map(|note| note.get("text").and_then(Value::as_str))
-                        .map(str::to_string)
-                        .collect()
-                })
+            title: known_title.clone(),
+            goal: cached_details
+                .map(|cached| cached.goal.clone())
                 .unwrap_or_default(),
-            overrides: playbook
-                .and_then(|view| view["overrides"]["text"].as_str())
-                .unwrap_or_default()
-                .trim()
-                .to_string(),
-            old_copies_note: playbook
-                .and_then(|view| old_copies_note_elsewhere(&old_copy_places(view))),
-            guide,
+            instructions: cached_details
+                .map(|cached| cached.instructions.clone())
+                .unwrap_or_default(),
+            notes: cached_details
+                .map(|cached| cached.notes.clone())
+                .unwrap_or_default(),
+            overrides: cached_playbook
+                .map(|cached| cached.overrides.clone())
+                .unwrap_or_default(),
+            old_copies_note: cached_playbook.and_then(|cached| cached.old_copies_note.clone()),
+            guide: cached_playbook.and_then(|cached| cached.guide.clone()),
             on_playbook,
+            loaded,
+            remote_computer_name: self.coordinator_remote_computer_name(&session.machine),
             palette: self.gpui_native_dialog_palette(),
         };
+        let open_id = self.gx_store.coordinator_cache.next_id();
+        let active_target = match mode {
+            CoordinatorDetailsMode::Goal | CoordinatorDetailsMode::Memory => {
+                ActiveDetailsTarget::Details(details_key.clone())
+            }
+            CoordinatorDetailsMode::Overrides => {
+                ActiveDetailsTarget::Playbook(playbook_key.clone())
+            }
+        };
+        let project_id = session.project_id.clone();
+        let session_id = session.session_id.clone();
         // The editor stays open while the save runs and closes only when gxserver accepted it
         // (CDXC:Coordinators 2026-10-14 in window/coordinator_details_modal.rs).
         let host = self.native_app_modal_host(cx, move |app, command, cx| {
             let ids = json!({ "projectId": project_id, "sessionId": session_id });
-            let (endpoint, params, reply) = match command {
+            enum SavedUpdate {
+                Goal { goal: String, instructions: String },
+                Memory { notes: Vec<String> },
+                Overrides { overrides: String },
+            }
+            let (endpoint, params, reply, saved_update) = match command {
                 CoordinatorDetailsModalCommand::SaveGoal {
                     goal,
                     instructions,
                     reply,
                 } => {
+                    app.gx_store
+                        .coordinator_cache
+                        .bump_details_mutation(&details_key);
                     let mut params = ids;
                     params["goal"] = json!(goal);
                     params["instructions"] = json!(instructions);
-                    ("/api/updateCoordinator", params, reply)
+                    (
+                        "/api/updateCoordinator",
+                        params,
+                        reply,
+                        SavedUpdate::Goal { goal, instructions },
+                    )
                 }
                 CoordinatorDetailsModalCommand::SaveMemory { notes, reply } => {
+                    app.gx_store
+                        .coordinator_cache
+                        .bump_details_mutation(&details_key);
                     let mut params = ids;
                     params["memory"] = json!(notes);
-                    ("/api/updateCoordinator", params, reply)
+                    (
+                        "/api/updateCoordinator",
+                        params,
+                        reply,
+                        SavedUpdate::Memory { notes },
+                    )
                 }
-                CoordinatorDetailsModalCommand::SaveOverrides { overrides, reply } => (
-                    "/api/setCoordinatorPlaybook",
-                    json!({ "overrides": overrides }),
-                    reply,
-                ),
+                CoordinatorDetailsModalCommand::SaveOverrides { overrides, reply } => {
+                    app.gx_store
+                        .coordinator_cache
+                        .bump_playbook_mutation(&playbook_key);
+                    (
+                        "/api/setCoordinatorPlaybook",
+                        json!({ "overrides": overrides }),
+                        reply,
+                        SavedUpdate::Overrides { overrides },
+                    )
+                }
+                CoordinatorDetailsModalCommand::RetryLoad => {
+                    match mode {
+                        CoordinatorDetailsMode::Goal | CoordinatorDetailsMode::Memory => {
+                            app.gx_store_fetch_coordinator_details(
+                                session.clone(),
+                                remote.clone(),
+                                true,
+                                cx,
+                            );
+                        }
+                        CoordinatorDetailsMode::Overrides => {
+                            app.gx_store_fetch_coordinator_playbook(
+                                session.clone(),
+                                remote.clone(),
+                                true,
+                                cx,
+                            );
+                        }
+                    }
+                    return;
+                }
                 CoordinatorDetailsModalCommand::Cancel => {
+                    app.gx_store
+                        .coordinator_cache
+                        .clear_active_details_modal(open_id);
                     app.release_native_app_modal_window(GpuiAppModalKind::CoordinatorDetails, cx);
                     return;
                 }
             };
             let remote = remote.clone();
+            let details_key = details_key.clone();
+            let machine_key = machine_key.clone();
+            let known_title = known_title.clone();
             cx.spawn(async move |this, cx| {
                 let saved = gx_rpc(remote, endpoint, params)
                     .await
@@ -102,6 +175,33 @@ impl GhostexGpuiApp {
                 let _ = this.update(cx, |app, cx| {
                     let succeeded = saved.is_ok();
                     let failure = saved.as_ref().err().cloned();
+                    if succeeded {
+                        match saved_update {
+                            SavedUpdate::Goal { goal, instructions } => {
+                                app.gx_store.coordinator_cache.record_saved_goal(
+                                    &details_key,
+                                    &known_title,
+                                    goal,
+                                    instructions,
+                                );
+                            }
+                            SavedUpdate::Memory { notes } => {
+                                app.gx_store.coordinator_cache.record_saved_memory(
+                                    &details_key,
+                                    &known_title,
+                                    notes,
+                                );
+                            }
+                            SavedUpdate::Overrides { overrides } => {
+                                app.gx_store
+                                    .coordinator_cache
+                                    .record_saved_overrides(&machine_key, overrides);
+                            }
+                        }
+                        app.gx_store
+                            .coordinator_cache
+                            .clear_active_details_modal(open_id);
+                    }
                     let shown = reply.finish(saved, cx);
                     if succeeded && shown {
                         app.release_native_app_modal_window(
@@ -121,15 +221,31 @@ impl GhostexGpuiApp {
             })
             .detach();
         });
+        let handle_slot: Rc<RefCell<Option<CoordinatorDetailsModalHandle>>> =
+            Rc::new(RefCell::new(None));
+        let handle_out = handle_slot.clone();
         self.open_native_app_modal(
             GpuiAppModalKind::CoordinatorDetails,
             COORDINATOR_DETAILS_MODAL_WIDTH,
             COORDINATOR_DETAILS_MODAL_INITIAL_HEIGHT,
             move |window, cx| {
-                cx.new(|cx| GpuiCoordinatorDetailsModalWindow::new(config, host, window, cx))
+                let view =
+                    cx.new(|cx| GpuiCoordinatorDetailsModalWindow::new(config, host, window, cx));
+                *handle_out.borrow_mut() = Some(CoordinatorDetailsModalHandle {
+                    view: view.downgrade(),
+                    window: gpui::Window::window_handle(window),
+                });
+                view
             },
             cx,
         );
+        if let Some(handle) = handle_slot.borrow_mut().take() {
+            self.gx_store.coordinator_cache.active_details_modal = Some(ActiveDetailsModal {
+                open_id,
+                target: active_target,
+                handle,
+            });
+        }
     }
 }
 
@@ -144,6 +260,29 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         let palette = self.gpui_native_panel_palette();
+        #[cfg(not(ghostex_web))]
+        let machine_key = remote
+            .as_ref()
+            .map(|target| target.machine_id.clone())
+            .unwrap_or_else(|| ghostex_gx_core::LOCAL_MACHINE_ID.to_string());
+        #[cfg(ghostex_web)]
+        let machine_key = ghostex_gx_core::LOCAL_MACHINE_ID.to_string();
+        let cache_key: CoordinatorCacheKey = (machine_key, project.clone(), sid.clone());
+        let cached = self
+            .gx_store
+            .coordinator_cache
+            .get_control_panel(&cache_key)
+            .cloned();
+        let app_weak = cx.weak_entity();
+        let on_cache: coordinator_control::ControlPanelCacheCallback =
+            Rc::new(move |data: Value, from_save: bool, cx: &mut gpui::App| {
+                let cache_key = cache_key.clone();
+                let _ = app_weak.update(cx, |app, _cx| {
+                    app.gx_store
+                        .coordinator_cache
+                        .record_control_panel_snapshot(&cache_key, data, from_save);
+                });
+            });
         use coordinator_control::PanelAction;
         #[cfg(not(ghostex_web))]
         let sidebar_id = ghostex_gx_core::SessionKey {
@@ -198,6 +337,8 @@ impl GhostexGpuiApp {
                         remote,
                         json!({"projectId":project,"sessionId":sid}),
                         initial,
+                        cached,
+                        Some(on_cache),
                         window,
                         cx,
                     )

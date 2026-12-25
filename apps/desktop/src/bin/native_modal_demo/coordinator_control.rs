@@ -93,6 +93,8 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                     None,
                     json!({ "projectId": "Ptest", "sessionId": "Gcoord" }),
                     None,
+                    None,
+                    None,
                     window,
                     cx,
                 );

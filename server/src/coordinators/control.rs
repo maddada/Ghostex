@@ -594,7 +594,17 @@ pub(crate) fn handle(
                 let stale_tags = save_with_stale_tags(db, &k, &next, !proposal_id.is_empty())?;
                 direct::note_user_save(db, &k, &current.config, &next.config, &defaults)?;
                 write_metadata(db, &pending_key, &json!({}))?;
-                return Ok(json!({"saved": true, "_staleConfirmTags": stale_tags}));
+                let saved_row = read_metadata(db, &storage(&k))?;
+                let saved_draft = read(db, &k)?;
+                let next_rev = revision(&saved_draft, &saved_row);
+                let next_stamp =
+                    direct::stamp(&saved_draft, &saved_row, &json!({}), &defaults, db, &k)?;
+                return Ok(json!({
+                    "saved": true,
+                    "_staleConfirmTags": stale_tags,
+                    "revision": next_rev,
+                    "stamp": next_stamp,
+                }));
             }
             "dismiss" if own && !k.1.is_empty() => {
                 check()?;
@@ -602,7 +612,8 @@ pub(crate) fn handle(
                     return Err(bad("Reload the latest proposal."));
                 }
                 write_metadata(db, &pending_key, &json!({}))?;
-                return Ok(json!({"dismissed":true}));
+                let next_stamp = direct::stamp(&current, &row, &json!({}), &defaults, db, &k)?;
+                return Ok(json!({"dismissed": true, "stamp": next_stamp}));
             }
             _ => return Err(bad("Unknown or unavailable control panel action.")),
         }
