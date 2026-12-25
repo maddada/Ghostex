@@ -135,85 +135,84 @@ fn title_fallback_eligible(session: &Value) -> bool {
                 != Some("agent-metadata"))
 }
 
-/// Names the session if it still needs a name; answers whether to try again on a later prompt.
-async fn run_agent_title_fallback(state: &AppState, project_id: &str, session_id: &str) -> bool {
+enum AgentTitleFallbackPrep {
+    Retry,
+    Stop,
+    Generate {
+        session: Value,
+        project_path: String,
+        source: String,
+    },
+}
+
+fn prepare_agent_title_fallback_blocking(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+) -> AgentTitleFallbackPrep {
     // Off: name nothing now, and try again on a later prompt in case it is turned back on (see
     // CDXC:SessionTitles 2026-12-09 DECISION on `quick_tasks_off` in title_command.rs).
     if quick_tasks_off_here(&state.paths)
         || !background_job_enabled_here(&state.paths, BACKGROUND_MODEL_AUTO_NAME_SESSIONS_KEY)
     {
-        return true;
+        return AgentTitleFallbackPrep::Retry;
     }
     let (session, project_path) = {
         let Ok(db) = open_gxserver_database(&state.paths) else {
-            return false;
+            return AgentTitleFallbackPrep::Stop;
         };
         let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
         let (Ok(Some(session)), Ok(Some(project))) = (
             repository.get_session(project_id, session_id),
             repository.get_project(project_id),
         ) else {
-            return false;
+            return AgentTitleFallbackPrep::Stop;
         };
         if !title_fallback_eligible(&session)
             || crate::coordinators::keeps_its_given_title(&db, &session)
         {
-            return false;
+            return AgentTitleFallbackPrep::Stop;
         }
         let project_path = read_session_text(&project, "path")
             .unwrap_or_else(|| state.paths.home_dir.to_string_lossy().to_string());
         (session, project_path)
     };
     if has_agent_metadata_title(&state.paths.home_dir, project_id, session_id, &session) {
-        return false;
+        return AgentTitleFallbackPrep::Stop;
     }
     let Some(source) = session_history_title_source(&session) else {
-        return true;
+        return AgentTitleFallbackPrep::Retry;
     };
-    let title = match generate_first_prompt_session_title(
-        state,
-        Some(&project_path),
-        &source,
-        GXSERVER_SESSION_HISTORY_TITLE_SOURCE_MAX_LENGTH,
-        &session,
-    )
-    .await
-    {
-        Ok(title) => title,
-        Err(error) => {
-            let _ = state.logger.log(GxserverLogInput {
-                level: LogLevel::Warn,
-                event: "agentTitleFallbackFailed".to_string(),
-                server_id: Some(state.metadata.server_id.clone()),
-                request_id: None,
-                client: None,
-                duration_ms: None,
-                error: Some(error),
-                details: Some(json!({
-                    "projectId": project_id,
-                    "sessionId": session_id,
-                    "agent": fallback_agent(&session),
-                })),
-            });
-            return false;
-        }
-    };
+    AgentTitleFallbackPrep::Generate {
+        session,
+        project_path,
+        source,
+    }
+}
+
+fn apply_agent_title_fallback_blocking(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    is_acp: bool,
+    title: &str,
+) {
     // Warm any live Native host title before reopening SQLite so IPC never blocks the write lock.
-    if crate::acp::session_is_acp(&session) {
+    if is_acp {
         let _ = crate::acp::channel::session_title(project_id, session_id);
     }
     let Ok(db) = open_gxserver_database(&state.paths) else {
-        return false;
+        return;
     };
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
     let Ok(Some(latest)) = repository.get_session(project_id, session_id) else {
-        return false;
+        return;
     };
     if !title_fallback_eligible(&latest)
         || crate::coordinators::keeps_its_given_title(&db, &latest)
         || crate::agents::read_agent_metadata_title(&state.paths.home_dir, &latest).is_some()
     {
-        return false;
+        return;
     }
     let mut runtime_settings = latest
         .get("runtimeSettings")
@@ -234,7 +233,78 @@ async fn run_agent_title_fallback(state: &AppState, project_id: &str, session_id
     );
     update.insert("title".to_string(), json!(title));
     if repository.update_session(&update).is_ok() {
-        schedule_delta_for_ids(state, project_id, session_id);
+        let _ =
+            schedule_presentation_session_delta(state, &db, &repository, project_id, session_id);
     }
+}
+
+/// Names the session if it still needs a name; answers whether to try again on a later prompt.
+async fn run_agent_title_fallback(state: &AppState, project_id: &str, session_id: &str) -> bool {
+    let prep_state = state.clone();
+    let prep_project_id = project_id.to_string();
+    let prep_session_id = session_id.to_string();
+    let prep = tokio::task::spawn_blocking(move || {
+        prepare_agent_title_fallback_blocking(&prep_state, &prep_project_id, &prep_session_id)
+    })
+    .await
+    .unwrap_or(AgentTitleFallbackPrep::Stop);
+    let (session, project_path, source) = match prep {
+        AgentTitleFallbackPrep::Retry => return true,
+        AgentTitleFallbackPrep::Stop => return false,
+        AgentTitleFallbackPrep::Generate {
+            session,
+            project_path,
+            source,
+        } => (session, project_path, source),
+    };
+    let title = match generate_first_prompt_session_title(
+        state,
+        Some(&project_path),
+        &source,
+        GXSERVER_SESSION_HISTORY_TITLE_SOURCE_MAX_LENGTH,
+        &session,
+    )
+    .await
+    {
+        Ok(title) => title,
+        Err(error) => {
+            let log_state = state.clone();
+            let log_project_id = project_id.to_string();
+            let log_session_id = session_id.to_string();
+            let agent = fallback_agent(&session);
+            let _ = tokio::task::spawn_blocking(move || {
+                let _ = log_state.logger.log(GxserverLogInput {
+                    level: LogLevel::Warn,
+                    event: "agentTitleFallbackFailed".to_string(),
+                    server_id: Some(log_state.metadata.server_id.clone()),
+                    request_id: None,
+                    client: None,
+                    duration_ms: None,
+                    error: Some(error),
+                    details: Some(json!({
+                        "projectId": log_project_id,
+                        "sessionId": log_session_id,
+                        "agent": agent,
+                    })),
+                });
+            })
+            .await;
+            return false;
+        }
+    };
+    let is_acp = crate::acp::session_is_acp(&session);
+    let apply_state = state.clone();
+    let apply_project_id = project_id.to_string();
+    let apply_session_id = session_id.to_string();
+    let _ = tokio::task::spawn_blocking(move || {
+        apply_agent_title_fallback_blocking(
+            &apply_state,
+            &apply_project_id,
+            &apply_session_id,
+            is_acp,
+            &title,
+        );
+    })
+    .await;
     false
 }

@@ -64,7 +64,7 @@ pub type SessionChatQueueWaker = Arc<dyn Fn(&str, &str, &str) + Send + Sync>;
 
 /// Posts `(project, session, body)` to the notification bell when the session's head row has been
 /// stuck on a missing input box for five minutes (`INPUT_BOX_STUCK_AFTER_MS`), once per row.
-pub type SessionChatQueueStuckNotifier = Arc<dyn Fn(&str, &str, &str) + Send + Sync>;
+pub type SessionChatQueueStuckNotifier = Arc<dyn Fn(&str, &str, &str, &str) + Send + Sync>;
 
 /// Reloads the agent of `(project, session)` for its head row `prompt` held on a missing input box
 /// (held_reload.rs); the scheduler awaits it under the session's delivery claim. Answers false when
@@ -147,8 +147,9 @@ struct NotedWait {
 struct StuckReport {
     /// The row's words.
     text: String,
-    /// The bell notification's body.
+    /// The full coordinator report and the shorter notification without a terminal excerpt.
     body: String,
+    visible: String,
     /// The cached screen the words quote.
     screen: Vec<String>,
 }

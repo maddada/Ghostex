@@ -144,6 +144,9 @@ pub(super) async fn route(
     }
     // On a task of its own: an answer reads its chat and goes through the whole gate again, which
     // is more than is left of the stack this deep inside a request.
+    // Check in the request task, where the caller context is available. The cached
+    // list is shared, so filter only this response, including replies to updates.
+    let include_saved = caller.is_users_own_caller();
     let (state, headers, body_json) = (state.clone(), headers.clone(), body_json.clone());
     let read = path == INBOX_READ_ENDPOINT;
     let result = tokio::spawn(async move {
@@ -159,11 +162,21 @@ pub(super) async fn route(
     .await
     .unwrap_or_else(|_| Err(FAILED.to_string()));
     Some(match result {
-        Ok(result) => routed_json(
-            Some(path.to_string()),
-            StatusCode::OK,
-            rpc_success_of(request_id.to_string(), result),
-        ),
+        Ok(mut result) => {
+            if !include_saved {
+                for project in result["projects"].as_array_mut().into_iter().flatten() {
+                    if let Some(pings) = project["pings"].as_array_mut() {
+                        // Saved answers are always read, so the unread counts stay valid.
+                        pings.retain(|item| item["kind"] != "savedAnswer");
+                    }
+                }
+            }
+            routed_json(
+                Some(path.to_string()),
+                StatusCode::OK,
+                rpc_success_of(request_id.to_string(), result),
+            )
+        }
         Err(message) => refuse(StatusCode::CONFLICT, "inboxRefused", &message),
     })
 }

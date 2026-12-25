@@ -653,10 +653,21 @@ impl GpuiTitlebarReadingPanel {
         };
         // Broadcast mode masks what agents wrote in the bell's cards (CDXC:ScreenshotMode
         // 2026-12-16 in app/screenshot_mode.rs).
+        use crate::notification_feed::GpuiNotificationFeedKind as Kind;
         let title = if item.title.is_empty() {
-            "Session".to_string()
+            ghostex_i18n::tr("Chat").to_string()
         } else {
-            crate::app::screenshot_mode::masked_string(ghostex_i18n::tr_sent(&item.title))
+            // A chat title such as "Closed" is not the waiting status of the same name.
+            let title = match item.kind {
+                Kind::Finished
+                | Kind::NeedsInput
+                | Kind::Bell
+                | Kind::Custom
+                | Kind::Failed
+                | Kind::SendFailed => item.title.clone(),
+                _ => ghostex_i18n::tr_sent(&item.title),
+            };
+            crate::app::screenshot_mode::masked_string(title)
         };
         let security = item.kind == crate::notification_feed::GpuiNotificationFeedKind::Security;
         let computer_load =
@@ -682,8 +693,13 @@ impl GpuiTitlebarReadingPanel {
                 item.subtitle.clone(),
             ))
         };
-        let body = (!item.body.is_empty())
-            .then(|| crate::app::screenshot_mode::masked_string(ghostex_i18n::tr_sent(&item.body)));
+        let body = (!item.body.is_empty()).then(|| {
+            let body = match item.kind {
+                Kind::Custom | Kind::Finished | Kind::NeedsInput | Kind::Bell => item.body.clone(),
+                _ => ghostex_i18n::tr_sent(&item.body),
+            };
+            crate::app::screenshot_mode::masked_string(body)
+        });
         let (title_field, title_layout) = Self::notification_field(title.clone(), 2);
         let (body_field, body_layout) = match body.clone() {
             Some(body) => {
@@ -827,7 +843,7 @@ impl GpuiTitlebarReadingPanel {
                                 div()
                                     .flex_shrink_0()
                                     .whitespace_nowrap()
-                                    .child(item.kind.label()),
+                                    .child(ghostex_i18n::tr(item.kind.label()).to_owned()),
                             )
                             .when_some(item.computer_icon, |this, icon| {
                                 this.child(Self::render_notification_computer_icon(icon))

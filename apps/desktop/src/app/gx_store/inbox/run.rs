@@ -52,7 +52,7 @@ impl GhostexGpuiApp {
 
     /// The ▶ on the sidebar's Inbox row: the page, with Catch up open on it.
     pub(crate) fn open_inbox_catch_up(&mut self, cx: &mut gpui::Context<Self>) {
-        if self.inbox_run().is_none() && self.gx_store.inbox.list().shown().next().is_none() {
+        if self.inbox_run().is_none() && !self.gx_store.inbox.list().can_catch_up() {
             self.dispatch_gpui_app_modal_toast("info", "You're all caught up", "", cx);
             return;
         }
@@ -68,7 +68,7 @@ impl GhostexGpuiApp {
             .is_some_and(|run| run.phase != InboxRunPhase::End);
         if !going {
             let list = self.gx_store.inbox.list();
-            if list.shown().next().is_none() {
+            if !list.can_catch_up() {
                 return;
             }
             self.hold_inbox_run(InboxRun::new(&list));

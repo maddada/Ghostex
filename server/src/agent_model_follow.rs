@@ -324,7 +324,7 @@ pub(crate) fn hub_offers(
 
 /// The label of `model`'s catalog row; a standard-context alias Ghostex made from a listed
 /// `[1m]` row (`opus` from `opus[1m]`) takes that row's label, which names its version.
-fn model_label(family: &str, model: &str) -> String {
+pub(crate) fn model_label(family: &str, model: &str) -> String {
     let label = |value: &str| {
         crate::agent_model_catalog::catalog_model(family, value)
             .and_then(|row| row.get("label").and_then(Value::as_str).map(str::to_string))

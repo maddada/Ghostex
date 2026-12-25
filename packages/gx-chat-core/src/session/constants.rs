@@ -130,7 +130,7 @@ pub const LEFT_QUEUE_RETENTION_MS: i64 = 30_000;
 pub const DELIVERY_UNCONFIRMED: &str = "unconfirmed";
 /// A send past [`LEFT_QUEUE_RETENTION_MS`], in words true whether it was typed or removed elsewhere.
 pub const LEFT_QUEUE_UNCONFIRMED_WORDS: &str =
-    "This left the queue, but the conversation doesn't show it.";
+    "This message left the queue but hasn’t appeared in the chat. Check Terminal view before sending it again.";
 
 /// Family a's timer keys. One per `setTimeout` or `setInterval` the controller keeps, named with
 /// the family prefix `docs/2026-09-21/rust-chat/FAMILIES.md` asks for so two families cannot

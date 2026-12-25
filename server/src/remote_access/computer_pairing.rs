@@ -71,6 +71,25 @@ struct OutgoingPairing {
     add_machine: Option<AddMachine>,
     /// Since when the status asks have gone unanswered (`None` while they are answered).
     unanswered_since: Option<Instant>,
+    /// When its status was last asked for here (or it began).
+    last_asked: Instant,
+}
+
+/// A pairing nobody has asked about for this long is over: the phone or window that started it
+/// went away, and the other computer's request lapsed long ago.
+const ABANDONED_AFTER: Duration = Duration::from_secs(15 * 60);
+
+/// Closes the tunnels of pairings whose asker went away without cancelling.
+fn close_abandoned_pairings(now: Instant) {
+    let abandoned: Vec<OutgoingPairing> = outgoing()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .extract_if(|_, pairing| now.duration_since(pairing.last_asked) >= ABANDONED_AFTER)
+        .map(|(_, pairing)| pairing)
+        .collect();
+    for pairing in abandoned {
+        pairing.tunnel.stop();
+    }
 }
 
 /// What this computer's desktop needs to add the other computer once the pairing is approved: the
@@ -375,6 +394,7 @@ pub fn start_computer_pairing_with(
     add_machine: Option<AddMachine>,
     link: Option<LinkPairing>,
 ) -> Result<Value> {
+    close_abandoned_pairings(Instant::now());
     let binary = crate::tailcat::resolve_client_tailcat_binary().ok_or_else(|| {
         anyhow!("Install the Easy Connect helper first (Settings > Devices > Pairing & access).")
     })?;
@@ -478,6 +498,7 @@ pub fn start_computer_pairing_with(
                 gxserver_port: code.port,
                 add_machine,
                 unanswered_since: None,
+                last_asked: Instant::now(),
             },
         );
     let mut answer = json!({
@@ -511,6 +532,7 @@ pub fn computer_pairing_status(paths: &GxserverPaths, pending_id: &str) -> Resul
         };
         let timestamp_ms = crate::security::now_ms().max(pairing.last_timestamp_ms + 1);
         pairing.last_timestamp_ms = timestamp_ms;
+        pairing.last_asked = Instant::now();
         (
             pairing.local_port,
             pairing.key_pkcs8.clone(),
