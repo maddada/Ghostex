@@ -69,6 +69,8 @@ mod zsh_startup;
 
 pub use endpoint::*;
 pub use env::*;
+#[cfg(unix)]
+pub(crate) use foreground_job::{command_program, AGENT_LAUNCH_MARK};
 pub(crate) use foreground_job::{
     zmx_session_agent_front, zmx_session_runs_foreground_command, AgentFront,
 };
