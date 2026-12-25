@@ -20,6 +20,17 @@ pub(crate) fn titlebar_tooltip_label(label: &str, action_id: &str) -> gpui::Shar
     }
 }
 
+/// The same for a menu row, which draws its label as text: outlined keys stand after it on their
+/// own, without the brackets a tooltip takes away.
+pub(crate) fn menu_label_with_hotkey(label: &str, action_id: &str) -> gpui::SharedString {
+    match gpui_configured_hotkey_label(action_id) {
+        Some(keys) if crate::hotkey_label::is_outlined_label(&keys) => {
+            format!("{}   {keys}", ghostex_i18n::tr(label)).into()
+        }
+        _ => titlebar_tooltip_label(label, action_id),
+    }
+}
+
 /// The app's tooltip for a button: the plain mini menu bubble at its natural size, centred beside
 /// the trigger with the bubble's own gap, and any "(⌃⌥V)" after the label drawn as key icons
 /// (`gpui_component::tooltip::split_trailing_shortcut`).

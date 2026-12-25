@@ -155,7 +155,7 @@ impl GhostexGpuiApp {
             return;
         };
         let target = self.voice_call_target();
-        let all_label = titlebar_tooltip_label("All sessions", "toggleVoiceAgent");
+        let all_label = menu_label_with_hotkey("All sessions", "toggleVoiceAgent");
         let rows = voice_menu_rows(self.voice_open_call(), target.as_ref(), &all_label);
         let mut menu = GpuiContextMenu::new();
         for row in rows {
@@ -171,7 +171,7 @@ impl GhostexGpuiApp {
             menu = if row.disabled {
                 menu.menu_with_disabled(row.label, true, action)
             } else if row.pick == VoiceMenuPick::ThisSession {
-                let label = titlebar_tooltip_label(&row.label, VOICE_CALL_ABOUT_SESSION_HOTKEY);
+                let label = menu_label_with_hotkey(&row.label, VOICE_CALL_ABOUT_SESSION_HOTKEY);
                 menu.menu_with_check(label, row.checked, action)
             } else {
                 menu.menu_with_check(row.label, row.checked, action)
