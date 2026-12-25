@@ -38,7 +38,7 @@ struct Open {
     /// What the user opened a page from, which it goes along with to another lane: a chat, a
     /// terminal or another page.
     from: Option<ContentId>,
-    /// The Action that the top row's Start runs in this terminal.
+    /// The Action that Start runs in this terminal.
     starts: Option<String>,
 }
 

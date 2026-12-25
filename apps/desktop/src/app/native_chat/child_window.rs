@@ -180,7 +180,7 @@ impl NativeChatView {
     }
 
     /// Closes the open menu, unless it is anchored to another surface and this view is only hosting it.
-    fn close_own_menu(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn close_own_menu(&mut self, cx: &mut Context<Self>) {
         if self
             .option_menu
             .as_ref()

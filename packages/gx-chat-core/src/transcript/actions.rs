@@ -353,6 +353,15 @@ fn handle_action(state: &mut ChatState, action: &UserAction, context: &ChatConte
             if let Some(id) = crate::transcript::item_references::parse_page_href(&href) {
                 return crate::transcript::item_references::open_page(state, &id);
             }
+            // A project, also on another computer: the host shows it in the sidebar there.
+            if let Some((server_id, project_id)) =
+                crate::transcript::item_references::parse_project_href(&href)
+            {
+                return vec![Effect::HostAction {
+                    action: "openProject".to_string(),
+                    params: Box::new(json!({ "serverId": server_id, "projectId": project_id })),
+                }];
+            }
             // One of the user's earlier messages (`message_numbers.rs`): scrolls to it when it is
             // in the loaded part of this chat.
             if let Some(reference) = href

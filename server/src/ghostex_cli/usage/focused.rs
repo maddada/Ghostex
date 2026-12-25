@@ -1180,6 +1180,7 @@ pub fn secret_usage() -> String {
     r#"Usage:
   ghostex secret guide              How to ask for a secret and use it safely (sudo, 1Password)
   ghostex secret request --label <text> --reason <text> [--placeholder <text>] [--timeout-minutes N] [--ask-again] [--session <alias|id|title>]
+  ghostex secret withdraw <id>      Close a card you no longer need after the user wrote back
   ghostex secret list               What each saved secret is for (never its value)
   ghostex secret about <file>       What the secret in this file is for
   ghostex secret describe <file> --label <text> [--reason <text>]
@@ -1192,6 +1193,7 @@ request: shows a private card in the calling session's chat (or --session's) ask
 (a password, API key or token) and waits for the answer (10 minutes unless --timeout-minutes,
 at most 60). The value never enters the chat, the transcript or your context. Prints JSON:
   {"status":"saved","file":"<owner-only file>","next":"…"}   read it inside the command
+  {"status":"replied","reply":"…","id":"…","next":"…"}       exit code 1; the user wrote back, the card is still open
   {"status":"declined"|"timedOut"|"cancelled","next":"…"}    exit code 1
 The file has no expiry unless the user picked 1 week or 1 month when answering (its "next" says
 which). Asking again for the same --label while its card is open waits on that card (no second

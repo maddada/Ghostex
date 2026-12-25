@@ -195,7 +195,7 @@ impl InboxPage {
                         )),
                 )
             })
-            .when(row["reply"].is_object(), |bar| {
+            .when(super::secret::takes_reply(&row), |bar| {
                 bar.child(
                     RunButton::new("Reply")
                         .icon("titlebar/arrow-back-up.svg")
@@ -294,7 +294,8 @@ impl InboxPage {
         };
         let words = reply.input.read(cx).value().trim().to_string();
         if let Some((_, Some(InboxStepId::One(key)))) = self.run_view.shown.clone() {
-            if words.is_empty() {
+            // A key pasted here by mistake is never kept.
+            if words.is_empty() || self.reply_holds_secret(&words, cx) {
                 self.run_view.drafts.remove(&key);
             } else {
                 self.run_view.drafts.insert(key, words);
@@ -307,7 +308,12 @@ impl InboxPage {
             return;
         };
         let words = reply.input.read(cx).value().trim().to_string();
-        if !words.is_empty() {
+        if words.is_empty() {
+            return;
+        }
+        if self.run_view.secret.is_some() {
+            self.reply_to_run_secret(words, cx);
+        } else {
             self.run_send_reply(("text", json!(words)), cx);
         }
     }

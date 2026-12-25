@@ -28,6 +28,9 @@ use crate::transcript::jsstr::js_trim;
 pub const QUESTION_LINK_SCHEME: &str = "question:";
 /// The scheme of a Live page's link: `page:<the page's id>`.
 pub const PAGE_LINK_SCHEME: &str = "page:";
+/// The scheme of a link to a project, on the chat's computer or another one:
+/// `project:<server id>:<project id>`.
+pub const PROJECT_LINK_SCHEME: &str = "project:";
 /// The `kind` of a question pill's reference entry.
 pub const QUESTION_REFERENCE_KIND: &str = "questionRef";
 /// The `kind` of a Live page pill's reference entry.
@@ -167,6 +170,23 @@ pub fn parse_page_href(href: &str) -> Option<String> {
     let id = js_trim(href).strip_prefix(PAGE_LINK_SCHEME)?.trim();
     (!id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric()))
         .then(|| id.to_ascii_lowercase())
+}
+
+/// The server and project ids a `project:` link names; `None` for anything else.
+pub fn parse_project_href(href: &str) -> Option<(&str, &str)> {
+    let (server_id, project_id) = js_trim(href)
+        .strip_prefix(PROJECT_LINK_SCHEME)?
+        .split_once(':')?;
+    let id = |id: &str| !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric());
+    (id(server_id) && id(project_id)).then_some((server_id, project_id))
+}
+
+/// A project's link: `[<label of its name>](project:<server id>:<project id>)`.
+pub fn project_link(name: &str, server_id: &str, project_id: &str) -> String {
+    format!(
+        "[{}]({PROJECT_LINK_SCHEME}{server_id}:{project_id})",
+        reference_label(name, "Project")
+    )
 }
 
 /// Opens the Live page `id` (a `page:` link, or a page's Reply pill `regarding:page:<id>`), as

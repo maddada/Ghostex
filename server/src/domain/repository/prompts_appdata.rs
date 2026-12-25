@@ -304,9 +304,11 @@ impl<'a> DomainRepository<'a> {
                 r#"
                 SELECT s.promptId, s.content, s.projectId, s.sessionId, s.cwd,
                        s.createdAt, s.updatedAt, p.name, p.identityIconJson,
-                       p.path, p.worktreeJson, s.agentSessionId
+                       p.path, p.worktreeJson, s.agentSessionId, main.identityIconJson
                 FROM stashed_prompts s
                 LEFT JOIN projects p ON p.projectId = s.projectId
+                LEFT JOIN projects main ON json_valid(p.worktreeJson)
+                  AND main.projectId = json_extract(p.worktreeJson, '$.parentProjectId')
                 ORDER BY s.updatedAt DESC, s.rowid DESC
                 "#,
             )
@@ -1152,9 +1154,13 @@ fn stashed_prompt_json_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Val
     discovered from the repository; the client ranks those fields and falls
     back to a folder glyph.
     */
-    let identity_icon = identity_icon_json
-        .as_deref()
-        .and_then(|value| serde_json::from_str::<Value>(value).ok());
+    // A worktree shows the icon chosen for its project (gx-core sidebar_view/projects.rs).
+    let main_identity_icon_json: Option<String> = row.get(12)?;
+    let identity_icon = [main_identity_icon_json, identity_icon_json]
+        .into_iter()
+        .flatten()
+        .filter_map(|value| serde_json::from_str::<Value>(&value).ok())
+        .find(|icon| icon.get("icon").is_some() || icon.get("iconDataUrl").is_some());
     let project_icon = identity_icon
         .as_ref()
         .and_then(|icon| icon.get("icon").cloned());
@@ -1196,9 +1202,11 @@ fn read_stashed_prompt_row(db: &Connection, prompt_id: &str) -> DomainResult<Opt
             r#"
         SELECT s.promptId, s.content, s.projectId, s.sessionId, s.cwd,
                s.createdAt, s.updatedAt, p.name, p.identityIconJson,
-               p.path, p.worktreeJson, s.agentSessionId
+               p.path, p.worktreeJson, s.agentSessionId, main.identityIconJson
         FROM stashed_prompts s
         LEFT JOIN projects p ON p.projectId = s.projectId
+        LEFT JOIN projects main ON json_valid(p.worktreeJson)
+          AND main.projectId = json_extract(p.worktreeJson, '$.parentProjectId')
         WHERE s.promptId = ?1
         "#,
             [prompt_id],

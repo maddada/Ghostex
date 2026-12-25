@@ -5,69 +5,6 @@ use serde_json::Value;
 use super::wire::QuickAccessIcon;
 use crate::sidebar_view::text::js_trim;
 
-/// `SIDEBAR_COMMAND_ICON_IDS`: the glyphs a project icon may name.
-const SIDEBAR_COMMAND_ICON_IDS: &[&str] = &[
-    "playerPlay",
-    "api",
-    "archive",
-    "bell",
-    "bolt",
-    "book",
-    "brain",
-    "braces",
-    "brandDocker",
-    "brandGithub",
-    "brandPython",
-    "brandReact",
-    "brandVscode",
-    "bug",
-    "chartBar",
-    "cloud",
-    "checklist",
-    "clock",
-    "code",
-    "command",
-    "cpu",
-    "database",
-    "deviceDesktop",
-    "deviceLaptop",
-    "download",
-    "fileCode",
-    "fileDiff",
-    "fileSearch",
-    "fileText",
-    "flask",
-    "folder",
-    "folderOpen",
-    "gitBranch",
-    "gitCommit",
-    "gitMerge",
-    "gitPullRequest",
-    "key",
-    "layoutDashboard",
-    "link",
-    "lock",
-    "messageCircle",
-    "package",
-    "pencilCode",
-    "refresh",
-    "robot",
-    "route",
-    "rocket",
-    "search",
-    "server",
-    "settings",
-    "shieldSearch",
-    "sparkles",
-    "stack",
-    "terminal",
-    "testPipe",
-    "tool",
-    "upload",
-    "wand",
-    "world",
-];
-
 /// `normalizeWorkspaceProjectIcon`.
 pub(crate) enum ProjectIcon {
     Image(String),
@@ -80,7 +17,7 @@ pub(crate) fn normalize_project_icon(value: &Value) -> Option<ProjectIcon> {
         Some("image") => normalize_icon_data_url(object.get("dataUrl")).map(ProjectIcon::Image),
         Some("tabler") => {
             let icon = object.get("icon").and_then(Value::as_str)?;
-            if !SIDEBAR_COMMAND_ICON_IDS.contains(&icon) {
+            if ghostex_gx_protocol::project_icon_id(icon).is_none() {
                 return None;
             }
             Some(ProjectIcon::Tabler {

@@ -77,7 +77,7 @@ pub use navigation::{
     MENU_PANEL_MESSAGE_TYPE, MENU_PANEL_RESOURCES, NEW_COORDINATOR_ACTION, SHOW_ONLY_TAGGED_LABEL,
     UNIFIED_TOGGLE_GROUPS_ACTION,
 };
-pub use project::{unified_delete_worktree_menu, without_project_rename};
+pub use project::unified_delete_worktree_menu;
 pub use project_folders::{folder_display_name, project_folder_menu};
 pub use quick_fit::{
     fit_quick_rows, is_quick_overflow, quick_tiles_that_fit, quick_tiles_that_fit_at,

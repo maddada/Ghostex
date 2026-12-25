@@ -595,7 +595,8 @@ impl PermissionsTab {
                 .aria_label(level.label())
                 .aria_toggled(a11y_toggled(selected))
                 .flex_1()
-                .min_w_0()
+                // One under the other when three don't fit.
+                .min_w(px(110.0))
                 .px(px(14.0))
                 .py(px(12.0))
                 .rounded(px(12.0))
@@ -639,6 +640,7 @@ impl PermissionsTab {
             .child(
                 h_flex()
                     .w_full()
+                    .flex_wrap()
                     .gap(px(10.0))
                     .items_stretch()
                     .children(cards),
