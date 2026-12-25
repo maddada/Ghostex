@@ -93,7 +93,12 @@ impl InboxPage {
         let review = &row["review"];
         // For review reads like a ping until it was opened; the rest of what is finished is quiet.
         let quiet = finished && (!review.is_object() || review["opened"] == true);
-        let pill = text(review, "pill").to_string();
+        // The computer that holds the chat names the row, and one from before 2026-12-25 still names
+        // every row (Pictures, Page, To check; gx-chat-core `extras/inbox_review.rs`).
+        let pill = match text(review, "icon") {
+            "git-pull-request" => text(review, "pill").to_string(),
+            _ => String::new(),
+        };
         let from = masked_string(text(row, "from"));
         let detail = match text(review, "what") {
             "" => text(row, "detail"),
