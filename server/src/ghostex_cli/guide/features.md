@@ -12295,7 +12295,8 @@ all of this stays inside that Space.
 The slim row over the strip names the project you are in, and its computer when that is another one. On its right are that project's **Start**,
 **Open** and **Commit**, the buttons of Classic's header with the same menus. A command that Start runs
 opens as a terminal in the strip, beside the island you are in, with the command's name. Start it again and it starts over in
-that same terminal; close the terminal and it ends. A web page that Start opens
+that same terminal; close the terminal and it ends. **Run in terminal** in a chat opens a new
+terminal beside it too. A web page that Start opens
 comes beside your chats. The strips without a project
 have none of the three.
 

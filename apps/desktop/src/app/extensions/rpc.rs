@@ -252,7 +252,7 @@ impl GhostexGpuiApp {
             "exec" => run_extension_exec(
                 request,
                 crate::app::helpers::gpui_active_local_project_directory(
-                    self.latest_sidebar_project_snapshot.as_ref(),
+                    self.view_project_snapshot(),
                 )
                 .map(Path::to_path_buf),
                 responder,
@@ -354,10 +354,9 @@ impl GhostexGpuiApp {
             return;
         };
         let request_id = request.request_id;
-        let cwd = crate::app::helpers::gpui_active_local_project_directory(
-            self.latest_sidebar_project_snapshot.as_ref(),
-        )
-        .map(Path::to_path_buf);
+        let cwd =
+            crate::app::helpers::gpui_active_local_project_directory(self.view_project_snapshot())
+                .map(Path::to_path_buf);
         let background = cx.background_executor().clone();
         cx.spawn(async move |_this, _cx| {
             let result = background
