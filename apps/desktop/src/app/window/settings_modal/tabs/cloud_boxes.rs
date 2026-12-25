@@ -62,8 +62,13 @@ const WATCH_WINDOW: Duration = Duration::from_secs(5 * 60);
 
 const AGENTBOX_REPO_URL: &str = "https://github.com/madarco/agentbox";
 
-pub(crate) fn cloud_boxes_tab_view(store: &Entity<SettingsStore>, cx: &mut App) -> AnyView {
-    cx.new(|cx| CloudBoxesTab::new(store.clone(), cx)).into()
+pub(crate) fn cloud_boxes_tab_view(
+    store: &Entity<SettingsStore>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    cx.new(|cx| CloudBoxesTab::new(store.clone(), window, cx))
+        .into()
 }
 
 pub(crate) struct CloudBoxesTab {
@@ -93,8 +98,15 @@ pub(crate) struct CloudBoxesTab {
 }
 
 impl CloudBoxesTab {
-    fn new(store: Entity<SettingsStore>, cx: &mut Context<Self>) -> Self {
+    fn new(store: Entity<SettingsStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
+        // The card that raises the daily limit is answered in another window.
+        cx.observe_window_activation(window, |page: &mut Self, window, cx| {
+            if window.is_window_active() {
+                page.load_cloud_limit(cx);
+            }
+        })
+        .detach();
         // The preview binary's state with the Add Server form open.
         let adding_server =
             store.read(cx).request().preview_state.as_deref() == Some("cloud-boxes-add-server");

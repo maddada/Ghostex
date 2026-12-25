@@ -344,7 +344,8 @@ fn agent37_rows(facts: &Value) -> Vec<Value> {
         .map(|free| {
             json!({
                 "label": "Connect Agent 37…",
-                "description": free,
+                // One line fits here; the rest is in Settings.
+                "description": free.split(": ").next(),
                 "command": settings_command(SETTINGS_PAGE),
             })
         })
