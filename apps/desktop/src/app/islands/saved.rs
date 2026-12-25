@@ -38,9 +38,9 @@ struct Open {
     /// What the user opened a page from, which it goes along with to another lane: a chat, a
     /// terminal or another page.
     from: Option<ContentId>,
-    /// The session it went along with until the user took it to another strip, for its notes
-    /// (words.rs).
-    left: Option<ContentId>,
+    /// The session a page or view was opened from, for its notes (words.rs). It stays when the user
+    /// takes the page to another strip, and when that session is closed, which may come back.
+    opener: Option<SessionKey>,
     /// The Action that the top row's Start runs in this terminal.
     starts: Option<String>,
 }
@@ -139,7 +139,7 @@ impl Contents {
                     new_since,
                     as_before: false,
                     from: None,
-                    left: None,
+                    opener: None,
                     starts: None,
                 },
             );
@@ -239,8 +239,13 @@ impl Contents {
             }
             before = self.from(id);
         }
+        let opener = match self.key(from) {
+            Some(session) => Some(session.clone()),
+            None => self.opener(from).cloned(),
+        };
         if let Some(open) = self.open.get_mut(&page) {
             open.from = Some(from);
+            open.opener = opener;
         }
     }
 
@@ -254,22 +259,18 @@ impl Contents {
         }
     }
 
-    /// The user took the page away from the session it belongs with.
-    pub(super) fn taken_from(&mut self, page: ContentId) {
-        let with = self.goes_with(page);
-        self.let_go(page);
-        self.set_left(page, with);
+    /// The session a page or view was opened from, whether that is open or not.
+    pub(super) fn opener(&self, page: ContentId) -> Option<&SessionKey> {
+        self.open.get(&page)?.opener.as_ref()
     }
 
-    fn set_left(&mut self, page: ContentId, session: Option<ContentId>) {
-        if let Some(open) = self.open.get_mut(&page) {
-            open.left = session;
+    /// `closed` came back as `now`.
+    pub(super) fn opener_came_back(&mut self, closed: &SessionKey, now: &SessionKey) {
+        for open in self.open.values_mut() {
+            if open.opener.as_ref() == Some(closed) {
+                open.opener = Some(now.clone());
+            }
         }
-    }
-
-    /// The session a page or view was opened from, also when it is in another strip now.
-    pub(super) fn opened_from(&self, page: ContentId) -> Option<ContentId> {
-        self.goes_with(page).or(self.open.get(&page)?.left)
     }
 
     /// The session a page or view belongs with.
@@ -288,8 +289,8 @@ const TERMINAL: &str = "terminal";
 const PAGE: &str = "page";
 const PANE: &str = "pane";
 
-/// The session a page was taken away from.
-const LEFT: &str = "takenFrom";
+/// The session a page or view was opened from.
+const OPENER: &str = "openedFrom";
 
 fn mode_from_slug(slug: &str) -> Option<TitlebarMode> {
     TitlebarMode::from_slug(slug).or_else(|| ExtensionId::new(slug).map(TitlebarMode::Extension))
@@ -345,9 +346,8 @@ fn content_to(content: Content, now: &Strip) -> Option<Value> {
         if let Some(from) = now.contents.from(content.id) {
             saved["from"] = name_of(from, now.contents)?;
         }
-        let left = now.contents.open.get(&content.id)?.left;
-        if let Some(left) = left.and_then(|left| name_of(left, now.contents)) {
-            saved[LEFT] = left;
+        if let Some(opener) = now.contents.opener(content.id) {
+            saved[OPENER] = serde_json::to_value(opener).ok()?;
         }
         return Some(saved);
     }
@@ -498,9 +498,10 @@ fn lane_from(id: LaneId, from: &Value, contents: &mut Contents, open: &mut Vec<C
                 let from = contents.give(from, None);
                 contents.came_from(id, from);
             }
-            if let Some((left, _)) = saved.get(LEFT).and_then(content_from) {
-                let left = contents.give(left, None);
-                contents.set_left(id, Some(left));
+            if let Some(opener) = session(saved.get(OPENER))
+                && let Some(open) = contents.open.get_mut(&id)
+            {
+                open.opener = Some(opener);
             }
             if !open.contains(&id) {
                 open.push(id);

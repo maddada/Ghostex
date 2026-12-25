@@ -22,6 +22,8 @@ pub(super) const TEXT: f32 = 13.5;
 const BUTTON: f32 = 26.0;
 pub(super) const DOT: f32 = 8.0;
 const ICON: f32 = 15.4;
+/// Between an island's icon, title, dot and speaker.
+const ICON_GAP: f32 = 9.0;
 const SMALL_TEXT: f32 = 12.0;
 const SMALL_ICON: f32 = 12.0;
 const SMALL_GAP: f32 = 5.0;
@@ -237,12 +239,11 @@ impl IslandsStage {
         let room = width - 2.0 - start - END;
         // In a narrow bar a page's address gets shorter first, then its title goes, and Annotate,
         // which has its shortcut too, goes last.
-        let beside = match alone {
-            true => room * LEAST,
-            false => TABS_LEAST,
-        };
-        let annotate =
-            room - beside - add_tab_room - buttons - 2.0 * GAP >= page_controls_least(true);
+        let heard = page.is_some_and(|page| page.sound.is_some());
+        let marks = ICON + if heard { ICON_GAP + SPEAKER } else { 0.0 };
+        let beside = room - add_tab_room - buttons - 2.0 * GAP - page_controls_least(true);
+        let annotate = beside >= if alone { marks } else { TABS_LEAST };
+        let what_least = beside.min(room * LEAST).max(marks);
         let add_tab_btn = has_view.then(|| {
             button("add-tab", "titlebar/plus.svg", 13.5, BUTTON, "Add tab", "").on_click(
                 cx.listener(move |_, _, _, cx| {
@@ -256,7 +257,7 @@ impl IslandsStage {
             // A page's address is in the middle of the bar, or beside the tabs.
             .map(|what| match page {
                 Some(_) if !alone => what,
-                Some(_) => what.flex_1().min_w(relative(LEAST)),
+                Some(_) => what.flex_1().min_w(px(what_least)),
                 None => what.flex_1(),
             })
             .flex()
@@ -271,10 +272,10 @@ impl IslandsStage {
                         // middle, and a fifth of the bar at least.
                         let controls = self.page_controls_width(content, page, annotate, window);
                         let side = (room - controls) / 2.0 - GAP;
-                        let title = side.max(room * LEAST) - ICON - 9.0;
+                        let title = side.max(what_least) - ICON - ICON_GAP;
                         readable(text_width(&face.title, TEXT, window), title)
                     });
-                    what.gap(px(9.0))
+                    what.gap(px(ICON_GAP))
                         .children(face_icon(face, ICON))
                         .when(shows, |what| what.child(title(face, TEXT)))
                         .children(face.dot.map(dot))

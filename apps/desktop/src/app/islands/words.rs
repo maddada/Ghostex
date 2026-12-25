@@ -79,7 +79,8 @@ impl GhostexGpuiApp {
         cx: &App,
     ) -> Option<TerminalSessionId> {
         let contents = &self.islands.contents;
-        let from = page.pane.and_then(|pane| contents.opened_from(pane));
+        let from = page.pane.and_then(|pane| contents.opener(pane));
+        let from = from.and_then(|session| contents.id_of(session));
         let last = self.islands.last_agents.get(&page.project).copied();
         let lanes = &self.islands.stage.as_ref()?.read(cx).scene.lanes;
         // Nobody was with one since the app started: the one in front in its strip, else the one
