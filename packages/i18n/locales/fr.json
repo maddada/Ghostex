@@ -9076,5 +9076,17 @@
  "That computer has another name here. Add it in Settings › Devices.": "Cet ordinateur a un autre nom ici. Ajoutez-le dans Paramètres › Appareils.",
  "This computer can’t change your mesh. Check Settings › Devices.": "Cet ordinateur ne peut pas modifier votre mesh. Vérifiez Paramètres › Appareils.",
  "Your mesh changed after the phone asked. Ask again from the phone.": "Votre mesh a changé après la demande du téléphone. Refaites la demande depuis le téléphone.",
- "Your mesh just changed. Try again in a minute, or ask again from the phone.": "Votre mesh vient de changer. Réessayez dans une minute ou refaites la demande depuis le téléphone."
+ "Your mesh just changed. Try again in a minute, or ask again from the phone.": "Votre mesh vient de changer. Réessayez dans une minute ou refaites la demande depuis le téléphone.",
+ "{agent} was busy. Ghostex tried again once.": "{agent} était occupé. Ghostex a réessayé une fois.",
+ "{agent} was busy. Ghostex tried again {count} times.": "{agent} était occupé. Ghostex a réessayé {count} fois.",
+ "{agent} couldn't be reached. Ghostex tried again once.": "Impossible de joindre {agent}. Ghostex a réessayé une fois.",
+ "{agent} couldn't be reached. Ghostex tried again {count} times.": "Impossible de joindre {agent}. Ghostex a réessayé {count} fois.",
+ "The connection to {agent} dropped. Ghostex tried again once.": "La connexion avec {agent} a été coupée. Ghostex a réessayé une fois.",
+ "The connection to {agent} dropped. Ghostex tried again {count} times.": "La connexion avec {agent} a été coupée. Ghostex a réessayé {count} fois.",
+ "{agent}'s reply stopped arriving. Ghostex tried again once.": "La réponse de {agent} s'est interrompue. Ghostex a réessayé une fois.",
+ "{agent}'s reply stopped arriving. Ghostex tried again {count} times.": "La réponse de {agent} s'est interrompue. Ghostex a réessayé {count} fois.",
+ "{agent}'s service had a problem. Ghostex tried again once.": "Le service de {agent} a eu un problème. Ghostex a réessayé une fois.",
+ "{agent}'s service had a problem. Ghostex tried again {count} times.": "Le service de {agent} a eu un problème. Ghostex a réessayé {count} fois.",
+ "{agent} couldn't answer. Ghostex tried again once.": "{agent} n'a pas pu répondre. Ghostex a réessayé une fois.",
+ "{agent} couldn't answer. Ghostex tried again {count} times.": "{agent} n'a pas pu répondre. Ghostex a réessayé {count} fois."
 }
