@@ -943,7 +943,7 @@ pub(crate) fn take_unheard_reply(id: &str) -> Option<(String, String)> {
 /// Puts back what [`take_unheard_reply`] gave when it did not reach the agent.
 pub(crate) fn return_unheard_reply(id: &str, text: String) {
     if let Some(request) = registry().requests.get_mut(id) {
-        let later = request.reply_out.take().filter(|_| !request.reply_handed);
+        let later = request.reply_out.take();
         request.reply_out = Some(later.map_or(text.clone(), |later| format!("{text}\n\n{later}")));
         request.reply_handed = false;
     }
