@@ -93,11 +93,15 @@ pub(crate) fn lookup_live_state_cache(
     map.get(&key)?.upgrade()
 }
 
-/// Non-blocking fast path: returns the cached live state when `sessions_write_generation()` has
-/// not advanced since the last successful SQLite read, still evaluating non-DB / TTL signals.
+/// Non-blocking fast path: returns the cached live state when no `sessions` writer is active and
+/// `sessions_write_generation()` has not advanced since the last successful SQLite read, still
+/// evaluating non-DB / TTL signals.
 pub(crate) fn try_read_cached_live_state(
     cache: &LiveStateCache,
 ) -> Option<crate::session_chat::SessionChatLiveState> {
+    if crate::domain::sessions_active_writers() != 0 {
+        return None;
+    }
     let current_gen = crate::domain::sessions_write_generation();
     let guard = cache.lock().ok()?;
     let cached = guard
@@ -327,18 +331,18 @@ pub(crate) fn sync_session_chat_follower_for_session(
         };
         let reader: crate::session_chat::SessionChatStateReader = Arc::new(move || {
             let _guard = &drop_guard;
-            let current_gen = crate::domain::sessions_write_generation();
-            if let Ok(guard) = cache_for_reader.lock() {
-                if let Some(cached) = guard
-                    .as_ref()
-                    .filter(|entry| entry.write_gen == current_gen)
-                {
-                    return cached.to_live_state();
+            // Capture active-writer count BEFORE `sessions_write_generation()` so any uncommitted
+            // WAL writer bypasses both cache hits and cache admission.
+            let active_before = crate::domain::sessions_active_writers();
+            let read_gen = crate::domain::sessions_write_generation();
+            if active_before == 0 {
+                if let Ok(guard) = cache_for_reader.lock() {
+                    if let Some(cached) = guard.as_ref().filter(|entry| entry.write_gen == read_gen)
+                    {
+                        return cached.to_live_state();
+                    }
                 }
             }
-            // Capture the generation BEFORE querying SQLite so any write that commits concurrently
-            // during our read advances past `read_gen` and forces the next read to refresh.
-            let read_gen = crate::domain::sessions_write_generation();
             let fetched = open_gxserver_database(&paths).ok().and_then(|db| {
                 let repository = DomainRepository::new(&db, server_id.as_str());
                 repository.get_session(&project_id, &session_id).ok()
@@ -347,8 +351,13 @@ pub(crate) fn sync_session_chat_follower_for_session(
                 Some(session) => {
                     let entry = CachedLiveSession::from_session(read_gen, session);
                     let live = entry.to_live_state();
-                    if let Ok(mut guard) = cache_for_reader.lock() {
-                        *guard = Some(entry);
+                    if active_before == 0
+                        && crate::domain::sessions_active_writers() == 0
+                        && crate::domain::sessions_write_generation() == read_gen
+                    {
+                        if let Ok(mut guard) = cache_for_reader.lock() {
+                            *guard = Some(entry);
+                        }
                     }
                     live
                 }

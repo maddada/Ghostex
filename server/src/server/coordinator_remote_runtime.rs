@@ -30,7 +30,11 @@ const FINISH_STABILITY_MS: i64 = 4_000;
 const REMOTE_READ_TIMEOUT: Duration = Duration::from_secs(15);
 /// Force a full peer snapshot re-read after this long while any cached remote session is still
 /// `"working"`, so wall-clock title-spinner expiry on the peer cannot stay cached indefinitely.
-const WORKING_SNAPSHOT_CACHE_MAX_AGE_MS: i64 = 30_000;
+const WORKING_SNAPSHOT_CACHE_MAX_AGE_MS: i64 = 10_000;
+/// Bounded safety max-age for all cached peer snapshots (including idle ones), so wall-clock
+/// transitions such as `snoozedUntil` expiry or external DB edits on the peer can never remain
+/// stale indefinitely.
+const IDLE_SNAPSHOT_CACHE_MAX_AGE_MS: i64 = 60_000;
 
 /// What one pass saw of a thread.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -928,12 +932,17 @@ fn tick_computer(
             .remote_snapshots
             .get(server_id)
             .filter(|cached| {
+                let any_working = cached.sessions.iter().any(|session| {
+                    session.get("activity").and_then(Value::as_str) == Some("working")
+                });
+                let max_age_ms = if any_working {
+                    WORKING_SNAPSHOT_CACHE_MAX_AGE_MS
+                } else {
+                    IDLE_SNAPSHOT_CACHE_MAX_AGE_MS
+                };
                 cached.keys == requested_keys
-                    && (now.saturating_sub(cached.fetched_at_ms)
-                        < WORKING_SNAPSHOT_CACHE_MAX_AGE_MS
-                        || !cached.sessions.iter().any(|session| {
-                            session.get("activity").and_then(Value::as_str) == Some("working")
-                        }))
+                    && now >= cached.fetched_at_ms
+                    && now - cached.fetched_at_ms < max_age_ms
             })
             .cloned()
     });

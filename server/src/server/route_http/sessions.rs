@@ -43,10 +43,30 @@ fn parse_only_sessions_param(
         })
 }
 
+/// Whether any SQLite table reflected by `sessions_only_poll_revision` currently has an active or
+/// uncommitted WAL writer. While true, `ifRevision` fast paths and `pollRevision` emission are
+/// bypassed so another WAL connection can never cache pre-commit rows under a post-write token.
+fn poll_writers_active() -> bool {
+    crate::domain::sessions_active_writers() != 0
+        || crate::coordinators::coordinator_threads_active_writers() != 0
+        || crate::coordinators::work_items_active_writers() != 0
+        || crate::notification_feed::store::notification_feed_active_writers() != 0
+}
+
+/// Whether any requested session is currently inside the 8-second wall-clock optimistic rename
+/// window (`pending_session_rename_title`), whose projected title can change without a DB write.
+fn sessions_have_pending_rename(sessions: &[Value]) -> bool {
+    let now = chrono::Utc::now().timestamp_millis();
+    sessions
+        .iter()
+        .any(|session| crate::presentation::pending_session_rename_title(session, now).is_some())
+}
+
 /// Opaque per-process revision token for `onlySessions` + `sessionsOnly` peer polls.
 /// Changes whenever any SQLite session row, presentation revision, presentation delta broadcast,
-/// coordinator thread/work write, sidebar setting, or requested session key/flag tuple changes,
-/// and resets across daemon restarts via `poll_revision_boot_nonce()`.
+/// coordinator thread/work/live/rollout/screen-wait/stall state, pending host-mode switch,
+/// self-heal give-up state, notification feed write, sidebar setting, or requested session
+/// key/flag tuple changes, and resets across daemon restarts via `poll_revision_boot_nonce()`.
 fn sessions_only_poll_revision(
     state: &AppState,
     keys: &[(String, String)],
@@ -76,6 +96,14 @@ fn sessions_only_poll_revision(
         .hash(&mut hasher);
     crate::coordinators::coordinator_threads_write_generation().hash(&mut hasher);
     crate::coordinators::work_items_write_generation().hash(&mut hasher);
+    crate::coordinators::live_generation().hash(&mut hasher);
+    crate::coordinators::rollout_write_generation().hash(&mut hasher);
+    crate::coordinators::thread_screen_waits_generation().hash(&mut hasher);
+    crate::coordinators::stuck_sessions_generation().hash(&mut hasher);
+    crate::acp::pending_switch::generation().hash(&mut hasher);
+    crate::acp::host_mode_switching::changes().hash(&mut hasher);
+    crate::session_self_heal::gave_up_generation().hash(&mut hasher);
+    crate::notification_feed::store::notification_feed_write_generation().hash(&mut hasher);
     slim.hash(&mut hasher);
     icon_refs.hash(&mut hasher);
     sidebar_v2_selected.hash(&mut hasher);
@@ -781,10 +809,10 @@ pub(super) async fn route_sessions_http(
         ).await,
         "/api/readPresentationSnapshot" => {
             // Fast path for peer `onlySessions` + `sessionsOnly` polls carrying `ifRevision`:
-            // when every requested session was repaired within `REPAIR_EVERY` and none of the
-            // write/broadcast generations moved, answer `{ unchanged: true }` without borrowing
-            // SQLite, entering `blocking_section`, or serializing a snapshot payload. Older peers
-            // and callers that omit `ifRevision` bypass this completely.
+            // when no writer is active, every requested session was repaired within `REPAIR_EVERY`,
+            // and none of the write/broadcast/in-memory generations moved, answer
+            // `{ unchanged: true }` without borrowing SQLite or serializing a snapshot payload.
+            // Older peers and callers that omit `ifRevision` bypass this completely.
             if let Ok(pre_params) = crate::domain::read_domain_rpc_params(&body_json) {
                 if let (Some(keys), Some(if_revision)) = (
                     parse_only_sessions_param(&pre_params)
@@ -794,22 +822,39 @@ pub(super) async fn route_sessions_http(
                         .and_then(Value::as_str)
                         .filter(|value| !value.is_empty()),
                 ) {
-                    if crate::server::session_repair_gate::all_session_keys_fresh(&keys) {
+                    if !poll_writers_active()
+                        && crate::server::session_repair_gate::all_session_keys_fresh(
+                            &state.paths.state_db_file,
+                            &keys,
+                        )
+                    {
                         let slim = slim_payloads::wants(&pre_params, "slim");
                         let icon_refs = slim_payloads::wants(&pre_params, "iconRefs");
-                        let sidebar_v2 = session_lifecycle::read_sidebar_v2_selected(&state.paths);
-                        let current_rev = sessions_only_poll_revision(
-                            &state, &keys, slim, icon_refs, sidebar_v2,
-                        );
-                        if if_revision == current_rev {
-                            return Ok(routed_json(
-                                Some(endpoint.path),
-                                StatusCode::OK,
-                                rpc_success(
-                                    request_id,
-                                    json!({ "unchanged": true, "pollRevision": current_rev }),
-                                ),
-                            ));
+                        // Avoid blocking `std::fs::metadata`/file read on the Tokio async worker:
+                        // read the watcher's in-memory value when active, else use `blocking_section`.
+                        let sidebar_v2 = match super::shared_settings_watch::cached_watched_sidebar_v2_selected(&state.paths) {
+                            Some(selected) => selected,
+                            None => {
+                                blocking_section(|| {
+                                    session_lifecycle::read_sidebar_v2_selected(&state.paths)
+                                })
+                                .await
+                            }
+                        };
+                        if !poll_writers_active() {
+                            let current_rev = sessions_only_poll_revision(
+                                &state, &keys, slim, icon_refs, sidebar_v2,
+                            );
+                            if if_revision == current_rev && !poll_writers_active() {
+                                return Ok(routed_json(
+                                    Some(endpoint.path),
+                                    StatusCode::OK,
+                                    rpc_success(
+                                        request_id,
+                                        json!({ "unchanged": true, "pollRevision": current_rev }),
+                                    ),
+                                ));
+                            }
                         }
                     }
                 }
@@ -869,7 +914,7 @@ pub(super) async fn route_sessions_http(
                         try_get_cached_full_presentation_snapshot_in_sequence(
                             &state, db, server_id,
                         )?
-                        .filter(|cached| all_snapshot_sessions_fresh(&cached.snapshot(false)))
+                        .filter(|cached| all_snapshot_sessions_fresh(db, &cached.snapshot(false)))
                     } else {
                         None
                     };
@@ -930,9 +975,10 @@ pub(super) async fn route_sessions_http(
                     .filter(|value| !value.is_empty());
                 let sidebar_v2_selected = sessions_only
                     .then(|| session_lifecycle::read_sidebar_v2_selected(&state.paths));
-                // Capture revision BEFORE reading sessions from SQLite so any concurrent write
-                // during this read invalidates the token for the caller's next poll.
-                let mut poll_revision = sidebar_v2_selected.map(|sidebar_v2| {
+                // Capture active-writer state and revision BEFORE reading sessions from SQLite so
+                // any uncommitted WAL write or concurrent mutation prevents caching pre-commit rows.
+                let writers_active_before = sessions_only && poll_writers_active();
+                let pre_rev = sidebar_v2_selected.map(|sidebar_v2| {
                     sessions_only_poll_revision(&state, keys, slim, icon_refs, sidebar_v2)
                 });
                 let sessions = repository.list_presentation_sessions_for(keys)?;
@@ -943,10 +989,17 @@ pub(super) async fn route_sessions_http(
                     &sessions,
                     "read-presentation-snapshot",
                 )?;
-                if sessions_only && !sessions_changed {
+                let has_pending_rename =
+                    sessions_only && sessions_have_pending_rename(&sessions);
+                if sessions_only
+                    && !sessions_changed
+                    && !writers_active_before
+                    && !poll_writers_active()
+                    && !has_pending_rename
+                {
                     if let (Some(requested), Some(pre_rev), Some(sidebar_v2)) = (
                         if_revision,
-                        poll_revision.as_deref(),
+                        pre_rev.as_deref(),
                         sidebar_v2_selected,
                     ) {
                         let post_rev = sessions_only_poll_revision(
@@ -961,9 +1014,6 @@ pub(super) async fn route_sessions_http(
                     }
                 }
                 let sessions = if sessions_changed {
-                    poll_revision = sidebar_v2_selected.map(|sidebar_v2| {
-                        sessions_only_poll_revision(&state, keys, slim, icon_refs, sidebar_v2)
-                    });
                     repository.list_presentation_sessions_for(keys)?
                 } else {
                     sessions
@@ -978,9 +1028,24 @@ pub(super) async fn route_sessions_http(
                 let mut result = json!({ "snapshot": snapshot });
                 // Opt-in trims for the CLI inventory (slim_payloads.rs).
                 slim_payloads::slim_presentation_snapshot(&mut result, slim, icon_refs);
-                if let Some(poll_revision) = poll_revision {
-                    if let Some(object) = result.as_object_mut() {
-                        object.insert("pollRevision".to_string(), Value::String(poll_revision));
+                // Only emit `pollRevision` when no writer was active before, during, or after the
+                // read, no repair mutated `sessions`, no requested session is inside a wall-clock
+                // pending rename window, and the revision token stayed stable across the build.
+                if sessions_only
+                    && !sessions_changed
+                    && !writers_active_before
+                    && !poll_writers_active()
+                    && !has_pending_rename
+                {
+                    if let (Some(pre_rev), Some(sidebar_v2)) = (pre_rev, sidebar_v2_selected) {
+                        let post_rev = sessions_only_poll_revision(
+                            &state, keys, slim, icon_refs, sidebar_v2,
+                        );
+                        if post_rev == pre_rev {
+                            if let Some(object) = result.as_object_mut() {
+                                object.insert("pollRevision".to_string(), Value::String(pre_rev));
+                            }
+                        }
                     }
                 }
                 Ok(SnapshotHttpResponse::Owned(result))
