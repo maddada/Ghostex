@@ -325,8 +325,7 @@ impl GhostexGpuiApp {
 
     /// The active project's folder on this computer, when there is one.
     fn agents_hub_project_path(&self) -> Option<String> {
-        self.latest_sidebar_project_snapshot
-            .as_ref()
+        self.view_project_snapshot()
             .filter(|snapshot| !snapshot.is_quick_projectless)
             .and_then(|snapshot| snapshot.in_memory_project_path.clone())
             .filter(|path| path.is_dir())

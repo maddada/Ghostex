@@ -365,7 +365,7 @@ impl GhostexGpuiApp {
         title: Option<String>,
         cx: &mut gpui::Context<Self>,
     ) {
-        let snapshot = self.latest_sidebar_project_snapshot.as_ref();
+        let snapshot = self.view_project_snapshot();
         let cwd = cwd.filter(|value| !value.trim().is_empty());
         if cwd.is_none()
             && gpui_active_project_id_from_snapshot(snapshot)
@@ -487,6 +487,7 @@ impl GhostexGpuiApp {
                 if projects.is_empty() {
                     return;
                 }
+                let first = projects[0]["path"].as_str().map(PathBuf::from);
                 this.dispatch_gpui_os_integration_command_message(
                     serde_json::json!({
                         "action": "openProjectPaths",
@@ -507,6 +508,10 @@ impl GhostexGpuiApp {
                         "VS Code",
                         cx,
                     );
+                    return;
+                }
+                if let Some(folder) = first.filter(|_| this.islands_on()) {
+                    this.islands_open_code_of_folder(folder, cx);
                     return;
                 }
                 this.switch_workarea_from_hotkey(TitlebarMode::Source, window, cx);

@@ -251,7 +251,7 @@ impl GhostexGpuiApp {
         cx: &mut Context<Self>,
     ) -> Content {
         if go {
-            self.islands.inbox = None;
+            self.islands_uncover();
         }
         let stage = self.islands_stage(cx);
         let content = self.islands.contents.page_opened(page);

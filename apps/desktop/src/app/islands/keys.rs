@@ -106,7 +106,7 @@ impl GhostexGpuiApp {
     pub(super) fn islands_act(&mut self, action: Action, cx: &mut Context<Self>) {
         // From the Inbox a key that names a place goes there; any other only brings the strip back,
         // for nobody sees what it would do there.
-        if self.islands_leave_inbox(cx)
+        if self.islands_leave_full_page(cx)
             && !matches!(action, Action::Lane(_) | Action::ToggleOverview)
         {
             return;
@@ -126,16 +126,33 @@ impl GhostexGpuiApp {
 
     /// A new terminal opens beside the focused island, in its lane (`gx_store_flow_chat_made`), so a
     /// split is the same thing.
-    fn islands_new_terminal(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn islands_new_terminal(&mut self, cx: &mut Context<Self>) {
         self.gx_store_create_terminal(None, cx).detach();
     }
 
-    fn islands_say_no_commands(&mut self, cx: &mut Context<Self>) {
-        self.islands_send_to_classic("The Commands pane opens in Classic.", cx);
-    }
-
-    pub(crate) fn islands_say_no_actions(&mut self, cx: &mut Context<Self>) {
-        self.islands_send_to_classic("What Start runs opens in Classic.", cx);
+    /// The key of Classic's Commands pane: the terminal of this strip that was used last, or a new
+    /// one.
+    pub(super) fn islands_terminal(&mut self, cx: &mut Context<Self>) {
+        let stage = self.islands_stage(cx);
+        let lanes = &stage.read(cx).scene.lanes;
+        let open = lanes.current().into_iter().flat_map(|lane| lane.contents());
+        let open =
+            open.filter(|content| content.kind == ghostex_islands_core::ContentKind::Terminal);
+        // One that has no chat: an agent's terminal is not for commands.
+        let open = open.filter(|content| {
+            let session = self.islands.contents.key(content.id);
+            session.is_some_and(|session| self.session_chat_agent(session).is_none())
+        });
+        let last = open.map(|content| content.id).max();
+        match last {
+            Some(last) => {
+                self.islands_uncover();
+                stage.update(cx, |stage, cx| stage.focus_content(last, cx));
+                self.islands_reconcile(cx);
+                self.islands_hand_over_keyboard();
+            }
+            None => self.islands_new_terminal(cx),
+        }
     }
 
     pub(crate) fn with_islands_keys(&self, root: Div, cx: &mut Context<Self>) -> Div {
@@ -157,7 +174,7 @@ impl GhostexGpuiApp {
         let root = on::<SplitFocusedTerminalRight>(root, cx, Self::islands_new_terminal);
         let root = on::<SplitFocusedTerminalDown>(root, cx, Self::islands_new_terminal);
         let root = on::<NewBrowserTab>(root, cx, |this, cx| this.islands_new_page(None, cx));
-        let root = on::<OpenCommandPane>(root, cx, Self::islands_say_no_commands);
+        let root = on::<OpenCommandPane>(root, cx, Self::islands_terminal);
         let root = on::<MergeAllTabs>(root, cx, nothing);
         let root = on::<SleepFocusedSession>(root, cx, nothing);
         let root = on::<WakeFocusedSession>(root, cx, |this, cx| {
@@ -202,7 +219,7 @@ impl GhostexGpuiApp {
             }
             (None, "openBrowserPane") => self.islands_new_page(None, cx),
             (None, "openCommandsPanel" | "openCommandsPanelSecondKey") => {
-                self.islands_say_no_commands(cx);
+                self.islands_terminal(cx);
             }
             (None, "popOutPane") => self.islands_pop_out_focused(cx),
             (None, "wakeFocusedSession") => {
@@ -266,6 +283,10 @@ impl GhostexGpuiApp {
         {
             self.islands_go_to_lane(lane, cx);
             return true;
+        }
+        // It has keys of its own, and its fields.
+        if self.islands_full_page().is_some() && !with_option_too {
+            return false;
         }
         if self.islands_inbox().is_some() && !with_option_too {
             let leaves = free && key == "escape" && !keys.modified();

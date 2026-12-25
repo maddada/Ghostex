@@ -414,7 +414,7 @@ impl BoostsTab {
         for row in self
             .rows("boosts")
             .into_iter()
-            .filter(|row| row["category"] == category)
+            .filter(|row| row["category"] == category && row["hidden"] != true)
         {
             let id = text(&row, "id");
             let edited = row["edited"] == true;

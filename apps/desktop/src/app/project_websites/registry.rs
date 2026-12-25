@@ -159,13 +159,7 @@ impl GhostexGpuiApp {
     }
 
     pub(crate) fn website_home_editor_is_open(&self, id: ExtensionId) -> bool {
-        self.project_views
-            .website_editor
-            .as_ref()
-            .is_some_and(|editor| {
-                editor.view_id == id
-                    && self.active_project_id_for_view_scope().as_deref()
-                        == Some(&editor.project_id)
-            })
+        self.active_project_id_for_view_scope()
+            .is_some_and(|project| self.project_views.website_editor(id, &project).is_some())
     }
 }

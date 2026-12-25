@@ -125,6 +125,7 @@ fn policy_approval(
         decided_understanding: Vec::new(),
         phone_answers_until_ms: None,
         pin: action.pin.clone(),
+        mesh_change: action.mesh_change.clone(),
     }
 }
 

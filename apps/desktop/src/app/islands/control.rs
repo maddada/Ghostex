@@ -559,6 +559,7 @@ impl GhostexGpuiApp {
         state["open"] = json!(lanes.contents().count());
         state["overview"] = json!(frame.overview);
         state["inbox"] = json!(self.islands_inbox().is_some());
+        state["fullPage"] = json!(self.islands_full_page().map(|page| page.slug()));
         state["lanes"] = rows.collect();
         state["islands"] = islands.collect();
         state["gaps"] = gaps.into_iter().map(|(_, gap)| place(gap)).collect();

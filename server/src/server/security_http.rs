@@ -891,6 +891,23 @@ fn parse<T: serde::de::DeserializeOwned>(
         .map_err(|error| ("badRequest", format!("Invalid parameters: {error}")))
 }
 
+/// The requests waiting for `caller`'s answer. A phone never answers an ask to change the mesh,
+/// so it isn't shown any (CDXC:RemotePairing 2026-12-25 in connected_computers/mesh/requests.rs).
+fn waiting_for(
+    security: &security::SecurityState,
+    caller: &Principal,
+    now: u64,
+) -> Vec<security::ApprovalRequest> {
+    let mut waiting = security.approvals.list_pending(now);
+    waiting.retain(|request| shows_to(request, caller));
+    waiting
+}
+
+fn shows_to(request: &security::ApprovalRequest, caller: &Principal) -> bool {
+    let phone = matches!(caller, Principal::Device { .. });
+    !phone || request.action != security::SensitiveAction::MeshChange
+}
+
 fn handle(
     state: &AppState,
     caller: &Principal,
@@ -902,13 +919,14 @@ fn handle(
     security.expire_lapsed(now);
     match endpoint_path {
         security::APPROVALS_LIST_ENDPOINT => {
-            Ok(json!({ "requests": security.approvals.list_pending(now) }))
+            Ok(json!({ "requests": waiting_for(security, caller, now) }))
         }
         security::APPROVALS_READ_ENDPOINT => {
             // A replaced request points at the newest one (`current`), so a card holding the
             // old id moves there (CDXC:Security 2026-11-10 in security/approvals.rs).
             let ReadApprovalParams { id } = parse(params)?;
-            let Some(request) = security.approvals.read(&id, caller, now) else {
+            let request = security.approvals.read(&id, caller, now);
+            let Some(request) = request.filter(|request| shows_to(request, caller)) else {
                 log_read_when_changed(state, caller, &id, "notFound");
                 return Err(("notFound", security::GONE_MESSAGE.to_string()));
             };
@@ -1020,6 +1038,18 @@ fn handle(
         }
         security::APPROVALS_DENY_ENDPOINT => {
             let DenyApprovalParams { id } = parse(params)?;
+            // A phone cancels its own ask about the mesh (mesh/requests.rs) and no other phone's.
+            if matches!(caller, Principal::Device { .. })
+                && security
+                    .approvals
+                    .read(&id, caller, now)
+                    .is_some_and(|asked| asked.action == security::SensitiveAction::MeshChange)
+            {
+                return Err((
+                    "forbidden",
+                    "Answer this in Ghostex on a computer.".to_string(),
+                ));
+            }
             let request = security
                 .approvals
                 .deny(&id, caller, now)
@@ -1311,7 +1341,7 @@ fn handle(
             // and `ghostex computer-code` (CDXC:Security 2026-11-17 at `approvers_here`).
             "approvesHere": approvers_here(state, caller, &params),
             "pendingApprovals": if caller.has(security::Capability::DecideApprovals) {
-                security.approvals.list_pending(now).len()
+                waiting_for(security, caller, now).len()
             } else {
                 0
             },
@@ -1537,6 +1567,11 @@ pub(crate) fn start_security_events(state: std::sync::Arc<AppState>) {
                 _ = sweep.tick() => {
                     let Some(state) = weak.upgrade() else { return };
                     state.security.expire_lapsed(security::now_ms());
+                    let (paths, security) = (state.paths.clone(), state.security.clone());
+                    let _ = tokio::task::spawn_blocking(move || {
+                        crate::connected_computers::mesh::end_stale_requests(&paths, &security);
+                    })
+                    .await;
                     // Every 5 minutes, and once at start: tokens of deleted sessions go.
                     if ticks % 20 == 0 {
                         let paths = state.paths.clone();

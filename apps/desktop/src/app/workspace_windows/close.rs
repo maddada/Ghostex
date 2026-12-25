@@ -157,6 +157,7 @@ impl GhostexGpuiApp {
         close_windows_attached_to(handle, cx);
         self.stop_all_gpui_remote_gxserver_connections();
         self.source_code_server_runtime.stop();
+        self.stop_other_code_runtimes(cx);
         self.gx_store_disconnect_for_window_close();
     }
 
