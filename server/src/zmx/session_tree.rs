@@ -79,6 +79,21 @@ pub(crate) use platform::{
     zmx_daemon_pid as linux_zmx_daemon_pid,
 };
 
+/// Runs `f` with periodic Linux `/proc` process-tree reads (`linux_process_tree_rows`) permitted
+/// to reuse the shared short-TTL snapshot (`proc_snapshot_linux::snapshot_cached`). All other
+/// callers of `linux_process_tree_rows` stay strictly fresh. No-op on non-Linux Unix.
+#[cfg(unix)]
+pub(crate) fn with_cached_process_tree<R>(f: impl FnOnce() -> R) -> R {
+    #[cfg(target_os = "linux")]
+    {
+        platform::with_cached_process_tree(f)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        f()
+    }
+}
+
 #[cfg(windows)]
 pub(crate) use platform::wmx_daemon_pid as windows_wmx_daemon_pid;
 
@@ -158,7 +173,35 @@ mod platform {
 mod platform {
     use super::*;
     use crate::proc_snapshot_linux::{self, ProcSnapshot};
+    use std::cell::Cell;
     use std::collections::{HashMap, HashSet, VecDeque};
+
+    thread_local! {
+        /// Scoped opt-in depth for periodic cached identity probes (`probe_cache.rs`) so
+        /// `process_tree_rows` stays strictly fresh for all direct/authoritative callers
+        /// (`read_zmx_session_process_identities`, `read_proven_zmx_session_process_identity`,
+        /// `foreground_commands`) while allowing `probe_cache.rs` to share the short-TTL `/proc`
+        /// snapshot without touching `provider.rs`.
+        static ALLOW_CACHED_PROCESS_TREE_DEPTH: Cell<usize> = const { Cell::new(0) };
+    }
+
+    struct CachedProcessTreeGuard;
+
+    impl Drop for CachedProcessTreeGuard {
+        fn drop(&mut self) {
+            ALLOW_CACHED_PROCESS_TREE_DEPTH.with(|depth| {
+                depth.set(depth.get().saturating_sub(1));
+            });
+        }
+    }
+
+    pub(super) fn with_cached_process_tree<R>(f: impl FnOnce() -> R) -> R {
+        ALLOW_CACHED_PROCESS_TREE_DEPTH.with(|depth| {
+            depth.set(depth.get().saturating_add(1));
+        });
+        let _guard = CachedProcessTreeGuard;
+        f()
+    }
 
     pub(crate) fn zmx_daemon_pid(zmx_name: &str) -> Result<Option<i64>, ()> {
         let snapshot = proc_snapshot_linux::snapshot_fresh().ok_or(())?;
@@ -226,8 +269,8 @@ mod platform {
     }
 
     /// Every process at or below `root_pids`, roots included, as `ps -axo pid,ppid,tty,command`
-    /// rows, for the periodic session identity scan (provider.rs). Uses the shared short-TTL
-    /// `/proc` snapshot so periodic subsystems do not independently walk `/proc`.
+    /// rows. Always takes a fresh `/proc` snapshot unless invoked inside
+    /// [`with_cached_process_tree`] (used only by periodic `probe_cache.rs` probes).
     ///
     /// CDXC:SessionIdentity 2026-11-16 WHY:
     /// Linux built the identity scan from `ps -axo pid=,ppid=,tty=,command=` over the whole
@@ -236,13 +279,36 @@ mod platform {
     /// after an account switch (GitHub #630). Only the session roots' trees are read now, from
     /// `/proc`, the way macOS reads them (process_table_macos.rs).
     pub(crate) fn process_tree_rows(root_pids: &[i64]) -> Vec<ProcessRow> {
-        let Some(snapshot) = proc_snapshot_linux::snapshot_cached() else {
+        let use_cached = ALLOW_CACHED_PROCESS_TREE_DEPTH.with(|depth| depth.get() > 0);
+        if use_cached {
+            process_tree_rows_cached(root_pids)
+        } else {
+            process_tree_rows_fresh(root_pids)
+        }
+    }
+
+    /// Periodic cached variant using the shared short-TTL `/proc` snapshot, falling back to a
+    /// fresh snapshot if any requested `root_pid` is missing (e.g. a newly started daemon).
+    pub(super) fn process_tree_rows_cached(root_pids: &[i64]) -> Vec<ProcessRow> {
+        let Some(mut snapshot) = proc_snapshot_linux::snapshot_cached() else {
             return Vec::new();
         };
+        let missing_root = root_pids.iter().any(|pid| {
+            u32::try_from(*pid)
+                .ok()
+                .filter(|pid| *pid > 0)
+                .is_some_and(|pid| !snapshot.entries().contains_key(&pid))
+        });
+        if missing_root {
+            if let Some(fresh) = proc_snapshot_linux::snapshot_fresh() {
+                snapshot = fresh;
+            }
+        }
         walk_rows(&snapshot, root_pids)
     }
 
-    /// Fresh variant for callers that stop processes (`process_tree_rows_below`).
+    /// Fresh variant for callers that must observe live process state (`process_tree_rows_below`,
+    /// direct `read_zmx_session_process_identities`, `foreground_commands`).
     pub(super) fn process_tree_rows_fresh(root_pids: &[i64]) -> Vec<ProcessRow> {
         let Some(snapshot) = proc_snapshot_linux::snapshot_fresh() else {
             return Vec::new();

@@ -623,15 +623,43 @@ fn clear_worktree_overflowed(worktree_root: &Path) {
     }
 }
 
+fn dedup_preserve_order(paths: Vec<String>, limit: usize) -> Vec<String> {
+    let mut out = Vec::with_capacity(paths.len().min(limit));
+    let mut seen: HashSet<String> = HashSet::new();
+    for path in paths {
+        if out.len() >= limit {
+            break;
+        }
+        if !path.is_empty() && seen.insert(path.clone()) {
+            out.push(path);
+        }
+    }
+    out
+}
+
 fn hash_extra_watch_paths(
     hasher: &mut std::collections::hash_map::DefaultHasher,
     layout: &RepoLayout,
     extra_watch_paths: &[String],
 ) {
     // Stat known dirty paths (and their immediate parent directories) so edits to already-dirty
-    // files at any depth invalidate immediately even on large monorepos.
+    // files at any depth invalidate immediately even on large monorepos. Truncate in caller/MRU
+    // order first, then sort a temporary copy so the stamp hash stays canonical regardless of MRU
+    // permutation.
+    let mut canonical: Vec<&str> =
+        Vec::with_capacity(extra_watch_paths.len().min(MAX_TRACKED_DIRTY_PATHS));
+    let mut seen_paths: HashSet<&str> = HashSet::new();
+    for rel in extra_watch_paths {
+        if canonical.len() >= MAX_TRACKED_DIRTY_PATHS {
+            break;
+        }
+        if !rel.is_empty() && seen_paths.insert(rel.as_str()) {
+            canonical.push(rel.as_str());
+        }
+    }
+    canonical.sort_unstable();
     let mut seen_parents: HashSet<PathBuf> = HashSet::new();
-    for rel in extra_watch_paths.iter().take(MAX_TRACKED_DIRTY_PATHS) {
+    for rel in canonical {
         let full_path = layout.worktree_root.join(rel);
         rel.hash(hasher);
         hash_path_meta(hasher, &full_path);
@@ -848,11 +876,11 @@ pub(crate) fn capture_pre_read_stamp(layout: &RepoLayout) -> PreReadStamp {
 /// Captures a pre-read stamp and invalidation generation using an explicit set of watched paths.
 pub(crate) fn capture_pre_read_stamp_with_paths(
     layout: &RepoLayout,
-    mut watched_paths: Vec<String>,
+    watched_paths: Vec<String>,
 ) -> PreReadStamp {
-    watched_paths.sort();
-    watched_paths.dedup();
-    watched_paths.truncate(MAX_TRACKED_DIRTY_PATHS);
+    // Preserve caller/MRU priority before truncating to `MAX_TRACKED_DIRTY_PATHS` so live dirty
+    // paths ahead of older hints are never evicted by lexicographical sorting.
+    let watched_paths = dedup_preserve_order(watched_paths, MAX_TRACKED_DIRTY_PATHS);
     let started_at = SystemTime::now();
     let invalidation_gen = invalidation_generation(layout);
     let stamp = compute_repo_stamp(layout, &watched_paths);
@@ -899,7 +927,7 @@ fn path_quiescent_before(layout: &RepoLayout, rel: &str, started_at: SystemTime)
     };
     let full_path = layout.worktree_root.join(rel);
     match std::fs::symlink_metadata(&full_path) {
-        Ok(meta) => metadata_quiescent_before(&meta, cutoff),
+        Ok(meta) => !meta.is_dir() && metadata_quiescent_before(&meta, cutoff),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
             let mut ancestor = full_path.parent();
             while let Some(dir) = ancestor {
@@ -937,24 +965,29 @@ pub(crate) fn validate_post_read_stamp(
     if post_check != pre.stamp {
         return None;
     }
-    let Some(mut next_paths) = new_dirty_paths else {
+    let Some(next_paths) = new_dirty_paths else {
         return Some((pre.stamp, pre.watched_paths.clone()));
     };
-    next_paths.sort();
-    next_paths.dedup();
-    next_paths.truncate(MAX_TRACKED_DIRTY_PATHS);
-    if next_paths == pre.watched_paths {
+    let next_paths = dedup_preserve_order(next_paths, MAX_TRACKED_DIRTY_PATHS);
+    let pre_set: HashSet<&str> = pre.watched_paths.iter().map(String::as_str).collect();
+    if next_paths.len() == pre.watched_paths.len()
+        && next_paths
+            .iter()
+            .all(|path| pre_set.contains(path.as_str()))
+    {
         return Some((pre.stamp, next_paths));
     }
+    // Capture `final_stamp` before checking quiescence so any edit that lands between the Git read
+    // and `final_stamp` is still rejected by `path_quiescent_before`.
+    let final_stamp = compute_repo_stamp(layout, &next_paths);
     let all_covered = pre.stamp.walked_all
         || next_paths.iter().all(|path| {
-            pre.watched_paths.contains(path) || path_quiescent_before(layout, path, pre.started_at)
+            pre_set.contains(path.as_str()) || path_quiescent_before(layout, path, pre.started_at)
         });
     if !all_covered {
         remember_dirty_path_hints(&layout.worktree_root, next_paths);
         return None;
     }
-    let final_stamp = compute_repo_stamp(layout, &next_paths);
     if invalidation_generation(layout) != pre.invalidation_gen
         || compute_repo_stamp(layout, &pre.watched_paths) != pre.stamp
     {
@@ -1023,6 +1056,9 @@ pub(crate) fn invalidate_git_caches_for_layout(layout: &RepoLayout, include_comm
     }
     if let Ok(mut facts) = worktree_facts().lock() {
         facts.remove(&layout.worktree_root);
+    }
+    if let Ok(mut hints) = dirty_path_hints().lock() {
+        hints.remove(&layout.worktree_root);
     }
 }
 
@@ -1116,11 +1152,9 @@ fn dirty_path_hints() -> &'static Mutex<HashMap<PathBuf, Vec<String>>> {
 /// `project_git_state` (`diff HEAD`) reports an empty dirty list on a clean feature branch while
 /// `session_git_status` (`diff <merge-base>`) watches the branch's committed files, so clearing on
 /// empty would thrash both caches on every poll.
-pub(crate) fn remember_dirty_path_hints(worktree_root: &Path, mut paths: Vec<String>) {
-    paths.sort();
-    paths.dedup();
-    paths.truncate(MAX_TRACKED_DIRTY_PATHS);
-    if paths.is_empty() {
+pub(crate) fn remember_dirty_path_hints(worktree_root: &Path, paths: Vec<String>) {
+    let fresh = dedup_preserve_order(paths, MAX_TRACKED_DIRTY_PATHS);
+    if fresh.is_empty() {
         return;
     }
     let Ok(mut hints) = dirty_path_hints().lock() else {
@@ -1131,7 +1165,7 @@ pub(crate) fn remember_dirty_path_hints(worktree_root: &Path, mut paths: Vec<Str
     }
     let mut merged = Vec::with_capacity(MAX_TRACKED_DIRTY_PATHS);
     let mut seen: HashSet<String> = HashSet::new();
-    for path in paths {
+    for path in fresh {
         if merged.len() >= MAX_TRACKED_DIRTY_PATHS {
             break;
         }
@@ -1149,7 +1183,7 @@ pub(crate) fn remember_dirty_path_hints(worktree_root: &Path, mut paths: Vec<Str
             }
         }
     }
-    merged.sort();
+    // Keep MRU order (newest paths first) so old clean hints never evict live dirty paths.
     hints.insert(worktree_root.to_path_buf(), merged);
 }
 
@@ -1158,7 +1192,7 @@ pub(crate) fn remember_dirty_path_hints(worktree_root: &Path, mut paths: Vec<Str
 /// spawning duplicate `git diff` subprocesses. On macOS/Windows (where OS folder watchers trigger
 /// re-reads on deep edits), only complete-walk facts (`walked_all && paths_complete`) are shared;
 /// on Linux (stat-stamp gated with adaptive backoff), verified `paths_complete` facts are also
-/// shared across caches for idle worktrees so large monorepos do not double-spawn `git diff`.
+/// shared briefly across caches so large monorepos do not double-spawn `git diff`.
 pub(crate) fn record_worktree_tracked_fact(
     layout: &RepoLayout,
     pre: &PreReadStamp,
@@ -1171,14 +1205,19 @@ pub(crate) fn record_worktree_tracked_fact(
     let Some((validated_stamp, validated_paths)) =
         validate_post_read_stamp(layout, pre, Some(dirty_paths))
     else {
+        if let Ok(mut cache) = worktree_facts().lock() {
+            cache.remove(&layout.worktree_root);
+        }
         return;
     };
     #[cfg(any(windows, target_os = "macos"))]
-    if !validated_stamp.walked_all || !paths_complete {
-        return;
-    }
+    let can_share = validated_stamp.walked_all && paths_complete;
     #[cfg(not(any(windows, target_os = "macos")))]
-    if !paths_complete {
+    let can_share = paths_complete;
+    if !can_share {
+        if let Ok(mut cache) = worktree_facts().lock() {
+            cache.remove(&layout.worktree_root);
+        }
         return;
     }
     let Ok(mut cache) = worktree_facts().lock() else {
@@ -1209,8 +1248,9 @@ pub(crate) fn record_worktree_tracked_fact(
 
 /// Looks up a previously recorded tracked fact for `layout`, verifying `invalidation_gen`,
 /// freshness (`max_age`), and that the current worktree stamp matches. On macOS/Windows requires
-/// `walked_all`; on Linux allows verified partial-walk facts (capped tightly while a session is
-/// actively working) so idle large worktrees share `diff --numstat` results across caches.
+/// `walked_all`; on Linux allows verified partial-walk facts capped tightly at 10s (even on idle
+/// worktrees) so concurrent polls share `diff --numstat` results without waking from long backoff
+/// onto a stale clean fact.
 pub(crate) fn lookup_worktree_tracked_fact(
     layout: &RepoLayout,
     invalidation_gen: u64,
@@ -1231,7 +1271,7 @@ pub(crate) fn lookup_worktree_tracked_fact(
     {
         return None;
     }
-    let effective_max_age = if !fact.walked_all && repo_has_working_session(&layout.worktree_root) {
+    let effective_max_age = if !fact.walked_all {
         max_age.min(Duration::from_secs(10))
     } else {
         max_age

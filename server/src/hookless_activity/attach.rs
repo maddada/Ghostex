@@ -15,11 +15,11 @@ use super::claude::{session_dirs, text, LiveRecord};
 
 /// How often the process list is read while a `claude attach` client is tracked.
 const SCAN_EVERY: Duration = Duration::from_secs(2);
-/// Adaptive backoff intervals (in seconds) when the daemon hosts a job and an eligible non-ACP
-/// terminal pane exists, but no `claude attach` client is found. Resets immediately when the
-/// hosted job set changes or a client appears.
+/// Adaptive backoff intervals (in seconds) when the daemon hosts a job and an eligible
+/// non-channel terminal pane exists, but no `claude attach` client is found. Resets immediately
+/// when the hosted job set changes or a client appears.
 const EMPTY_SCAN_BACKOFF_SECS: &[u64] = &[2, 4, 8, 15, 30];
-/// Minimum interval between cached zmx/ACP terminal-pane eligibility checks.
+/// Minimum interval between cached zmx/channel terminal-pane eligibility checks.
 const ELIGIBILITY_CHECK_EVERY: Duration = Duration::from_secs(5);
 /// Marks a record made up for an attach client, which is no new process on its conversation.
 pub(super) const ATTACH_CLIENT: &str = "attachClient";
@@ -41,7 +41,7 @@ pub(super) struct AttachClients {
     empty_scans: usize,
     /// Sorted hosted non-spare daemon job IDs from the previous pass; changes reset backoff.
     last_hosted_jobs: Vec<String>,
-    /// Cached check of whether any non-ACP Ghostex terminal pane exists on this server.
+    /// Cached check of whether any non-channel Ghostex terminal pane exists on this server.
     has_non_acp_pane: Option<(Instant, bool)>,
 }
 
@@ -74,7 +74,7 @@ impl AttachClients {
                 let Some((project, session)) = pane_from_zmx_name(name) else {
                     return false;
                 };
-                crate::acp::channel::channel_state(project, session).is_none()
+                crate::pi_chat_channel::live(project, session).is_none()
             }),
             // Conservative fallback if zmx listing is temporarily unreadable.
             Err(_) => true,

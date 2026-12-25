@@ -390,17 +390,15 @@ pub(crate) fn probe_git_status_fast_with(
 
     if diff_against_head && is_worktree_root {
         if let Some(pre) = &pre {
-            if known_fact.is_none() {
-                git_stamp::record_worktree_tracked_fact(
-                    layout,
-                    pre,
-                    Some(head_oid.to_string()),
-                    parsed.file_count == 0,
-                    parsed.paths_complete,
-                    Some((parsed.additions, parsed.deletions, parsed.file_count)),
-                    parsed.paths.clone(),
-                );
-            }
+            git_stamp::record_worktree_tracked_fact(
+                layout,
+                pre,
+                Some(head_oid.to_string()),
+                parsed.file_count == 0,
+                parsed.paths_complete,
+                Some((parsed.additions, parsed.deletions, parsed.file_count)),
+                parsed.paths.clone(),
+            );
         }
     }
 

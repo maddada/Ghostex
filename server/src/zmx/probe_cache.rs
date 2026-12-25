@@ -154,6 +154,8 @@ pub(crate) fn invalidate_zmx_process_identity_cache() {
         shared.failed_at = None;
         shared.generation = shared.generation.wrapping_add(1);
     }
+    #[cfg(target_os = "linux")]
+    crate::proc_snapshot_linux::invalidate();
     if let Some(cache) = PROCESS_IDENTITIES_CACHE.get() {
         if let Ok(mut cache) = cache.lock() {
             cache.snapshot = None;
@@ -323,11 +325,13 @@ fn read_process_identities_within(
     #[cfg(unix)]
     let probed = shared_unix_session_pids_within(max_age, asked_at).map(|snapshot| {
         (
-            super::provider::zmx_session_process_identities_from_root_pids(
-                &snapshot.pids,
-                &probe_names,
-                home_dir,
-            ),
+            super::session_tree::with_cached_process_tree(|| {
+                super::provider::zmx_session_process_identities_from_root_pids(
+                    &snapshot.pids,
+                    &probe_names,
+                    home_dir,
+                )
+            }),
             snapshot.read_at,
         )
     });

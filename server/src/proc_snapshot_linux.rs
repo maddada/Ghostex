@@ -279,3 +279,10 @@ pub(crate) fn snapshot_fresh() -> Option<Arc<ProcSnapshot>> {
     });
     Some(snapshot)
 }
+
+/// Drops the shared `/proc` snapshot so the next periodic reader captures a fresh `/proc` scan.
+pub(crate) fn invalidate() {
+    *cache()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+}
