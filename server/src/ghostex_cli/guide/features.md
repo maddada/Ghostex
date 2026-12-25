@@ -2517,6 +2517,9 @@ first, and repeats send only turns added since the last Bring back:
   (default 30d), `--source claudeCode|claudeDesktop|t3Code|codex`, `--project
   <folder>`, `--include-missing-folders` and `--no-skip-duplicates` (refresh
   titles and read-only copies) narrow or widen it, and `--json` prints JSON.
+  When an agent runs it, nothing is imported at first: it says which Ghostex it
+  would change and how many chats it would bring in, and goes on only when
+  repeated with the `--confirm` it prints.
 - Search finds a chat by what was said in it: type words from a chat (yours or
   the agent's), and every open or closed chat with a message that contains all
   the words is listed under In messages, the best match first, with the matched
