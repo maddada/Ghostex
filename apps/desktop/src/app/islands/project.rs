@@ -144,7 +144,8 @@ impl GhostexGpuiApp {
     }
 
     /// The project of the chat or terminal the user is in or was in last in this strip, else of the
-    /// one its focused page or view was opened from, else of any other in it, else the strip's own.
+    /// one its focused page or view was opened from, else the strip's own, before any other open in
+    /// it: that may be a worktree's, which the user has not been in.
     ///
     /// CDXC:Islands 2026-12-25 WHY:
     /// A chat dragged here from another project's strip keeps working in its own project and does not count: Commit or Files beside it would be about another project than the strip's. The page the user approved for one strip per project (Q135) said of New chat, Files, VS Code and Commit "in this one". A worktree has its parent's strip, and a coordinator's threads in other projects have the coordinator's, so those chats do count (`gx_store_flow_works_for`).
@@ -155,12 +156,15 @@ impl GhostexGpuiApp {
             .focused()
             .and_then(|tile| contents.goes_with(tile.content().id));
         let last = self.islands.last_chats.get(&lane.id).copied();
-        let open = lane.contents().map(|content| content.id);
-        let chats = last.into_iter().chain(from).filter(here).chain(open);
-        let mut sessions = chats.chain(from).filter_map(|id| contents.key(id));
-        sessions
-            .find(|session| self.islands_counts_for(session, lane))
-            .map(SessionKey::project_key)
+        let of_counted = |id: ContentId| {
+            let session = contents.key(id)?;
+            let counts = self.islands_counts_for(session, lane);
+            counts.then(|| session.project_key())
+        };
+        let mut near = last.into_iter().chain(from).filter(here);
+        let mut open = lane.contents().map(|content| content.id).chain(from);
+        near.find_map(of_counted)
             .or_else(|| self.islands_own_project(lane))
+            .or_else(|| open.find_map(of_counted))
     }
 }
