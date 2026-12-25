@@ -173,8 +173,8 @@ impl NativeChatView {
     /// CDXC:SessionChat 2026-12-25 DECISION:
     /// User: "Show the numbers only when they work. No number stands there while the box has the keyboard. Nothing can be answered by accident." The question card and a terminal question's numbered rows share it; the place of the number stays free, so no row moves when it comes back.
     pub(super) fn number_keys_answer(&self, window: &Window, cx: &gpui::App) -> bool {
-        // Under a card over a secret request the digits are dropped (secret_keyboard.rs).
-        !self.secret_request_inputs.keyboard.under_card && !self.chat_text_field_focused(window, cx)
+        // While a secret request waits, a digit goes to its private field (`secret_card_key`).
+        !self.secret_request_open() && !self.chat_text_field_focused(window, cx)
     }
 
     pub(super) fn composer_bound_key(
