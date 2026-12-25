@@ -92,8 +92,8 @@ impl GhostexGpuiApp {
         let origin = self
             .native_docs
             .active_document()
-            .and_then(|document| document.origin_session);
-        let target = self.docs_annotation_feedback_target_or_origin(origin);
+            .and_then(|document| document.origin_session.as_ref());
+        let target = self.docs_annotation_feedback_target_or_origin(origin, cx);
         let now = Instant::now();
         let status = self
             .native_docs
