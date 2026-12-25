@@ -120,6 +120,7 @@ impl NativeChatView {
             } => (url, remote_project),
             ResolvedVisualPageUrl::Disconnected { machine_name } => {
                 self.hide_catch_up_page(cx);
+                self.catch_up_page_away(cx);
                 let p = ChatAppearance::current(&self.snapshot);
                 let s = p.scale;
                 return Some(

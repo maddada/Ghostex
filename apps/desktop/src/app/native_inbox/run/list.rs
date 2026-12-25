@@ -397,11 +397,14 @@ impl InboxPage {
                     .hover(move |line| line.bg(hsla(wash)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let (back, later) = (back.clone().flatten(), later.clone());
-                        this.run_step(cx, move |run| match (back, later) {
-                            (Some(project), _) => run.unskip(&project),
-                            (None, Some(id)) => run.open(id),
+                        match (back, later) {
+                            (Some(project), _) => {
+                                this.run_step(cx, move |run| run.unskip(&project));
+                                this.note_picked_step(cx);
+                            }
+                            (None, Some(id)) => this.pick_run_step(id, cx),
                             _ => {}
-                        });
+                        }
                     }))
             })
             .into_any_element()
@@ -474,7 +477,7 @@ impl InboxPage {
                     .when(!on, |row| row.hover(move |row| row.bg(hsla(wash))))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let id = id.clone();
-                        this.run_step(cx, move |run| run.open(id));
+                        this.pick_run_step(id, cx);
                     }))
             })
             .when(on, |row| {

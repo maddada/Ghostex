@@ -43,7 +43,7 @@ pub(super) fn icon_at(path: &'static str, size: f32, color: Rgba) -> Svg {
 pub(super) fn hint_tip(
     sweep: InboxSweep,
 ) -> impl Fn(&mut gpui::Window, &mut gpui::App) -> gpui::AnyView + 'static {
-    move |window, cx| compact_card_tooltip(sweep.hint(), 280.0, window, cx)
+    move |window, cx| compact_card_tooltip(sweep.hint().to_string(), 280.0, window, cx)
 }
 
 /// A small filled button; the caller adds its click.
