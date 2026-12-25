@@ -112,6 +112,7 @@ fn targets(params: &Value) -> Vec<Target> {
             main: target["main"] == true,
             lane: Some(text(&target["lane"])).filter(|name| !name.is_empty()),
             leads: target["leads"] == true,
+            workers: Vec::new(),
         })
         .filter(|target| !target.id.is_empty())
         .collect()
