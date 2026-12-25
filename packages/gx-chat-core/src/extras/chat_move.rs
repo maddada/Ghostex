@@ -32,6 +32,19 @@ pub const FAILED_CARD: &str = "chatMoveFailed";
 const AGENT_WORKING: &str = "agentWorking";
 const BRANCHES_DIFFER: &str = "branchesDiffer";
 
+/// gxserver's sentence for that refusal while a turn runs. When only a background job is left, its
+/// sentence names the job instead.
+pub const STILL_WORKING: &str = "The agent is still working.";
+
+/// What the question before such a move says, from gxserver's sentence.
+pub fn working_words(message: &str) -> String {
+    const STOPS: &str = "Moving stops it. Anything it was in the middle of stays unfinished.";
+    match message.trim() {
+        "" | STILL_WORKING => STOPS.to_string(),
+        jobs => format!("{jobs} {STOPS}"),
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ChatMoveState {
     pub target: Target,
@@ -122,6 +135,7 @@ fn go(state: &mut ChatState) -> Vec<Effect> {
     state.core.request_publish();
     if waited || working && !chat_move.target.stop_working {
         chat_move.step = Step::Working;
+        chat_move.target.message.clear();
         return Vec::new();
     }
     chat_move.step = Step::Moving;
@@ -187,7 +201,7 @@ pub fn cards(state: &ChatState) -> Vec<Value> {
                 "{} is still working",
                 crate::menus::chat_switch::current_name(state)
             ),
-            "Moving stops it. Anything it was in the middle of stays unfinished.".to_string(),
+            working_words(&target.message),
             "Stop and move",
         )],
         Step::Branches => vec![ask(

@@ -716,6 +716,28 @@ pub(crate) async fn deliver_remote_page_answers(
     }
 }
 
+/// Sends a message on to a chat that moved to the computer `server_id` (joined_chat/moved_away.rs).
+/// `None` when it can't be reached from here, or doesn't let this computer's agents in.
+pub(crate) async fn send_to_moved_chat(
+    server_id: &str,
+    path: &'static str,
+    params: Value,
+) -> Option<(ureq::http::StatusCode, Value)> {
+    // A send answers once the agent took it, which a busy one may do minutes later: giving up
+    // earlier would call a message that did arrive "not sent".
+    const SEND_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+    let computer = crate::connected_computers::find(server_id)
+        .filter(|computer| computer.agent_access && computer.waiting.is_none())?;
+    tokio::task::spawn_blocking(move || {
+        let response = send_remote_rpc_within(&computer, path, params, false, SEND_TIMEOUT)?;
+        let status = response.status();
+        Some((status, crate::http_agent::read_json(response).ok()?))
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
 /// [`remote_rpc`] with that computer's clock (ms) as its answer's `Date` header said.
 pub(super) fn remote_rpc_dated(
     computer: &ConnectedComputer,

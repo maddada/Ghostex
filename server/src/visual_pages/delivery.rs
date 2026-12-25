@@ -324,6 +324,22 @@ async fn attempt(
         return Err("The original chat could not be found.".to_string());
     };
     let request_id = format!("{REQUEST_PREFIX}{id}-{key}");
+    // Its chat moved to another computer without the page, as every move did in 14.2.0.
+    let moved = {
+        let (worker, project, session) = (state.clone(), project.clone(), session.clone());
+        tokio::task::spawn_blocking(move || {
+            crate::joined_chat::moved_away::elsewhere_of(&worker, &project, &session)
+        })
+        .await
+        .ok()
+        .flatten()
+        .filter(|_| server_id == state.metadata.server_id.as_str())
+    };
+    let (server_id, project, session) = match moved {
+        Some(to) => (to.server_id, to.project_id, to.session_id),
+        None => (server_id.to_string(), project, session),
+    };
+    let server_id = server_id.as_str();
     if server_id != state.metadata.server_id.as_str() {
         let started = Instant::now();
         let result = crate::server::deliver_remote_page_answers(

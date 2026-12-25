@@ -30,6 +30,8 @@
 //! - [`fork_at`]: a fork from a message the current agent did not see or can't go back to.
 //! - [`place`]: another project on the same computer (no_project/move_chat.rs moves the row).
 //! - [`computer`]: another computer, `/api/packChatMove` to `/api/finishChatMove`.
+//! - [`open_asks`]: what waits for the user in a chat, which goes along to the other computer.
+//! - [`moved_away`]: the closed row such a chat leaves, and what is still sent to it.
 
 pub(crate) mod computer;
 pub(crate) mod dividers;
@@ -37,6 +39,8 @@ pub(crate) mod fork_at;
 pub(crate) mod history;
 pub(crate) mod lead_in;
 pub(crate) mod leave;
+pub(crate) mod moved_away;
+pub(crate) mod open_asks;
 pub(crate) mod place;
 pub(crate) mod record;
 pub(crate) mod registry;
