@@ -498,6 +498,7 @@ impl GhostexGpuiApp {
                 gpui_reduce_motion_enabled,
                 command_pane_side,
                 sidebar_width,
+                sidebar_chosen_width: sidebar_width,
                 sidebar_collapsed: restored_sidebar_collapsed,
                 sidebar_hidden_for_narrow_window: false,
                 main_window_fullscreen: false,
