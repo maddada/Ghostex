@@ -1062,6 +1062,7 @@ pub fn shutdown() {
     CEF_SHUTDOWN_IN_PROGRESS.store(true, Ordering::Release);
     flush_macos_deferred_closes();
     cef::shutdown();
+    offscreen::gpu_frames::shutdown();
     CEF_CONTEXT_INITIALIZED.store(false, Ordering::Release);
     // Drop `PlatformCefRuntime` only after `cef::shutdown()` finishes.
     *state = CefRuntimeState::NotStarted;
