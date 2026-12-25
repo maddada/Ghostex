@@ -5,6 +5,7 @@ mod agent_controls;
 mod approval_cards;
 mod attention_stint;
 mod built_in_switch_routes;
+mod chat_agents_record;
 mod chat_linked_files;
 mod computer_link_from_phone;
 mod computer_mesh;
