@@ -6,7 +6,6 @@ use gpui::{
     AnyElement, Bounds, ClickEvent, Context, Div, Hsla, InteractiveElement as _, IntoElement as _,
     MouseButton, MouseDownEvent, ParentElement as _, Role, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
-    relative,
 };
 use gpui_component::ElementExt as _;
 
