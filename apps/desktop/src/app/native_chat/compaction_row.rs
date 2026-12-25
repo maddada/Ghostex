@@ -80,6 +80,49 @@ impl NativeChatView {
         )
     }
 
+    /// The way back at the end of a model change's row (gx-chat-core `transcript/model_change.rs`):
+    /// "Go back to Opus 5.6".
+    pub(super) fn go_back_button(
+        &self,
+        id: &str,
+        go_back: &Value,
+        p: &ChatAppearance,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let s = p.scale;
+        let command = go_back["command"]
+            .is_object()
+            .then(|| go_back["command"].clone())?;
+        let label = SharedString::from(ghostex_i18n::tr_sent(&text(go_back, "label")));
+        Some(
+            div()
+                .id(SharedString::from(format!("model-go-back:{id}")))
+                .role(gpui::Role::Button)
+                .aria_label(label.clone())
+                .flex_shrink_0()
+                .px(px(8.0 * s))
+                .py(px(2.0 * s))
+                .rounded(px(6.0 * s))
+                .text_size(px(12.5 * s))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(p.primary)
+                .hover(|style| style.bg(p.primary.opacity(0.14)))
+                .chat_cursor_pointer()
+                .child(label)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.handle_action(
+                        &super::actions::NativeChatAction {
+                            command: command.clone(),
+                        },
+                        window,
+                        cx,
+                    )
+                }))
+                .into_any_element(),
+        )
+    }
+
     /// The line under the row, in line with its words: why it happened, or what a change made
     /// from the menu did, with Undo.
     pub(super) fn compaction_note(

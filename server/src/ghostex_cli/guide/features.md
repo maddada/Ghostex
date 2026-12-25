@@ -2007,11 +2007,12 @@ where they are while you open, change and close views.
 - "Claude switched to Sonnet 5.6" with "Your organization doesn't allow Opus 5.6." under it
   (with whichever models they are) means your organization's Claude settings don't allow
   the model you picked, so Claude uses another one. Only your administrator can change that.
-- "Claude switched to Opus 4.8" in a chat (with whichever model it was) means Claude Code
-  moved the chat to another model by itself, after its safety check stopped a reply. The
-  line under it says why. The chat stays on that model; pick the old one again in the
-  chat's model menu to go back. New chats and new coordinators still start on the model
-  you picked.
+- "Model changed from Opus 5.6 to Haiku 5.5" in a chat (with whichever models they were)
+  shows where the chat's model changed, whoever changed it: a pick in the model list,
+  `/model` in the terminal, a usage limit or the agent itself. **Go back to Opus 5.6** on
+  that line puts the old model and its effort back (on the phone it is under the line).
+  When a safety check made Claude Code change it, the line under it says so; new chats and
+  new coordinators still start on the model you picked.
 - A red dot on a working session can also mean it is not moving: it has shown
   no new output (no new chat row and no change on its screen) for 8 minutes, so
   it may be stuck on a hung command. Hovering it says "Not moving", Ghostex adds
@@ -4591,6 +4592,9 @@ On the phone, More actions > More > Stash Prompt with an empty chat box opens
 Saved prompts for this project: tap one to put it in the chat box, or delete it
 with its trash button. Tags and editing stay on the computer.
 Click the model pill (or, on the phone, the context ring) to open it; hovering does not open either control.
+In the model list, click a model, or move to it with the arrow keys and press Enter. Enter
+never picks a model the mouse is only resting on, and if you click the pill in the middle
+of a message, what you type next still goes into the message.
 Hover the model pill to see the configured Model & Effort Picker shortcut
 (Option+P by default on macOS). Hover the Session Details ring in the
 header to see how much of the context is used.

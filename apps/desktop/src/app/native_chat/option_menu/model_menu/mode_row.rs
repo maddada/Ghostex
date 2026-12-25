@@ -40,7 +40,7 @@ impl ChatOptionMenuPanel {
             return;
         };
         state.flyout = Some(MODE_FLYOUT);
-        state.active = stop;
+        state.cursor.active = stop;
         let mut anchor = window.bounds();
         anchor.origin.y += state.mode_top.get();
         anchor.size.height = px(TRAIT_ROW_HEIGHT * scale);
@@ -118,6 +118,8 @@ impl ChatOptionMenuPanel {
                             .text_color(palette.muted),
                     ),
             );
+        let lit = open || active == stop;
+        let row_hover = palette.ink(0.06);
         let row = div()
             .id("model-menu-mode")
             .on_prepaint(move |bounds, _, _| top.set(bounds.top()))
@@ -129,7 +131,7 @@ impl ChatOptionMenuPanel {
             .cursor_pointer()
             .text_size(px(12.0 * scale))
             .font_weight(gpui::FontWeight::MEDIUM)
-            .when(open || active == stop, |row| row.bg(palette.ink(0.11)))
+            .when(lit, |row| row.bg(palette.ink(0.11)))
             .when_some(letter, |row, letter| {
                 row.tooltip(move |window, cx| {
                     crate::app::screenshot_mode::tooltip(String::new())
@@ -137,14 +139,7 @@ impl ChatOptionMenuPanel {
                         .build(window, cx)
                 })
             })
-            .on_mouse_move(cx.listener(move |panel, _, _, cx| {
-                if let Some(state) = panel.model_menu.as_mut()
-                    && state.active != stop
-                {
-                    state.active = stop;
-                    cx.notify();
-                }
-            }))
+            .when(!lit, |row| row.hover(move |style| style.bg(row_hover)))
             .on_click(cx.listener(|panel, _, window, cx| panel.open_model_mode_list(window, cx)))
             .child(line)
             .when_some(note, |row, note| {
