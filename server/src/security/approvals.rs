@@ -67,6 +67,8 @@ pub struct ActionRequest {
     pub approve_label: Option<String>,
     /// [`ActionRequest::resume`].
     pub resume: Option<(&'static str, Value)>,
+    /// The pairing key a computer asks to connect with ([`ApprovalRequest::asking_key`]).
+    pub asking_key: Option<String>,
 }
 
 impl ActionRequest {
@@ -87,6 +89,7 @@ impl ActionRequest {
             choices: Vec::new(),
             approve_label: None,
             resume: None,
+            asking_key: None,
         }
     }
 
@@ -426,6 +429,7 @@ impl ApprovalStore {
             choices: action.choices.clone(),
             approve_label: action.approve_label.clone(),
             decided_choice: None,
+            asking_key: action.asking_key.clone(),
         };
         let mut replaced = Vec::new();
         if replace_key.is_some() {

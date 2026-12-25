@@ -12164,7 +12164,7 @@
     {
       "key": "stillAsks",
       "title": "What still asks",
-      "subtitle": "What asks for an Approve on this computer: a phone or computer asking to pair, a Collab guest's message in a share set to Ask me, a phone asking to change your mesh or a computer's Agent access, and, when an agent asks, turning on Easy Connect, letting a device connect through it, sharing a chat, turning on Send mode, changing which model new threads use, turning a feature or extension on, or waking a sleeping computer. Everything else works without asking, and your own clicks never ask.",
+      "subtitle": "What asks for an Approve on this computer: a phone or computer asking to pair, a Collab guest's message in a share set to Ask me, a phone asking to change your computers or a computer's Agent access, and, when an agent asks, turning on Easy Connect, letting a device connect through it, sharing a chat, turning on Send mode, changing which model new threads use, turning a feature or extension on, or waking a sleeping computer. Everything else works without asking, and your own clicks never ask.",
       "tab": "permissions",
       "tabTitle": "Agent Permissions",
       "section": "stillAsks",
@@ -16289,8 +16289,8 @@
     },
     {
       "key": "computerMesh",
-      "title": "Your mesh",
-      "subtitle": "Add a computer to your mesh once and it reaches all your others. Each one needs Tailscale.",
+      "title": "Your main computer",
+      "subtitle": "Pick one computer. Every computer you connect can then use all the others. Each one needs Tailscale.",
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "yourComputers",
@@ -16301,7 +16301,7 @@
     {
       "key": "computerMeshAgentAccess",
       "title": "Agent access",
-      "subtitle": "While it is on for two computers in your mesh, their agents can read, message and start chats on each other.",
+      "subtitle": "While it is on for two of your computers, their agents can read, message and start chats on each other.",
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "yourComputers",
