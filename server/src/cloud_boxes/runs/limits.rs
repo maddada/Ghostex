@@ -149,12 +149,13 @@ pub(super) fn today_ms() -> i64 {
     midnight_ms(0)
 }
 
-/// The midnight `days` after today's.
+/// The midnight `days` after today's, or the first hour there is where the clocks skip it.
 pub(in crate::cloud_boxes) fn midnight_ms(days: i64) -> i64 {
     let now = chrono::Local::now();
-    (now.date_naive() + chrono::Duration::days(days))
-        .and_hms_opt(0, 0, 0)
-        .and_then(|midnight| midnight.and_local_timezone(chrono::Local).earliest())
+    let day = now.date_naive() + chrono::Duration::days(days);
+    (0..4)
+        .filter_map(|hour| day.and_hms_opt(hour, 0, 0))
+        .find_map(|start| start.and_local_timezone(chrono::Local).earliest())
         .map_or(now.timestamp_millis(), |midnight| {
             midnight.timestamp_millis()
         })

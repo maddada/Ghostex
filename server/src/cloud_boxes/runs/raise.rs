@@ -55,8 +55,10 @@ fn reason(params: &Map<String, Value>) -> Option<String> {
         .and_then(Value::as_str)?
         .chars()
         .map(|c| match c {
-            '"' | '“' | '”' | '„' | '‟' | '«' | '»' | '″' | '`' | '＂' | '❝' | '❞' | '〝'
-            | '〞' | '〟' | 'ʺ' | 'ˮ' | '״' | '＇' => '\'',
+            '"' | '‘' | '’' | '‚' | '‛' | '′' | '´' | 'ʼ' | '“' | '”' | '„' | '‟' | '«' | '»'
+            | '″' | '`' | '＂' | '❝' | '❞' | '〝' | '〞' | '〟' | 'ʺ' | 'ˮ' | '״' | '＇' => {
+                '\''
+            }
             c if c.is_control() || !is_plain(c) => ' ',
             c => c,
         })
@@ -172,19 +174,22 @@ pub(super) fn request(paths: &GxserverPaths, params: &Map<String, Value>) -> Opt
         detail.push_str(&format!(" The reason given: \"{reason}\""));
     }
     let until_midnight = limits::midnight_ms(1) - now_ms();
-    Some(
-        ActionRequest::new(
-            SensitiveAction::RaiseCloudLimit,
-            format!("Raise today's cloud box limit to {}", money(usd)),
-        )
-        .detail(detail)
-        .target("limit")
-        .params(json!({ "usd": usd }))
-        .shared()
-        .pending_ttl(until_midnight.max(1) as u64)
-        .choice("For today", KEEP, "Keep from now on")
-        .resume(RESUME, json!({ "usd": usd })),
+    let request = ActionRequest::new(
+        SensitiveAction::RaiseCloudLimit,
+        format!("Raise today's cloud box limit to {}", money(usd)),
     )
+    .detail(detail)
+    .target("limit")
+    .params(json!({ "usd": usd }))
+    .shared()
+    .pending_ttl(until_midnight.max(1) as u64)
+    .resume(RESUME, json!({ "usd": usd }));
+    // Up to the user's own number only today's was lowered, so there is nothing more to keep.
+    Some(if usd > limit.kept {
+        request.choice("For today", KEEP, "Keep from now on")
+    } else {
+        request
+    })
 }
 
 /// The owner said yes to `request`: raises the limit and spends the request.
