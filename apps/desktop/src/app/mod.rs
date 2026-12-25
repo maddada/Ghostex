@@ -41,6 +41,7 @@ pub(crate) mod switch_requests;
 pub(crate) mod window;
 pub(crate) mod window_activation;
 
+mod add_project_ask_agent;
 pub(crate) mod add_project_modal_lifecycle;
 pub(crate) mod add_session_link_modal_lifecycle;
 pub(crate) mod agent_hooks_required_modal_lifecycle;
