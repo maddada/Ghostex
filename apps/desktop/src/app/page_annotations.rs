@@ -152,8 +152,15 @@ impl GhostexGpuiApp {
         let done = move |this: &mut Self,
                          delivery: Result<&'static str, String>,
                          cx: &mut gpui::Context<Self>| {
-            if let (Some(page), Some(chat), Ok("chat" | "terminal")) = (&page, chat, delivery) {
-                this.say_where_notes_went(page, chat, cx);
+            // Without a project of its own they go to the chat in front, looked up as they land.
+            let chat = match &page {
+                Some(_) => chat,
+                None => this
+                    .docs_annotation_feedback_target(cx)
+                    .map(|target| target.shell_session_id),
+            };
+            if let (Some(chat), Ok("chat" | "terminal")) = (chat, delivery) {
+                this.say_where_notes_went(page.as_ref(), chat, cx);
             }
         };
         // Named by its key, so it is still the one meant after the screenshots are saved.
@@ -215,7 +222,7 @@ impl GhostexGpuiApp {
     /// The notes are in a chat the user doesn't see now, so a card names it.
     fn say_where_notes_went(
         &mut self,
-        page: &NotedPage,
+        page: Option<&NotedPage>,
         chat: TerminalSessionId,
         cx: &mut gpui::Context<Self>,
     ) {
@@ -223,10 +230,11 @@ impl GhostexGpuiApp {
             return;
         }
         let title = self.agents_workspace_tab_display_title(chat);
+        let whose = page.map(|page| format!(", a chat of {}", page.project_name));
         self.dispatch_gpui_app_modal_toast(
             "info",
             "Notes added to another chat",
-            &format!("They wait in \"{title}\", a chat of {}.", page.project_name),
+            &format!("They wait in \"{title}\"{}.", whose.unwrap_or_default()),
             cx,
         );
     }
