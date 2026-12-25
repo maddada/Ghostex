@@ -162,8 +162,15 @@ impl NativeChatView {
         }
         let hints = self.snapshot["showShortcutLabels"] != false;
         let approve_keys = super::keyboard::chat_chord_label("cmd+enter");
+        let deny_key = super::keyboard::chat_chord_label("escape");
         let footer_end: Vec<AnyElement> = [
-            ("approval-deny", "Deny", ToneButton::Secondary, "Esc", ""),
+            (
+                "approval-deny",
+                "Deny",
+                ToneButton::Secondary,
+                deny_key.as_str(),
+                "",
+            ),
             (
                 "approval-allow",
                 "Allow",
