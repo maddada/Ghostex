@@ -56,7 +56,7 @@ pub const PAGE_INTROS: &[(&str, &str)] = &[
     ("sync", "Carry Spaces, settings, skills and agents between your computers."),
     ("projects", "Per-project worktree command, docs folders and cloud box choices."),
     ("about", "Your version, links and privacy."),
-    ("extensions", "Turn built-in features and extensions on or off."),
+    ("extensions", "Turn optional built-in features (like Cloud Boxes, Connectors, Workspaces, Actions, and Beads) and extensions on or off. Enabled features with their own settings appear in the Settings sidebar."),
     ("workspaces", "Separate setups for work and personal projects, each with its colour, Claude account and keys."),
     ("cloudBoxes", "Run agents in cloud sandboxes: where they run, the monthly cap and your boxes."),
     ("connectors", "Let agents use your other apps' accounts, with your say on anything that changes something."),

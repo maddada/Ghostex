@@ -141,8 +141,10 @@ pub fn settings_markdown() -> String {
         "How to use this file:".into(),
         String::new(),
         "- Every row is a Settings control. The backtick word is the settings key used by `ghostex settings get|set|reset <key>`.".into(),
-        "- `ghostex settings list --json` prints the same catalog with the current values, so prefer it over reading this file when the app is available.".into(),
-        "- Rows marked `not agent-writable`, `structured value`, or `Settings UI row` must be changed by the user in Settings. Open the right page with `ghostex settings open <key>`.".into(),
+        "- Run `ghostex settings list --writable` to see every key an agent can edit directly, or `ghostex settings list --json` for the full catalog with `agentWritable` flags and current values.".into(),
+        "- Dedicated CLI verbs cover built-in features and extensions (`ghostex features on|off <name>`), themes and colours (`ghostex theme`), hotkeys (`ghostex settings hotkeys`), agents (`ghostex agents default|show|hide`), Spaces (`ghostex spaces`), and Broadcast mode (`ghostex broadcast on|off`).".into(),
+        "- Optional built-in features (like Cloud Boxes, Connectors, Workspaces, Actions, and Beads) are off by default in Settings > Extensions and unlock their Settings page once turned on.".into(),
+        "- Rows marked `not agent-writable`, `structured value`, or `Settings UI row` (unless covered by a dedicated verb above) must be changed by the user in Settings. Open the right page with `ghostex settings open <key>`.".into(),
         "- The desktop app must be running for `set`; it applies the change exactly like a save in the Settings modal.".into(),
         String::new(),
     ];

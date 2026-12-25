@@ -954,6 +954,53 @@ pub(crate) fn render_no_matches(
         } else {
             "No settings on this page match your search."
         })
+        .when(others.is_empty() && active_tab != SettingsTabId::Extensions, |this| {
+            let on_select = on_select.clone();
+            let fills = neutral_button_fills(p.light);
+            this.child(
+                div()
+                    .mt(px(6.0))
+                    .text_size(px(13.0))
+                    .line_height(px(18.5))
+                    .text_color(hsla(p.muted))
+                    .child(ghostex_i18n::tr(
+                        "Optional features like Cloud Boxes, Connectors, and Beads stay hidden until turned on in Extensions.",
+                    )),
+            )
+            .child(
+                h_flex()
+                    .mt(px(12.0))
+                    .justify_center()
+                    .child(
+                        h_flex()
+                            .id("no-matches-open-extensions")
+                            .role(gpui::Role::Button)
+                            .aria_label("Open Extensions")
+                            .h(px(32.0))
+                            .pl(px(10.0))
+                            .pr(px(12.0))
+                            .gap(px(6.0))
+                            .items_center()
+                            .rounded(px(MODAL_RADIUS_CONTROL))
+                            .border_1()
+                            .border_color(transparent())
+                            .bg(hsla(fills.rest))
+                            .text_color(hsla(p.foreground))
+                            .cursor_pointer()
+                            .hover(move |this| this.bg(hsla(fills.hover)))
+                            .active(move |this| this.bg(hsla(fills.pressed)))
+                            .on_click(move |_: &ClickEvent, window, cx| {
+                                on_select(SettingsTabId::Extensions, window, cx)
+                            })
+                            .child(settings_icon(
+                                SettingsTabId::Extensions.icon(),
+                                16.0,
+                                p.foreground,
+                            ))
+                            .child(ghostex_i18n::tr("Open Extensions")),
+                    ),
+            )
+        })
         .when(!others.is_empty(), |this| {
             this.child(
                 h_flex()

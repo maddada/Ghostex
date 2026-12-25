@@ -14338,7 +14338,7 @@
     {
       "key": "kanbanViewTabHidden",
       "title": "Hide Beads view",
-      "subtitle": "Stop offering the Beads view, so it is missing from the view panel tab strip, its + menu and the view picker.",
+      "subtitle": "Stop offering the Beads view and hide Settings > Beads from the sidebar, view panel tab strip, + menu and view picker. Off by default; turn Beads on in Settings > Extensions > Views (or with `ghostex features on Beads`).",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "viewOrder",
@@ -15010,7 +15010,7 @@
     {
       "key": "readAloud",
       "title": "Read aloud",
-      "subtitle": "Turn off Read aloud everywhere: Read aloud on replies, Auto-read in the chat's ⋯ menu, the Read aloud rows on Settings > Chat and the Read aloud hotkeys, on this computer and in the phone app and browser connected to it. Beta, off by default; your Voice and Speed are kept.",
+      "subtitle": "Turn off Read aloud everywhere: Read aloud on replies, Auto-read in the chat's ⋯ menu, the Read aloud rows on Settings > Chat and the Read aloud hotkeys, on this computer and in the phone app and browser connected to it. Beta, off by default; found in Settings > Extensions (Staff picks or Beta). Your Voice and Speed are kept.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -15253,11 +15253,11 @@
     {
       "key": "gbotsEnabled",
       "title": "GBots",
-      "subtitle": "Turn GBots on or off: your own team of bots with their own space on the rail, running on any agent you have turned on. Off by default.",
+      "subtitle": "Turn GBots on or off: your own team of bots with their own space on the rail, running on any agent you have turned on. Beta, off by default; found in Settings > Extensions (Staff picks or Beta).",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
-      "sectionTitle": "Built-in",
+      "sectionTitle": "Beta",
       "type": "boolean",
       "default": false,
       "agentWritable": true
@@ -15277,7 +15277,7 @@
     {
       "key": "actionsHidden",
       "title": "Turn off Actions",
-      "subtitle": "Turn off Actions everywhere: the Start button, the Actions page in Settings, Actions pinned to project rows, the Start Action hotkeys and the Quick Access rows. Off by default; your saved actions are kept.",
+      "subtitle": "Turn off Actions everywhere: the Start button, the Actions page in Settings, Actions pinned to project rows, the Start Action hotkeys and the Quick Access rows. Off by default; turn it on in Settings > Extensions (Staff picks or Built-in) to unlock Settings > Actions. Your saved actions are kept.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -15301,7 +15301,7 @@
     {
       "key": "cloudBoxesEnabled",
       "title": "Cloud Boxes",
-      "subtitle": "Turn Cloud Boxes on or off everywhere: the Cloud Boxes page in Settings, the Cloud Box choice in a new chat's setup bar, Run in a Box in a project header's chat menu, and the cloud and agentbox commands. Off by default; your boxes and box settings are kept while it is off.",
+      "subtitle": "Turn Cloud Boxes on or off everywhere: the Cloud Boxes page in Settings, the Cloud Box choice in a new chat's setup bar, Run in a Box in a project header's chat menu, and the cloud and agentbox commands. Off by default; turn it on in Settings > Extensions (Staff picks or Built-in) to show Settings > Cloud Boxes in the sidebar. Your boxes and box settings are kept while it is off.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -15313,7 +15313,7 @@
     {
       "key": "workspacesHidden",
       "title": "Turn off Workspaces",
-      "subtitle": "Turn off Workspaces everywhere: the workspace button, Move to workspace, the Workspaces page in Settings, the team backend and Slack, and the workspace, team and slack commands. Issues Workflow stays on without it. Beta, off by default; your workspaces, keys and team connections are kept.",
+      "subtitle": "Turn off Workspaces everywhere: the workspace button, Move to workspace, the Workspaces page in Settings, the team backend and Slack, and the workspace, team and slack commands. Issues Workflow stays on without it. Beta, off by default; turn it on in Settings > Extensions (Staff picks or Beta) to unlock Settings > Workspaces. Your workspaces, keys and team connections are kept.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -15325,11 +15325,11 @@
     {
       "key": "readAloudHidden",
       "title": "Turn off Read aloud",
-      "subtitle": "Turn off Read aloud everywhere: Read aloud on replies, Auto-read in the chat's ⋯ menu, the Read aloud rows on Settings > Chat and the Read aloud hotkeys, on this computer and in the phone app and browser connected to it. Beta, off by default; your Voice and Speed are kept.",
+      "subtitle": "Turn off Read aloud everywhere: Read aloud on replies, Auto-read in the chat's ⋯ menu, the Read aloud rows on Settings > Chat and the Read aloud hotkeys, on this computer and in the phone app and browser connected to it. Beta, off by default; found in Settings > Extensions (Staff picks or Beta). Your Voice and Speed are kept.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
-      "sectionTitle": "Built-in",
+      "sectionTitle": "Beta",
       "type": "boolean",
       "default": true,
       "agentWritable": true
@@ -15481,11 +15481,11 @@
     {
       "key": "connectorsHidden",
       "title": "Turn off Connectors",
-      "subtitle": "Turn off Connectors everywhere: the Connectors page in Settings, the apps your agents get and the ghostex connectors commands. Beta, off by default; your sign-ins and connected apps are kept.",
+      "subtitle": "Turn off Connectors everywhere: the Connectors page in Settings, the apps your agents get and the ghostex connectors commands. Beta, off by default; turn it on in Settings > Extensions (Staff picks or Beta) to unlock Settings > Connectors. Your sign-ins and connected apps are kept.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
-      "sectionTitle": "Built-in",
+      "sectionTitle": "Beta",
       "type": "boolean",
       "default": true,
       "agentWritable": true
@@ -15493,11 +15493,11 @@
     {
       "key": "osIntegrationHidden",
       "title": "Turn off Default Apps",
-      "subtitle": "Leave the Default Apps page out of Settings. Beta, off by default.",
+      "subtitle": "Leave the Default Apps page out of Settings. Beta, off by default; turn it on in Settings > Extensions (Staff picks or Beta) to unlock Settings > Default Apps.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
-      "sectionTitle": "Built-in",
+      "sectionTitle": "Beta",
       "type": "boolean",
       "default": true,
       "agentWritable": true
@@ -16577,7 +16577,7 @@
           "value": "smooth"
         }
       ],
-      "agentWritable": false
+      "agentWritable": true
     },
     {
       "key": "remoteScreenSound",
@@ -16670,7 +16670,7 @@
           "value": "fullDisplayZoom"
         }
       ],
-      "agentWritable": false,
+      "agentWritable": true,
       "availability": "Only on macOS."
     },
     {
@@ -16706,7 +16706,7 @@
       "sectionTitle": "Remote screen",
       "type": "boolean",
       "default": false,
-      "agentWritable": false
+      "agentWritable": true
     },
     {
       "key": "remoteScreenReverseTrackpadScroll",
@@ -16718,7 +16718,7 @@
       "sectionTitle": "Remote screen",
       "type": "boolean",
       "default": false,
-      "agentWritable": false
+      "agentWritable": true
     },
     {
       "key": "easyConnectRelay",
