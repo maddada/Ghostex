@@ -1537,7 +1537,7 @@ fn preview_art(kind: &str, prompt: &str, p: &ChatAppearance) -> AnyElement {
                 ),
             )
             .into_any_element(),
-        "balance" | "cloud" => div()
+        "balance" | "cloud" | "cloud-agent" => div()
             .size_full()
             .flex()
             .gap(px(6.0 * s))
@@ -1548,9 +1548,13 @@ fn preview_art(kind: &str, prompt: &str, p: &ChatAppearance) -> AnyElement {
                         ("Mac Studio", 0.78_f32, false, "Busy"),
                         ("Linux box", 0.24_f32, true, "Next thread"),
                     ],
-                    _ => [
+                    "cloud" => [
                         ("This computer", 0.12_f32, false, "Your agent"),
                         ("Cloud box", 0.92_f32, true, "Builds, tests"),
+                    ],
+                    _ => [
+                        ("This computer", 0.0_f32, false, "Off"),
+                        ("Cloud box", 0.64_f32, true, "Agent, builds"),
                     ],
                 }
                 .into_iter()

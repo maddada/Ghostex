@@ -100,7 +100,7 @@ pub struct Boost {
     pub description: &'static str,
     /// What the little preview beside the menu draws (`page`, `chart`, `compare`, `map`,
     /// `triage`, `image-gen`, `video-gen`, `form`, `app`, `web`, `browser`, `shots`, `second`,
-    /// `lead`, `workers`, `swarm`, `balance`, `worktree`, `cloud`, `ship`, `docs`,
+    /// `lead`, `workers`, `swarm`, `balance`, `worktree`, `cloud`, `cloud-agent`, `ship`, `docs`,
     /// `steps`, `needs-you`, `inbox`, `schedule`, `notify`).
     pub preview: &'static str,
     /// What the agent is told, unless the user edited it.
@@ -118,7 +118,7 @@ pub const TABS: [(&str, &str); 4] = [
 ];
 
 /// Ghostex's Boosts, in the menu's order.
-pub const BOOSTS: [Boost; 26] = [
+pub const BOOSTS: [Boost; 27] = [
     Boost {
         id: "live-page",
         label: "Live page",
@@ -334,6 +334,21 @@ Put everything on one Live page with Requests and Messages sections and one card
 - If you hand work to threads, put these rules in their briefs.
 
 A command that fails there is a real failure: fix it and run it again. If a box can't start, tell me why and ask before you run the heavy command here. End with what ran on the box, how long it took and what it cost."#,
+    },
+    Boost {
+        id: "cloud-agent",
+        label: "Agent on a box",
+        icon: "titlebar/moon.svg",
+        category: "work",
+        description: "The agent works there too, even while this computer is off.",
+        preview: "cloud-agent",
+        prompt: r#"Run this work on my cloud box, the agent too, so it goes on when this computer is off. Read `ghostex cloud guide` first.
+
+- As a coordinator, start the thread on the box. In an ordinary chat, start a chat there and hand this work over. Put everything it needs in its brief: while this computer is off it can't ask you.
+- What only this computer has (a sign-in, a key, a local app) doesn't go along: do that part here first, or leave it for the end.
+- The agent there works on a branch of its own and pushes after each finished step, so nothing is only on the box. Its builds, tests and test copies of the app run there too.
+
+Tell me which box it is on, what it costs an hour, and how to follow it from my phone. When it ends, say what it did, how long it took and what it cost."#,
     },
     Boost {
         id: "ship-it",
