@@ -1100,6 +1100,15 @@ impl Render for ChatOptionMenuPanel {
             .border_1()
             .border_color(edge)
             .bg(surface)
+            .children(crate::app::helpers::popup_window_backdrop(
+                gpui::Corners::all(self.card_radius),
+                surface,
+                if strip_menu {
+                    crate::app::helpers::chrome_uses_light_appearance()
+                } else {
+                    appearance.light
+                },
+            ))
             .p(px(m.padding * scale))
             .font_family(appearance.font)
             .text_color(foreground)

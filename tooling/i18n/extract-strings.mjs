@@ -37,7 +37,7 @@ const SOURCES = [
   'packages/settings-catalog/src',
 ];
 /** Where a literal passed straight to `tr` or `tr_args` counts, whatever surface draws it. */
-const CALL_SOURCES = ['apps/desktop/src', 'packages/gx-core/src', 'packages/settings-catalog/src'];
+const CALL_SOURCES = ['apps/desktop/src', 'apps/gpui-web/src', 'packages/gx-core/src', 'packages/settings-catalog/src'];
 /** The sentences gxserver sends finished, which the app translates where it draws them (`tr_sent`). */
 const SENT = 'packages/i18n/src/sent.rs';
 /** Folders under the sources that hold no drawn words (the Help's Markdown generator). */

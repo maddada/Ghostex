@@ -15,7 +15,9 @@ import type { GxserverSwitchableSessionAgent } from './gxserver-protocol-session
  * CDXC:Drafts 2026-08-28:
  * `'draft'` is projection-only and never durable: gxserver publishes it for a
  * draft session whose synced composer content supplies the row's display title,
- * so a client can tell "the user's unsent text" apart from a real session title.
+ * and for a sent one that waits for its made title (CDXC:SessionTitles 2026-12-25
+ * in server/src/agents/drafts.rs), so a client can tell the user's own words apart
+ * from a real session title.
  */
 export type GxserverSessionTitleSource =
   | 'browser-auto'
