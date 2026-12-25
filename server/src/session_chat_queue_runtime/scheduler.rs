@@ -251,6 +251,9 @@ pub(crate) struct SessionChatTranscriptGate {
     /// When a negative (`None`) resolution last ran for `identity`, so callers polling every
     /// 2 seconds do not re-scan agent homes while a conversation still has no file on disk.
     negative_resolved_at: Option<std::time::Instant>,
+    /// The last `lifecycle` read, kept while the transcript file `(len, mtime)` and rewind
+    /// generation are unchanged so idle sessions skip global tail-cache locks and re-reads.
+    lifecycle: Option<CachedTranscriptLifecycle>,
     /// The last `tail` read, kept while the transcript file is unchanged.
     tail: Option<CachedTranscriptTail>,
 }
@@ -264,10 +267,19 @@ pub(crate) struct TranscriptTail {
     pub messages: Vec<crate::session_chat::SessionChatMessage>,
 }
 
+struct CachedTranscriptLifecycle {
+    path: PathBuf,
+    /// The file's length and modification time when it was read.
+    stamp: (u64, Option<std::time::SystemTime>),
+    rewinds: u64,
+    lifecycle: Option<crate::session_chat::SessionChatTurnLifecycle>,
+}
+
 struct CachedTranscriptTail {
     path: PathBuf,
     /// The file's length and modification time when it was read.
     stamp: (u64, Option<std::time::SystemTime>),
+    rewinds: u64,
     limit: usize,
     tail: TranscriptTail,
 }
@@ -280,14 +292,35 @@ impl SessionChatTranscriptGate {
     }
 
     /// The newest turn's lifecycle in the session's transcript, `None` without one.
+    /// Gated by `(len, mtime)` (and rewind generation) so unchanged transcripts cost one `stat`.
     #[track_caller]
     pub(crate) fn lifecycle(
         &mut self,
         session: &Value,
     ) -> Option<crate::session_chat::SessionChatTurnLifecycle> {
         let (transcript_agent, path) = self.resolve(session)?;
+        let stamp = std::fs::metadata(&path)
+            .map(|metadata| (metadata.len(), metadata.modified().ok()))
+            .ok()?;
+        let rewinds = crate::session_chat_rewind_state::session_chat_pending_rewind_generation();
+        if let Some(cached) = self.lifecycle.as_ref() {
+            if cached.path == path && cached.stamp == stamp && cached.rewinds == rewinds {
+                return cached.lifecycle.clone();
+            }
+        }
+        if let Some(cached) = self.tail.as_ref() {
+            if cached.path == path && cached.stamp == stamp && cached.rewinds == rewinds {
+                self.lifecycle = Some(CachedTranscriptLifecycle {
+                    path,
+                    stamp,
+                    rewinds,
+                    lifecycle: cached.tail.lifecycle.clone(),
+                });
+                return cached.tail.lifecycle.clone();
+            }
+        }
         // No transcript on disk yet: agent hooks are the only signal, and they already said idle.
-        match read_session_chat_tail_page(
+        let lifecycle = match read_session_chat_tail_page(
             transcript_agent,
             &path,
             SESSION_CHAT_QUEUE_LIFECYCLE_TAIL_LIMIT,
@@ -296,8 +329,15 @@ impl SessionChatTranscriptGate {
         .as_deref()
         {
             Ok(SessionChatTailPage::Page { lifecycle, .. }) => lifecycle.clone(),
-            _ => None,
-        }
+            _ => return None,
+        };
+        self.lifecycle = Some(CachedTranscriptLifecycle {
+            path,
+            stamp,
+            rewinds,
+            lifecycle: lifecycle.clone(),
+        });
+        lifecycle
     }
 
     /// The newest `limit` messages and the newest turn's lifecycle, read again only when the
@@ -309,8 +349,12 @@ impl SessionChatTranscriptGate {
         let stamp = std::fs::metadata(&path)
             .map(|metadata| (metadata.len(), metadata.modified().ok()))
             .ok()?;
+        let rewinds = crate::session_chat_rewind_state::session_chat_pending_rewind_generation();
         let fresh = self.tail.as_ref().is_some_and(|cached| {
-            cached.path == path && cached.stamp == stamp && cached.limit == limit
+            cached.path == path
+                && cached.stamp == stamp
+                && cached.rewinds == rewinds
+                && cached.limit == limit
         });
         if !fresh {
             let tail = match read_session_chat_tail_page(transcript_agent, &path, limit, None)
@@ -326,9 +370,16 @@ impl SessionChatTranscriptGate {
                 },
                 _ => return None,
             };
+            self.lifecycle = Some(CachedTranscriptLifecycle {
+                path: path.clone(),
+                stamp,
+                rewinds,
+                lifecycle: tail.lifecycle.clone(),
+            });
             self.tail = Some(CachedTranscriptTail {
                 path,
                 stamp,
+                rewinds,
                 limit,
                 tail,
             });

@@ -75,6 +75,10 @@ struct StatEntry<V> {
     dirty_paths: Vec<String>,
     answer: V,
     probed_at: Instant,
+    /// Hard expiry cap when this entry came from reusing a partial-walk (`!walked_all`) shared
+    /// worktree fact so outer caches never extend its 10s lifetime.
+    #[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
+    expires_at: Option<Instant>,
     #[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
     unchanged_streak: u32,
 }
@@ -527,6 +531,7 @@ where
                         dirty_paths: validated_paths,
                         answer: answer.clone(),
                         probed_at: Instant::now(),
+                        expires_at: None,
                         unchanged_streak: 0,
                     },
                 );
@@ -614,7 +619,11 @@ where
                             entry.unchanged_streak,
                             current.walked_all || entry.walked_all,
                         );
-                        if entry.probed_at.elapsed() < ttl {
+                        let within_ttl = entry.probed_at.elapsed() < ttl
+                            && entry
+                                .expires_at
+                                .is_none_or(|expires_at| Instant::now() < expires_at);
+                        if within_ttl {
                             return Ok(entry.answer.clone());
                         }
                     }
@@ -672,6 +681,7 @@ where
                                 Some(prev)
                                     if !bypass_backoff
                                         && stamp_matched
+                                        && prev.expires_at.is_none()
                                         && prev.answer == answer =>
                                 {
                                     prev.unchanged_streak.saturating_add(1)
@@ -687,6 +697,7 @@ where
                                     dirty_paths: validated_paths,
                                     answer: answer.clone(),
                                     probed_at: Instant::now(),
+                                    expires_at: None,
                                     unchanged_streak,
                                 },
                             );
@@ -694,6 +705,34 @@ where
                             // Remember counted/dirty paths for the next pre-read stamp without
                             // caching this unverified read.
                             cache.set_hint(key, paths);
+                        }
+                    }
+                    CacheWatchPlan::ReusedPartialFact { paths, observed_at } => {
+                        let expires_at = observed_at + git_stamp::PARTIAL_WORKTREE_FACT_MAX_AGE;
+                        if Instant::now() < expires_at {
+                            let post_layout = layout.clone();
+                            let validated = tokio::task::spawn_blocking(move || {
+                                git_stamp::validate_post_read_stamp(&post_layout, &pre, Some(paths))
+                            })
+                            .await
+                            .ok()
+                            .flatten();
+                            if let Some((validated_stamp, validated_paths)) = validated {
+                                cache.set_hint(key.clone(), validated_paths.clone());
+                                cache.insert(
+                                    key,
+                                    StatEntry {
+                                        stamp: validated_stamp.full,
+                                        walked_all: validated_stamp.walked_all,
+                                        invalidation_gen: pre_inv_gen,
+                                        dirty_paths: validated_paths,
+                                        answer: answer.clone(),
+                                        probed_at: observed_at,
+                                        expires_at: Some(expires_at),
+                                        unchanged_streak: 0,
+                                    },
+                                );
+                            }
                         }
                     }
                     CacheWatchPlan::WorktreeDefault => {
@@ -711,6 +750,7 @@ where
                                 Some(prev)
                                     if !bypass_backoff
                                         && stamp_matched
+                                        && prev.expires_at.is_none()
                                         && prev.answer == answer =>
                                 {
                                     prev.unchanged_streak.saturating_add(1)
@@ -726,6 +766,7 @@ where
                                     dirty_paths: validated_paths,
                                     answer: answer.clone(),
                                     probed_at: Instant::now(),
+                                    expires_at: None,
                                     unchanged_streak,
                                 },
                             );

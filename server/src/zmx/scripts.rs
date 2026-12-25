@@ -215,6 +215,7 @@ exec "$zmx_bin" attach --require-existing $zmx_prompt_editor_attach_args "$zmx_s
 }
 
 #[cfg(not(windows))]
+#[allow(dead_code)]
 pub(crate) fn build_zmx_kill_command(session_name: &str, zmx_executable_path: &str) -> String {
     format!(
         r#"

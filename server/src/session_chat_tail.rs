@@ -322,6 +322,27 @@ pub(crate) fn find_last_complete_line_end(file: &File, end: u64) -> std::io::Res
     Ok(0)
 }
 
+/// Reads the first line (up to and including `\n`, bounded by
+/// `MAX_SESSION_CHAT_TRANSCRIPT_RECORD_BYTES`) from an already-open `file` using positional reads,
+/// avoiding a second `File::open` syscall.
+fn read_first_line(file: &File, file_size: u64) -> std::io::Result<String> {
+    let max_bytes = file_size.min(MAX_SESSION_CHAT_TRANSCRIPT_RECORD_BYTES as u64);
+    let mut out = Vec::new();
+    let mut offset = 0u64;
+    let mut buf = [0u8; 4096];
+    while offset < max_bytes {
+        let take = ((max_bytes - offset).min(buf.len() as u64)) as usize;
+        read_exact_at(file, &mut buf[..take], offset)?;
+        if let Some(nl) = buf[..take].iter().position(|&b| b == b'\n') {
+            out.extend_from_slice(&buf[..=nl]);
+            break;
+        }
+        out.extend_from_slice(&buf[..take]);
+        offset += take as u64;
+    }
+    Ok(String::from_utf8_lossy(&out).into_owned())
+}
+
 pub fn read_session_chat_transcript_tail_file(
     file_path: &Path,
     limit: usize,
@@ -368,13 +389,28 @@ pub fn read_session_chat_transcript_tail_file(
         session_chat_branch_boundary(file_path, version.as_ref(), end_offset.map(|_| end), decode);
     let mut branch = ActiveBranchScan::new(file_path, branch_enabled, boundary);
 
-    let mut header = String::new();
-    BufReader::new(File::open(file_path)?.take(MAX_SESSION_CHAT_TRANSCRIPT_RECORD_BYTES as u64))
-        .read_line(&mut header)?;
+    // Only Codex rollouts start with a `session_meta` header; skip the header read and JSON parse
+    // completely for Claude and all other non-Codex transcripts, and reuse the already-open handle
+    // for Codex so we never double-open the file.
+    let may_be_codex = std::ptr::fn_addr_eq(
+        decode,
+        decode_codex_transcript_line as SessionChatLineDecoder,
+    );
     let mut codex_stats = crate::session_chat_codex_stats::CodexSessionStats::default();
-    let codex = serde_json::from_str::<Value>(&header)
-        .ok()
-        .is_some_and(|record| record["type"] == "session_meta");
+    let codex_header_record: Option<Map<String, Value>> = if may_be_codex {
+        let header = read_first_line(&file, file_size)?;
+        match serde_json::from_str::<Value>(&header) {
+            Ok(Value::Object(record))
+                if record.get("type").and_then(Value::as_str) == Some("session_meta") =>
+            {
+                Some(record)
+            }
+            _ => None,
+        }
+    } else {
+        None
+    };
+    let codex = codex_header_record.is_some();
     let found_usage = std::cell::Cell::new(false);
     let mut accumulator = TailLineAccumulator::new();
     let mut newest_first: Vec<(SessionChatMessage, u64)> = Vec::new();
@@ -440,10 +476,12 @@ pub fn read_session_chat_transcript_tail_file(
         };
         *ignore_next_malformed_record = false;
         let record = parsed_value.as_object();
-        if let Some(record) = record {
-            codex_stats.observe_record(record, true);
+        if may_be_codex {
+            if let Some(record) = record {
+                codex_stats.observe_record(record, true);
+            }
+            found_usage.set(codex_stats.context.is_some());
         }
-        found_usage.set(codex_stats.context.is_some());
         let fallback_id = transcript_fallback_id(file_path, line_offset);
         if lifecycle.is_none() {
             if let Some(decode_lifecycle) = decode_lifecycle {
@@ -693,8 +731,8 @@ pub fn read_session_chat_transcript_tail_file(
             }
         }
     }
-    if codex {
-        codex_stats.observe(&header, true);
+    if let Some(record) = codex_header_record.as_ref() {
+        codex_stats.observe_record(record, true);
     }
     newest_first.reverse();
     queue_ops.reverse();

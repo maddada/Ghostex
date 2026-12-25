@@ -62,6 +62,12 @@ fn wrap(info: &AcceleratedPaintInfo) -> Result<Frame> {
     Ok(Frame(buffer))
 }
 
+/// Buffers removed under `PageTextures::frames`, dropped after releasing the lock.
+#[derive(Default)]
+pub(super) struct Retired {
+    _frames: Vec<Frame>,
+}
+
 #[derive(Default)]
 pub(super) struct Frames {
     view: Option<Frame>,
@@ -69,32 +75,44 @@ pub(super) struct Frames {
 }
 
 impl Frames {
-    /// Keeps a frame; returns the view's size in pixels.
-    /// `_check_visible`: IOSurfaces are not read back; a frame that comes is trusted.
+    /// Keeps a frame; returns the view's size in pixels and any replaced buffer to drop outside
+    /// the `frames` lock. `_check_visible`: IOSurfaces are not read back; a frame that comes is
+    /// trusted.
     pub(super) fn accept(
         &mut self,
         popup: bool,
         info: &AcceleratedPaintInfo,
         _check_visible: bool,
-    ) -> Result<(u32, u32)> {
-        let frame = wrap(info)?;
-        if popup {
-            self.popup = Some(frame);
-        } else {
-            self.view = Some(frame);
-        }
-        let view = self
-            .view
-            .as_ref()
-            .context("a popup before the page's first frame")?;
-        Ok((
-            CVPixelBufferGetWidth(&view.0) as u32,
-            CVPixelBufferGetHeight(&view.0) as u32,
-        ))
+    ) -> (Result<(u32, u32)>, Retired) {
+        let mut retired = Retired::default();
+        let result = (|| -> Result<(u32, u32)> {
+            let frame = wrap(info)?;
+            let old = if popup {
+                self.popup.replace(frame)
+            } else {
+                self.view.replace(frame)
+            };
+            if let Some(old) = old {
+                retired._frames.push(old);
+            }
+            let view = self
+                .view
+                .as_ref()
+                .context("a popup before the page's first frame")?;
+            Ok((
+                CVPixelBufferGetWidth(&view.0) as u32,
+                CVPixelBufferGetHeight(&view.0) as u32,
+            ))
+        })();
+        (result, retired)
     }
 
-    pub(super) fn clear_popup(&mut self) {
-        self.popup = None;
+    pub(super) fn clear_popup(&mut self) -> Retired {
+        let mut retired = Retired::default();
+        if let Some(old) = self.popup.take() {
+            retired._frames.push(old);
+        }
+        retired
     }
 
     /// Draws the view, then the popup over it. Surfaces have no rounded corners in GPUI, so
