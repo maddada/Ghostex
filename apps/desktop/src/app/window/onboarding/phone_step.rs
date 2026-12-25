@@ -1,9 +1,8 @@
 //! Ghostex on your phone: a picture of the phone app beside the computer, Get the app… and the
-//! download sheet (a QR code for the App Store or the Android app on GitHub, both links, Done and
-//! Pair…).
+//! download sheet (a QR code for the App Store or Google Play, both links, Done and Pair…).
 //!
-//! CDXC:Onboarding 2026-12-10 DECISION:
-//! User, on the reference flow page (steps 9 and 10, keep): the phone gets a step of its own, as the reference's "Install on iOS and iPadOS" step, with a sheet whose QR code downloads the app; an iPhone / Android switch picks what the code opens. On the new flow page (step 8) the user added: "the android app is from github should give apk cuz we didn't get it on the store just yet", so Android's code and link download the APK from GitHub (`GHOSTEX_ANDROID_INSTALL_URL`) and the sheet said it wasn't on Google Play yet; since the user's Q1866 (2026-12-18, the Docs checkup) the app is on Google Play and the sheet says so. Pair… queues Connect a phone to open as soon as setup closes (only one app dialog can be open at a time, so it cannot open over setup). Supersedes the 2026-12-06 "Pair my phone after my first reply" switch on You're all set (Q5 `phone_pairing_push`), which is gone.
+//! CDXC:Onboarding 2026-12-25 DECISION:
+//! User, on the reference flow page (steps 9 and 10, keep): the phone gets a step of its own, as the reference's "Install on iOS and iPadOS" step, with a sheet whose QR code downloads the app; an iPhone / Android switch picks what the code opens. Pair… queues Connect a phone to open as soon as setup closes (only one app dialog can be open at a time, so it cannot open over setup). On 2026-12-25: "Both iOS and Android are on the Play Store and App Store already, so please change it", so Android's code and link open Google Play; this supersedes the 2026-12-10 choice of the APK from GitHub, made while the app was not on Google Play. The APK link stays on the website.
 use super::super::connect_device_modal::{GHOSTEX_ANDROID_INSTALL_URL, GHOSTEX_IPHONE_INSTALL_URL};
 use super::super::native_modal_kit::words::tr_text;
 use super::super::native_modal_kit::{
@@ -18,12 +17,15 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
 
-const QR_SIZE: f32 = 196.0;
+/// CDXC:Onboarding 2026-12-25 WHY: nothing is drawn over this code. The Ghostex icon in its middle
+/// hid more than error correction L (settings_modal/fields/qr.rs) can repair, so no phone could read
+/// it. The size gives the longer Google Play link 6px modules.
+const QR_SIZE: f32 = 246.0;
 
 #[derive(Default)]
 pub(crate) struct PhoneState {
     pub(crate) sheet_open: bool,
-    /// The sheet's code downloads the Android app (APK) instead of opening the App Store.
+    /// The sheet's code opens Google Play instead of the App Store.
     pub(super) android: bool,
 }
 
@@ -134,31 +136,12 @@ impl GpuiOnboardingWindow {
             },
             cx,
         );
-        // The code on a white card (cameras read dark-on-light), with the Ghostex icon in the
-        // middle; the code's error correction covers the icon.
+        // The code on a white card: cameras read dark-on-light.
         let code = div()
-            .relative()
-            .p(px(14.0))
+            .p(px(4.0))
             .rounded(px(16.0))
             .bg(hsla(gpui::rgb(0xffffff)))
-            .child(qr_code(grid.as_ref(), QR_SIZE))
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        div()
-                            .p(px(4.0))
-                            .rounded(px(12.0))
-                            .bg(hsla(gpui::rgb(0xffffff)))
-                            .child(ui::app_icon(&p, 40.0, false)),
-                    ),
-            );
+            .child(qr_code(grid.as_ref(), QR_SIZE));
         let stores = div()
             .flex()
             .items_center()
@@ -180,8 +163,8 @@ impl GpuiOnboardingWindow {
             .child(tr_text("or"))
             .child(ui::link_button(
                 &p,
-                "onboarding-phone-android-apk",
-                "GitHub for Android",
+                "onboarding-phone-google-play",
+                "Google Play",
                 bind_press(cx, |this: &mut Self, _, cx| {
                     this.send(
                         OnboardingCommand::OpenExternalUrl(GHOSTEX_ANDROID_INSTALL_URL.to_string()),
@@ -222,34 +205,15 @@ impl GpuiOnboardingWindow {
             .on_click(|_, _, cx| cx.stop_propagation())
             .child(ui::app_icon(&p, 56.0, false))
             .child(ui::title("Ghostex for iPhone and Android"))
-            // CDXC:Onboarding 2026-12-10 WHY: the subtitle and the Android note keep the same room on both platforms (two lines each), so switching iPhone/Android doesn't make the sheet and its Pair…/Done buttons jump (2nd-MacBook fresh-install smoke).
             .child(
                 ui::subtitle(
                     &p,
-                    if android {
-                        "Point your phone's camera at this code to download the app from GitHub."
-                    } else {
-                        "Point your phone's camera at this code."
-                    },
+                    "Point your phone's camera at this code to get the app. Then press Pair… to connect your phone.",
                 )
-                .min_h(px(40.0)),
+                .max_w(px(360.0)),
             )
             .child(div().w(px(240.0)).child(platform))
             .child(code)
-            .child(
-                div()
-                    .max_w(px(380.0))
-                    .min_h(px(34.0))
-                    .text_center()
-                    .text_size(px(12.0))
-                    .line_height(px(17.0))
-                    .text_color(hsla(p.muted))
-                    .when(android, |this| {
-                        this.child(tr_text(
-                            "It's on Google Play too. From GitHub, your phone asks once to allow installing apps from your browser.",
-                        ))
-                    }),
-            )
             .child(stores)
             .child(
                 div()
