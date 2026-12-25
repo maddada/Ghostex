@@ -19,6 +19,7 @@ use crate::app::hotkeys::{
 /// `RunConfiguredGhostexHotkey`. Binding only the web-supported actions avoids stealing browser
 /// shortcuts for desktop-only commands.
 const WEB_CONFIGURED_HOTKEY_ACTION_IDS: &[&str] = &[
+    "openSearch",
     "reopenClosedSession",
     "pinFocusedSession",
     "snoozeFocusedSession",

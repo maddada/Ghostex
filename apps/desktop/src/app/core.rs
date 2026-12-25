@@ -620,7 +620,11 @@ pub struct GhostexGpuiApp {
         Option<(String, Option<String>, web_time::Instant)>,
     /// Session and query whose chat Find bar should open once its chat view is visible after
     /// picking a chat-text search result (`session_chat_surfaces.rs`).
-    pub(crate) pending_chat_search: Option<(String, String, web_time::Instant)>,
+    pub(crate) pending_chat_search: Option<(
+        String,
+        crate::app::session_chat_surfaces::ChatSearchJump,
+        web_time::Instant,
+    )>,
     /// The header's Session details button (session_chat/session_details.rs).
     pub(crate) session_details: super::session_chat::session_details::SessionDetailsSwitch,
     /// The header's ⋯ menu for this window (render/workarea_header/header_pins.rs).

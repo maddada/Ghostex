@@ -1092,6 +1092,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
             ("createAgentSession", J::Str("cmd+n")),
             ("createSession", J::Str("cmd+shift+t")),
             ("reopenClosedSession", J::Str("")),
+            ("openSearch", J::Str("cmd+k")),
             ("openCommandPalette", J::Str("cmd+shift+p")),
             ("openSessionSearchPalette", J::Str("cmd+p")),
             ("openProjectSearchPalette", J::Str("cmd+alt+shift+o")),

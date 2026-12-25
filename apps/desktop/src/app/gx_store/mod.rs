@@ -119,6 +119,7 @@ mod project_docs;
 mod project_folders;
 mod quick_access_data;
 mod quick_access_files;
+mod quick_access_search;
 mod records_storage;
 mod remote_clients;
 mod remote_last_seen;
@@ -221,6 +222,7 @@ pub(crate) use inbox::{InboxItemRef, InboxWrite, PageAsk};
 pub(crate) use primary_launcher::{
     read_agent_choices, read_primary_agent_launcher_id, try_read_agent_choices, write_agent_choices,
 };
+pub(crate) use quick_access_search::QUICK_ACCESS_SEARCH_TYPES;
 pub(crate) use remote_clients::enabled_remote_machines;
 #[allow(unused_imports)] // the first callers arrive with the runtime port's family commits
 pub(crate) use remote_last_seen::remote_last_connected_ms;

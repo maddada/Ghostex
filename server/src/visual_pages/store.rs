@@ -567,6 +567,17 @@ pub(super) fn read_record_shared(
     }
 }
 
+/// A record read without the shared cache, for a pass over every page: the cache holds fewer
+/// records than there are pages, so such a pass would push out the ones chats are showing.
+pub(super) fn read_record_uncached(
+    gxserver_state_dir: &Path,
+    id: &str,
+) -> Option<Arc<serde_json::Value>> {
+    let bytes = fs::read(record_path(gxserver_state_dir, id)).ok()?;
+    let record = serde_json::from_slice(&bytes).ok()?;
+    Some(with_moved_owner(Arc::new(record)))
+}
+
 pub(super) fn read_record(gxserver_state_dir: &Path, id: &str) -> Option<serde_json::Value> {
     read_record_shared(gxserver_state_dir, id).map(|record| (*record).clone())
 }

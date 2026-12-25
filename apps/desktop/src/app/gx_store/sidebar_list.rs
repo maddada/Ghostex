@@ -309,13 +309,13 @@ impl SidebarList {
         self.settings = Some((saved.content_hash(), settings.clone()));
         self.shortcuts = Some((
             saved.content_hash(),
-            crate::app::hotkeys::gpui_configured_hotkey_label("openSessionSearchPalette"),
+            crate::app::hotkeys::gpui_configured_hotkey_label("openSearch"),
             crate::app::hotkeys::gpui_configured_hotkey_label("openCommandPalette"),
         ));
         settings
     }
 
-    /// The Session Search and Commands hotkey labels, as the newest settings read formatted them.
+    /// The Search and Commands hotkey labels, as the newest settings read formatted them.
     fn shortcuts(&self) -> (Option<String>, Option<String>) {
         match &self.shortcuts {
             Some((_, search, commands)) => (search.clone(), commands.clone()),

@@ -1,5 +1,5 @@
 //! What Quick Access reads from the store: every machine's groups and sessions, the HUD, the Action
-//! run states and the custom tag catalogs.
+//! run states, the custom tag catalogs, the connected computers, the Inbox and the lanes.
 //!
 //! CDXC:AppModal 2026-09-25 WHY:
 //! The runtime's Quick Access read the zustand `sidebarStore`, which the runtime's publish filled
@@ -9,14 +9,17 @@
 //! composes into `runtime_facts`, where every reader takes it.
 
 use ghostex_gx_core::{
-    ChangeSummary, HotkeyPlatformWire, MachineId, QuickAccessData, QuickAccessOpenTarget,
-    QuickAccessRunState, QuickAccessStoreGroup, SidebarViewModel, quick_access_store_groups,
+    ChangeSummary, HotkeyPlatformWire, MachineId, QuickAccessData, QuickAccessInboxItem,
+    QuickAccessMachine, QuickAccessOpenTarget, QuickAccessRunState, QuickAccessStoreGroup,
+    SidebarViewModel, quick_access_store_groups,
 };
 use serde_json::Value;
 
 use crate::GhostexGpuiApp;
 use crate::app::helpers::gpui_visible_open_targets_from_current_settings;
 use crate::app::model::GpuiSidebarCommandRunState;
+#[cfg(not(ghostex_web))]
+use ghostex_gx_core::QuickAccessLane;
 
 impl GhostexGpuiApp {
     /// The store as Quick Access reads it, at `now_ms`.
@@ -161,6 +164,85 @@ impl GhostexGpuiApp {
             ),
             #[cfg(ghostex_web)]
             built_in_browser_missing: false,
+            machines: self.quick_access_machines(),
+            inbox: self.quick_access_inbox(),
+            #[cfg(not(ghostex_web))]
+            lanes: self.quick_access_lanes(),
+            #[cfg(ghostex_web)]
+            lanes: Vec::new(),
         }
+    }
+
+    fn quick_access_machines(&self) -> Vec<QuickAccessMachine> {
+        self.gx_store_inbox_machines()
+            .into_iter()
+            .filter_map(|(machine, name, online)| {
+                Some(QuickAccessMachine {
+                    id: machine.remote_id()?.to_string(),
+                    name,
+                    online,
+                })
+            })
+            .collect()
+    }
+
+    /// Everything open in the Inbox, as its page lists it.
+    fn quick_access_inbox(&self) -> Vec<QuickAccessInboxItem> {
+        let list = self.gx_store.inbox.list();
+        let mut items = Vec::new();
+        for project in list.shown() {
+            for row in project.rows() {
+                let text = |value: &Value| value.as_str().unwrap_or_default().trim().to_string();
+                let title = text(&row["title"]);
+                if title.is_empty() {
+                    continue;
+                }
+                let detail = [
+                    project.name.as_str(),
+                    project.computer.as_deref().unwrap_or_default(),
+                    row["chat"].as_str().unwrap_or_default(),
+                ]
+                .into_iter()
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join(" · ");
+                items.push(QuickAccessInboxItem {
+                    id: crate::app::quick_access::open_found::inbox_row_id(&project.machine, row),
+                    title,
+                    detail,
+                    icon: crate::app::native_inbox::row_icon(row).to_string(),
+                    at: row["at"].as_i64().unwrap_or(0),
+                    waiting: row["finished"] != true && row["kind"] != "savedAnswer",
+                    page_id: row["page"]["url"]
+                        .as_str()
+                        .and_then(|url| url.trim_end_matches('/').rsplit('/').next())
+                        .unwrap_or_default()
+                        .to_string(),
+                });
+            }
+        }
+        items
+    }
+
+    /// The lanes the sidebar shows. None in Ghostex Classic.
+    #[cfg(not(ghostex_web))]
+    fn quick_access_lanes(&self) -> Vec<QuickAccessLane> {
+        let Some(list) = self.gx_store_flow_list().filter(|_| self.islands_on()) else {
+            return Vec::new();
+        };
+        list.lanes()
+            .filter(|lane| !lane.hidden)
+            .map(|lane| QuickAccessLane {
+                id: lane.id.clone(),
+                name: lane.name.clone(),
+                detail: lane
+                    .projects
+                    .iter()
+                    .map(|project| project.label.as_str())
+                    .filter(|label| *label != lane.name)
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            })
+            .collect()
     }
 }

@@ -269,7 +269,7 @@
       "first": 6,
       "icon": "file-search",
       "title": "Find a chat by what was said",
-      "body": "Type words from a chat in Quick Access > Sessions to find it, even when its title doesn't say them."
+      "body": "Type words from a chat in Search > Chats to find it, even when its title doesn't say them."
     },
     {
       "id": "star-prompts-you-want-again",

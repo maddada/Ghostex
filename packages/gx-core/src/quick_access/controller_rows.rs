@@ -6,12 +6,13 @@
 //! `activateRow`, `removeRow`, `runPromptAction`, `submitEditor`, `startAddPrompt`,
 //! `rowActionItems`, `primaryActionLabel`, `runRowAction` and `snapshot`.
 
-use serde_json::{json, Value};
+use serde_json::json;
 
 use super::commands::{command_groups, confirms_in_place, run_command_row, CommandRun};
 use super::controller::{
     QuickAccessContext, QuickAccessController, QuickAccessEffect, QuickAccessTab,
 };
+use super::found::Home;
 use super::projects::{self, activate_message, find_project, project_menu_items, remove_message};
 use super::prompts::{
     self, editor_state, find_prompt, next_tag_ids, prompt_actions, Editing, PromptsScope,
@@ -19,7 +20,7 @@ use super::prompts::{
     STASHED_PROMPT_TAG_COLORS,
 };
 use super::row_actions::{action_hotkeys, action_item, item, separator, tidy, ACTIVATE_ACTION_ID};
-use super::sessions::{self, sessions_query_key, visible_items, SessionItem};
+use super::sessions::{self, sessions_query_key};
 use super::text::{format_hotkey_label, QuickAccessClock};
 use super::wire::{
     QuickAccessGroup, QuickAccessMenuItem, QuickAccessSegment, QuickAccessSnapshot,
@@ -27,20 +28,25 @@ use super::wire::{
 };
 use crate::sidebar_view::text::js_trim;
 
-const TABS: [(QuickAccessTab, &str, &str); 5] = [
-    (QuickAccessTab::Commands, "Commands", "cmd+1"),
-    (QuickAccessTab::RecentProjects, "Projects", "cmd+2"),
-    (QuickAccessTab::RecentSessions, "Sessions", "cmd+3"),
-    (QuickAccessTab::SavedPrompts, "Saved Prompts", "cmd+4"),
-    (QuickAccessTab::Files, "Files", "cmd+5"),
+const TABS: [(QuickAccessTab, &str, &str); 8] = [
+    (QuickAccessTab::All, "All", "cmd+1"),
+    (QuickAccessTab::RecentSessions, "Chats", "cmd+2"),
+    (QuickAccessTab::RecentProjects, "Projects", "cmd+3"),
+    (QuickAccessTab::Files, "Files", "cmd+4"),
+    (QuickAccessTab::Inbox, "Inbox", "cmd+5"),
+    (QuickAccessTab::Commands, "Commands", "cmd+6"),
+    (QuickAccessTab::Settings, "Settings", "cmd+7"),
+    (QuickAccessTab::SavedPrompts, "Prompts", "cmd+8"),
 ];
 
 fn placeholder(tab: QuickAccessTab) -> &'static str {
     match tab {
+        QuickAccessTab::All => "Search chats, messages, files, settings...",
+        QuickAccessTab::Inbox => "Search the Inbox and Live pages...",
+        QuickAccessTab::Settings => "Search settings...",
         QuickAccessTab::Commands => "Search commands...",
         QuickAccessTab::RecentProjects => "Search projects...",
-        // The Sessions search also matches what was said in each chat (gxserver's chat search).
-        QuickAccessTab::RecentSessions => "Search sessions and messages...",
+        QuickAccessTab::RecentSessions => "Search chats and messages...",
         QuickAccessTab::SavedPrompts => "Search saved prompts...",
         QuickAccessTab::Files => "Search files...",
     }
@@ -73,10 +79,18 @@ impl QuickAccessController {
     pub(crate) fn activate_row(
         &mut self,
         key: &str,
+        keep_open: bool,
         context: &mut QuickAccessContext<'_>,
         effects: &mut Vec<QuickAccessEffect>,
     ) {
-        match self.tab {
+        let (tab, key) = match self.row_home(key) {
+            Home::Tab(tab, key) => (tab, key),
+            Home::Chat { message_id, chat } => {
+                return self.activate_chat(message_id, chat, keep_open, context, effects)
+            }
+            Home::Other(found) => return self.activate_other(found, context, effects),
+        };
+        match tab {
             QuickAccessTab::Commands => {
                 let confirmed = confirms_in_place(key);
                 if confirmed && !self.confirm_command_press(key, context, effects) {
@@ -99,74 +113,10 @@ impl QuickAccessController {
             }
             QuickAccessTab::RecentProjects => {
                 let Some(project) = find_project(self.projects.as_ref(), key) else {
-                    return;
+                    return self.activate_sidebar_project(key, effects);
                 };
                 effects.push(QuickAccessEffect::Post(activate_message(project)));
                 self.close(effects);
-            }
-            // CDXC:Sessions 2026-10-29 DECISION:
-            // User: clicking a closed session in Quick Access Sessions to restore or resume it must not close the palette, so several can be resumed one after another; a restored row leaves the list so a second click cannot open it twice. Enter does the same; Escape and clicking away still close it. Focusing an open session still closes it.
-            QuickAccessTab::RecentSessions => {
-                let (message, restored) = {
-                    let items = visible_items(&self.sessions, &self.query, context.data);
-                    let Some(index) = items.iter().position(|item| item.key() == key) else {
-                        return;
-                    };
-                    match &items[index] {
-                        SessionItem::Open {
-                            session,
-                            chat_match,
-                            ..
-                        } => {
-                            let mut message =
-                                json!({ "sessionId": session.session_id, "type": "focusSession" });
-                            if let Some(find_query) = chat_match
-                                .and_then(|found| sessions::chat_find_query(&self.query, found))
-                            {
-                                message["chatSearchQuery"] = json!(find_query);
-                            }
-                            (message, None)
-                        }
-                        SessionItem::Closed {
-                            session,
-                            chat_match,
-                            ..
-                        } => {
-                            if session["isRestorable"] != Value::Bool(true) {
-                                return;
-                            }
-                            // The highlight moves to the row that takes this one's place, so
-                            // Enter keeps restoring down the list.
-                            let next = items
-                                .get(index + 1)
-                                .or_else(|| index.checked_sub(1).and_then(|i| items.get(i)))
-                                .map(|item| item.key().to_string())
-                                .unwrap_or_default();
-                            let mut message = json!({
-                                "historyId": session["historyId"],
-                                "title": sessions::card_title(*session),
-                                "type": "restorePreviousSession",
-                            });
-                            if session["agentIcon"].is_string() {
-                                message["agentIcon"] = session["agentIcon"].clone();
-                            }
-                            if let Some(find_query) = chat_match
-                                .and_then(|found| sessions::chat_find_query(&self.query, found))
-                            {
-                                message["chatSearchQuery"] = json!(find_query);
-                            }
-                            (message, Some(((*session).clone(), next)))
-                        }
-                    }
-                };
-                effects.push(QuickAccessEffect::Post(message));
-                match restored {
-                    Some((session, next)) => {
-                        self.sessions.mark_restored(&session);
-                        self.selected_key = next;
-                    }
-                    None => self.close(effects),
-                }
             }
             QuickAccessTab::SavedPrompts => {
                 let Some(prompt) = find_prompt(&self.prompts, key) else {
@@ -189,44 +139,21 @@ impl QuickAccessController {
                 self.close(effects);
             }
             QuickAccessTab::Files => self.activate_file(key, context, effects),
+            // Their rows are chats and found things, answered above.
+            QuickAccessTab::All
+            | QuickAccessTab::RecentSessions
+            | QuickAccessTab::Inbox
+            | QuickAccessTab::Settings => {}
         }
     }
 
-    fn remove_row(
-        &mut self,
-        key: &str,
-        context: &QuickAccessContext<'_>,
-        effects: &mut Vec<QuickAccessEffect>,
-    ) {
-        match self.tab {
-            QuickAccessTab::RecentProjects => {
+    fn remove_row(&mut self, key: &str, effects: &mut Vec<QuickAccessEffect>) {
+        match self.row_home(key) {
+            Home::Chat { chat, .. } => self.delete_chat(chat, effects),
+            Home::Tab(QuickAccessTab::RecentProjects, key) => {
                 if let Some(project) = find_project(self.projects.as_ref(), key) {
                     effects.push(QuickAccessEffect::Post(remove_message(project)));
                 }
-            }
-            QuickAccessTab::RecentSessions => {
-                let history_id = {
-                    let items = visible_items(&self.sessions, &self.query, context.data);
-                    match items.iter().find(|item| item.key() == key) {
-                        Some(SessionItem::Closed { session, .. }) => session["historyId"].clone(),
-                        _ => return,
-                    }
-                };
-                // `removePreviousSessionByHistoryId(remoteSessions ?? store.previousSessions, id)`;
-                // the store's list is always empty on this client.
-                let remaining: Vec<Value> = self
-                    .sessions
-                    .remote_sessions
-                    .take()
-                    .unwrap_or_default()
-                    .into_iter()
-                    .filter(|session| session["historyId"] != history_id)
-                    .collect();
-                self.sessions.remote_sessions = Some(remaining);
-                effects.push(QuickAccessEffect::Post(json!({
-                    "historyId": history_id,
-                    "type": "deletePreviousSession",
-                })));
             }
             _ => {}
         }
@@ -438,7 +365,14 @@ impl QuickAccessController {
         context: &QuickAccessContext<'_>,
     ) -> Vec<QuickAccessMenuItem> {
         let platform = context.data.platform();
-        match self.tab {
+        let (tab, key) = match self.row_home(key) {
+            Home::Tab(tab, key) => (tab, key),
+            Home::Chat { message_id, chat } => {
+                return self.chat_action_items(message_id, chat, context)
+            }
+            Home::Other(found) => return self.other_action_items(found, context),
+        };
+        match tab {
             QuickAccessTab::Commands => {
                 if key.is_empty() {
                     Vec::new()
@@ -453,46 +387,15 @@ impl QuickAccessController {
             }
             QuickAccessTab::RecentProjects => match find_project(self.projects.as_ref(), key) {
                 Some(project) => project_menu_items(project, self.machine_id.as_deref(), platform),
+                None if key.starts_with("project:") => {
+                    vec![item(ACTIVATE_ACTION_ID, "Open", "folder-open", platform)]
+                }
                 None => Vec::new(),
             },
-            QuickAccessTab::RecentSessions => {
-                let items = visible_items(&self.sessions, &self.query, context.data);
-                let found = items.iter().find(|item| item.key() == key);
-                let mut menu: Vec<QuickAccessMenuItem> = Vec::new();
-                match found {
-                    Some(SessionItem::Open { .. }) => {
-                        menu.push(item(
-                            ACTIVATE_ACTION_ID,
-                            "Focus Session",
-                            "focus-2",
-                            platform,
-                        ));
-                    }
-                    Some(SessionItem::Closed { session, .. }) => menu.push(action_item(
-                        ACTIVATE_ACTION_ID,
-                        "Resume Session",
-                        "player-play",
-                        None,
-                        false,
-                        session["isRestorable"] != Value::Bool(true),
-                        platform,
-                    )),
-                    None => {}
-                }
-                menu.push(separator());
-                if matches!(found, Some(SessionItem::Closed { .. })) {
-                    menu.push(action_item(
-                        "remove",
-                        "Delete Session",
-                        "trash",
-                        None,
-                        true,
-                        false,
-                        platform,
-                    ));
-                }
-                tidy(menu)
-            }
+            QuickAccessTab::All
+            | QuickAccessTab::RecentSessions
+            | QuickAccessTab::Inbox
+            | QuickAccessTab::Settings => Vec::new(),
             QuickAccessTab::SavedPrompts => {
                 let prompt = find_prompt(&self.prompts, key);
                 let offered = prompt
@@ -575,7 +478,7 @@ impl QuickAccessController {
         }
     }
 
-    /// The footer's name for Return: one word, because the footer also carries the five tabs.
+    /// The footer's name for Return, short because the footer also carries the kinds.
     fn primary_action_label(&self, context: &QuickAccessContext<'_>) -> String {
         let items = self.row_action_items(&self.selected_key, context);
         let Some(first) = items.first() else {
@@ -584,18 +487,15 @@ impl QuickAccessController {
         if first.id != ACTIVATE_ACTION_ID || first.disabled {
             return String::new();
         }
-        match self.tab {
-            QuickAccessTab::Commands => "Run".to_string(),
-            QuickAccessTab::SavedPrompts => "Insert".to_string(),
-            QuickAccessTab::RecentSessions => if first.label == "Focus Session" {
-                "Focus"
-            } else {
-                "Resume"
-            }
-            .to_string(),
-            QuickAccessTab::RecentProjects => first.label.clone(),
-            QuickAccessTab::Files => "Open".to_string(),
+        match self.row_home(&self.selected_key) {
+            Home::Tab(QuickAccessTab::Commands, _) => "Run",
+            Home::Tab(QuickAccessTab::SavedPrompts, _) => "Insert",
+            Home::Tab(QuickAccessTab::RecentProjects, _) => &first.label,
+            Home::Chat { message_id, .. } if !message_id.is_empty() => "Open",
+            Home::Chat { chat, .. } if chat.starts_with("closed:") => "Reopen",
+            _ => "Open",
         }
+        .to_string()
     }
 
     /// Runs one actions-menu item. Returns true when it already answered the window, so the
@@ -608,13 +508,26 @@ impl QuickAccessController {
         effects: &mut Vec<QuickAccessEffect>,
     ) -> bool {
         if id == ACTIVATE_ACTION_ID {
-            self.activate_row(key, context, effects);
+            self.activate_row(key, false, context, effects);
+            return false;
+        }
+        if id == "chat:keepOpen" {
+            self.activate_row(key, true, context, effects);
+            return false;
+        }
+        if id == "chat:preview" {
+            self.selected_key = key.to_string();
+            self.search.preview.on = !self.search.preview.on;
             return false;
         }
         if id == "remove" {
-            self.remove_row(key, context, effects);
+            self.remove_row(key, effects);
             return false;
         }
+        let key = match self.row_home(key) {
+            Home::Tab(_, key) => key,
+            _ => return false,
+        };
         if id == "addPrompt" {
             self.start_add_prompt();
             return false;
@@ -709,9 +622,18 @@ impl QuickAccessController {
         let data = context.data;
         let clock = context.clock;
         let platform = data.platform();
+        let searching = !js_trim(&self.query).is_empty();
+        let armed = self.armed_command_key(clock).map(str::to_string);
         let groups: Vec<QuickAccessGroup> = match self.tab {
+            QuickAccessTab::All if !searching => command_groups("", data, armed.as_deref()),
             QuickAccessTab::Commands => {
-                command_groups(&self.query, data, self.armed_command_key(clock))
+                let mut groups = command_groups(&self.query, data, armed.as_deref());
+                groups.extend(
+                    self.found_groups(context, None)
+                        .into_iter()
+                        .map(|(group, _)| group),
+                );
+                groups
             }
             QuickAccessTab::RecentProjects => {
                 let hidden = context.storage.hidden_items();
@@ -724,19 +646,27 @@ impl QuickAccessController {
                     clock,
                 )
             }
-            QuickAccessTab::RecentSessions => {
-                sessions::session_groups(&self.sessions, &self.query, data, clock)
+            QuickAccessTab::RecentSessions if !searching => {
+                sessions::session_groups(&self.sessions, data, clock)
             }
             QuickAccessTab::SavedPrompts => {
                 prompts::prompt_groups(&self.prompts, &self.query, data, clock)
             }
             QuickAccessTab::Files => self.file_groups(data),
+            QuickAccessTab::All
+            | QuickAccessTab::RecentSessions
+            | QuickAccessTab::Inbox
+            | QuickAccessTab::Settings => {
+                let found = self.found_groups(context, armed.as_deref());
+                self.search.arrange(found)
+            }
         };
+        self.search.note_shown(&groups);
         let has_selected = groups
             .iter()
             .flat_map(|group| group.rows.iter())
             .any(|row| row.key() == self.selected_key);
-        if !has_selected {
+        if !has_selected || !self.row_chosen {
             self.selected_key = groups
                 .iter()
                 .flat_map(|group| group.rows.iter())
@@ -746,20 +676,25 @@ impl QuickAccessController {
         }
         let loading = match self.tab {
             QuickAccessTab::RecentProjects => self.projects.is_none(),
-            QuickAccessTab::RecentSessions => {
+            QuickAccessTab::RecentSessions if !searching => {
                 self.sessions.resolved_query_key.as_deref()
-                    != Some(sessions_query_key(&self.sessions, &self.query).as_str())
+                    != Some(sessions_query_key(&self.sessions).as_str())
+            }
+            // The names answer at once, so waiting only shows while nothing has matched yet.
+            QuickAccessTab::All | QuickAccessTab::RecentSessions => {
+                searching && groups.is_empty() && (self.messages_loading() || self.files_loading())
             }
             QuickAccessTab::SavedPrompts => prompts::saved_loading(&self.prompts),
             QuickAccessTab::Files => self.files_loading(),
-            QuickAccessTab::Commands => false,
+            QuickAccessTab::Commands | QuickAccessTab::Inbox | QuickAccessTab::Settings => false,
         };
         let loading_label = match self.tab {
             QuickAccessTab::RecentProjects => "Loading projects...",
-            QuickAccessTab::RecentSessions => sessions::loading_copy(&self.sessions),
+            QuickAccessTab::RecentSessions if !searching => sessions::loading_copy(&self.sessions),
             QuickAccessTab::SavedPrompts => "Loading saved prompts...",
             QuickAccessTab::Commands => "Loading commands...",
             QuickAccessTab::Files => "Searching files...",
+            _ => "Searching...",
         };
         let empty = match self.tab {
             QuickAccessTab::Commands => "No commands found.".to_string(),
@@ -770,9 +705,13 @@ impl QuickAccessController {
                     "No projects match that search.".to_string()
                 }
             }
-            QuickAccessTab::RecentSessions => self.sessions_tab_empty_copy(),
+            QuickAccessTab::RecentSessions if !searching => self.sessions_tab_empty_copy(),
+            QuickAccessTab::Inbox if !searching => {
+                "Nothing in the Inbox, and no Live pages yet.".to_string()
+            }
             QuickAccessTab::SavedPrompts => prompts::empty_copy(&self.prompts, data).to_string(),
             QuickAccessTab::Files => self.files_empty_copy(data).to_string(),
+            _ => format!("Nothing found for “{}”.", js_trim(&self.query)),
         };
         let toolbar = match self.tab {
             QuickAccessTab::RecentSessions => QuickAccessToolbar::Sessions {
@@ -820,6 +759,7 @@ impl QuickAccessController {
             _ => QuickAccessToolbar::None,
         };
         let primary_action = self.primary_action_label(context);
+        let preview = self.preview(context);
         let prompts_tab = self.tab == QuickAccessTab::SavedPrompts;
         QuickAccessSnapshot {
             kind: "snapshot",
@@ -854,7 +794,10 @@ impl QuickAccessController {
             } else {
                 String::new()
             },
-            notices: if self.tab == QuickAccessTab::RecentSessions {
+            notes: self.search_notes(context),
+            can_preview: self.can_preview(&self.selected_key),
+            preview,
+            notices: if self.tab == QuickAccessTab::RecentSessions && !searching {
                 self.sessions.unreachable_notices()
             } else {
                 Vec::new()

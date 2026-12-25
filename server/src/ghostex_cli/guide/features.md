@@ -397,7 +397,7 @@ view from the strip.
   Power User Flags > Confirm before closing a session changes that: Smart (the
   default, as above), Always (every session asks, idle ones too) or Never (no
   dialog, and a menu's Close skips its "Are you sure?" too) (`confirmSessionClose`). You can restore a closed session
-  from Quick Access > Sessions > Closed. In a right-click or ⋯
+  from Search > Chats > Closed. In a right-click or ⋯
   menu (on the computer) and in the phone's menus, a row that closes, deletes
   or removes something (Close, busy or not, Close Below, Close Inactive, Close
   Project, a group's Close and Close All, Delete in the Files list and on a
@@ -805,7 +805,7 @@ view from the strip.
   folds or unfolds every file, runs the search again, clears it, or goes back to
   the files list; your search stays there for next time. With text selected in
   the editor, Cmd+Shift+F searches for it. Outside Files, Cmd+Shift+F still opens
-  Quick Access > Sessions to search chats. To open an HTML, Markdown, or Excalidraw
+  Search > Chats to search chats. To open an HTML, Markdown, or Excalidraw
   file in your web browser, use the open-in-browser button in the file's header
   or Open Externally at the top right of the view: HTML pages open as they are,
   Markdown opens as a formatted page, and drawings open in an Excalidraw editor
@@ -2398,41 +2398,54 @@ first, and repeats send only turns added since the last Bring back:
   insertion line marks where the session moves when you drop it, and no line
   means the drop would change nothing. Projects and project groups show the same
   line where they will land, after an open project's whole list of sessions.
-- Recent Sessions (Cmd+P) opens Quick Access to jump between sessions,
-  Cmd+Option+Shift+O opens it on recent projects, and Cmd+O on Files.
-  Its five tabs are Commands, Projects, Sessions, Saved Prompts and Files; they
-  sit at the bottom left of the window and Cmd+1 through Cmd+5 switch between
-  them (Cmd+5 means Files only while Quick Access is open; elsewhere it still
-  focuses session 5). Files searches the files of every project in the sidebar,
-  the current project first, with a few of the best matches from each other
-  project: type part of a name or path, and letters in order are enough
-  (`qawin` finds `quick_access/window.rs`). It lists what git would, so files
-  your `.gitignore` skips stay out, and leaves out build and dependency folders
-  such as `node_modules`, `target` and `dist`; an empty search shows the files
-  at the top of the current project. Enter opens the file where Settings > File
+- **Search** (Cmd+K, Ctrl+K on Windows and Linux; the Search button on the rail
+  opens it too) finds everything in one box, also called Quick Access: chats by
+  their name or by what was said in them, open or closed however old, projects
+  and lanes, Inbox items and Live pages, commands, settings, files, GBots,
+  automations and saved prompts. Before you type it lists the commands.
+  Results come in groups, names first and messages in a group of their own; a
+  heading's "12 more" shows the rest. While a terminal has the keyboard, Cmd+K
+  on a Mac still clears it and Ctrl+K on Windows and Linux still belongs to the
+  program in it: Cmd+Shift+K (Ctrl+Shift+K) opens Search there. The Code editor
+  keeps its own Cmd+K. Hotkey: `openSearch`.
+  The kinds at the bottom left narrow it: All, Chats, Projects, Files, Inbox,
+  Commands, Settings and Prompts. Tab and Shift+Tab go through them, Cmd+1
+  through Cmd+8 (Ctrl on Windows and Linux) pick one while Search is open, a
+  `>` first means commands, and Backspace in an empty box goes back to All.
+  These open it on one kind: Cmd+P or Cmd+Shift+F on Chats, Cmd+Shift+P on
+  Commands, Cmd+O on Files, Cmd+Option+Shift+O on Projects and Cmd+Option+S on
+  Prompts. All of them can be changed in Settings > Hotkeys.
+  Up and Down choose a row and Enter opens it. A chat found by a message opens
+  at that message. Space shows the chosen chat at the right without opening it:
+  the message that was found, or the end of the chat when its name matched;
+  Space again hides it. While you are typing words Space is just a space. The
+  right arrow, the Actions button at the bottom right or a right-click lists
+  everything else the row can do (star, tag, copy, edit, delete, New Prompt)
+  with each action's hotkey. Cmd+K again or Escape closes Search.
+  A closed chat is marked Closed; Enter reopens it, and Cmd+Enter reopens it
+  and keeps Search open, so you can bring back several in a row. Chats from
+  outside Ghostex are marked too, while Read chats from outside Ghostex is on
+  (Settings > Accounts). Every connected computer is searched; one that is off
+  gets a line at the end that says its messages are not searched.
+  Chats has filters at the right of the box (All/Closed/External, project,
+  tags) and so does Prompts (Saved/Recovered/Sent). History, under More in a
+  project's menu (its ⋯ button or a right-click on the project), opens Chats
+  with that project selected and Closed active. With Computers (Settings >
+  Sidebar) set to One list, History of a project that is on several computers
+  lists the closed chats of every copy, newest first, each marked with its
+  computer's icon and name.
+  Files searches every project in the sidebar, the current project first, with
+  a few of the best matches from each other project: type part of a name or
+  path, and letters in order are enough (`qawin` finds
+  `quick_access/window.rs`). It lists what git would, so files your
+  `.gitignore` skips stay out, and leaves out build and dependency folders such
+  as `node_modules`, `target` and `dist`; an empty box shows the files at the
+  top of the current project. Enter opens the file where Settings > File
   opening says (the Files view unless you picked otherwise), switching to its
-  project first; Copy Path (Cmd+Shift+C) copies its full path. It searches a
-  remote computer's projects on that computer, and Ghostex web searches too,
-  though opening a file there needs the app. Hotkey: `openQuickAccessFiles`. Filters (Saved/Recovered/Sent, All/Closed/External, project, tags) are
-  dropdowns at the right of the search line. Enter runs the selected row;
-  Cmd+K, the Actions button at the bottom right, or a right-click lists
-  everything else the row can do (star, tag, copy, edit, delete, remove, New
-  Prompt) with each action's hotkey. Cmd+Shift+P opens Commands directly to
-  search app commands, pane actions, and project actions. Commands on the
-  rail (its ⋯ menu) opens the
-  same thing, and Settings is the sidebar menu's last row
-  (Cmd+, opens it too).
-  The Search button on the rail opens Quick Access > Sessions,
-  which lists past conversations from every agent CLI with resume and fork,
-  with the ones from outside Ghostex on its External tab. History, under More in a project's menu (its ⋯ button or a
-  right-click on the project), opens Quick Access > Sessions with that project
-  selected and Closed active, ready to search sessions you closed. Enter or a
-  click on a closed session brings it back and keeps Quick Access open, so you
-  can bring back several in a row; each one leaves the list. With Computers
-  (Settings > Sidebar) set to One list, History of a project that is on several computers lists the
-  closed sessions of every copy, newest first, each marked with its computer's
-  icon and name, and brings one back on its own computer; a computer that isn't
-  connected shows a "<computer> is offline" line instead.
+  project first; Copy Path (Cmd+Shift+C) copies its full path. Ghostex web
+  finds files too, though opening one there needs the app. Hotkey:
+  `openQuickAccessFiles`.
+  Settings is also the sidebar menu's last row (Cmd+, opens it).
   From a terminal, `ghostex previous-sessions [--query text] --json` lists closed
   sessions and `ghostex restore-previous-session --project-id <id> --session-id <id>`
   brings one back.
@@ -2501,24 +2514,20 @@ first, and repeats send only turns added since the last Bring back:
   (default 30d), `--source claudeCode|claudeDesktop|t3Code|codex`, `--project
   <folder>`, `--include-missing-folders` and `--no-skip-duplicates` (refresh
   titles and read-only copies) narrow or widen it, and `--json` prints JSON.
-- The Sessions search also finds a chat by what was said in it: type words from
-  a chat (yours or the agent's) in Quick Access > Sessions, and every open or
-  closed chat whose title or messages contain all the words is listed in one
-  list, best match first (title matches, then whole words, then word starts,
-  newest first among equals). A row matched by its messages shows the matched
-  words on a second line under its title, after "You:" or the agent's name. The
-  Search Chats hotkey (`openFindPrompts`, default `cmd+shift+f`, Ctrl+Shift+F on
-  Windows and Linux) opens Quick Access on Sessions with the cursor in the
-  search box. Ghostex reads your chats in the background after it starts, so an
-  older chat may take a while to show up the first time, and a running chat is
-  found a few seconds after its latest words. On the phone, the Sessions search matches chat words the same
-  way through the computer and shows the same matched-words line. From a
+- Search finds a chat by what was said in it: type words from a chat (yours or
+  the agent's), and every open or closed chat with a message that contains all
+  the words is listed under In messages, the best match first, with the matched
+  words under its title after "You:" or the agent's name. The Search Chats
+  hotkey (`openFindPrompts`, default `cmd+shift+f`, Ctrl+Shift+F on Windows and
+  Linux) opens Search on Chats. Ghostex reads your chats in the background
+  after it starts, so an older chat may take a while to show up the first time,
+  and a running chat is found a few seconds after its latest words. From a
   terminal, `ghostex sessions search <text> [--project-id <id>] [--limit <n>]
   [--json]` searches the same index and prints each match's session, whose
   words they are and a snippet; `ghostex previous-sessions --query <text>
   --chat-search --json` adds each closed session's `chatMatch` and the open
   sessions' `chatMatches`.
-- The Search by Prompt window is gone: its hotkey opens the Sessions search
+- The Search by Prompt window is gone: its hotkey opens Search on Chats
   instead. `gx f` in a terminal still fuzzy-searches every prompt you
   sent to an agent; Enter resumes that session, and starred prompts stay on
   top. On the phone, Search Prompts in the menu at the top right searches the
@@ -7866,7 +7875,7 @@ before.
   profile folder in any of your Open In targets (VS Code, Cursor, Finder, and
   so on).
 - Hermes conversations you started outside Ghostex are listed under their bot
-  in Quick Access > Sessions (see Sessions), and the Hermes Agent hooks cover
+  in Search > Chats (see Sessions), and the Hermes Agent hooks cover
   every profile (see Agents, actions, and orchestration).
 
 Setting: `botsHidden` (on by default, which keeps Bots hidden).
@@ -12129,7 +12138,7 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   app from GitHub, with both links (the Android app is also on Google Play:
   https://play.google.com/store/apps/details?id=io.ghostex); Pair… opens Connect a Phone as soon as setup ends (once an
   agent first replies, when there is no project yet). You're all set: three
-  keys from your own keymap (Quick Access, Recent sessions, New chat), the
+  keys from your own keymap (Search, Chats, New chat), the
   anonymous usage data switch (see "Usage analytics" below), Start chatting
   and Back. Start chatting closes setup and opens a new chat with
   your default agent (in Main Hub on a new computer), ready to type in; with
