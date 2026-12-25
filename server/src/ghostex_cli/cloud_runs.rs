@@ -3,7 +3,7 @@
 //! command's output as it comes, ends with its exit code and puts the files it brought back in place.
 
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use ghostex_gx_protocol::cloud_box::CLOUD_BOXES_ROUTE;
@@ -378,11 +378,20 @@ fn duration(seconds: i64) -> String {
 /// not gxserver, so nothing is written that the caller itself may not write.
 fn put_files(run: &Value, get: &[Get]) -> CliResult<usize> {
     let from = PathBuf::from(run["filesDir"].as_str().unwrap_or_default());
-    let home = Path::new(run["worktree"].as_str().unwrap_or_default())
-        .join(run["folder"].as_str().unwrap_or_default());
+    let worktree = PathBuf::from(run["worktree"].as_str().unwrap_or_default());
+    let home = worktree.join(run["folder"].as_str().unwrap_or_default());
     let mut count = 0;
     for file in run["files"].as_array().into_iter().flatten() {
         let file = file.as_str().unwrap_or_default();
+        let plain = |part| matches!(part, Component::Normal(_));
+        if file.is_empty()
+            || !file.split('/').all(|part| !part.is_empty())
+            || !Path::new(file).components().all(plain)
+        {
+            return Err(wrong(format!(
+                "The box sent a file with the name {file:?}, which can't be put here."
+            )));
+        }
         let wanted = get.iter().find_map(|one| {
             let to = one.to.as_ref()?;
             let rest = file.strip_prefix(one.path.as_str())?;
@@ -394,7 +403,20 @@ fn put_files(run: &Value, get: &[Get]) -> CliResult<usize> {
                 None => Some(to.clone()),
             }
         });
-        let to = wanted.unwrap_or_else(|| home.join(file));
+        let to = match wanted {
+            Some(to) => to,
+            None => {
+                let to = home.join(file);
+                // A link among the project's own folders may lead out of it.
+                if !stays_in(&to, &worktree) {
+                    return Err(wrong(format!(
+                        "{file} would land outside the project, through a link. The files are in {}. Say where one goes with --get {file}=<to>.",
+                        from.display()
+                    )));
+                }
+                to
+            }
+        };
         let put = to
             .parent()
             .map_or(Ok(()), std::fs::create_dir_all)
@@ -409,6 +431,13 @@ fn put_files(run: &Value, get: &[Get]) -> CliResult<usize> {
         count += 1;
     }
     Ok(count)
+}
+
+/// Whether the nearest folder above `to` that is there lies in `folder`, links followed.
+fn stays_in(to: &Path, folder: &Path) -> bool {
+    let above = to.ancestors().skip(1);
+    let there = above.filter_map(|path| path.canonicalize().ok()).next();
+    matches!((there, folder.canonicalize()), (Some(there), Ok(folder)) if there.starts_with(&folder))
 }
 
 /// Puts a copy of `from` in the place of `to`, which stays as it was until the whole copy is there. A

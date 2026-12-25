@@ -14,7 +14,7 @@ use ghostex_gx_protocol::cloud_box::{CloudBoxState, CloudProviderId};
 use super::remote::{checksum, JobState, Remote};
 use super::source::{self, Repo};
 use super::store::{self, now_ms, AllowedProject, Answer, Image, Run, RunBox, RunState};
-use super::{boxes, hold::Hold, limits, project};
+use super::{boxes, hold::Hold, limits, project, returned};
 use crate::paths::GxserverPaths;
 use crate::server::AppState;
 
@@ -31,6 +31,8 @@ const LONG_AFTER_MS: i64 = 15 * 1000;
 const AWAKE_MS: i64 = 60 * 60 * 1000;
 /// How long a box may stay silent, past the command's own time, before the run counts as lost.
 const SILENT: Duration = Duration::from_secs(3600);
+/// How long a box that answers may say it still works, after it should have ended the command.
+const OVERDUE: Duration = Duration::from_secs(120);
 
 /// A run a thread works on now.
 pub(super) struct Live {
@@ -580,7 +582,10 @@ fn follow(live: &Live, row: &RunBox, remote: &Remote) -> Answer<()> {
     let latest_end_ms = run.started_ms + (run.max_minutes as i64 + 10) * 60_000;
     let (mut awake_until, mut ask_again) = (row.awake_until_ms, 0);
     let mut silent_since = None;
+    // What runs in the box can change what it answers, so this side ends by itself too.
+    let mut overdue_since = None;
     loop {
+        let asked = std::time::Instant::now();
         let followed = match remote.follow(&run.id, seen, 15) {
             Ok(followed) => followed,
             Err(error) => {
@@ -663,6 +668,18 @@ fn follow(live: &Live, row: &RunBox, remote: &Remote) -> Answer<()> {
             _ => {}
         }
         let now = now_ms();
+        let late = now > latest_end_ms && matches!(followed.state, JobState::Running);
+        if live.stop_reason().is_some() || late {
+            let since = *overdue_since.get_or_insert_with(std::time::Instant::now);
+            if since.elapsed() > OVERDUE {
+                let why = live.stop_reason().unwrap_or("late".to_string());
+                live.change(|run| run.why = Some(why));
+                return Ok(());
+            }
+        }
+        if followed.bytes.is_empty() && asked.elapsed() < Duration::from_millis(200) {
+            std::thread::sleep(Duration::from_millis(500));
+        }
         let until = if run.planned {
             latest_end_ms
         } else {
@@ -691,28 +708,22 @@ fn fetch(live: &Live, run: &Run, remote: &Remote) -> Answer<()> {
     let (some, missing) = remote.files(&run.id, &run.folder, &run.get, &packed)?;
     let mut files = Vec::new();
     if some {
-        let packed = std::fs::File::open(&packed).map_err(|error| error.to_string())?;
-        let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(std::io::BufReader::new(
-            packed,
-        )));
-        for entry in archive.entries().map_err(|error| error.to_string())? {
-            let mut entry = entry.map_err(|error| error.to_string())?;
-            let kind = entry.header().entry_type();
-            let path = entry
-                .path()
-                .map_err(|error| error.to_string())?
-                .into_owned();
-            // Links could point anywhere on this computer.
-            if !(kind.is_file() || kind.is_dir()) {
-                continue;
-            }
-            if entry.unpack_in(&into).map_err(|error| error.to_string())? && kind.is_file() {
-                files.push(path.to_string_lossy().trim_start_matches("./").to_string());
-            }
+        let shots = ["shots".to_string()];
+        let wanted = if run.look.is_some() {
+            &shots[..]
+        } else {
+            &run.get[..]
+        };
+        let unpacked = returned::unpack(&packed, &into, wanted);
+        let _ = std::fs::remove_file(&packed);
+        let (asked, others) = unpacked?;
+        files = asked;
+        if others > 0 {
+            live.say(format!(
+                "Left out {others} files and folders that weren't asked for or can't come back."
+            ));
         }
     }
-    let _ = std::fs::remove_file(&packed);
-    files.sort();
     if !missing.is_empty() {
         live.say(format!("Not on the box: {}.", some_of(&missing)));
     }

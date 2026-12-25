@@ -330,6 +330,9 @@ impl Remote {
         if size == 0 {
             return Ok((false, missing));
         }
+        if size > super::returned::MAX_PACKED {
+            return Err("The files are more than 8 GB. Ask for fewer.".to_string());
+        }
         let (path, part_size) = (format!("{}/out/{run_id}.tgz", self.root), self.part_down());
         let unwritten = |error: std::io::Error| format!("Couldn't save the files: {error}");
         let file = Mutex::new(std::fs::File::create(into).map_err(unwritten)?);
