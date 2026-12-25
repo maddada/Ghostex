@@ -41,7 +41,7 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) -> bool {
         if self.wants_strip_project() {
-            return self.in_strip_project(None, |app| app.launch_terminal_pane_extension(id, cx));
+            return self.in_strip_project(|app| app.launch_terminal_pane_extension(id, cx));
         }
         let Some(extension) = self
             .extensions_snapshot
@@ -117,7 +117,7 @@ impl GhostexGpuiApp {
                 .await;
             // It opens where it was asked for, whatever the user looks at by now.
             let _ = this.update(cx, |this, cx| {
-                this.in_strip_project(Some(project_id), |this| match result {
+                this.in_project_of_strip(project_id, cx, |this, cx| match result {
                     Ok(spec) => {
                         let placement = match spec.placement {
                             GpuiTerminalExtensionPlacement::SplitRight => {

@@ -67,7 +67,7 @@ impl GhostexGpuiApp {
         let on_screen = active_project.as_deref() == Some(project_id.as_str());
         let scope_key = extension_view_scope_key(id.as_str());
         let allowed_here = if on_screen {
-            self.in_strip_project(None, |this| this.titlebar_mode_available(view))
+            self.in_strip_project(|this| this.titlebar_mode_available(view))
         } else {
             self.view_scope_allows_in_project(&scope_key, &project_id)
         };

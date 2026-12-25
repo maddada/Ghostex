@@ -347,7 +347,7 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         if self.wants_strip_project() {
-            return self.in_strip_project(None, |this| {
+            return self.in_strip_project(|this| {
                 this.open_cli_file_in_active_project_code_view(file, window, cx);
             });
         }
@@ -385,7 +385,7 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         if self.wants_strip_project() {
-            return self.in_strip_project(None, |this| {
+            return self.in_strip_project(|this| {
                 this.open_cli_file_in_active_project(file, window, cx);
             });
         }

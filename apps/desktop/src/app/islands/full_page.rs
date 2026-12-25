@@ -124,10 +124,10 @@ impl GhostexGpuiApp {
     /// app works for (`in_strip_project`), else the one in view. Returns whether it has the view.
     ///
     /// CDXC:Islands 2026-12-25 WHY:
-    /// Every view opened in Classic's side panel, also from Flow. So Commit in the row over the strip left Flow, and showed the changes of the project selected in Classic instead of the one it was pressed for. Whatever opens a view in Classic ends here while Flow is on screen (`activate_mode`).
+    /// Every view opened in Classic's side panel, also from Flow. So Commit left Flow, and showed the changes of the project selected in Classic instead of the one it was pressed for. Whatever opens a view in Classic ends here while Flow is on screen (`activate_mode`).
     pub(crate) fn islands_show_view(&mut self, mode: TitlebarMode, cx: &mut Context<Self>) -> bool {
         if self.wants_strip_project() {
-            return self.in_strip_project(None, |app| app.islands_show_view(mode, cx));
+            return self.in_strip_project(|app| app.islands_show_view(mode, cx));
         }
         if !self.titlebar_mode_available(mode) {
             return false;
@@ -220,7 +220,9 @@ impl GhostexGpuiApp {
         cx: &mut Context<Self>,
     ) {
         self.islands_go_to_project_of_view(&project_id, cx);
-        self.in_strip_project(Some(project_id), |app| app.islands_show_view(mode, cx));
+        self.in_project_of_strip(project_id, cx, |app, cx| {
+            app.islands_show_view(mode, cx);
+        });
     }
 
     /// Opens VS Code of the project and runs `run` with its server, which has started by then.

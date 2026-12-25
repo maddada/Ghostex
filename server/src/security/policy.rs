@@ -534,6 +534,7 @@ impl SecurityState {
                     SensitiveAction::ChangeThreadModels
                         | SensitiveAction::TurnOnFeature
                         | SensitiveAction::WakeComputer
+                        | SensitiveAction::UseCloudBoxes
                 ) =>
             {
                 caller.is_users_own_caller()

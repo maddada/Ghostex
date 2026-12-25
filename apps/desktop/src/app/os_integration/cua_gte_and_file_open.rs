@@ -420,8 +420,7 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) -> Result<(), String> {
         if self.wants_strip_project() {
-            return self
-                .in_strip_project(None, |this| this.open_docs_file_in_code_view(file_path, cx));
+            return self.in_strip_project(|this| this.open_docs_file_in_code_view(file_path, cx));
         }
         if gpui_titlebar_mode_hidden_from_settings(TitlebarMode::Source)
             || !self.titlebar_mode_available(TitlebarMode::Source)

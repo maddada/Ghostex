@@ -220,6 +220,10 @@ pub struct GhostexGpuiApp {
     // the background executor (startup, active-project change, and the shared
     // 2s policy poll), never per frame on the main thread.
     pub(crate) titlebar_actions_snapshot: Vec<GpuiTitlebarAction>,
+    /// The project whose Actions `titlebar_actions_snapshot` holds.
+    pub(crate) titlebar_actions_project: Option<String>,
+    /// The Actions each project had when it was last in view.
+    pub(crate) titlebar_actions_seen: HashMap<String, Vec<GpuiTitlebarAction>>,
     pub(crate) titlebar_actions_refresh_in_flight: bool,
     pub(crate) project_views: crate::app::project_views::ProjectViews,
     pub(crate) parked_project_workarea_surfaces:
