@@ -82,7 +82,15 @@ impl GhostexGpuiApp {
                 }
             }
         }
-        if self.active_project_is(&project_id) {
+        // Flow goes to the project's strip at once; Classic's own project stays what it is.
+        let at_once = match self.islands_on() {
+            true => {
+                self.islands_go_to_project_of_view(&project_id, cx);
+                true
+            }
+            false => self.active_project_is(&project_id),
+        };
+        if at_once {
             self.open_quick_access_file_in_active_project(
                 project_id, root, path, remote, window, cx,
             );

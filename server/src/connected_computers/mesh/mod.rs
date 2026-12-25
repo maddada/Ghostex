@@ -12,6 +12,7 @@
 //! computer of the mesh can claim any server id, but not the certificate behind a place.
 mod links;
 mod manage;
+mod requests;
 mod sync;
 #[cfg(test)]
 mod tests;
@@ -21,6 +22,9 @@ pub(super) use links::{
     usable_link, CHECKING,
 };
 pub(crate) use manage::manage;
+pub(crate) use requests::{
+    end_stale as end_stale_requests, requests, ENDPOINT as REQUESTS_ENDPOINT,
+};
 pub(super) use sync::answer;
 
 use super::pairs;

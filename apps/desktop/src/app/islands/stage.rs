@@ -23,6 +23,7 @@ use super::page_bar::{Address, PageAsked, PageFace};
 use super::page_swipe::Asked;
 use super::picture::Pictures;
 use super::pointer::Hold;
+use super::view_menu::ViewRow;
 use crate::app::element::GroundCards;
 use crate::app::model::{BrowserFaviconFetchSource, BrowserFaviconImage};
 use crate::app::panel_motion::{panel_motion_duration, panel_motion_pace};
@@ -38,6 +39,8 @@ pub(crate) struct Face {
     pub(super) terminal: bool,
     /// What only a page has.
     pub(super) page: Option<PageFace>,
+    /// What the menu can do with a view, besides what it can with any island.
+    pub(super) view_rows: Vec<ViewRow>,
     pub(super) dot: Option<Hsla>,
     /// The session can be shown as its chat and as its terminal.
     pub(super) both: bool,
@@ -212,7 +215,7 @@ impl IslandsStage {
     pub(super) fn let_closed_pages_go(&mut self) {
         let lanes = &self.scene.lanes;
         self.faces.retain(|id, face| {
-            !matches!(face.body, Some(Body::Page(_))) || lanes.place(*id).is_some()
+            !matches!(face.body, Some(Body::Page(_) | Body::View(_))) || lanes.place(*id).is_some()
         });
     }
 

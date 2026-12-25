@@ -4,15 +4,14 @@
 Run it from the repository root: uvx --from fonttools python tooling/key-font/build.py
 
 The Mac's keys and the named keys are Inter's own drawings (SIL Open Font License, which the result
-stays under). Ctrl, Alt, the Windows key and Hyper are drawn here, and Escape is the letters ESC. The order below is the order of
-`KEYS` in packages/settings-catalog/src/key_icons.rs: change both together.
+stays under). The Windows key and Hyper are drawn here. Escape everywhere, and Ctrl, Alt and the keys with
+no clear sign off a Mac, are their names in capitals. The order below is the order of `KEYS` in packages/settings-catalog/src/key_icons.rs: change both together.
 """
 
 from fontTools.fontBuilder import FontBuilder
 from fontTools.misc.transform import Transform
 from fontTools.pens.boundsPen import BoundsPen
 from fontTools.pens.cu2quPen import Cu2QuPen
-from fontTools.pens.reverseContourPen import ReverseContourPen
 from fontTools.pens.transformPen import TransformPen
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.ttLib import TTFont
@@ -20,7 +19,7 @@ from fontTools.ttLib import TTFont
 FIRST = 0x10F100
 INTER = ".dependencies/app-fonts/inter/"
 OUT = "packages/settings-catalog/fonts/GhostexKeys.ttf"
-regular, medium, semibold = (TTFont(f"{INTER}Inter-{weight}.ttf") for weight in ("Regular", "Medium", "SemiBold"))
+regular, medium = (TTFont(f"{INTER}Inter-{weight}.ttf") for weight in ("Regular", "Medium"))
 EM = regular["head"].unitsPerEm
 CAP = regular["OS/2"].sCapHeight
 # A drawn key is this wide and high, centred on the capitals, with this much room on each side.
@@ -54,22 +53,6 @@ def rounded(pen, x, y, w, h, r):
 LEFT, BOTTOM = GAP, CAP / 2 - SIDE / 2
 
 
-def letter_key(letter):
-    """The letter inside an outlined key, its line as heavy as the strokes of Inter's own symbols."""
-
-    def draw(pen):
-        line = SIDE * 0.085
-        rounded(pen, LEFT, BOTTOM, SIDE, SIDE, SIDE * 0.25)
-        inner = SIDE - 2 * line
-        rounded(ReverseContourPen(pen), LEFT + line, BOTTOM + line, inner, inner, SIDE * 0.25 - line)
-        x0, y0, x1, y1 = bounds(semibold, letter)
-        scale = SIDE * 0.54 / (y1 - y0)
-        place = Transform(scale, 0, 0, scale, LEFT + SIDE / 2 - scale * (x0 + x1) / 2, CAP / 2 - scale * (y0 + y1) / 2)
-        inter(semibold, letter, TransformPen(pen, place))
-
-    return draw
-
-
 def panes(pen):
     pane, between = SIDE * 0.43, SIDE * 0.08
     start = (SIDE - 2 * pane - between) / 2
@@ -97,34 +80,39 @@ def mac_control(pen):
     inter(regular, "⌃", TransformPen(pen, (scale, 0, 0, scale, GAP - scale * x0, CAP * 0.52 - scale * (y0 + y1) / 2)))
 
 
-ESC_SCALE, ESC_SPACE, ESC_SIDE = 0.88, 0.03 * EM, 0.1 * EM
+WORD_SCALE, WORD_SPACE, WORD_SIDE = 0.88, 0.03 * EM, 0.1 * EM
 
 
-def esc_width():
-    advances = [medium["hmtx"][medium.getBestCmap()[ord(letter)]][0] for letter in "ESC"]
-    return 2 * ESC_SIDE + ESC_SCALE * sum(advances) + 2 * ESC_SPACE
+class Word:
+    """A key's name in capitals, a little smaller than the text's and centred on them like the other
+    keys. A key that is held has more room after it, so the next key does not read as its last letter."""
+
+    def __init__(self, letters, after=WORD_SIDE):
+        self.letters = letters
+        self.steps = [WORD_SCALE * medium["hmtx"][medium.getBestCmap()[ord(letter)]][0] + WORD_SPACE for letter in letters]
+        self.width = WORD_SIDE + sum(self.steps) + after
+
+    def __call__(self, pen):
+        x = WORD_SIDE
+        for letter, step in zip(self.letters, self.steps):
+            inter(medium, letter, TransformPen(pen, (WORD_SCALE, 0, 0, WORD_SCALE, x, CAP * (1 - WORD_SCALE) / 2)))
+            x += step
 
 
-def esc(pen):
-    """The word itself, a little smaller than the capitals and centred on them like the other keys."""
-    x = ESC_SIDE
-    for letter in "ESC":
-        inter(medium, letter, TransformPen(pen, (ESC_SCALE, 0, 0, ESC_SCALE, x, CAP * (1 - ESC_SCALE) / 2)))
-        x += ESC_SCALE * medium["hmtx"][medium.getBestCmap()[ord(letter)]][0] + ESC_SPACE
-
-
+HELD = 0.32 * EM
 KEYS = [
-    ("ctrl", letter_key("C")),
-    ("alt", letter_key("A")),
+    ("ctrl", Word("CTRL", HELD)),
+    ("alt", Word("ALT", HELD)),
     ("super", panes),
     ("hyper", spark),
     ("macControl", mac_control),
     *[(name, character) for name, character in [
-        ("macOption", "⌥"), ("shift", "⇧"), ("macCommand", "⌘"), ("enter", "↵"), ("escape", esc),
+        ("macOption", "⌥"), ("shift", "⇧"), ("macCommand", "⌘"), ("enter", "↵"), ("escape", Word("ESC")),
         ("tab", "⇥"), ("space", "␣"), ("backspace", "⌫"), ("delete", "⌦"), ("capsLock", "⇪"),
         ("home", "↖"), ("end", "↘"), ("pageUp", "⇞"), ("pageDown", "⇟"), ("insert", "⎀"),
         ("up", "↑"), ("down", "↓"), ("left", "←"), ("right", "→"),
     ]],
+    *[(f"pc{word.title()}", Word(word)) for word in ["TAB", "SPACE", "DEL", "CAPS", "HOME", "END", "PGUP", "PGDN", "INS"]],
 ]
 
 glyphs, metrics, characters = {}, {}, {}
@@ -138,8 +126,8 @@ for index, (name, drawing) in enumerate(KEYS):
         if name == "macControl":
             x0, _, x1, _ = bounds(regular, "⌃")
             width = 2 * GAP + 1.4 * (x1 - x0)
-        elif name == "escape":
-            width = esc_width()
+        elif isinstance(drawing, Word):
+            width = drawing.width
     else:
         inter(regular, drawing, target)
         width = regular["hmtx"][regular.getBestCmap()[ord(drawing)]][0]

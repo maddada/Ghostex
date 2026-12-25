@@ -211,7 +211,8 @@ impl GhostexGpuiApp {
             .iter()
             .filter(|parked| themed(&parked.slot_key))
             .map(|parked| &parked.owned.surface);
-        for surface in live.chain(parked) {
+        let panes = self.themed_island_view_surfaces(themed);
+        for surface in live.chain(parked).chain(&panes) {
             surface.update(cx, |surface, _| surface.refresh_workarea_theme(light));
         }
         self.refresh_browser_pane_backgrounds(cx);

@@ -84,6 +84,11 @@ impl GhostexGpuiApp {
     /// Tells a loaded Work page about a new current session (or a change to it). Called with
     /// every sidebar snapshot; sends only when something the page shows changed.
     pub(crate) fn work_view_sync_current_session(&mut self, cx: &mut gpui::Context<Self>) {
+        let pane = self.work_pane();
+        self.in_view_scope(pane.as_ref(), |app| app.tell_work_page_current_session(cx));
+    }
+
+    fn tell_work_page_current_session(&mut self, cx: &mut gpui::Context<Self>) {
         if !self
             .project_workarea_runtime_cef_surfaces
             .contains_key(&ProjectWorkareaCefSurfaceSlotKey::Work)

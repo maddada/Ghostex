@@ -683,6 +683,15 @@ fn describe_gxserver(run: Option<GxserverRun>) -> String {
     run.map_or_else(gxserver_missing, |run| format!("pid {}", run.pid))
 }
 
+/// The app a plain start installs over.
+fn installed_app() -> PathBuf {
+    if cfg!(target_os = "macos") {
+        PathBuf::from("/Applications/Ghostex.app")
+    } else {
+        crate::start::linux_installed_app_path()
+    }
+}
+
 #[cfg(target_os = "macos")]
 fn app_pid() -> Option<u32> {
     stdout_if_ok(Command::new("pgrep").args(["-f", &format!("^{APP_EXECUTABLE}$")]))?

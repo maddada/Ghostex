@@ -13,7 +13,7 @@
 //! Approve. No ids, keys, addresses, "owner", "Easy Connect" or "Ghostex server S1u". The Touch ID
 //! prompt reads the same question ("Ghostex is trying to let m7-arch connect to M7-Desktop.").
 
-use crate::approval::{ApprovalRequest, SensitiveAction};
+use crate::approval::{ApprovalRequest, MeshChange, MeshChangeKind, SensitiveAction};
 
 /// How gxserver ends the summary of a computer asking for a server link (GitHub #674): after the
 /// computer's own quoted name, so a name can't make a plain pairing read as a link or the other
@@ -129,7 +129,9 @@ pub fn plain_ask(request: &ApprovalRequest, computer: &str) -> Option<PlainAsk> 
                     .and_then(|(_, rest)| rest.split_once('"'))
                     .map(|(known, _)| one_line(known))
                     .filter(|known| !known.is_empty())
-                    .map(|known| format!(" Ghostex on {computer} already knows that server as {known}."))
+                    .map(|known| {
+                        format!(" Ghostex on {computer} already knows that server as {known}.")
+                    })
                     .unwrap_or_default();
                 let check = if pin.is_some() {
                     Some(format!("Approve only if {name} shows the same PIN."))
@@ -220,8 +222,48 @@ pub fn plain_ask(request: &ApprovalRequest, computer: &str) -> Option<PlainAsk> 
                 words,
             })
         }
+        SensitiveAction::MeshChange => mesh_ask(request.mesh_change.as_ref()?),
         _ => None,
     }
+}
+
+/// A phone's ask to change the mesh. The words are translated where the card draws them
+/// (packages/i18n/src/sent.rs): the two change together.
+fn mesh_ask(asked: &MeshChange) -> Option<PlainAsk> {
+    let (name, phone) = (one_line(&asked.name), one_line(&asked.phone));
+    if name.is_empty() || phone.is_empty() {
+        return None;
+    }
+    let reach = "Agents there and on your other computers can then read, message and start chats on each other.";
+    let (question, then) = match (&asked.change, asked.on) {
+        (MeshChangeKind::Access, Some(true)) => (
+            format!("Turn on Agent access for {name}?"),
+            reach.to_string(),
+        ),
+        (MeshChangeKind::Access, Some(false)) => (
+            format!("Turn off Agent access for {name}?"),
+            "Agents there and on your other computers can’t reach each other then.".to_string(),
+        ),
+        (MeshChangeKind::Remove, None) => (
+            format!("Remove {name} from your mesh?"),
+            "Every computer in your mesh then cuts that computer off.".to_string(),
+        ),
+        (MeshChangeKind::Add, Some(true)) => {
+            (format!("Add {name} to your mesh?"), reach.to_string())
+        }
+        (MeshChangeKind::Add, Some(false)) => (
+            format!("Add {name} to your mesh?"),
+            "Agent access stays off for that computer.".to_string(),
+        ),
+        _ => return None,
+    };
+    Some(PlainAsk {
+        question,
+        body: Some(format!("Your phone {phone} asked for this. {then}")),
+        pin: None,
+        words: Vec::new(),
+        check: None,
+    })
 }
 
 enum ManageKind {

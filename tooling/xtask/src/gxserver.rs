@@ -2,6 +2,8 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+#[cfg(target_os = "macos")]
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 use crate::http::{request, request_json, NoAnswer};
@@ -191,6 +193,61 @@ pub fn read_build_identity(identity_file: &Path) -> Option<String> {
     let parsed: serde_json::Value = serde_json::from_str(&text).ok()?;
     let identity = parsed.get("buildIdentity")?.as_str()?.trim().to_string();
     (!identity.is_empty()).then_some(identity)
+}
+
+/// The gxserver program inside an installed app (macOS bundle or flat Linux folder).
+pub fn installed_program(app: &Path) -> PathBuf {
+    app.join(if cfg!(target_os = "macos") {
+        "Contents/Resources/Web/gxserver/bin/gxserver"
+    } else {
+        "gxserver/bin/gxserver"
+    })
+}
+
+/// Whether process `pid` runs the very file that is at `program` now, or `None` when that can't be told (always on Windows, where a running program can't be replaced under its name).
+///
+/// CDXC:ServerDaemon 2026-12-25 WHY:
+/// The identity a gxserver reports is text it read from `build-identity.json` when it started, so an old program that started while the new files were being copied claimed the new build, and rebuild-811 and 812 both kept it and called it healthy. The file itself can't be mistaken.
+/// SEE-ALSO: `running_image_superseded` in server/src/platform/process.rs.
+pub fn runs_installed_file(pid: u64, program: &Path) -> Option<bool> {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let installed = fs::metadata(program).ok()?.ino();
+        // The files mapped as code: the program and dyld, one "i<inode>" line each.
+        let mapped = crate::util::stdout_if_ok(Command::new("/usr/sbin/lsof").args([
+            "-a",
+            "-p",
+            &pid.to_string(),
+            "-d",
+            "txt",
+            "-Fi",
+        ]))?;
+        let mut inodes = mapped
+            .lines()
+            .filter_map(|line| line.strip_prefix('i')?.parse::<u64>().ok())
+            .peekable();
+        inodes.peek()?;
+        Some(inodes.any(|inode| inode == installed))
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let installed = fs::metadata(program).ok()?;
+        // Follows to the file the process runs, also when another one took its path.
+        let running = fs::metadata(format!("/proc/{pid}/exe")).ok()?;
+        Some((running.dev(), running.ino()) == (installed.dev(), installed.ino()))
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        let _ = (pid, program);
+        None
+    }
+}
+
+/// What is wrong when the gxserver at `pid` isn't the installed one.
+pub fn old_program_problem(pid: u64) -> String {
+    format!("gxserver pid {pid} still runs the program from before this install; run `ghostex server restart` (agents keep running)")
 }
 
 /// Waits until nothing listens at `base_url` any more. A port that answers anything (401 included) or accepts the connection without answering still has its server; a connection that is refused, or not accepted in time (how Windows reports a closed loopback port within 500 ms), counts as stopped.

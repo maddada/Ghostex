@@ -15,6 +15,7 @@ use super::registry::{self, Registration};
 pub(crate) const CONNECTED_COMPUTER_ENDPOINTS: &[&str] = &[
     super::pairs::ENDPOINT,
     super::mesh::ENDPOINT,
+    super::mesh::REQUESTS_ENDPOINT,
     "/api/registerConnectedComputer",
     "/api/unregisterConnectedComputer",
     "/api/listConnectedComputers",
@@ -39,6 +40,28 @@ pub(crate) fn handle_connected_computers_http(
             );
         }
     };
+    // A paired phone's own page, and nobody else's: the handler refuses every other caller.
+    if endpoint_path == super::mesh::REQUESTS_ENDPOINT {
+        let answer = super::mesh::requests(
+            &state.paths,
+            &state.security,
+            &state.metadata.server_id,
+            caller,
+            &params,
+        );
+        return match answer {
+            Ok(value) => routed_json(
+                Some(endpoint_path),
+                StatusCode::OK,
+                rpc_success(request_id, value),
+            ),
+            Err(error) => routed_json(
+                Some(endpoint_path),
+                StatusCode::FORBIDDEN,
+                rpc_error("meshRefused", error.to_string(), Some(request_id)),
+            ),
+        };
+    }
     /*
     CDXC:ServerLinks 2026-11-19 FIX:
     Fable 5.2's review of server links (GitHub #674), adopted by the user (2A): any agent's session token could call these for any server id, so it could take a linked server's grant (get its live token back, rotate it, lift a deny with `owner: true`) or register its own address under that server's id. For a server id a server link names here, only this computer's own clients (the app and the CLI through the token file, the owner session, a paired phone) may change its grant or registration; an agent's session token is refused. Every other server id, and the desktop app's own link, behave as before.

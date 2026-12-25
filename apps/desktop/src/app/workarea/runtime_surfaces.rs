@@ -181,8 +181,11 @@ impl GhostexGpuiApp {
                 .update(cx, |surface, _| surface.set_visible(false));
             self.park_project_workarea_runtime_cef_surface(stale_surface, slot_key, true, cx);
         }
-        if let Some(owned) =
-            self.take_parked_project_workarea_runtime_cef_surface(&runtime_url, slot_key)
+        // A pane can only draw a page that was made to be drawn (`take_page_from_classic`).
+        let in_pane = self.view_scope().is_some();
+        if let Some(owned) = self
+            .take_parked_project_workarea_runtime_cef_surface(&runtime_url, slot_key)
+            .filter(|owned| !in_pane || owned.surface.read(cx).browser().is_windowless())
         {
             let surface = owned.surface.clone();
             self.project_workarea_runtime_cef_surfaces
@@ -190,9 +193,16 @@ impl GhostexGpuiApp {
             self.update_project_workarea_runtime_cef_surface_visibility(cx);
             return Some(surface);
         }
+        // The pane has not been drawn yet; it asks again once it was.
+        if in_pane && self.area_of_view_pane(cx).is_none() {
+            return None;
+        }
 
         let parent_ns_view = self.parent_ns_view;
-        let surface_id = slot_key.cef_surface_id();
+        let surface_id = match self.agents_workspace_project_id.as_deref() {
+            Some(project) if in_pane => format!("island-{}-{project}", slot_key.cef_surface_id()),
+            _ => slot_key.cef_surface_id(),
+        };
         // Canvas's page is the Files embed page, with the Files bridge, in Files' own profile.
         let canvas_page = slot_key.titlebar_mode().is_canvas();
         let mut profile = if canvas_page {
@@ -259,10 +269,18 @@ impl GhostexGpuiApp {
         let code_window_popup_handler = slot_key
             .is_code_editor()
             .then(|| self.code_window_popup_open_handler(&url, cx));
+        let page_loaded = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let project_workarea_bridge_event_handler = (canvas_page
             || !published_page
                 && !matches!(slot_key, ProjectWorkareaCefSurfaceSlotKey::Extension(_)))
-        .then(|| self.project_workarea_bridge_event_handler(slot_key, runtime_url.clone(), cx));
+        .then(|| {
+            self.project_workarea_bridge_event_handler(
+                slot_key,
+                runtime_url.clone(),
+                page_loaded.clone(),
+                cx,
+            )
+        });
         let surface_background =
             if CHROME_LIGHT_APPEARANCE.load(std::sync::atomic::Ordering::Relaxed) {
                 rgb(0xffffff).into()
@@ -278,8 +296,11 @@ impl GhostexGpuiApp {
         } else {
             None
         };
-        let page_loaded = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let page_load_end_handler = self.project_workarea_page_load_end_handler(&page_loaded, cx);
+        let drawn = in_pane.then(|| {
+            cef::note_flow_page();
+            cef::CreatingDrawn::start(self.area_of_view_pane(cx))
+        });
         let creation_result = match slot_key {
             ProjectWorkareaCefSurfaceSlotKey::Extension(_) if canvas_page => CefSurface::try_new(
                 surface_id,
@@ -399,7 +420,7 @@ impl GhostexGpuiApp {
                         surface_background,
                         true,
                         bridge_surface,
-                        self.extension_view_bridge_event_handler(slot_key, cx),
+                        self.extension_view_bridge_event_handler(slot_key, page_loaded.clone(), cx),
                         Some(page_load_end_handler.clone()),
                         cx,
                     )
@@ -427,6 +448,7 @@ impl GhostexGpuiApp {
                 cx,
             ),
         };
+        drop(drawn);
         let surface = match creation_result {
             Ok(surface) => surface,
             Err(error) => {
@@ -499,6 +521,10 @@ impl GhostexGpuiApp {
         &mut self,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
+        self.island_view_pages_due(cx);
+        if self.code_runtime_is_aside() {
+            return false;
+        }
         self.ensure_custom_project_views(cx);
         // Canvas picks (or makes) the drawing its page shows before the page's address is asked.
         self.canvas_prepare();
@@ -658,6 +684,11 @@ impl GhostexGpuiApp {
         &mut self,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
+        // A pane keeps the page it has until another takes its place: its computer may only be
+        // away for a moment.
+        if self.view_scope().is_some() || self.code_runtime_is_aside() {
+            return false;
+        }
         let surface_slot_keys = self
             .project_workarea_runtime_cef_surfaces
             .keys()
@@ -710,6 +741,10 @@ impl GhostexGpuiApp {
         CDXC:Workarea 2026-06-24-10:12:
         Source, Kanban, Automate, and Manage CEF visibility is derived from the active awake workarea plus the same replacement gate used by rendering. The loop only toggles already-owned CEF child views; it does not create missing surfaces, issue URLs, synthesize fallback pages, overlap project panes, or persist/log private runtime details.
         */
+        self.island_view_pages_due(cx);
+        if self.code_runtime_is_aside() {
+            return;
+        }
         // A page's URL is built only for a page that may show: a hidden Code window costs no URL
         // work on every pass.
         for (&slot_key, owned_surface) in &self.project_workarea_runtime_cef_surfaces {

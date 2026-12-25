@@ -1,6 +1,6 @@
 //! The header Commit pill's summary of the active project's Git state: its text, arrows and
 //! tooltip. The desktop's Commit split button (action_buttons.rs) and the web build's Commit
-//! button (apps/gpui-web/src/shell.rs) both draw it, so the two read the same.
+//! button (apps/gpui-web/src/app/web_host/header.rs) both draw it, so the two read the same.
 
 use gpui::AnyElement;
 use gpui::IntoElement;

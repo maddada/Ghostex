@@ -8,6 +8,7 @@ use super::page_pane::PagePane;
 use super::stage::IslandsStage;
 use super::terminal_pane::TerminalPane;
 use super::view_pane::ViewPane;
+use crate::app::element::cef_surface::CefSurface;
 #[cfg(target_os = "macos")]
 use crate::app::native_chat::indicator_overlay::{hosted_chat, hosted_picture};
 use crate::app::native_chat::state::NativeChatView;
@@ -58,8 +59,21 @@ impl Body {
         matches!(self, Self::Chat(_))
     }
 
-    pub(super) fn is_page(&self) -> bool {
-        matches!(self, Self::Page(_))
+    pub(super) fn is_page(&self, cx: &App) -> bool {
+        match self {
+            Self::Page(_) => true,
+            Self::View(pane) => pane.read(cx).is_page(),
+            Self::Chat(_) | Self::Terminal(_) => false,
+        }
+    }
+
+    /// The web page it shows, while that runs.
+    pub(super) fn page<'a>(&self, cx: &'a App) -> Option<&'a Entity<CefSurface>> {
+        match self {
+            Self::Page(pane) => pane.read(cx).page(),
+            Self::View(pane) => pane.read(cx).page(),
+            Self::Chat(_) | Self::Terminal(_) => None,
+        }
     }
 
     /// What in it takes the keys.
