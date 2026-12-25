@@ -1247,7 +1247,7 @@ impl NativeChatView {
     /// pointer is over the card. It dismisses the card; a recording stays kept.
     ///
     /// CDXC:Dictate 2026-11-13 DECISION: User (Q2913, Other): "when I hover, it's shown on the top right or top left corner, just like we do for Settings". Supersedes the filled ✕ inside the card's header.
-    /// SEE-ALSO: window/round_close_button.rs (`close_buttons_on_left`), native_chat/coordinator_board.rs (the board card's remove button, the same look).
+    /// SEE-ALSO: window/round_close_button.rs (`close_buttons_on_left`), native_chat/coordinator_board/ (the board card's remove button, the same look).
     fn card_corner_close(
         &self,
         label: &'static str,

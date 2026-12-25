@@ -5,7 +5,7 @@
 //! User, of the underlined letters and a picture of Slack's menu: "I prefer how these guys do it honestly", and of the mockup: "if we have arrow for sub menu then all the hotkeys need to shift so they all align on the right there". So the letter stands at the right of the row in gray instead of underlined in its label, a row with a hotkey of its own shows only that, and a menu with an arrow in any row keeps the arrow's column in every row.
 //! SEE-ALSO: the menus that draw and read these letters: apps/desktop/src/app/helpers/menu_letters.rs
 //! (drawing), native_sidebar/menus.rs, native_chat/option_menu/render.rs, context_menu.rs,
-//! native_chat/coordinator_board.rs and window/visual_page_modal/more_menu_panel.rs.
+//! native_chat/coordinator_board/ and window/visual_page_modal/more_menu_panel.rs.
 
 use serde_json::Value;
 
