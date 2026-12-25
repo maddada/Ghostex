@@ -252,9 +252,7 @@ impl GhostexGpuiApp {
                 self.paused_chats.remove(session);
             }
             view.update(cx, |view, cx| {
-                if let Some(runtime) = &view.runtime {
-                    runtime.set_paused(paused);
-                }
+                view.set_document_paused(paused, cx);
                 if paused {
                     view.trim_caches_for_pause(cx);
                 } else {

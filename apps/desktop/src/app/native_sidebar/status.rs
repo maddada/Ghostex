@@ -562,6 +562,21 @@ impl OptimisticSidebarPings {
         previous != Some(count)
     }
 
+    /// `view` reports nothing until its next [`Self::set`]. Returns whether it had.
+    pub(crate) fn forget(
+        sidebar_session_id: &str,
+        view: &gpui::WeakEntity<crate::app::native_chat::state::NativeChatView>,
+        cx: &mut gpui::App,
+    ) -> bool {
+        let table = cx.default_global::<Self>();
+        let Some(reporters) = table.by_session.get_mut(sidebar_session_id) else {
+            return false;
+        };
+        let before = reporters.len();
+        reporters.retain(|(existing, _)| existing != view);
+        reporters.len() != before
+    }
+
     /// Returns the most recently reported live chat view's optimistic unread-ping count for
     /// `sidebar_session_id`, if any reporting chat view is still mounted.
     pub(crate) fn get(sidebar_session_id: &str, cx: &gpui::App) -> Option<u64> {

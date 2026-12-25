@@ -74,11 +74,7 @@ impl GhostexGpuiApp {
     /// when it is a running agent session. Nothing else is considered: the user
     /// changes the target by clicking another session.
     pub(crate) fn docs_annotation_feedback_target(&self) -> Option<DocsAnnotationFeedbackTarget> {
-        let active_project_id = self
-            .latest_sidebar_project_snapshot
-            .as_ref()
-            .and_then(|snapshot| snapshot.active_project_id.as_ref())
-            .map(|project_id| project_id.0.as_str())?;
+        let active_project_id = self.view_project_id()?;
         let latest_key = self.local_workspace_latest_focus_key.as_ref()?;
         if latest_key.project_id != active_project_id {
             return None;

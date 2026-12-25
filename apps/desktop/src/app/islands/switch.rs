@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use ghostex_islands_core::ContentId;
+use ghostex_islands_core::{ContentId, LaneId};
 use ghostex_settings_catalog::built_in_extensions::ISLANDS;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, Focusable as _, IntoElement as _,
@@ -28,8 +28,9 @@ use super::view_pane::ViewPane;
 use crate::GhostexGpuiApp;
 use crate::app::helpers::GpuiTerminalRuntimeOscState;
 use crate::app::model::{
-    AgentsTerminalRuntimeSessionId, GpuiPreferredAgentInterface, GpuiViewPaneLayoutKind,
-    PendingKeyboardHandoff, ShellFocusTarget, TerminalSessionId, TitlebarMode,
+    AgentsTerminalRuntimeSessionId, GpuiPreferredAgentInterface, GpuiProjectSnapshot,
+    GpuiViewPaneLayoutKind, PendingKeyboardHandoff, ShellFocusTarget, TerminalSessionId,
+    TitlebarMode,
 };
 use crate::app::native_inbox::InboxPage;
 use crate::app::titlebar::open_targets_and_window_controls::built_in_extension_enabled;
@@ -73,6 +74,10 @@ pub(crate) struct Islands {
     pub(super) focused: Option<ContentId>,
     /// The last island that had the focus: it is nobody's while the overview has the keyboard.
     pub(super) last_focused: Option<ContentId>,
+    /// The chat or terminal each lane had the focus on last.
+    pub(super) last_chats: HashMap<LaneId, ContentId>,
+    /// What the views show (`view_project_snapshot`); `None` while Classic shows.
+    pub(super) project: Option<GpuiProjectSnapshot>,
     /// Classic came back and the keyboard is still with what the strip last drew.
     keyboard_left_behind: bool,
 }
@@ -111,6 +116,8 @@ impl Islands {
             inbox_ground: Default::default(),
             focused: None,
             last_focused: None,
+            last_chats: HashMap::new(),
+            project: None,
             keyboard_left_behind: false,
         }
     }
@@ -176,6 +183,7 @@ impl GhostexGpuiApp {
         } else {
             self.islands_rest(cx);
             self.islands_reconcile(cx);
+            self.islands_follow_project(cx);
             self.return_to_todays_window(cx);
             self.session_popup_settle(cx);
             self.islands.keyboard_left_behind = true;

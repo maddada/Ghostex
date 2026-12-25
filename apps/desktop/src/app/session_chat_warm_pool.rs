@@ -269,9 +269,7 @@ impl GhostexGpuiApp {
         };
         self.session_chat_paused_generations.insert(generation);
         view.update(cx, |view, cx| {
-            if let Some(runtime) = &view.runtime {
-                runtime.set_paused(true);
-            }
+            view.set_document_paused(true, cx);
             view.trim_caches_for_pause(cx);
         });
     }
@@ -287,9 +285,7 @@ impl GhostexGpuiApp {
         }
         if let Some(view) = self.native_chat_for_generation(generation) {
             view.update(cx, |view, cx| {
-                if let Some(runtime) = &view.runtime {
-                    runtime.set_paused(false);
-                }
+                view.set_document_paused(false, cx);
                 cx.notify();
             });
         }

@@ -122,8 +122,7 @@ impl GhostexGpuiApp {
         Option<GpuiRemoteGxserverRequestTarget>,
     )> {
         let reference = gpui_remote_project_reference_from_project_id(
-            self.latest_sidebar_project_snapshot
-                .as_ref()?
+            self.view_project_snapshot()?
                 .active_project_id
                 .as_ref()?
                 .0
