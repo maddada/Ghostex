@@ -44,7 +44,7 @@ pub(crate) struct Wanted {
     /// Its Agent access switch was on the screen at the click.
     #[serde(default, skip_serializing_if = "is_unset")]
     pub(crate) picked: bool,
-    /// "Fall back to Easy Connect" was on the screen at the click, and on.
+    /// The user turned "Fall back to Easy Connect" on for this click.
     #[serde(default, skip_serializing_if = "is_unset")]
     pub(crate) saw_easy: bool,
     /// The saved connection it was chosen for. Nothing else brings it in.
@@ -90,10 +90,10 @@ pub(crate) struct MeshNote {
     /// The mesh that pick was for, if there was one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) main_in: Option<String>,
-    /// When the user turned "Fall back to Easy Connect" off, until every record says so: before
-    /// there was a group to say it in.
+    /// What the user said on "Fall back to Easy Connect" while no group could be told. An off
+    /// waits here until one is; an on is only for the group this app starts next.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) easy_off: Option<u64>,
+    pub(crate) easy: Option<bool>,
     /// The computers the card that opens by itself has shown (device_checks/main_card.rs).
     #[serde(default)]
     pub(crate) asked: Vec<String>,
@@ -126,8 +126,6 @@ impl MeshNote {
                 .is_some_and(|(machine, saved)| !saved.contains(machine));
             now_ms.saturating_sub(want.at) < WANTED_MS && !gone
         });
-        self.easy_off
-            .take_if(|at| now_ms.saturating_sub(*at) >= WANTED_MS);
     }
 
     /// The note as it is kept: a key store takes [`MAX_NOTE`] bytes at a time, and a click on many

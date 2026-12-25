@@ -105,6 +105,10 @@ pub(crate) fn manage(
             !BROKEN.load(Ordering::SeqCst),
             "Couldn't save the change. Agent access stays off here until there is room on the disk."
         );
+        ensure!(
+            !mesh().as_ref().is_some_and(|s| s.easy.unsaved()),
+            "Couldn't save the change. Make room on the disk."
+        );
     }
     Ok(result)
 }
@@ -262,7 +266,9 @@ fn own_door(paths: &GxserverPaths, wait: bool) -> Result<Value> {
 }
 
 fn about_easy(state: &State) -> Option<Value> {
-    let mesh = state.mesh()?;
+    let Some(mesh) = state.mesh() else {
+        return state.easy.was_off().then(|| json!({"on":false}));
+    };
     Some(json!({
         "on":state.easy.on(mesh), "rules":state.easy.rules(), "doors":state.easy.doors(),
         "helper":door::Helper::now().word(),
@@ -349,6 +355,8 @@ fn apply(params: &Value, allow: impl FnOnce(Side<'_>, Side<'_>) -> Result<()>) -
         mesh: &joined.mesh,
         easy: state.easy.would_be_on(&rules, &joined.mesh),
     };
+    // Somebody turned it off since that app read it.
+    ensure!(!rules.turns_on() || is.easy, CHANGED);
     allow(was, is)?;
     let notes = describe(&before, &joined.mesh);
     // Turning a switch on here is the owner's word that this computer's settings are right again
