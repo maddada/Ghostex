@@ -37,8 +37,7 @@ impl GhostexGpuiApp {
             );
             return;
         };
-        let slot = ProjectWorkareaCefSurfaceSlotKey::Extension(WebPlace::Hermes.view_id());
-        let Some(entry) = self.project_workarea_runtime_cef_surfaces.get(&slot) else {
+        let Some(entry) = self.web_place_page(WebPlace::Hermes) else {
             self.dispatch_gpui_workspace_action_toast(
                 "warning",
                 "Hermes Web is still opening",

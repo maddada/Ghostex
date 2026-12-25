@@ -224,10 +224,13 @@ impl GhostexGpuiApp {
     }
 
     pub(crate) fn islands_keyboard_owner(&self) -> ShellKeyboardOwner {
-        if self.islands_inbox().is_some() {
+        if self.islands_covered() {
             return ShellKeyboardOwner::GpuiViewPanelSurface;
         }
         if let Some(owner) = self.island_page_keyboard_owner() {
+            return owner;
+        }
+        if let Some(owner) = self.island_view_keyboard_owner() {
             return owner;
         }
         let Some(shell) = self.islands_focused_shell_session() else {
@@ -294,7 +297,7 @@ impl GhostexGpuiApp {
         let Some(id) = content_id(shell) else {
             return;
         };
-        self.islands.inbox = None;
+        self.islands_uncover();
         let stage = self.islands_stage(cx);
         stage.update(cx, |stage, cx| stage.focus_content(id, cx));
         self.islands_reconcile(cx);

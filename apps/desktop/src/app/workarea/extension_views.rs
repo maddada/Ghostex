@@ -79,6 +79,7 @@ impl GhostexGpuiApp {
         if !on_screen.is_empty() {
             self.ensure_project_workarea_runtime_cef_surfaces_for_current_context(cx);
         }
+        self.island_view_pages_due(cx);
     }
 
     pub(crate) fn installed_extension_view(
@@ -274,6 +275,7 @@ impl GhostexGpuiApp {
     pub(crate) fn extension_view_bridge_event_handler(
         &self,
         slot_key: ProjectWorkareaCefSurfaceSlotKey,
+        loaded: std::sync::Arc<std::sync::atomic::AtomicBool>,
         cx: &mut gpui::Context<Self>,
     ) -> cef::ExtensionBridgeEventHandler {
         let app = cx.entity().downgrade();
@@ -281,6 +283,7 @@ impl GhostexGpuiApp {
         let foreground = cx.foreground_executor().clone();
         Rc::new(move |event: cef::ExtensionBridgeEvent| {
             let app = app.clone();
+            let loaded = loaded.clone();
             let mut async_cx = async_cx.clone();
             let foreground = foreground.clone();
             foreground
@@ -290,19 +293,24 @@ impl GhostexGpuiApp {
                         let response_app = cx.entity().downgrade();
                         let response_async_cx = cx.to_async();
                         let response_foreground = cx.foreground_executor().clone();
+                        let page = loaded.clone();
                         let responder: GpuiExtensionBridgeResponder = Rc::new(move |payload| {
                             let response_app = response_app.clone();
                             let mut response_async_cx = response_async_cx.clone();
+                            let page = page.clone();
                             response_foreground
                                 .spawn(async move {
                                     let _ = response_app.update_in(
                                         &mut response_async_cx,
                                         |this, _window, cx| {
-                                            let Some(surface) = this
-                                                .project_workarea_runtime_cef_surfaces
-                                                .get(&slot_key)
-                                                .map(|owned| owned.surface.clone())
-                                            else {
+                                            let pane = this.view_scope_of_page(slot_key, &page);
+                                            let surface =
+                                                this.in_view_scope(pane.as_ref(), |this| {
+                                                    this.project_workarea_runtime_cef_surfaces
+                                                        .get(&slot_key)
+                                                        .map(|owned| owned.surface.clone())
+                                                });
+                                            let Some(surface) = surface else {
                                                 return;
                                             };
                                             surface.update(cx, |surface, _| {
@@ -316,15 +324,20 @@ impl GhostexGpuiApp {
                         let close_app = cx.entity().downgrade();
                         let close_async_cx = cx.to_async();
                         let close_foreground = cx.foreground_executor().clone();
+                        let page = loaded.clone();
                         let close_handler: GpuiExtensionCloseHandler = Rc::new(move || {
                             let close_app = close_app.clone();
                             let mut close_async_cx = close_async_cx.clone();
+                            let page = page.clone();
                             close_foreground
                                 .spawn(async move {
                                     let _ = close_app.update_in(
                                         &mut close_async_cx,
                                         |this, window, cx| {
-                                            if this.set_active_mode(
+                                            let pane = this.view_scope_of_page(slot_key, &page);
+                                            if let Some(pane) = pane {
+                                                this.close_view_pane(&pane, cx);
+                                            } else if this.set_active_mode(
                                                 TitlebarMode::Agents,
                                                 window,
                                                 cx,
@@ -336,13 +349,16 @@ impl GhostexGpuiApp {
                                 })
                                 .detach();
                         });
-                        this.handle_extension_bridge_event(
-                            event,
-                            this.extension_surface_context(GpuiExtensionPlacement::View),
-                            responder,
-                            Some(close_handler),
-                            cx,
-                        );
+                        let pane = this.view_scope_of_page(slot_key, &loaded);
+                        this.in_view_scope(pane.as_ref(), |this| {
+                            this.handle_extension_bridge_event(
+                                event,
+                                this.extension_surface_context(GpuiExtensionPlacement::View),
+                                responder,
+                                Some(close_handler),
+                                cx,
+                            );
+                        });
                     });
                 })
                 .detach();

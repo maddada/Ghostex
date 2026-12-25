@@ -12340,10 +12340,22 @@ it again and it starts over in that same terminal; close the terminal and it end
 Action opens comes beside your chats.
 
 **New pane** in the sidebar, or in the right-click menu of an island's bar, opens a view island next to your chats where you can
-pick Files, Changes, Project Board or Automate. They show the project of the strip, or the worktree of
-the chat you are in, so a commit made in Changes there goes to that one. Use **+** in the island's bar to add more views as tabs inside that same
+pick what Classic offers for the project: Files, Changes, Project Board, Automate, VS Code, Canvas,
+Linear, Jira, GitHub and your other extensions with a view. They are about the project of the strip, or the worktree of
+the chat you are in, so a commit made in Changes there goes to that one. Files, Changes, Project Board and Automate turn to another project or worktree with you. VS Code,
+extensions and websites stay with the one you opened them for and there is one of each per project, so
+opening it again goes to it; its bar names the project when it is in another project's strip. Use **+** in the island's bar to add more views as tabs inside that same
 island, drag a tab out to split it into its own island, or drag the island anywhere in the strip or to
-another one. The Code view and extensions open in Classic.
+another one. Right-click a view's bar for **Reload** and what else it has, such as **Drawings…** in Canvas.
+
+A view keeps running while it is out of sight, with what you typed in it, and going from Classic to Flow
+moves it: VS Code or an extension is never open twice for a project. One that ran in Classic may load
+again when it moves, with unsaved text kept by VS Code itself.
+
+Claude, Grok, Codex, Hermes and the links you pinned to the rail open as an island too, one of each.
+Agents Hub, All Automations, Usage, Storage and Media Gen open in the strip's place, as the Inbox
+does; Escape or another click on their button brings the strip back. A Claude cloud chat opens as its
+claude.ai page, signed in as its account.
 
 Hold Option and swipe with two fingers to move around Flow from anywhere, over a chat, a
 terminal or a web page too, which then stay where they are: up or down between projects,
@@ -12402,8 +12414,8 @@ Clicking the session in the sidebar brings its window to the front. **Bring Back
 island in its strip again; closing the window puts it back there too, without moving you. Web
 pages stay in the strips.
 
-The views, browser tabs, the Commands pane, Claude cloud sessions and Cloud Boxes still
-open in Classic, and opening a view from the rail or a link switches back to it.
+Still only in Classic: more than one VS Code window for a project. The hotkey for the Commands pane
+goes to a terminal in the strip instead.
 
 Related settings: `islandsEnabled`, `preferredAgentInterface`, `confirmSessionClose`,
 `panelAnimationSpeed`, `flowSwipeKeys`, `flowSidewaysWheelKeys`.

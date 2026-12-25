@@ -63,6 +63,9 @@ impl GhostexGpuiApp {
         if self.active_mode == TitlebarMode::Source {
             self.trace_source_runtime_state("ensure");
         }
+        if self.code_runtime_is_aside() {
+            return false;
+        }
         if self.source_code_server_runtime.state == SourceCodeServerRuntimeLaunchState::Installing {
             return false;
         }
@@ -77,6 +80,7 @@ impl GhostexGpuiApp {
         else {
             return self.check_source_code_server_remote_platform(false, cx);
         };
+        self.code_runtime_for_classic(&target);
         let settings = SourceCodeServerRuntimeSettings::from_sidebar_runtime_settings(
             &self.sidebar_runtime_settings_snapshot,
         );
@@ -165,7 +169,10 @@ impl GhostexGpuiApp {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(give_up_after).await;
             let _ = this.update(cx, |this, cx| {
-                this.give_up_source_code_server_launch(generation, cx);
+                this.with_code_runtime(
+                    |runtime| runtime.generation == generation,
+                    |this| this.give_up_source_code_server_launch(generation, cx),
+                );
             });
         })
         .detach();
@@ -211,7 +218,7 @@ impl GhostexGpuiApp {
                 launch_settings,
                 SourceCodeServerRuntimeAvailability::Failed(SourceCodeServerRuntimeFailure::Launch),
             )));
-            let _ = this.update(cx, |this, cx| match result {
+            let finish = move |this: &mut Self, cx: &mut gpui::Context<Self>| match result {
                 Ok(result) => this.finish_source_code_server_runtime_start(generation, result, cx),
                 Err((target, settings, availability)) => {
                     if this.source_code_server_runtime.generation != generation {
@@ -241,6 +248,13 @@ impl GhostexGpuiApp {
                     this.trace_source_runtime_state("availabilityFinished");
                     cx.notify();
                 }
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.with_code_runtime(
+                    |runtime| runtime.generation == generation,
+                    |this| finish(this, cx),
+                );
+                this.island_view_pages_due(cx);
             });
         })
         .detach();
@@ -346,30 +360,32 @@ impl GhostexGpuiApp {
         cx.spawn(async move |this, cx| {
             let platform = receiver.await.ok().flatten();
             let _ = this.update(cx, |this, cx| {
-                if this
-                    .source_code_server_runtime
-                    .remote_platform_check
-                    .as_ref()
-                    == Some(&key)
-                {
-                    this.source_code_server_runtime.remote_platform_check = None;
-                }
                 let current = this
                     .remote_gxserver_connect_generations
                     .get(key.0.as_str())
                     .copied()
                     == Some(key.1);
-                match (
-                    platform,
-                    this.remote_gxserver_connections.get_mut(key.0.as_str()),
-                ) {
+                let connection = this.remote_gxserver_connections.get_mut(key.0.as_str());
+                let answered = match (platform, connection) {
                     (Some(platform), Some(connection)) if current => {
                         connection.code_server_component_platform = Some(platform);
+                        true
                     }
-                    _ => {
-                        this.source_code_server_runtime.remote_platform_check_failed = Some(key);
-                    }
-                }
+                    _ => false,
+                };
+                let asked = Some(key.clone());
+                this.with_code_runtime(
+                    |runtime| runtime.remote_platform_check == asked,
+                    |this| {
+                        let runtime = &mut this.source_code_server_runtime;
+                        if runtime.remote_platform_check == asked {
+                            runtime.remote_platform_check = None;
+                        }
+                        if !answered {
+                            runtime.remote_platform_check_failed = Some(key);
+                        }
+                    },
+                );
                 this.trace_source_runtime_state("remotePlatformChecked");
                 this.ensure_project_workarea_runtime_cef_surfaces_for_current_context(cx);
                 cx.notify();
@@ -522,8 +538,8 @@ impl GhostexGpuiApp {
         let ready = others.iter().find_map(|other| {
             other
                 .read(cx)
-                .source_code_server_runtime
-                .shareable_ready_process(target, settings)
+                .code_runtimes()
+                .find_map(|runtime| runtime.shareable_ready_process(target, settings))
         });
         if let Some(shared) = ready {
             let generation = self.source_code_server_runtime.next_generation();
@@ -539,8 +555,9 @@ impl GhostexGpuiApp {
             return Some(true);
         }
         let launching_elsewhere = others.iter().any(|other| {
-            let runtime = &other.read(cx).source_code_server_runtime;
-            runtime.owns_launch() && runtime.launching_can_share(target, settings)
+            other.read(cx).code_runtimes().any(|runtime| {
+                runtime.owns_launch() && runtime.launching_can_share(target, settings)
+            })
         });
         if launching_elsewhere {
             if self.source_code_server_runtime.waiting_for_shared_launch
@@ -574,6 +591,7 @@ impl GhostexGpuiApp {
                     if app.source_code_server_runtime.child.is_none() {
                         app.ensure_source_code_server_runtime_for_current_context(cx);
                     }
+                    app.island_view_pages_due(cx);
                 });
             }
         });
@@ -604,13 +622,18 @@ impl GhostexGpuiApp {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
                 let keep_watching = this
                     .update(cx, |this, cx| {
-                        if this.source_code_server_runtime.generation != generation
-                            || this.source_code_server_runtime.state
-                                != SourceCodeServerRuntimeLaunchState::Ready
-                        {
-                            return false;
-                        }
-                        !this.refresh_source_code_server_runtime_child(cx)
+                        this.with_code_runtime(
+                            |runtime| runtime.generation == generation,
+                            |this| {
+                                if this.source_code_server_runtime.generation != generation
+                                    || this.source_code_server_runtime.state
+                                        != SourceCodeServerRuntimeLaunchState::Ready
+                                {
+                                    return false;
+                                }
+                                !this.refresh_source_code_server_runtime_child(cx)
+                            },
+                        )
                     })
                     .unwrap_or(false);
                 if !keep_watching {
@@ -635,6 +658,7 @@ impl GhostexGpuiApp {
         &mut self,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
+        self.stop_other_code_runtimes(cx);
         if !self
             .project_editor_shell
             .is_mode_awake(TitlebarMode::Source)
@@ -696,24 +720,31 @@ impl GhostexGpuiApp {
                 .spawn(async move { source_code_server_close_port_holders(port) })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                if this.source_code_server_runtime.generation != generation {
-                    return;
-                }
-                let problem = match close {
-                    SourceCodeServerPortHolderClose::Closed => {
-                        this.retry_source_code_server_load(cx);
-                        return;
-                    }
-                    SourceCodeServerPortHolderClose::ElevationRefused => {
-                        "Windows didn’t get permission to close it.".to_string()
-                    }
-                    SourceCodeServerPortHolderClose::Failed(message) => message,
-                };
-                if let Some(port_in_use) = this.source_code_server_runtime.port_in_use.as_mut() {
-                    port_in_use.closing = false;
-                    port_in_use.close_problem = Some(problem);
-                }
-                cx.notify();
+                this.with_code_runtime(
+                    |runtime| runtime.generation == generation,
+                    |this| {
+                        if this.source_code_server_runtime.generation != generation {
+                            return;
+                        }
+                        let problem = match close {
+                            SourceCodeServerPortHolderClose::Closed => {
+                                this.retry_source_code_server_load(cx);
+                                return;
+                            }
+                            SourceCodeServerPortHolderClose::ElevationRefused => {
+                                "Windows didn’t get permission to close it.".to_string()
+                            }
+                            SourceCodeServerPortHolderClose::Failed(message) => message,
+                        };
+                        let port_in_use = this.source_code_server_runtime.port_in_use.as_mut();
+                        if let Some(port_in_use) = port_in_use {
+                            port_in_use.closing = false;
+                            port_in_use.close_problem = Some(problem);
+                        }
+                        cx.notify();
+                    },
+                );
+                this.island_view_pages_due(cx);
             });
         })
         .detach();
@@ -741,15 +772,21 @@ impl GhostexGpuiApp {
         cx.spawn(async move |this, cx| {
             while let Some(progress) = progress_rx.next().await {
                 let _ = this.update(cx, |this, cx| {
-                    if this.source_code_server_runtime.generation != generation
-                        || this.source_code_server_runtime.state
-                            != SourceCodeServerRuntimeLaunchState::Installing
-                    {
-                        return;
-                    }
-                    this.source_code_server_runtime.install_progress = Some(progress);
-                    this.refresh_gpui_plugins_modal(cx);
-                    cx.notify();
+                    this.with_code_runtime(
+                        |runtime| runtime.generation == generation,
+                        |this| {
+                            let runtime = &mut this.source_code_server_runtime;
+                            if runtime.generation != generation
+                                || runtime.state != SourceCodeServerRuntimeLaunchState::Installing
+                            {
+                                return;
+                            }
+                            runtime.install_progress = Some(progress);
+                            this.refresh_gpui_plugins_modal(cx);
+                            cx.notify();
+                        },
+                    );
+                    this.island_view_pages_due(cx);
                 });
             }
         })
@@ -764,22 +801,28 @@ impl GhostexGpuiApp {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                if this.source_code_server_runtime.generation != generation {
-                    return;
-                }
-                match result {
-                    Ok(_) => {
-                        this.source_code_server_runtime.reset_after_install();
-                        this.ensure_source_code_server_runtime_for_current_context(cx);
-                    }
-                    Err(message) => {
-                        let failure = source_code_server_install_failure(&message);
-                        this.source_code_server_runtime
-                            .set_install_failed(target, settings, failure);
-                    }
-                }
-                this.refresh_gpui_plugins_modal(cx);
-                cx.notify();
+                this.with_code_runtime(
+                    |runtime| runtime.generation == generation,
+                    |this| {
+                        if this.source_code_server_runtime.generation != generation {
+                            return;
+                        }
+                        match result {
+                            Ok(_) => {
+                                this.source_code_server_runtime.reset_after_install();
+                                this.ensure_source_code_server_runtime_for_current_context(cx);
+                            }
+                            Err(message) => {
+                                let failure = source_code_server_install_failure(&message);
+                                this.source_code_server_runtime
+                                    .set_install_failed(target, settings, failure);
+                            }
+                        }
+                        this.refresh_gpui_plugins_modal(cx);
+                        cx.notify();
+                    },
+                );
+                this.island_view_pages_due(cx);
             });
         })
         .detach();
@@ -803,6 +846,7 @@ impl GhostexGpuiApp {
     ) -> Result<bool, String> {
         if name == SOURCE_CODE_SERVER_COMPONENT_NAME {
             self.stop_source_code_server_runtime(cx);
+            self.stop_other_code_runtimes(cx);
         }
         let Some(store) = on_demand_component_store()? else {
             return Err("The sealed component manifest is unavailable.".to_string());
