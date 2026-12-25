@@ -251,6 +251,22 @@ pub(super) async fn send_session_chat_message_attempt(
     .await
 }
 
+/// The answer to a message whose chat is on another computer now (joined_chat/moved_away.rs).
+pub(crate) fn passed_on_response(
+    endpoint_path: String,
+    request_id: String,
+    passed: Result<Value, DomainStateError>,
+) -> RoutedResponse {
+    match passed {
+        Ok(result) => routed_json(
+            Some(endpoint_path),
+            StatusCode::OK,
+            rpc_success(request_id, result),
+        ),
+        Err(error) => domain_error_response(endpoint_path, request_id, error),
+    }
+}
+
 async fn send_message_attempt(
     state: &AppState,
     endpoint_path: String,
@@ -262,6 +278,11 @@ async fn send_message_attempt(
         Ok(params) => params,
         Err(error) => return domain_error_response(endpoint_path, request_id, error),
     };
+    if let Some(passed) =
+        crate::joined_chat::moved_away::pass_on(state, "/api/sendSessionChatMessage", &params).await
+    {
+        return passed_on_response(endpoint_path, request_id, passed);
+    }
     let target = match resolve_session_chat_send_target(state, &params, "sendSessionChatMessage") {
         Ok(target) => target,
         Err(error) => return domain_error_response(endpoint_path, request_id, error),

@@ -55,6 +55,12 @@ pub(crate) async fn handle_session_chat_queue_http(
     // A message queued to a new coordinator whose first message waits for Start starts it, so the
     // queued message goes behind it (session_chat_first_message.rs).
     if endpoint_path == "/api/queueSessionChatPrompt" {
+        if let Some(passed) =
+            crate::joined_chat::moved_away::pass_on(state, "/api/queueSessionChatPrompt", &params)
+                .await
+        {
+            return crate::session_chat_send::passed_on_response(endpoint_path, request_id, passed);
+        }
         if let Some((project_id, session_id)) = params
             .get("projectId")
             .and_then(Value::as_str)

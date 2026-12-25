@@ -180,15 +180,7 @@ async fn move_session(
         .lock_owned()
         .await;
     let _guard = crate::agents::DraftAgentSwitch::begin(&plan.project_id, &plan.session_id)?;
-    if crate::joined_chat::switch::is_working(&plan.session).await {
-        if ask_first {
-            return Err(DomainStateError {
-                code: crate::joined_chat::switch::AGENT_WORKING,
-                message: "The agent is still working.".to_string(),
-            });
-        }
-        crate::joined_chat::switch::stop_turn(state, &plan.project_id, &plan.session_id).await;
-    }
+    crate::joined_chat::switch::stop_for_move(state, &plan.session, !ask_first).await?;
     if plan.running {
         lifecycle(
             state,
