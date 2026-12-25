@@ -234,6 +234,11 @@ impl GhostexGpuiApp {
                     .border_1()
                     .border_color(titlebar_popup_menu_border_color())
                     .bg(titlebar_popup_menu_background())
+                    .children(floating_glass_backdrop(
+                        gpui::Corners::all(px(10.0)),
+                        titlebar_popup_menu_background(),
+                        chrome_uses_light_appearance(),
+                    ))
                     .shadow_lg()
                     .occlude()
                     .on_mouse_down_out(cx.listener(|app, _, window, cx| {

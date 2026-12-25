@@ -152,8 +152,8 @@ impl GhostexGpuiApp {
         if command["type"] == "openAutomationsPage" {
             self.dispatch_gpui_workspace_action_toast(
                 "info",
-                "Automations are not available in the browser",
-                "Open this from the Ghostex app.",
+                ghostex_i18n::tr("Automations are not available in the browser"),
+                ghostex_i18n::tr("Open this from the Ghostex app."),
                 cx,
             );
             return;
