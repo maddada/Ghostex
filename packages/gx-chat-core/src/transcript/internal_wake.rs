@@ -130,6 +130,7 @@ const NOTICES: &[&[&str]] = &[
         ". First read ",
         " (where the notes say `ghostex`): it is the one this Ghostex ships.",
     ],
+    &[GO_ON_IN_PROJECT, ""],
     // GBots: the memory notice (`server/src/gbots/memory/notify.rs`) and the day watch offer.
     &["Your memory or instructions changed. If your project CLAUDE.md contains the GBot playbook, reread it with Read. Otherwise run `ghostex gbots brief` before you go on."],
     &["Your memory or instructions changed; run `ghostex gbots brief` before you go on."],
@@ -151,6 +152,10 @@ const NOTICES: &[&[&str]] = &[
         "any late message or report will route to the successor. No action needed.",
     ],
 ];
+
+/// What a chat that got its project goes on with there, one line that the rest of the user's request
+/// ends (`server/src/no_project/after_turn.rs`).
+pub const GO_ON_IN_PROJECT: &str = "Ghostex: this chat is in the project now, and its folder is your working folder. Go on with what the user asked for: ";
 
 const ERROR_RETRY: &[&str] = &[
     "Ghostex sent this automatically after a temporary error. Continue the unfinished task from the last confirmed progress after the temporary error or usage limit.",
