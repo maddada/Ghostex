@@ -68,6 +68,8 @@
 //! CDXC:Boosts 2026-12-12 DECISION:
 //! User: "in the Triage boost we must show more details about the poster of the issue. right now we often dont even show who sent it!" Every Triage card opens with its poster: avatar, linked name and @login, relation to the project, prior issue count, opened and last-activity times, and the reported Ghostex version and OS.
 //! Q1441-Q1444: also a plain "what they hit" line, then under a Details fold: attachments inline, code area, effort and risk, PRs that may already fix it, duplicates, version gap, reactions, the last comment and who owes a reply, and the poster's past reports. Not reproduction status or labels.
+//! CDXC:Boosts 2026-12-25 DECISION:
+//! User, after seeing four cloud box Boosts: "I don't like that we have four, and two of them are very similar, the first two. ... I think we need just two, okay? - About running the agents on the machine and then running the heavy work on the cloud box. - About running the agent, like telling the coordinator to run the agent itself and the work on the cloud box, because maybe the PC, the machine itself that I'm working on, might not be running. You don't want the work to stop." So exactly two, `cloud-box` and `cloud-agent`; testing in the real app, comparing two versions and long jobs are lines in the first one's prompt, never Boosts of their own. The rules and commands are in `ghostex cloud guide` (server/src/cloud_boxes/runs/guide.md).
 //! SEE-ALSO: server/src/boosts.rs (the prompts, the user's Boosts, `/api/boosts`, the block under
 //! the message), apps/desktop/src/app/native_chat/boosts.rs (pill, menu, preview, hint chip, Try a
 //! Boost), apps/desktop/src/app/window/settings_modal/tabs/boosts.rs (Settings > Boosts),
@@ -102,8 +104,8 @@ pub struct Boost {
     pub description: &'static str,
     /// What the little preview beside the menu draws (`page`, `chart`, `compare`, `map`,
     /// `triage`, `image-gen`, `video-gen`, `form`, `app`, `web`, `browser`, `shots`, `second`,
-    /// `lead`, `workers`, `swarm`, `balance`, `worktree`, `ship`, `docs`, `steps`, `needs-you`,
-    /// `inbox`, `schedule`, `notify`).
+    /// `lead`, `workers`, `swarm`, `balance`, `worktree`, `cloud`, `cloud-agent`, `ship`, `docs`,
+    /// `steps`, `needs-you`, `inbox`, `schedule`, `notify`).
     pub preview: &'static str,
     /// What the agent is told, unless the user edited it.
     pub prompt: &'static str,
@@ -120,7 +122,7 @@ pub const TABS: [(&str, &str); 4] = [
 ];
 
 /// Ghostex's Boosts, in the menu's order.
-pub const BOOSTS: [Boost; 25] = [
+pub const BOOSTS: [Boost; 27] = [
     Boost {
         id: "live-page",
         label: "Live page",
@@ -320,6 +322,31 @@ Put everything on one Live page with Requests and Messages sections and one card
         description: "The agent works in its own worktree, so your folder stays as it is.",
         preview: "worktree",
         prompt: "Do this work in a new git worktree of this project on its own branch, not in the current folder, so my checkout stays as it is; tell me the worktree's path and branch when you're done.",
+    },
+    Boost {
+        id: "cloud-box",
+        label: "Heavy work on a cloud box",
+        icon: "titlebar/cloud.svg",
+        category: "work",
+        description: "The agent stays on this computer; builds and tests run on your box.",
+        preview: "cloud",
+        prompt: r#"Work here as usual, but run the heavy part on my cloud box, so this computer stays free: full builds, whole test suites, benchmarks, a test copy of the app, and anything that would keep it busy for more than about a minute. Read `ghostex cloud guide` first, then use `ghostex cloud run -- <command>`. Reading, editing, git, quick checks and anything that needs a sign-in or a key stay here.
+
+- To see the result, open the real app there with `ghostex cloud look`, never on my screen: click through it and show me the pictures.
+- To compare with the version before, run both side by side, each from its own folder.
+- If a job may take more than an hour, try a short version first, then start it with `--max <minutes>` and have it write its results as it goes.
+- If you hand work to threads, put these rules in their briefs.
+
+A command that fails there is a real failure: fix it and run it again. If a box can't start, tell me why and ask before you run the heavy command here. End with what ran on the box, how long it took and what it cost."#,
+    },
+    Boost {
+        id: "cloud-agent",
+        label: "Agent on a cloud box",
+        icon: "titlebar/moon.svg",
+        category: "work",
+        description: "The agent runs on your box too, so work goes on with this computer off.",
+        preview: "cloud-agent",
+        prompt: r#"DRAFT"#,
     },
     Boost {
         id: "ship-it",
@@ -601,6 +628,9 @@ pub fn toggle_boost(text: &str, id: &str, label: &str) -> String {
 pub struct BoostsState {
     /// The prompts the user edited, by Boost id, as gxserver last said.
     pub edited: HashMap<String, String>,
+    /// Boosts that can't do anything on this computer now (the cloud box ones while no box service
+    /// is connected): out of the menu and the picker. gxserver says which.
+    pub hidden: Vec<String>,
     /// The user's own Boosts, in their order.
     pub custom: Vec<CustomBoost>,
     /// Boosts are switched off in Settings > Boosts: no pill, no picker.
@@ -635,6 +665,7 @@ impl BoostsState {
     fn rows(&self) -> Vec<BoostView> {
         BOOSTS
             .iter()
+            .filter(|boost| !self.hidden.iter().any(|id| id == boost.id))
             .map(|boost| BoostView {
                 id: boost.id.to_string(),
                 label: boost.label.to_string(),
@@ -789,7 +820,7 @@ pub fn read_for_picker(state: &mut ChatState) -> Option<Effect> {
 /// phone's Boosts sheet.
 pub const MENU_PILL_HINT: &str = "Boosts add a one-click extra to your next message: a Live page, a chart, a browser run and more. Type * to pick one.";
 
-/// Takes gxserver's `{boosts: [{id, prompt, edited}], custom: [...], on, hintSeen}`.
+/// Takes gxserver's `{boosts: [{id, prompt, edited, hidden?}], custom: [...], on, hintSeen}`.
 fn apply_answer(state: &mut ChatState, result: &Value) {
     let boosts = &mut state.extras.boosts;
     boosts.edited = result
@@ -804,6 +835,14 @@ fn apply_answer(state: &mut ChatState, result: &Value) {
                 row.get("prompt")?.as_str()?.to_string(),
             ))
         })
+        .collect();
+    boosts.hidden = result
+        .get("boosts")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|row| row.get("hidden") == Some(&Value::Bool(true)))
+        .filter_map(|row| Some(row.get("id")?.as_str()?.to_string()))
         .collect();
     boosts.custom = result
         .get("custom")
