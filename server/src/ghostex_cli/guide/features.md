@@ -12374,8 +12374,9 @@ island, to go on writing.
 Web pages: a link in a chat or a terminal opens its page beside it, and **Browser** in the
 sidebar's ☰ menu opens a new one beside the island you are using. The page's bar has back,
 forward, reload and the address: click it, or press Cmd+L, to type another one. Cmd+F finds
-something in the page, and Cmd and plus, minus or 0 change its size. The bar's three dots have
-**History** (Cmd+Y), **Copy address**, **Open in default browser** and **Open in Classic**. The
+something in the page, and Cmd and plus, minus or 0 change its size. The button right after the
+address is **Open in default browser**; on a narrow island it is in the bar's three dots instead.
+The three dots also have **History** (Cmd+Y). To copy the address, click it and press Cmd+C. The
 pages are the tabs of the project's Browser in Classic, with the same sign-ins and the same
 history, so closing one closes it there too. A page that has been out of view for its Browser
 sleeps after time sleeps, as in Classic, and loads again when you come back to it. A

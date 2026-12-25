@@ -140,7 +140,9 @@ impl IslandsStage {
             }
             let face = self.face(page.id).and_then(|face| face.page.as_ref());
             let muted = face.is_some_and(|page| page.sound == Some(TabSound::Muted));
-            items.extend(page_rows(page.id, muted, row));
+            let in_front = lane.tile(tile).map(|tile| tile.content().id) == Some(page.id);
+            let button = !bare && in_front && self.outside_buttons.borrow().contains(&tile);
+            items.extend(page_rows(page.id, muted, !button, row));
         }
         if let Some(content) = content
             && let Some(face) = self.face(content.id)
