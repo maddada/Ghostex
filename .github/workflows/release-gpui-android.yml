@@ -286,9 +286,9 @@ jobs:
           CCACHE_MAXSIZE: 2G
         run: tooling/release-gpui/android.sh "${{ inputs.version }}"
       # The same release's JavaScript as an over-the-air update for Android and iOS phones whose
-      # app has the same native code (tooling/release-mobile/ota-server/README.md). The GitHub
-      # release's publish_ota job signs and uploads it once the release is out; the Play bundle
-      # has its own runtime version and publishes nothing yet.
+      # app has the same native code (tooling/release-mobile/ota-server/README.md), the Google Play
+      # app included. The GitHub release's publish_ota job signs and uploads it once the release is
+      # out; a Play bundle build exports nothing itself.
       - name: Export the over-the-air update
         if: ${{ inputs.distribution != 'play' }}
         run: tooling/release-mobile/ota-export.sh "${{ inputs.version }}" "build/release-gpui/${{ inputs.version }}/ota"

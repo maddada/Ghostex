@@ -4,7 +4,7 @@ The phone app (`apps/mobile/app`, Expo) downloads new JavaScript from `https://o
 
 ## How a release reaches phones
 
-1. The Android release job (`.github/workflows/release-gpui-android.yml`) builds the APK and then runs `tooling/release-mobile/ota-export.sh`, which exports the same release's JavaScript for Android and iOS together with its runtime version.
+1. The Android release job (`.github/workflows/release-gpui-android.yml`) builds the APK and then runs `tooling/release-mobile/ota-export.sh`, which exports the same release's JavaScript for Android (once for the direct download, once for the Google Play app) and iOS, each with its runtime version.
 2. After the Android stage of the GitHub release is published, `release-gpui.yml`'s `publish_ota` job runs `tooling/release-mobile/ota-publish.mjs publish` (through `.github/workflows/release-mobile-ota-publish.yml`). It signs each manifest with the private key and uploads the files and the signed manifest here. Prereleases publish nothing.
 3. A phone checks at every launch and when the app comes back to the foreground (at most every 30 minutes). It downloads the update in the background and runs it at the next launch, or right away when the user taps **Restart to update** in Settings › Updates.
 
@@ -12,7 +12,15 @@ An update only reaches a phone whose app has the **same runtime version**: a has
 
 Some files are not in the app or the update at all: the app downloads them from `/v1/assets/<sha256>` the first time it needs them and checks their size and SHA-256 against the list inside its signed JavaScript (today the voice chat music other than Calm Loop, `apps/mobile/app/src/voice/music/downloads.json`). `ota-export.sh` copies them into the export's `downloads/` folder and `ota-publish.mjs publish` uploads them (HEAD first, so a file already here is skipped) before it posts any manifest. The Worker has no way to delete a file (keep it so, and set no R2 lifecycle rule on `assets/`), so a binary built later from the same list (a Play or TestFlight build that publishes no update) finds them too.
 
-The Google Play bundle has its own runtime version (it lacks the APK installer permission) and no update is published for it yet.
+### The Google Play app
+
+The Google Play app is the same source without the APK installer permission, so it has its own runtime version and gets its own copy of every update: the target `android-play`, beside `android` (the direct download) and `ios`. Both ways an update goes out include it.
+
+- Its copy is exported with `GHOSTEX_ANDROID_SELF_UPDATE=0`. The JavaScript reads `extra.androidSelfUpdate` from the update it runs, so with the direct download's copy the Play app would offer an APK, which Google forbids. `ota-publish.mjs` refuses a copy whose flag does not match its target.
+- It goes out only while this checkout's Play runtime equals `playRuntime` in `tooling/release-mobile/play-store/production.json`, the app on Google Play's production track. That also covers a Play version's first update, when this server has no record for its runtime yet. Otherwise the other phones still get theirs, and the run warns "Google Play phones get NO update".
+- `playRuntime` comes from the bundle: the "Release mobile Android to Google Play" run prints the file to commit. In a checkout it is `GHOSTEX_ANDROID_SELF_UPDATE=0 node apps/mobile/app/scripts/ota-runtime-version.js android`; without that variable the script prints the direct download's.
+- `liveVersion` in the same file is the version people can install from Google Play right now. The Play app reads it from GitHub main and offers "Open Google Play" only for that version, so change it only once Google's review is done and the store page shows the new version, never at the upload. A phone without that code still reads GitHub's newest release.
+- Google's rule: an app from Google Play may not update itself another way or download executable code (dex, JAR, .so), but that does not cover code run by an interpreter such as JavaScript, as long as it breaks no other Play policy ([Device and Network Abuse](https://support.google.com/googleplay/android-developer/answer/16559646), read 2026-12-25).
 
 ## Security
 
@@ -45,19 +53,21 @@ Nothing: every non-prerelease Ghostex release that rebuilt the Android app publi
 ```sh
 curl https://ota.ghostex.dev/v1/status/production/android/<runtime-version>
 node apps/mobile/app/scripts/ota-runtime-version.js android   # this checkout's runtime version
+GHOSTEX_ANDROID_SELF_UPDATE=0 node apps/mobile/app/scripts/ota-runtime-version.js android   # the Google Play app's
 ```
 
 Settings › Updates on the phone shows the running version and the app build it runs on.
 
 ## Phone-only fixes without a release
 
-`bun run release:ota` (add `-- --dry-run` to preview) publishes main's phone JavaScript over the air with no Ghostex release: `.github/workflows/release-mobile-ota.yml` exports it with `ota-export.sh` and publishes through `release-mobile-ota-publish.yml`, the same workflow the release's `publish_ota` job calls. It carries the newest release's version and refuses when a platform's runtime version has no update on this server yet, because then the native side changed and only a new app build reaches phones. Details: `tooling/release-mobile/ota-release-lib.mjs` and the ghostex-release skill.
+`bun run release:ota` (add `-- --dry-run` to preview) publishes main's phone JavaScript over the air with no Ghostex release: `.github/workflows/release-mobile-ota.yml` exports it with `ota-export.sh` and publishes through `release-mobile-ota-publish.yml`, the same workflow the release's `publish_ota` job calls. It carries the newest release's version and refuses when a platform's runtime version has no update on this server yet, because then the native side changed and only a new app build reaches phones (the Google Play app has its own rule, above). Details: `tooling/release-mobile/ota-release-lib.mjs` and the ghostex-release skill.
 
 ## When an update is bad
 
 Run these from the repo root with `GHOSTEX_OTA_SIGNING_KEY_FILE` (or `GHOSTEX_OTA_SIGNING_KEY`) and `GHOSTEX_OTA_UPLOAD_TOKEN` set:
 
 ```sh
+# Android has two runtimes, the direct download's and the Google Play app's: a bad update needs both.
 # Phones on that runtime drop their downloaded update and run the code inside the app.
 node tooling/release-mobile/ota-publish.mjs rollback-to-embedded --platform android --runtime <rv>
 
