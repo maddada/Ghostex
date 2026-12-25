@@ -49,9 +49,10 @@ USAGE
   cap sets the monthly spending cap: at 80% Ghostex warns, at 100% it refuses new
   boxes, and running boxes keep running. attach makes this terminal the session's
   terminal on a running box (the ids are the box's own, as `ghostex cloud show` lists
-  them); it does not wake a stopped box. An Instabox box has one fixed size (4x8),
-  so sizes lists only that one there and create refuses any other --size. --for keeps the user's
-  words for what they added the key for, so agents know; purpose changes them later.
+  them); it does not wake a stopped box. An Instabox box for chats has one fixed size
+  (4x8), so create refuses any other --size there. sizes shows what every size costs an hour, spend
+  what each box cost today and in the last 7 days. --for keeps the user's words for what they added
+  the key for, so agents know; purpose changes them later.
 
 EXAMPLES
   ghostex cloud connect instabox
@@ -170,7 +171,12 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
             if let Some(provider) = flags.string_value("provider") {
                 params.insert("provider".into(), json!(provider));
             }
-            request("sizes", params)?
+            let result = request("sizes", params)?;
+            if !json_output {
+                print_prices(&result);
+                return Ok(());
+            }
+            result
         }
         "list" | "ls" => {
             if let Some(project) = flags.string_value("project") {
@@ -286,11 +292,14 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
             if flags.contains("refresh") {
                 params.insert("refresh".into(), json!(true));
             }
-            let result = request("spend", params)?;
+            let mut result = request("spend", params)?;
+            let costs = request("costs", Map::new())?;
             if !json_output {
                 print_spend(&result);
+                print_costs(&costs);
                 return Ok(());
             }
+            result["lastDays"] = costs;
             result
         }
         "cap" => {
@@ -424,6 +433,98 @@ fn print_boxes(result: &Value) {
                 .map(|usd| format!("${usd:.2}"))
                 .unwrap_or_else(|| "-".into()),
         );
+    }
+}
+
+/// Every size's price per hour, per service.
+fn print_prices(result: &Value) {
+    for prices in result["prices"].as_array().into_iter().flatten() {
+        println!(
+            "{} (prices on {}, {})",
+            text(prices, "provider"),
+            text(prices, "asOf"),
+            text(prices, "url")
+        );
+        println!("SIZE\tCPU AND MEMORY\tPER HOUR\tFOR");
+        for size in prices["sizes"].as_array().into_iter().flatten() {
+            let mut uses = if size["runsOnly"] == true {
+                "ghostex cloud run".to_string()
+            } else {
+                "chats".to_string()
+            };
+            if let Some(needs) = size["needs"].as_str() {
+                uses.push_str(&format!(", needs its {needs}"));
+            }
+            println!(
+                "{}\t{}\t${:.4}\t{uses}",
+                text(size, "id"),
+                text(size, "label"),
+                size["usdPerHour"].as_f64().unwrap_or_default(),
+            );
+        }
+        println!("{} {}\n", text(prices, "plan"), text(prices, "free"));
+    }
+}
+
+/// What each box cost today and in the last seven days.
+fn print_costs(costs: &Value) {
+    let boxes = costs["boxes"].as_array().cloned().unwrap_or_default();
+    let usd = |value: &Value, about: bool| match value.as_f64() {
+        Some(usd) => format!("{}${usd:.2}", if about { "≈" } else { "" }),
+        None => "-".to_string(),
+    };
+    println!(
+        "Your boxes: {} today · {} in the last 7 days",
+        usd(&costs["todayUsd"], false),
+        usd(&costs["weekUsd"], false)
+    );
+    for other in costs["others"].as_array().into_iter().flatten() {
+        if other["weekUsd"].as_f64().unwrap_or(0.0) >= 0.005 {
+            println!(
+                "Not made by Ghostex ({}): {} today · {} in the last 7 days",
+                text(other, "provider"),
+                usd(&other["todayUsd"], false),
+                usd(&other["weekUsd"], false)
+            );
+        }
+    }
+    if boxes.is_empty() {
+        return;
+    }
+    println!("\nBOX\tPROVIDER\tSIZE\tPROJECT\tTODAY\t7 DAYS\tHOURS\tMADE");
+    let mut about = false;
+    for one in &boxes {
+        let own = matches!(one["from"].as_str(), Some("hours" | "ghostex"));
+        about |= own;
+        let made = one["createdMs"]
+            .as_i64()
+            .and_then(chrono::DateTime::from_timestamp_millis)
+            .map(|at| {
+                at.with_timezone(&chrono::Local)
+                    .format("%d %b %H:%M")
+                    .to_string()
+            });
+        println!(
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}{}",
+            text(one, "name"),
+            text(one, "provider"),
+            text(one, "size"),
+            text(one, "project"),
+            usd(&one["todayUsd"], own),
+            usd(&one["weekUsd"], own),
+            one["weekHours"]
+                .as_f64()
+                .map_or_else(|| "-".to_string(), |hours| format!("{hours:.1}")),
+            made.as_deref().unwrap_or("-"),
+            if one["deleted"] == true {
+                " (deleted)"
+            } else {
+                ""
+            }
+        );
+    }
+    if about {
+        println!("\n≈ is the hours a box was awake at the list price: Instabox gives hours per box, not dollars, and other services can be a few hours behind.");
     }
 }
 

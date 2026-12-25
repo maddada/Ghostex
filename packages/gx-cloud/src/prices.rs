@@ -1,7 +1,12 @@
 //! The sizes each provider offers and Ghostex's about-$ per running hour for them (the picker
 //! footer's "≈ $/h", the chip's estimate).
 
-use ghostex_gx_protocol::cloud_box::{CloudBoxSize, CloudProviderId};
+use ghostex_gx_protocol::cloud_box::{CloudBoxSize, CloudPrice, CloudPrices, CloudProviderId};
+
+use crate::run_box::run_sizes;
+
+/// The day the prices here were last read on the services' pages.
+pub const PRICES_AS_OF: &str = "2026-12-25";
 
 fn size(
     provider: CloudProviderId,
@@ -51,6 +56,70 @@ pub fn sizes(provider: &CloudProviderId) -> Vec<CloudBoxSize> {
         ],
         CloudProviderId::Other(_) => Vec::new(),
     }
+}
+
+/// What `provider` charges for every size Ghostex can ask it for, a chat's box or one that runs
+/// commands. None of the services has an API for its prices, so this is fixed text with its date.
+///
+/// CDXC:CloudBoxes 2026-12-25 DECISION:
+/// User: "let ppl know agent 37 has free 1 box 5$ test and list the prices with for each box". Agent
+/// 37's own page gives the $5 to a workspace that adds a card, for any of its sizes.
+pub fn price_list(provider: &CloudProviderId) -> Option<CloudPrices> {
+    let (plan, free, url) = match provider {
+        CloudProviderId::Instabox => (
+            "On top of a plan from $20 a month.",
+            "Free plan: one 4 CPU · 8 GB box with limited use a month; new accounts add a card.",
+            "https://instabox.sh/pricing",
+        ),
+        CloudProviderId::Boat => (
+            "Paid from a plan of $20 a month or more, all of it usable as hours.",
+            "Free for 7 days with a card: 25 hours, up to 4 CPU · 8 GB.",
+            "https://docs.boat.dev/pricing",
+        ),
+        CloudProviderId::Agent37 => (
+            "No plan. Disk is $0.08 per GB a month until the box is deleted.",
+            "$5 free once you add a card, which isn't charged: about a month of its smallest box.",
+            "https://www.agent37.com/pricing",
+        ),
+        _ => return None,
+    };
+    let needs = |vcpus| match (provider, vcpus) {
+        (CloudProviderId::Instabox, 8) => Some("$20 plan"),
+        (CloudProviderId::Boat, 8) => Some("$100 plan"),
+        (CloudProviderId::Boat, 16) => Some("$250 plan"),
+        _ => None,
+    };
+    let mut all: Vec<CloudPrice> = Vec::new();
+    let chats = sizes(provider).into_iter().map(|size| {
+        let usd = size.usd_per_hour.unwrap_or_default();
+        (size.vcpus, size.mem_mib / 1024, usd, false)
+    });
+    let runs = run_sizes(provider, false)
+        .into_iter()
+        .map(|size| (size.vcpus, size.mem_gib, size.usd_per_hour, true));
+    for (vcpus, mem_gib, usd_per_hour, runs_only) in chats.chain(runs) {
+        let id = CloudBoxSize::id_for(vcpus, mem_gib * 1024);
+        if all.iter().all(|price| price.id != id) {
+            all.push(CloudPrice {
+                id,
+                vcpus,
+                mem_mib: mem_gib * 1024,
+                label: format!("{vcpus} CPU · {mem_gib} GB"),
+                usd_per_hour,
+                runs_only,
+                needs: needs(vcpus).map(str::to_string),
+            });
+        }
+    }
+    all.sort_by_key(|price| (price.vcpus, price.mem_mib));
+    Some(CloudPrices {
+        provider: provider.clone(),
+        sizes: all,
+        plan: plan.to_string(),
+        free: free.to_string(),
+        as_of: PRICES_AS_OF.to_string(),
+        url: url.to_string(),
+    })
 }
 
 /// A provider's size by id, or its default when `id` is absent or unknown.

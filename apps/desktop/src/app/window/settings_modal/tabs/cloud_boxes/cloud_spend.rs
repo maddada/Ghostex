@@ -71,6 +71,9 @@ impl CloudBoxesTab {
         if show("cloudBoxesSpend") {
             rows.push(self.spend_row(p, cx));
         }
+        if show("cloudBoxesDailyLimit") {
+            rows.push(self.limit_row(p, window, cx));
+        }
         if show(CAP_KEY) {
             rows.push(self.cap_row(p, window, cx));
         }

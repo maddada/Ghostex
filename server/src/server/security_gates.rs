@@ -184,6 +184,13 @@ pub(crate) fn gate(
     if let Some(message) = coordinator_refusal(caller, endpoint_path, &params) {
         return Some(forbidden(endpoint_path, request_id, message));
     }
+    if endpoint_path == "/api/cloudBoxes" {
+        if let Some(message) =
+            crate::cloud_boxes::raise_refusal(&state.paths, &state.security, caller, &params)
+        {
+            return Some(forbidden(endpoint_path, request_id, &message));
+        }
+    }
     let action = sensitive_action(state, caller, endpoint_path, &params)?;
     // Only what lets someone new in asks (CDXC:Security 2026-11-10 in security/policy.rs).
     if state.security.skips_approval(caller, &action) {

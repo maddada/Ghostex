@@ -118,9 +118,11 @@ open_string_enum! {
         /// `allowed: true`, `projectSettings` with `settings`).
         CloudBoxShareLogins => "cloudBoxShareLogins",
         /// Run a project's heavy commands on the user's cloud boxes (`ghostex cloud run`, the
-        /// first time in a project; the target is the repository's folder), or raise the daily
-        /// limit of those boxes (the target is `limit`).
+        /// first time in a project; the target is the repository's folder).
         UseCloudBoxes => "useCloudBoxes",
+        /// Raise the daily limit of the boxes agents' commands run on (`ghostex cloud limit`).
+        /// gxserver makes this change itself the moment it is approved.
+        RaiseCloudLimit => "raiseCloudLimit",
         // What agents change for the user (server/src/agent_controls/)
         /// Change which agent, model and effort new threads use, or what they do when one runs low.
         ChangeThreadModels => "changeThreadModels",
@@ -228,7 +230,16 @@ pub const STILL_ASKS: &[(SensitiveAction, AsksWhen, &str)] = &[
     (
         SensitiveAction::UseCloudBoxes,
         AsksWhen::AgentAsks,
-        "An agent running a project's commands on your cloud boxes (once for each project), or raising their daily limit",
+        "An agent running a project's commands on your cloud boxes (once for each project)",
+    ),
+    /*
+    CDXC:CloudBoxes 2026-12-25 DECISION:
+    User, on the daily limit of those boxes: "Make it 20 by default and allow agent to show me a ping to change it if needed if i accept it raises". A terminal gets the card too: an agent types there as well.
+    */
+    (
+        SensitiveAction::RaiseCloudLimit,
+        AsksWhen::AgentAsks,
+        "An agent or a terminal asking to raise the daily limit of your cloud boxes",
     ),
 ];
 
@@ -308,6 +319,16 @@ pub struct ApprovalRequester {
     pub device_id: Option<String>,
 }
 
+/// One more way to say yes on a card, beside plain Approve.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApprovalChoice {
+    /// What [`ApproveApprovalParams::choice`] names.
+    pub id: String,
+    /// Its button.
+    pub label: String,
+}
+
 /// One request for the owner's approval.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -358,6 +379,16 @@ pub struct ApprovalRequest {
     /// holds its card back until then. It says nothing about who may approve. Older apps ignore it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phone_answers_until_ms: Option<u64>,
+    /// More ways to say yes than plain Approve, which always grants the least. Older apps ignore
+    /// them and show Approve alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<ApprovalChoice>,
+    /// What plain Approve's button says beside `choices`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approve_label: Option<String>,
+    /// The id of the one of `choices` the owner took; `None` for plain Approve.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decided_choice: Option<String>,
 }
 
 /// An app that words a server link's ask as one ("Let B link its agents with A?") says so when it
@@ -422,6 +453,9 @@ pub struct ApproveApprovalParams {
     /// gxservers ignore it; older apps don't send it.
     #[serde(default)]
     pub understands: Vec<String>,
+    /// The one of the request's [`ApprovalRequest::choices`] the owner took.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choice: Option<String>,
 }
 
 /// `/api/denyApprovalRequest`.
@@ -499,6 +533,12 @@ impl SensitiveAction {
     /// Both actions require a live, single-use card signed after device authentication.
     pub fn is_executor_setup(&self) -> bool {
         matches!(self, Self::InstallExecutor | Self::UseLocalExecutor)
+    }
+
+    /// gxserver makes the change itself at the owner's click, so an approval of it is never handed
+    /// to the asker to spend, and only the app or a paired phone gives it.
+    pub fn is_made_on_approval(&self) -> bool {
+        matches!(self, Self::RaiseCloudLimit)
     }
 }
 

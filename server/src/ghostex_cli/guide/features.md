@@ -10207,9 +10207,21 @@ choice in a new chat's setup bar shows once you've connected a provider
   back pictures, so nothing opens on yours. The first time an agent wants a box
   in a project, Ghostex asks you once; the answer holds for that project. Boxes
   sleep after 5 minutes without work and are deleted after 3 hours without use.
-  All of them together stop at a daily limit, $5 unless you change it with
-  `ghostex cloud limit <dollars>`. It works with Instabox, Boat and Agent 37,
-  whichever you connected.
+  It works with Instabox, Boat and Agent 37, whichever you connected.
+- **The daily limit of those boxes**: all of them together stop at $20 a day.
+  Change it in Settings > Cloud Boxes > Daily limit. An agent that needs more
+  asks you with `ghostex cloud limit <dollars> --why "<reason>"`: you get a
+  card in the Inbox and pick For today, Keep from now on, or Deny. Only you can
+  raise it, no agent or Autopilot can, and after a Deny agents can't ask again
+  for an hour.
+- **What boxes cost**: Settings > Cloud Boxes > Prices, a new chat's Cloud Box
+  pick and `ghostex cloud sizes` show each size's price per hour at Instabox,
+  Boat and Agent 37, read from their price pages on the day shown. Agent 37
+  gives a new account $5 of credit once a card is added, about a month of its
+  smallest box. `ghostex cloud spend` shows what each box cost today and in the
+  last 7 days, so you can also ask an agent "what did my boxes cost". Boat and
+  Agent 37 report the cost themselves; for Instabox it is the hours it reports
+  times its price.
 - **What a service is for**: tell Ghostex why you added a service and every
   agent that asks how to use your boxes gets your words, e.g.
   `ghostex cloud purpose instabox "heavy builds, never client work"`, or `--for
@@ -10232,7 +10244,8 @@ Related settings: `cloudBoxesEnabled` (off by default),
 15), `cloudBoxesDeleteStoppedAfterDays` (default 7),
 `cloudBoxesPhoneStartEnabled` (default off), `agentboxDefaultLocation` (where
 new agentbox threads run unless you pick another place; default `local`). CLI:
-`ghostex cloud providers`, `ghostex cloud list`, `ghostex cloud spend`,
+`ghostex cloud providers`, `ghostex cloud list`, `ghostex cloud sizes` (prices),
+`ghostex cloud spend` (this month, and each box today and over 7 days),
 `ghostex cloud run -- <command>` and `ghostex cloud look` (heavy work on a box;
 `ghostex cloud guide` explains both), `ghostex cloud runs` (boxes, latest runs
 and today's cost), `ghostex cloud limit`, `ghostex cloud projects` (which

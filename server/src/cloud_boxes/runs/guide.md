@@ -48,6 +48,8 @@ WHAT STAYS HERE
   only by the name of the branch or folder.
 
 LIMIT
-  At the daily limit the boxes stop until midnight. `ghostex cloud limit` shows it; raising it asks
-  the user. A box made some other way, with a service's key, is outside the limit, and the user has
+  At the daily limit the boxes stop until midnight. `ghostex cloud limit` shows it.
+  `ghostex cloud limit 50 --why "<reason>"` asks the user for more with a card: for today, or from
+  now on. After a no it can't be asked for an hour. `ghostex cloud spend` shows what each box cost.
+  A box made some other way, with a service's key, is outside the limit, and the user has
   not agreed to one.

@@ -189,6 +189,12 @@ impl SecurityState {
         }
     }
 
+    /// Whether `caller` can only be the owner clicking: the app's owner session or a paired phone,
+    /// and the token file only while this computer has neither, from outside a Ghostex pane.
+    pub fn makes_owner_clicks(&self, caller: &Principal) -> bool {
+        self.keeps_door(caller) && caller.is_users_own_caller()
+    }
+
     /// Keeps the one-time value the app handed over as it started gxserver (`FIRST_KEY_HANDOFF_FILE`).
     pub fn set_first_key_secret(&self, secret: &str) {
         use sha2::{Digest, Sha256};
@@ -525,6 +531,11 @@ impl SecurityState {
             // Turning Easy Connect on asks an agent once, then is remembered.
             Some(AsksWhen::AgentAsks) if action.action == SensitiveAction::EasyConnectEnable => {
                 you || self.is_remembered(EASY_CONNECT_ENABLE)
+            }
+            // Only a click in the app or on a paired phone: the token file is also what an agent's
+            // shell can read (CDXC:CloudBoxes 2026-12-25 in cloud_boxes/runs/limits.rs).
+            Some(AsksWhen::AgentAsks) if action.action.is_made_on_approval() => {
+                self.makes_owner_clicks(caller)
             }
             // What an agent changes only after the user's tap (CDXC:AgentControls 2026-12-24 in
             // agent_controls/mod.rs): one in a Ghostex pane that reads the token file is an agent.

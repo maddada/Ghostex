@@ -79,7 +79,7 @@ fn draft_picks(session: &Value) -> Option<DraftCloudBox> {
 }
 
 /// What the tray's Cloud Box segment and its picker need, read on every full tray read:
-/// `{enabled, remembered, draft, providers, snapshots, boxes, sizes, spend, agentbox}`. Each part
+/// `{enabled, remembered, draft, providers, snapshots, boxes, sizes, prices, spend, agentbox}`. Each part
 /// the registry cannot answer is left empty, so the segment still shows and explains.
 pub(crate) async fn cloud_box_facts(state: &AppState, project: &Value, session: &Value) -> Value {
     if !cloud_boxes_enabled(state) {
@@ -110,6 +110,9 @@ pub(crate) async fn cloud_box_facts(state: &AppState, project: &Value, session: 
             json!({ "action": "projectSettings", "projectId": project_id })
         ),
     );
+    let prices = sizes
+        .as_ref()
+        .map_or(Value::Null, |sizes| sizes["prices"].clone());
     let settings = part(settings, "settings");
     let remembered = settings.get("remember").and_then(Value::as_str) == Some("cloud");
     let providers = part(providers, "providers");
@@ -127,6 +130,7 @@ pub(crate) async fn cloud_box_facts(state: &AppState, project: &Value, session: 
         "snapshots": part(snapshots, "snapshots"),
         "boxes": boxes,
         "sizes": part(sizes, "sizes"),
+        "prices": prices,
         "spend": spend.unwrap_or(Value::Null),
     })
 }

@@ -330,7 +330,12 @@ pub(super) fn save_run(paths: &GxserverPaths, run: &Run) -> Answer<()> {
     Ok(())
 }
 
-pub(super) fn delete_runs_before(paths: &GxserverPaths, before_ms: i64) -> Answer<Vec<String>> {
+/// Forgets the runs that began before `before_ms` and the boxes deleted before `boxes_before_ms`.
+pub(super) fn delete_runs_before(
+    paths: &GxserverPaths,
+    before_ms: i64,
+    boxes_before_ms: i64,
+) -> Answer<Vec<String>> {
     let old: Vec<Run> = rows(
         paths,
         "SELECT rowJson FROM cloud_run_runs WHERE ended = 1 AND startedMs < ?1",
@@ -343,7 +348,7 @@ pub(super) fn delete_runs_before(paths: &GxserverPaths, before_ms: i64) -> Answe
     }
     db.execute(
         "DELETE FROM cloud_run_boxes WHERE deletedMs < ?1",
-        [before_ms],
+        [boxes_before_ms],
     )
     .map_err(sql)?;
     Ok(old.into_iter().map(|run| run.id).collect())

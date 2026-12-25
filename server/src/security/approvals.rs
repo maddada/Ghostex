@@ -11,7 +11,7 @@ use std::{
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 pub use ghostex_gx_protocol::approval::{expired_message, GONE_MESSAGE};
 use ghostex_gx_protocol::approval::{
-    ApprovalRequest, ApprovalRequester, ApprovalStatus, SensitiveAction,
+    ApprovalChoice, ApprovalRequest, ApprovalRequester, ApprovalStatus, SensitiveAction,
 };
 use rand::Rng;
 use serde::{Deserialize, Serialize};
@@ -58,6 +58,11 @@ pub struct ActionRequest {
     pub pin: Option<String>,
     /// Until when a paired phone answers this itself ([`ActionRequest::phone_answers_until`]).
     pub phone_answers_until_ms: Option<u64>,
+    /// [`ActionRequest::choices`].
+    pub choices: Vec<ApprovalChoice>,
+    pub approve_label: Option<String>,
+    /// [`ActionRequest::resume`].
+    pub resume: Option<(&'static str, Value)>,
 }
 
 impl ActionRequest {
@@ -74,7 +79,26 @@ impl ActionRequest {
             nonce: None,
             pin: None,
             phone_answers_until_ms: None,
+            choices: Vec::new(),
+            approve_label: None,
+            resume: None,
         }
+    }
+
+    /// The card's plain Approve says `approve`, and beside it stands one more way to say yes.
+    pub fn choice(mut self, approve: &str, id: &str, label: &str) -> Self {
+        self.approve_label = Some(approve.to_string());
+        self.choices.push(ApprovalChoice {
+            id: id.to_string(),
+            label: label.to_string(),
+        });
+        self
+    }
+
+    /// Kept with the request from the start, as [`ApprovalStore::attach`] does later.
+    pub fn resume(mut self, kind: &'static str, data: Value) -> Self {
+        self.resume = Some((kind, data));
+        self
     }
 
     /// A paired phone that is connecting two computers answers this one itself until `until_ms`:
@@ -386,6 +410,9 @@ impl ApprovalStore {
             decided_understanding: Vec::new(),
             pin: action.pin.clone(),
             phone_answers_until_ms: action.phone_answers_until_ms,
+            choices: action.choices.clone(),
+            approve_label: action.approve_label.clone(),
+            decided_choice: None,
         };
         let mut replaced = Vec::new();
         if replace_key.is_some() {
@@ -406,7 +433,10 @@ impl ApprovalStore {
                 requester: requester.clone(),
                 shared: action.shared,
                 replace_key,
-                resume: None,
+                resume: action.resume.as_ref().map(|(kind, data)| Resume {
+                    kind: kind.to_string(),
+                    data: data.clone(),
+                }),
                 ended: None,
             },
         );
@@ -551,11 +581,11 @@ impl ApprovalStore {
         now_ms: u64,
         own_ok: bool,
     ) -> Result<ApprovalRequest, ApprovalError> {
-        self.approve_plain_understanding(id, by, now_ms, own_ok, &[])
+        self.approve_plain_understanding(id, by, now_ms, own_ok, &[], None)
     }
 
     /// [`ApprovalStore::approve_plain_as`], noting what the approving app's card worded in its own
-    /// way (`understands`, GitHub #674's review).
+    /// way (`understands`, GitHub #674's review) and which of the card's choices was taken.
     pub fn approve_plain_understanding(
         &self,
         id: &str,
@@ -563,8 +593,9 @@ impl ApprovalStore {
         now_ms: u64,
         own_ok: bool,
         understands: &[String],
+        choice: Option<&str>,
     ) -> Result<ApprovalRequest, ApprovalError> {
-        self.decide(id, by, now_ms, own_ok, understands, None)
+        self.decide(id, by, now_ms, own_ok, understands, choice, None)
     }
 
     /// Only the live card whose signature the server verified may be approved this way.
@@ -574,9 +605,10 @@ impl ApprovalStore {
         by: &Principal,
         now_ms: u64,
     ) -> Result<ApprovalRequest, ApprovalError> {
-        self.decide(&verified.id, by, now_ms, false, &[], Some(verified))
+        self.decide(&verified.id, by, now_ms, false, &[], None, Some(verified))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn decide(
         &self,
         id: &str,
@@ -584,6 +616,7 @@ impl ApprovalStore {
         now_ms: u64,
         own_ok: bool,
         understands: &[String],
+        choice: Option<&str>,
         verified: Option<&ApprovalRequest>,
     ) -> Result<ApprovalRequest, ApprovalError> {
         let mut requests = self.lock();
@@ -605,6 +638,14 @@ impl ApprovalStore {
         }
         if stored.requester == *by && !own_ok {
             return Err(ApprovalError::OwnRequest);
+        }
+        if let Some(choice) = choice {
+            if !stored.request.choices.iter().any(|one| one.id == choice) {
+                return Err(ApprovalError::BadPayload(
+                    "This request doesn't offer that choice.".to_string(),
+                ));
+            }
+            stored.request.decided_choice = Some(choice.to_string());
         }
         stored.request.status = ApprovalStatus::Approved;
         stored.request.decided_at_ms = Some(now_ms);

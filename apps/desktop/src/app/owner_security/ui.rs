@@ -85,6 +85,9 @@ fn now_ms() -> u64 {
 
 /// The notice's title: what the person is asked to approve.
 fn approval_title(request: &ApprovalRequest) -> &'static str {
+    if request.action == SensitiveAction::RaiseCloudLimit {
+        return "Raise the cloud box limit?";
+    }
     if request.action != SensitiveAction::PairingApproveDevice {
         return "Approval needed";
     }
@@ -733,6 +736,19 @@ impl GhostexGpuiApp {
         machine_id: Option<&str>,
         cx: &mut gpui::Context<Self>,
     ) {
+        self.owner_security_decision(request, deny, machine_id, cx)
+            .detach();
+    }
+
+    /// The same, done once that computer has answered. The card's other way to say yes is picked
+    /// in the request's `decided_choice`.
+    pub(crate) fn owner_security_decision(
+        &mut self,
+        request: &ApprovalRequest,
+        deny: bool,
+        machine_id: Option<&str>,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::Task<()> {
         let transport = match machine_id {
             None => Transport::Local,
             Some(machine) => match self.gpui_remote_gxserver_request_target(machine) {
@@ -744,7 +760,7 @@ impl GhostexGpuiApp {
                         "Connect to that computer again, then approve.",
                         cx,
                     );
-                    return;
+                    return gpui::Task::ready(());
                 }
             },
         };
@@ -854,6 +870,5 @@ impl GhostexGpuiApp {
                 }
             });
         })
-        .detach();
     }
 }

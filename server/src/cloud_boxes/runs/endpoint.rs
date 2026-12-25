@@ -102,8 +102,11 @@ fn answer(
             if let Some(usd) = request.usd {
                 limits::set_daily_limit(paths, usd, request.raise).map_err(told)?;
             }
+            let limit = limits::Limit::read(paths);
             Ok(json!({
-                "limitUsd": limits::daily_limit(paths),
+                "limitUsd": limit.today(),
+                "keptUsd": limit.kept,
+                "raisedToday": limit.raised.is_some(),
                 "todayUsd": limits::spent_today(paths).map_err(told)?,
             }))
         }

@@ -282,6 +282,8 @@ pub fn resolved(state: &ChatState, facts: &Value) -> Value {
 fn money(usd: f64) -> String {
     if usd <= 0.0 {
         "$0".to_string()
+    } else if usd < 0.01 {
+        format!("${usd:.4}")
     } else if usd < 0.1 {
         format!("${usd:.3}")
     } else {
@@ -295,6 +297,25 @@ fn size_detail(size: &Value) -> String {
         Some(rate) => format!("{label} · ≈ {}/h", money(rate)),
         None => label,
     }
+}
+
+/// A service's row in gxserver's price list (`gx-cloud` `prices::price_list`).
+fn price_list(facts: &Value, provider: &str) -> Option<Value> {
+    list(facts, "prices")
+        .into_iter()
+        .find(|prices| text(prices, "provider").as_deref() == Some(provider))
+}
+
+/// "25 Dec 2026" of "2026-12-25".
+fn plain_day(iso: &str) -> Option<String> {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let mut parts = iso.split('-');
+    let year = parts.next()?;
+    let month = MONTHS.get(parts.next()?.parse::<usize>().ok()?.checked_sub(1)?)?;
+    let day = parts.next()?.parse::<u8>().ok()?;
+    Some(format!("{day} {month} {year}"))
 }
 
 fn spend_state(facts: &Value) -> (String, Option<String>) {
@@ -375,7 +396,12 @@ pub fn menu(state: &ChatState, facts: &Value, picked: &Value) -> Vec<Value> {
         rows.push(heading("Cloud Box"));
         rows.push(json!({
             "label": "Connect a provider…",
-            "description": "Boxes run on your own Instabox, Boat or Agent 37 account. Connect one in Settings.",
+            "description": match price_list(facts, "agent37").and_then(|prices| text(&prices, "free")) {
+                Some(free) => format!(
+                    "Boxes run on your own Instabox, Boat or Agent 37 account. Connect one in Settings. Agent 37: {free}"
+                ),
+                None => "Boxes run on your own Instabox, Boat or Agent 37 account. Connect one in Settings.".to_string(),
+            },
             "iconPath": "titlebar/cloud.svg",
             "command": settings_command(SETTINGS_PAGE),
         }));
@@ -444,7 +470,7 @@ pub fn menu(state: &ChatState, facts: &Value, picked: &Value) -> Vec<Value> {
             }
         }
         rows.push(separator());
-        let providers: Vec<Value> = connected_providers(facts)
+        let mut providers: Vec<Value> = connected_providers(facts)
             .into_iter()
             .filter_map(|row| {
                 let id = text(&row, "id")?;
@@ -456,13 +482,28 @@ pub fn menu(state: &ChatState, facts: &Value, picked: &Value) -> Vec<Value> {
                 }))
             })
             .collect();
+        // The free test of a service that isn't connected yet.
+        let agent37 = connected_providers(facts)
+            .iter()
+            .any(|row| text(row, "id").as_deref() == Some("agent37"));
+        if let Some(free) = price_list(facts, "agent37")
+            .filter(|_| !agent37)
+            .and_then(|prices| text(&prices, "free"))
+        {
+            providers.push(separator());
+            providers.push(json!({
+                "label": "Connect Agent 37…",
+                "description": free,
+                "command": settings_command(SETTINGS_PAGE),
+            }));
+        }
         rows.push(json!({
             "label": "Provider",
             "detail": text(picked, "providerLabel").unwrap_or_default(),
             "children": providers,
         }));
         let size_id = picked.get("size").and_then(|size| text(size, "id"));
-        let sizes: Vec<Value> = list(picked, "sizes")
+        let mut sizes: Vec<Value> = list(picked, "sizes")
             .into_iter()
             .filter_map(|size| {
                 let id = text(&size, "id")?;
@@ -479,6 +520,16 @@ pub fn menu(state: &ChatState, facts: &Value, picked: &Value) -> Vec<Value> {
             })
             .collect();
         if !sizes.is_empty() {
+            let as_of =
+                price_list(facts, &provider).and_then(|prices| plain_day(&text(&prices, "asOf")?));
+            if let Some(day) = as_of {
+                let label = text(picked, "providerLabel").unwrap_or_default();
+                sizes.push(separator());
+                sizes.push(json!({
+                    "label": format!("{label}'s prices on {day}"),
+                    "disabled": true,
+                }));
+            }
             rows.push(json!({
                 "label": "Size",
                 "detail": picked.get("size").map(size_detail).unwrap_or_default(),

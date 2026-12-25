@@ -14,6 +14,7 @@ pub(crate) fn page() -> Page {
         title: "Cloud Boxes",
         sections: vec![
             cloud_providers(),
+            cloud_prices(),
             cloud_spending(),
             cloud_lifetime(),
             cloud_box_list(),
@@ -59,12 +60,21 @@ pub(crate) fn cloud_providers() -> Section {
     )
 }
 
+pub(crate) fn cloud_prices() -> Section {
+    section(
+        "cloudPrices",
+        "Prices",
+        vec![row("cloudBoxesPrices", "Prices", "What a box costs an hour at Instabox, Boat and Agent 37 for every size, what each service's plan costs, and what a new account gets for free.")],
+    )
+}
+
 pub(crate) fn cloud_spending() -> Section {
     section(
         "cloudSpending",
         "Spending",
         vec![
             row("cloudBoxesSpend", "This month", "What your Cloud Boxes cost this month, per provider and in total. Instabox and Agent 37 count the whole account. Boat counts only Ghostex boxes."),
+            row("cloudBoxesDailyLimit", "Daily limit", "What the boxes agents run commands on (ghostex cloud run) may cost together in a day, $20 unless you change it. Everything on them stops there. An agent that needs more asks you, and only you can raise it."),
             row("cloudBoxesMonthlyCapUsd", "Monthly cap", "Ghostex warns at 80% of this many dollars a month and starts no new box at 100%. Running boxes keep running. 0 turns the cap off."),
         ],
     )

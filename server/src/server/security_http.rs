@@ -477,6 +477,9 @@ enum EnrollRefusal {
 /// this computer has an owner device (CDXC:Security 2026-11-16 in security/policy.rs).
 const DOOR_REFUSAL: &str = "Approve this in the Ghostex app on this computer or on your phone. A terminal or an agent can't approve a new device here.";
 
+/// The same for a change gxserver makes at the owner's click (`is_made_on_approval`).
+const CLICK_REFUSAL: &str = "Answer this in the Ghostex app on this computer or on your phone. A terminal or an agent can't approve it.";
+
 /// `/api/enrollOwnerKey` and `/api/enrollApproverKey`. The first key of each kind is taken on
 /// the owner's word (first owner key: the token file only; first approver key: the desktop's owner
 /// session); every later key needs an approved `addApproverKey` signed by a key already there.
@@ -938,6 +941,7 @@ fn handle(
                 key_id,
                 understands,
                 signature,
+                choice,
             } = parse(params)?;
             // A new device, a terminal's pairing code or another owner: only the door's keepers
             // (CDXC:Security 2026-11-16 in security/policy.rs).
@@ -960,6 +964,22 @@ fn handle(
                         Some(crate::audit::ApprovalRef::from(&asked)),
                     );
                     return Err(("forbidden", DOOR_REFUSAL.to_string()));
+                }
+            }
+            // The token file is also what an agent's shell can read, so a terminal can't give these.
+            let made_here = security
+                .approvals
+                .read(&id, caller, now)
+                .filter(|asked| asked.action.is_made_on_approval());
+            if let Some(asked) = &made_here {
+                if !security.makes_owner_clicks(caller) {
+                    crate::audit::record(
+                        crate::audit::Action::from_approval(asked),
+                        crate::audit::Actor::from(caller),
+                        crate::audit::Outcome::Refused(CLICK_REFUSAL.to_string()),
+                        Some(crate::audit::ApprovalRef::from(asked)),
+                    );
+                    return Err(("forbidden", CLICK_REFUSAL.to_string()));
                 }
             }
             // The proven ask to manage this computer reached gxserver with the token file the
@@ -988,6 +1008,7 @@ fn handle(
                     now,
                     own_ok,
                     &understands,
+                    choice.as_deref(),
                 )
             }
             .map_err(|error| approval_error(&error))?;
@@ -1016,6 +1037,11 @@ fn handle(
                 request: request.clone(),
                 key_id,
             });
+            if made_here.is_some() {
+                crate::cloud_boxes::raise_approved(&state.paths, security, &request)
+                    .map_err(|error| ("internalError", error))?;
+                crate::cloud_boxes::spend_changed(state);
+            }
             Ok(json!({ "request": request }))
         }
         security::APPROVALS_DENY_ENDPOINT => {
@@ -1030,6 +1056,9 @@ fn handle(
                 }
                 ghostex_gx_protocol::approval::SensitiveAction::AddApproverKey => {
                     security.note_owner_key_denial(now);
+                }
+                ghostex_gx_protocol::approval::SensitiveAction::RaiseCloudLimit => {
+                    crate::cloud_boxes::raise_denied(&state.paths);
                 }
                 _ => {}
             }
@@ -1573,6 +1602,11 @@ pub(crate) fn start_security_events(state: std::sync::Arc<AppState>) {
                         "change": change,
                         "request": request,
                     }));
+                    if request.action.is_made_on_approval() {
+                        tokio::spawn(async move {
+                            let _ = crate::inbox_list::refresh(&state).await;
+                        });
+                    }
                 }
             }
         }

@@ -87,7 +87,9 @@ impl InboxPage {
     ) -> AnyElement {
         let key = row_key(project, row);
         let saved = row["kind"] == "savedAnswer";
-        let extra = saved || row["allows"].is_object() || !text(row, "refused").is_empty();
+        // One gxserver itself carries out says what it is about in plain words, not as a command.
+        let plain = saved || row["approvalRequest"].is_object();
+        let extra = plain || row["allows"].is_object() || !text(row, "refused").is_empty();
         let height = (!extra).then_some(36.0);
         if let Some(space) = rows.space(row_name(&key), TITLE_AT, height) {
             return space;
@@ -232,8 +234,11 @@ impl InboxPage {
                     ),
             )
             .children(self.allows(row, &key, false, p, cx))
-            .when(saved, |line| {
-                let preview = short(text(row, "command")).0;
+            .when(plain, |line| {
+                let words = match short(text(row, "command")).0 {
+                    preview if preview.is_empty() => detail.to_string(),
+                    preview => format!("{detail}\n{preview}"),
+                };
                 line.child(
                     div()
                         .pl(at(55.0))
@@ -241,7 +246,7 @@ impl InboxPage {
                         .pb(at(8.0))
                         .text_size(at(COMMAND_TEXT))
                         .text_color(hsla(p.muted))
-                        .child(masked_string(format!("{detail}\n{preview}"))),
+                        .child(masked_string(words)),
                 )
             })
             .when(!refused.is_empty(), |row| {
@@ -427,8 +432,12 @@ impl InboxPage {
             .as_array()
             .filter(|_| row["multiple"] != true);
         match answers.map(Vec::as_slice) {
-            // Few enough to stand on the row: Done, or Deny and Allow.
-            Some(few @ ([_] | [_, _])) if few.len() == 1 || text(row, "kind") == "approval" => {
+            // Few enough to stand on the row: Done, or Deny and Allow, with another way to allow.
+            Some(few @ ([_] | [_, _] | [_, _, _]))
+                if few.len() == 1
+                    || (text(row, "kind") == "approval"
+                        && (few.len() == 2 || row["approvalRequest"].is_object())) =>
+            {
                 // Allow ends the row, where the other rows' one button is.
                 for (index, answer) in few.iter().enumerate().rev() {
                     let (session, row) = (session.clone(), row.clone());

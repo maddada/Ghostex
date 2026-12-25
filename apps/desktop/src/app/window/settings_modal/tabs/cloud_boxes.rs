@@ -32,7 +32,9 @@ use web_time::Instant;
 
 mod boxes;
 mod cloud_box_list;
+mod cloud_limit;
 mod cloud_logins;
+mod cloud_prices;
 mod cloud_providers;
 mod cloud_spend;
 mod cloud_state;
@@ -622,6 +624,7 @@ impl CloudBoxesTab {
 /// The Cloud Boxes sections, in page order.
 enum CloudSection {
     Providers,
+    Prices,
     Spending,
     Lifetime,
     Boxes,
@@ -659,8 +662,9 @@ impl Render for CloudBoxesTab {
             let search = search.clone();
             move |key: &str| search.row_visible(section, key)
         };
-        let cloud_sections: [(&'static str, CloudSection); 5] = [
+        let cloud_sections: [(&'static str, CloudSection); 6] = [
             ("cloudProviders", CloudSection::Providers),
+            ("cloudPrices", CloudSection::Prices),
             ("cloudSpending", CloudSection::Spending),
             ("cloudLifetime", CloudSection::Lifetime),
             ("cloudBoxList", CloudSection::Boxes),
@@ -673,6 +677,7 @@ impl Render for CloudBoxesTab {
             let show = visible(id);
             let element = match kind {
                 CloudSection::Providers => self.cloud_providers_section(&p, show, window, cx),
+                CloudSection::Prices => self.cloud_prices_section(&p, show, cx),
                 CloudSection::Spending => self.cloud_spending_section(&p, show, window, cx),
                 CloudSection::Lifetime => self.cloud_lifetime_section(&p, show, window, cx),
                 CloudSection::Boxes => self.cloud_box_list_section(&p, show, cx),
