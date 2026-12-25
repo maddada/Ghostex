@@ -2194,6 +2194,11 @@ impl Render for ReplyPopover {
             .border_1()
             .border_color(edge)
             .bg(p.menu_surface())
+            .children(crate::app::helpers::popup_window_backdrop(
+                gpui::Corners::all(px(RADIUS * s)),
+                p.menu_surface(),
+                p.light,
+            ))
             .p(px(PADDING * s))
             .font_family(p.font)
             .text_size(px(13.0 * s))

@@ -972,6 +972,8 @@ fn header_button(
     };
     div()
         .id(id)
+        .role(gpui::Role::Button)
+        .aria_label(ghostex_i18n::tr(tooltip))
         .flex_shrink_0()
         .size(px(26.0))
         .flex()

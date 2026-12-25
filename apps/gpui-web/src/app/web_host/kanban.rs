@@ -647,6 +647,11 @@ impl GhostexGpuiApp {
                         // The menus' own opaque fill: the board's glass panel colour let the
                         // controls under the menu show through its rows.
                         .bg(crate::app::helpers::titlebar_popup_menu_background())
+                        .children(crate::app::helpers::floating_glass_backdrop(
+                            gpui::Corners::all(px(8.0)),
+                            crate::app::helpers::titlebar_popup_menu_background(),
+                            crate::app::helpers::chrome_uses_light_appearance(),
+                        ))
                         .border_1()
                         .border_color(p.border_strong)
                         .font_family(p.font.clone())

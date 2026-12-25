@@ -428,15 +428,12 @@ fn find_definition<'a>(
     {
         return Ok(definition);
     }
-    let suggestions: Vec<&str> = definitions
-        .iter()
-        .filter(|definition| {
-            definition.id.to_lowercase().contains(&lowered)
-                || definition.title.to_lowercase().contains(&lowered)
-        })
-        .map(|definition| definition.id.as_str())
-        .take(8)
-        .collect();
+    let suggestions = super::look_alikes::look_alikes(
+        trimmed,
+        definitions
+            .iter()
+            .map(|definition| (definition.id.as_str(), definition.title.as_str())),
+    );
     let hint = if suggestions.is_empty() {
         "Run `ghostex settings hotkeys list` to see every id.".to_string()
     } else {

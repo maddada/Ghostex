@@ -79,6 +79,7 @@ impl NativeChatView {
             .overflow_y_scroll()
             // Clear of the thumb, which sits over the list's right edge.
             .when(has_previews, |options| options.pr(px(12.0 * s)));
+        let numbers_answer = self.number_keys_answer(window, cx);
         for (option_index, option) in question["options"]
             .as_array()
             .into_iter()
@@ -101,6 +102,7 @@ impl NativeChatView {
                     picked: selected,
                     multiple,
                     key: (option_index < 9).then(|| (option_index + 1).to_string()),
+                    key_hidden: !numbers_answer,
                     recommended: false,
                     enabled: !busy,
                     answered: false,
