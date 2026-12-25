@@ -340,7 +340,7 @@ A command that fails there is a real failure: fix it and run it again. If a box 
         label: "Agent on a box",
         icon: "titlebar/moon.svg",
         category: "work",
-        description: "The agent works there too, even while this computer is off.",
+        description: "The agent works on your cloud box too, even with this computer off.",
         preview: "cloud-agent",
         prompt: r#"Run this work on my cloud box, the agent too, so it goes on when this computer is off. Read `ghostex cloud guide` first.
 
