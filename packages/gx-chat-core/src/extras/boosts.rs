@@ -66,7 +66,9 @@
 //! User: "in the Triage boost we must show more details about the poster of the issue. right now we often dont even show who sent it!" Every Triage card opens with its poster: avatar, linked name and @login, relation to the project, prior issue count, opened and last-activity times, and the reported Ghostex version and OS.
 //! Q1441-Q1444: also a plain "what they hit" line, then under a Details fold: attachments inline, code area, effort and risk, PRs that may already fix it, duplicates, version gap, reactions, the last comment and who owes a reply, and the poster's past reports. Not reproduction status or labels.
 //! CDXC:Boosts 2026-12-25 DECISION:
-//! User, after seeing four cloud box Boosts: "I don't like that we have four, and two of them are very similar, the first two. ... I think we need just two, okay? - About running the agents on the machine and then running the heavy work on the cloud box. - About running the agent, like telling the coordinator to run the agent itself and the work on the cloud box, because maybe the PC, the machine itself that I'm working on, might not be running. You don't want the work to stop." So exactly two: `cloud-box`, and `cloud-agent` once Ghostex can start a coordinator's agent on a box. Testing in the real app, comparing two versions and long jobs are lines in the first one's prompt, never Boosts of their own. The rules and commands are in `ghostex cloud guide` (server/src/cloud_boxes/runs/guide.md).
+//! User, after seeing four cloud box Boosts: "I don't like that we have four, and two of them are very similar, the first two. ... I think we need just two, okay? - About running the agents on the machine and then running the heavy work on the cloud box. - About running the agent, like telling the coordinator to run the agent itself and the work on the cloud box, because maybe the PC, the machine itself that I'm working on, might not be running. You don't want the work to stop." So exactly two: `cloud-box`, and `cloud-agent` once Ghostex can start a coordinator's thread on a box.
+//! On their long prompts: "you are being VERY perspective on what to do and that will affect the way the user's agent does the work on the remote boxes.. please give me another live page with this toned down". So a cloud box Boost says what the user wants and what the agent can't know (the box, the commands, where their help is), never how to test, build, compare or report; what protects the user is in the command.
+//! Where the coordinator lives: "coordinator on local always on machine (warn user about this when using the boost maybe and tell him to make sure he moves the coordinator to an always on machine, this can be text inside the boost and ends up as item in the inbox of the coordinator". So the prompt asks a coordinator for that one reminder.
 //! SEE-ALSO: server/src/boosts.rs (the prompts, the user's Boosts, `/api/boosts`, the block under
 //! the message), apps/desktop/src/app/native_chat/boosts.rs (pill, menu, preview), apps/desktop/src/app/window/settings_modal/tabs/boosts.rs (Settings > Boosts),
 //! composer/trigger.rs and composer/suggestions.rs (`*`), composer/reference_pills.rs
@@ -326,14 +328,7 @@ Put everything on one Live page with Requests and Messages sections and one card
         category: "work",
         description: "The agent stays here; builds and tests run on your cloud box.",
         preview: "cloud",
-        prompt: r#"Work here as usual, but run the heavy part on my cloud box, so this computer stays free: full builds, whole test suites, benchmarks, a test copy of the app, and anything that would keep it busy for more than about a minute. Read `ghostex cloud guide` first, then use `ghostex cloud run -- <command>`. Reading, editing, git, quick checks and anything that needs a sign-in or a key stay here.
-
-- To see the result, open the real app there with `ghostex cloud look`, never on my screen: click through it and show me the pictures.
-- To compare with the version before, run both side by side, each from its own folder.
-- If a job may take more than an hour, try a short version first, then start it with `--max <minutes>` and have it write its results as it goes.
-- If you hand work to threads, put these rules in their briefs.
-
-A command that fails there is a real failure: fix it and run it again. If a box can't start, tell me why and ask before you run the heavy command here. End with what ran on the box, how long it took and what it cost."#,
+        prompt: "Work on this computer and do the heavy part, yours and your threads', on my cloud box. `ghostex cloud run -- <command>` runs a command there on this project's files as they are now, `ghostex cloud look` uses an app there and brings back pictures, and `ghostex cloud guide` has the rest. If you are a coordinator, remind me once in my Inbox to keep you on a computer that stays on.",
     },
     Boost {
         id: "ship-it",
