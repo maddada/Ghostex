@@ -55,7 +55,8 @@
     if (next !== undefined) {
       fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
       const temporary = `${settingsPath}.${process.pid}.tmp`;
-      fs.writeFileSync(temporary, next);
+      fs.writeFileSync(temporary, next, { mode: 0o600 });
+      if (existing) fs.chmodSync(temporary, existing.mode & 0o777);
       fs.renameSync(temporary, settingsPath);
     }
     fs.writeFileSync(marker, "");
