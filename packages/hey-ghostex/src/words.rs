@@ -295,6 +295,8 @@ pub struct Target {
     pub lane: Option<String>,
     /// It leads that lane, so it gets what is said about the lane.
     pub leads: bool,
+    /// The titles of its workers, which nobody talks to: it gets what is said to them.
+    pub workers: Vec<String>,
 }
 
 /// Words in a coordinator's title that nobody says to name it.
@@ -455,6 +457,20 @@ pub fn named<'a>(text: &str, targets: &'a [Target]) -> Option<&'a Target> {
     }
     if !best.is_empty() {
         return (best.len() == 1).then(|| best[0]);
+    }
+    // A worker's name, when no chat of the user's own has it.
+    let above = longest(targets, |target| {
+        let titles = target.workers.iter().map(|title| letters(title));
+        titles
+            .filter(|title| finds(&said, title).any(|at| addressed(&said[..at])))
+            .map(|title| title.len())
+            .max()
+    });
+    if above.0 > 0 {
+        return match above.1.as_slice() {
+            [only] => Some(only),
+            _ => None,
+        };
     }
     let place = |name: &str| -> Option<usize> {
         let name = letters(name);
@@ -625,6 +641,10 @@ pub fn called<'a>(text: &str, targets: &'a [Target]) -> Option<&'a Target> {
             only(coordinators.filter(|target| core(target) == said).collect())
         })
         .or_else(|| lead(&of_project))
+        .or_else(|| {
+            let has = |target: &&Target| target.workers.iter().any(|title| letters(title) == said);
+            only(targets.iter().filter(has).collect())
+        })
 }
 
 /// `text` without the name at its start, for words that are already known to follow it: a name
