@@ -3014,15 +3014,15 @@ words, and you can draw on the screen right away: circle something and it become
 numbered picture, placed in the sentence where you were. Press the arrow on the card
 to use the mouse in your apps again, and the pen to draw again. End with "over": it
 goes out as many seconds after your last word as Settings > Chat > Unsend for says (5 by
-default, and 5 while Unsend is off; 3 at the least), and "over" in the middle of a sentence
+default, and 5 while Unsend is off; a little later when this computer is busy), and "over" in the middle of a sentence
 changes nothing. The card shows where it goes and counts down; click the countdown to send
 now. Say "cancel" or press ✕ to stop. If the name was heard by mistake, the card goes away by itself after a few seconds and nothing is sent. Name a chat and your
 words and pictures go there: a chat by its name, a project (the coordinator
-that leads it gets them), or any other chat of yours with "send this to …". When you name
-none, or it isn't clear which you mean, the card asks "Who is this for?" with a list of
-your agent chats on all your computers, the running ones first and then the most recent.
-Say a name or a number, or click one. A coordinator's workers are never in it: what you
-say to a worker goes to its coordinator. While "Going to …" counts down, Change stops it
+that leads it gets them, also when the name was misheard), or any other chat of yours with "send this to …". When you name
+none, or it isn't clear which you mean, the card waits and shows a list of your agent chats
+on all your computers with its best guess picked: the ones you wrote to in the last day first, then the
+running ones and then the most recent. Say "send it" to send to the picked one, say a name or a number, or click one. A coordinator's workers are never in it: what you
+say to a worker goes to its coordinator. While "Going to …" counts down, Change (or saying "change", "wrong one" or another chat's name) stops it
 and shows the list again with your words and pictures, and Send now doesn't wait. Pausing Hey
 Ghostex or turning it off before the countdown ends stops the message too. Once it is sent
 the card goes away; it comes back only when the message couldn't be sent. To get the last

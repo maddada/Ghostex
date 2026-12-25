@@ -189,7 +189,7 @@ impl GhostexGpuiApp {
         // Talking already. While a message can still be undone or moved, a new one may start.
         let busy = self.hey_ghostex.talk.as_ref().is_some_and(|talk| {
             matches!(talk.stage, Stage::Talking | Stage::Finishing { .. })
-                || talk.recording.is_some()
+                || talk.recording.is_some() && !matches!(talk.stage, Stage::Going { .. })
         });
         if busy || !self.hey_ghostex.on {
             self.hey_ghostex.early = None;
@@ -324,6 +324,26 @@ impl GhostexGpuiApp {
         }
         self.redraw_hey_ghostex(cx);
         Some(began)
+    }
+
+    /// The name, while the card listens for "change": the listener hears no name then, so what is
+    /// being recorded goes on as the next request. The message on the card goes out in its time.
+    fn hey_ghostex_named_again(&mut self, cx: &mut Context<Self>) {
+        let recording = self
+            .hey_ghostex
+            .talk
+            .as_mut()
+            .and_then(|talk| talk.recording.take());
+        let front = front_window::describe();
+        self.hold_hey_ghostex_message(cx);
+        self.close_hey_ghostex_talk(cx);
+        self.start_hey_ghostex_stage(Stage::Talking, front, cx);
+        self.hide_hey_ghostex_tab(cx);
+        if let Some(talk) = self.hey_ghostex.talk.as_mut() {
+            talk.recording = recording;
+        }
+        self.hey_ghostex_pen(cx);
+        self.redraw_hey_ghostex(cx);
     }
 
     pub(super) fn start_hey_ghostex_stage(
@@ -529,7 +549,32 @@ impl GhostexGpuiApp {
                     self.choose_hey_ghostex_target(target, true, cx);
                 }
             }
-            Stage::Going { at, .. } if now >= *at => self.send_hey_ghostex_now(false, cx),
+            // Not while a word may be "change".
+            Stage::Going { at, .. }
+                if now >= *at
+                    && (now - talk.loud >= STILL_TALKING || now - *at >= send::HEAR_OUT) =>
+            {
+                self.send_hey_ghostex_now(false, cx)
+            }
+            Stage::Going { .. }
+                if words::after_name_as(&talk.words, &self.hey_ghostex.saved.like, true)
+                    .is_some() =>
+            {
+                return self.hey_ghostex_named_again(cx);
+            }
+            Stage::Going { message, .. } if quiet >= CHOICE_PAUSE && !talk.words.is_empty() => {
+                if words::wants_change(&talk.words) {
+                    self.undo_hey_ghostex(cx);
+                } else if words::goes_ahead(&talk.words) {
+                    self.send_hey_ghostex_now(true, cx);
+                } else if let Some(target) = words::called(&talk.words, &talk.targets)
+                    .filter(|target| target.id != message.target)
+                    .cloned()
+                {
+                    self.undo_hey_ghostex(cx);
+                    self.choose_hey_ghostex_target(target, false, cx);
+                }
+            }
             Stage::Note { until, .. } if now >= *until => self.end_hey_ghostex_talk(cx),
             Stage::Moving { until, .. } if now >= *until => self.fade_hey_ghostex_card(cx),
             Stage::Leaving { since, .. } if now - *since >= card::FADE => {

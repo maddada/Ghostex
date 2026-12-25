@@ -210,6 +210,18 @@ pub fn goes_ahead(text: &str) -> bool {
         })
 }
 
+/// Whether `text` says that the chat the message is about to go to is the wrong one, and nothing else.
+pub fn wants_change(text: &str) -> bool {
+    const NO: [&str; 6] = ["change", "wrong", "no", "stop", "wait", "undo"];
+    const WITH: [&str; 7] = ["it", "that", "the", "one", "chat", "thats", "this"];
+    let said = words(text);
+    said.iter().any(|word| NO.contains(&word.letters.as_str()))
+        && said.iter().all(|word| {
+            let word = word.letters.as_str();
+            NO.contains(&word) || WITH.contains(&word)
+        })
+}
+
 /// How many words `text` has: a circle remembers this many words had been said when it was drawn.
 pub fn count(text: &str) -> usize {
     words(text).len()

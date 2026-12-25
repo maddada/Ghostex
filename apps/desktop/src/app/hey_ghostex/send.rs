@@ -29,6 +29,8 @@ const WAIT_WITHOUT_UNSEND: Duration = Duration::from_secs(5);
 /// When the words or the chat took long: the chat's name stays on the card at least this long before
 /// the message goes there.
 const READ_WHERE: Duration = Duration::from_secs(2);
+/// A voice in the last moment holds the message back this long at the most.
+pub(super) const HEAR_OUT: Duration = Duration::from_millis(1500);
 /// A small model looks for a chat's name in the words. After this long the user picks.
 const PICK_TIMEOUT: Duration = Duration::from_secs(12);
 /// The most chats that model reads.
@@ -344,6 +346,8 @@ impl GhostexGpuiApp {
         talk.stage = Stage::Going { message, at };
         // Another width: the window is opened anew at its place.
         talk.window.close(cx);
+        // "Change", or another chat's name.
+        self.listen_for_hey_ghostex_choice();
         self.show_hey_ghostex_tab(cx);
         self.show_hey_ghostex_card(cx);
     }
