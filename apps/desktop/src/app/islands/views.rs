@@ -50,7 +50,7 @@ pub(super) fn keeps_project(mode: TitlebarMode) -> bool {
 
 impl GhostexGpuiApp {
     /// Opens a new movable pane (starting on the view picker) beside the focused island in the
-    /// strip in view: "New pane" in the sidebar and in the menu of an island's bar.
+    /// strip in view: "New pane" in the sidebar.
     pub(crate) fn islands_open_new_pane(&mut self, cx: &mut Context<Self>) {
         if !self.islands_on() {
             return;

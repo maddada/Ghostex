@@ -2,9 +2,12 @@
 
 ## Unreleased
 
+- **Pick your main computer, and all your computers can use each other.** Ghostex asks once, with one button for all of them. A computer you connect after that comes in by itself, whichever of yours you connect it to. One that had its own group comes over after you say so. Settings > Devices > Your computers has Change main computer.
 - **Menus in the browser no longer let the words behind them through.** On themes with a picture they show it blurred, as in the app. On the others they are solid.
 - **A chat keeps the record of its earlier agents** whenever its settings change.
+- **Chats stay where you put them in the browser too.** Session order is Manual from the first start, as Settings says, also on a computer where the Ghostex app never ran. Drag a chat and it stays there. If you picked another order, it stays.
 - **Ghostex Flow has Classic's sidebar, and every project its own strip.** The lanes are gone. The sidebar is the same in both windows, with your projects, groups, menus and dragging. Click a chat to open it in its project's strip, and click a project to go back to what you had open there. Every chat is still there, with its project. Closing an island never closes its chat.
+- **The three dots on a pane in Ghostex Flow hold only what belongs to the pane.** Move left, Move right, Join as a tab, Popout, and for a web page its History and address. Every pane has them now, and a right-click on its bar opens the same menu. The chat's own menu is still in the chat box.
 - **Files, Changes, the Board and Automate in Ghostex Flow stay with the strip's project.** In a worktree's chat they show the worktree, and what you commit in Changes goes there. Commit, Push and Create PR no longer take you out of Flow.
 - **Your Actions run in Ghostex Flow.** One you start with its hotkey opens as a terminal beside your chat, and starting it again restarts it there.
 - **Run in terminal in Ghostex Flow uses a terminal you have open.** The command goes to one of the project's terminals that waits at its prompt, and opens a new one only when none does. Text you left at that prompt is not run: it stays on the screen above the command, where you can copy it but no longer edit it.
@@ -33,8 +36,10 @@
 - **The pink dot goes when you answer from the Inbox or Catch up.** On a chat you had open before, it stayed until you opened that chat again.
 - **Inbox cards say what they ask.** When a finished worker closes, its last lines no longer become cards; its coordinator reads them and asks you only what is still open, in plain words with choices. Cards already made that way leave the Inbox. A question you haven't answered for a day comes back itself, with its choices or its page, and one that is answered or gone never does. Agents that write an unclear card are told how to write it better.
 - **"After your approval" work starts only on a clear yes.** After No, Skip, "Not yet" or a yes with a condition, a coordinator's work now waits on one quiet Inbox card, **Work waits for your yes**. Press **Start** there when you want it. Other answers, like picking a colour or pressing Done, start nothing.
+- **Hotkeys work in the browser.** The sidebar, Search, Commands, Settings, Rename and most others run there at the keys you set in Settings > Hotkeys. Keys a browser keeps for itself, like Ctrl+N, Ctrl+T and Ctrl+W, no longer show in its menus.
 - **When Claude is busy, Ghostex tries again within seconds.** Native chats often waited 5 or 10 minutes and showed no countdown. The card now always says when the next try comes.
 - **Automations, reminders and Spaces on the phone.** Create, edit and delete automations and Spaces there, and cancel the reminders agents set. Red and grey texts have their colors again, and the Codex logo shows on light themes.
+- **All tries of a busy agent are one line.** "Claude was busy. Ghostex tried again 5 times." stands where every try left two lines of its own. A click shows when each try failed and the agent's own words.
 - **Windows: text files stay as they were.** Files keeps a file's line ends and encoding when it saves, opens files made by PowerShell, and shows the marks beside changed lines. Text you type in PowerShell is readable on light themes, and chats use Ghostex's own font.
 - **Changes: files with a space in their name can be left out of a commit.** They had no tick box. If Git isn't installed, Changes now says so.
 - **Change Agent access from your phone.** Under Agent access, flip a computer's switch, or add or remove a computer. The change waits until you press Approve in Ghostex on one of your computers. Switches on the phone also show clearly in light and dark themes.

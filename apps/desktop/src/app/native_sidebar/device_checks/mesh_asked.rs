@@ -8,7 +8,7 @@
 //! off the card, holds it against the records this app checked itself, and signs the same record a
 //! click in Devices would. The gxserver the phone asked takes it only for that ask, once.
 //! SEE-ALSO: server/src/connected_computers/mesh/requests.rs.
-use super::mesh::{Candidate, Card, Change, Operation, look};
+use super::mesh::{Candidate, Card, Change, Done, Operation, look};
 use crate::GhostexGpuiApp;
 use crate::app::{
     helpers::gpui_remote_machine_name_from_settings, model::GpuiRemoteGxserverRequestTarget,
@@ -16,10 +16,14 @@ use crate::app::{
 };
 use ghostex_gx_protocol::approval::{ApprovalRequest, MeshChange, MeshChangeKind};
 
-const NOT_HERE: &str = "This computer can’t change your mesh. Check Settings › Devices.";
-const MOVED_ON: &str = "Your mesh changed after the phone asked. Ask again from the phone.";
+const NOT_HERE: &str = "This computer can’t change your computers. Check Settings › Devices.";
+const MOVED_ON: &str = "Your computers changed after the phone asked. Ask again from the phone.";
 const SHARED: &str =
     "Someone is using this computer’s screen from another device. Stop sharing it, then approve.";
+
+/// That computer has others of its own, so this app's own card asks next (main_card.rs).
+pub(crate) const ON_THE_CARD: &str =
+    "That computer has others of its own. Ghostex asks about them next.";
 
 /// A card's ask, with what only the app knows about the computers in it.
 pub(crate) struct AskedMeshChange {
@@ -67,7 +71,8 @@ impl AskedMeshChange {
         if hex::encode(mesh.version()) != asked.version {
             return Err(if self.machine.is_some() {
                 // The two copies may only need a moment to agree.
-                "Your mesh just changed. Try again in a minute, or ask again from the phone.".into()
+                "Your computers just changed. Try again in a minute, or ask again from the phone."
+                    .into()
             } else {
                 MOVED_ON.into()
             });
@@ -107,7 +112,7 @@ impl AskedMeshChange {
                 Operation::Remove(gone)
             }
             (MeshChangeKind::Add, Some(on)) => {
-                Operation::Add(candidate(&asked, self.connected)?, on)
+                Operation::Add(candidate(&asked, self.connected)?, on, None)
             }
             _ => return Err(NOT_HERE.into()),
         };
@@ -125,7 +130,10 @@ impl AskedMeshChange {
                 .await
                 .map_err(|error| error.to_string())?;
         }
-        change.run(op).await.map(drop)
+        match change.run(op).await? {
+            Done::Said(_) => Ok(()),
+            Done::Asks(_) => Err(ON_THE_CARD.into()),
+        }
     }
 }
 
@@ -151,6 +159,7 @@ fn candidate(
         named.ok_or("That computer has another name here. Add it in Settings › Devices.")?;
     Ok(Candidate {
         server,
+        machine: target.machine_id.clone(),
         name: asked.name.clone(),
         target: Some(target),
     })

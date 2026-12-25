@@ -126,6 +126,7 @@ fn policy_approval(
         phone_answers_until_ms: None,
         pin: action.pin.clone(),
         mesh_change: action.mesh_change.clone(),
+        asking_key: action.asking_key.clone(),
     }
 }
 
