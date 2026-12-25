@@ -56,6 +56,8 @@ pub struct ActionRequest {
     pub nonce: Option<String>,
     /// 4-character match PIN shown on both screens (CDXC:Security 2026-12-17, Q1837).
     pub pin: Option<String>,
+    /// Until when a paired phone answers this itself ([`ActionRequest::phone_answers_until`]).
+    pub phone_answers_until_ms: Option<u64>,
 }
 
 impl ActionRequest {
@@ -71,7 +73,15 @@ impl ActionRequest {
             replaces: None,
             nonce: None,
             pin: None,
+            phone_answers_until_ms: None,
         }
+    }
+
+    /// A paired phone that is connecting two computers answers this one itself until `until_ms`:
+    /// a hint for the desktop's card, never part of what is approved or by whom.
+    pub fn phone_answers_until(mut self, until_ms: Option<u64>) -> Self {
+        self.phone_answers_until_ms = until_ms;
+        self
     }
 
     /// Sets the 4-character match PIN shown on both screens.
@@ -375,6 +385,7 @@ impl ApprovalStore {
             decided_by_kind: None,
             decided_understanding: Vec::new(),
             pin: action.pin.clone(),
+            phone_answers_until_ms: action.phone_answers_until_ms,
         };
         let mut replaced = Vec::new();
         if replace_key.is_some() {

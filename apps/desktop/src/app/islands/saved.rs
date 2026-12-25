@@ -389,10 +389,26 @@ pub(super) fn rename(saved: &mut Value, old: &SessionKey, new: &SessionKey) -> b
     }
 }
 
+/// The highest number a saved pane has, in any lane.
+fn last_pane(saved: &Value) -> u64 {
+    let below = |last, one| last_pane(one).max(last);
+    match saved {
+        Value::Array(all) => all.iter().fold(0, below),
+        Value::Object(all) => {
+            let own = all.get("paneId").and_then(Value::as_u64);
+            all.values().fold(own.unwrap_or(0), below)
+        }
+        _ => 0,
+    }
+}
+
 /// The saved lanes; none in a window that never had any. What can't be read is left out. `book`
 /// learns which of the sidebar's lanes they are, and which are an earlier beta's own.
 pub(super) fn lanes_from(saved: &Value, contents: &mut Contents, book: &mut LaneBook) -> Lanes {
     let before = contents.ids();
+    // Before any lane is read: a pane that gets another number there must not get one that a later
+    // lane still has.
+    contents.view_seq = contents.view_seq.max(last_pane(saved));
     let mut open = Vec::new();
     let mut lanes = Vec::<Lane>::new();
     for from in list(saved, "lanes") {
@@ -436,7 +452,7 @@ fn old_lane(lane: &Lane, before: usize, contents: &Contents) -> Option<OldLane> 
     })
 }
 
-/// `open` is every session the lanes before it hold: one is open once.
+/// `open` is everything the lanes before it hold: one is open once.
 fn lane_from(id: LaneId, from: &Value, contents: &mut Contents, open: &mut Vec<ContentId>) -> Lane {
     let mut tabs = |tile: &Value| {
         let mut tabs = Vec::new();
@@ -447,7 +463,13 @@ fn lane_from(id: LaneId, from: &Value, contents: &mut Contents, open: &mut Vec<C
             if let (What::Session(key), Some(chat)) = (&what, empty_from(saved)) {
                 contents.empty.push((key.clone(), chat));
             }
-            let id = contents.give(what, None);
+            let mut id = contents.give(what, None);
+            // Ghostex 14.2.0 began at 1 again in every run, so it saved two panes under one number.
+            if let Some(mode) = contents.view(id).map(|view| view.mode)
+                && open.contains(&id)
+            {
+                id = contents.view_opened(mode).id;
+            }
             if let Some((from, _)) = saved.get("from").and_then(content_from) {
                 let from = contents.give(from, None);
                 contents.came_from(id, from);
@@ -550,4 +572,27 @@ fn lane_to(lane: &Lane, now: &Strip) -> Value {
         "scroll": lane.scroll,
         "columns": columns,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn two_panes_saved_under_one_number_both_come_back() {
+        let files = json!({ "view": PANE, "paneId": 1, "mode": "manage" });
+        let other = json!({ "view": PANE, "paneId": 2 });
+        let lane = |id: u64, panes: Value| json!({ "id": id, "columns": [{ "islands": [{ "chats": panes }] }] });
+        let saved = json!({ "lanes": [lane(1, json!([files, files])), lane(2, json!([other]))] });
+
+        let mut contents = Contents::default();
+        let lanes = lanes_from(&saved, &mut contents, &mut LaneBook::default());
+        let opened = contents.view_opened(None).id;
+
+        let panes = lanes.contents().filter_map(|pane| contents.view(pane.id));
+        let panes = panes.map(|view| (view.id, view.mode)).collect::<Vec<_>>();
+        let files = Some(TitlebarMode::Manage);
+        assert_eq!(panes, [(1, files), (3, files), (2, None)]);
+        assert_eq!(contents.view(opened).map(|view| view.id), Some(4));
+    }
 }
