@@ -6168,7 +6168,7 @@ version of the Projects features in Cursor and Claude Code.
 - **Start one**: click **New session** (Cmd+N) and turn on the **Coordinator**
   toggle pill in the setup bar above the message box, or choose **Coordinator**
   in a project header's chat menu (hover the (i) beside it for why it is worth
-  it) or in the sidebar main menu (☰). The new coordinator opens straight in
+  it) or in the menu of the arrow at the end of New session. The new coordinator opens straight in
   Chat View as a draft with Coordinator mode on (no separate dialog): before
   sending your first request, the setup bar lets you change its project
   (Option+O), computer (Option+M), folder or worktree (Option+W), branch
