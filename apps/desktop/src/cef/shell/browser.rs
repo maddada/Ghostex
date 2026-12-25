@@ -267,6 +267,16 @@ impl CefBrowser {
             }
             window_info
         };
+        #[cfg(target_os = "linux")]
+        struct PendingEmbedHostGuard;
+        #[cfg(target_os = "linux")]
+        impl Drop for PendingEmbedHostGuard {
+            fn drop(&mut self) {
+                platform::discard_pending_embed_host();
+            }
+        }
+        #[cfg(target_os = "linux")]
+        let _pending_embed_host_guard = (!windowless).then_some(PendingEmbedHostGuard);
         /*
         macOS `createBrowserIfNeeded` trusted-clipboard parity: only surfaces
         constructed with a trusted clipboard origin (the code-server editor)

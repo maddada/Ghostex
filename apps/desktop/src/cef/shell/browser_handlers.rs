@@ -793,17 +793,16 @@ wrap_life_span_handler! {
                 return;
             };
             site_prompts_browser_closed(browser.identifier());
+            #[cfg(target_os = "linux")]
+            forget_linux_deferred_close(browser.identifier());
             let Some(host) = browser.host() else {
                 return;
             };
             let native_view = host_view_key(&host);
             unregister_native_view_browser(native_view);
             #[cfg(target_os = "linux")]
-            {
-                forget_linux_deferred_close(browser.identifier());
-                if !is_windowless_view_key(native_view) {
-                    platform::browser_native_close_finished(native_view);
-                }
+            if !is_windowless_view_key(native_view) {
+                platform::browser_native_close_finished(native_view);
             }
         }
 

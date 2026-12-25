@@ -639,9 +639,7 @@ pub(super) fn child_window_info(
         .expect("pending CEF embed-host mutex should not be poisoned")
         .replace(host);
     if let Some(previous) = previous {
-        let (connection, _) = x11_connection();
-        let _ = connection.destroy_window(previous);
-        let _ = connection.flush();
+        destroy_embed_host_window(previous);
     }
     // The CEF window fills the embed host; the host carries the surface
     // position within the GPUI window.
@@ -685,6 +683,25 @@ pub(super) fn native_view_ptr(handle: cef::sys::cef_window_handle_t) -> *mut c_v
     handle as usize as *mut c_void
 }
 
+fn destroy_embed_host_window(host: X11Window) {
+    let (connection, _) = x11_connection();
+    let _ = connection.destroy_window(host);
+    let _ = connection.flush();
+}
+
+/// Destroys an un-adopted embed host created by `child_window_info` if browser creation returns
+/// early before `prepare_native_view_for_focus` adopts it, preventing an orphaned X11 child window
+/// from lingering or being adopted by a later popup/browser.
+pub(super) fn discard_pending_embed_host() {
+    let pending = PENDING_EMBED_HOST
+        .lock()
+        .expect("pending CEF embed-host mutex should not be poisoned")
+        .take();
+    if let Some(host) = pending {
+        destroy_embed_host_window(host);
+    }
+}
+
 pub(super) fn prepare_native_view_for_focus(native_view: *mut c_void) {
     // The macOS focus subclass exists to route AppKit first-responder and
     // command-key dispatch into the exact CEF NSView. On X11 keyboard focus
@@ -697,7 +714,11 @@ pub(super) fn prepare_native_view_for_focus(native_view: *mut c_void) {
         .lock()
         .expect("pending CEF embed-host mutex should not be poisoned")
         .take();
-    let (Some(cef_window), Some(host)) = (x11_window(native_view), pending) else {
+    let Some(host) = pending else {
+        return;
+    };
+    let Some(cef_window) = x11_window(native_view) else {
+        destroy_embed_host_window(host);
         return;
     };
     EMBED_HOST_BY_CEF_WINDOW
@@ -752,11 +773,11 @@ fn wm_protocols_atoms(connection: &RustConnection) -> Option<(u32, u32)> {
     })
 }
 
-/// Phase 1 of Linux windowed browser teardown (`linux_deferred_close.rs`): selects
-/// `SUBSTRUCTURE_NOTIFY` on `cef_window` before querying its children (eliminating any lost-wakeup
-/// window), registers those Aura child windows for `DestroyNotify` delivery on `cef-x11-focus`,
-/// and sends `WM_DELETE_WINDOW` directly to each child so `DesktopWindowTreeHostPlatform::CloseNow`
-/// completes its synchronous `DestroyCompositorFrameSink` before destroying the X11 window.
+/// Phase 1 of Linux windowed browser teardown (`linux_deferred_close.rs`): registers `cef_window`
+/// for `DestroyNotify` delivery on `cef-x11-focus` before selecting `SUBSTRUCTURE_NOTIFY` and
+/// querying its children (eliminating any lost-wakeup window), then sends `WM_DELETE_WINDOW`
+/// directly to each Aura child so `DesktopWindowTreeHostPlatform::CloseNow` completes its
+/// synchronous `DestroyCompositorFrameSink` before destroying the X11 window.
 pub(super) fn request_aura_child_close(browser_id: i32, native_view: *mut c_void) -> Vec<u32> {
     let Some(cef_window) = x11_window(native_view) else {
         return Vec::new();
@@ -767,6 +788,7 @@ pub(super) fn request_aura_child_close(browser_id: i32, native_view: *mut c_void
     let Some((wm_protocols, wm_delete_window)) = wm_protocols_atoms(connection) else {
         return Vec::new();
     };
+    pointer_focus::watch_closing_parent(cef_window, browser_id);
     let _ = connection.change_window_attributes(
         cef_window,
         &ChangeWindowAttributesAux::new().event_mask(EventMask::SUBSTRUCTURE_NOTIFY),
@@ -778,10 +800,10 @@ pub(super) fn request_aura_child_close(browser_id: i32, native_view: *mut c_void
         .map(|tree| tree.children)
         .unwrap_or_default();
     if children.is_empty() {
+        pointer_focus::forget_closing_parent(browser_id);
         return Vec::new();
     }
     for &child in &children {
-        pointer_focus::watch_closing_child(child, browser_id);
         let event = ClientMessageEvent::new(
             32,
             child,
@@ -811,7 +833,7 @@ pub(super) fn has_live_aura_children(native_view: *mut c_void) -> bool {
 }
 
 pub(super) fn forget_watched_closing_children(browser_id: i32) {
-    pointer_focus::forget_closing_children(browser_id);
+    pointer_focus::forget_closing_parent(browser_id);
 }
 
 /// Runs one CEF + glib pump step during shutdown after `invalidate_message_pump()` has stopped the

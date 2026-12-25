@@ -108,17 +108,25 @@ mod imp {
         _request_context: cef::RequestContext,
         track_host_close: bool,
     ) {
+        let Some(host) = browser.host() else {
+            return;
+        };
         let browser_id = browser.identifier();
         if track_host_close {
-            PENDING_HOST_CLOSES.with(|pending| pending.borrow_mut().insert(browser_id));
-            sync_pending_close_count();
-            let mut expire = GhostexExpireLinuxHostCloseHoldTask::new(browser_id);
-            let _ = post_delayed_task(ThreadId::UI, Some(&mut expire), HOST_CLOSE_PUMP_HOLD_MS);
+            let shutting_down = CEF_SHUTDOWN_IN_PROGRESS.load(Ordering::Acquire);
+            let should_track = if shutting_down {
+                true
+            } else {
+                let mut expire = GhostexExpireLinuxHostCloseHoldTask::new(browser_id);
+                post_delayed_task(ThreadId::UI, Some(&mut expire), HOST_CLOSE_PUMP_HOLD_MS) != 0
+            };
+            if should_track {
+                PENDING_HOST_CLOSES.with(|pending| pending.borrow_mut().insert(browser_id));
+                sync_pending_close_count();
+            }
         }
-        if let Some(host) = browser.host() {
-            host.close_browser(1);
-            platform::schedule_message_pump_work(0);
-        }
+        host.close_browser(1);
+        platform::schedule_message_pump_work(0);
     }
 
     fn finish_aura_close(browser_id: c_int, reason: &'static str) {
@@ -141,7 +149,7 @@ mod imp {
             pending.browser,
             pending._client,
             pending._request_context,
-            !CEF_SHUTDOWN_IN_PROGRESS.load(Ordering::Acquire),
+            true,
         );
     }
 
@@ -243,15 +251,18 @@ mod imp {
     /// Clears deferred-close bookkeeping once `on_before_close` runs for `browser_id`.
     pub(crate) fn forget_linux_deferred_close(browser_id: c_int) {
         let removed_aura =
-            PENDING_AURA_CLOSES.with(|pending| pending.borrow_mut().remove(&browser_id).is_some());
+            PENDING_AURA_CLOSES.with(|pending| pending.borrow_mut().remove(&browser_id));
         let removed_host =
             PENDING_HOST_CLOSES.with(|pending| pending.borrow_mut().remove(&browser_id));
-        if removed_aura {
+        if removed_aura.is_some() {
             platform::forget_watched_closing_children(browser_id);
         }
-        if removed_aura || removed_host {
+        if removed_aura.is_some() || removed_host {
             sync_pending_close_count();
         }
+        // Drop CEF handles only after all `RefCell` borrows are released and counts are synced so
+        // any re-entrant CEF destructor callback cannot hit a `BorrowMutError`.
+        drop(removed_aura);
     }
 
     /// Completes any pending Linux deferred closes cleanly before `cef::shutdown()`. GPUI's event

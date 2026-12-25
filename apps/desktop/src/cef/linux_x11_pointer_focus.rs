@@ -9,9 +9,10 @@ use x11rb::protocol::xinput::{
 };
 
 static OWNERS: Mutex<Option<HashMap<X11Window, X11Window>>> = Mutex::new(None);
-/// Aura child X11 windows undergoing two-phase close (`linux_deferred_close.rs`), mapped to their
-/// CEF browser id so `DestroyNotify` wakes phase 2 as soon as `CloseNow()` destroys them.
-static WATCHED_CLOSING_CHILDREN: Mutex<Option<HashMap<X11Window, i32>>> = Mutex::new(None);
+/// `CefWindowX11` parent windows undergoing phase-1 close (`linux_deferred_close.rs`), mapped to
+/// their CEF browser id so `SubstructureNotify` `DestroyNotify` events for any Aura child wake
+/// phase 2 without a lost-wakeup window between `QueryTree` and child registration.
+static WATCHED_CLOSING_PARENTS: Mutex<Option<HashMap<X11Window, i32>>> = Mutex::new(None);
 /// GPUI's scale for each CEF window, from `set_native_view_frame`; Chromium draws at the same scale
 /// (`append_platform_command_line_switches`), so it turns X pixels into the page's view coordinates.
 static SCALES: Mutex<Option<HashMap<X11Window, f64>>> = Mutex::new(None);
@@ -156,7 +157,10 @@ pub(super) fn install(cx: &gpui::App) {
                         continue;
                     }
                     x11rb::protocol::Event::DestroyNotify(event) => {
-                        let Some(browser_id) = take_watched_closing_child(event.window) else {
+                        if event.window == event.event {
+                            continue;
+                        }
+                        let Some(browser_id) = watched_closing_parent(event.event) else {
                             continue;
                         };
                         PointerMessage::AuraChildDestroyed {
@@ -404,28 +408,28 @@ pub(super) fn forget(owner: X11Window) {
     }
 }
 
-pub(super) fn watch_closing_child(child: X11Window, browser_id: i32) {
-    WATCHED_CLOSING_CHILDREN
+pub(super) fn watch_closing_parent(cef_window: X11Window, browser_id: i32) {
+    WATCHED_CLOSING_PARENTS
         .lock()
-        .expect("CEF closing-child registry")
+        .expect("CEF closing-parent registry")
         .get_or_insert_with(HashMap::new)
-        .insert(child, browser_id);
+        .insert(cef_window, browser_id);
 }
 
-fn take_watched_closing_child(child: X11Window) -> Option<i32> {
-    WATCHED_CLOSING_CHILDREN
+fn watched_closing_parent(cef_window: X11Window) -> Option<i32> {
+    WATCHED_CLOSING_PARENTS
         .lock()
-        .expect("CEF closing-child registry")
-        .as_mut()
-        .and_then(|children| children.remove(&child))
+        .expect("CEF closing-parent registry")
+        .as_ref()
+        .and_then(|parents| parents.get(&cef_window).copied())
 }
 
-pub(super) fn forget_closing_children(browser_id: i32) {
-    if let Some(children) = WATCHED_CLOSING_CHILDREN
+pub(super) fn forget_closing_parent(browser_id: i32) {
+    if let Some(parents) = WATCHED_CLOSING_PARENTS
         .lock()
-        .expect("CEF closing-child registry")
+        .expect("CEF closing-parent registry")
         .as_mut()
     {
-        children.retain(|_, registered_browser| *registered_browser != browser_id);
+        parents.retain(|_, registered_browser| *registered_browser != browser_id);
     }
 }
