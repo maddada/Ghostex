@@ -78,7 +78,8 @@ pub(crate) struct Islands {
     pub(super) focused: Option<ContentId>,
     /// The last island that had the focus: it is nobody's while the overview has the keyboard.
     pub(super) last_focused: Option<ContentId>,
-    /// The chat or terminal each lane had the focus on last.
+    /// The chat or terminal each lane had the focus on last, of those that count for its strip
+    /// (`islands_counts_for`).
     pub(super) last_chats: HashMap<LaneId, ContentId>,
     /// Where words from the strip on screen go (words.rs).
     pub(super) chat_in_front: Option<ContentId>,

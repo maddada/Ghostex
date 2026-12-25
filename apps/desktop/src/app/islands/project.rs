@@ -109,7 +109,8 @@ impl GhostexGpuiApp {
         let lane = stage.scene.lanes.current();
         if let Some(lane) = lane
             && let Some(focused) = lane.focused().map(|tile| tile.content().id)
-            && self.islands.contents.key(focused).is_some()
+            && let Some(session) = self.islands.contents.key(focused)
+            && self.islands_counts_for(session, lane)
         {
             self.islands.last_chats.insert(lane.id, focused);
         }
@@ -129,6 +130,13 @@ impl GhostexGpuiApp {
         self.islands_lane_project(stage.scene.lanes.current()?)
     }
 
+    /// Whether a chat or terminal open in this strip says what the strip is about: one brought here
+    /// from another project's strip doesn't.
+    fn islands_counts_for(&self, session: &SessionKey, lane: &Lane) -> bool {
+        let strip = self.islands.lanes.flow(lane.id);
+        strip.is_none_or(|strip| self.gx_store_flow_works_for(session, strip))
+    }
+
     fn islands_own_project(&self, lane: &Lane) -> Option<ProjectKey> {
         let list = self.gx_store_flow_list()?;
         let lane = list.lane(self.islands.lanes.flow(lane.id)?)?;
@@ -142,10 +150,6 @@ impl GhostexGpuiApp {
     /// A chat dragged here from another project's strip keeps working in its own project and does not count: Commit or Files beside it would be about another project than the strip's. The page the user approved for one strip per project (Q135) said of New chat, Files, VS Code and Commit "in this one". A worktree has its parent's strip, and a coordinator's threads in other projects have the coordinator's, so those chats do count (`gx_store_flow_works_for`).
     fn islands_lane_project(&self, lane: &Lane) -> Option<ProjectKey> {
         let contents = &self.islands.contents;
-        let strip = self.islands.lanes.flow(lane.id);
-        let works_here = |session: &&SessionKey| {
-            strip.is_none_or(|strip| self.gx_store_flow_works_for(session, strip))
-        };
         let here = |id: &ContentId| lane.place(*id).is_some();
         let from = lane
             .focused()
@@ -155,7 +159,7 @@ impl GhostexGpuiApp {
         let chats = last.into_iter().chain(from).filter(here).chain(open);
         let mut sessions = chats.chain(from).filter_map(|id| contents.key(id));
         sessions
-            .find(works_here)
+            .find(|session| self.islands_counts_for(session, lane))
             .map(SessionKey::project_key)
             .or_else(|| self.islands_own_project(lane))
     }
