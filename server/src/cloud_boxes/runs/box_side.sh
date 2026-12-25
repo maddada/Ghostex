@@ -8,11 +8,12 @@ W=$B/work
 J=$B/jobs
 have() { command -v "$1" >/dev/null 2>&1; }
 
+# setup <swap|->
 setup() {
   mkdir -p "$W" "$J" "$B/in" "$B/out"
   have git || { sudo -n apt-get update -qq; sudo -n apt-get install -y -qq git; } >/dev/null 2>&1
   # Builds that need a little more than the box has slow down instead of being ended.
-  if [ -z "$(tail -n +2 /proc/swaps)" ] && [ "$(free_mb)" -gt 24000 ]; then
+  if [ "$1" = swap ] && [ -z "$(tail -n +2 /proc/swaps)" ] && [ "$(free_mb)" -gt 24000 ]; then
     { sudo -n fallocate -l 8G "$B/swap" && sudo -n chmod 600 "$B/swap" && sudo -n mkswap -q "$B/swap" &&
       sudo -n swapon "$B/swap"; } >/dev/null 2>&1
   fi

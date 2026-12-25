@@ -9186,5 +9186,19 @@
  "{agent}'s service had a problem. Ghostex tried again once.": "{agent} 的服务出现问题。Ghostex 重试了 1 次。",
  "{agent}'s service had a problem. Ghostex tried again {count} times.": "{agent} 的服务出现问题。Ghostex 重试了 {count} 次。",
  "{agent} couldn't answer. Ghostex tried again once.": "{agent} 无法回答。Ghostex 重试了 1 次。",
- "{agent} couldn't answer. Ghostex tried again {count} times.": "{agent} 无法回答。Ghostex 重试了 {count} 次。"
+ "{agent} couldn't answer. Ghostex tried again {count} times.": "{agent} 无法回答。Ghostex 重试了 {count} 次。",
+ "Choose picture": "选择图片",
+ "Edit Project": "编辑项目",
+ "Found: {file}": "已找到：{file}",
+ "Letter": "字母",
+ "Look again": "重新查找",
+ "Looking for a logo in the project's folder…": "正在项目文件夹中查找徽标…",
+ "No logo found, so it shows its first letter.": "未找到徽标，因此显示首字母。",
+ "Replace picture": "更换图片",
+ "Shows the logo in the project's folder, or else its first letter.": "显示项目文件夹中的徽标，没有则显示首字母。",
+ "This kind of folder has its own icon.": "这类文件夹有自己的图标。",
+ "Could not change the icon": "无法更改图标",
+ "Could not open the project": "无法打开项目",
+ "That computer's Ghostex is too old for this. Update it, then try again.": "那台计算机上的 Ghostex 版本太旧，不支持此功能。请更新后重试。",
+ "Choose Edit Project again to retry.": "再次选择“编辑项目”即可重试。"
 }

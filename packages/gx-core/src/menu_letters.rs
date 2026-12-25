@@ -48,13 +48,9 @@ const COMMON_ACTIONS: &[(&[&str], &str)] = &[
     (&["undo"], "u"),
     (&["redo"], "r"),
     // Names, places and marks.
+    // Edit Project keeps the letter it had as Rename Project; E is Sleep's in the same menu.
     (
-        &[
-            "rename",
-            "rename project",
-            "rename group",
-            "rename worktree",
-        ],
+        &["rename", "rename group", "rename worktree", "edit project"],
         "r",
     ),
     (&["pin", "pin tab", "pin selected", "pin sessions"], "p"),
@@ -493,7 +489,7 @@ mod tests {
         ]);
         // A project's.
         all_have_their_own(&[
-            "Rename Project",
+            "Edit Project",
             "Add Worktree",
             "Copy Path",
             "Open Folder",

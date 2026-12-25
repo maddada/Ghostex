@@ -261,14 +261,14 @@ pub use crate::sidebar_menu::{
     agent_logo_svg, colored_agent_logo, folder_display_name, hover_slots, hover_strip,
     machine_workspace_menu, menu_to_json, more_menu_row_rail_key, new_session_menu,
     project_folder_menu, project_header_actions, unified_default_hover_buttons,
-    unified_delete_worktree_menu, unified_hover_buttons, without_project_rename, workspace_menu,
-    workspace_switch_target, FocusedSessionMenuAction, HeaderCommand, HoverAction, HoverSlot,
-    HoverStrip, LauncherAgent, MachineLauncher, MenuCommand, MenuGroup, MenuHost, MenuItem,
-    MenuOpenTarget, MenuSecondary, MenuSplit, SessionActions, SidebarMenus, ADD_PROJECT_ACTION,
-    ASK_FOR_PROJECT_ACTION, CLONE_PROJECT_ON_MACHINE, COLLAPSE_ALL_ICON, COMMANDS_ACTION,
-    EXPAND_ALL_ICON, MENU_PANEL_DEV_SERVERS, MENU_PANEL_EXTENSIONS, MENU_PANEL_HELP,
-    MENU_PANEL_MESSAGE_TYPE, MENU_PANEL_RESOURCES, NEW_COORDINATOR_ACTION,
-    NEW_ORCHESTRATOR_BENEFITS, SHOW_ONLY_TAGGED_LABEL, UNIFIED_TOGGLE_GROUPS_ACTION,
+    unified_delete_worktree_menu, unified_hover_buttons, workspace_menu, workspace_switch_target,
+    FocusedSessionMenuAction, HeaderCommand, HoverAction, HoverSlot, HoverStrip, LauncherAgent,
+    MachineLauncher, MenuCommand, MenuGroup, MenuHost, MenuItem, MenuOpenTarget, MenuSecondary,
+    MenuSplit, SessionActions, SidebarMenus, ADD_PROJECT_ACTION, ASK_FOR_PROJECT_ACTION,
+    CLONE_PROJECT_ON_MACHINE, COLLAPSE_ALL_ICON, COMMANDS_ACTION, EXPAND_ALL_ICON,
+    MENU_PANEL_DEV_SERVERS, MENU_PANEL_EXTENSIONS, MENU_PANEL_HELP, MENU_PANEL_MESSAGE_TYPE,
+    MENU_PANEL_RESOURCES, NEW_COORDINATOR_ACTION, NEW_ORCHESTRATOR_BENEFITS,
+    SHOW_ONLY_TAGGED_LABEL, UNIFIED_TOGGLE_GROUPS_ACTION,
 };
 /// The one session menu the sidebar row, the chat box ⋯ and the phone's menus all show, and the
 /// project menu built by the same rules (sidebar_menu/layout.rs).
@@ -300,7 +300,6 @@ pub use crate::sidebar_ui::{
     PROJECT_COLLECTIONS_STORAGE_KEY, SIDEBAR_WINDOW_SCOPE_ID,
 };
 pub use crate::sidebar_view::extension_panel;
-pub use crate::sidebar_view::project_sidebar_icon_data_url;
 pub use crate::sidebar_view::MergedProjectRow;
 pub use crate::sidebar_view::{
     armed_actions_by_session, close_project_group_is_active, close_project_successor_candidates,
@@ -353,6 +352,7 @@ pub use crate::sidebar_view::{
     open_draft_headings, project_draft_rows, project_session_rows, DraftArrival, DraftArrivals,
     DraftRow, DRAFT_ARRIVAL_WINDOW_MS, DRAFT_CLOCK_SLACK_MS, DRAFT_FOCUS_WAIT_MS,
 };
+pub use crate::sidebar_view::{project_sidebar_icon_data_url, project_sidebar_icon_tile};
 pub use crate::sidebar_view::{tag_choice, tag_choices, TagChoice};
 pub use crate::sidebar_view::{ChiefRowView, HomeHeaderView};
 pub use crate::sidebar_view::{FolderProblemCause, FolderProblemPath, FolderProblemView};

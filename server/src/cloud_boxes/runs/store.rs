@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use ghostex_gx_cloud::agentbox;
 use ghostex_gx_cloud::run_box::{RunSize, Span};
 use ghostex_gx_protocol::cloud_box::CloudProviderId;
 use rusqlite::{params, OptionalExtension};
@@ -79,7 +80,10 @@ impl RunBox {
     }
 
     pub(super) fn label(&self) -> String {
-        format!("{} {}", self.provider.label(), self.size.label())
+        match agentbox::place(&self.provider) {
+            Some(place) => format!("{} ({})", place.label(), self.size.label()),
+            None => format!("{} {}", self.provider.label(), self.size.label()),
+        }
     }
 }
 
@@ -232,7 +236,9 @@ pub(super) fn save_project(paths: &GxserverPaths, project: &AllowedProject) -> A
 pub(super) fn forget_project(paths: &GxserverPaths, key: &str) -> Answer<()> {
     open(paths)?
         .execute(
-            "DELETE FROM cloud_run_projects WHERE projectKey = ?1",
+            // And its own rows for AgentBox (`Project::with`): `agentbox:<key>`, `agentbox:<server>:<key>`.
+            "DELETE FROM cloud_run_projects WHERE projectKey = ?1
+             OR (projectKey LIKE 'agentbox:%' AND substr(projectKey, -length(?1) - 1) = ':' || ?1)",
             [key],
         )
         .map_err(sql)?;

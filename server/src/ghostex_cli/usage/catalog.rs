@@ -365,7 +365,11 @@ pub fn usage() -> String {
         ),
         format_help_command(
             "secret request --label text --reason text [--placeholder text] [--timeout-minutes N] [--ask-again]",
-            "Ask the user for a password, API key or token through a private card in this session's chat, and wait for the answer. The value never enters the chat or your context: when saved, the result names an owner-only file (kept as long as the user picked on the card: no expiry, 1 week or 1 month) to read inside the command that needs it. Use it instead of asking for a secret in chat, and for a sudo password",
+            "Ask the user for a password, API key or token through a private card in this session's chat, and wait for the answer. The value never enters the chat or your context: when saved, the result names an owner-only file (kept as long as the user picked on the card: no expiry, 1 week or 1 month) to read inside the command that needs it. The user can also write back (status \"replied\"): the card stays open, so act on their words and run the same request again to go on waiting. Use it instead of asking for a secret in chat, and for a sudo password",
+        ),
+        format_help_command(
+            "secret withdraw <request id>",
+            "Take back this session's own open secret request when it is no longer needed; its card closes everywhere",
         ),
         format_help_command(
             "grokbot [status] | connect [<url>] [--key-stdin] | notify [--kind ask|blocked|done|report|info] \"<text>\" | test | disconnect | brief | instructions",
@@ -474,6 +478,10 @@ pub fn usage() -> String {
         format_help_command(
             "rename-project (--project-id id|--path path|--name name) <new name> [--computer name] [--json]",
             "Change a project's name in Ghostex; its id, folder, sessions, history, groups, board and settings stay. The folder on disk keeps its name. A worktree is renamed with Rename Worktree in the sidebar instead",
+        ),
+        format_help_command(
+            "project-icon (--project-id id|--path path|--name name) [automatic|letter|<icon>] [--color #rrggbb] [--picture file] [--computer name] [--json]",
+            "Change the icon a project shows in Ghostex: the logo found in its folder (automatic), the first letter of its name, one of the icons of Edit Project (`project-icon --help` lists them) or a picture file. With none of these it looks for the logo again and says which file it is. Nothing in the folder changes",
         ),
         format_help_command(
             "project-folder <add|remove|main> <folder> (--project-id id|--path path|--name name) [--json]",
