@@ -45,13 +45,27 @@ const REFUSED: &[&str] = &[
     "/api/updateWorkspaceSessionGroups",
 ];
 
+/// The [`REFUSED`] ones that act on the one chat their `projectId` and `sessionId` name, which
+/// Flow's chat may make about itself.
+const ON_ONE_CHAT: &[&str] = &[
+    "/api/killSession",
+    "/api/moveSessionToProject",
+    "/api/removeSession",
+    "/api/renameRemoteSession",
+    "/api/settleSession",
+    "/api/sleepSession",
+    "/api/snoozeSession",
+    "/api/transitionSession",
+    "/api/updateSession",
+];
+
 /// The lanes are the same on every computer, and Flow changes them on its own.
 const LANES: &[&str] = &["/api/updateFlowLanes", FLOW_AGENT_ENDPOINT];
 
 const ONLY_LANES: &str = "Flow only changes the lanes. It doesn't close, rename or put away chats, and it doesn't change projects, groups or Spaces. The user can do that in the sidebar.";
 const LANES_HERE: &str = "The lanes are the same on every computer, so Flow changes them on its own. Run it again without naming another computer.";
 
-/// Why `caller` may not make this request here, when it is Flow's chat. Anything about that chat
+/// Why `caller` may not make this request here, when it is Flow's chat. What acts on that chat
 /// itself passes: that it is Flow's stays as stored (acp/approval.rs `FLOW_RUNTIME_KEYS`).
 pub(crate) fn refused_request(
     state: &AppState,
@@ -59,12 +73,19 @@ pub(crate) fn refused_request(
     path: &str,
     body: &Value,
 ) -> Option<&'static str> {
-    let Principal::Session { session_id, .. } = caller else {
+    let Principal::Session {
+        project_id,
+        session_id,
+        ..
+    } = caller
+    else {
         return None;
     };
-    let about_itself =
-        body.pointer("/params/sessionId").and_then(Value::as_str) == Some(session_id.as_str());
-    (!about_itself && REFUSED.contains(&path) && is_flow(state, caller)).then_some(ONLY_LANES)
+    let names = |key: &str, own: &str| body["params"][key].as_str() == Some(own);
+    let on_itself = ON_ONE_CHAT.contains(&path)
+        && names("projectId", project_id)
+        && names("sessionId", session_id);
+    (!on_itself && REFUSED.contains(&path) && is_flow(state, caller)).then_some(ONLY_LANES)
 }
 
 /// Why `caller` may not make this request on another computer, when it is Flow's chat.
