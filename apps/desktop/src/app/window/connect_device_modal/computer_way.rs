@@ -766,8 +766,14 @@ impl GpuiConnectDeviceWindow {
         Some(self.muted(match self.brought_in.as_ref()? {
             Ok(true) => "It can use all your computers, and they can use it.".to_string(),
             // Its own app does it: there it has others, and this computer has none.
-            Ok(false) => format!("{name} connects this computer to its others."),
-            Err(error) => format!("It can’t use your other computers yet. {error}"),
+            Ok(false) => ghostex_i18n::tr_args(
+                "{name} connects this computer to its others.",
+                &[("name", &name)],
+            ),
+            Err(error) => ghostex_i18n::tr_args(
+                "It can’t use your other computers yet. {error}",
+                &[("error", error)],
+            ),
         }))
     }
 

@@ -40,7 +40,10 @@ fn words(ask: &Ask, shown: Option<&Shown>, busy: bool) -> Option<Words> {
                 }
             };
             Words {
-                title: format!("Connect {} to your others?", new.name),
+                title: ghostex_i18n::tr_args(
+                    "Connect {name} to your others?",
+                    &[("name", &new.name)],
+                ),
                 line,
                 // The first time it can wait on that computer's own SSH login.
                 go: if busy { "Connecting…" } else { "Connect" },

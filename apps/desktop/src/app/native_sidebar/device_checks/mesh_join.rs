@@ -7,7 +7,7 @@
 //! or the card that names it (main_card.rs). gxserver also adds saved computers on its own word
 //! (`addRemoteMachine`), and a program that took it over could add its own that way, so those alone
 //! never count: they are on the card, or wait in Settings › Devices.
-use super::mesh::{Candidate, Change, Target, UNCONFIRMED, look};
+use super::mesh::{Candidate, Change, NOT_OWNER, Target, UNCONFIRMED, look};
 use super::*;
 use crate::app::{
     model::GpuiRemoteGxserverRequestTarget,
@@ -61,6 +61,27 @@ impl GhostexGpuiApp {
         cx: &mut Context<Self>,
     ) {
         Self::finish_joins(targets, true, cx);
+    }
+
+    /// `target`'s computer just let this app in: what waited for that is finished now, not at the
+    /// next connection.
+    pub(crate) fn finish_joins_once_let_in(
+        &mut self,
+        target: GpuiRemoteGxserverRequestTarget,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn(async move |this, cx| {
+            for _ in 0..20 {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                if crate::app::owner_security::signed_in(&target) {
+                    break;
+                }
+            }
+            let _ = this.update(cx, |app, cx| {
+                Self::finish_wanted_joins(app.collect_pair_remote_targets(), cx);
+            });
+        })
+        .detach();
     }
 
     /// Brings in the wanted computers that are connected. Only a click's own round
@@ -121,11 +142,25 @@ impl GhostexGpuiApp {
                     panel.shown = Some(answer);
                 }
                 // It stays wanted when it fails, and the page says why.
-                if let Some(error) = joined.iter().find_map(|j| j.done.as_ref().err()) {
-                    panel.notice = error.clone();
+                let quiet = crate::app::owner_security::NOT_OWNER_IN_BACKGROUND;
+                let mut errors = joined.iter().filter_map(|j| j.done.as_ref().err());
+                match errors.next() {
+                    // Not signed in yet, here or there: the next round, or a click, does it.
+                    Some(error)
+                        if background && (error == quiet || error.starts_with(NOT_OWNER)) => {}
+                    Some(error) => panel.notice = error.clone(),
+                    None if !joined.is_empty() => panel.notice.clear(),
+                    None => {}
                 }
                 app.connect_window_joined(&joined, cx);
-                app.main_card_joined(&joined, main.err(), cx);
+                // The card's own round says what went wrong; this one only adds what worked.
+                if background {
+                    joined.retain(|one| one.done.is_ok());
+                }
+                if !background || !joined.is_empty() {
+                    let error = main.err().filter(|_| !background);
+                    app.main_card_joined(&joined, error, background, cx);
+                }
                 cx.notify();
             });
         })

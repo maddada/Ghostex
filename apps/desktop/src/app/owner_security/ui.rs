@@ -136,7 +136,9 @@ impl GhostexGpuiApp {
                     .as_deref()
                     .and_then(|machine| self.gpui_remote_gxserver_request_target(machine))
                 {
-                    super::note_owner_key_approved(&Transport::Remote(target));
+                    super::note_owner_key_approved(&Transport::Remote(target.clone()));
+                    #[cfg(not(ghostex_web))]
+                    self.finish_joins_once_let_in(target, cx);
                     // Its requests that were notices ("Approve on …") can be approved here now.
                     self.owner_security_show_pending_requests(machine_id.clone(), cx);
                 }

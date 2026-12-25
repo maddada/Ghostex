@@ -97,6 +97,8 @@ impl GpuiMainComputerModalWindow {
             .or_else(|| state.suggested.clone());
         self.state = state;
         self.busy = busy;
+        // A line may be one or two rows high now.
+        self.fit.refit();
         cx.notify();
     }
 

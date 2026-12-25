@@ -308,7 +308,10 @@ impl GhostexGpuiApp {
             && members.len() > 2
         {
             out.push(warning(
-                format!("{}, your main computer, is offline", hub.member.end.name),
+                ghostex_i18n::tr_args(
+                    "{name}, your main computer, is offline",
+                    &[("name", &hub.member.end.name)],
+                ),
                 "Some of the others may not reach each other until it’s back.",
                 Some(self.mesh_press(
                     "Use this one",

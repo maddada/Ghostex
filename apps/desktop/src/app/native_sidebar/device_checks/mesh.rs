@@ -248,7 +248,7 @@ const CHANGED: &str = "Your computers just changed. Try again.";
 pub(super) const UNCONFIRMED: &str =
     "Answer “Are these all your computers?” in Settings › Devices first.";
 /// How gxserver's refusal starts (server/src/connected_computers/mesh/manage.rs).
-const NOT_OWNER: &str = "Only a signed-in owner";
+pub(super) const NOT_OWNER: &str = "Only a signed-in owner";
 /// `owner_security::owner_refusal`, whose next sentence speaks of pairing codes.
 const ASK_EXPIRED: &str = "The approval request expired.";
 const NOT_FROM_HERE: &str =
@@ -312,7 +312,7 @@ fn too_old(code: Option<&str>, message: &str) -> bool {
 
 /// What `name` is asked to do first when its gxserver is from before the mesh.
 pub(super) fn too_old_there(name: &str) -> String {
-    format!("Update Ghostex on {name} first.")
+    ghostex_i18n::tr_args("Update Ghostex on {name} first.", &[("name", name)])
 }
 
 /// Whether a computer's answer to "status" says it really has others in its group: one whose
@@ -343,8 +343,22 @@ fn comes_here(ours: &Value, theirs: Option<&Value>, wish: &Wanted) -> bool {
         }
 }
 
+pub(super) fn approve_there(name: &str, pin: &str) -> String {
+    ghostex_i18n::tr_args(
+        "Press Approve on {name}. PIN: {pin}",
+        &[("pin", pin), ("name", name)],
+    )
+}
+
+/// What to do while this app's ask waits on `target`'s computer, with the PIN its card shows.
+fn waiting(target: Option<&GpuiRemoteGxserverRequestTarget>, name: &str) -> Option<String> {
+    let pin = crate::app::owner_security::own_ask_words(target?)?;
+    Some(approve_there(name, &pin))
+}
+
 pub(super) async fn call(target: Target, name: &str, mut params: Value) -> Result<Value, String> {
     params["version"] = json!(1);
+    let there = target.clone();
     let elsewhere = target.is_some();
     gx_rpc_with_timeout(target, "/api/computerMesh", params, Duration::from_secs(20))
         .await
@@ -352,12 +366,17 @@ pub(super) async fn call(target: Target, name: &str, mut params: Value) -> Resul
             if too_old(e.code.as_deref(), &e.message) {
                 too_old_there(name)
             } else if let Some(approve) = crate::app::link_computers::approval_first(&e.message) {
-                approve
+                waiting(there.as_ref(), name).unwrap_or(approve)
             } else if e.message.starts_with(ASK_EXPIRED) {
-                format!("No answer on {name}. Try again.")
+                ghostex_i18n::tr_args("No answer on {name}. Try again.", &[("name", name)])
             } else if elsewhere && e.message.starts_with(NOT_OWNER) {
                 // Nobody owns that computer yet, or this app's ask is only now on its way there.
-                format!("Open Ghostex on {name} and allow this computer.")
+                waiting(there.as_ref(), name).unwrap_or_else(|| {
+                    ghostex_i18n::tr_args(
+                        "Open Ghostex on {name} and allow this computer.",
+                        &[("name", name)],
+                    )
+                })
             } else {
                 e.message
             }
@@ -617,9 +636,9 @@ impl Change {
         // Each place it never took stays in the records, and they have an end.
         if wish.tries >= MAX_TRIES {
             self.keep(wish, |_| false).await?;
-            return Err(format!(
-                "{} didn’t answer {MAX_TRIES} times. Connect it again in Settings › Devices.",
-                new.name
+            return Err(ghostex_i18n::tr_args(
+                "{name} didn’t answer {count} times. Connect it again in Settings › Devices.",
+                &[("count", &MAX_TRIES.to_string()), ("name", &new.name)],
             ));
         }
         self.keep(wish, |w| {
@@ -658,9 +677,9 @@ impl Change {
                 log::warn!("a computer that was added didn't join: {error}");
             }
         }
-        Err(format!(
-            "{} didn’t answer. It comes in by itself when it’s back.",
-            new.name
+        Err(ghostex_i18n::tr_args(
+            "{name} didn’t answer. It comes in by itself when it’s back.",
+            &[("name", &new.name)],
         ))
     }
 

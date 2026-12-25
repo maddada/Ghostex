@@ -274,6 +274,11 @@ fn is_door_call(path: &str, params: &Value) -> bool {
     }
 }
 
+/// Why a background retry didn't reach a computer this app doesn't manage. Never shown by itself:
+/// the user's own click asks there and says where to approve.
+pub(crate) const NOT_OWNER_IN_BACKGROUND: &str =
+    "Sign in as an owner in Settings › Devices to finish this.";
+
 /// The token for a call to this computer's gxserver that makes a pairing code (`openTunnel`) or
 /// approves: the owner session, opened first if needed (blocks: never on the main thread).
 /// `Some(Err)` while this app waits for its own Approve on a phone, instead of sending the call
@@ -312,9 +317,9 @@ fn door_token_for(
     }
     if is_computer_link_path(path) && params["background"] == true {
         // Reconnect retries must never open an enrollment or PIN prompt.
-        return Some(quiet_owner_session(transport).ok_or_else(|| {
-            "Sign in as an owner in Settings › Devices to finish this.".to_owned()
-        }));
+        return Some(
+            quiet_owner_session(transport).ok_or_else(|| NOT_OWNER_IN_BACKGROUND.to_owned()),
+        );
     }
     // Part of LEGACY-SHARED-KEY-SESSION: the old key's door session, for its one Approve there.
     if let Some(token) = SharedKeyDoorToken::for_transport(transport) {
@@ -1794,12 +1799,21 @@ fn enroll_owner_key(transport: &Transport, params: Value) -> Result<Value, Strin
         && (text(&refused, "error").as_deref() == Some(OWNER_APPROVAL_NEEDED_ERROR)
             || waiting_request_in(status, &body).is_some())
     {
+        // Its card is up there from now on, so the PIN to compare is known here before the try over
+        // SSH ends.
+        if let Some(request) = waiting_request_in(status, &body) {
+            note_key_words(transport, &request);
+            with_session(&key, |session| {
+                session.waiting_approval = Some(request.id.clone())
+            });
+        }
         let mut ssh_params = params.clone();
         if let Some(obj) = ssh_params.as_object_mut() {
             obj.remove("managerProof");
             obj.remove("askOwner");
         }
         if let Ok(enrolled) = handover::enroll_manager_over_ssh(&target.machine_id, &ssh_params) {
+            with_session(&key, |session| session.waiting_approval = None);
             return Ok(enrolled);
         }
     }
@@ -2040,6 +2054,57 @@ pub(crate) fn ask_to_manage(
             Ok(with_session(&key, |session| session.key_words.clone()))
         }
         Err(error) => Err(error),
+    }
+}
+
+/// Where this app's own ask to manage a connected computer stands.
+pub(crate) enum OwnAsk {
+    /// It waits for an Approve there, whose card shows these characters or words.
+    Waiting(String),
+    /// Approved, and this app is signed in there now, or refused: the next call finds out which.
+    Answered,
+}
+
+/// Whether this app has its owner session on `target`'s computer now.
+pub(crate) fn signed_in(target: &GpuiRemoteGxserverRequestTarget) -> bool {
+    with_session(&Transport::Remote(target.clone()).key(), |session| {
+        session.token.is_some()
+    })
+}
+
+/// The characters or words on the card there while this app's ask waits, without asking there.
+pub(crate) fn own_ask_words(target: &GpuiRemoteGxserverRequestTarget) -> Option<String> {
+    with_session(&Transport::Remote(target.clone()).key(), |session| {
+        session.waiting_approval.as_ref()?;
+        session.key_words.clone()
+    })
+}
+
+/// This app's ask on `target`'s computer, `None` when none waits. Never makes one.
+pub(crate) fn own_ask(target: &GpuiRemoteGxserverRequestTarget) -> Option<OwnAsk> {
+    let transport = Transport::Remote(target.clone());
+    let key = transport.key();
+    let (id, words) = with_session(&key, |session| {
+        (session.waiting_approval.clone(), session.key_words.clone())
+    });
+    match request_state(&transport, &id?) {
+        RequestState::Pending(_) | RequestState::Unknown => words.map(OwnAsk::Waiting),
+        _ => {
+            with_session(&key, |session| {
+                clear_quiet_refusal(session);
+                session.last_attempt = None;
+            });
+            // The Approve itself opens the session too ([`note_owner_key_approved`]): a call made
+            // while that runs would go without it and be refused.
+            for _ in 0..100 {
+                ensure_owner_session(&transport, true);
+                if !with_session(&key, |session| session.opening) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            Some(OwnAsk::Answered)
+        }
     }
 }
 

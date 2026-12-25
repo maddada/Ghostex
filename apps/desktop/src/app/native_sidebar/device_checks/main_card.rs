@@ -3,12 +3,14 @@
 //! isn't in with the others, once for each computer, and never brings one in without its click
 //! (CDXC:RemotePairing 2026-12-25 DECISION in mesh.rs).
 use super::mesh::{
-    Candidate, Change, Operation, Shown, Target, call, group_of, has_others, look, too_old_there,
+    Candidate, Change, Operation, Shown, Target, approve_there, call, group_of, has_others, look,
+    too_old_there,
 };
 use super::mesh_card::names;
 use super::mesh_join::Joined;
 use super::*;
 use crate::app::model::GpuiAppModalKind;
+use crate::app::owner_security::OwnAsk;
 use crate::app::owner_security::mesh_sign::Wanted;
 use crate::app::window::{
     GpuiMainComputerModalWindow, MAIN_COMPUTER_MODAL_INITIAL_HEIGHT, MAIN_COMPUTER_MODAL_WIDTH,
@@ -25,6 +27,8 @@ const SETTLES_IN: Duration = Duration::from_secs(12);
 const BRINGS_IN_WITHIN: Duration = Duration::from_secs(90);
 /// How often the card looks again while another dialog is up or another app is in front.
 const WAITS: Duration = Duration::from_secs(15);
+/// How often the open card looks whether another computer's Approve was pressed.
+const LOOKS_FOR_APPROVE: Duration = Duration::from_secs(2);
 
 /// The card's state for this run of the app.
 #[derive(Default)]
@@ -74,6 +78,10 @@ struct Found {
     fresh: bool,
     /// The user has to say the computers listed are theirs, which the button does.
     unconfirmed: Option<String>,
+    /// Computers whose Approve the card waits for, by server id.
+    waiting: Vec<String>,
+    /// Counts the clicks, so only the last one's wait goes on.
+    clicks: u32,
 }
 
 fn is_laptop(machine: &str) -> Option<bool> {
@@ -155,7 +163,10 @@ async fn find(
                     if left.is_empty() {
                         "Comes over from its own group".to_owned()
                     } else {
-                        format!("Comes over without {}", names(&left))
+                        ghostex_i18n::tr_args(
+                            "Comes over without {names}",
+                            &[("names", &names(&left))],
+                        )
                     }
                 }
                 (None, _) => "Not connected to the others yet".to_owned(),
@@ -166,6 +177,12 @@ async fn find(
                     one.laptop,
                 ));
                 continue;
+            }
+            // The app that brings it in remembers one that broke off (mesh_join.rs), so a place on the
+            // list is enough here, and nobody is asked for a PIN for it.
+            Some(Err(_)) if place(&one.server).is_some() => {
+                comes = false;
+                "Connected".to_owned()
             }
             Some(Err(_)) => "It may ask for a PIN once".to_owned(),
             None if place(&one.server).is_some() => {
@@ -216,15 +233,14 @@ async fn find(
             "Pick your main computer".to_owned(),
             match count {
                 2 => "Connect both".to_owned(),
-                count => format!("Connect all {count}"),
+                count => {
+                    ghostex_i18n::tr_args("Connect all {count}", &[("count", &count.to_string())])
+                }
             },
         )
     } else {
         (
-            match all.as_slice() {
-                [one] => format!("Connect {one} to your others?"),
-                more => format!("Connect {} to your others?", names(more)),
-            },
+            ghostex_i18n::tr_args("Connect {name} to your others?", &[("name", &names(&all))]),
             "Connect".to_owned(),
         )
     };
@@ -242,6 +258,8 @@ async fn find(
             .unconfirmed()
             .then(|| shown.mesh.as_ref().map(|mesh| mesh.id().to_owned()))
             .flatten(),
+        waiting: vec![],
+        clicks: 0,
     })
 }
 
@@ -390,9 +408,13 @@ impl GhostexGpuiApp {
     /// The card's one click: these computers are the user's, all of them come in, and this one is
     /// the main one.
     fn connect_from_main_card(&mut self, main: Option<String>, cx: &mut Context<Self>) {
-        let Some(found) = self.main_card.open.clone() else {
+        let Some(found) = self.main_card.open.as_mut() else {
             return;
         };
+        found.clicks += 1;
+        found.waiting.clear();
+        let found = found.clone();
+        self.watch_approvals(found.clicks, cx);
         let executor = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
             let wished: Result<(), String> = async {
@@ -416,18 +438,98 @@ impl GhostexGpuiApp {
             .await;
             let _ = this.update(cx, |app, cx| match wished {
                 Ok(()) => Self::finish_joins(app.collect_pair_remote_targets(), false, cx),
-                Err(error) => app.main_card_joined(&[], Some(error), cx),
+                Err(error) => app.main_card_joined(&[], Some(error), false, cx),
             });
         })
         .detach();
     }
 
+    /// A computer that never let this app in asks there first. The card shows the PIN to compare
+    /// and goes on by itself once that was approved.
+    fn watch_approvals(&mut self, click: u32, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(LOOKS_FOR_APPROVE).await;
+                let joins = this.update(cx, |app, _| {
+                    let open = app.main_card.open.as_ref();
+                    let open = open.filter(|found| found.clicks == click)?;
+                    let joins = open.joins.iter();
+                    let joins = joins.filter_map(|new| Some((new.clone(), new.target.clone()?)));
+                    Some(joins.collect::<Vec<_>>())
+                });
+                let Ok(Some(joins)) = joins else {
+                    return;
+                };
+                let asks = joins.into_iter().map(|(new, target)| {
+                    cx.background_executor().spawn(async move {
+                        let ask = crate::app::owner_security::own_ask(&target);
+                        (new, ask)
+                    })
+                });
+                let asks = futures::future::join_all(asks).await;
+                let on = this.update(cx, |app, cx| app.show_approvals(click, asks, cx));
+                if !matches!(on, Ok(true)) {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Puts the PINs on the card. `false` once its wait is over.
+    fn show_approvals(
+        &mut self,
+        click: u32,
+        asks: Vec<(Candidate, Option<OwnAsk>)>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let open = self.main_card.open.as_mut();
+        let Some(found) = open.filter(|found| found.clicks == click) else {
+            return false;
+        };
+        let (mut changed, mut answered) = (false, false);
+        for (new, ask) in asks {
+            match ask {
+                Some(OwnAsk::Waiting(pin)) => {
+                    let line = approve_there(&new.name, &pin);
+                    let mut rows = found.state.rows.iter_mut();
+                    if let Some(row) = rows.find(|row| row.server == new.server)
+                        && (row.line != line || row.failed)
+                    {
+                        (row.line, row.failed, changed) = (line, false, true);
+                    }
+                    if !found.waiting.contains(&new.server) {
+                        found.waiting.push(new.server);
+                    }
+                }
+                _ if found.waiting.contains(&new.server) => {
+                    found.waiting.retain(|server| *server != new.server);
+                    answered = true;
+                }
+                _ => {}
+            }
+        }
+        if changed {
+            let state = found.state.clone();
+            self.update_native_app_modal(
+                GpuiAppModalKind::MainComputer,
+                cx,
+                |modal: &mut GpuiMainComputerModalWindow, _, cx| modal.set_state(state, true, cx),
+            );
+        }
+        if answered {
+            Self::finish_joins(self.collect_pair_remote_targets(), false, cx);
+        }
+        true
+    }
+
     /// How the card's click went: it closes when everything that is on is in, and says why on the
-    /// computers that aren't.
+    /// computers that aren't. It stays at work while one waits for its Approve.
     pub(super) fn main_card_joined(
         &mut self,
         joined: &[Joined],
         error: Option<String>,
+        background: bool,
         cx: &mut Context<Self>,
     ) {
         let Some(found) = self.main_card.open.as_mut() else {
@@ -438,9 +540,25 @@ impl GhostexGpuiApp {
             let Some(one) = joined.iter().find(|one| one.server == row.server) else {
                 continue;
             };
-            found
-                .joins
-                .retain(|new| new.server != row.server || one.done.is_err());
+            let new = found.joins.iter().position(|new| new.server == row.server);
+            match (&one.done, new) {
+                (Ok(_), Some(at)) => {
+                    found.joins.remove(at);
+                }
+                (Err(_), Some(at)) => {
+                    let new = &found.joins[at];
+                    let target = new.target.as_ref();
+                    if let Some(pin) = target.and_then(crate::app::owner_security::own_ask_words) {
+                        row.line = approve_there(&new.name, &pin);
+                        row.failed = false;
+                        if !found.waiting.contains(&new.server) {
+                            found.waiting.push(new.server.clone());
+                        }
+                        continue;
+                    }
+                }
+                _ => {}
+            }
             row.failed = one.done.is_err();
             failed |= row.failed;
             row.line = match &one.done {
@@ -454,6 +572,17 @@ impl GhostexGpuiApp {
                 row.failed = true;
                 row.line = error;
             }
+        }
+        // What other rounds brought in is only shown; the card's own click ends it.
+        let waits = !found.waiting.is_empty() || background && !found.joins.is_empty();
+        if waits && !failed {
+            let (state, busy) = (found.state.clone(), found.clicks > 0);
+            self.update_native_app_modal(
+                GpuiAppModalKind::MainComputer,
+                cx,
+                |modal: &mut GpuiMainComputerModalWindow, _, cx| modal.set_state(state, busy, cx),
+            );
+            return;
         }
         if failed {
             found.state.go = "Try again".into();
@@ -472,8 +601,11 @@ impl GhostexGpuiApp {
         }
         let line = match away.as_slice() {
             [] => "They can all use each other now.".to_owned(),
-            [one] => format!("{one} comes in when it’s back."),
-            more => format!("{} come in when they’re back.", names(more)),
+            [one] => ghostex_i18n::tr_args("{name} comes in when it’s back.", &[("name", one)]),
+            more => ghostex_i18n::tr_args(
+                "{names} come in when they’re back.",
+                &[("names", &names(more))],
+            ),
         };
         self.dispatch_gpui_workspace_action_toast(
             "success",
