@@ -179,6 +179,20 @@ pub(crate) fn claude_open_failure(session: &Value) -> Option<OpenFailure> {
     })
 }
 
+/// The same failure as a Native chat's host reports it, which can be here before Claude has written
+/// it to the transcript.
+pub(crate) fn native_open_failure(project: &str, session: &str) -> Option<OpenFailure> {
+    let state = crate::acp::channel::channel_state(project, session)?;
+    let error = &state["lastError"];
+    if error["code"].as_str() != Some(CLAUDE_TRANSIENT_ERROR_CODE) {
+        return None;
+    }
+    Some(OpenFailure {
+        text: error["message"].as_str()?.trim().to_string(),
+        replied_at_ms: None,
+    })
+}
+
 /// What on the agent's screen keeps a try from reaching it, in the words the chat already shows
 /// for it (the notice's title, the input box's reason), or `None` when the input is free. A screen
 /// nothing can be concluded about counts as free, the way the send path fails open; a Claude panel

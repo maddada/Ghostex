@@ -1131,6 +1131,21 @@ pub(crate) fn plan_session(
         notice.kind = crate::session_chat_notice::SESSION_CHAT_NOTICE_USAGE_LIMIT.to_string();
         notice.title = "Usage limit reached".to_string();
     }
+    // CDXC:AgentProviders 2026-12-25 WHY:
+    // A Native chat's notice calls every failure it has no better name for an `agentError`, a busy or failing service included, so whether that failure got the quick tries depended on which was read first: the transcript, or a screen reading that already held the notice. Most lost, waited five minutes and showed no countdown. The words are compared because an `agentError` can also be news the failed call does not tell.
+    if provider == Provider::Claude
+        && notice.kind == crate::session_chat_notice::SESSION_CHAT_NOTICE_AGENT_ERROR
+    {
+        let told = notice.details.as_deref().map(str::trim);
+        let same = |failure: &super::api_errors::OpenFailure| told == Some(failure.text.as_str());
+        if let Some(failure) = transcript_failure
+            .clone()
+            .filter(same)
+            .or_else(|| super::api_errors::native_open_failure(pid, sid).filter(same))
+        {
+            notice = failure.notice();
+        }
+    }
     // A disabled account that disabled.rs did not act on is not retried here: the same login refuses every continuation.
     if !retryable(&notice)
         || notice.account_disabled()
