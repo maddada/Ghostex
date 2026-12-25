@@ -1496,4 +1496,8 @@ pub const GXSERVER_STORAGE_MIGRATIONS: &[Migration] = &[
         id: "0111_gbots_follow_level",
         sql: include_str!("migrations/0111_gbots_follow_level.sql"),
     },
+    Migration {
+        id: "0112_cloud_runs",
+        sql: include_str!("migrations/0112_cloud_runs.sql"),
+    },
 ];

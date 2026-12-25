@@ -77,6 +77,8 @@ export interface GxserverCloudProvider {
   connectedAt?: string;
   error?: string;
   debugOnly?: true;
+  /** What the user added the service for, in their words (`ghostex cloud purpose`). */
+  purpose?: string;
 }
 
 export interface GxserverCloudBoxSize {
@@ -312,7 +314,20 @@ export type GxserverCloudBoxesAction =
   | 'boxWorkStatus'
   | 'boxWriteBack'
   | 'pullBranch'
-  | 'cloudKit';
+  | 'cloudKit'
+  /*
+   * `ghostex cloud run` and `look` (`packages/gx-protocol/src/cloud_box/runs.rs`): only the
+   * `ghostex` CLI on this computer sends these, so their params and results are not repeated here.
+   */
+  | 'runStart'
+  | 'runRead'
+  | 'runStop'
+  | 'runs'
+  | 'runDrop'
+  | 'runLimit'
+  | 'runGuide'
+  | 'runProject'
+  | 'runPurpose';
 
 export const GXSERVER_CLOUD_BOXES_ERROR_CODES = {
   capReached: 'cloudCapReached',

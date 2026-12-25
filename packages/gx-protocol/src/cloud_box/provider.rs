@@ -41,6 +41,9 @@ pub struct CloudProvider {
     /// ISO-8601.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connected_at: Option<String>,
+    /// What the user added the key for, in their words; agents read it (`ghostex cloud guide`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub purpose: Option<String>,
     /// The last failure (a rejected key, an expired refresh token).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,

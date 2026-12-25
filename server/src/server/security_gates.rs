@@ -1144,6 +1144,7 @@ fn sensitive_action(
             input_action(state, caller, endpoint_path, params)
         }
         "/api/interruptSessionChat" => interrupt_action(state, caller, params),
+        "/api/cloudBoxes" => crate::cloud_boxes::run_approval_for(&state.paths, params),
         "/api/setCoordinatorSettings"
         | "/api/setCoordinatorSetup"
         | "/api/copyCoordinatorSettings"
