@@ -642,16 +642,26 @@ impl AccountUsagePanel {
             .into_any_element()
     }
 
+    /// Asks the app to give the popup `height`. Drawn inside the main window, it asks once the
+    /// current update is over: until then this panel holds the window the app has to measure.
+    fn ask_for_height(&self, height: f32, window: &Window, cx: &mut gpui::Context<Self>) {
+        let (id, app) = (self.id, self.main_app.clone());
+        if crate::app::titlebar::in_window_popup::drawn_in_main_window(window) {
+            cx.defer(move |cx| {
+                let _ = app.update(cx, |app, cx| app.fit_account_usage_popup(id, height, cx));
+            });
+        } else {
+            let _ = app.update(cx, |app, cx| app.fit_account_usage_popup(id, height, cx));
+        }
+    }
+
     /// Asks the main window to fit the popup to `height` once it changes, and shows the popup
     /// once it has its first measured size.
     ///
     /// CDXC:AgentProviders 2026-11-11 DECISION:
     /// User: opening a usage popup is "also jerky. wish it would fade in smoother please and not adjust size after appearing". The popup opens drawn transparent, without glass, at its estimated size; once its content is laid out and the window moved to the measured size, it fades in on the next frame, so it is never seen at one size and then another.
     fn fit(&mut self, height: f32, window: &mut Window, cx: &mut gpui::Context<Self>) {
-        let id = self.id;
-        let _ = self.main_app.update(cx, |app, cx| {
-            app.fit_account_usage_popup(id, height, cx);
-        });
+        self.ask_for_height(height, window, cx);
         if self.revealed || self.reveal.is_some() {
             return;
         }
@@ -659,7 +669,6 @@ impl AccountUsagePanel {
         // The popup is found by the app's own handle to it, never by a window this callback was
         // handed: the user's trace showed the main window faded instead (CDXC:AgentProviders
         // 2026-11-11 in GpuiAppToastWindowChrome.m).
-        let _ = window;
         self.reveal = Some(cx.spawn(async move |this, cx| {
             let _ = this.update(cx, |panel, cx| {
                 panel.revealed = true;
@@ -746,10 +755,7 @@ impl Render for AccountUsagePanel {
                 + self.fold_natural.get() * self.resets_fold.fraction();
             if (self.reported_height.get() - target).abs() > 0.5 {
                 self.reported_height.set(target);
-                let id = self.id;
-                let _ = self.main_app.update(cx, |app, cx| {
-                    app.fit_account_usage_popup(id, target, cx);
-                });
+                self.ask_for_height(target, window, cx);
             }
             window.request_animation_frame();
         }
@@ -806,7 +812,11 @@ impl Render for AccountUsagePanel {
                         // "reported", so nothing asked again. The popup's real height is compared
                         // too; fitting to an unchanged frame is a no-op, so a popup capped by the
                         // window settles instead of looping.
-                        let actual = window.viewport_size().height.as_f32();
+                        let actual =
+                            crate::app::titlebar::in_window_popup::titlebar_popup_viewport_height(
+                                window,
+                            )
+                            .as_f32();
                         if (reported.get() - height).abs() > 0.5 || (actual - height).abs() > 0.5 {
                             reported.set(height);
                             let panel = panel.clone();
