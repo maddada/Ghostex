@@ -391,9 +391,10 @@ impl GhostexGpuiApp {
                 self.open_docs_file_in_code_view(path, cx)
             }
             ManageFilesBridgeSideEffect::AddToSessionContext(prompt) => {
-                let none = match self.islands_on() {
-                    true => crate::app::docs_annotation_feedback::NO_CHAT_IN_FRONT,
-                    false => "No active agent session is available.",
+                use crate::app::docs_annotation_feedback::{NO_CHAT_IN_FRONT, TERMINAL_NOT_READY};
+                let (none, refused) = match self.islands_on() {
+                    true => (NO_CHAT_IN_FRONT, TERMINAL_NOT_READY),
+                    false => ["No active agent session is available."; 2].into(),
                 };
                 let session_id = self
                     .manage_session_context_target_session_id()
@@ -403,7 +404,7 @@ impl GhostexGpuiApp {
                 {
                     Ok(())
                 } else {
-                    Err(none.to_string())
+                    Err(refused.to_string())
                 }
             }
         }

@@ -214,7 +214,7 @@ impl GhostexGpuiApp {
                         self.dispatch_manage_files_answer(&page, &response.to_string(), cx);
                     } else if action == "annotationSendTarget" {
                         let response =
-                            self.docs_annotation_send_target_response(&action, &request_id);
+                            self.docs_annotation_send_target_response(&action, &request_id, cx);
                         self.dispatch_manage_files_answer(&page, &response.to_string(), cx);
                     } else {
                         let content =

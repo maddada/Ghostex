@@ -4,13 +4,20 @@
 //! CDXC:Islands 2026-12-25 WHY:
 //! Both asked for the chat last clicked in Classic, which is behind Flow and can be another one, even of another project, so the words waited in a chat nobody saw. In Flow they go to the chat the user is in or was in last in the strip on screen, as long as it works in the project the strip's views show; else to the one the page or view was opened from, else to the nearest on screen. A chat that is out of sight and that the user was not in is never picked: with none left the caller says so.
 
-use ghostex_gx_core::ProjectKey;
-use ghostex_islands_core::{ContentId, Lane};
-use gpui::Context;
+use ghostex_gx_core::{ProjectKey, SessionKey};
+use ghostex_islands_core::{ContentId, ContentKind, Lane};
+use gpui::{App, Context};
 
 use super::chats::{content_id, shell_id};
 use super::stage::IslandsStage;
 use crate::{GhostexGpuiApp, TerminalSessionId};
+
+/// What takes the words that go to an island.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum IslandWords {
+    Chat,
+    Terminal,
+}
 
 impl GhostexGpuiApp {
     /// The chat, or the agent in a terminal, that words from this strip go to.
@@ -44,21 +51,32 @@ impl GhostexGpuiApp {
         })
     }
 
-    /// Where the session of `shell` is in the window's layout on screen: a file opened from a chat in
-    /// Classic keeps that chat when the window goes to Flow, and the other way round.
-    pub(crate) fn session_on_show(&self, shell: TerminalSessionId) -> Option<TerminalSessionId> {
-        if self.is_island_shell_session(shell) == self.islands_on() {
-            return Some(shell);
-        }
-        let session = self.workspace_terminal_session_key(shell)?;
+    /// Where `session` is in the window's layout on screen. A file or page keeps the session it was
+    /// opened from by its key, because Classic's numbers start again in every project.
+    pub(crate) fn session_on_show(&self, session: &SessionKey) -> Option<TerminalSessionId> {
         match self.islands_on() {
-            true => self.island_shell_session(&session),
-            false => self.session_popup_shell_session(&session),
+            true => self.island_shell_session(session),
+            false => self.session_popup_shell_session(session),
         }
     }
 
-    /// Adds `text` to what is written in the chat box of an island, or pastes it into its terminal.
-    /// `reveal` goes to the island. False when nothing there can take it.
+    /// What takes words in an island, also one whose terminal is not attached. `None` when it is not
+    /// open.
+    pub(crate) fn island_takes_words(
+        &self,
+        shell: TerminalSessionId,
+        cx: &App,
+    ) -> Option<IslandWords> {
+        match self.island_content(content_id(shell)?, cx)?.kind {
+            ContentKind::Chat => Some(IslandWords::Chat),
+            ContentKind::Terminal => Some(IslandWords::Terminal),
+            _ => None,
+        }
+    }
+
+    /// Adds `text` to what is written in the chat box of an island, or pastes it into its terminal,
+    /// which is attached again when it was let go. `reveal` goes to the island, also when its
+    /// terminal can't take the words yet. False when nothing there took them.
     pub(crate) fn add_words_to_island(
         &mut self,
         shell: TerminalSessionId,
@@ -69,22 +87,24 @@ impl GhostexGpuiApp {
         if self.island_agent_icon(shell).is_none() {
             return false;
         }
-        if self.island_shows_terminal(shell) {
-            let terminal = self.island_terminal_record(shell);
-            let Some(view) = terminal.map(|terminal| terminal.view.clone()) else {
-                return false;
-            };
-            if !view.update(cx, |view, cx| view.paste_text(text, cx)) {
-                return false;
+        let taken = match self.island_takes_words(shell, cx) {
+            Some(IslandWords::Chat) => {
+                self.append_to_session_chat_composer(shell, text, cx);
+                true
             }
-        } else {
-            self.append_to_session_chat_composer(shell, text, cx);
-        }
+            Some(IslandWords::Terminal) => {
+                self.attach_island_terminal_again(shell, cx);
+                let terminal = self.island_terminal_record(shell);
+                let view = terminal.map(|terminal| terminal.view.clone());
+                view.is_some_and(|view| view.update(cx, |view, cx| view.paste_text(text, cx)))
+            }
+            None => false,
+        };
         if reveal {
             self.go_to_island(shell, cx);
         }
         cx.notify();
-        true
+        taken
     }
 
     fn go_to_island(&mut self, shell: TerminalSessionId, cx: &mut Context<Self>) -> Option<()> {

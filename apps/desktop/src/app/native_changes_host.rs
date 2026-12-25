@@ -211,7 +211,7 @@ impl GhostexGpuiApp {
             ChangesRequest::Comment { text, pill, done } => {
                 // The comment goes where Files annotations go: the session last clicked in the
                 // sidebar for this project, its chat composer or its terminal, else the clipboard.
-                let target = self.docs_annotation_feedback_target();
+                let target = self.docs_annotation_feedback_target(cx);
                 self.deliver_docs_annotation_feedback_as(
                     text,
                     Some(pill),
