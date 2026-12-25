@@ -235,6 +235,8 @@ pub struct PanelsState {
     /// What the last Seen, Dismiss or Clear Inbox press cleared, kept for its Undo toast so Undo
     /// brings back exactly those (`extras::actions`, `MarkAllInboxRead`).
     pub last_mark_all_read: Option<MarkAllReadUndo>,
+    /// Pings' Dismiss all while it waits out its Undo (`extras::inbox_dismiss_all`).
+    pub inbox_dismiss_all: Option<crate::extras::inbox_dismiss_all::DismissAll>,
     /// The Autopilot pill's save in flight, and what it showed before it flipped
     /// (`extras::autopilot`).
     pub autopilot_request: Option<(u64, Option<serde_json::Value>)>,
@@ -310,6 +312,7 @@ impl Default for PanelsState {
             board_focus: None,
             board_focus_group: None,
             last_mark_all_read: None,
+            inbox_dismiss_all: None,
             autopilot_request: None,
             collab_requests: Vec::new(),
             collab_typing_at: 0.0,
@@ -515,6 +518,9 @@ pub struct SearchState {
     /// A walk back through older history for the next match older than the loaded ones
     /// (`extras/search.rs`), one page per settle.
     pub seek: Option<SearchSeek>,
+    /// The message a search result named: Find goes to its words, paging older history in until it
+    /// is loaded, instead of to the newest match.
+    pub target: Option<String>,
 }
 
 /// Find paging older history in until a match turns up older than the loaded ones.

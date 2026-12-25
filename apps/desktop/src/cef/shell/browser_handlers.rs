@@ -756,10 +756,17 @@ wrap_life_span_handler! {
                 handler(BrowserPageMetadataEvent::CloseRequested);
             }
             // CEF's Linux CloseHostWindow sends WM_DELETE_WINDOW to its own
-            // CefWindowX11, not the GPUI ancestor. Let that native close tear
-            // down Chromium's compositor before removing our embed host.
+            // CefWindowX11, not the GPUI ancestor. Hold DoClose while phase 1 of
+            // `linux_deferred_close` is still closing Aura's child window so a
+            // duplicate close cannot trigger CefWindowX11::Close() early and
+            // destroy the GLX drawable out from under the GPU process.
             #[cfg(target_os = "linux")]
-            if self.app_initiated_close.get() || self.register_created_native_view {
+            if (self.app_initiated_close.get()
+                && !is_linux_deferred_close_pending(
+                    browser.as_ref().map(|browser| browser.identifier()),
+                ))
+                || self.register_created_native_view
+            {
                 return 0;
             }
             1
@@ -786,6 +793,8 @@ wrap_life_span_handler! {
                 return;
             };
             site_prompts_browser_closed(browser.identifier());
+            #[cfg(target_os = "linux")]
+            forget_linux_deferred_close(browser.identifier());
             let Some(host) = browser.host() else {
                 return;
             };
@@ -893,6 +902,20 @@ wrap_display_handler! {
                 return 0;
             };
             view.set_cursor(cursor_style_for(type_));
+            1
+        }
+
+        // A windowed page's view shows its own tooltips; a windowless one's are the element's
+        // (app/element/page_tooltip.rs).
+        fn on_tooltip(
+            &self,
+            _browser: Option<&mut cef::Browser>,
+            text: Option<&mut CefString>,
+        ) -> c_int {
+            let Some(view) = self.view.as_ref() else {
+                return 0;
+            };
+            view.set_tooltip(text.map(|text| text.to_string()));
             1
         }
 

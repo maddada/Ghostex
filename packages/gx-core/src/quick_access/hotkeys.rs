@@ -1,5 +1,5 @@
-//! `normalizeghostexHotkeySettings`: the user's hotkey map resolved against the defaults, the
-//! retired defaults and the reserved chords.
+//! `normalizeghostexHotkeySettings`: the user's hotkey map resolved against the defaults and the
+//! retired defaults.
 
 use std::collections::BTreeMap;
 
@@ -7,13 +7,6 @@ use serde_json::Value;
 
 use super::text::{normalize_hotkey_text, HotkeyPlatform};
 use crate::sidebar_view::text::js_trim;
-
-/// `GHOSTEX_RESERVED_HOTKEY_CHORDS`: the terminal owns Cmd+K on macOS only.
-fn is_reserved(value: &str, platform: HotkeyPlatform) -> bool {
-    let normalized = normalize_hotkey_text(value);
-    let opening = normalized.split(' ').next().unwrap_or("");
-    platform == HotkeyPlatform::Mac && !opening.is_empty() && opening == "cmd+k"
-}
 
 /// Every hotkey id resolved to the chord it runs on, `""` for one the user unassigned.
 pub(crate) fn normalize_hotkey_settings(
@@ -44,7 +37,7 @@ pub(crate) fn normalize_hotkey_settings(
             let mac_default_elsewhere = platform != HotkeyPlatform::Mac
                 && definition.windows_linux_default_key.is_some()
                 && hotkey == definition.default_key;
-            let chord = if retired || mac_default_elsewhere || is_reserved(&hotkey, platform) {
+            let chord = if retired || mac_default_elsewhere {
                 platform_default.to_string()
             } else {
                 hotkey

@@ -25,6 +25,10 @@ pub const OMP_APPROVAL_TAKES_NO_KEYS: &str =
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SessionChatSendStep {
     RetryCodexConversation,
+    /// Stop this job unless the terminal waits at its shell's prompt (zmx/shell_prompt.rs).
+    GuardShellPrompt {
+        asked: Instant,
+    },
     DriveCodexAsyncQuestion(crate::session_chat_codex_async_answer::AsyncAnswer),
     /// Stop this interrupt job if Escape would open Codex's message-editing pager.
     GuardCodexInterrupt,

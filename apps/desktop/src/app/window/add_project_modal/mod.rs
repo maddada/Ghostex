@@ -1,6 +1,6 @@
 //! Native GPUI Add Project picker: a folder window with a sidebar of places and computers, one
 //! path field, the folders in columns with a preview of the picked folder, Suggested
-//! repositories, New folder (named in place), New project and Clone a repo (side panels), and
+//! repositories, New folder (named in place), New project, Clone a repo and Ask an agent (side panels), and
 //! the notices (inside a repository, Create & Add, folder access, errors).
 //!
 //! CDXC:AddProject 2026-11-21 DECISION:
@@ -9,6 +9,7 @@
 //!
 //! The view depends only on gpui, gpui-component, `native_modal_kit/` and the crate-root
 //! `ui_fonts` module, so the preview binary can include it with `#[path]`.
+mod ask_agent;
 mod copy;
 mod derive;
 mod input;

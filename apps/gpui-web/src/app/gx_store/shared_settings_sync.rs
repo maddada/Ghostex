@@ -3,8 +3,6 @@
 //! handed to what the desktop refreshes after its own settings poll
 //! (sidebar_dispatch/runtime_settings_and_host_messages.rs): the theme colours, the fonts, the HUD
 //! and every window. The chats pick the change up on their host's own settings pass (gx_chat/world.rs).
-use std::collections::HashSet;
-
 use gpui::Action as _;
 use serde_json::{Map, Value, json};
 
@@ -14,93 +12,78 @@ use crate::app::hotkeys::{
     gpui_normal_hotkey_key_in, gpui_runtime_key_binding, gpui_runtime_keystroke_parses,
     gpui_terminal_hotkey_key_in,
 };
+use crate::app::web_host::hotkeys::{WEB_HOTKEY_ACTION_IDS, web_chord_reaches_page};
 
-/// Configured hotkey action ids the browser build binds and dispatches through
-/// `RunConfiguredGhostexHotkey`. Binding only the web-supported actions avoids stealing browser
-/// shortcuts for desktop-only commands.
-const WEB_CONFIGURED_HOTKEY_ACTION_IDS: &[&str] = &[
-    "reopenClosedSession",
-    "pinFocusedSession",
-    "snoozeFocusedSession",
-    "parkFocusedSession",
-    "copyFocusedSessionLink",
-    "toggleViewPanel",
-    "switchKanbanView",
-    "switchChangesView",
-];
+/// The page's hotkeys (`web_host/hotkeys.rs`) as `snapshot` sets them, each as `(action id,
+/// keystroke, key context)`: the normal key outside a terminal, the Terminal focused one inside it.
+fn web_hotkey_bindings(
+    snapshot: &crate::shared_settings::SharedSidebarSettingsSnapshot,
+) -> Vec<(&'static str, String, &'static str)> {
+    let mut bindings = Vec::new();
+    for &action_id in WEB_HOTKEY_ACTION_IDS {
+        let normal = gpui_normal_hotkey_key_in(snapshot, action_id)
+            .map(|key| (key, gpui_normal_hotkey_context(action_id)));
+        let terminal = gpui_terminal_hotkey_key_in(snapshot, action_id)
+            .map(|key| (key, crate::terminal_element::TERMINAL_KEY_CONTEXT));
+        for (key, context) in normal.into_iter().chain(terminal) {
+            if web_chord_reaches_page(&key)
+                && let Some(keystroke) = gpui_keystroke_from_shared_hotkey(&key)
+            {
+                bindings.push((action_id, keystroke, context));
+            }
+        }
+    }
+    bindings
+}
+
+fn web_hotkey_binding<A: gpui::Action>(
+    keystroke: &str,
+    action: A,
+    context: &str,
+    cx: &gpui::App,
+) -> Option<gpui::KeyBinding> {
+    gpui_runtime_keystroke_parses(keystroke, cx)
+        .then(|| gpui_runtime_key_binding(keystroke, action, Some(context), cx))
+}
 
 pub(crate) fn web_bind_configured_hotkeys(cx: &mut gpui::App) {
     let snapshot = crate::shared_settings::shared_sidebar_settings_snapshot();
-    let mut bindings = Vec::new();
-    let mut push = |action_id: &str, key: &str, context: &str| {
-        let Some(keystroke) = gpui_keystroke_from_shared_hotkey(key) else {
-            return;
-        };
-        if !gpui_runtime_keystroke_parses(&keystroke, cx) {
-            return;
-        }
-        bindings.push(gpui_runtime_key_binding(
-            keystroke.as_str(),
-            RunConfiguredGhostexHotkey {
+    let bindings: Vec<_> = web_hotkey_bindings(&snapshot)
+        .into_iter()
+        .filter_map(|(action_id, keystroke, context)| {
+            let action = RunConfiguredGhostexHotkey {
                 action_id: action_id.to_string(),
-            },
-            Some(context),
-            cx,
-        ));
-    };
-    for &action_id in WEB_CONFIGURED_HOTKEY_ACTION_IDS {
-        if let Some(key) = gpui_normal_hotkey_key_in(&snapshot, action_id) {
-            push(action_id, &key, gpui_normal_hotkey_context(action_id));
-        }
-        if let Some(key) = gpui_terminal_hotkey_key_in(&snapshot, action_id) {
-            push(
-                action_id,
-                &key,
-                crate::terminal_element::TERMINAL_KEY_CONTEXT,
-            );
-        }
-    }
-    if !bindings.is_empty() {
-        cx.bind_keys(bindings);
-    }
+            };
+            web_hotkey_binding(&keystroke, action, context, cx)
+        })
+        .collect();
+    cx.bind_keys(bindings);
 }
 
-fn web_unbind_configured_hotkeys(
-    snapshot: &crate::shared_settings::SharedSidebarSettingsSnapshot,
+/// Binds the page's hotkeys again when the settings that hold them changed.
+fn web_rebind_configured_hotkeys(
+    previous: &crate::shared_settings::SharedSidebarSettingsSnapshot,
     cx: &mut gpui::App,
 ) {
+    let before = web_hotkey_bindings(previous);
+    let snapshot = crate::shared_settings::shared_sidebar_settings_snapshot();
+    if before == web_hotkey_bindings(&snapshot) {
+        return;
+    }
     let action_name = RunConfiguredGhostexHotkey {
         action_id: String::new(),
     }
     .name();
-    let mut keystrokes = HashSet::new();
-    for &action_id in WEB_CONFIGURED_HOTKEY_ACTION_IDS {
-        if let Some(key) = gpui_normal_hotkey_key_in(snapshot, action_id)
-            && let Some(keystroke) = gpui_keystroke_from_shared_hotkey(&key)
-        {
-            keystrokes.insert(keystroke);
-        }
-        if let Some(key) = gpui_terminal_hotkey_key_in(snapshot, action_id)
-            && let Some(keystroke) = gpui_keystroke_from_shared_hotkey(&key)
-        {
-            keystrokes.insert(keystroke);
-        }
-    }
-    let unbinds: Vec<_> = keystrokes
+    // Each marker carries its binding's own key context (CDXC:Hotkeys 2026-12-24 WHY in
+    // apps/desktop/src/app/shell_hotkeys.rs).
+    let unbinds: Vec<_> = before
         .into_iter()
-        .filter(|keystroke| gpui_runtime_keystroke_parses(keystroke, cx))
-        .map(|keystroke| {
-            gpui_runtime_key_binding(
-                keystroke.as_str(),
-                gpui::Unbind(action_name.into()),
-                None,
-                cx,
-            )
+        .filter_map(|(_, keystroke, context)| {
+            web_hotkey_binding(&keystroke, gpui::Unbind(action_name.into()), context, cx)
         })
         .collect();
-    if !unbinds.is_empty() {
-        cx.bind_keys(unbinds);
-    }
+    cx.bind_keys(unbinds);
+    web_bind_configured_hotkeys(cx);
 }
 
 const READ_SHARED_SETTINGS_PATH: &str = "/api/readSharedSettings";
@@ -212,8 +195,7 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
-        web_unbind_configured_hotkeys(previous, cx);
-        web_bind_configured_hotkeys(cx);
+        web_rebind_configured_hotkeys(previous, cx);
         crate::app::helpers::apply_settings_theme_colours();
         crate::app::window::native_modal_kit::refresh_scrollbars_setting(settings.object());
         crate::app::helpers::apply_gpui_component_theme(cx);

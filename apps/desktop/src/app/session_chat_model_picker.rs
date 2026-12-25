@@ -42,13 +42,25 @@ impl GhostexGpuiApp {
         let Some(session_id) = self.focused_agents_or_companion_shell_session_id() else {
             return false;
         };
-        if !self.agents_chat_mode_sessions.contains(&session_id) && !self.islands_on() {
+        self.request_session_model_picker(session_id, window, cx)
+    }
+
+    /// The same for the session `window` shows.
+    pub(crate) fn request_session_model_picker(
+        &mut self,
+        session_id: TerminalSessionId,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        if !self.agents_chat_mode_sessions.contains(&session_id)
+            && !self.is_island_shell_session(session_id)
+        {
             let Some((bounds, handle)) = terminal_model_pill(cx.entity_id(), session_id) else {
                 return false;
             };
             return self.open_terminal_model_menu(session_id, bounds, handle, cx);
         }
-        let Some(chat) = self.focused_native_chat() else {
+        let Some(chat) = self.chat_shown_for(session_id) else {
             return false;
         };
         let handle = chat

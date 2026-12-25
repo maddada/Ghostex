@@ -13,6 +13,9 @@ use crate::app::helpers::*;
 use crate::app::model::*;
 use crate::*;
 
+/// How long a terminal attached for words it could not take yet stays attached out of sight.
+const KEPT_FOR_NEXT_PRESS: std::time::Duration = std::time::Duration::from_secs(60);
+
 #[derive(Clone, Debug, PartialEq, gpui::Action)]
 #[action(namespace = ghostex_gpui, no_json)]
 pub(crate) struct PickTerminalAttachmentKind {
@@ -498,12 +501,32 @@ impl GhostexGpuiApp {
                 else {
                     // Attached again, but its agent has not drawn yet.
                     self.ensure_agents_gpui_engine_terminal_view(shell_session_id, cx);
+                    self.keep_attached_for_next_press(shell_session_id, cx);
                     return false;
                 };
                 cx.notify();
                 view.update(cx, |view, cx| view.paste_as_a_whole(prompt, cx))
             }
         }
+    }
+
+    /// CDXC:Docs 2026-12-25 WHY:
+    /// The user is told to try again in a moment. A terminal behind a view that fills the window is out of sight, so it would be let go again right away, and every later press would find nothing attached.
+    fn keep_attached_for_next_press(
+        &mut self,
+        session_id: TerminalSessionId,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let record = self.agents_gpui_engine_terminals.get(&session_id);
+        let Some(lease) = record.map(|record| record.pin_viewer()) else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(KEPT_FOR_NEXT_PRESS).await;
+            drop(lease);
+            let _ = this.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
     }
 
     /// Inserts a stashed prompt back into the mapped Agents input surface for a

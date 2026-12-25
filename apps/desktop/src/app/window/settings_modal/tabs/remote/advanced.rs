@@ -416,6 +416,7 @@ fn advanced_rows(
         });
     let binary_value = match binary {
         Some((short, full)) => row_value(t, true)
+            .max_w_full()
             .child(full_value_tooltip(
                 div()
                     .id("remote-easy-connect-binary")
@@ -435,6 +436,7 @@ fn advanced_rows(
         row_main(t, "gxserver", Some("Local API the app and phones talk to.")),
         Some(
             row_value(t, true)
+                .max_w_full()
                 .child(format!(
                     "127.0.0.1:{api_port} · {}",
                     if rpc && status.is_some() {

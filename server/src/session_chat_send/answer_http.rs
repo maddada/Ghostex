@@ -1250,6 +1250,8 @@ async fn answer_session_chat_prompt(
         //   again on the card of an agent Ghostex can't sign in restarts the chat and sends the
         //   message the sign-in failure ate once more.
         // - Reconnect and Sign in on a saved account's card (session_chat_account_sign_in.rs).
+        // - Move anyway and Leave it here on "This chat didn't move" (no_project/after_turn.rs):
+        //   the move ends the chat's background job.
         let persons_own = matches!(
             action_id,
             Some(
@@ -1262,6 +1264,8 @@ async fn answer_session_chat_prompt(
                     | crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_SIGN_IN_TERMINAL
                     | crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_RECONNECT
                     | crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_SIGN_IN
+                    | crate::no_project::ACTION_MOVE
+                    | crate::no_project::ACTION_STAY
             )
         );
         if persons_own && !caller.is_some_and(crate::security::Principal::is_users_own_caller) {

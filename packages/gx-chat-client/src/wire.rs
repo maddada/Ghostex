@@ -161,9 +161,9 @@ pub(crate) fn apply_position_update(followers: &mut Followers, update: PositionU
 /// `subscribeSessionChat`. When `resume` is provided on a reconnect, a gxserver with `chatResume`
 /// answers `sessionChatResumed` plus only missed frames (falling back to a full snapshot if the
 /// generation changed or the buffer cannot bridge the gap); older servers ignore `resume` and send
-/// a fresh `sessionChatSnapshot`. When `coordinator_threads_patch` is true (remote/web links),
-/// requests compact `coordinatorThreadsPatch` diffs instead of resending the full list on every
-/// state update.
+/// a fresh `sessionChatSnapshot`. When `coordinator_threads_patch` is true (desktop local/remote
+/// and web links), requests compact `coordinatorThreadsPatch` diffs instead of resending the full
+/// list on every state update.
 pub(crate) fn subscribe_message(
     key: &StreamKey,
     limit: u32,

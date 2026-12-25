@@ -136,9 +136,9 @@ pub(crate) fn gpui_telemetry_surface_for_app_modal(
     match modal {
         GpuiAppModalKind::FindPrompts => Some(GpuiTelemetrySurface::Find),
         GpuiAppModalKind::Settings => Some(GpuiTelemetrySurface::Settings),
-        GpuiAppModalKind::CommandPalette | GpuiAppModalKind::QuickAccessFiles => {
-            Some(GpuiTelemetrySurface::QuickAccess)
-        }
+        GpuiAppModalKind::CommandPalette
+        | GpuiAppModalKind::QuickAccess
+        | GpuiAppModalKind::QuickAccessFiles => Some(GpuiTelemetrySurface::QuickAccess),
         GpuiAppModalKind::PreviousSessions => Some(GpuiTelemetrySurface::PreviousSessions),
         GpuiAppModalKind::AgentsHub => Some(GpuiTelemetrySurface::AgentsHub),
         GpuiAppModalKind::Extension(id) => Some(GpuiTelemetrySurface::Extension(id)),

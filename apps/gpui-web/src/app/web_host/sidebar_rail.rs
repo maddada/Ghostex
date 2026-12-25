@@ -64,7 +64,7 @@ impl GhostexGpuiApp {
     ) {
         match key {
             "search" => self.dispatch_native_sidebar_ui(
-                json!({"type": "sidebarAction", "action": "sessions"}),
+                json!({"type": "sidebarAction", "action": "search"}),
                 cx,
             ),
             "commands" => self.dispatch_native_sidebar_ui(

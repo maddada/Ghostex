@@ -66,7 +66,7 @@ impl NativeChatView {
                 .min_h_0()
                 .w_full()
                 .overflow_y_scroll()
-                .child(self.render_empty_transcript_region(&state, &p, cx))
+                .child(self.render_empty_transcript_region(&state, &p, window, cx))
                 .into_any_element()
         } else {
             let transcript = list(

@@ -403,6 +403,7 @@ pub(super) fn view_section(
     rows.push(card_inset(
         h_flex()
             .w_full()
+            .flex_wrap()
             .justify_end()
             .gap(px(8.0))
             .child(settings_button(

@@ -845,7 +845,7 @@ impl GhostexGpuiApp {
             let local = machine_id == ghostex_gx_core::LOCAL_MACHINE_ID;
             if local
                 && !project_id.is_empty()
-                && self.open_native_automate_for_routine(&project_id, &routine_id, window, cx)
+                && self.open_native_automate_for_routine(None, &project_id, &routine_id, window, cx)
             {
                 return;
             }
@@ -1099,6 +1099,12 @@ impl GhostexGpuiApp {
             || action == "openAgentSession"
         {
             self.select_session_chat_fork_branch(session_id, &message, cx);
+            return;
+        }
+        // A link to a project (gx_store/chat_follow.rs).
+        if action == "openProject" {
+            let id = |key: &str| message[key].as_str().unwrap_or_default();
+            self.gx_store_open_linked_project(id("serverId"), id("projectId"), cx);
             return;
         }
         // A coordinator's View playbook: the page its sidebar menu row opens

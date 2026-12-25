@@ -25,6 +25,7 @@ mod run;
 #[cfg(not(ghostex_web))]
 pub(crate) use page::InFlow;
 pub(crate) use page::InboxPage;
+pub(crate) use rows::row_icon;
 
 #[cfg(not(ghostex_web))]
 use ghostex_gx_core::SessionKey;
@@ -130,7 +131,12 @@ impl GhostexGpuiApp {
 
     /// Opens a row's page where a link to a page opens.
     #[cfg(not(ghostex_web))]
-    fn open_inbox_page(&mut self, session: &SessionKey, url: &str, cx: &mut Context<Self>) {
+    pub(in crate::app) fn open_inbox_page(
+        &mut self,
+        session: &SessionKey,
+        url: &str,
+        cx: &mut Context<Self>,
+    ) {
         let remote = session.machine.remote_id().map(|machine_id| {
             crate::app::helpers::GpuiRemoteProjectReference {
                 remote_machine_id: machine_id.to_string(),
