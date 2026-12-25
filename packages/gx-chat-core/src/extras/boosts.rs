@@ -66,7 +66,7 @@
 //! User: "in the Triage boost we must show more details about the poster of the issue. right now we often dont even show who sent it!" Every Triage card opens with its poster: avatar, linked name and @login, relation to the project, prior issue count, opened and last-activity times, and the reported Ghostex version and OS.
 //! Q1441-Q1444: also a plain "what they hit" line, then under a Details fold: attachments inline, code area, effort and risk, PRs that may already fix it, duplicates, version gap, reactions, the last comment and who owes a reply, and the poster's past reports. Not reproduction status or labels.
 //! CDXC:Boosts 2026-12-25 DECISION:
-//! User, after seeing four cloud box Boosts: "I don't like that we have four, and two of them are very similar, the first two. ... I think we need just two, okay? - About running the agents on the machine and then running the heavy work on the cloud box. - About running the agent, like telling the coordinator to run the agent itself and the work on the cloud box, because maybe the PC, the machine itself that I'm working on, might not be running. You don't want the work to stop." So exactly two: `cloud-box`, and `cloud-agent` once Ghostex can start a coordinator's thread on a box.
+//! User, after seeing four cloud box Boosts: "I don't like that we have four, and two of them are very similar, the first two. ... I think we need just two, okay? - About running the agents on the machine and then running the heavy work on the cloud box. - About running the agent, like telling the coordinator to run the agent itself and the work on the cloud box, because maybe the PC, the machine itself that I'm working on, might not be running. You don't want the work to stop." So exactly two: `cloud-box`, and `cloud-agent` once Ghostex can start a coordinator's thread on a box ("agents running remotely on the cloud box itself that's only when we start new thread and pick boxes + run agents on boxes").
 //! On their long prompts: "you are being VERY perspective on what to do and that will affect the way the user's agent does the work on the remote boxes.. please give me another live page with this toned down". So a cloud box Boost says what the user wants and what the agent can't know (the box, the commands, where their help is), never how to test, build, compare or report; what protects the user is in the command.
 //! Where the coordinator lives: "coordinator on local always on machine (warn user about this when using the boost maybe and tell him to make sure he moves the coordinator to an always on machine, this can be text inside the boost and ends up as item in the inbox of the coordinator". So the prompt asks a coordinator for that one reminder.
 //! SEE-ALSO: server/src/boosts.rs (the prompts, the user's Boosts, `/api/boosts`, the block under
@@ -332,18 +332,12 @@ Put everything on one Live page with Requests and Messages sections and one card
     },
     Boost {
         id: "cloud-agent",
-        label: "Agent on a box",
+        label: "Agents on a box",
         icon: "titlebar/moon.svg",
         category: "work",
-        description: "The agent works on your cloud box too, even with this computer off.",
+        description: "The threads' agents run on your cloud box; your coordinator stays here.",
         preview: "cloud-agent",
-        prompt: r#"Run this work on my cloud box, the agent too, so it goes on when this computer is off. Read `ghostex cloud guide` first.
-
-- As a coordinator, start the thread on the box. In an ordinary chat, start a chat there and hand this work over. Put the whole job in its brief, to the last step: while this computer is off, nobody here answers it or starts the next step.
-- What only this computer has (a sign-in, a key, a local app) doesn't go along: do that part here first, or leave it for the end.
-- The agent there works on a branch of its own and pushes after each finished step, so nothing is only on the box. Its builds, tests and test copies of the app run there too.
-
-Tell me which box it is on, what it costs an hour, and how to follow it from my phone. When it ends, say what it did, how long it took and what it cost."#,
+        prompt: "Run the threads for this on my cloud boxes: the agents themselves work there, builds and tests included, and you stay on this computer. `ghostex cloud guide` says how to start one there. If you are a coordinator, remind me once in my Inbox to keep you on a computer that stays on.",
     },
     Boost {
         id: "ship-it",

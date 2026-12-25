@@ -3555,8 +3555,8 @@ computers, models and parallelism in a form, tracks each item in requirement fil
 tracker, and runs parallel worktree pull requests while watching machine load; Auto balance,
 which spreads threads across reachable computers by picking the least busy one; Try
 it in a worktree; Heavy work on a box, where the agent stays on your computer and its builds,
-tests and test copies of the app run on your cloud box; Agent on a box, where the agent
-itself works on the box too, so it goes on while your computer is off (these two need a
+tests and test copies of the app run on your cloud box; Agents on a box, where the threads'
+agents run on boxes and the coordinator stays on your computer (these two need a
 service connected in Settings > Cloud Boxes, see "Heavy work on a cloud box" below); Ship it, which commits the work on a branch,
 pushes it and opens a pull request, never merging it; Save to Docs; Steps for me, which lists
 what only you can do under Needs you; Add to Pings, which files a Ping about the

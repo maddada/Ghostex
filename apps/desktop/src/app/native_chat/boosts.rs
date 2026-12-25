@@ -1553,8 +1553,8 @@ fn preview_art(kind: &str, prompt: &str, p: &ChatAppearance) -> AnyElement {
                         ("Cloud box", 0.92_f32, true, "Builds, tests"),
                     ],
                     _ => [
-                        ("This computer", 0.0_f32, false, "Off"),
-                        ("Cloud box", 0.64_f32, true, "Agent, builds"),
+                        ("This computer", 0.06_f32, false, "Coordinator"),
+                        ("Cloud box", 0.64_f32, true, "Agents, builds"),
                     ],
                 }
                 .into_iter()
