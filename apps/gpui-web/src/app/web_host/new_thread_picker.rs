@@ -38,11 +38,22 @@ impl GhostexGpuiApp {
         self.start_new_agent_session_target(Some(group_id), cx);
     }
 
-    fn start_new_agent_session_target(
-        &mut self,
-        target_group_id: Option<String>,
-        cx: &mut Context<Self>,
-    ) {
+    /// The desktop's (app/new_agent_session.rs).
+    pub(crate) fn start_project_chat(&mut self, machine_id: Option<&str>, cx: &mut Context<Self>) {
+        let group = self.gx_store_no_project_group_id(machine_id);
+        let Some(agent_id) = self.agent_to_start(group.as_deref()) else {
+            return;
+        };
+        self.gx_store_request_agent_launch_with_draft(
+            &agent_id,
+            group.as_deref(),
+            None,
+            Some(ghostex_gx_core::ASK_FOR_PROJECT_DRAFT),
+            cx,
+        );
+    }
+
+    fn agent_to_start(&mut self, target_group_id: Option<&str>) -> Option<String> {
         let hud_agents = self
             .new_thread_picker_agents
             .clone()
@@ -58,12 +69,20 @@ impl GhostexGpuiApp {
             })
             .unwrap_or_default();
         // The agent the project's own buttons start (gx-core's agent_choice.rs).
-        let place = self.gx_store_agent_choice_place(target_group_id.as_deref());
+        let place = self.gx_store_agent_choice_place(target_group_id);
         let primary = self
             .gx_store_menu_host()
             .primary_agent_at(&place)
             .map(|agent| agent.agent_id.clone());
-        let Some(agent_id) = pick_primary_agent_id(&hud_agents, primary.as_deref()) else {
+        pick_primary_agent_id(&hud_agents, primary.as_deref())
+    }
+
+    fn start_new_agent_session_target(
+        &mut self,
+        target_group_id: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(agent_id) = self.agent_to_start(target_group_id.as_deref()) else {
             return;
         };
         // If already viewing an untouched draft in the target project, focus its composer instead
