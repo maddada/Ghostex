@@ -346,6 +346,18 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
+        if self.wants_strip_project() {
+            let project = gpui_remote_scoped_project_id(&key.remote_machine_id, &key.project_id);
+            return self.islands_with_code_of(project, cx, |this, cx| {
+                this.queue_remote_prompt_editor_request(
+                    key,
+                    connection_generation,
+                    delivery_target,
+                    window,
+                    cx,
+                )
+            });
+        }
         let context_is_current = self
             .remote_prompt_editor_context_for_delivery_target(delivery_target)
             .is_some_and(|(current_key, current_generation)| {

@@ -3556,7 +3556,9 @@ with suggested replies and a note box; Image Gen, which tells the agent to gener
 computers, models and parallelism in a form, tracks each item in requirement files and a
 tracker, and runs parallel worktree pull requests while watching machine load; Auto balance,
 which spreads threads across reachable computers by picking the least busy one; Try
-it in a worktree; Ship it, which commits the work on a branch,
+it in a worktree; Heavy work on a box, where the agent stays on your computer and its builds,
+tests and test copies of the app run on your cloud box (it needs a service connected in
+Settings > Cloud Boxes, see "Heavy work on a cloud box" below); Ship it, which commits the work on a branch,
 pushes it and opens a pull request, never merging it; Save to Docs; Steps for me, which lists
 what only you can do under Needs you; Add to Pings, which files a Ping about the
 message with context and a Done button or choices; Inbox it!, where the agent answers on your Needs you
@@ -9235,6 +9237,13 @@ agents, a connection from either side is enough.
   To change the mesh from a computer that was added to it, check the list there
   once and click Yes, use this mesh. The ⓘ beside Agent access says what the
   switch allows and what removing a computer does.
+  From your phone you can ask for such a change: open the computer's page, then
+  Your mesh under More, and turn a computer's Agent access on or off, or add or
+  remove a computer. Nothing changes until you press Approve on the card in
+  Ghostex on one of your computers; a phone can't approve it. The phone's page
+  says that it waits, with Cancel, and then whether it was approved, declined or
+  not answered within ten minutes. The row shows once that computer is in a mesh
+  and its Ghostex is new enough.
   Server links link two computers' Ghostex servers directly, with no app
   holding the link (two headless servers, say): run `ghostex computers add
   <code>` on one with the code `ghostex computer-code` prints on the other.
@@ -10198,8 +10207,9 @@ choice in a new chat's setup bar shows once you've connected a provider
 - **Heavy work on a cloud box**: an agent on this computer can send a build, a
   test suite, a benchmark or a test copy of an app to a box and go on working
   here: the agent and its files stay on your computer. Agents do it when you
-  ask. The box gets the project as it is at that moment, without the files git
-  ignores, `.env` files, keys or databases, and the output comes back into the chat. It
+  ask, or when you add the Heavy work on a box Boost to your message (it is in
+  the Boost menu once a service is connected). The box gets the project as it is at that moment, without the files git ignores,
+  `.env` files, keys or databases, and the output comes back into the chat. It
   can also open the app on the box's own screen, click through it and bring
   back pictures, so nothing opens on yours. The first time an agent wants a box
   in a project, Ghostex asks you once; the answer holds for that project. Boxes
@@ -12324,11 +12334,29 @@ project to project, swipe up or down with two fingers between or around the isla
 press Cmd+Option+1 to 9, which count the projects as the sidebar lists them. With a Space picked,
 all of this stays inside that Space.
 
+Flow has no Start, Open and Commit buttons yet; commit from **Changes**. An Action you start with its
+hotkey opens as a terminal in the strip, beside the island you are in, with the Action's name. Start
+it again and it starts over in that same terminal; close the terminal and it ends. A web page that an
+Action opens comes beside your chats. **Run in terminal**
+in a chat opens a new terminal beside it too.
+
 **New pane** in the sidebar opens a view island next to your chats where you can
-pick Files, Changes, Project Board or Automate. They show the project of the strip, or the worktree of
-the chat you are in, so a commit made in Changes there goes to that one. Use **+** in the island's bar to add more views as tabs inside that same
+pick what Classic offers for the project: Files, Changes, Project Board, Automate, VS Code, Canvas,
+Linear, Jira, GitHub and your other extensions with a view. They are about the project of the strip, or the worktree of
+the chat you are in, so a commit made in Changes there goes to that one. Files, Changes, Project Board and Automate turn to another project or worktree with you. VS Code,
+extensions and websites stay with the one you opened them for and there is one of each per project, so
+opening it again goes to it; its bar names the project when it is in another project's strip. Use **+** in the island's bar to add more views as tabs inside that same
 island, drag a tab out to split it into its own island, or drag the island anywhere in the strip or to
-another one. The Code view and extensions open in Classic.
+another one. The three dots on a view's bar have **Reload** and what else it has, such as **Drawings…** in Canvas.
+
+A view keeps running while it is out of sight, with what you typed in it, and going from Classic to Flow
+moves it: VS Code or an extension is never open twice for a project. One that ran in Classic may load
+again when it moves, with unsaved text kept by VS Code itself.
+
+Claude, Grok, Codex, Hermes and the links you pinned to the rail open as an island too, one of each.
+Agents Hub, All Automations, Usage, Storage and Media Gen open in the strip's place, as the Inbox
+does; Escape or another click on their button brings the strip back. A Claude cloud chat opens as its
+claude.ai page, signed in as its account.
 
 Hold Option and swipe with two fingers to move around Flow from anywhere, over a chat, a
 terminal or a web page too, which then stay where they are: up or down between projects,
@@ -12391,8 +12419,8 @@ Clicking the session in the sidebar brings its window to the front. **Bring Back
 island in its strip again; closing the window puts it back there too, without moving you. Web
 pages stay in the strips.
 
-The views, browser tabs, the Commands pane, Claude cloud sessions and Cloud Boxes still
-open in Classic, and opening a view from the rail or a link switches back to it.
+Still only in Classic: more than one VS Code window for a project. The hotkey for the Commands pane
+goes to a terminal in the strip instead.
 
 Related settings: `islandsEnabled`, `preferredAgentInterface`, `confirmSessionClose`,
 `panelAnimationSpeed`, `flowSwipeKeys`, `flowSidewaysWheelKeys`.

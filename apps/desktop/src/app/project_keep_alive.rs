@@ -23,11 +23,16 @@ pub(crate) struct ParkedProjectWorkareaSurface {
     /// project while the setting stays on, until its view is put to sleep or its Auto Sleep time
     /// passes.
     pub(crate) kept_loaded: bool,
+    /// The page of a view that is open in the strip of Ghostex Flow, while Classic is on screen:
+    /// kept for that project until its Auto Sleep time passes, whatever the minutes say, so an
+    /// unsaved file is still there on the way back.
+    pub(crate) from_flow: bool,
 }
 
 impl ParkedProjectWorkareaSurface {
     fn kept(&self, keep: Option<Duration>, keep_views_loaded: bool) -> bool {
         self.space_kept
+            || self.from_flow
             || (self.kept_loaded && keep_views_loaded)
             || project_keep_alive_active(Some(self.parked_at), keep)
     }
@@ -149,7 +154,54 @@ impl GhostexGpuiApp {
                 project_id,
                 space_kept: false,
                 kept_loaded,
+                from_flow: false,
             });
+    }
+
+    /// Classic takes the place of Flow, whose pane had this page of `project_id`.
+    pub(crate) fn park_page_from_flow(
+        &mut self,
+        owned: ProjectWorkareaRuntimeCefSurface,
+        slot_key: ProjectWorkareaCefSurfaceSlotKey,
+        project_id: String,
+    ) {
+        let project_id = (!project_id.is_empty()).then_some(project_id);
+        self.push_parked_project_workarea_surface(owned, slot_key, project_id, true);
+        if let Some(parked) = self.parked_project_workarea_surfaces.last_mut() {
+            parked.kept_loaded = false;
+            parked.from_flow = true;
+        }
+    }
+
+    /// The page Classic keeps for this project and slot, for the pane in Flow that shows it now.
+    pub(crate) fn take_parked_page_of(
+        &mut self,
+        project_id: &str,
+        slot_key: ProjectWorkareaCefSurfaceSlotKey,
+    ) -> Option<ProjectWorkareaRuntimeCefSurface> {
+        let index = self
+            .parked_project_workarea_surfaces
+            .iter()
+            .position(|parked| {
+                parked.slot_key == slot_key
+                    && parked.project_id.as_deref().unwrap_or_default() == project_id
+            })?;
+        Some(self.parked_project_workarea_surfaces.remove(index).owned)
+    }
+
+    /// The projects whose VS Code came from Flow and waits.
+    pub(crate) fn projects_with_parked_code_from_flow(&self) -> Vec<String> {
+        self.parked_project_workarea_surfaces
+            .iter()
+            .filter(|parked| parked.from_flow && parked.slot_key.is_code_editor())
+            .map(|parked| parked.project_id.clone().unwrap_or_default())
+            .collect()
+    }
+
+    pub(crate) fn has_parked_code_pages(&self) -> bool {
+        self.parked_project_workarea_surfaces
+            .iter()
+            .any(|parked| parked.slot_key.is_code_editor())
     }
 
     /// CDXC:Workarea 2026-09-27 WHY:
@@ -213,7 +265,8 @@ impl GhostexGpuiApp {
                 parked.owned.matches_runtime_url(runtime_url)
                     && parked_page_is_for_slot(parked.slot_key, slot_key)
                     // A held page goes back only to its own project.
-                    && (!parked.kept_loaded || parked.project_id.as_deref() == project_id)
+                    && (!(parked.kept_loaded || parked.from_flow)
+                        || parked.project_id.as_deref() == project_id)
                     && parked.kept(keep, keep_views_loaded)
             })?;
         Some(self.parked_project_workarea_surfaces.remove(index).owned)
@@ -228,7 +281,7 @@ impl GhostexGpuiApp {
     ) {
         let project_id = self.agents_workspace_project_id.as_deref();
         self.parked_project_workarea_surfaces.retain(|parked| {
-            !(parked.kept_loaded
+            !((parked.kept_loaded || parked.from_flow)
                 && parked.slot_key == slot_key
                 && parked.project_id.as_deref() == project_id)
         });
@@ -322,10 +375,15 @@ impl GhostexGpuiApp {
 
     /// Closes the parked pages of the Code view (its own window's and every extra window's), as
     /// stopping or losing the editor does for the pages on screen.
+    /// One of another computer, from Flow, has an editor of its own (`code_runtimes`).
     pub(crate) fn release_parked_code_editor_pages(&mut self) -> bool {
         let before = self.parked_project_workarea_surfaces.len();
-        self.parked_project_workarea_surfaces
-            .retain(|parked| !parked.slot_key.is_code_editor());
+        let machine = self.source_code_server_runtime.machine();
+        self.parked_project_workarea_surfaces.retain(|parked| {
+            let project = parked.project_id.as_deref().unwrap_or_default();
+            !parked.slot_key.is_code_editor()
+                || (parked.from_flow && CodeMachine::of_project(project) != machine)
+        });
         self.parked_project_workarea_surfaces.len() != before
     }
 
@@ -378,7 +436,8 @@ impl GhostexGpuiApp {
         let workarea = self
             .parked_project_workarea_surfaces
             .iter()
-            .filter(|parked| !parked.space_kept && !(parked.kept_loaded && keep_views_loaded))
+            .filter(|parked| !parked.space_kept && !parked.from_flow)
+            .filter(|parked| !(parked.kept_loaded && keep_views_loaded))
             .filter_map(|parked| keep_alive_remaining(Some(parked.parked_at), keep));
         let terminals = self
             .parked_agents_terminal_runtimes_by_project

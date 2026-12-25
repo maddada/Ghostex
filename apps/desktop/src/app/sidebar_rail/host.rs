@@ -221,7 +221,7 @@ impl GhostexGpuiApp {
             return;
         };
         let mode = crate::TitlebarMode::Extension(extension_id);
-        if self.active_mode == mode {
+        if self.active_mode == mode && !self.islands_on() {
             self.focus_project_editor_surface(mode, window, cx);
             return;
         }

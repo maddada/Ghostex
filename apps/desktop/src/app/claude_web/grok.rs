@@ -273,13 +273,15 @@ impl GhostexGpuiApp {
         let slot = ProjectWorkareaCefSurfaceSlotKey::Extension(WebPlace::Grok.view_id());
         let wanted = grok_login_browser_profile(&current_login().id);
         let opened = OPENED_ON.with(|opened| opened.borrow().clone());
-        if opened.is_some_and(|opened| opened != wanted) {
-            self.remove_project_workarea_runtime_cef_surface(slot, cx);
-            self.parked_project_workarea_surfaces
-                .retain(|parked| parked.slot_key != slot);
-            OPENED_ON.with(|opened| *opened.borrow_mut() = None);
-        }
-        self.ensure_project_workarea_runtime_cef_surfaces_for_current_context(cx);
+        self.in_web_place(WebPlace::Grok, cx, |this, cx| {
+            if opened.is_some_and(|opened| opened != wanted) {
+                this.remove_project_workarea_runtime_cef_surface(slot, cx);
+                this.parked_project_workarea_surfaces
+                    .retain(|parked| parked.slot_key != slot);
+                OPENED_ON.with(|opened| *opened.borrow_mut() = None);
+            }
+            this.ensure_project_workarea_runtime_cef_surfaces_for_current_context(cx);
+        });
         cx.notify();
     }
 
@@ -422,10 +424,8 @@ impl GhostexGpuiApp {
                         .get("grokWebStartPage")
                         .and_then(Value::as_str),
                 );
-                let slot = ProjectWorkareaCefSurfaceSlotKey::Extension(WebPlace::Grok.view_id());
                 if let Some(surface) = this
-                    .project_workarea_runtime_cef_surfaces
-                    .get(&slot)
+                    .web_place_page(WebPlace::Grok)
                     .map(|entry| entry.surface.clone())
                 {
                     surface.update(cx, |surface, _| surface.load_url(&start));
@@ -442,7 +442,9 @@ impl GhostexGpuiApp {
             cx.listener(move |this, _: &MouseDownEvent, window, cx| {
                 window.prevent_default();
                 cx.stop_propagation();
-                this.reload_titlebar_view(mode, window, cx);
+                this.in_web_place(WebPlace::Grok, cx, |this, cx| {
+                    this.reload_titlebar_view(mode, window, cx)
+                });
             }),
         );
         h_flex()

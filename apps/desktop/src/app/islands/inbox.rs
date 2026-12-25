@@ -65,20 +65,33 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        let full = self.render_islands_full_page(window, cx);
         // Its line lies on the step's, which is on the inside of the card's border.
         let in_flow = Some(InFlow {
             height: HEADER_H - 2.0 * WORK_AREA_FRAME_BORDER,
             past_lights: notch.map_or(0.0, |notch| notch.width),
         });
-        self.islands_inbox()?.clone().update(cx, |page, cx| {
-            if page.in_flow != in_flow {
-                page.in_flow = in_flow;
-                cx.notify();
-            }
-        });
+        if full.is_none() {
+            self.islands_inbox()?.clone().update(cx, |page, cx| {
+                if page.in_flow != in_flow {
+                    page.in_flow = in_flow;
+                    cx.notify();
+                }
+            });
+        }
         let ground = self.islands.inbox_ground.clone();
         ground.borrow_mut().clear();
-        let page = self.render_inbox_page(window, cx);
+        let page = match full {
+            // Below the lights when the sidebar leaves them here.
+            Some(page) => div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .when_some(notch, |page, notch| page.pt(px(notch.height)))
+                .child(div().flex().flex_1().min_h_0().w_full().child(page))
+                .into_any_element(),
+            None => self.render_inbox_page(window, cx),
+        };
         let place = || {
             div()
                 .absolute()
@@ -114,8 +127,8 @@ impl GhostexGpuiApp {
 
     /// What lies on the ground in Flow, for its tint to leave out: the Inbox or the islands.
     pub(crate) fn islands_ground_cards(&self, cx: &gpui::App) -> GroundCards {
-        match (self.islands_inbox(), &self.islands.stage) {
-            (None, Some(stage)) => stage.read(cx).ground_cards.clone(),
+        match (self.islands_covered(), &self.islands.stage) {
+            (false, Some(stage)) => stage.read(cx).ground_cards.clone(),
             _ => self.islands.inbox_ground.clone(),
         }
     }

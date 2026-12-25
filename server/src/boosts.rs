@@ -29,7 +29,7 @@ use crate::domain::DomainStateError;
 use crate::paths::GxserverPaths;
 
 /// `/api/boosts`. Boost operations return the catalog: `{on, hintSeen, boosts: [{id, label,
-/// category, description, prompt, edited, default}], custom: [{id, label, icon, prompt}], icons}`.
+/// category, description, prompt, edited, default, hidden}], custom: [{id, label, icon, prompt}], icons}`.
 /// `op`: `list` (the default), `set` (`id`, `prompt`: a Boost's prompt, Ghostex's or the user's),
 /// `reset` (`id`), `hintSeen`, `setOn` (`on`), `addCustom` (`label`, `icon`, `prompt`; answers the
 /// new one's id as `added`), `updateCustom` (`id`, any of `label`, `icon`, `prompt`),
@@ -291,8 +291,10 @@ pub(crate) fn mention_choices(paths: &GxserverPaths) -> Vec<Value> {
     if saved.off {
         return Vec::new();
     }
+    let boxes = crate::cloud_boxes::can_run(paths);
     BOOSTS
         .iter()
+        .filter(|boost| !hidden(boost, boxes))
         .map(|boost| {
             json!({
                 "label": boost.label,
@@ -312,7 +314,16 @@ pub(crate) fn mention_choices(paths: &GxserverPaths) -> Vec<Value> {
         .collect()
 }
 
-fn listing(saved: &Saved) -> Value {
+/// The Boosts that need a cloud box service (gx-chat-core's `boosts.rs`).
+const CLOUD_BOX_BOOSTS: [&str; 1] = ["cloud-box"];
+
+/// Whether a Boost can't do anything here now, so no menu shows it.
+fn hidden(boost: &Boost, boxes: bool) -> bool {
+    !boxes && CLOUD_BOX_BOOSTS.contains(&boost.id)
+}
+
+fn listing(paths: &GxserverPaths, saved: &Saved) -> Value {
+    let boxes = crate::cloud_boxes::can_run(paths);
     json!({
         "on": !saved.off,
         "hintSeen": true,
@@ -327,6 +338,7 @@ fn listing(saved: &Saved) -> Value {
                 "prompt": prompt.as_deref().unwrap_or(boost.prompt),
                 "edited": prompt.is_some(),
                 "default": boost.prompt,
+                "hidden": hidden(boost, boxes),
             })
         }).collect::<Vec<_>>(),
         "custom": saved.custom,
@@ -431,7 +443,7 @@ pub(crate) fn handle(
     })?;
     let mut added = None;
     match op {
-        "list" => return Ok(listing(&saved)),
+        "list" => return Ok(listing(paths, &saved)),
         "getTriageSources" => return Ok(triage_state(&saved, workspace)),
         "setTriageSources" => {
             let sources = params
@@ -553,7 +565,7 @@ pub(crate) fn handle(
     if matches!(op, "setTriageSources" | "markTriageRead") {
         return Ok(triage_state(&saved, workspace));
     }
-    let mut answer = listing(&saved);
+    let mut answer = listing(paths, &saved);
     if let Some(id) = added {
         answer["added"] = json!(id);
     }
