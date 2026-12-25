@@ -62,9 +62,10 @@ pub(crate) use answers::{
 pub(crate) use assets::{is_asset_route, serve_asset as serve_page_asset};
 pub(crate) use autofix::autofix_page;
 pub(crate) use builtin::with_app_block;
+pub use cards::REPORT_VISUAL_PAGE_CARD_ENDPOINT;
 pub(crate) use cards::{
     handle_report_http as handle_report_visual_page_card_http, is_card_route,
-    submit_http as submit_card_http, REPORT_VISUAL_PAGE_CARD_ENDPOINT,
+    submit_http as submit_card_http,
 };
 pub(crate) use delivery::{
     is_retried_answer_send, plain_reason as plain_send_reason, resume as resume_answer_deliveries,
@@ -74,9 +75,10 @@ pub(crate) use dismissed::{dismiss_elsewhere, dismissal_name, reopen_elsewhere};
 pub(crate) use doubled::doubled_page_refusal;
 pub(crate) use draft_carry::has_unsent_edits;
 pub(crate) use drafts::{is_draft_route, read as read_draft, save as save_draft};
+pub use exported::EXPORT_VISUAL_PAGE_ENDPOINT;
 pub(crate) use exported::{
     download as download_exported_page, handle_export_http as handle_export_visual_page_http,
-    is_export_route, EXPORT_VISUAL_PAGE_ENDPOINT,
+    is_export_route,
 };
 pub(crate) use file_page::{linked_page_summary, page_for_file};
 pub(crate) use forward::{
@@ -98,14 +100,14 @@ pub(crate) use import::{
     IMPORT_VISUAL_PAGE_ANSWERS_BODY_LIMIT_BYTES, IMPORT_VISUAL_PAGE_ANSWERS_ENDPOINT,
 };
 pub(crate) use linked::{follow as follow_page_link, is_link_route};
-pub(crate) use markup::has_element;
+pub use markup::has_element;
 pub(crate) use mentions::{is_mentions_route, read as read_page_mentions};
 pub(crate) use notice::{dismiss as dismiss_page_notice, is_notice_route};
 pub(crate) use over::{
     forget_over_reason, note_page_over, over_page_waits, page_asks, page_markup, PageAsks,
 };
 pub(crate) use prepare::PAGE_CONTENT_SECURITY_POLICY;
-pub(crate) use prepare::{page_too_large, prepare_app, prepare_page};
+pub use prepare::{page_too_large, prepare_app, prepare_page};
 pub(crate) use publish::{
     handle_publish_visual_page_http, note_pictures_of_unread_pages, publish_page,
     publish_system_page, published_page_metadata, published_page_summary,
@@ -118,9 +120,10 @@ pub(crate) use questions::{
     page_answered, page_overview, page_question_counts, page_questions, page_title,
     stored_page_tags, written_questions,
 };
+pub use retire::RETIRE_VISUAL_PAGES_ENDPOINT;
 pub(crate) use retire::{
     handle_retire_visual_pages_http, is_page_retired, page_id_of, read_retired_page_ids,
-    retire_pages, take_back_retired_pages, RETIRE_VISUAL_PAGES_ENDPOINT,
+    retire_pages, take_back_retired_pages,
 };
 pub(crate) use scroll::{handle as page_scroll, is_scroll_route};
 pub(crate) use serve::{serve, PAGE_SCRIPT_QUERY, VISUAL_PAGE_ROUTE_PREFIX};
@@ -131,7 +134,7 @@ pub(crate) use source::{
     handle_refresh_http as handle_refresh_visual_page_http, READ_VISUAL_PAGE_SOURCE_ENDPOINT,
     REFRESH_VISUAL_PAGE_ENDPOINT,
 };
-pub(crate) use status_page::{inline_markdown, render_status_page, StatusPage};
+pub use status_page::{inline_markdown, render_status_page, StatusPage};
 pub(crate) use store::{
     is_page_gone, note_page_owners_moved, note_page_purpose, page_answered_at_ms,
     page_exists as page_is_stored, page_from_thread, page_purpose, page_records_generation,

@@ -29,7 +29,7 @@ const SESSION_VARIABLES: [&str; 4] = [
 ///   the session's own `gxs_` token from the agent process that owns this process tree;
 /// - a session variable but no token (a Codex that drops only `*TOKEN*` variables): that token, only
 ///   when this tree's pane is the session the variable names. The variable's routing stays.
-pub(crate) fn adopt_ancestor_session_for_cli() {
+pub fn adopt_ancestor_session_for_cli() {
     let has_token = has_session_token();
     let named = SESSION_VARIABLES.into_iter().find_map(|key| {
         env::var(key)
@@ -130,8 +130,8 @@ fn adopt_agent_session_token(agent: u32, zmx_name: &str) {
 
 /// What runs above this process: a Ghostex session pane (a `zmx`/`wmx` process anywhere up the
 /// tree, whatever runs in it) and whether the Grok Bot desktop app started it.
-pub(crate) struct CallerAncestry {
-    pub(crate) in_session_pane: bool,
+pub struct CallerAncestry {
+    pub in_session_pane: bool,
     pub(crate) grok_bot: bool,
 }
 
@@ -139,7 +139,7 @@ pub(crate) struct CallerAncestry {
 /// anywhere under a Ghostex session, even one whose variables were dropped (`env -u`, Codex's
 /// `inherit = "core"`, a backgrounded command): unlike `ancestor_zmx_session`, this walk doesn't
 /// stop at the first process that isn't a shell or an agent, it looks all the way up.
-pub(crate) fn caller_ancestry() -> CallerAncestry {
+pub fn caller_ancestry() -> CallerAncestry {
     let mut ancestry = CallerAncestry {
         in_session_pane: false,
         grok_bot: false,

@@ -10,7 +10,7 @@ use ghostex_paths::git_safety::AskedBy;
 /// `git args` in `cwd` as background work: no console window, and no program the project names,
 /// except in a command that changes something for the user (`ghostex_paths::git_safety`). Every git gxserver starts goes through here or, for typed
 /// operations, through `spawn_process_command`.
-pub(crate) fn git_command<S: AsRef<OsStr>>(cwd: &Path, args: &[S]) -> Command {
+pub fn git_command<S: AsRef<OsStr>>(cwd: &Path, args: &[S]) -> Command {
     git_command_with(AskedBy::User, "git", cwd, args)
 }
 

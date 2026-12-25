@@ -67,8 +67,9 @@ pub(crate) fn resolve_web_dist_dir(config: &GxserverConfig) -> PathBuf {
         return candidate;
     }
     Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")))
+        .ancestors()
+        .nth(2)
+        .expect("server/core is in the repository")
         .join("apps/gpui-web/www/dist")
 }
 

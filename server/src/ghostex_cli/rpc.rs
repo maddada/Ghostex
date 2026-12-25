@@ -513,7 +513,7 @@ fn with_agent_caller(pathname: &str, body: &Value) -> Option<Value> {
 
 /// The session this CLI runs in, from the variables Ghostex sets in every session, only when
 /// proven by a `gxs_` session token or by running inside a Ghostex session pane.
-pub(crate) fn caller_session_from_env() -> Option<String> {
+pub fn caller_session_from_env() -> Option<String> {
     let env_session = [
         "GHOSTEX_GLOBAL_SESSION_REF",
         "GHOSTEX_NATIVE_SESSION_ID",
@@ -933,7 +933,7 @@ fn js_value_to_string(value: &Value) -> String {
 
 /// CDXC:Cli 2026-10-04 WHY:
 /// A global ref is this machine's when its server id is the one in the local gxserver's `identity.json`, beside the auth token the local target already reads. Deciding it only by a 1-second `/api/health/server` probe failed whenever gxserver answered slowly (just after a restart): `ghostex agents send` then resolved its own sender ref `S8g:…` as a remote server with no connection profile and refused the send. The probe stays for a state folder without the file.
-pub(crate) fn local_gxserver_server_id() -> Option<String> {
+pub fn local_gxserver_server_id() -> Option<String> {
     let text = std::fs::read_to_string(gxserver_root().join("identity.json")).ok()?;
     let identity = parse_json_value(&text)?;
     identity

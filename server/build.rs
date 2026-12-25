@@ -30,7 +30,9 @@ fn main() {
         "cargo:rustc-env=GHOSTEX_BUILD_VERSION_STAMPED={}",
         u8::from(stamped)
     );
-    embed_windows_version_info(&marketing_version);
+    if env::var("CARGO_PKG_NAME").as_deref() == Ok("gxserver") {
+        embed_windows_version_info(&marketing_version);
+    }
 }
 
 /// CDXC:HelperNames 2026-11-21: on Windows, gxserver.exe reads "Ghostex Server" and ghostex.exe
@@ -72,7 +74,12 @@ fn marketing_version() -> (String, bool) {
         return (version, true);
     }
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
-    let package_json = manifest_dir.join("../package.json");
+    let server_dir = if env::var("CARGO_PKG_NAME").as_deref() == Ok("gxserver-core") {
+        manifest_dir.parent().expect("core is under server")
+    } else {
+        &manifest_dir
+    };
+    let package_json = server_dir.join("../package.json");
     println!("cargo:rerun-if-changed={}", package_json.display());
     let text = fs::read_to_string(&package_json)
         .unwrap_or_else(|error| panic!("read {}: {error}", package_json.display()));

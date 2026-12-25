@@ -1,13 +1,11 @@
+pub(super) use gxserver_core::ghostex_cli::agents::{identity, outbound, visibility};
 mod arguments;
 mod command;
 pub(super) mod delivery;
-pub(super) mod identity;
 mod leads;
 mod lifecycle;
 mod main_coordinator;
-pub(super) mod outbound;
 mod role;
-mod visibility;
 mod wait_reply;
 
 pub(super) use command::run;

@@ -66,7 +66,7 @@ computer waiting, and once the first computer is approved. Press Ctrl+C to stop 
 
 Run ghostex computer-code in your own terminal, not in a Ghostex session.";
 
-pub(crate) fn run(args: &[String]) -> CliResult<()> {
+pub fn run(args: &[String]) -> CliResult<()> {
     if args
         .iter()
         .any(|arg| matches!(arg.as_str(), "-h" | "--help" | "help"))

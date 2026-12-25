@@ -55,11 +55,11 @@ pub(crate) const LEAN_CODEX_WORKERS_SETTING: &str = "leanCodexWorkers";
 
 /// The create param `coordinator start-thread` sends, and the runtime setting that keeps it on the
 /// session: this session was started as a coordinator's thread.
-pub(crate) const COORDINATOR_THREAD_KEY: &str = "coordinatorThread";
+pub const COORDINATOR_THREAD_KEY: &str = "coordinatorThread";
 
 /// The runtime setting a lead link writes on a session `agents create --lead` started for its lead
 /// (agents/lead_links `link` with `startedForLead`).
-pub(crate) const LEAD_WORKER_KEY: &str = "leadLinkWorker";
+pub const LEAD_WORKER_KEY: &str = "leadLinkWorker";
 
 const VERSION_CHECK_INTERVAL: Duration = Duration::from_secs(60);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(3);

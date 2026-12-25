@@ -227,7 +227,7 @@ pub(crate) fn elements<'a>(markup: &'a str, name: &str) -> Vec<Element<'a>> {
 }
 
 /// Whether the page's markup, as the browser builds it, holds an element named `name` (lowercase).
-pub(crate) fn has_element(html: &str, name: &str) -> bool {
+pub fn has_element(html: &str, name: &str) -> bool {
     tokens(&rendered_markup(html))
         .any(|token| matches!(token, Token::Start(tag) if tag.name == name))
 }

@@ -42,7 +42,7 @@ fn checkout_work(path: &Path, placed: &state::Placed) -> Result<BoxCheckoutWork,
 
 /// An error when git can't tell what a checkout holds: home then keeps the box ("can't be
 /// checked", D13) instead of deleting it as clean.
-pub(crate) fn run_work_status() -> Result<BoxWorkStatus, String> {
+pub fn run_work_status() -> Result<BoxWorkStatus, String> {
     state::require_ticket()?;
     let placed = state::read_placed()?;
     let checkouts: Vec<BoxCheckoutWork> = placed

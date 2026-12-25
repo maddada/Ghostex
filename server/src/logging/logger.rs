@@ -399,7 +399,7 @@ fn diagnostic_scenario_state_enabled(state: &Value) -> bool {
     DateTime::parse_from_rfc3339(expires_at).is_ok_and(|expires_at| expires_at > Utc::now())
 }
 
-pub(crate) fn read_routine_diagnostic_enabled(settings_path: &Path, scenario_id: &str) -> bool {
+pub fn read_routine_diagnostic_enabled(settings_path: &Path, scenario_id: &str) -> bool {
     let Ok(text) = fs::read_to_string(settings_path) else {
         return false;
     };
