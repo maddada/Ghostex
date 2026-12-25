@@ -178,8 +178,9 @@ mod platform {
             .filter(|(_, stat)| stat.name == "zmx" && !matches!(stat.state, 'Z' | 'X' | 'x'))
             .find_map(|(pid, _)| {
                 let command = command_line(*pid)?;
-                (crate::zmx::process_identity::zmx_daemon_session_name(&command)? == zmx_name)
-                    .then_some(*pid)
+                (crate::zmx::process_identity::zmx_daemon_session_name(&command)? == zmx_name
+                    && !crate::zmx::process_owner::belongs_to_another_server(*pid))
+                .then_some(*pid)
             })
     }
 
@@ -203,9 +204,10 @@ mod platform {
                     .is_some_and(|val| val.trim() == session_ref);
                 let matches_zmx = environ_value(*pid, "GHOSTEX_SESSION_ID")
                     .is_some_and(|val| val.trim() == zmx_name);
-                (matches_ref || matches_zmx)
-                    .then(|| u32::try_from(*pid).ok())
-                    .flatten()
+                ((matches_ref || matches_zmx)
+                    && !crate::zmx::process_owner::belongs_to_another_server(*pid))
+                .then(|| u32::try_from(*pid).ok())
+                .flatten()
             }))
     }
 

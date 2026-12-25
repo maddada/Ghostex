@@ -87,7 +87,9 @@ pub(crate) fn zmx_daemon_pid(session_name: &str) -> Option<i64> {
         if super::process_identity::zmx_daemon_session_name(&command)? != session_name {
             return None;
         }
-        if bsd_info(pid).is_some_and(|info| info.pbi_status == MACOS_SZOMB) {
+        if bsd_info(pid).is_some_and(|info| info.pbi_status == MACOS_SZOMB)
+            || super::process_owner::belongs_to_another_server(i64::from(pid))
+        {
             return None;
         }
         Some(i64::from(pid))
@@ -116,9 +118,10 @@ pub(crate) fn acp_host_pid_for_session(session_ref: &str, zmx_name: &str) -> Opt
             .is_some_and(|val| val.trim() == session_ref);
         let matches_zmx = process_environment_value(i64::from(pid), "GHOSTEX_SESSION_ID")
             .is_some_and(|val| val.trim() == zmx_name);
-        (matches_ref || matches_zmx)
-            .then(|| u32::try_from(pid).ok())
-            .flatten()
+        ((matches_ref || matches_zmx)
+            && !super::process_owner::belongs_to_another_server(i64::from(pid)))
+        .then(|| u32::try_from(pid).ok())
+        .flatten()
     })
 }
 
