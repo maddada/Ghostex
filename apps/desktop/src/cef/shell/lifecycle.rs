@@ -335,6 +335,32 @@ pub fn context_initialized() -> bool {
     CEF_CONTEXT_INITIALIZED.load(Ordering::Acquire)
 }
 
+/// `max_time_slice_` of CEF's external pump is 10 ms; a step at least this long may have been cut off.
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+const PUMP_FULL_STEP: std::time::Duration = std::time::Duration::from_millis(9);
+
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+thread_local! {
+    static PUMP_STEP_WAS_FULL: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Runs one step of Chromium's work and notes whether it may have been cut off.
+///
+/// CDXC:CefRuntime 2026-12-25 WHY:
+/// `do_message_loop_work` stops after 10 ms with tasks still waiting (`MessagePumpExternal::Run` in CEF's browser_message_loop.cc) and does not ask for another call. Until that call comes, Chromium counts it as promised and asks for nothing more, whatever arrives. The relaxed idle caps (1 s with a page visible, 30 s without) then left the whole browser asleep: the first page took up to 34 seconds, and with no page visible an agent waited 25 to 35 seconds for an answer. A step shorter than the slice ended because nothing was left, so only then may the pump sleep long. A window of time after the last request is not enough: one long task or a long run of full steps outlasts it.
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+pub(crate) fn run_pump_step() {
+    let started = std::time::Instant::now();
+    cef::do_message_loop_work();
+    PUMP_STEP_WAS_FULL.set(started.elapsed() >= PUMP_FULL_STEP);
+}
+
+/// Whether the last step may have left work behind (`run_pump_step`).
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+pub(crate) fn pump_may_have_leftover_work() -> bool {
+    PUMP_STEP_WAS_FULL.get()
+}
+
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct CefPumpPageCounts {
@@ -373,6 +399,11 @@ pub(crate) fn pump_page_counts() -> CefPumpPageCounts {
                         counts.visible_windowed += 1;
                     }
                 }
+            }
+            #[cfg(target_os = "linux")]
+            if has_pending_linux_deferred_closes() {
+                counts.visible += 1;
+                counts.visible_windowed += 1;
             }
             counts
         })
@@ -677,6 +708,7 @@ wrap_browser_process_handler! {
 
         fn on_before_child_process_launch(&self, command_line: Option<&mut CommandLine>) {
             if let Some(command_line) = command_line {
+                offscreen::note_child_process_launch(command_line);
                 command_line.append_switch(Some(&CefString::from("disable-background-mode")));
                 command_line.append_switch(Some(&CefString::from(
                     "disable-backgrounding-occluded-windows",
@@ -1261,6 +1293,7 @@ pub fn shutdown() {
 
     CEF_SHUTDOWN_IN_PROGRESS.store(true, Ordering::Release);
     flush_macos_deferred_closes();
+    flush_linux_deferred_closes();
     cef::shutdown();
     offscreen::gpu_frames::shutdown();
     CEF_CONTEXT_INITIALIZED.store(false, Ordering::Release);
