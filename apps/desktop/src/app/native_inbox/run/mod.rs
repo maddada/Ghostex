@@ -440,6 +440,13 @@ impl InboxPage {
         self.with_app(cx, move |app, cx| app.with_inbox_run(change, cx));
     }
 
+    /// A row of the list, or of a card's own list, was clicked.
+    fn pick_run_step(&mut self, id: InboxStepId, cx: &mut Context<Self>) {
+        let (InboxStepId::One(item) | InboxStepId::Finished(item)) = &id;
+        self.catch_up_picked(item);
+        self.run_step(cx, move |run| run.open(id));
+    }
+
     fn undo_run(&mut self, cx: &mut Context<Self>) {
         self.with_app(cx, |app, cx| app.inbox_run_undo(cx));
     }

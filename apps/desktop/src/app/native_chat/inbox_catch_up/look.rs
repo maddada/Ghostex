@@ -6,7 +6,7 @@
 //! User, on the look of Catch up, picked "Cards", "Beside the list" and "Like today" (Q2671, Q2684, Q2685): "need to see how live page would be shown please i think we can switch to it's card then have it expand to be bigger in a very nice animation", "add button to expand it to whole window tho". The current item is one card on the window's background; a Live page's card grows beside the list, and its button lets it take the list's room too.
 //!
 //! CDXC:Coordinators 2026-12-26 DECISION:
-//! User (W1068): "when I click on a live page, you show me the smaller version and then show it expanding every time. This is wrong. If I just click on it, we should just show it expanded at once. We only show the smaller version and then have it expand when I'm looking at cards, and then I switch to a live page". So a page grows out of its card only when it takes the place of a card that is not a page. Opened with nothing on screen, or after another page, its card has its full size from the first frame, with its title in it until the page is there.
+//! User (W1068): "when I click on a live page, you show me the smaller version and then show it expanding every time. This is wrong. If I just click on it, we should just show it expanded at once. We only show the smaller version and then have it expand when I'm looking at cards, and then I switch to a live page". So a page grows out of its card only when Catch up goes on to it from a card that is not a page. Clicked in a list, opened with nothing on screen, or after another page, its card has its full size from the first frame, with its title in it until the page is there.
 //!
 //! CDXC:Coordinators 2026-12-24 DECISION:
 //! User, of the line under the card that named the next item: "pls no need for this text i just like the cards effect to make it look like you're going thro a deck of cards but i dont like seeing anything about next one, even on mobile one pls". The cards behind the current one are blank and say nothing about what comes next.
@@ -153,6 +153,8 @@ pub(crate) struct CatchUpLook {
     /// The card on screen is a page's, and whether it stands at its full size from its first frame.
     page: bool,
     at_once: bool,
+    /// The item the reader clicked in a list, until its card is there.
+    picked: Option<String>,
     /// Since when the page comes in over its title, in a card that stood at full size at once.
     shows_since: Option<Instant>,
 }
@@ -504,8 +506,13 @@ pub(crate) trait CardDeck: Sized + 'static {
         )
     }
 
+    /// The reader clicked this item in a list: a page opens at its full size.
+    fn catch_up_picked(&mut self, item: &str) {
+        self.look_mut().picked = Some(item.to_string());
+    }
+
     /// Notes the card this frame shows. A new one comes from the deck while the last one leaves; a
-    /// `page` that follows no other card is there at once. `has_list`: it stands beside a list,
+    /// `page` that was clicked or follows no other card is there at once. `has_list`: it stands beside a list,
     /// whose room it can take.
     fn note_catch_up_card(
         &mut self,
@@ -518,12 +525,14 @@ pub(crate) trait CardDeck: Sized + 'static {
         if look.card == card {
             return;
         }
+        let item = card.split_once(':').map(|(_, item)| item);
+        let picked = look.picked.take().is_some_and(|id| item == Some(&*id));
         let first = std::mem::replace(&mut look.card, card).is_empty();
         look.came_with_room = first && look.aside > px(0.0);
         let still = cx.reduce_motion();
         let now = Instant::now();
         let after_page = std::mem::replace(&mut look.page, page);
-        look.at_once = page && (first || after_page || still);
+        look.at_once = page && (picked || first || after_page || still);
         look.leaving = look
             .card_at
             .take()
