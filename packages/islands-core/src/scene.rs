@@ -203,13 +203,6 @@ struct Jump {
     beside: usize,
 }
 
-/// The lane that came into view a moment ago.
-struct Arrived {
-    lane: LaneId,
-    until: f64,
-    opacity: Spring,
-}
-
 pub struct Scene {
     pub lanes: Lanes,
     /// Things go to their places at once instead of gliding there.
@@ -232,7 +225,6 @@ pub struct Scene {
     /// Nothing has the keyboard: the ground was clicked, or lanes were swiped through with nothing
     /// focused. Up and down on the trackpad then changes lanes from anywhere.
     pub(crate) unfocused: bool,
-    arrived: Option<Arrived>,
     pub(crate) closing: Vec<Closing>,
     pub(crate) drag: Option<Drag>,
     pub(crate) resize: Option<Resize>,
@@ -261,9 +253,6 @@ pub struct Scene {
     side_sent: bool,
 }
 
-/// How long the name of a lane shows after going there, in seconds.
-const ARRIVAL: f64 = 0.9;
-
 impl Scene {
     pub fn new(lanes: Lanes) -> Self {
         let at = lanes.at() as f32;
@@ -281,7 +270,6 @@ impl Scene {
             jump: None,
             pinching: false,
             unfocused: false,
-            arrived: None,
             closing: Vec::new(),
             drag: None,
             resize: None,
@@ -506,31 +494,6 @@ impl Scene {
         }
     }
 
-    /// Shows the lane's name for a moment. An ungrouped chat says what it is in its bar.
-    pub(crate) fn arrive(&mut self) {
-        let Some(lane) = self.lanes.current().filter(|l| !l.ungrouped) else {
-            self.arrived = None;
-            return;
-        };
-        let lane = lane.id;
-        let mut opacity = self
-            .arrived
-            .take()
-            .map_or(Spring::unit(0.0, FADE), |a| a.opacity);
-        opacity.to(1.0);
-        self.arrived = Some(Arrived {
-            lane,
-            until: self.now + ARRIVAL,
-            opacity,
-        });
-    }
-
-    /// Seconds until something happens by itself although nothing moves: call `tick` then.
-    pub fn wakes_in(&self) -> Option<f64> {
-        let arrived = self.arrived.as_ref()?;
-        (arrived.opacity.target > 0.0).then_some((arrived.until - self.now).max(0.0))
-    }
-
     /// Moves everything on to `now`, in seconds. Returns whether something still moves, so that
     /// another frame is needed after this one.
     pub fn tick(&mut self, now: f64) -> bool {
@@ -582,15 +545,6 @@ impl Scene {
         moving |= !self.closing.is_empty();
         if let Some(drag) = &mut self.drag {
             moving |= drag.lift.step(dt);
-        }
-        if let Some(arrived) = &mut self.arrived {
-            if now >= arrived.until {
-                arrived.opacity.to(0.0);
-            }
-            moving |= arrived.opacity.step(dt);
-            if arrived.opacity.target == 0.0 && arrived.opacity.settled() {
-                self.arrived = None;
-            }
         }
         self.moving = moving;
         moving

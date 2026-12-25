@@ -1,6 +1,6 @@
 //! When to draw: once per display refresh while something moves, and not at all otherwise.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use gpui::{Context, Window};
 
@@ -80,7 +80,7 @@ impl IslandsStage {
         if self.driver.moving {
             self.wake(window, cx);
         } else {
-            self.wait(cx);
+            self.let_closed_pages_go();
             let stage = cx.weak_entity();
             window.on_next_frame(move |_, cx| {
                 let _ = stage.update(cx, |stage, cx| stage.came_to_rest(cx));
@@ -102,20 +102,6 @@ impl IslandsStage {
 
     pub(super) fn at_rest(&self) -> bool {
         self.driver.drawn_at_rest && !self.scene.under_way()
-    }
-
-    /// Nothing moves, but the name of the lane that came into view goes away by itself.
-    fn wait(&mut self, cx: &mut Context<Self>) {
-        self.let_closed_pages_go();
-        self.due = self.scene.wakes_in().map(|wait| {
-            let timer = cx
-                .background_executor()
-                .timer(Duration::from_secs_f64(wait));
-            cx.spawn(async move |stage, cx| {
-                timer.await;
-                let _ = stage.update(cx, |stage, cx| stage.nudge(cx));
-            })
-        });
     }
 
     /// The chats' menus and dialogs go while they slide (`Body::hush`).

@@ -79,8 +79,7 @@ impl GhostexGpuiApp {
     }
 
     pub(crate) fn active_project_open_in_path(&self) -> Option<PathBuf> {
-        self.latest_sidebar_project_snapshot
-            .as_ref()
+        self.view_project_snapshot()
             .and_then(|snapshot| snapshot.in_memory_project_path.clone())
     }
 
@@ -124,7 +123,7 @@ impl GhostexGpuiApp {
         };
         // A remote project's folder is on another computer: gx-core decides what the target can do
         // (`plan_remote_project_open`). The target still becomes the button's default.
-        if let Some(project_id) = self.active_sidebar_project_id()
+        if let Some(project_id) = self.view_project_id().map(str::to_string)
             && ghostex_gx_core::ProjectKey::parse_workspace_project_id(&project_id)
                 .is_some_and(|project| !project.machine.is_local())
         {

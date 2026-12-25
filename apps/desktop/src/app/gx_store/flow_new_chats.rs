@@ -40,6 +40,12 @@ impl GhostexGpuiApp {
         Some(lane.id.clone())
     }
 
+    /// Whether it is a project of the user's, not the home of chats without one or of Ghostex AI's.
+    pub(crate) fn gx_store_is_project(&self, project: &ProjectKey) -> bool {
+        let row = self.gx_store.core.presentation().project(project);
+        row.is_some_and(|row| !row.is_help_home && !row.is_home && !row.is_no_project)
+    }
+
     /// The project a strip works in.
     pub(crate) fn gx_store_flow_lane_project(&self, lane: &FlowLane) -> Option<ProjectKey> {
         let projects = flow_lane_projects(self.gx_store.core.presentation(), lane);

@@ -61,8 +61,6 @@ pub struct Frame {
     pub overview: f32,
     /// The lanes on screen, top to bottom.
     pub rows: Vec<RowFrame>,
-    /// The lane that just came into view, and the opacity of its name.
-    pub arrived: Option<(LaneId, f32)>,
 
     /// Back to front.
     pub islands: Vec<IslandFrame>,
@@ -155,11 +153,6 @@ impl Scene {
                 out.closed.push(c.tile.clone());
             }
         }
-        out.arrived = self
-            .arrived
-            .as_ref()
-            .map(|a| (a.lane, a.opacity.value.clamp(0.0, 1.0) * (1.0 - z)))
-            .filter(|a| a.1 > 0.0);
         // The focused island is drawn last, so its border is never under a neighbour's; one that
         // was picked up is drawn first, so the others close ranks over it.
         let order = |i: &IslandFrame| match self.tiles.get(&i.tile) {

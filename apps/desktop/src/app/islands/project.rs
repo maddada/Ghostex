@@ -1,4 +1,5 @@
-//! The project Flow's views (Files, Changes, Project Board, Automate) are about.
+//! The project Flow's views (Files, Changes, Project Board, Automate) and its top row (Start, Open,
+//! Commit) are about.
 
 use ghostex_gx_core::{ProjectKey, SessionKey, project_context_payload, quick_projectless_payload};
 use ghostex_islands_core::{ContentId, Lane};
@@ -49,6 +50,8 @@ impl GhostexGpuiApp {
         self.islands.project = project;
         if moved {
             self.gx_store_git_active_project_changed(cx);
+            self.restore_gpui_titlebar_project_selections();
+            self.refresh_titlebar_actions_in_background(cx);
         }
         cx.notify();
     }
@@ -83,20 +86,37 @@ impl GhostexGpuiApp {
         self.gx_store_flow_lane_project(lane)
     }
 
-    /// The project of the chat or terminal the user is in or was in last in this lane, else of the
-    /// one its focused page or view was opened from, else of any other in it, else the lane's own.
+    /// The project of the sidebar the top row names and its buttons work in. None in the strips
+    /// without one.
+    pub(super) fn islands_row_project(&self, cx: &App) -> Option<ProjectKey> {
+        let stage = self.islands.stage.as_ref()?.read(cx);
+        let project = self.islands_lane_project(stage.scene.lanes.current()?)?;
+        self.gx_store_is_project(&project).then_some(project)
+    }
+
+    /// The project of the chat or terminal the user is in or was in last in this strip, else of the
+    /// one its focused page or view was opened from, else of any other in it, else the strip's own.
+    ///
+    /// CDXC:Islands 2026-12-25 WHY:
+    /// A chat dragged here from another project's strip keeps working in its own project and does not count: Commit or Files beside it would be about another project than the strip's. The page the user approved for one strip per project (Q135) said of New chat, Files, VS Code and Commit "in this one". A worktree has its parent's strip, so its chats do count.
     fn islands_lane_project(&self, lane: &Lane) -> Option<ProjectKey> {
         let contents = &self.islands.contents;
+        let strip = self.islands.lanes.flow(lane.id);
+        let of_strip = |project: &ProjectKey| {
+            strip.is_none() || self.gx_store_flow_lane_of_project(project).as_deref() == strip
+        };
         let here = |id: &ContentId| lane.place(*id).is_some();
         let from = lane
             .focused()
             .and_then(|tile| contents.goes_with(tile.content().id));
         let last = self.islands.last_chats.get(&lane.id).copied();
         let open = lane.contents().map(|content| content.id);
-        let mut chats = last.into_iter().chain(from).filter(here).chain(open);
-        let chat = chats.find_map(|id| contents.key(id));
-        chat.map(SessionKey::project_key)
+        let chats = last.into_iter().chain(from).filter(here).chain(open);
+        let mut projects = chats
+            .chain(from)
+            .filter_map(|id| Some(contents.key(id)?.project_key()));
+        projects
+            .find(of_strip)
             .or_else(|| self.islands_own_project(lane))
-            .or_else(|| Some(contents.key(from?)?.project_key()))
     }
 }
