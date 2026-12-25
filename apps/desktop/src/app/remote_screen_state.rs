@@ -71,6 +71,11 @@ fn status_of(key: &str) -> Option<RemoteScreenStatus> {
     STATUS.with(|status| status.borrow().get(key).cloned())
 }
 
+/// Whether another device looks at this computer's screen now, and so may be what clicks on it.
+pub(crate) fn this_screen_is_viewed() -> bool {
+    status_of("").is_some_and(|status| status.viewer_count > 0)
+}
+
 fn answerable_asks(
     status: &RemoteScreenStatus,
 ) -> impl Iterator<Item = &RemoteScreenPendingApproval> {
