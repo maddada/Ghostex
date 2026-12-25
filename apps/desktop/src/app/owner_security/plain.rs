@@ -150,8 +150,11 @@ pub(crate) fn approve_plain(
     require_presence: bool,
 ) -> Result<(), String> {
     if require_presence {
-        ghostex_owner_keys::confirm_presence(&prompt_reason(transport, request))
-            .map_err(|error| error.to_string())?;
+        let mut reason = prompt_reason(transport, request);
+        if let Some(answer) = request.decided_label() {
+            reason.push_str(&format!(" ({answer})"));
+        }
+        ghostex_owner_keys::confirm_presence(&reason).map_err(|error| error.to_string())?;
     }
     let approve = || {
         in_security_flow(|| {

@@ -15,8 +15,8 @@ use crate::paths::GxserverPaths;
 
 /// The limit for every day.
 const LIMIT: &str = "dailyLimitUsd";
-/// [`Raised`], as JSON; empty when there is none.
-const RAISED: &str = "raisedForDay";
+/// [`ForDay`], as JSON; empty when there is none.
+const FOR_DAY: &str = "limitForDay";
 const DEFAULT_LIMIT_USD: f64 = 20.0;
 /// The highest limit there is.
 pub(super) const MOST_USD: f64 = 1000.0;
@@ -25,9 +25,9 @@ const NEW_BOX_PART: f64 = 0.85;
 /// Everything stops here, a little before the limit: a box still costs while it goes to sleep.
 const STOP_PART: f64 = 0.97;
 
-/// A higher limit for one day.
+/// Another limit for one day.
 #[derive(Serialize, Deserialize)]
-struct Raised {
+struct ForDay {
     /// On this computer's calendar.
     day: String,
     usd: f64,
@@ -38,13 +38,13 @@ struct Raised {
 pub(super) struct Limit {
     /// For every day.
     pub kept: f64,
-    /// Today's, when it was raised for today only.
-    pub raised: Option<f64>,
+    /// Today's, when it is another one.
+    pub for_today: Option<f64>,
 }
 
 impl Limit {
     pub(super) fn today(&self) -> f64 {
-        self.raised.unwrap_or(self.kept)
+        self.for_today.unwrap_or(self.kept)
     }
 
     pub(super) fn read(paths: &GxserverPaths) -> Self {
@@ -54,22 +54,22 @@ impl Limit {
             .and_then(|text| text.parse::<f64>().ok())
             .filter(good)
             .unwrap_or(DEFAULT_LIMIT_USD);
-        let raised = saved(RAISED)
-            .and_then(|text| serde_json::from_str::<Raised>(&text).ok())
-            .filter(|raised| raised.day == today() && good(&raised.usd) && raised.usd > kept)
-            .map(|raised| raised.usd);
-        Self { kept, raised }
+        let for_today = saved(FOR_DAY)
+            .and_then(|text| serde_json::from_str::<ForDay>(&text).ok())
+            .filter(|other| other.day == today() && good(&other.usd) && other.usd != kept)
+            .map(|other| other.usd);
+        Self { kept, for_today }
     }
 
-    fn save(paths: &GxserverPaths, kept: f64, raised: Option<f64>) -> Answer<()> {
-        let raised = match raised.filter(|usd| *usd > kept) {
+    fn save(paths: &GxserverPaths, kept: f64, for_today: Option<f64>) -> Answer<()> {
+        let for_day = match for_today.filter(|usd| *usd != kept) {
             Some(usd) => {
-                serde_json::to_string(&Raised { day: today(), usd }).map_err(|e| e.to_string())?
+                serde_json::to_string(&ForDay { day: today(), usd }).map_err(|e| e.to_string())?
             }
             None => String::new(),
         };
-        // A raise for today that can't be saved must not leave the lasting one changed alone.
-        store::save_setting(paths, RAISED, &raised)?;
+        // One for today that can't be saved must not leave the lasting one changed alone.
+        store::save_setting(paths, FOR_DAY, &for_day)?;
         store::save_setting(paths, LIMIT, &kept.to_string())
     }
 }
@@ -88,10 +88,18 @@ pub(super) fn is_amount(usd: f64) -> bool {
     usd.is_finite() && (0.0..=MOST_USD).contains(&usd)
 }
 
-/// Sets the limit. `owner`: the gate knows this is the owner's own click, so it may go up, and it is
-/// for every day. Anyone else only lowers it, and lowering a day's higher limit never touches the
-/// lasting one, or two calls would turn a yes for today into one for good.
-pub(super) fn set_daily_limit(paths: &GxserverPaths, usd: f64, owner: bool) -> Answer<()> {
+/// Who changes the limit.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum By {
+    /// The gate knows this is the owner's own click: any amount, for every day.
+    Owner,
+    /// Their own terminal or browser, as far as anyone can tell: a lower one, for every day.
+    Own,
+    /// An agent: a lower one for today. The number the user set stays.
+    Agent,
+}
+
+pub(super) fn set_daily_limit(paths: &GxserverPaths, usd: f64, by: By) -> Answer<()> {
     if !is_amount(usd) {
         return Err(format!(
             "Give the daily limit in dollars, from 0 to {MOST_USD:.0}."
@@ -101,7 +109,7 @@ pub(super) fn set_daily_limit(paths: &GxserverPaths, usd: f64, owner: bool) -> A
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let now = Limit::read(paths);
-    if owner {
+    if by == By::Owner {
         return Limit::save(paths, usd, None);
     }
     if usd > now.today() {
@@ -110,7 +118,8 @@ pub(super) fn set_daily_limit(paths: &GxserverPaths, usd: f64, owner: bool) -> A
             now.today()
         ));
     }
-    if usd >= now.kept {
+    // Above the lasting one this only takes some of a yes for today back.
+    if by == By::Agent || usd >= now.kept {
         Limit::save(paths, now.kept, Some(usd))
     } else {
         Limit::save(paths, usd, None)
@@ -128,7 +137,8 @@ pub(super) fn raise(paths: &GxserverPaths, usd: f64, keep: bool) -> Answer<()> {
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let now = Limit::read(paths);
     if keep {
-        Limit::save(paths, now.kept.max(usd), now.raised)
+        let kept = now.kept.max(usd);
+        Limit::save(paths, kept, now.for_today.filter(|today| *today > kept))
     } else {
         Limit::save(paths, now.kept, Some(now.today().max(usd)))
     }

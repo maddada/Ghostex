@@ -28,7 +28,6 @@ pub(super) struct DailyLimit {
     limit_usd: f64,
     /// The one for every day.
     kept_usd: f64,
-    raised_today: bool,
     today_usd: f64,
 }
 
@@ -61,9 +60,12 @@ impl CloudBoxesTab {
             return;
         }
         cx.notify();
+        // Only a higher one needs to be the owner's own click.
+        let raise = (self.cloud.limit.as_ref())
+            .is_some_and(|now| dollars > now.kept_usd.min(now.limit_usd));
         self.cloud_rpc(
             "runLimit",
-            json!({ "usd": dollars, "raise": true }),
+            json!({ "usd": dollars, "raise": raise }),
             Duration::from_secs(30),
             |page, result, cx| {
                 page.cloud.busy.remove(BUSY);
@@ -152,11 +154,16 @@ impl CloudBoxesTab {
             } else {
                 format!("{} used today", usd(limit.today_usd))
             };
-            if limit.raised_today {
+            if limit.limit_usd != limit.kept_usd {
                 if !state.is_empty() {
                     state.push_str(" · ");
                 }
-                state.push_str(&format!("raised to ${} for today", amount(limit.limit_usd)));
+                let way = if limit.limit_usd > limit.kept_usd {
+                    "raised"
+                } else {
+                    "lowered"
+                };
+                state.push_str(&format!("{way} to ${} for today", amount(limit.limit_usd)));
                 let kept = limit.kept_usd;
                 controls.push(settings_button(
                     p,

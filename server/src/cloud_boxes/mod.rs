@@ -38,8 +38,8 @@ mod time;
 
 pub(crate) use project::without_credentials;
 pub(crate) use runs::{
-    agent_note, approval_for as run_approval_for, can_run, raise_approved, raise_denied,
-    raise_refusal,
+    agent_note, approval_for as run_approval_for, can_run, hold_raises, own_raise, raise_approved,
+    raise_denied, raise_refusal,
 };
 pub(crate) use scheduler::start_cloud_boxes_scheduler;
 

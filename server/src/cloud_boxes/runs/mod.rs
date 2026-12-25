@@ -27,5 +27,6 @@ pub(super) use limits::{known_boxes, midnight_ms};
 pub(crate) use project::approval_for;
 pub(crate) use project::can_run;
 pub(crate) use raise::{
-    approved as raise_approved, denied as raise_denied, refusal as raise_refusal,
+    approved as raise_approved, denied as raise_denied, hold as hold_raises, own_raise,
+    refusal as raise_refusal,
 };

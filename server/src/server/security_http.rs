@@ -1045,6 +1045,9 @@ fn handle(
             // The request's outcome against its id, by the device that approved it.
             let mut logged = crate::audit::Action::from_approval(&request);
             logged.kind = "approval.approved".to_string();
+            if let Some(answer) = request.decided_label() {
+                logged.summary.push_str(&format!(" ({answer})"));
+            }
             crate::audit::record(
                 logged,
                 crate::audit::Actor::from(caller),
@@ -1076,6 +1079,11 @@ fn handle(
                     "Answer this in Ghostex on a computer.".to_string(),
                 ));
             }
+            let _one_ask = security
+                .approvals
+                .read(&id, caller, now)
+                .is_some_and(|asked| asked.action.is_made_on_approval())
+                .then(crate::cloud_boxes::hold_raises);
             let request = security
                 .approvals
                 .deny(&id, caller, now)

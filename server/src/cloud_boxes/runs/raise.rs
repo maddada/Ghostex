@@ -12,6 +12,16 @@ use super::store::{self, now_ms, Answer};
 use crate::paths::GxserverPaths;
 use crate::security::{ActionRequest, Principal, SecurityState};
 
+/// Held from an ask's check until its card is there, and from a no until it is noted, so no card
+/// appears right after one.
+static ASKING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+pub(crate) fn hold() -> std::sync::MutexGuard<'static, ()> {
+    ASKING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 /// The choice beside "For today".
 const KEEP: &str = "keep";
 /// What gxserver keeps with the request.
@@ -19,8 +29,6 @@ const RESUME: &str = "cloudLimit";
 /// Until when nobody may ask again, in ms.
 const REFUSED_UNTIL: &str = "raiseRefusedUntilMs";
 const AFTER_A_NO_MS: i64 = 60 * 60 * 1000;
-/// A card made just before midnight still leaves time to answer it.
-const LEAST_WAIT_MS: i64 = 10 * 60 * 1000;
 const LONGEST_REASON: usize = 140;
 
 /// `$20`, or `$20.50`.
@@ -47,12 +55,16 @@ fn reason(params: &Map<String, Value>) -> Option<String> {
         .and_then(Value::as_str)?
         .chars()
         .map(|c| match c {
-            '"' | '“' | '”' | '„' | '‟' | '«' | '»' | '″' | '`' => '\'',
+            '"' | '“' | '”' | '„' | '‟' | '«' | '»' | '″' | '`' | '＂' | '❝' | '❞' | '〝'
+            | '〞' | '〟' | 'ʺ' | 'ˮ' | '״' | '＇' => '\'',
             c if c.is_control() || !is_plain(c) => ' ',
             c => c,
         })
         .collect();
-    let words = plain.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut words = plain.split_whitespace().collect::<Vec<_>>().join(" ");
+    while words.contains("''") {
+        words = words.replace("''", "'");
+    }
     let mut short: String = words.chars().take(LONGEST_REASON).collect();
     if short.len() < words.len() {
         short.push('…');
@@ -65,7 +77,7 @@ fn is_plain(c: char) -> bool {
     !matches!(
         c as u32,
         0x00AD | 0x061C | 0x115F..=0x1160 | 0x180B..=0x180F | 0x200B..=0x200F | 0x2028..=0x202E
-            | 0x2060..=0x206F | 0x3164 | 0xFE00..=0xFE0F | 0xFEFF | 0xFFA0 | 0xFFF0..=0xFFFB
+            | 0x2060..=0x206F | 0x2800 | 0x3164 | 0xFE00..=0xFE0F | 0xFEFF | 0xFFA0 | 0xFFF0..=0xFFFB
             | 0xE0000..=0xE0FFF
     )
 }
@@ -80,6 +92,13 @@ pub(crate) fn refusal(
     let usd = asked(params)?;
     if security.makes_owner_clicks(caller) {
         return None;
+    }
+    if !crate::agentbox::cloud_boxes_enabled() {
+        return Some(
+            ghostex_settings_catalog::built_in_extensions::turned_off_message(
+                ghostex_settings_catalog::built_in_extensions::CLOUD_BOXES,
+            ),
+        );
     }
     if !limits::is_amount(usd) {
         return Some(format!(
@@ -100,7 +119,8 @@ pub(crate) fn refusal(
         .and_then(|text| text.parse::<i64>().ok())
         .unwrap_or(0);
     let wait = refused_until - now_ms();
-    if wait > 0 {
+    // One further off than an hour was noted before the clock was set back.
+    if (1..=AFTER_A_NO_MS).contains(&wait) {
         return Some(format!(
             "The user said no to a higher limit. It can be asked again in {} min; until then the limit is {}.",
             (wait + 59_999) / 60_000,
@@ -130,7 +150,16 @@ fn waiting_usd(security: &SecurityState) -> Option<f64> {
         .find_map(|(_, kept)| kept["usd"].as_f64())
 }
 
-/// The card for a call that raises the limit.
+/// The owner's own raise in Settings, for the security log.
+pub(crate) fn own_raise(params: &Map<String, Value>) -> Option<ActionRequest> {
+    let usd = asked(params)?;
+    Some(ActionRequest::new(
+        SensitiveAction::RaiseCloudLimit,
+        format!("Set the daily cloud box limit to {}", money(usd)),
+    ))
+}
+
+/// The card for a call that raises the limit. It ends with the day it is about.
 pub(super) fn request(paths: &GxserverPaths, params: &Map<String, Value>) -> Option<ActionRequest> {
     let usd = asked(params)?;
     let limit = Limit::read(paths);
@@ -152,7 +181,7 @@ pub(super) fn request(paths: &GxserverPaths, params: &Map<String, Value>) -> Opt
         .target("limit")
         .params(json!({ "usd": usd }))
         .shared()
-        .pending_ttl(until_midnight.max(LEAST_WAIT_MS) as u64)
+        .pending_ttl(until_midnight.max(1) as u64)
         .choice("For today", KEEP, "Keep from now on")
         .resume(RESUME, json!({ "usd": usd })),
     )

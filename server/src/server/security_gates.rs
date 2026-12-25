@@ -184,7 +184,11 @@ pub(crate) fn gate(
     if let Some(message) = coordinator_refusal(caller, endpoint_path, &params) {
         return Some(forbidden(endpoint_path, request_id, message));
     }
-    if endpoint_path == "/api/cloudBoxes" {
+    let own_raise = (endpoint_path == "/api/cloudBoxes")
+        .then(|| crate::cloud_boxes::own_raise(&params))
+        .flatten();
+    let _one_ask = own_raise.is_some().then(crate::cloud_boxes::hold_raises);
+    if own_raise.is_some() {
         if let Some(message) =
             crate::cloud_boxes::raise_refusal(&state.paths, &state.security, caller, &params)
         {
@@ -194,7 +198,9 @@ pub(crate) fn gate(
     let action = sensitive_action(state, caller, endpoint_path, &params)?;
     // Only what lets someone new in asks (CDXC:Security 2026-11-10 in security/policy.rs).
     if state.security.skips_approval(caller, &action) {
-        if caller.is_head() {
+        if let Some(raise) = own_raise {
+            record_allowed(caller, &raise);
+        } else if caller.is_head() {
             record_allowed(caller, &action);
         }
         return None;

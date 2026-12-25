@@ -377,6 +377,18 @@ pub struct ApprovalChoice {
     pub label: String,
 }
 
+impl ApprovalRequest {
+    /// The words of the yes it got (or is getting), where its card has more than one.
+    pub fn decided_label(&self) -> Option<&str> {
+        match &self.decided_choice {
+            Some(id) => (self.choices.iter())
+                .find(|choice| &choice.id == id)
+                .map(|choice| choice.label.as_str()),
+            None => self.approve_label.as_deref(),
+        }
+    }
+}
+
 /// One request for the owner's approval.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

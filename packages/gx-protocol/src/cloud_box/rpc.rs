@@ -93,7 +93,7 @@ open_string_enum! {
         Runs => "runs",
         /// [`super::CloudRunsParams`]: deletes the worktree's boxes.
         RunDrop => "runDrop",
-        /// [`super::CloudRunLimitParams`] → `{ limitUsd, keptUsd, raisedToday, todayUsd }`: today's
+        /// [`super::CloudRunLimitParams`] → `{ limitUsd, keptUsd, todayUsd }`: today's
         /// limit, the one for every day, and whether today's was raised above it.
         RunLimit => "runLimit",
         /// [`super::CloudRunFolderParams`] → `{ text }`.

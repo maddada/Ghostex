@@ -485,7 +485,7 @@ fn other(verb: &str, args: &[String]) -> CliResult<()> {
                     "Cloud runs cost ${:.2} today, of ${:.2} {}.",
                     usd("todayUsd"),
                     usd("limitUsd"),
-                    if result["raisedToday"] == json!(true) {
+                    if result["keptUsd"] != result["limitUsd"] {
                         format!("for today (${:.2} on other days)", usd("keptUsd"))
                     } else {
                         "a day".to_string()

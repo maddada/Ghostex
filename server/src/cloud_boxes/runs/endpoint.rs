@@ -35,13 +35,18 @@ pub(in crate::cloud_boxes) async fn dispatch(
         ));
     }
     let params = params.clone();
-    blocking(move || answer(&state, action, &params)).await?
+    let by_agent = matches!(
+        crate::audit::Actor::current(),
+        crate::audit::Actor::Session { .. } | crate::audit::Actor::Chief { .. }
+    ) || crate::audit::token_file_names_session();
+    blocking(move || answer(&state, action, &params, by_agent)).await?
 }
 
 fn answer(
     state: &AppState,
     action: CloudBoxesAction,
     params: &Map<String, Value>,
+    by_agent: bool,
 ) -> Result<Value, DomainStateError> {
     let paths = &state.paths;
     let told = |message: String| DomainStateError::bad_request(message);
@@ -100,13 +105,17 @@ fn answer(
         CloudBoxesAction::RunLimit => {
             let request: CloudRunLimitParams = typed(params)?;
             if let Some(usd) = request.usd {
-                limits::set_daily_limit(paths, usd, request.raise).map_err(told)?;
+                let by = match (request.raise, by_agent) {
+                    (true, _) => limits::By::Owner,
+                    (false, true) => limits::By::Agent,
+                    (false, false) => limits::By::Own,
+                };
+                limits::set_daily_limit(paths, usd, by).map_err(told)?;
             }
             let limit = limits::Limit::read(paths);
             Ok(json!({
                 "limitUsd": limit.today(),
                 "keptUsd": limit.kept,
-                "raisedToday": limit.raised.is_some(),
                 "todayUsd": limits::spent_today(paths).map_err(told)?,
             }))
         }
