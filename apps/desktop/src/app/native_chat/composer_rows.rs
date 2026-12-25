@@ -24,8 +24,17 @@ pub(super) const PAD_TOP: f32 = 10.0;
 /// The space between the text and the controls below it. The text's line box and the buttons' round
 /// shape already leave air there, so it is tighter than the gap between the box's other parts.
 pub(super) const CONTROLS_GAP: f32 = 4.0;
-/// The space between the options and the buttons, and between the text and its expand button.
+/// The space between the options and the buttons.
 pub(super) const ROW_GAP: f32 = 8.0;
+/// CDXC:SessionChat 2026-12-25 DECISION: User, of the scroll bar standing left of the expand button's column: "Why is the scroll bar in the wrong spot here? It used to be always on the very right. Now it's being pushed. This is wrong." The text field always reaches this close to the box's right edge, and whatever stands at the text's top right (the expand button) takes its room from the field's own right padding, which the field's scroll bar ignores. Never put a sibling beside the field to make that room: it narrows the field and moves the bar.
+pub(super) const SCROLLBAR_EDGE: f32 = 3.0;
+/// The field's right padding: with `SCROLLBAR_EDGE` it ends the text where the box's other parts
+/// end, 2px in.
+pub(super) const FIELD_PAD_RIGHT: f32 = PAD + TEXT_INSET - SCROLLBAR_EDGE + 2.0;
+/// The expand button's side.
+pub(super) const EXPAND_SIZE: f32 = 24.0;
+/// What the text gives up for the expand button, which hangs 2px past the text's right edge.
+pub(super) const EXPAND_ROOM: f32 = EXPAND_SIZE - 2.0;
 /// The text's own size, unscaled.
 const TEXT_SIZE: f32 = 14.0;
 /// Room the field keeps right of its text: the scrollbar's 2px and the caret.
