@@ -198,7 +198,7 @@ impl InboxPage {
         let pane = match run.phase {
             InboxRunPhase::Start => self.render_run_start(run, p, cx),
             InboxRunPhase::Item => self.render_run_item(run, p, window, cx),
-            InboxRunPhase::End => self.render_run_end(run, p, cx),
+            InboxRunPhase::End => self.render_run_end(run, p, window, cx),
         };
         // A page that has the list's room slides it away; every other card shows it.
         let share = self.look().list_share();
@@ -502,7 +502,7 @@ impl InboxPage {
                 .iter()
                 .all(|entry| entry.row["finished"] == true)
         }) {
-            self.with_app(cx, move |app, cx| app.inbox_run_read(&on, "Seen", cx));
+            self.with_app(cx, move |app, cx| app.inbox_run_read(&on, "Read", cx));
         }
     }
 

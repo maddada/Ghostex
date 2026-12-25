@@ -186,8 +186,9 @@ fn text(params: &Value, name: &str) -> String {
 }
 
 /// `{op: "mute", projectId, muted}`, `{op: "projects", leftOut: {id: bool}}`, `{op: "answer",
-/// projectId, sessionId, item, offer, command, answerId, waitMs}` and `{op: "undo", answerId}`;
-/// each gives the list as it is then.
+/// projectId, sessionId, item, offer, command, answerId, waitMs}`, `{op: "undo", answerId}` and
+/// `{op: "restore", projectId, sessionId, item}`, a seen item unread again (the list says
+/// `restores`); each gives the list as it is then.
 async fn update(
     state: &Arc<AppState>,
     headers: &HeaderMap,
@@ -220,6 +221,7 @@ async fn update(
         "answer" => {
             return answer(state, headers, body_json, params).await;
         }
+        "restore" => restore(state, headers, body_json, params).await?,
         _ => return Err("The Inbox doesn't know this request.".to_string()),
     }
     inbox_list::refresh(state).await
@@ -293,6 +295,31 @@ async fn answer(
     inbox_list::refresh(state).await
 }
 
+/// Marks a seen item unread again, as Mark as unread does in its chat.
+async fn restore(
+    state: &Arc<AppState>,
+    headers: &HeaderMap,
+    body_json: &Value,
+    params: &Value,
+) -> Result<(), String> {
+    let mut answer = Answer {
+        project_id: text(params, "projectId"),
+        session_id: text(params, "sessionId"),
+        item: text(params, "item"),
+        offer: String::new(),
+        command: Value::Null,
+    };
+    let chat = inbox_list::chat_of(state, &answer.project_id, &answer.session_id)
+        .await
+        .ok_or("This chat could not be read. Open it and mark it unread there.")?;
+    let item = answer.item.clone();
+    let (chat, command) = apart(chat, move |chat| chat.restores(&item)).await?;
+    answer.command = command.ok_or("This can't be brought back any more.")?;
+    run(state, headers, body_json, &answer, chat).await?;
+    inbox_list::unmark(&answer.project_id, &answer.session_id, &answer.item);
+    Ok(())
+}
+
 /// Keeps an answered row out of the list until its chat no longer offers what was answered: an
 /// approval stays open there until its agent has taken the answer, and the row would come back for
 /// that moment.
@@ -347,6 +374,17 @@ async fn send(
     answer: &Answer,
 ) -> Result<(), String> {
     let chat = checked_chat(state, answer).await?;
+    run(state, headers, body_json, answer, chat).await
+}
+
+/// Runs the answer's command by the chat's own rules, with every call it leads to.
+async fn run(
+    state: &Arc<AppState>,
+    headers: &HeaderMap,
+    body_json: &Value,
+    answer: &Answer,
+    chat: Box<headless::HeadlessChat>,
+) -> Result<(), String> {
     let command = answer.command.clone();
     let (mut chat, calls) = apart(chat, move |chat| chat.run(&command)).await?;
     let mut calls: std::collections::VecDeque<headless::Call> = calls.into();

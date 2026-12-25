@@ -311,6 +311,44 @@ fn notes(state: &ChatState) -> Vec<Value> {
         .unwrap_or_default()
 }
 
+/// A note's kind; an older gxserver tells a suggestion by its title alone.
+fn kind_of_note(note: &Value) -> &str {
+    let kind = text(note, "kind");
+    let suggests = || {
+        text(note, "title")
+            .trim_start()
+            .to_ascii_lowercase()
+            .starts_with("suggestion:")
+    };
+    if kind.is_empty() && suggests() {
+        "suggestion"
+    } else {
+        kind
+    }
+}
+
+/// Whether gxserver takes `what` (`answerable`, a suggestion's Do it and Reply; `replyable`, any
+/// other status's Reply) on this note, which it says of an unseen one only.
+///
+/// CDXC:Coordinators 2026-12-26 DECISION:
+/// User: "This reply button isn't there at the beginning when this card loads, and then it appears. Please make the buttons at the bottom always consistently appear and not pop in." A status brought back by Undo or Mark as unread shows here at once, while gxserver's list still has it seen and so without its Reply until the next frame, a while on another computer. A gxserver that keeps the Inbox's Review (`needsYou.review`) takes both on every unseen status, so the row has them from its first frame.
+fn takes(state: &ChatState, note: &Value, what: &str) -> bool {
+    if note[what] == true {
+        return true;
+    }
+    let back_here = state
+        .extras
+        .panels
+        .status_note_reopening
+        .contains(&text(note, "id").to_ascii_lowercase());
+    let knows = state
+        .session
+        .needs_you
+        .as_ref()
+        .is_some_and(|value| value["review"].is_object());
+    back_here && knows && (what == "replyable" || kind_of_note(note) == "suggestion")
+}
+
 /// A status card's one footer link (`statusAction`): a pull request, issue, commit or other web
 /// link opens in Ghostex's browser (the default browser on right-click); a Live page (`…/visual/<id>`) opens where Settings > Chat >
 /// Open Live pages in says (the popup by default; the phone's own page viewer), with
@@ -444,21 +482,10 @@ pub fn note_rows(
             "todoTags": [],
             "statusIds": [id],
         });
-        let raw_kind = text(&note, "kind");
-        let note_kind = if !raw_kind.is_empty() {
-            raw_kind
-        } else if title
-            .trim_start()
-            .to_ascii_lowercase()
-            .starts_with("suggestion:")
-        {
-            "suggestion"
-        } else {
-            ""
-        };
+        let note_kind = kind_of_note(&note);
         // gxserver offers Do it and Reply on an unseen suggestion (`answerable`); an older one
         // does not, and its card keeps Seen.
-        let answerable = note["answerable"] == true;
+        let answerable = takes(state, &note, "answerable");
         let suggestion = if answerable {
             suggestion_actions(id, &key, title, &seen_command)
         } else {
@@ -466,7 +493,7 @@ pub fn note_rows(
         };
         // Every other status takes the to-do's Reply beside its Seen, when gxserver says it takes
         // one (`replyable`); a suggestion's Reply is in its own foot, so it is never shown twice.
-        let reply = if suggestion.is_null() && note["replyable"] == true {
+        let reply = if suggestion.is_null() && takes(state, &note, "replyable") {
             reply_of(id, &key, title)
         } else {
             Value::Null
@@ -603,7 +630,8 @@ fn answer_suggestion(
     };
     let note = notes(state).into_iter().find(|note| {
         text(note, "id").eq_ignore_ascii_case(&id)
-            && (note["answerable"] == true || (op == "reply" && note["replyable"] == true))
+            && (takes(state, note, "answerable")
+                || (op == "reply" && takes(state, note, "replyable")))
     })?;
     let key = note_key(&id);
     let sent_at = text(&note, "sentAt").to_string();

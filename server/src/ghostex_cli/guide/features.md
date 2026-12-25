@@ -1002,7 +1002,8 @@ Click it for the whole list. **Urgent** is on top: the questions and approvals a
 for, from every project. Then it goes project by project in the sidebar's order: a project's pings
 first, then its finished work under **N finished**. Answer right there: **Done**, **Allow** or **Deny**
 (with the command it allows), **Choices** for a question, **Seen** for finished work. For five seconds
-**Undo** takes an answer back; it goes out even if you close Ghostex meanwhile. Click an item to open
+**Undo** takes an answer back; it goes out even if you close Ghostex meanwhile. On the computer
+**Undo** takes a **Seen** back for as long as the Inbox is open. Click an item to open
 it beside the list and go on from there; its **⋯** (or a right-click) has the rest: **Reply…**, **Ask
 for changes…** on a Live page, **Mark answered**, **Snooze**, **Dismiss**, **Show in chat** and **Copy
 reference**. On the phone, tap an item to open it, or hold it for its answers and the same menu. A
@@ -1030,7 +1031,9 @@ also under **Inbox** in the ☰ menu. Nothing shows when nothing waits.
     right there, and grows out of its card when it comes after another kind of item; **Hide the list** at its top right gives it the list's room too, and **Show the
     list** brings the list back. What a project finished comes as one card with **Mark all seen**.
   - The bar under each item is always in the same place: **Later** (←), **Snooze**, **Reply** (R) and
-    **Approve** or **Seen** (→). **Undo** (Z) takes the last step back for five seconds.
+    **Approve** or **Seen** (→). A notice over it says what you did last. **Undo** (Z) in it takes that
+    back, then the step before it, for as long as Catch up is open. An answer or an approval that
+    already went out has no Undo.
   - The list shows what is done and what is left. Click any row to jump to it: Catch up goes on with
     the one below it, and never goes back up by itself. At the end of the list it says how many wait
     above, with **Start from the top**. **Skip** on a project leaves it for later. **Stop** (Escape) ends it; the rest stays in your Inbox.
@@ -6604,7 +6607,8 @@ version of the Projects features in Cursor and Claude Code.
   card's bottom holds every action:
   → or **Seen** (**Approve** on something to review; swipe right on the phone) marks a status seen, ← or **Later** (swipe
   left) keeps it in the Inbox, **Snooze** (S) works on every item, finished ones
-  and approvals included, **Undo** (Z) takes back the last one, O opens
+  and approvals included, **Undo** (Z) takes back the last one, then the
+  one before it (on the computer a notice over the bar says what it was; what already went to the agent has no Undo), O opens
   the status's link (an issue, a pull request or a page), R replies, D shows or
   hides its details, and Enter (or **Pop out** in the card's **⋯** menu, top
   right) opens the page in its own window. Hovering a button shows its key.

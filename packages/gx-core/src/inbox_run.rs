@@ -178,13 +178,19 @@ struct Before {
     only: Option<InboxPart>,
 }
 
-/// The last thing done, while it can be taken back.
+/// Something done in the run. The newest stays named beside the item as long as the run is open
+/// (CDXC:Coordinators 2026-12-26 in gx-chat-core `inbox_catch_up/steps.rs`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct InboxRunUndo {
-    /// "Allow: Send the test order".
-    pub words: String,
+    /// "Allow".
+    pub what: String,
+    /// "Send the test order".
+    pub title: String,
     /// The host's name for what it sent, if it sent something.
     pub sent: Option<String>,
+    mark: Option<InboxMark>,
+    /// It went out and cannot be taken back.
+    over: bool,
     before: Before,
 }
 
@@ -209,7 +215,8 @@ pub struct InboxRun {
     off: BTreeSet<String>,
     only: Option<InboxPart>,
     current: Option<InboxStepId>,
-    undo: Option<InboxRunUndo>,
+    /// What was done, newest last.
+    done: Vec<InboxRunUndo>,
 }
 
 fn entry_key(project: &InboxProject, row: &Value) -> String {
@@ -231,7 +238,7 @@ impl InboxRun {
             off: BTreeSet::new(),
             only: None,
             current: None,
-            undo: None,
+            done: Vec::new(),
         };
         run.sync(list);
         if run.entries.len() == 1 {
@@ -667,13 +674,10 @@ impl InboxRun {
     /// names what the host sends for it.
     pub fn take(&mut self, mark: InboxMark, label: &str, sent: Option<String>) {
         let taken = self.taken();
-        let words = match taken.as_slice() {
+        let title = match taken.as_slice() {
             [] => return,
-            [only] => format!(
-                "{label}: {}",
-                only.row["title"].as_str().unwrap_or_default()
-            ),
-            several => format!("{label}: {} finished", several.len()),
+            [only] => only.row["title"].as_str().unwrap_or_default().to_string(),
+            several => format!("{} finished", several.len()),
         };
         let keys: Vec<String> = taken.iter().map(|entry| entry.key.clone()).collect();
         let before = self.before(&keys);
@@ -682,9 +686,12 @@ impl InboxRun {
                 entry.mark = Some(mark);
             }
         }
-        self.undo = Some(InboxRunUndo {
-            words,
+        self.done.push(InboxRunUndo {
+            what: label.to_string(),
+            title,
             sent,
+            mark: Some(mark),
+            over: false,
             before,
         });
         self.advance();
@@ -697,9 +704,12 @@ impl InboxRun {
         };
         let before = self.before(&[]);
         self.off.insert(project.to_string());
-        self.undo = Some(InboxRunUndo {
-            words: format!("Skipped {name}"),
+        self.done.push(InboxRunUndo {
+            what: "Skipped".to_string(),
+            title: name,
             sent: None,
+            mark: None,
+            over: false,
             before,
         });
         let on = self.current_keys();
@@ -741,12 +751,15 @@ impl InboxRun {
     /// A Live page was sent, or a change to it was asked for: it goes at once and has no Undo.
     pub fn page_sent(&mut self, page_id: &str) {
         let on = self.current_keys();
-        let mut here = false;
+        let before = self.before(&[]);
+        let mut here = None;
         for entry in &mut self.entries {
             if entry.row["page"]["pageId"] != page_id || !Self::can_open(entry) {
                 continue;
             }
-            here |= on.contains(&entry.key);
+            if on.contains(&entry.key) {
+                here = entry.row["title"].as_str().map(str::to_string);
+            }
             entry.mark = Some(if entry.part == InboxPart::Finished {
                 InboxMark::Read
             } else {
@@ -754,8 +767,8 @@ impl InboxRun {
             });
             entry.leaving = true;
         }
-        if here {
-            self.undo = None;
+        if let Some(title) = here {
+            self.note_sent("Sent", title, before);
             self.advance();
         }
     }
@@ -764,6 +777,7 @@ impl InboxRun {
     /// have dropped it before this was known, and the reader can have gone on with Later.
     pub fn secret_settled(&mut self, key: &str) {
         let here = self.current_keys().iter().any(|on| on == key);
+        let before = self.before(&[]);
         let Some(entry) = self
             .entries
             .iter_mut()
@@ -774,8 +788,9 @@ impl InboxRun {
         entry.mark = Some(InboxMark::Answered);
         entry.gone = false;
         entry.leaving = true;
+        let title = entry.row["title"].as_str().unwrap_or_default().to_string();
         if here {
-            self.undo = None;
+            self.note_sent("Answered", title, before);
             self.advance();
         }
     }
@@ -790,18 +805,52 @@ impl InboxRun {
         }
     }
 
+    /// Something that went at once, for good.
+    fn note_sent(&mut self, what: &str, title: String, before: Before) {
+        self.done.push(InboxRunUndo {
+            what: what.to_string(),
+            title,
+            sent: None,
+            mark: None,
+            over: true,
+            before,
+        });
+    }
+
+    /// The newest thing done.
+    pub fn last_done(&self) -> Option<&InboxRunUndo> {
+        self.done.last()
+    }
+
+    /// The newest thing done, when it can be taken back.
     pub fn undoable(&self) -> Option<&InboxRunUndo> {
-        self.undo.as_ref()
+        self.done.last().filter(|done| !done.over)
     }
 
-    /// Its time is over: `words` as the strip showed them.
-    pub fn forget_undo(&mut self) {
-        self.undo = None;
+    /// What was sent as `sent` is past its Undo. Seen can still be taken back where the computer
+    /// can mark it unread again (`restores`).
+    pub fn undo_over(&mut self, sent: &str, restores: bool) {
+        for done in &mut self.done {
+            if done.sent.as_deref() == Some(sent)
+                && !(restores && done.mark == Some(InboxMark::Read))
+            {
+                done.over = true;
+            }
+        }
     }
 
-    /// Takes the last thing back, and gives what the host has to take back with it.
+    /// `sent` did not go through: its item is open again and there is nothing to take back.
+    pub fn undo_failed(&mut self, sent: &str) {
+        self.done.retain(|done| done.sent.as_deref() != Some(sent));
+    }
+
+    /// Takes the newest thing back, and gives what the host has to take back with it. The one
+    /// before it is offered next; when that one is past taking back, nothing is.
     pub fn undo(&mut self) -> Option<String> {
-        let undo = self.undo.take()?;
+        let undo = self.done.pop_if(|done| !done.over)?;
+        if self.done.last().is_some_and(|before| before.over) {
+            self.done.clear();
+        }
         for entry in &mut self.entries {
             if let Some((_, mark)) = undo.before.marks.iter().find(|(key, _)| *key == entry.key) {
                 entry.mark = *mark;

@@ -1,5 +1,5 @@
 //! The bar under an item, in the same place for all of them: Later, Snooze, Reply and the item's own
-//! next step. Over it, the last answer with its Undo.
+//! next step. Over it, the last thing done with its Undo.
 
 use ghostex_gx_core::{InboxRun, InboxRunStep, InboxStepId};
 use gpui::prelude::FluentBuilder as _;
@@ -12,56 +12,44 @@ use gpui_component::{ElementExt as _, h_flex};
 use serde_json::{Value, json};
 
 use super::ReplyBox;
-use super::parts::{Look, RunButton, key_of};
+use super::parts::{Look, RunButton, key_cap, key_of};
+use crate::app::helpers::floating_glass_active;
 use crate::app::native_chat::card_deck::CARD_WIDTH;
 use crate::app::native_chat::zoom::chat_scale;
 use crate::app::native_inbox::menus::snooze_menu;
 use crate::app::native_inbox::page::InboxPage;
-use crate::app::native_inbox::parts::{ROW_TEXT, at, icon_at};
+use crate::app::native_inbox::parts::{ROW_TEXT, at};
 use crate::app::native_sidebar::menus::{press_position, record_menu_owner};
-use crate::app::screenshot_mode::masked_string;
 use crate::app::window::native_modal_kit::{
     ModalFieldSkin, ModalPalette, hsla, modal_text_area_skinned,
 };
+use crate::app::window::toast::{StandingUndo, standing_toast, standing_toast_room};
 
 const REPLY_ROWS: usize = 7;
 
 impl InboxPage {
-    pub(super) fn render_run_undo(
+    /// The newest thing done, in the room that is always kept for it over the bar.
+    pub(super) fn render_run_done(
         &self,
         run: &InboxRun,
         p: &ModalPalette,
+        window: &Window,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let undo = run.undoable()?;
-        Some(
-            h_flex()
-                .flex_shrink_0()
-                .w_full()
-                .max_w(at(CARD_WIDTH + 48.0))
-                .mx_auto()
-                .h(at(38.0))
-                .px(at(24.0))
-                .gap(at(8.0))
-                .text_size(at(ROW_TEXT))
-                .text_color(hsla(p.muted))
-                .child(icon_at("titlebar/check.svg", 14.0, p.muted))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .child(masked_string(undo.words.clone())),
-                )
-                .child(
-                    RunButton::new("Undo")
-                        .key(key_of("catchUpUndo"))
-                        .look(Look::Quiet)
-                        .draw("inbox-run-undo", p)
-                        .on_click(cx.listener(|this, _, _, cx| this.undo_run(cx))),
-                )
-                .into_any_element(),
-        )
+    ) -> AnyElement {
+        let frosted = floating_glass_active(window);
+        let toast = run.last_done().map(|done| {
+            let undo = run.undoable().is_some().then(|| {
+                let press = cx.listener(|this, _: &(), _, cx| this.undo_run(cx));
+                StandingUndo {
+                    key: Some(key_of("catchUpUndo"))
+                        .filter(|key| !key.is_empty())
+                        .map(|key| key_cap(&key, p).into_any_element()),
+                    press: Box::new(move |window, cx| press(&(), window, cx)),
+                }
+            });
+            standing_toast("inbox-run-undo", &done.what, &done.title, undo, frosted)
+        });
+        standing_toast_room(24.0 * chat_scale(), toast).into_any_element()
     }
 
     pub(super) fn render_run_bar(

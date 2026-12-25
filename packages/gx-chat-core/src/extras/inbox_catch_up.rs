@@ -66,7 +66,10 @@ use crate::state::{ChatContext, ChatState};
 mod answers;
 pub(crate) mod held;
 pub mod items;
+mod steps;
 mod why;
+
+use steps::Step;
 
 /// How long the end card shows before Catch up closes by itself (the user's note on Q654).
 pub const END_CLOSES_AFTER_MS: u64 = 2_000;
@@ -87,20 +90,6 @@ pub enum Took {
     Held,
 }
 
-/// The step Undo takes back.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Step {
-    pub took: Took,
-    /// The items it was about: page ids, note keys or an ask's key.
-    pub ids: Vec<String>,
-    /// "Read \u{b7} Release notes".
-    pub label: String,
-    /// The approval it sent, for its Undo (`inbox_review`); "" for none.
-    pub approval: String,
-    /// The item that was on the card, which Undo goes back to.
-    pub from: Option<String>,
-}
-
 /// One Catch up run in this chat, while it is open.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CatchUpState {
@@ -118,8 +107,8 @@ pub struct CatchUpState {
     /// Where the reader is in the list: the item opened from it, or the last one done. The card is
     /// the first one left from there on; `None` is the top.
     pub at: Option<String>,
-    /// The last step, which Undo takes back.
-    pub last: Option<Step>,
+    /// What was done, newest last; Undo takes the newest back.
+    pub steps: Vec<Step>,
     /// The answer waiting out its Undo.
     pub held: Option<held::Held>,
     /// Answers that went out and are not settled yet. Kept when the run closes, like the next one.
@@ -522,7 +511,7 @@ fn gone_notice(state: &ChatState, page_id: &str) -> Value {
 }
 
 /// The open run as the renderers draw it, `null` while closed: `{phase, title, counts, progress,
-/// close, card | pause | ask | end, undo}`. `phase` is `status`, `pause`, `ask` or `end`.
+/// close, card | pause | ask | end, undo, done}`. `phase` is `status`, `pause`, `ask` or `end`.
 pub fn value(
     state: &ChatState,
     context: &ChatContext,
@@ -552,17 +541,13 @@ pub fn value(
                 .map(|index| json!({ "kind": "status", "done": index < status_done })),
         )
         .collect();
-    let undo = run.last.as_ref().map_or(Value::Null, |step| {
-        json!({
-            "label": step.label,
-            "command": { "type": "inboxCatchUp", "op": "undo" },
-        })
-    });
+    let (undo, done) = steps::values(&run.steps, context.now_millis());
     let mut out = json!({
         "title": "Catch up",
         "close": close,
         "progress": progress,
         "undo": undo,
+        "done": done,
         "statusesSplit": run.asks.len(),
         "counts": counts(
             now.asks_left.len(),
@@ -1166,7 +1151,7 @@ pub fn handle(
     if !state.extras.panels.inbox_catch_up.open {
         return Vec::new();
     }
-    // The next step ends the last one's Undo, so an answer still waiting goes out first.
+    // An answer still waiting goes out before the next step, in the order they were given.
     let mut effects = if matches!(
         op.as_str(),
         "close" | "read" | "readAll" | "later" | "askLater" | "pass"
@@ -1218,13 +1203,8 @@ pub fn handle(
                 let run = &mut state.extras.panels.inbox_catch_up;
                 run.later.push(id.clone());
                 run.kept_rows.extend(kept);
-                run.last = Some(Step {
-                    took: Took::Later,
-                    ids: vec![id],
-                    label: format!("Kept for later \u{b7} {title}"),
-                    approval: String::new(),
-                    from: on.clone(),
-                });
+                let step = Step::new(Took::Later, vec![id], "Kept for later", &title);
+                steps::note(state, context, step.from(on.clone()));
             } else {
                 // A section's own button clears that section only.
                 let approve = match field("section").as_str() {
@@ -1241,34 +1221,28 @@ pub fn handle(
                 if ids.is_empty() {
                     return effects;
                 }
-                let label = match (approve, ids.len()) {
-                    (true, 1) => format!("Approved \u{b7} {title}"),
+                let what = match (approve, ids.len()) {
                     (true, count) => super::actions::approved_label(count),
-                    (false, 1) => format!("Read \u{b7} {title}"),
+                    (false, 1) => "Read".to_string(),
                     (false, count) => format!("Marked {count} seen"),
                 };
-                let approval = if approve {
+                let named = if ids.len() == 1 { title.as_str() } else { "" };
+                let mut step = Step::new(Took::Read, ids.clone(), &what, named).from(on.clone());
+                if approve {
                     let (sent, approval) = approve_statuses(state, context, &ids);
                     effects.extend(sent);
-                    approval
+                    step.approval = approval;
                 } else {
-                    effects.extend(read_statuses(state, ids.clone()));
-                    String::new()
-                };
-                state.extras.panels.inbox_catch_up.last = Some(Step {
-                    took: Took::Read,
-                    ids,
-                    label,
-                    approval,
-                    from: on.clone(),
-                });
+                    effects.extend(read_statuses(state, ids));
+                }
+                steps::note(state, context, step);
             }
             if let Some(on) = on {
                 state.extras.panels.inbox_catch_up.stand_at(&on);
             }
         }
         "undo" => {
-            let Some(step) = state.extras.panels.inbox_catch_up.last.take() else {
+            let Some(step) = steps::take(state, context) else {
                 return Vec::new();
             };
             if let Some(from) = &step.from {
@@ -1324,13 +1298,9 @@ pub fn handle(
                 run.kept.push(key.clone());
                 run.kept_rows.push(json!({ "id": key, "kind": "ask", "askKind": row["kind"], "title": row["title"], "at": row["at"], "age": row["age"] }));
                 run.stand_at(&key);
-                run.last = Some(Step {
-                    took: Took::AskLater,
-                    ids: vec![key.clone()],
-                    label: format!("Kept for later \u{b7} {}", text(&row, "title")),
-                    approval: String::new(),
-                    from: Some(key),
-                });
+                let title = text(&row, "title");
+                let step = Step::new(Took::AskLater, vec![key.clone()], "Kept for later", title);
+                steps::note(state, context, step.from(Some(key)));
             }
         }
         "jump" => {

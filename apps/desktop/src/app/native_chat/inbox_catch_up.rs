@@ -634,7 +634,12 @@ impl NativeChatView {
                 }
             }
         };
-        let undo = &value["undo"];
+        let frosted = crate::app::helpers::window_art_active()
+            && crate::app::helpers::window_glass_active_for(self.main_window);
+        let done = crate::app::window::toast::standing_toast_room(
+            24.0 * s,
+            done_toast(&value["done"], p, frosted, cx),
+        );
         let answers = (phase == "ask")
             .then(|| self.catch_up_answers(&value["ask"], p, cx))
             .flatten();
@@ -646,10 +651,8 @@ impl NativeChatView {
             .flex()
             .flex_col()
             .child(body)
-            .when(undo.is_object(), |column| {
-                column.child(undo_bar(undo, p, cx))
-            })
             .children(answers)
+            .child(done)
             .child(bar);
         // A page that has the whole window slides the list away; every other card shows it.
         let list_share = self.look().list_share();
@@ -1028,61 +1031,34 @@ fn done_column(title: &str, chips: &Value, p: &ChatAppearance) -> gpui::Div {
         )
 }
 
-/// What the last step did, with Undo (Z).
-fn undo_bar(undo: &Value, p: &ChatAppearance, cx: &mut Context<NativeChatView>) -> AnyElement {
-    let s = p.scale;
-    let command = undo["command"].clone();
-    let line = div()
-        .w_full()
-        .max_w(px(look::CARD_WIDTH * s))
-        .flex()
-        .items_center()
-        .gap(px(8.0 * s))
-        .px(px(12.0 * s))
-        .pt(px(4.0 * s))
-        .child(
-            svg()
-                .path("titlebar/check.svg")
-                .flex_shrink_0()
-                .size(px(13.0 * s))
-                .text_color(p.card_muted),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_color(p.muted)
-                .child(text(undo, "label")),
-        )
-        .child(
-            div()
-                .id("inbox-catch-up-undo")
-                .role(gpui::Role::Button)
-                .flex()
-                .items_center()
-                .gap(px(6.0 * s))
-                .px(px(6.0 * s))
-                .rounded(px(6.0 * s))
-                .text_color(p.foreground)
-                .chat_cursor_pointer()
-                .hover(|style| style.bg(p.foreground.opacity(0.06)))
-                .child("Undo")
-                .when_some(
-                    Some(bound_key("catchUpUndo")).filter(|key| !key.is_empty()),
-                    |undo, key| undo.child(key_cap(&key, p)),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| this.invoke(command.clone(), cx)))
-                .with_tip("Undo the last step"),
-        );
-    // As wide as the card and its answers.
-    div()
-        .w_full()
-        .flex()
-        .justify_center()
-        .px(px(24.0 * s))
-        .child(line)
-        .into_any_element()
+/// What the last step did, as the app's toasts look, with Undo (Z) while it can be taken back.
+fn done_toast(
+    done: &Value,
+    p: &ChatAppearance,
+    frosted: bool,
+    cx: &mut Context<NativeChatView>,
+) -> Option<AnyElement> {
+    use crate::app::window::toast::{StandingUndo, standing_toast};
+    if !done.is_object() {
+        return None;
+    }
+    let undo = done["undo"].is_object().then(|| {
+        let command = done["undo"].clone();
+        let key = Some(bound_key("catchUpUndo")).filter(|key| !key.is_empty());
+        let press = cx.listener(move |this, _: &(), _, cx| this.invoke(command.clone(), cx));
+        StandingUndo {
+            key: key.map(|key| key_cap(&key, p)),
+            press: Box::new(move |window, cx| press(&(), window, cx)),
+        }
+    });
+    let (what, title) = (text(done, "what"), text(done, "title"));
+    Some(standing_toast(
+        "inbox-catch-up-undo",
+        &what,
+        &title,
+        undo,
+        frosted,
+    ))
 }
 
 /// A status card's line: who finished it, its place among that thread's, when sent.

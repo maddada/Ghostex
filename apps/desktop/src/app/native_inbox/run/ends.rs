@@ -167,6 +167,7 @@ impl InboxPage {
         &mut self,
         run: &InboxRun,
         p: &ModalPalette,
+        window: &gpui::Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (title, done, kept) = run.end_words();
@@ -236,7 +237,7 @@ impl InboxPage {
         v_flex()
             .size_full()
             .child(self.catch_up_deck_card(card.into_any_element(), &deck_colors(p), cx))
-            .children(self.render_run_undo(run, p, cx))
+            .child(self.render_run_done(run, p, window, cx))
             .into_any_element()
     }
 }

@@ -122,8 +122,7 @@ impl GhostexGpuiApp {
         host.leaving
             .extend(answers.iter().map(|answer| answer.item.clone()));
         host.leaving.extend(copies.iter().cloned());
-        host.held.retain(|held| held.until > Instant::now());
-        host.held.push(HeldInboxAnswer {
+        host.note_held(HeldInboxAnswer {
             id: id.clone(),
             answers: Vec::new(),
             words: match count.stayed() {
@@ -131,6 +130,7 @@ impl GhostexGpuiApp {
                 stayed => format!("{}. {stayed}", count.label()),
             },
             until: Instant::now() + UNDO,
+            seen: false,
         });
         host.dismissing.push(Waiting {
             id: id.clone(),
@@ -151,7 +151,6 @@ impl GhostexGpuiApp {
     /// The Undo is over: each ping's own Dismiss goes out, one after the other on a computer.
     fn gx_store_send_dismiss_all(&mut self, id: &str, cx: &mut gpui::Context<Self>) {
         let host = &mut self.gx_store.inbox;
-        host.held.retain(|held| held.id != id);
         let Some(at) = host.dismissing.iter().position(|waiting| waiting.id == id) else {
             return;
         };

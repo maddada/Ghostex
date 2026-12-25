@@ -1,0 +1,200 @@
+//! A toast's card: its surface, dot, two lines and the word at its end. The toast stack draws it,
+//! and so do the places that keep a notice of their own standing (both Catch ups and the Inbox).
+
+use super::*;
+
+/// How tall a card with a title and a detail line is.
+pub(crate) const TOAST_CARD_HEIGHT: f32 = 2.0
+    + GPUI_APP_TOAST_VERTICAL_PADDING * 2.0
+    + GPUI_APP_TOAST_TITLE_LINE_HEIGHT
+    + GPUI_APP_TOAST_CONTENT_GAP
+    + GPUI_APP_TOAST_DESCRIPTION_LINE_HEIGHT;
+
+/// The empty card. `frosted` over an art theme's artwork.
+pub(super) fn toast_surface(colors: &GpuiAppToastColors, light: bool, frosted: bool) -> gpui::Div {
+    let backdrop = frosted
+        .then(|| floating_glass_backdrop(gpui::Corners::all(px(10.0)), colors.background, light))
+        .flatten();
+    div()
+        .relative()
+        .w_full()
+        .flex()
+        .flex_col()
+        .px(px(GPUI_APP_TOAST_HORIZONTAL_PADDING))
+        .py(px(GPUI_APP_TOAST_VERTICAL_PADDING))
+        .overflow_hidden()
+        .rounded(px(10.0))
+        .border_1()
+        .border_color(colors.border)
+        .shadow(vec![gpui::BoxShadow {
+            color: colors.shadow,
+            offset: gpui::point(px(0.0), px(12.0)),
+            blur_radius: px(30.0),
+            spread_radius: px(0.0),
+            inset: false,
+        }])
+        .when(backdrop.is_none(), |card| card.bg(colors.background))
+        .children(backdrop)
+        // Web pages under the card show their picture (element/page_cover.rs).
+        .child(crate::app::element::page_cover())
+}
+
+/// The dot in the toned-down colour of the toast's kind, beside its title.
+pub(super) fn toast_dot(level: GpuiAppToastLevel, light: bool) -> gpui::Div {
+    div()
+        .flex_shrink_0()
+        .self_start()
+        .mt(px((GPUI_APP_TOAST_TITLE_LINE_HEIGHT
+            - GPUI_APP_TOAST_DOT_SIZE)
+            / 2.0))
+        .size(px(GPUI_APP_TOAST_DOT_SIZE))
+        .rounded_full()
+        .bg(level.dot_color(light))
+}
+
+/// One line, ending in ….
+pub(super) fn one_line(line: gpui::Div) -> gpui::Div {
+    line.overflow_hidden().whitespace_nowrap().text_ellipsis()
+}
+
+pub(super) fn toast_title_line(colors: &GpuiAppToastColors) -> gpui::Div {
+    div()
+        .text_size(px(13.0))
+        .line_height(px(GPUI_APP_TOAST_TITLE_LINE_HEIGHT))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(colors.title)
+}
+
+pub(super) fn toast_detail_line(colors: &GpuiAppToastColors) -> gpui::Div {
+    div()
+        .w_full()
+        .text_size(px(12.0))
+        .line_height(px(GPUI_APP_TOAST_DESCRIPTION_LINE_HEIGHT))
+        .text_color(colors.description)
+}
+
+/// The dot, the lines and the word at the end, side by side.
+pub(super) fn toast_row(
+    indicator: AnyElement,
+    title: gpui::Div,
+    detail: Option<gpui::Div>,
+    action: Option<AnyElement>,
+) -> gpui::Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(10.0))
+        .child(indicator)
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(GPUI_APP_TOAST_CONTENT_GAP))
+                .flex_1()
+                .min_w_0()
+                .child(title)
+                .children(detail),
+        )
+        .children(action)
+}
+
+/// A toast's action: the word alone, washed on hover. It goes in [`behind_divider`].
+pub(super) fn toast_word(
+    id: impl Into<gpui::ElementId>,
+    label: impl Into<SharedString>,
+    colors: &GpuiAppToastColors,
+    light: bool,
+) -> gpui::Stateful<gpui::Div> {
+    let ink: Hsla = if light { gpui::black() } else { gpui::white() };
+    div()
+        .id(id)
+        .h(px(GPUI_APP_TOAST_TITLE_LINE_HEIGHT + 4.0))
+        .px(px(6.0))
+        .flex()
+        .items_center()
+        .rounded(px(6.0))
+        .hover(move |style| style.bg(ink.opacity(0.08)))
+        .active(move |style| style.bg(ink.opacity(0.14)))
+        .cursor_pointer()
+        .text_size(px(12.0))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(colors.title)
+        .whitespace_nowrap()
+        .child(label.into())
+}
+
+pub(super) fn behind_divider(word: impl IntoElement, colors: &GpuiAppToastColors) -> AnyElement {
+    div()
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .pl(px(6.0))
+        .border_l_1()
+        .border_color(colors.divider)
+        .child(word)
+        .into_any_element()
+}
+
+/// A notice that stands where it is drawn, as wide as a toast or as its place leaves it: what was
+/// done, to what, and Undo with its key when `undo` is given. `frosted` over an art theme's artwork
+/// (`floating_glass_active`).
+///
+/// CDXC:AppModal 2026-12-26 DECISION:
+/// User, of the line over Catch up's buttons: "I really hate this toast that you have here. I want it to look like the one we have in the rest of the app, but it should be always there." So it is a toast's own card, without the × and the time that end one. `room` is kept for it before anything was done, so nothing moves when it comes.
+pub(crate) fn standing_toast(
+    id: &'static str,
+    title: &str,
+    detail: &str,
+    undo: Option<StandingUndo>,
+    frosted: bool,
+) -> AnyElement {
+    let light = chrome_uses_light_appearance();
+    let colors = GpuiAppToastColors::resolve(light);
+    let words = |words: &str| crate::app::screenshot_mode::masked_string(words.to_string());
+    let undo = undo.map(|undo| {
+        let word = toast_word(id, "Undo", &colors, light)
+            .role(gpui::Role::Button)
+            .aria_label("Undo")
+            .gap(px(6.0))
+            .children(undo.key)
+            .on_click(move |_, window, cx| {
+                cx.stop_propagation();
+                (undo.press)(window, cx);
+            });
+        behind_divider(word, &colors)
+    });
+    let title = one_line(toast_title_line(&colors)).child(words(&ghostex_i18n::tr_sent(title)));
+    let detail =
+        (!detail.is_empty()).then(|| one_line(toast_detail_line(&colors)).child(words(detail)));
+    toast_surface(&colors, light, frosted)
+        .min_h(px(TOAST_CARD_HEIGHT))
+        .justify_center()
+        .max_w(px(GPUI_APP_TOAST_WIDTH))
+        .occlude()
+        .child(toast_row(
+            toast_dot(GpuiAppToastLevel::Success, light).into_any_element(),
+            title,
+            detail,
+            undo,
+        ))
+        .into_any_element()
+}
+
+/// Undo on a [`standing_toast`]: its key's cap, and what a press does.
+pub(crate) struct StandingUndo {
+    pub(crate) key: Option<AnyElement>,
+    pub(crate) press: Box<dyn Fn(&mut Window, &mut gpui::App)>,
+}
+
+/// The room a [`standing_toast`] has over a bar, the same with nothing in it.
+pub(crate) fn standing_toast_room(side: f32, toast: Option<AnyElement>) -> gpui::Div {
+    div()
+        .flex_shrink_0()
+        .w_full()
+        .h(px(TOAST_CARD_HEIGHT + 8.0))
+        .pt(px(8.0))
+        .px(px(side))
+        .flex()
+        .justify_center()
+        .children(toast)
+}
