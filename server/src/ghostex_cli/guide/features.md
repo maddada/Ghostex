@@ -12276,7 +12276,9 @@ kind. Under **Connectors**, while Connectors is on, tick the connected apps its 
 others are not offered to them and are refused. **Connect something** connects an app for this Space
 alone: on here, off in your other Spaces. Under **Browser**, choose whose sign-ins its web pages
 open with: the shared ones, its own (you sign in there once, apart from your other Spaces) or one of
-your browser profiles. A chat follows the Space its project is in, and one without a project follows Home. The
+your browser profiles. A chat follows the Space its project is in, and one without a project follows Home. A chat from 14.2.0 or
+older whose lane was in another Space than its project keeps what that Space gave it, until you take the
+chat or its project to another Space. The
 choices are the same on all your computers and count in Classic too, while Ghostex Flow is on in
 Settings. Agents can change them too, and can move a chat to a Space with other accounts or apps, so
 these choices keep things tidy and don't lock an agent out. In a terminal:

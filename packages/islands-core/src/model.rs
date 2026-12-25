@@ -154,10 +154,10 @@ pub struct Lane {
     pub id: LaneId,
     /// Empty for what is in none of the app's lanes, and for a lane the app has not named yet.
     pub name: String,
-    /// One chat that is in none of the user's lanes.
+    /// One chat that is in none of the app's lanes.
     ///
-    /// CDXC:Islands 2026-12-23 DECISION:
-    /// The user on chats without a lane: "Ungrouped, and each chat there has it's own lane until it's dragged into one of the lanes basically". They come after the user's lanes, and one is gone once its chat closes or goes into another lane.
+    /// CDXC:Islands 2026-12-25 DECISION:
+    /// The app hasn't said which lane it goes in yet. It comes after the others, and is gone once its chat closes or goes into another lane. The chats without a project are one lane like any other since the user chose "One strip per project" (Q135), which supersedes "Ungrouped, and each chat there has it's own lane until it's dragged into one of the lanes basically".
     pub ungrouped: bool,
     pub columns: Vec<Column>,
     pub focus: Focus,

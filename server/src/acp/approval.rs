@@ -852,13 +852,14 @@ const SESSION_CONVERSATION_KEYS: &[&str] = &[
     "agentId",
 ];
 
-/// The `runtimeSettings` keys gxserver writes for Ghostex Flow: the lane a chat was made in, who
-/// picked its account, and the mark of Flow's own chat. The first two decide which accounts and
-/// connected apps a chat gets, the last hides a chat outside Flow and holds what that chat may do,
+/// The `runtimeSettings` keys gxserver writes for Ghostex Flow: the lane a chat was made in, the
+/// Space it kept, who picked its account, and the mark of Flow's own chat. The first three decide
+/// which accounts and connected apps a chat gets, the last hides a chat outside Flow and holds what that chat may do,
 /// so for a caller that is not one of the user's own devices a create drops them and an update
 /// keeps the stored values, beside `LAUNCH_RUNTIME_KEYS`.
 const FLOW_RUNTIME_KEYS: &[&str] = &[
     crate::flow_lanes::MADE_IN_KEY,
+    crate::flow_lanes::KEPT_KEY,
     crate::accounts::space_pool::PICK_KEY,
     crate::flow_agent::FLOW_CHAT_KEY,
 ];
