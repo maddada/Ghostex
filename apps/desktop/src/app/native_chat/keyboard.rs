@@ -366,10 +366,7 @@ impl NativeChatView {
             }
         }
         // A character typed with transcript text selected opens its Reply card (selection_bar.rs).
-        // Its Enter, Backspace and Paste do nothing until the card's window has the keyboard.
-        if this.type_to_reply(event, window, cx)
-            || key.key != "escape" && this.reply_box_takes_typing(window, cx)
-        {
+        if this.type_to_reply(event, window, cx) {
             cx.stop_propagation();
             window.prevent_default();
             return;

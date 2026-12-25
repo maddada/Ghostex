@@ -389,7 +389,7 @@ impl NativeChatView {
         }
         // Keys typed while the card's window is on its way are kept as the draft, so the card reads
         // it again once it is built.
-        let typing = self.keep_typing_off_the_secret(window, cx);
+        let typing = self.reply_takes_first_keys(window, cx);
         let reread =
             (typing || typed_first.is_some()).then(|| self.kept_reply_key(SESSION_REPLY_ROW));
         if let Some((key, row, seen)) = &kept {

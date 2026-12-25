@@ -409,27 +409,11 @@ impl NativeChatView {
         if text.is_empty() || text.chars().any(char::is_control) {
             return false;
         }
-        if self.selection_bar.typing_reply {
-            if self.reply_popover.opening {
-                let draft = format!("{}{text}", self.kept_session_reply());
-                self.keep_session_reply(&draft, cx);
-                return true;
-            }
-            if let Some(input) = self
-                .reply_popover
-                .input
-                .as_ref()
-                .and_then(|input| input.upgrade())
-                .filter(|_| self.reply_popover.handle.is_some())
-            {
-                let value = format!("{}{text}", input.read(cx).value());
-                let caret = value.encode_utf16().count();
-                self.set_reply_text(&input, value, caret, cx);
-                return true;
-            }
-            // The card was closed: a key now opens a new one, as the first did.
-            self.selection_bar.typing_reply = false;
+        if self.type_into_reply(text, cx) {
+            return true;
         }
+        // The card was closed: a key now opens a new one, as the first did.
+        self.selection_bar.typing_reply = false;
         if event.is_held
             || text.trim().is_empty()
             || crate::shared_settings::shared_sidebar_settings_snapshot()
@@ -464,39 +448,44 @@ impl NativeChatView {
         true
     }
 
-    /// A Reply box opens while a secret request waits: the private field gives up the keyboard, and
-    /// what is typed before the box's window has it goes into the box (`type_to_reply`). True when
-    /// it did. A chat box being typed in keeps its keyboard.
-    ///
-    /// CDXC:Secrets 2026-12-25 WHY:
-    /// The box is a window of its own, so on a busy computer (or a desktop that never hands it the
-    /// keyboard) the first words of a reply went into the private field behind it, and Enter saved
-    /// them as the secret.
-    pub(super) fn keep_typing_off_the_secret(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let own_window = self.input_window == Some(window.window_handle().window_id());
+    /// A Reply box opens while a secret request waits: what is typed before its window has the
+    /// keyboard goes into it (secret_keyboard.rs). True when it does; a chat box being typed in
+    /// keeps its typing.
+    pub(super) fn reply_takes_first_keys(&mut self, window: &Window, cx: &gpui::App) -> bool {
         let composing = self
             .input
             .as_ref()
             .is_some_and(|input| input.read(cx).focus_handle(cx).is_focused(window));
-        if !own_window || composing || !self.secret_request_open() {
+        if composing || !self.secret_request_open() {
             return false;
         }
         self.selection_bar.typing_reply = true;
-        self.surface_focus.clone().focus(window, cx);
         true
     }
 
-    /// Whether typing belongs to an open Reply box though this window still has the keyboard, and
-    /// never to the private field of a waiting secret request.
-    pub(super) fn reply_box_takes_typing(&self, window: &Window, cx: &gpui::App) -> bool {
-        self.selection_bar.typing_reply
-            && (self.reply_popover.opening || self.reply_popover.handle.is_some())
-            && self.secret_request_open()
-            && !self.chat_text_field_focused(window, cx)
+    /// Types `text` into the Reply box that is opening or open, when it takes the first keys.
+    pub(super) fn type_into_reply(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
+        if !self.selection_bar.typing_reply {
+            return false;
+        }
+        if self.reply_popover.opening {
+            let draft = format!("{}{text}", self.kept_session_reply());
+            self.keep_session_reply(&draft, cx);
+            return true;
+        }
+        if let Some(input) = self
+            .reply_popover
+            .input
+            .as_ref()
+            .and_then(|input| input.upgrade())
+            .filter(|_| self.reply_popover.handle.is_some())
+        {
+            let value = format!("{}{text}", input.read(cx).value());
+            let caret = value.encode_utf16().count();
+            self.set_reply_text(&input, value, caret, cx);
+            return true;
+        }
+        false
     }
 
     /// Escape closes the bar and goes on to whatever else it does in the chat.

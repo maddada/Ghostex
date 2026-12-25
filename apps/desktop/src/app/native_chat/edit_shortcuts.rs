@@ -574,15 +574,18 @@ impl NativeChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if REPLAYING.with(Cell::get)
-            || keystroke.key == "escape"
-            || self.reply_box_takes_typing(window, cx)
-        {
+        if REPLAYING.with(Cell::get) || keystroke.key == "escape" {
             return false;
         }
         let Some(secret) = self.open_secret_field() else {
             return false;
         };
+        if self.key_under_card(keystroke, window, cx) {
+            return true;
+        }
+        if self.secret_request_inputs.keyboard.under_card {
+            return false;
+        }
         let composer_focused = self
             .input
             .as_ref()

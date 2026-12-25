@@ -42,6 +42,10 @@ pub(super) struct SecretRequestInputs {
     /// since when it is inactive.
     window_activation: Option<Subscription>,
     inactive_since: Option<web_time::Instant>,
+    /// Who has the keyboard while a card is open over the chat, and the first look at each key
+    /// (secret_keyboard.rs).
+    pub(super) keyboard: super::secret_keyboard::PrivateFieldKeyboard,
+    pub(super) key_watch: Option<Subscription>,
     /// The last press on the chat box, kept after `composer_pressed_at` is spent: a window that
     /// becomes active through a click on the chat box is the user choosing it.
     last_composer_press: Option<web_time::Instant>,
@@ -168,7 +172,8 @@ impl NativeChatView {
             if forwarded && !composer.read(cx).value().is_empty() {
                 self.secret_request_inputs.composer_chosen = true;
             } else {
-                input.update(cx, |input, cx| input.focus(window, cx));
+                let field = input.read(cx).focus_handle(cx);
+                self.focus_private_field(field, window, cx);
             }
         }
         let request_id = id.to_string();
@@ -252,7 +257,8 @@ impl NativeChatView {
             .as_ref()
             .is_some_and(|input| input.read(cx).focus_handle(cx).is_focused(window));
         if composer_focused && let Some(secret) = self.open_secret_field() {
-            secret.update(cx, |secret, cx| secret.focus(window, cx));
+            let field = secret.read(cx).focus_handle(cx);
+            self.focus_private_field(field, window, cx);
         }
         cx.notify();
     }
@@ -268,6 +274,7 @@ impl NativeChatView {
         self.secret_request_inputs.composer_chosen = false;
         self.secret_request_inputs.composer_pressed_at = None;
         self.secret_request_inputs.inactive_since = None;
+        self.watch_keys_for_secret_cards(cx);
         self.secret_request_inputs.window_activation =
             Some(cx.observe_window_activation(window, |this, window, cx| {
                 if !window.is_window_active() {

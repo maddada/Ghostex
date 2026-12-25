@@ -137,6 +137,7 @@ mod scroll_bottom;
 mod scrollbar;
 mod search;
 mod search_results;
+mod secret_keyboard;
 mod secret_request;
 mod secret_send_warning;
 mod sent_history;
