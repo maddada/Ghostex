@@ -90,9 +90,18 @@ pub(super) fn mobile_session_list_with_preview(
             .get("projects")
             .and_then(Value::as_array)
             .map(|list| {
-                list.iter()
+                let mut list: Vec<&Value> = list
+                    .iter()
                     .filter(|project| is_active_gxserver_inventory_project(project))
-                    .collect()
+                    .collect();
+                // CDXC:Projects 2026-12-25 WHY: a phone lists the projects that `workspaceGroups.projectOrder` does not name in the order they come here. gxserver lists projects by their last change, so any change to a project moved it to the top of the phone's list, while the computer's sidebar keeps these by pin, favorite and name (`order_sidebar_projects` in packages/gx-core/src/sidebar_view/projects.rs), after what Home has (`at_home` in assemble.rs). The same order is used here, so every phone version shows the computer's.
+                list.sort_by_cached_key(|project| {
+                    let at_home = crate::chief::presents_as_home(project)
+                        || crate::chief::is_help_home_project(project)
+                        || crate::no_project::is_no_project_project(project);
+                    (!at_home, crate::presentation::project_sort_key(project))
+                });
+                list
             });
     let active_project_ids: Option<std::collections::HashSet<String>> =
         projects.as_ref().map(|list| {
