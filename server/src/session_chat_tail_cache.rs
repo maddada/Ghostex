@@ -51,13 +51,17 @@ const HOT_WINDOW: Duration = Duration::from_secs(10);
 /// One warning per transcript at most this often.
 const HOT_LOG_EVERY: Duration = Duration::from_secs(60);
 
-/// Keyed without `limit` so a cached page with `limit >= requested` (or `!has_more`) serves
-/// smaller-limit callers of the same transcript without duplicating entries or re-reading disk.
+/// Keyed without `limit` for most agents so a cached page with `limit >= requested` (or
+/// `!has_more`) serves smaller-limit callers of the same transcript without duplicating entries or
+/// re-reading disk. Codex applies `join_codex_thoughts` after `limit`, so slicing a wider joined
+/// Codex page can drop reasoning text and shift `before_offset`; Codex entries stay keyed by exact
+/// `limit`.
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct Key {
     agent: std::mem::Discriminant<SessionChatTranscriptAgent>,
     path: PathBuf,
     before_offset: Option<u64>,
+    codex_limit: Option<usize>,
 }
 
 struct Kept {
@@ -76,7 +80,14 @@ struct Kept {
     used: Instant,
 }
 
-fn can_satisfy_limit(entry: &Kept, requested_limit: usize) -> bool {
+fn can_satisfy_limit(
+    agent: SessionChatTranscriptAgent,
+    entry: &Kept,
+    requested_limit: usize,
+) -> bool {
+    if agent == SessionChatTranscriptAgent::Codex {
+        return entry.limit == requested_limit;
+    }
     if entry.limit >= requested_limit {
         return true;
     }
@@ -101,7 +112,7 @@ fn slice_cached_page(
     before_offset: Option<u64>,
     file_size: u64,
 ) -> std::sync::Arc<SessionChatTailPage> {
-    if requested_limit >= cached_limit {
+    if agent == SessionChatTranscriptAgent::Codex || requested_limit >= cached_limit {
         return page.clone();
     }
     match &**page {
@@ -180,13 +191,14 @@ pub(crate) fn tail_page(
         agent: std::mem::discriminant(&agent),
         path: path.to_path_buf(),
         before_offset,
+        codex_limit: (agent == SessionChatTranscriptAgent::Codex).then_some(limit),
     };
     if let Ok(mut kept) = kept().lock() {
         if let Some(entry) = kept.get_mut(&key).filter(|entry| {
             entry.version == version
                 && entry.rewinds == rewinds
                 && entry.omp_sidecar_len == omp_sidecar_len
-                && can_satisfy_limit(entry, limit)
+                && can_satisfy_limit(agent, entry, limit)
         }) {
             entry.used = Instant::now();
             let cached_limit = entry.limit;

@@ -36,7 +36,10 @@ use serde_json::{json, Map, Value};
 use super::{
     retire,
     serve::VISUAL_PAGE_ROUTE_PREFIX,
-    store::{is_page_id, read_record, read_record_shared, update_record, visual_pages_dir},
+    store::{
+        is_page_id, read_record, read_record_shared, read_record_shared_checked, update_record,
+        visual_pages_dir, RecordRead,
+    },
 };
 use crate::{
     domain::{read_domain_rpc_params, DomainRepository, DomainStateError},
@@ -88,7 +91,7 @@ fn dir_change_request_state(state_dir: &Path) -> Arc<DirChangeRequestState> {
     )
 }
 
-fn note_active_change_request(state_dir: &Path, page_id: &str, requested_at_ms: i64) {
+pub(super) fn note_active_change_request(state_dir: &Path, page_id: &str, requested_at_ms: i64) {
     let dir_state = dir_change_request_state(state_dir);
     let mut guard = dir_state
         .inner
@@ -123,20 +126,49 @@ fn forget_active_change_request(
     }
 }
 
+struct VisualPagesIndexScan {
+    withdrawals: Vec<(String, String, i64)>,
+    change_requests: HashMap<String, i64>,
+    complete: bool,
+}
+
 /// Scans `visual-pages/*.json` once to hydrate active `changeRequest` IDs (and optionally
 /// pending user withdrawals at startup), skipping JSON parsing on records whose bytes contain
-/// neither key.
+/// neither key. Marks `complete = true` only when `visual-pages/` does not exist (`NotFound`) or
+/// every directory entry and page file was read without non-`NotFound` I/O errors.
 fn scan_visual_pages_for_index(
     state_dir: &Path,
     collect_withdrawals: bool,
-) -> (Vec<(String, String, i64)>, HashMap<String, i64>) {
+) -> VisualPagesIndexScan {
     let pages_dir = visual_pages_dir(state_dir);
-    let Ok(entries) = std::fs::read_dir(&pages_dir) else {
-        return (Vec::new(), HashMap::new());
+    let entries = match std::fs::read_dir(&pages_dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return VisualPagesIndexScan {
+                withdrawals: Vec::new(),
+                change_requests: HashMap::new(),
+                complete: true,
+            };
+        }
+        Err(_) => {
+            return VisualPagesIndexScan {
+                withdrawals: Vec::new(),
+                change_requests: HashMap::new(),
+                complete: false,
+            };
+        }
     };
     let mut withdrawals = Vec::new();
     let mut change_requests = HashMap::new();
-    for entry in entries.flatten() {
+    let mut complete = true;
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(_) => {
+                complete = false;
+                continue;
+            }
+        };
         let path = entry.path();
         if path.extension().and_then(|s| s.to_str()) != Some("json") {
             continue;
@@ -147,8 +179,13 @@ fn scan_visual_pages_for_index(
         if !is_page_id(stem) {
             continue;
         }
-        let Ok(bytes) = std::fs::read(&path) else {
-            continue;
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => {
+                complete = false;
+                continue;
+            }
         };
         if let Ok(text) = std::str::from_utf8(&bytes) {
             let has_cr = text.contains("\"changeRequest\"");
@@ -180,7 +217,11 @@ fn scan_visual_pages_for_index(
             }
         }
     }
-    (withdrawals, change_requests)
+    VisualPagesIndexScan {
+        withdrawals,
+        change_requests,
+        complete,
+    }
 }
 
 fn active_change_request_candidates(state_dir: &Path) -> Vec<(String, i64)> {
@@ -221,19 +262,21 @@ fn active_change_request_candidates(state_dir: &Path) -> Vec<(String, i64)> {
                 .collect();
         }
     }
-    let (_, scanned) = scan_visual_pages_for_index(state_dir, false);
+    let scan = scan_visual_pages_for_index(state_dir, false);
     let mut guard = dir_state
         .inner
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    for (id, req_ms) in scanned {
+    for (id, req_ms) in scan.change_requests {
         guard
             .pages
             .entry(id)
             .and_modify(|prev| *prev = (*prev).max(req_ms))
             .or_insert(req_ms);
     }
-    guard.hydrated = true;
+    if scan.complete {
+        guard.hydrated = true;
+    }
     if guard.pages.is_empty() {
         return Vec::new();
     }
@@ -1101,20 +1144,22 @@ fn scan_pending_withdrawals(state_dir: &Path) -> Vec<(String, String, i64)> {
         .hydrate_lock
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let (withdrawals, change_requests) = scan_visual_pages_for_index(state_dir, true);
+    let scan = scan_visual_pages_for_index(state_dir, true);
     let mut guard = dir_state
         .inner
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    for (id, req_ms) in change_requests {
+    for (id, req_ms) in scan.change_requests {
         guard
             .pages
             .entry(id)
             .and_modify(|prev| *prev = (*prev).max(req_ms))
             .or_insert(req_ms);
     }
-    guard.hydrated = true;
-    withdrawals
+    if scan.complete {
+        guard.hydrated = true;
+    }
+    scan.withdrawals
 }
 
 /// `POST /api/requestVisualPageChanges` `{ pageId, note, draft?, pickedSoFar? }` (owner-only RPC).
@@ -1723,9 +1768,13 @@ pub(crate) fn clear_stale_change_requests_for_session(
     let now = now_ms();
     let mut cleared_chats: Vec<(String, String)> = Vec::new();
     for (stem, tracked_ms) in candidates {
-        let Some(record) = read_record_shared(dir, &stem) else {
-            forget_active_change_request(dir, &stem, Some(tracked_ms));
-            continue;
+        let record = match read_record_shared_checked(dir, &stem) {
+            RecordRead::Found(record) => record,
+            RecordRead::Missing => {
+                forget_active_change_request(dir, &stem, Some(tracked_ms));
+                continue;
+            }
+            RecordRead::ReadFailed => continue,
         };
         let Some(cr) = record.get("changeRequest").and_then(Value::as_object) else {
             forget_active_change_request(dir, &stem, Some(tracked_ms));

@@ -286,6 +286,18 @@ pub fn transcript_records_images_only_message(
     found
 }
 
+/// Agents whose transcripts form a branching tree (rewound/superseded prompts stay in the JSONL
+/// file and are filtered out only by the branch-aware tail reader). Positive forward incremental
+/// matches for these agents must be confirmed by one bounded backward `read_session_chat_tail_page`
+/// check so a prompt appended and superseded between ticks cannot settle as delivered.
+fn is_tree_transcript_agent(agent: SessionChatTranscriptAgent) -> bool {
+    crate::session_chat::session_chat_lineage_extractor(agent).is_some()
+        || matches!(
+            agent,
+            SessionChatTranscriptAgent::Pi | SessionChatTranscriptAgent::CommandCode
+        )
+}
+
 /// BLOCKING. Checks all pending text deliveries targeting one recipient `session` in a single
 /// transcript pass (at most one forward read for initialized cursors plus one bounded backward
 /// walk for newly tracked/reset cursors).
@@ -348,8 +360,12 @@ pub fn transcript_records_messages_batch(
         backward_indices.push(idx);
     }
 
+    let tree_agent = is_tree_transcript_agent(transcript_agent);
+    let mut ran_forward = false;
+
     // One forward incremental scan serves every initialized send whose file grew.
     if !forward_indices.is_empty() {
+        ran_forward = true;
         let min_offset = forward_indices
             .iter()
             .map(|&idx| checks[idx].cursor.checked_offset)
@@ -357,6 +373,7 @@ pub fn transcript_records_messages_batch(
             .unwrap_or(0);
         let mut state = SessionChatIncrementalState::starting_at(min_offset);
         let decode = session_chat_line_decoder(transcript_agent);
+        let mut forward_confirm: Vec<usize> = Vec::new();
         let mut observe = |batch: Vec<SessionChatMessage>| {
             for message in &batch {
                 let offset = message.byte_offset.unwrap_or(u64::MAX);
@@ -367,6 +384,9 @@ pub fn transcript_records_messages_batch(
                     let earliest = checks[idx].since_ms - DELIVERY_CLOCK_SLACK_MS;
                     if records_message(message, checks[idx].needles, earliest) {
                         results[idx] = true;
+                        if tree_agent {
+                            forward_confirm.push(idx);
+                        }
                     }
                 }
             }
@@ -404,15 +424,30 @@ pub fn transcript_records_messages_batch(
                 }
             }
         }
+        // On tree transcripts, confirm tentative forward matches via the branch-aware backward
+        // walk below so superseded/rewound prompts are never reported as delivered.
+        for idx in forward_confirm {
+            results[idx] = false;
+            backward_indices.push(idx);
+        }
     }
 
-    // One bounded backward walk serves every uninitialized or reset send for this recipient.
+    // One bounded backward walk serves every uninitialized/reset send and any tentative tree-agent
+    // forward match for this recipient.
     if !backward_indices.is_empty() {
+        let backward_version = if ran_forward {
+            read_transcript_file_version(&file_path).ok()?
+        } else {
+            version.clone()
+        };
+        if ran_forward && backward_version.identity != version.identity {
+            open_file = Some(File::open(&file_path).ok()?);
+        }
         let file = match open_file.as_ref() {
             Some(file) => file,
             None => open_file.insert(File::open(&file_path).ok()?),
         };
-        let consumed_before = find_last_complete_line_end(file, version.size).ok()?;
+        let consumed_before = find_last_complete_line_end(file, backward_version.size).ok()?;
         let fp_before = read_tail_fingerprint(file, consumed_before).ok()?;
         let mut before_offset = None;
         // CDXC:Coordinators 2026-10-04 WHY: a thread that took a follow-up and then worked a long
@@ -461,12 +496,12 @@ pub fn transcript_records_messages_batch(
         }
         let unchanged = read_transcript_file_version(&file_path)
             .ok()
-            .filter(|after| after == &version);
+            .filter(|after| after == &backward_version);
         for &idx in &backward_indices {
             if !results[idx] {
                 checks[idx].cursor.record(
                     &file_path,
-                    &version.identity,
+                    &backward_version.identity,
                     consumed_before,
                     unchanged.as_ref(),
                     fp_before.clone(),
@@ -499,6 +534,7 @@ fn transcript_has_row_incremental(
     }
 
     let file = File::open(&file_path).ok()?;
+    let mut ran_forward = false;
     if cursor.can_continue_forward(&file_path, &version, &file) {
         if cursor.checked_offset == version.size {
             cursor.last_size = version.size;
@@ -506,6 +542,7 @@ fn transcript_has_row_incremental(
             cursor.last_ctime_ms = version.ctime_ms;
             return Some(false);
         }
+        ran_forward = true;
         let mut state = SessionChatIncrementalState::starting_at(cursor.checked_offset);
         let decode = session_chat_line_decoder(transcript_agent);
         let mut matched = false;
@@ -526,26 +563,43 @@ fn transcript_has_row_incremental(
         .ok()?;
         observe(tail_batch);
         if matched {
-            return Some(true);
+            if !is_tree_transcript_agent(transcript_agent) {
+                return Some(true);
+            }
+            // Fall through to the branch-aware backward check below so a prompt appended and
+            // rewound/superseded between ticks cannot settle as delivered.
+        } else {
+            let new_checked_offset = state.resume_offset();
+            if let Ok(fingerprint) = read_tail_fingerprint(&file, new_checked_offset) {
+                let post_version = read_transcript_file_version(&file_path)
+                    .ok()
+                    .filter(|post| post.identity == version.identity && post.size == state.offset);
+                cursor.record(
+                    &file_path,
+                    &version.identity,
+                    new_checked_offset,
+                    post_version.as_ref(),
+                    fingerprint,
+                );
+            }
+            return Some(false);
         }
-        let new_checked_offset = state.resume_offset();
-        if let Ok(fingerprint) = read_tail_fingerprint(&file, new_checked_offset) {
-            let post_version = read_transcript_file_version(&file_path)
-                .ok()
-                .filter(|post| post.identity == version.identity && post.size == state.offset);
-            cursor.record(
-                &file_path,
-                &version.identity,
-                new_checked_offset,
-                post_version.as_ref(),
-                fingerprint,
-            );
-        }
-        return Some(false);
     }
 
-    let consumed_before = find_last_complete_line_end(&file, version.size).ok()?;
-    let fp_before = read_tail_fingerprint(&file, consumed_before).ok()?;
+    let (backward_version, backward_file) = if ran_forward {
+        let current = read_transcript_file_version(&file_path).ok()?;
+        let handle = if current.identity == version.identity {
+            file
+        } else {
+            File::open(&file_path).ok()?
+        };
+        (current, handle)
+    } else {
+        (version, file)
+    };
+    let consumed_before =
+        find_last_complete_line_end(&backward_file, backward_version.size).ok()?;
+    let fp_before = read_tail_fingerprint(&backward_file, consumed_before).ok()?;
     let earliest = since_ms - DELIVERY_CLOCK_SLACK_MS;
     let mut before_offset = None;
     // CDXC:Coordinators 2026-10-04 WHY: a thread that took a follow-up and then worked a long turn has dozens of rows after it; reading only the newest rows reported a delivered message as lost, so the check pages back until it reaches rows older than the send.
@@ -580,10 +634,10 @@ fn transcript_has_row_incremental(
     }
     let unchanged = read_transcript_file_version(&file_path)
         .ok()
-        .filter(|after| after == &version);
+        .filter(|after| after == &backward_version);
     cursor.record(
         &file_path,
-        &version.identity,
+        &backward_version.identity,
         consumed_before,
         unchanged.as_ref(),
         fp_before,
