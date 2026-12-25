@@ -69,6 +69,18 @@ pub(super) async fn run_session_chat_send_worker(
                 observer(&step);
             }
             match step {
+                SessionChatSendStep::GuardShellPrompt { asked } => {
+                    let name = zmx_name.clone();
+                    let takes = tokio::task::spawn_blocking(move || {
+                        crate::zmx::zmx_session_takes_command(&name, asked)
+                    });
+                    if !takes.await.unwrap_or(false) {
+                        outcome = Err(SessionChatSendError::not_attempted(
+                            "The terminal is busy, so nothing was typed.".to_string(),
+                        ));
+                        break;
+                    }
+                }
                 SessionChatSendStep::RetryCodexConversation => {
                     if let Err(message) = crate::session_chat_codex_lock::retry(
                         &project_id,

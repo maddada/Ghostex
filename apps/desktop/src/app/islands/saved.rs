@@ -109,6 +109,11 @@ impl Contents {
         })
     }
 
+    /// Whether Start runs an Action in this terminal.
+    pub(super) fn is_of_start(&self, id: ContentId) -> bool {
+        self.open.get(&id).is_some_and(|open| open.starts.is_some())
+    }
+
     pub(super) fn set_starts(&mut self, id: ContentId, action: String) {
         if let Some(open) = self.open.get_mut(&id) {
             open.starts = Some(action);

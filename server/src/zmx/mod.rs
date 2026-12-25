@@ -27,6 +27,7 @@ mod process_owner;
 #[cfg(target_os = "macos")]
 pub(crate) mod process_table_macos;
 mod prompt_line_clear;
+mod shell_prompt;
 pub(crate) use prompt_line_clear::session_line_clear_input;
 pub mod provider;
 mod read_text_suggestion;
@@ -81,6 +82,7 @@ pub(crate) use screen_capture::*;
 pub use scripts::zmx_provider_prompt_editor_setup_shell_command;
 pub(crate) use scripts::*;
 pub(crate) use session_glue::*;
+pub(crate) use shell_prompt::{zmx_session_is_at_prompt, zmx_session_takes_command};
 #[cfg(unix)]
 pub(crate) use stranded_daemons::{end_stranded_zmx_session_daemons, on_present_volume};
 pub use types::*;

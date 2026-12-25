@@ -11,7 +11,7 @@ mod drafts_and_attachments;
 mod file_browser;
 mod file_open;
 mod host_actions;
-mod run_in_terminal;
+pub(crate) mod run_in_terminal;
 pub(crate) mod runnable_links;
 pub(crate) mod session_details;
 

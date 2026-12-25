@@ -13,9 +13,10 @@ use serde_json::json;
 use super::chats::shell_id;
 use crate::COMMAND_ACTION_STATUS_POLL_INTERVAL;
 use crate::GhostexGpuiApp;
-use crate::app::gx_store::gx_rpc_with_timeout;
+use crate::app::gx_store::{gx_rpc, gx_rpc_with_timeout};
 use crate::app::helpers::*;
 use crate::app::model::*;
+use crate::app::session_chat::run_in_terminal::CLEAR_PROMPT_LINE;
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -284,6 +285,63 @@ impl GhostexGpuiApp {
         if let Some(project) = ProjectKey::parse_workspace_project_id(project_id) {
             self.run_in_strip(project, run, None, None, cx);
         }
+    }
+
+    /// A chat's Run in terminal and Paste in terminal: types the command into a terminal of the
+    /// strip that waits at its prompt, or into a new one in the chat's folder.
+    ///
+    /// CDXC:Islands 2026-12-25 DECISION:
+    /// User (Q148): in Flow, Run in terminal reuses a free terminal of the strip and opens a new one only when there is none, as Classic does with its Commands pane (the 2026-10-24 decision in session_chat/run_in_terminal.rs). Free means that its server sees the shell itself waiting at its prompt (server/src/zmx/shell_prompt.rs), so nothing is typed into a running program. A computer whose server can't tell gets a new terminal.
+    pub(crate) fn islands_run_chat_command(
+        &mut self,
+        chat: SessionKey,
+        cwd: Option<String>,
+        command: String,
+        submit: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let project = chat.project_key();
+        let remote = project.machine.remote_id();
+        let target = remote.map(|machine| self.gpui_remote_gxserver_request_target(machine));
+        // One that is not connected is told so where the terminal would be made.
+        let reachable = !matches!(target, Some(None));
+        let target = target.flatten();
+        let contents = self.strip_terminals(cx);
+        let contents = contents.into_iter().filter(|_| reachable);
+        let contents = contents.filter(|id| !self.islands.contents.is_of_start(*id));
+        let terminals = contents
+            .filter_map(|id| Some((id, self.islands.contents.key(id)?.clone())))
+            .filter(|(_, session)| session.project_key() == project)
+            .collect::<Vec<_>>();
+        cx.spawn(async move |app, cx| {
+            for (id, session) in terminals {
+                let ids = json!({
+                    "projectId": session.project_id,
+                    "sessionId": session.session_id,
+                });
+                let mut asked = ids.clone();
+                asked["withPrompt"] = json!(true);
+                let read = gx_rpc(target.clone(), "/api/readSessionText", asked).await;
+                if !read.is_ok_and(|read| read["atPrompt"] == json!(true)) {
+                    continue;
+                }
+                // In one step with a last look on the server: it may have become busy since.
+                let mut typed = ids;
+                let enter = if submit { "\r" } else { "" };
+                typed["text"] = json!(format!("{CLEAR_PROMPT_LINE}{command}{enter}"));
+                typed["atPromptOnly"] = json!(true);
+                let sent = gx_rpc(target.clone(), "/api/sendSessionText", typed).await;
+                if sent.is_err() {
+                    continue;
+                }
+                let _ = app.update(cx, |app, cx| app.islands_go_to(id, cx));
+                return;
+            }
+            let _ = app.update(cx, |app, cx| {
+                app.gx_store_create_command_terminal(project, cwd, command, submit, cx);
+            });
+        })
+        .detach();
     }
 
     fn terminal_did_not_start(&mut self, why: &str, cx: &mut Context<Self>) {

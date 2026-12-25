@@ -12,7 +12,7 @@ use crate::*;
 
 /// Ctrl-U: the shell clears the line being typed at its prompt. Sent through gxserver, which writes
 /// it as the session's own shell's line clear (PowerShell has none on Ctrl-U).
-const CLEAR_PROMPT_LINE: &str = "\u{15}";
+pub(crate) const CLEAR_PROMPT_LINE: &str = "\u{15}";
 
 impl GhostexGpuiApp {
     pub(crate) fn run_session_chat_command_in_terminal(
@@ -40,7 +40,6 @@ impl GhostexGpuiApp {
                 return;
             }
         };
-        // Flow has no Commands panel: there the terminal is a pane beside the chat.
         if !self.islands_on() && self.command_pane_belongs_to_session_project(&session) {
             self.send_session_chat_command_to_command_pane(command, submit, window, cx);
             return;
@@ -51,6 +50,12 @@ impl GhostexGpuiApp {
             .presentation()
             .session(&session)
             .and_then(|row| row.cwd.clone());
+        // Flow has no Commands panel: there the terminal is a pane beside the chat.
+        #[cfg(not(ghostex_web))]
+        if self.islands_on() {
+            self.islands_run_chat_command(session, cwd, command.to_string(), submit, cx);
+            return;
+        }
         self.gx_store_create_command_terminal(
             ProjectKey {
                 machine: session.machine,

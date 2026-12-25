@@ -230,7 +230,7 @@ fn line_mode(_: &str) -> Option<bool> {
 /// A missing agent PID can be a gap inside an older shell restore script, with a resume lookup or account wrapper still running. Only an idle foreground shell may receive the new account's command.
 /// Answers the shell's terminal device while the daemon's own shell holds the terminal alone.
 #[cfg(not(windows))]
-fn shell_owning_terminal(tree: &crate::zmx::SessionTree) -> Option<String> {
+pub(crate) fn shell_owning_terminal(tree: &crate::zmx::SessionTree) -> Option<String> {
     let processes = &tree.processes;
     processes
         .iter()
@@ -259,7 +259,7 @@ fn shell_owning_terminal(tree: &crate::zmx::SessionTree) -> Option<String> {
 
 // Native Windows has no POSIX foreground process groups. It retains the agent-process exit check above.
 #[cfg(windows)]
-fn shell_owning_terminal(_: &crate::zmx::SessionTree) -> Option<String> {
+pub(crate) fn shell_owning_terminal(_: &crate::zmx::SessionTree) -> Option<String> {
     Some(String::new())
 }
 
