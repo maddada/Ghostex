@@ -477,7 +477,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         // (extras/secret_requests.rs): no redundant "Open thread" row beside it.
         if text(thread, "waitKind") == "secret"
             && text(thread, "serverId").is_empty()
-            && crate::extras::secret_requests::has_open_forwarded_from(
+            && crate::extras::secret_requests::come_here_from(
                 state,
                 text(thread, "projectId"),
                 text(thread, "sessionId"),

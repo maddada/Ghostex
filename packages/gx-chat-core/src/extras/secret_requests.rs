@@ -73,6 +73,13 @@ pub fn receive(state: &mut ChatState, requests: Value) {
             .unwrap_or_default()
     };
     let previous = state.session.secret_requests.take();
+    for row in requests.as_array().into_iter().flatten() {
+        let from = (text(row, "fromProjectId"), text(row, "fromSessionId"));
+        if !from.0.is_empty() && !from.1.is_empty() {
+            let from = (from.0.to_string(), from.1.to_string());
+            state.extras.panels.secret_request_threads.insert(from);
+        }
+    }
     let has_inbox_version = state.session.server_inbox_version.is_some();
     let panels = &mut state.extras.panels;
     panels.secret_request_errors.retain(|id, _| {
@@ -195,35 +202,17 @@ pub(crate) fn card_of(state: &ChatState, id: &str) -> Option<Value> {
         .cloned()
 }
 
-/// Whether the current chat already carries an open (pending) secret request forwarded from the
-/// local worker thread `(project_id, session_id)`. Used by `work_cards::dock` to avoid drawing a
-/// redundant "Open thread" row beside the request's own ping.
-pub(crate) fn has_open_forwarded_from(
-    state: &ChatState,
-    project_id: &str,
-    session_id: &str,
-) -> bool {
-    if project_id.is_empty() || session_id.is_empty() {
-        return false;
-    }
+/// Whether the secret requests of the local worker thread `(project_id, session_id)` come to this
+/// chat, so its board row "Secret needed in …" (`work_cards::dock`) has nothing to add. True from
+/// its first request on, not only while one is open: the board says "waits for a secret" until its
+/// next refresh, and that row came up, counted, right after the request was saved.
+pub(crate) fn come_here_from(state: &ChatState, project_id: &str, session_id: &str) -> bool {
     state
-        .session
-        .secret_requests
-        .as_ref()
-        .and_then(Value::as_array)
-        .is_some_and(|rows| {
-            rows.iter().any(|row| {
-                let id = text(row, "id");
-                text(row, "status") == "pending"
-                    && !state
-                        .extras
-                        .panels
-                        .secret_request_optimistic_closed
-                        .contains_key(id)
-                    && text(row, "fromProjectId") == project_id
-                    && text(row, "fromSessionId") == session_id
-            })
-        })
+        .extras
+        .panels
+        .secret_request_threads
+        .iter()
+        .any(|(project, session)| project == project_id && session == session_id)
 }
 
 // CDXC:Secrets 2026-12-20 DECISION: Attach > Secret and /secret use the same

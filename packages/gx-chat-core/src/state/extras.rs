@@ -115,6 +115,8 @@ pub struct PanelsState {
     /// Secret requests optimistically closed (dismissed via Got it, or declined) on this client
     /// until gxserver's frame confirms or the RPC fails and rolls back.
     pub secret_request_optimistic_closed: std::collections::BTreeMap<String, String>,
+    /// The worker threads (project, session) whose secret requests came to this chat.
+    pub secret_request_threads: std::collections::BTreeSet<(String, String)>,
     /// How long each open card's answer is to be kept (`extras::secret_requests::KEEP_CHOICES`),
     /// by request id, once the user picked something other than the default.
     pub secret_request_keep: std::collections::BTreeMap<String, String>,
@@ -270,6 +272,7 @@ impl Default for PanelsState {
             secret_request_calls: Default::default(),
             secret_request_errors: Default::default(),
             secret_request_optimistic_closed: Default::default(),
+            secret_request_threads: Default::default(),
             secret_request_keep: Default::default(),
             composer_cards: Default::default(),
             background_tasks_open: false,
