@@ -4,7 +4,7 @@
 use ghostex_gx_cloud::http::ProviderError;
 use ghostex_gx_cloud::run_box::{
     boat_resume_request, create_request, grow_disk_request, run_sizes, size_refused,
-    stay_awake_request, RunBoxSpec, RunSize, DELETE_AFTER_SECONDS,
+    stay_awake_request, RunBoxSpec, RunSize, BOAT_AWAKE_SECONDS, DELETE_AFTER_SECONDS,
 };
 use ghostex_gx_cloud::{agent37, boat, instabox};
 use ghostex_gx_protocol::cloud_box::{CloudBoxState, CloudProviderId};
@@ -56,6 +56,14 @@ pub(super) fn ready(
     make(paths, run, say)
 }
 
+/// Until when a box is awake that just started or woke, when its service says so by time.
+fn awake_from_now(provider: &CloudProviderId) -> i64 {
+    match provider {
+        CloudProviderId::Boat => now_ms() + BOAT_AWAKE_SECONDS as i64 * 1000,
+        _ => 0,
+    }
+}
+
 /// Whether Instabox deletes the box before `until_ms`: its day can't be made longer.
 fn deleted_before(row: &RunBox, until_ms: i64) -> bool {
     row.provider == CloudProviderId::Instabox
@@ -86,7 +94,6 @@ fn wake(
     if slept {
         say(format!("Waking the box ({}).", row.label()));
         match &remote.ops {
-            // Its time limit starts again.
             Ops::Boat { key } => {
                 call(
                     boat_resume_request(key, &row.provider_box_id),
@@ -98,12 +105,17 @@ fn wake(
             _ => remote.ops.resume(&remote.target, &machine.state)?,
         }
     }
-    let row = store::change_box(paths, &row.id, |row| {
-        row.stopped = false;
+    let mut row = store::change_box(paths, &row.id, |row| {
         if slept {
             row.awake_since_ms = now_ms();
+            row.awake_until_ms = awake_from_now(&row.provider);
         }
     })?;
+    let until = awake_from_now(&row.provider);
+    if !slept && until != 0 && keep_awake(paths, &row, Some(until)) {
+        // It was about to stop after its last command.
+        row.awake_until_ms = until;
+    }
     // A newer Ghostex may bring a newer script.
     remote.push_script()?;
     Ok(Some((row, remote)))
@@ -279,11 +291,13 @@ fn make_at(
         created_ms: now_ms(),
         deleted_ms: None,
         uses: vec![(now_ms(), None)],
-        stopped: false,
         awake_since_ms: 0,
-        awake_until_ms: 0,
+        awake_until_ms: awake_from_now(provider),
     };
-    store::save_box(paths, &row)?;
+    if let Err(error) = store::save_box(paths, &row) {
+        let _ = ops.delete(&target(&row));
+        return Err(error.into());
+    }
     let mut remote = Remote {
         ops,
         target: target(&row),
@@ -331,20 +345,58 @@ pub(super) fn drop_box(paths: &GxserverPaths, row: &RunBox) -> Answer<()> {
     Ok(())
 }
 
-/// Deletes every run box at `provider`: its key is about to be forgotten.
-pub(in crate::cloud_boxes) fn drop_provider(paths: &GxserverPaths, provider: &CloudProviderId) {
+/// After a run: its box is no longer in use and may sleep.
+pub(super) fn rest(paths: &GxserverPaths, run: &Run) {
     for row in store::live_boxes(paths).unwrap_or_default() {
-        if row.provider == *provider {
-            let _ = drop_box(paths, &row);
+        if row.worktree != run.worktree || row.name != run.box_name {
+            continue;
+        }
+        let ended = store::change_box(paths, &row.id, |row| {
+            if let Some((_, until @ None)) = row.uses.last_mut() {
+                *until = Some(now_ms());
+            }
+        });
+        if let Ok(row) = ended {
+            if row.awake_until_ms != 0 {
+                keep_awake(paths, &row, None);
+            }
         }
     }
+}
+
+/// Deletes every run box at `provider`, whose key is about to be forgotten: without the key nothing
+/// here could end them. A key the service no longer takes can't either, so then they are left to the
+/// service's own timers.
+pub(in crate::cloud_boxes) fn drop_provider(
+    paths: &GxserverPaths,
+    provider: &CloudProviderId,
+) -> Answer<()> {
+    let works = project::connected(paths)
+        .iter()
+        .any(|stored| stored.row.id == *provider);
+    for row in store::live_boxes(paths)? {
+        if row.provider != *provider {
+            continue;
+        }
+        match drop_box(paths, &row) {
+            Err(error) if works => {
+                return Err(format!(
+                    "{0} is still connected: Ghostex couldn't delete its box {1} there ({error}). Try again, or delete that box at {0} first.",
+                    provider.label(),
+                    row.id
+                ))
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// Keeps the box awake until `until_ms` with or without this computer, or lets it sleep soon again
 /// (`None`). Whether the service took it.
 pub(super) fn keep_awake(paths: &GxserverPaths, row: &RunBox, until_ms: Option<i64>) -> bool {
     let key = match Ops::for_provider(paths, &row.provider) {
-        Ok(Ops::Instabox { key } | Ops::Agent37 { key }) => key,
+        Ok(Ops::Instabox { key } | Ops::Agent37 { key } | Ops::Boat { key }) => key,
         Ok(_) => return true,
         Err(_) => return false,
     };

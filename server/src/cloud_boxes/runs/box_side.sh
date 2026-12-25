@@ -68,7 +68,7 @@ start() {
 }
 
 job() {
-  local d=$J/$1 before rc why=ended
+  local d=$J/$1 before rc why=ended began=$SECONDS
   echo $$ >"$d/pid"
   before=$(ooms)
   # Room to write the result when the disk is full.
@@ -85,11 +85,15 @@ job() {
     rc=1
   fi
   rm -f "$d/spare"
-  if [ "$(ooms)" != "$before" ]; then
+  # A command that worked has its result, whatever happened on the way.
+  if [ "$rc" = 0 ]; then
+    :
+  elif [ "$(ooms)" != "$before" ]; then
     why=memory
-  elif [ "$rc" != 0 ] && { [ "$(free_mb)" -lt 300 ] || tail -c 20000 "$d/log" | grep -q 'No space left on device'; }; then
+  elif [ "$(free_mb)" -lt 300 ] || tail -c 20000 "$d/log" | grep -q 'No space left on device'; then
     why=disk
-  elif [ "$rc" = 124 ]; then
+  elif [ $((SECONDS - began)) -ge "$3" ]; then
+    # Not by its 124 alone: a command may end with that itself.
     why=late
   fi
   [ -e "$d/rc" ] || { echo "$rc $why" >"$d/rc.new" && mv "$d/rc.new" "$d/rc"; }
@@ -101,6 +105,8 @@ alive() { [ -e "$1/pid" ] && [ -d "/proc/$(cat "$1/pid")" ]; }
 # size, how the job is (`running`, `ended <code> <why>`, `gone`) and the next part in base64.
 follow() {
   local d=$J/$1 until=$((SECONDS + $3)) state=running size
+  # It never began here.
+  [ -d "$d" ] || { echo "0 gone"; return; }
   while [ $SECONDS -lt $until ] && [ ! -e "$d/rc" ] && alive "$d"; do
     if [ "$(stat -c %s "$d/log")" -gt "$2" ]; then sleep 0.7; break; fi
     sleep 0.3
@@ -132,7 +138,7 @@ stop() {
   local d=$J/$1
   # The result first: a caller that looks while the processes end reads that it was stopped.
   [ -e "$d/rc" ] || echo "130 stopped" >"$d/rc"
-  alive "$d" && end_session "$(cat "$d/pid")"
+  if alive "$d"; then end_session "$(cat "$d/pid")"; fi
 }
 
 # files <job> <folder> <path>...: packs what the caller wants back. Prints a `missing <path>` line
@@ -146,13 +152,21 @@ files() {
   done
   local args=()
   [ ${#list[@]} -eq 0 ] || args+=(-C "$PWD" -- "${list[@]}")
+  local packed
   if [ -d "$shots" ]; then
     tar -cf - -C "${shots%/*}" shots | gzip -1 >"$out"
+    packed=("${PIPESTATUS[@]}")
   elif [ ${#list[@]} -gt 0 ]; then
-    tar -cf - "${args[@]}" | gzip -3 >"$out" || exit 1
+    tar -cf - "${args[@]}" | gzip -3 >"$out"
+    packed=("${PIPESTATUS[@]}")
   else
     echo "size 0 -"
     return
+  fi
+  # tar's 1: a file changed while it was read. Above that, one is missing or cut.
+  if [ "${packed[0]}" -gt 1 ] || [ "${packed[1]}" != 0 ]; then
+    echo "The box couldn't pack all of the files." >&2
+    exit 1
   fi
   echo "size $(stat -c %s "$out") $(sha256sum "$out" | cut -d' ' -f1)"
 }

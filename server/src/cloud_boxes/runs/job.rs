@@ -12,7 +12,7 @@ use ghostex_gx_protocol::cloud_box::CloudBoxState;
 use super::remote::{checksum, JobState, Remote};
 use super::source::{self, Repo};
 use super::store::{self, now_ms, AllowedProject, Answer, Image, Run, RunBox, RunState};
-use super::{boxes, limits, project};
+use super::{boxes, hold::Hold, limits, project};
 use crate::paths::GxserverPaths;
 use crate::server::AppState;
 
@@ -103,7 +103,7 @@ pub(super) fn begin(state: &AppState, cwd: &str, mut run: Run) -> Answer<Run> {
     }
     let project = project::of_folder(cwd)?;
     if project::is_security_work(&project) {
-        return Err("Nothing was sent: this worktree's or branch's name says it is work on a security hole, and that stays on this computer until it is public. Run the command here.".to_string());
+        return Err(project::SECURITY_WORK.to_string());
     }
     if run.command.len() > MAX_COMMAND_BYTES {
         return Err(
@@ -130,6 +130,8 @@ pub(super) fn begin(state: &AppState, cwd: &str, mut run: Run) -> Answer<Run> {
         _ => return Err("A box name is letters, numbers and dashes, at most 30.".to_string()),
     };
     run.worktree = project.worktree.to_string_lossy().into_owned();
+    // Until the run is saved: two can't take one box, and no clean-up ends the box under it.
+    let _hold = Hold::on(&run.worktree)?;
     if let Some(busy) = store::open_runs(paths)?
         .into_iter()
         .find(|other| other.worktree == run.worktree && other.box_name == run.box_name)
@@ -199,18 +201,7 @@ fn spawn(paths: &GxserverPaths, run: Run) {
             Ok(Err(message)) => Some(message),
             Err(_) => Some("Ghostex had a problem with this run.".to_string()),
         };
-        let run = live.run();
-        if let Some(box_id) = &run.box_id {
-            if let Ok(row) = store::change_box(&live.paths, box_id, |row| {
-                if let Some((_, until @ None)) = row.uses.last_mut() {
-                    *until = Some(now_ms());
-                }
-            }) {
-                if row.awake_until_ms != 0 {
-                    boxes::keep_awake(&live.paths, &row, None);
-                }
-            }
-        }
+        boxes::rest(&live.paths, &live.run());
         live.change(|run| {
             if let Some(problem) = problem {
                 run.why = Some(problem);
@@ -231,7 +222,11 @@ pub(super) fn resume_open(paths: &GxserverPaths) {
         if live(&run.id).is_some() {
             continue;
         }
+        if run.state == RunState::Preparing && run.launched {
+            run.state = RunState::Running;
+        }
         if run.state == RunState::Preparing {
+            boxes::rest(paths, &run);
             run.state = RunState::Ended;
             run.ended_ms = Some(now_ms());
             run.why = Some("Ghostex restarted before the command began. Run it again.".to_string());
@@ -315,6 +310,7 @@ fn prepare(live: &Live) -> Answer<(RunBox, Remote)> {
         live.say("Files in Git LFS are only placeholders on the box.".to_string());
     }
     live.unless_stopped()?;
+    live.change(|run| run.launched = true);
     let seconds = run.max_minutes * 60;
     match &run.look {
         None => remote.start(&run.id, &run.folder, seconds, &run.command, None)?,
@@ -326,7 +322,11 @@ fn prepare(live: &Live) -> Answer<(RunBox, Remote)> {
             Some(run.command.as_str()).filter(|command| !command.is_empty()),
         )?,
     }
+    // Whoever stops it from here on tells the box; one who came before this only left word.
     live.change(|run| run.state = RunState::Running);
+    if live.stop_reason().is_some() {
+        remote.stop(&run.id)?;
+    }
     Ok((row, remote))
 }
 
@@ -499,8 +499,23 @@ fn follow(live: &Live, row: &RunBox, remote: &Remote) -> Answer<()> {
         let whole = seen >= followed.size;
         let over = whole && !matches!(followed.state, JobState::Running);
         let text = names.feed(&followed.bytes, over);
-        if !text.is_empty() && log.metadata().is_ok_and(|log| log.len() < MAX_LOG_BYTES) {
-            let _ = log.write_all(&text);
+        if !text.is_empty() && !live.run().log_cut {
+            let lost = if log.metadata().is_ok_and(|log| log.len() >= MAX_LOG_BYTES) {
+                Some(
+                    "It printed more than Ghostex keeps, so the rest of its output isn't here."
+                        .to_string(),
+                )
+            } else {
+                log.write_all(&text).err().map(|error| {
+                    format!("This computer couldn't save all of its output ({error}), so the rest of it isn't here.")
+                })
+            };
+            if let Some(lost) = lost {
+                live.change(|run| {
+                    run.log_cut = true;
+                    run.steps.push(lost);
+                });
+            }
         }
         let held = names.held.len() as u64;
         if !followed.bytes.is_empty() {
@@ -523,21 +538,28 @@ fn follow(live: &Live, row: &RunBox, remote: &Remote) -> Answer<()> {
                     live.change(|run| run.why = Some(reason));
                     return Ok(());
                 }
-                return Err("The box restarted while the command ran. Run it again.".to_string());
+                return Err(
+                    "The command is gone: the box restarted, or it never began. Run it again."
+                        .to_string(),
+                );
+            }
+            // The one who asked couldn't reach the box.
+            JobState::Running if live.stop_reason().is_some() => {
+                let _ = remote.stop(&run.id);
             }
             _ => {}
         }
         let now = now_ms();
+        let until = if run.planned {
+            latest_end_ms
+        } else {
+            latest_end_ms.min(now + AWAKE_MS)
+        };
         if now - run.started_ms > LONG_AFTER_MS
             && now > ask_again
-            && awake_until < latest_end_ms
-            && awake_until - now < AWAKE_MS / 2
+            && awake_until < until
+            && (run.planned || awake_until - now < AWAKE_MS / 2)
         {
-            let until = if run.planned {
-                latest_end_ms
-            } else {
-                latest_end_ms.min(now + AWAKE_MS)
-            };
             if boxes::keep_awake(&live.paths, row, Some(until)) {
                 awake_until = until;
             }
@@ -549,12 +571,17 @@ fn follow(live: &Live, row: &RunBox, remote: &Remote) -> Answer<()> {
 /// Brings the asked files (or a look's pictures) to this computer, into the run's own folder. The
 /// caller's own process puts them where it wants them, with the caller's own rights.
 fn fetch(live: &Live, run: &Run, remote: &Remote) -> Answer<()> {
-    let (bytes, missing) = remote.files(&run.id, &run.folder, &run.get)?;
-    let into = store::run_dir(&live.paths, &run.id).join("files");
+    let dir = store::run_dir(&live.paths, &run.id);
+    let into = dir.join("files");
     std::fs::create_dir_all(&into).map_err(|error| error.to_string())?;
+    let packed = dir.join("files.tgz");
+    let (some, missing) = remote.files(&run.id, &run.folder, &run.get, &packed)?;
     let mut files = Vec::new();
-    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(bytes.as_slice()));
-    if !bytes.is_empty() {
+    if some {
+        let packed = std::fs::File::open(&packed).map_err(|error| error.to_string())?;
+        let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(std::io::BufReader::new(
+            packed,
+        )));
         for entry in archive.entries().map_err(|error| error.to_string())? {
             let mut entry = entry.map_err(|error| error.to_string())?;
             let kind = entry.header().entry_type();
@@ -571,6 +598,7 @@ fn fetch(live: &Live, run: &Run, remote: &Remote) -> Answer<()> {
             }
         }
     }
+    let _ = std::fs::remove_file(&packed);
     files.sort();
     if !missing.is_empty() {
         live.say(format!("Not on the box: {}.", some_of(&missing)));
@@ -579,15 +607,14 @@ fn fetch(live: &Live, run: &Run, remote: &Remote) -> Answer<()> {
         // Where agents keep the images they show, so a picture can be linked from a reply as it is.
         let images = live.paths.app_data_dir.join("i");
         std::fs::create_dir_all(&images).map_err(|error| error.to_string())?;
-        files = files
-            .iter()
-            .filter_map(|file| {
-                let name = Path::new(file).file_name()?.to_string_lossy().into_owned();
-                let picture = images.join(format!("cloud-{}-{name}", run.id));
-                std::fs::rename(into.join(file), &picture).ok()?;
-                Some(picture.to_string_lossy().into_owned())
-            })
-            .collect();
+        for file in &mut files {
+            let name = file.rsplit('/').next().unwrap_or(file.as_str());
+            let picture = images.join(format!("cloud-{}-{name}", run.id));
+            // A copy: the two folders may be on different disks.
+            std::fs::copy(into.join(&*file), &picture)
+                .map_err(|error| format!("Couldn't save the picture {name}: {error}"))?;
+            *file = picture.to_string_lossy().into_owned();
+        }
     }
     live.change(|run| run.files = files);
     Ok(())
@@ -649,14 +676,15 @@ fn save(live: &Live, run: &Run, row: &RunBox, remote: &Remote) {
 
 /// Ends a run. `reason` is what its caller reads.
 pub(super) fn stop(paths: &GxserverPaths, run_id: &str, reason: &str) -> Answer<()> {
-    let run = read(paths, run_id)?;
     let Some(live) = live(run_id) else {
-        return Ok(());
+        return read(paths, run_id).map(|_| ());
     };
     *live
         .stop
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(reason.to_string());
+    // Read after the word is left, so a command that begins now is stopped by one of the two.
+    let run = live.run();
     if run.state == RunState::Running {
         let row = store::live_boxes(paths)?
             .into_iter()

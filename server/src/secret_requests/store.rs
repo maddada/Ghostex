@@ -998,11 +998,12 @@ pub(super) fn write_saved_record(
     write_fresh(dir, &format!("{id}{KEEP_RECORD_SUFFIX}"), &bytes)
 }
 
-/// Writes `bytes` to `<dir>/<name>` through a fresh owner-only `<name>.partial`.
+/// Writes `bytes` to `<dir>/<name>` through a fresh owner-only `<name>.<random>.partial`: two that name
+/// one secret at the same moment never write into each other's file.
 fn write_fresh(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<()> {
     let file = dir.join(name);
-    let partial = dir.join(format!("{name}.partial"));
-    let _ = fs::remove_file(&partial);
+    let once = uuid::Uuid::new_v4().simple().to_string();
+    let partial = dir.join(format!("{name}.{}.partial", &once[..8]));
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -1030,7 +1031,7 @@ enum SweptName<'a> {
     Secret(&'a str),
     /// `<id>.keep`: how long that secret is kept.
     Record(&'a str),
-    /// `<id>.partial` or `<id>.keep.partial`: a write that never finished.
+    /// `<id>….partial`: a write that never finished.
     Partial,
 }
 
@@ -1040,7 +1041,7 @@ pub(super) fn is_request_id(id: &str) -> bool {
 
 fn swept_name(name: &str) -> Option<SweptName<'_>> {
     if let Some(rest) = name.strip_suffix(".partial") {
-        let id = rest.strip_suffix(KEEP_RECORD_SUFFIX).unwrap_or(rest);
+        let id = rest.split('.').next().unwrap_or(rest);
         return is_request_id(id).then_some(SweptName::Partial);
     }
     if let Some(id) = name.strip_suffix(KEEP_RECORD_SUFFIX) {

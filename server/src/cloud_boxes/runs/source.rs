@@ -2,9 +2,9 @@
 //! the project's index, objects and history are never touched.
 
 use std::collections::HashMap;
-use std::io::Write;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use ghostex_gx_cloud::run_files::{holds_a_key, kept_here};
@@ -14,8 +14,6 @@ use crate::platform::git_program::own_git_command;
 
 /// A new file above this stays here: it is a build result or a recording git doesn't know yet.
 const LARGE_NEW_FILE: u64 = 25 * 1024 * 1024;
-/// No key file is larger.
-const SCANNED_BYTES: u64 = 4 * 1024 * 1024;
 static NEXT_INDEX: AtomicU64 = AtomicU64::new(0);
 
 /// One repository of the worktree: the project itself, or a submodule that is checked out.
@@ -53,7 +51,7 @@ struct Git<'a> {
 }
 
 impl Git<'_> {
-    fn run(&self, args: &[&str], input: &[u8]) -> Answer<Vec<u8>> {
+    fn command(&self, args: &[&str]) -> Command {
         let mut command = own_git_command(self.dir, args);
         command
             .env("GIT_INDEX_FILE", &self.index)
@@ -69,7 +67,52 @@ impl Git<'_> {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let mut child = command
+        command
+    }
+
+    /// The names of the `files` (id and name) that hold what looks like a key. It reads what is sent, not
+    /// the folder: a file there may have changed since it was collected.
+    fn with_keys(&self, files: Vec<(String, String)>) -> Answer<Vec<String>> {
+        let unread = || "git couldn't read the collected files.".to_string();
+        if files.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut child = self
+            .command(&["cat-file", "--batch"])
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|error| format!("git didn't start: {error}"))?;
+        let mut stdin = child.stdin.take().ok_or("git has no input.")?;
+        let ids: String = files.iter().map(|(id, _)| format!("{id}\n")).collect();
+        let writer = std::thread::spawn(move || stdin.write_all(ids.as_bytes()));
+        let mut out = BufReader::new(child.stdout.take().ok_or("git has no output.")?);
+        let mut found = Vec::new();
+        let read = (|| {
+            for (_, name) in files {
+                // `<id> <type> <size>`, the file, a line end.
+                let mut head = String::new();
+                out.read_line(&mut head).ok()?;
+                let size: u64 = head.trim_end().rsplit(' ').next()?.parse().ok()?;
+                let mut bytes = Vec::new();
+                out.by_ref().take(size + 1).read_to_end(&mut bytes).ok()?;
+                if bytes.len() as u64 != size + 1 {
+                    return None;
+                }
+                if holds_a_key(&bytes) {
+                    found.push(name);
+                }
+            }
+            Some(())
+        })();
+        drop(out);
+        let _ = child.wait();
+        let _ = writer.join();
+        read.map(|()| found).ok_or_else(unread)
+    }
+
+    fn run(&self, args: &[&str], input: &[u8]) -> Answer<Vec<u8>> {
+        let mut child = self
+            .command(args)
             .spawn()
             .map_err(|error| format!("git didn't start: {error}"))?;
         let mut stdin = child.stdin.take().ok_or("git has no input.")?;
@@ -131,6 +174,12 @@ pub(super) fn collect(worktree: &Path, store: &Path) -> Answer<Source> {
 
 fn collect_repo(dir: &Path, folder: &str, store: &Path, source: &mut Source) -> Answer<()> {
     let ask = |args: &[&str]| super::project::git(dir, args);
+    // A submodule has a branch of its own.
+    if ask(&["symbolic-ref", "-q", "--short", "HEAD"])
+        .is_some_and(|branch| super::project::names_security_work(&branch))
+    {
+        return Err(super::project::SECURITY_WORK.to_string());
+    }
     let place = |name: &str| {
         ask(&["rev-parse", "--path-format=absolute", "--git-path", name])
             .ok_or_else(|| format!("git can't read {}.", dir.display()))
@@ -202,6 +251,7 @@ fn collect_repo(dir: &Path, folder: &str, store: &Path, source: &mut Source) -> 
     }
     let mut stay = Vec::new();
     let mut submodules = Vec::new();
+    let mut new = Vec::new();
     for (mode, id, path) in entries(&git, &["ls-files", "-s", "-z"])? {
         let at_base = shared.get(&path);
         if mode == "160000" {
@@ -212,10 +262,11 @@ fn collect_repo(dir: &Path, folder: &str, store: &Path, source: &mut Source) -> 
             source.left_out.push(format!("{} (private)", shown(&path)));
             stay.extend_from_slice(path.as_bytes());
             stay.push(0);
-        } else if at_base != Some(&id) && mode != "120000" && looks_like_a_key(&dir.join(&path)) {
-            source.with_keys.push(shown(&path));
+        } else if at_base != Some(&id) && mode != "120000" {
+            new.push((id, shown(&path)));
         }
     }
+    source.with_keys.extend(git.with_keys(new)?);
     if !stay.is_empty() {
         git.run(&["update-index", "-z", "--force-remove", "--stdin"], &stay)?;
     }
@@ -233,11 +284,6 @@ fn collect_repo(dir: &Path, folder: &str, store: &Path, source: &mut Source) -> 
         collect_repo(&dir.join(&path), &shown(&path), store, source)?;
     }
     Ok(())
-}
-
-fn looks_like_a_key(path: &Path) -> bool {
-    std::fs::metadata(path).is_ok_and(|file| file.is_file() && file.len() <= SCANNED_BYTES)
-        && std::fs::read(path).is_ok_and(|bytes| holds_a_key(&bytes))
 }
 
 /// `<mode> [<type>] <id>[ <stage>]\t<path>` lines of `ls-tree` and `ls-files -s`.

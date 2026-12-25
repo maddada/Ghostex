@@ -13,7 +13,7 @@ use serde_json::{json, Map, Value};
 
 use super::super::params::{blocking, typed};
 use super::store::{self, now_ms, Look, Run, RunState};
-use super::{boxes, guide, job, limits, project};
+use super::{boxes, guide, hold::Hold, job, limits, project};
 use crate::domain::DomainStateError;
 use crate::paths::GxserverPaths;
 use crate::server::AppState;
@@ -100,7 +100,7 @@ fn answer(
         CloudBoxesAction::RunLimit => {
             let request: CloudRunLimitParams = typed(params)?;
             if let Some(usd) = request.usd {
-                limits::set_daily_limit(paths, usd).map_err(told)?;
+                limits::set_daily_limit(paths, usd, request.raise).map_err(told)?;
             }
             Ok(json!({
                 "limitUsd": limits::daily_limit(paths),
@@ -218,7 +218,8 @@ fn read(paths: &GxserverPaths, request: &CloudRunReadParams) -> store::Answer<Va
             std::thread::sleep(Duration::from_millis(200));
             continue;
         }
-        let (text, offset) = read_log(&log, from, ended || began.elapsed() >= wait);
+        let (text, offset) = read_log(&log, from, ended || began.elapsed() >= wait)
+            .map_err(|error| format!("Couldn't read the output in {}: {error}", log.display()))?;
         let row = run.box_id.as_ref().and_then(|id| {
             store::boxes(paths, limits::today_ms())
                 .ok()?
@@ -242,6 +243,7 @@ fn read(paths: &GxserverPaths, request: &CloudRunReadParams) -> store::Answer<Va
             "files": run.files,
             "filesDir": store::run_dir(paths, &run.id).join("files"),
             "logPath": log,
+            "logCut": run.log_cut,
             "seconds": (run.ended_ms.unwrap_or_else(now_ms) - run.started_ms) / 1000,
             "box": row.as_ref().map(|row| row.label()),
             "runUsd": row.map(|row| {
@@ -255,14 +257,16 @@ fn read(paths: &GxserverPaths, request: &CloudRunReadParams) -> store::Answer<Va
 }
 
 /// Text from `from` on, never ending inside a character unless `all`.
-fn read_log(log: &std::path::Path, from: u64, all: bool) -> (String, u64) {
+fn read_log(log: &std::path::Path, from: u64, all: bool) -> std::io::Result<(String, u64)> {
     let mut bytes = Vec::new();
-    let read = std::fs::File::open(log).and_then(|mut file| {
-        file.seek(SeekFrom::Start(from))?;
-        file.take(READ_BYTES).read_to_end(&mut bytes)
-    });
-    if read.is_err() {
-        return (String::new(), from);
+    match std::fs::File::open(log) {
+        // The command hasn't begun.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        file => {
+            let mut file = file?;
+            file.seek(SeekFrom::Start(from))?;
+            file.take(READ_BYTES).read_to_end(&mut bytes)?;
+        }
     }
     if let Err(error) = std::str::from_utf8(&bytes) {
         if error.error_len().is_none() && (!all || error.valid_up_to() > 0) {
@@ -270,7 +274,7 @@ fn read_log(log: &std::path::Path, from: u64, all: bool) -> (String, u64) {
         }
     }
     let offset = from + bytes.len() as u64;
-    (String::from_utf8_lossy(&bytes).into_owned(), offset)
+    Ok((String::from_utf8_lossy(&bytes).into_owned(), offset))
 }
 
 fn list(paths: &GxserverPaths, request: &CloudRunsParams) -> store::Answer<Value> {
@@ -278,7 +282,9 @@ fn list(paths: &GxserverPaths, request: &CloudRunsParams) -> store::Answer<Value
     let boxes: Vec<Value> = store::live_boxes(paths)?
         .iter()
         .map(|row| {
-            let run = open.iter().find(|run| run.box_id.as_ref() == Some(&row.id));
+            let run = open
+                .iter()
+                .find(|run| run.worktree == row.worktree && run.box_name == row.name);
             json!({
                 "id": row.id,
                 "name": row.name,
@@ -321,6 +327,7 @@ fn list(paths: &GxserverPaths, request: &CloudRunsParams) -> store::Answer<Value
 fn drop_boxes(paths: &GxserverPaths, request: &CloudRunsParams) -> store::Answer<Value> {
     let cwd = request.cwd.as_deref().unwrap_or_default();
     let worktree = project::of_folder(cwd)?.worktree;
+    let _hold = Hold::on(&worktree.to_string_lossy())?;
     let open = store::open_runs(paths)?;
     let mut dropped = Vec::new();
     for row in store::live_boxes(paths)? {
@@ -332,7 +339,10 @@ fn drop_boxes(paths: &GxserverPaths, request: &CloudRunsParams) -> store::Answer
         {
             continue;
         }
-        if let Some(run) = open.iter().find(|run| run.box_id.as_ref() == Some(&row.id)) {
+        if let Some(run) = open
+            .iter()
+            .find(|run| run.worktree == row.worktree && run.box_name == row.name)
+        {
             return Err(format!(
                 "Box {} still works on run {}. End it first: `ghostex cloud run --stop {}`.",
                 row.name, run.id, run.id

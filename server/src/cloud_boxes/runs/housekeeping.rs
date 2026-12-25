@@ -1,14 +1,12 @@
 //! Once a minute: boxes nobody uses end, and everything stops at the daily limit. The services' own
 //! timers (sleep after 5 minutes, delete after a day) hold when this computer is off.
 
+use super::hold::Hold;
 use super::job;
-use super::store::{self, now_ms};
+use super::store::{self, now_ms, RunBox};
 use super::{boxes, limits};
 use crate::paths::GxserverPaths;
-use ghostex_gx_protocol::cloud_box::CloudProviderId;
 
-/// Boat has no pause of its own: Ghostex stops a box this long after its last command.
-const BOAT_IDLE_MS: i64 = 5 * 60 * 1000;
 /// An unused box is deleted after this; the project's saved box stays.
 const UNUSED_MS: i64 = 3 * 3600 * 1000;
 /// Outputs and files of old runs.
@@ -28,32 +26,42 @@ pub(in crate::cloud_boxes) fn tick(paths: &GxserverPaths) {
             let _ = job::stop(paths, &run.id, "limit");
         }
     }
-    let now = now_ms();
     for row in rows {
-        let busy = open
-            .iter()
-            .any(|run| run.worktree == row.worktree && run.box_name == row.name);
-        if busy {
-            continue;
-        }
-        if row.awake_until_ms != 0 {
-            // The service didn't hear that the command ended.
-            boxes::keep_awake(paths, &row, None);
-        }
-        let unused = now - row.last_used_ms();
-        if unused > UNUSED_MS || !std::path::Path::new(&row.worktree).is_dir() {
-            if boxes::drop_box(paths, &row).is_ok() {
-                let _ = std::fs::remove_dir_all(job::kept_files(paths, &row.worktree));
-            }
-        } else if row.provider == CloudProviderId::Boat && !row.stopped && unused > BOAT_IDLE_MS {
-            if let Ok(remote) = boxes::remote(paths, &row) {
-                if remote.ops.stop(&remote.target).is_ok() {
-                    let _ = store::change_box(paths, &row.id, |row| row.stopped = true);
-                }
-            }
+        // A run that starts there now has it; its box is looked at again in a minute.
+        if let Some(_hold) = Hold::try_on(&row.worktree) {
+            let _ = end_unused(paths, &row.id);
         }
     }
+    let now = now_ms();
     for run_id in store::delete_runs_before(paths, now - KEEP_RUNS_MS).unwrap_or_default() {
         let _ = std::fs::remove_dir_all(store::run_dir(paths, &run_id));
     }
+}
+
+/// Lets a box sleep whose command ended, and deletes one nobody used for a while. Its worktree is held,
+/// and everything is read again: a run may have come and gone since the list was made.
+fn end_unused(paths: &GxserverPaths, box_id: &str) -> store::Answer<()> {
+    let beside: Vec<RunBox> = store::live_boxes(paths)?;
+    let Some(row) = beside.iter().find(|row| row.id == box_id) else {
+        return Ok(());
+    };
+    let open = store::open_runs(paths)?;
+    let mut here = open.iter().filter(|run| run.worktree == row.worktree);
+    if here.clone().any(|run| run.box_name == row.name) {
+        return Ok(());
+    }
+    if now_ms() - row.last_used_ms() > UNUSED_MS || !std::path::Path::new(&row.worktree).is_dir() {
+        boxes::drop_box(paths, row)?;
+        // The collected files are for every box of the worktree.
+        let others = beside
+            .iter()
+            .any(|other| other.id != row.id && other.worktree == row.worktree);
+        if !others && here.next().is_none() {
+            let _ = std::fs::remove_dir_all(job::kept_files(paths, &row.worktree));
+        }
+    } else if row.awake_until_ms != 0 {
+        // The service didn't hear that the command ended.
+        boxes::keep_awake(paths, row, None);
+    }
+    Ok(())
 }

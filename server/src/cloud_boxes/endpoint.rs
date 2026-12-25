@@ -63,7 +63,8 @@ pub(crate) async fn dispatch(
             let request: ProviderParams = typed(params)?;
             let task_state = state.clone();
             let rows = blocking(move || -> Result<_, DomainStateError> {
-                runs::drop_provider(&task_state.paths, &request.provider);
+                runs::drop_provider(&task_state.paths, &request.provider)
+                    .map_err(DomainStateError::bad_request)?;
                 connect::disconnect(&task_state, &request.provider)?;
                 Ok(providers::provider_rows(&task_state))
             })

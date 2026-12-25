@@ -16,8 +16,9 @@ pub const RUN_MARKER: &str = "ghostex-run";
 pub const NAP_SECONDS: u64 = 300;
 /// The provider deletes the box by itself after this long, in case this computer never comes back.
 pub const DELETE_AFTER_SECONDS: u64 = 24 * 3600;
-/// Boat has no idle pause and no delete timer; it stops a box this long after it started.
-pub const BOAT_STOP_AFTER_SECONDS: u64 = 8 * 3600;
+/// Boat has no idle pause, only a time a box stops at: it gets this much when it starts or wakes, more
+/// while a command works, and [`NAP_SECONDS`] once it ended ([`stay_awake_request`]).
+pub const BOAT_AWAKE_SECONDS: u64 = 3600;
 /// The disk every run box gets where the service lets us choose, in GB.
 pub const DISK_GB: u64 = 60;
 /// What the services ask for a GB of disk per hour, asleep or awake ($0.08 a month).
@@ -136,8 +137,10 @@ pub fn create_request(
             let mut body = json!({
                 "name": spec.name,
                 "type": crate::boat::machine_type(&format!("{}x{}", spec.size.vcpus, spec.size.mem_gib)),
-                "ttlSeconds": BOAT_STOP_AFTER_SECONDS,
+                "ttlSeconds": BOAT_AWAKE_SECONDS,
                 "labels": labels,
+                // Nothing of the account's own (variables, secret files, sign-ins) goes on the box.
+                "noEnv": true,
             });
             if let Some(image) = spec.image {
                 body["from"] = json!(image);
@@ -169,7 +172,7 @@ pub fn grow_disk_request(key: &str, machine_id: &str, disk_gb: u64) -> HttpReque
 /// Keeps a box awake for `minutes` more, or lets it sleep soon again (`None`). A command that works
 /// on its own doesn't count as use at Agent 37, nor a quiet one at Instabox, so without this a box
 /// sleeps in the middle of it once this computer stops asking. `awake_minutes` is how long the box
-/// has been awake. Boat has no idle pause.
+/// has been awake. Boat stops a box at its time, whatever works on it.
 pub fn stay_awake_request(
     provider: &CloudProviderId,
     key: &str,
@@ -194,6 +197,11 @@ pub fn stay_awake_request(
             "https://api.agent37.com/v1/instances",
             json!({ "idle_timeout_seconds": minutes.map_or(NAP_SECONDS, |minutes| (minutes * 60).max(NAP_SECONDS)) }),
         ),
+        // The time counts from this call.
+        CloudProviderId::Boat => (
+            "https://boat.dev/api/v1/sandboxes",
+            json!({ "ttlSeconds": minutes.map_or(NAP_SECONDS, |minutes| (minutes * 60).max(NAP_SECONDS)) }),
+        ),
         _ => return None,
     };
     Some(
@@ -211,7 +219,7 @@ pub fn boat_resume_request(key: &str, sandbox_id: &str) -> HttpRequest {
         crate::boat::url(&format!("/sandboxes/{}/resume", encode_query(sandbox_id))),
     )
     .bearer(key)
-    .json(json!({ "ttlSeconds": BOAT_STOP_AFTER_SECONDS }))
+    .json(json!({ "ttlSeconds": BOAT_AWAKE_SECONDS, "noEnv": true }))
 }
 
 /// Whether a refused create may work with a smaller size: the plan said no or this size has no room

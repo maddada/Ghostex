@@ -736,13 +736,17 @@ fn coordinator_session_start_context_for_key(
     );
     let is_session_start = read_text(params, "eventName")
         .is_some_and(|event| event.eq_ignore_ascii_case("SessionStart"));
+    let is_any_session_start = is_session_start
+        || (agent == "kiro"
+            && read_text(params, "eventName")
+                .is_some_and(|event| event.eq_ignore_ascii_case("agentSpawn")));
     let session_runtime = session.get("runtimeSettings").and_then(Value::as_object);
     // CDXC:MultiRepo 2026-11-27: an agent starting in a folder with several repos is told which
     // repos are there and to commit each one on its own (multi_repo/note.rs). A resume or fork
     // already holds it.
     // The line about the user's cloud boxes rides along (cloud_boxes/runs/guide.rs): it depends on
     // the project too, so it can't be in the note file every launch shares.
-    let repos_note = (is_session_start
+    let repos_note = (is_any_session_start
         && !cfg!(test)
         && !matches!(
             read_text(params, "hookSource").as_deref(),
@@ -835,13 +839,11 @@ fn coordinator_session_start_context_for_key(
         .join("\n\n");
         return Ok((!combined.is_empty()).then_some(combined));
     }
-    let is_session_start = is_session_start
-        || (agent == "kiro"
-            && read_text(params, "eventName")
-                .is_some_and(|event| event.eq_ignore_ascii_case("agentSpawn")));
     let source = read_text(params, "hookSource").unwrap_or_default();
     let keeps_context = matches!(source.as_str(), "resume" | "fork");
-    if !(SESSION_START_NOTE_AGENTS.contains(&agent.as_str()) && is_session_start) || keeps_context {
+    if !(SESSION_START_NOTE_AGENTS.contains(&agent.as_str()) && is_any_session_start)
+        || keeps_context
+    {
         return Ok(None);
     }
     let coordinator =

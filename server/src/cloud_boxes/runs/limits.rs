@@ -22,9 +22,16 @@ pub(super) fn daily_limit(paths: &GxserverPaths) -> f64 {
         .unwrap_or(DEFAULT_LIMIT_USD)
 }
 
-pub(super) fn set_daily_limit(paths: &GxserverPaths, usd: f64) -> Answer<()> {
+/// `raise`: the owner was asked for a higher one (`project::approval_for`).
+pub(super) fn set_daily_limit(paths: &GxserverPaths, usd: f64, raise: bool) -> Answer<()> {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     if !usd.is_finite() || !(0.0..=1000.0).contains(&usd) {
         return Err("Give the daily limit in dollars, from 0 to 1000.".to_string());
+    }
+    let now = daily_limit(paths);
+    if usd > now && !raise {
+        return Err(format!("The daily limit is ${now:.2} now. Raising it asks the user: `ghostex cloud limit {usd}`."));
     }
     store::save_setting(paths, LIMIT, &usd.to_string())
 }
@@ -45,14 +52,12 @@ pub(super) fn spent_today(paths: &GxserverPaths) -> Answer<f64> {
     Ok(store::boxes(paths, since)?
         .iter()
         .map(|row| {
-            cost_usd(
-                &row.size,
-                row.created_ms,
-                row.deleted_ms,
-                &row.uses,
-                since,
-                now,
-            )
+            let mut uses = row.uses.clone();
+            // The service didn't hear yet that the command ended, so the box is still awake.
+            if let Some((_, Some(until))) = uses.last_mut() {
+                *until = row.awake_until_ms.min(now).max(*until);
+            }
+            cost_usd(&row.size, row.created_ms, row.deleted_ms, &uses, since, now)
         })
         .fold(0.0, |total, cost| total + cost))
 }

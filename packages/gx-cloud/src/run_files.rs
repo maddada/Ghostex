@@ -95,49 +95,58 @@ const KEY_STARTS: [(&str, usize); 17] = [
     ("AIza", 35),
 ];
 
+/// The most of a key that is looked at.
+const KEY_BYTES: usize = 256;
+
 /// Whether `bytes` hold what looks like a real key.
 pub fn holds_a_key(bytes: &[u8]) -> bool {
-    KEY_STARTS
-        .iter()
-        .any(|(start, length)| find_key(bytes, start.as_bytes(), *length))
-        || holds_private_key(bytes)
+    (0..bytes.len()).any(|at| match bytes[at] {
+        b'P' => private_key_at(&bytes[at..]),
+        // Inside a longer word it is part of something else.
+        b's' | b'r' | b'i' | b'b' | b'g' | b'A' | b'x' if at == 0 || !in_word(bytes[at - 1]) => {
+            key_at(&bytes[at..])
+        }
+        _ => false,
+    })
 }
 
-fn find_key(bytes: &[u8], start: &[u8], length: usize) -> bool {
-    let word = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-');
-    positions(bytes, start).any(|at| {
-        let before = at.checked_sub(1).map(|before| bytes[before]);
-        let rest = &bytes[at + start.len()..];
-        let run = rest.iter().take_while(|byte| word(**byte)).count();
+fn in_word(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')
+}
+
+fn key_at(bytes: &[u8]) -> bool {
+    KEY_STARTS.iter().any(|(start, length)| {
+        let Some(rest) = bytes.strip_prefix(start.as_bytes()) else {
+            return false;
+        };
         // A made-up one ("ghp_xxxxxxxx…") repeats a character; a real one doesn't.
         let mut seen = [false; 256];
-        rest[..run]
+        let run = rest
             .iter()
-            .for_each(|byte| seen[*byte as usize] = true);
-        before.is_none_or(|byte| !word(byte))
-            && run >= length
-            && seen.iter().filter(|used| **used).count() >= 8
+            .take(KEY_BYTES)
+            .take_while(|byte| in_word(**byte))
+            .inspect(|byte| seen[**byte as usize] = true)
+            .count();
+        run >= *length && seen.iter().filter(|used| **used).count() >= 8
     })
 }
 
-fn holds_private_key(bytes: &[u8]) -> bool {
-    positions(bytes, b"PRIVATE KEY-----").any(|at| {
-        let body = &bytes[at + b"PRIVATE KEY-----".len()..];
-        let base64 = |byte: &u8| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'=');
-        let start = body
+fn private_key_at(bytes: &[u8]) -> bool {
+    let Some(body) = bytes.strip_prefix(b"PRIVATE KEY-----") else {
+        return false;
+    };
+    let base64 = |byte: &u8| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'=');
+    let start = body
+        .iter()
+        .position(|byte| !byte.is_ascii_whitespace())
+        .unwrap_or(body.len());
+    start > 0
+        && body[start..]
             .iter()
-            .position(|byte| !byte.is_ascii_whitespace())
-            .unwrap_or(body.len());
-        start > 0 && body[start..].iter().take_while(|byte| base64(byte)).count() >= 40
-    })
-}
-
-fn positions<'a>(bytes: &'a [u8], word: &'a [u8]) -> impl Iterator<Item = usize> + 'a {
-    bytes
-        .windows(word.len())
-        .enumerate()
-        .filter(move |(_, window)| *window == word)
-        .map(|(at, _)| at)
+            .take(40)
+            .filter(|byte| base64(byte))
+            .count()
+            == 40
 }
 
 #[cfg(test)]

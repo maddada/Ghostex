@@ -9,6 +9,7 @@
 mod boxes;
 mod endpoint;
 mod guide;
+mod hold;
 mod housekeeping;
 mod job;
 mod limits;
