@@ -12322,14 +12322,9 @@ project to project, swipe up or down with two fingers between or around the isla
 press Cmd+Option+1 to 9, which count the projects as the sidebar lists them. With a Space picked,
 all of this stays inside that Space.
 
-The slim row over the strip names the project you are in, and its computer when that is another one. On its right are that project's **Start**,
-**Open** and **Commit**, the buttons of Classic's header with the same menus. A web page that Start opens
-comes beside your chats; a command that Start runs still needs Classic. The strips without a project
-have none of the three.
-
-**New pane** in that row opens a view island next to your chats where you can
+**New pane** in the sidebar opens a view island next to your chats where you can
 pick Files, Changes, Project Board or Automate. They show the project of the strip, or the worktree of
-the chat you are in. Use **+** in the island's bar to add more views as tabs inside that same
+the chat you are in, so a commit made in Changes there goes to that one. Use **+** in the island's bar to add more views as tabs inside that same
 island, drag a tab out to split it into its own island, or drag the island anywhere in the strip or to
 another one. The Code view and extensions open in Classic.
 
