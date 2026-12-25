@@ -12393,7 +12393,7 @@ something in the page, and Cmd and plus, minus or 0 change its size. The pen bes
 or Cmd+Ctrl+A in the page, turns Annotate on and off as in Classic; in a very narrow pane only the
 keys are left. Send puts your notes in the chat in front of the strip. Notes on a page that is in
 another project's strip go to a chat of its own project instead: the one you opened it from, or the
-one you used last, and a card names it when it is out of sight. Nothing is sent to the agent
+one you used last. When the chat is out of sight, a card names it. Nothing is sent to the agent
 until you send it. Right-click the bar for
 **History** (Cmd+Y), **Copy address**, **Open in default browser** and **Open in Classic**. The
 pages are the tabs of the project's Browser in Classic, with the same sign-ins and the same
