@@ -195,7 +195,9 @@ pub fn handle(
         Some("switchBranch") => {
             return crate::extras::branch_picker::pick(state, action, next_request_id());
         }
-        Some("move" | "moveStopped") => return crate::extras::chat_move::handle(state, action),
+        Some("move" | "moved" | "moveStopped") => {
+            return crate::extras::chat_move::handle(state, action)
+        }
         _ => {}
     }
     let Some(data) = state.extras.where_pill.data.as_ref() else {

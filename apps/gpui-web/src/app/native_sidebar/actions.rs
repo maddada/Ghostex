@@ -19,12 +19,12 @@ impl GhostexGpuiApp {
         {
             self.close_device_checks(cx);
         }
-        // Move to project on a chat in No project, as on the desktop (move_to_project.rs).
+        // Move to Project, as on the desktop (move_to_project.rs).
         if command["type"] == "command" && command["message"]["type"] == "moveSessionToProject" {
             self.move_native_sidebar_session_to_project(&command["message"], cx);
             return;
         }
-        // Its own line, or back with its project (gx_store/chat_places.rs).
+        // Back with its project (gx_store/chat_places.rs).
         if command["type"] == "placeSession" {
             self.gx_store_place_session(&command, cx);
             return;
