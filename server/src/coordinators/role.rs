@@ -10,7 +10,7 @@ use ghostex_settings_catalog::MarkedHandovers;
 
 /// CDXC:Coordinators 2026-10-17 DECISION:
 /// User: "we should just include a line that can't be removed saying: "Read and adhere to this skill: /ghostex-orchestrator" and we should install this orchestrator skill when user picks the orchstrator option so no need to inject things the other way." The playbook comes through the bundled skill `skills/ghostex-coordinator/SKILL.md` (since 2026-11-11 a pointer to `ghostex coordinator guide`, which prints server/src/coordinators/playbook.md; see `COORDINATOR_PLAYBOOK_MD`); creating or promoting an orchestrator installs it for that agent ([`ensure_coordinator_skill_installed`]) and queues [`orchestrator_first_message`] (since 2026-11-18 New Coordinator and `ghostex coordinator create` type it into the agent's box unsent until the user starts it: CDXC:Coordinators 2026-11-18 in server/src/session_chat_first_message.rs), which always starts with [`coordinator_skill_line`] in the agent's own skill spelling. Nothing is added to the agent's command any more. Supersedes the 2026-09-30 WHY that carried the role as a system prompt flag (Claude's role file, Codex `developer_instructions`, ZCode's SessionStart context, Empryo's `/agent` profile): those channels now serve only orchestrators created before this change, whose saved commands or records still name them, so they keep their role on resume, sleep and wake, and account switches.
-/// SEE-ALSO: server/src/server/coordinator_runtime.rs (`start_orchestrator_role`), server/src/agents/marked_handovers.rs and server/src/agents/activity.rs (the older channels), apps/desktop/src/app/window/new_coordinator_modal.rs (the locked line in the dialog).
+/// SEE-ALSO: server/src/server/coordinator_runtime/start_role.rs (`start_orchestrator_role`), server/src/agents/marked_handovers.rs and server/src/agents/activity.rs (the older channels), apps/desktop/src/app/window/new_coordinator_modal.rs (the locked line in the dialog).
 ///
 /// CDXC:Coordinators 2026-10-09 DECISION:
 /// User: "If a tool call got rejected with ("STOP and wait") just as a thread report arrives then this is Ghostex's delivery Escape, not the owner pausing your work: retry the tool call and carry on." The playbook's "While threads run" section says so.
@@ -612,7 +612,7 @@ pub const EMPRYO_COORDINATOR_AGENT_NAME: &str = "ghostex-coordinator";
 ///
 /// CDXC:Coordinators 2026-10-06 WHY:
 /// Empryo 3.9.0-beta's interactive app reads neither `--agent` nor `--system` (its argv parser returns early without `--headless`) and ignores hook `additionalContext`, so a launch flag cannot carry the role. The role spike (card agent-bo-95422941) proved the TUI's `/agent <name>` command does: the profile's body joins the tab's system prompt (35,520 to 44,990 characters), and the tab keeps it across `--session` resume. So gxserver writes the playbook as the global profile `~/.empryo/agents/ghostex-coordinator.md`; since 2026-10-17 no new Empryo orchestrator is made, and the supervisor only keeps the line typed into the ones that exist.
-/// SEE-ALSO: server/src/server/coordinator_runtime.rs (`repair_empryo_coordinator_roles`).
+/// SEE-ALSO: server/src/server/coordinator_runtime/empryo.rs (`repair_empryo_coordinator_roles`).
 pub fn coordinator_role_queued_command(family: &str) -> Option<String> {
     (family == "empryo").then(|| format!("/agent {EMPRYO_COORDINATOR_AGENT_NAME}"))
 }

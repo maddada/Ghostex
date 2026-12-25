@@ -19,7 +19,7 @@ pub(crate) const NOTIFICATION_FEED_KIND_CUSTOM: &str = "custom";
 /// A chat message could not be sent for good (session_chat_send_failure.rs), drawn red.
 pub(crate) const NOTIFICATION_FEED_KIND_SEND_FAILED: &str = "sendFailed";
 /// The `attentionEventId` (a column clients never receive) that marks a coordinator's "stopped
-/// getting reports" row (server/src/server/coordinator_runtime.rs): a `sendFailed` row the chat's
+/// getting reports" row (server/src/server/coordinator_runtime/): a `sendFailed` row the chat's
 /// own failed sends neither replace nor clear.
 ///
 /// CDXC:Coordinators 2026-11-10 WHY:

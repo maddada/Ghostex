@@ -6,7 +6,7 @@
 //! notification in the bell; one that moves again loses the dot.
 //!
 //! SEE-ALSO: server/src/coordinators/stall.rs (the watch and the CDXC:Coordinators decision),
-//! server/src/server/coordinator_runtime.rs (threads).
+//! server/src/server/coordinator_runtime/ (threads).
 
 use super::*;
 

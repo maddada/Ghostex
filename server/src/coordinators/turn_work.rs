@@ -6,7 +6,7 @@
 //! in gx-chat-core extras/coordinator_threads.rs). Each running row says instead what the worker is
 //! doing and how much it has done this turn ("Building · 46 tool calls · 3 files"), and a finished
 //! row the same counts for its last turn. gxserver works them out here from the transcript: the
-//! whole turn, not only the 24 rows the supervisor reads for its line (coordinator_runtime.rs
+//! whole turn, not only the 24 rows the supervisor reads for its line (coordinator_runtime/
 //! `read_turn`), back to the prompt that started it.
 //!
 //! CDXC:Coordinators 2026-11-18 WHY:

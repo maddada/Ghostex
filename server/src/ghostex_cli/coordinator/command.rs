@@ -397,7 +397,7 @@ pub(crate) fn create_coordinator_from(parsed: &ParsedArgs, via: Option<&str>) ->
 /// computer's session only by hand-typing that global ref; the user promised the desktop command
 /// too ("I'll add that command too looks like it's not showing in ui"). The other computer's
 /// gxserver promotes it and installs the orchestrator skill there (`promote_coordinator` in
-/// server/src/server/coordinator_runtime.rs, reached through the connected-computer relay).
+/// server/src/server/coordinator_runtime/, reached through the connected-computer relay).
 fn promote_flags(parsed: &ParsedArgs) -> CliResult<Flags> {
     let mut flags = server_flags(&parsed.flags);
     let Some(computer) = flag_text(&parsed.flags, "computer") else {

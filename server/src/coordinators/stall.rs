@@ -1,7 +1,7 @@
 //! A working agent session that has gone quiet: no new transcript row (its own, or one of its
 //! subagents', see subagent_output.rs) and no change on its screen
 //! for a long stretch. One `StallWatch` per working session keeps its output clock. The coordinator
-//! supervisor (server/coordinator_runtime.rs) owns its threads' watches: at 8 minutes it nudges the
+//! supervisor (server/coordinator_runtime/) owns its threads' watches: at 8 minutes it nudges the
 //! thread and reports to its coordinator, it reports again every 8 minutes until the thread moves,
 //! and 8 minutes after the nudge the thread counts as stuck. The sidebar-wide watch
 //! (server/session_stall_runtime.rs) owns every other agent session, which counts as stuck at 8

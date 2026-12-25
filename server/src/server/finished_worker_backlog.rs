@@ -52,7 +52,7 @@ pub(super) fn mark_old_workers(
 }
 
 /// Whether the thread itself says it is meant to stay (`is_reusable_thread` in
-/// coordinator_runtime.rs also guesses from words in the brief, which many ordinary briefs use).
+/// coordinator_runtime/ also guesses from words in the brief, which many ordinary briefs use).
 fn says_keep(session: &Value) -> bool {
     let title = coordinators::session_title_of(session).to_ascii_lowercase();
     session

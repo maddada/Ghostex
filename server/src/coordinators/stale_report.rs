@@ -11,7 +11,7 @@
 //! 'no new output for 8 minutes' reports for a release thread hours after it finished, because
 //! they sat in my queue while my input box wasn't seen. At delivery time, re-check the thread's
 //! state and drop (or collapse into one line) reports that no longer hold." The coordinator
-//! runtime already re-checks a report right before it sends it (coordinator_runtime.rs), but a
+//! runtime already re-checks a report right before it sends it (coordinator_runtime/), but a
 //! send to a coordinator whose input box cannot be read becomes a queued row, and the row went out
 //! hours later as it was. So the queue scheduler reads the head row of a coordinator's queue once
 //! it has waited a while: a stall report ("still working, but no new output…", "still not
