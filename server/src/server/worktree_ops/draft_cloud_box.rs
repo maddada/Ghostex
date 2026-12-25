@@ -38,7 +38,9 @@ async fn cloud_call(
             "Cloud Boxes params must be an object.",
         ));
     };
-    crate::cloud_boxes::endpoint::dispatch(Arc::new(state.clone()), &params).await
+    // None of the calls here starts a box.
+    let starter = crate::cloud_boxes::Starter::Agent;
+    crate::cloud_boxes::endpoint::dispatch(Arc::new(state.clone()), &params, starter).await
 }
 
 /// The draft's own Cloud Box picks (`runtimeSettings.cloudBox`), when it has any.

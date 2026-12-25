@@ -74,7 +74,7 @@ pub(crate) fn cloud_spending() -> Section {
         "Spending",
         vec![
             row("cloudBoxesSpend", "This month", "What your Cloud Boxes cost this month, per provider and in total. Instabox and Agent 37 count the whole account. Boat counts only Ghostex boxes."),
-            row("cloudBoxesDailyLimit", "Daily limit", "What the boxes agents run commands on (ghostex cloud run) may cost together in a day, $20 unless you change it. Everything on them stops there. An agent that needs more asks you, and only you can raise it."),
+            row("cloudBoxesDailyLimit", "Daily limit", "What the boxes agents run commands on (ghostex cloud run) and the chat boxes agents start may cost together in a day, $20 unless you change it. The commands stop there, and an agent has to ask you before it starts another box. Only you can raise it."),
             row("cloudBoxesMonthlyCapUsd", "Monthly cap", "Ghostex warns at 80% of this many dollars a month and starts no new box at 100%. Running boxes keep running. 0 turns the cap off."),
         ],
     )
