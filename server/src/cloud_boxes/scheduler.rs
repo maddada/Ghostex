@@ -12,7 +12,7 @@ use ghostex_gx_protocol::cloud_box::{
 };
 use serde_json::Value;
 
-use super::{events, lifecycle, reconcile, registry, snapshots, spend, store};
+use super::{events, lifecycle, reconcile, registry, runs, snapshots, spend, store};
 use crate::server::AppState;
 
 const TICK: Duration = Duration::from_secs(60);
@@ -24,6 +24,7 @@ const DELETED_ROW_KEEP_SECONDS: i64 = 30 * 24 * 3600;
 
 pub(crate) fn start_cloud_boxes_scheduler(state: Arc<AppState>) {
     let mut shutdown = state.shutdown_tx.subscribe();
+    runs::resume_after_start(&state.paths);
     tokio::spawn(async move {
         let mut tick: u64 = 0;
         let mut wait = FIRST_TICK;
@@ -53,6 +54,7 @@ fn delete_after_days(state: &AppState) -> i64 {
 }
 
 fn run_tick(state: &AppState, read_spend: bool) {
+    runs::tick(&state.paths);
     if reconcile::providers_to_check(state).is_empty() {
         return;
     }

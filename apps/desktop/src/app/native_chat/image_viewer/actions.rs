@@ -209,7 +209,7 @@ impl ImageViewerWindow {
             rows.push(json!({"label":"Reset Zoom","iconPath":"titlebar/zoom-reset.svg","command":command("resetZoom")}));
         }
         rows.push(json!({"separator":true}));
-        rows.push(json!({"label":"Dismiss","iconPath":"titlebar/x.svg","detail":"Esc","command":command("dismiss")}));
+        rows.push(json!({"label":"Dismiss","iconPath":"titlebar/x.svg","detail":crate::hotkey_label::key_cap_label("Esc"),"command":command("dismiss")}));
         self.chat.update(cx, |chat, cx| {
             if !chat.chat_menu_toggled_shut(PICTURE_MENU_TRIGGER, cx) {
                 chat.show_chat_menu_in_window_at(rows, at, 220.0, window, cx);

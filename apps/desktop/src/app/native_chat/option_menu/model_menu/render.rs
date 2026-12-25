@@ -1278,7 +1278,7 @@ fn render_key_hints(
         ("↑↓", "model"),
         ("←→", "effort"),
         ("⇥", "agent"),
-        ("esc", "close"),
+        ("Esc", "close"),
     ];
     let scale = appearance.scale;
     div()
@@ -1306,7 +1306,11 @@ fn render_key_hints(
                         .flex()
                         .items_center()
                         .gap(px(4.0 * scale))
-                        .child(div().text_color(palette.text).child(keys))
+                        .child(
+                            div()
+                                .text_color(palette.text)
+                                .child(crate::hotkey_label::key_cap_label(keys)),
+                        )
                         .child(label)
                 }),
         )

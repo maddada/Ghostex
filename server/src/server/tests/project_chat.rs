@@ -84,6 +84,17 @@ impl Computer {
         chat.expect("read").expect("chat")["runtimeSettings"].clone()
     }
 
+    fn was_started_with_ask_an_agent(&self, chat: usize) {
+        let mut runtime = self.runtime(chat);
+        runtime["projectChat"] = json!({ "requestId": null });
+        let update = json!({ "projectId": self.projects[0], "sessionId": self.chats[chat],
+            "runtimeSettings": runtime });
+        let db = open_gxserver_database(&self.state.paths).expect("db");
+        let repository = DomainRepository::new(&db, self.state.metadata.server_id.as_str());
+        let updated = repository.update_session(update.as_object().expect("update"));
+        updated.expect("marked");
+    }
+
     fn count(&self) -> usize {
         let db = open_gxserver_database(&self.state.paths).expect("db");
         let repository = DomainRepository::new(&db, self.state.metadata.server_id.as_str());
@@ -141,6 +152,11 @@ async fn an_agent_sends_only_its_own_chat_to_a_project_after_its_turn() {
         assert!(computer.runtime(1)["goesTo"].is_null(), "{who}");
     }
 
+    let (status, body) = computer.call(MOVE, &agent, false, go(0)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "an ordinary chat: {body}");
+    assert!(computer.runtime(0)["goesTo"].is_null());
+
+    computer.was_started_with_ask_an_agent(0);
     let (status, body) = computer.call(MOVE, &agent, false, go(0)).await;
     assert_eq!(status, StatusCode::OK, "its own chat: {body}");
     assert_eq!(

@@ -96,6 +96,15 @@ pub(super) fn refusal(caller: &Principal, params: &Map<String, Value>) -> Option
     (!own).then_some(ONLY_ITS_OWN)
 }
 
+/// An agent may take along only a chat that was started to get a project (project_chat/).
+pub(super) fn not_asked_for() -> DomainStateError {
+    DomainStateError {
+        code: "forbidden",
+        message: "Only a chat the user started with Ask an agent goes to a project by itself. The user moves this one with Move to Project."
+            .to_string(),
+    }
+}
+
 fn internal(error: impl ToString) -> DomainStateError {
     DomainStateError::corrupt_state(format!("The chat was not saved: {}", error.to_string()))
 }

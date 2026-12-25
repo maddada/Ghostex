@@ -1077,11 +1077,13 @@ impl GhostexGpuiApp {
         // The where pill's project and computer lists (gx_store/chat_move.rs).
         if action == "moveChat" {
             if let Some(session) = self.workspace_terminal_session_key(session_id) {
+                // Held until the answer: a chat that moved has closed its view by then.
+                let chat = self.native_chat_view_for_shell_session(session_id);
                 self.gx_store_move_chat(
                     session,
                     &message,
-                    move |app, answer, cx| {
-                        if let Some(chat) = app.native_chat_view_for_shell_session(session_id) {
+                    move |_, answer, cx| {
+                        if let Some(chat) = chat {
                             chat.update(cx, |chat, cx| chat.invoke(answer, cx));
                         }
                     },

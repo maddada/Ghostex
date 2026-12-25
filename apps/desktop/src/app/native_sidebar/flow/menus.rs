@@ -190,11 +190,11 @@ impl GhostexGpuiApp {
         if now.is_some() {
             lanes.push(to("No project", "messages", "move", None));
         }
-        rows.push(page("Move to lane", "switch-horizontal", lanes));
+        rows.push(page("Move to Lane", "switch-horizontal", lanes));
         rows
     }
 
-    /// A chat's own menu with Move to lane in it, in Ghostex Flow.
+    /// A chat's own menu with Move to Lane in it, in Ghostex Flow.
     pub(crate) fn with_flow_chat_rows(
         &self,
         sidebar_session_id: &str,
@@ -240,7 +240,7 @@ impl GhostexGpuiApp {
         }
         lanes.push(own("New lane", "plus", "moveToNew", None));
         json!([
-            page("Move to lane", "switch-horizontal", lanes),
+            page("Move to Lane", "switch-horizontal", lanes),
             line(),
             own("Close", "x", "close", None),
         ])

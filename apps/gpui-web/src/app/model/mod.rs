@@ -73,6 +73,7 @@ mod canvas {
 /// The desktop's project website providers are read from settings and installed extensions; the browser build offers no views, so no mode is ever a website.
 pub(crate) struct WebsiteProvider {
     pub(crate) id: String,
+    pub(crate) description: String,
 }
 
 impl WebsiteProvider {
@@ -85,6 +86,27 @@ impl TitlebarMode {
     pub(crate) fn website_provider(self) -> Option<&'static WebsiteProvider> {
         None
     }
+}
+
+/// What the view picker reads of the desktop's installed extensions; the page has none.
+#[derive(Default)]
+pub(crate) struct WebExtensionsSnapshot {
+    pub(crate) installed: std::collections::HashMap<String, WebInstalledExtension>,
+}
+
+pub(crate) struct WebInstalledExtension {
+    pub(crate) enabled: bool,
+    pub(crate) description: String,
+    pub(crate) icon_image: std::sync::Arc<gpui::Image>,
+}
+
+/// The part of the desktop's shell focus the page tells apart: the side panel's picker, whose
+/// one-letter shortcuts are live, and everything else.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum ShellFocusTarget {
+    #[default]
+    Page,
+    ProjectEditorSurface(TitlebarMode),
 }
 
 /// The desktop's project id newtype, and the one field of its project snapshot the shared create files read (the active project, for a browser open). The page fills it from the store's focus.

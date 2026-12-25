@@ -1,7 +1,10 @@
-//! Move to project: `/api/moveSessionToProject { projectId, sessionId, targetProjectId, stopWorking? }`
-//! takes a chat into another of the user's projects on this computer, as the same chat. With
+//! Move to Project: `/api/moveSessionToProject { projectId, sessionId, targetProjectId, stopWorking?, undo? }`
+//! takes a chat into another of the user's projects on this computer, as the same chat, and
+//! `/api/checkProjectMove` with the same ids answers what the apps ask before it (`question`). With
 //! `afterTurn: true`, and then `then?`, it goes once its agent is done (after_turn.rs).
 //!
+//! CDXC:Projects 2026-12-25 DECISION:
+//! User (Q2817): "Make it harder to do by accident": every move asks once and offers Undo. The question is made here (gx-chat-core `MoveQuestion`), so every app and the phone ask the same one, about a working agent when there is one. `undo` takes the chat back where it came from, its folder too, also into No project, which takes no chat any other way.
 //! CDXC:Projects 2026-12-23 DECISION:
 //! User (Q2396 `replace all`, Q2397 `all at once`), of moving a chat to another project: "i want switching between agents or handing over to be in the same chat". The same chat moves, from any project of theirs and with any agent: its row, title, history, draft, queue, notes and side chats go along, with a line where it moved. Supersedes the new chat a drag started with its "Close source session" switch (2026-10-31), and the handover to a second chat for agents that can't resume from another folder (2026-11-27, Q5284). Kept from 2026-11-27 (Q5262): its files stay where they are.
 //! CDXC:Projects 2026-11-27 WHY:
@@ -10,6 +13,7 @@
 use std::sync::Arc;
 
 use axum::http::StatusCode;
+use ghostex_gx_chat_core::extras::chat_move::MoveQuestion;
 use serde_json::{json, Map, Value};
 
 use super::after_turn;
@@ -20,7 +24,7 @@ use crate::security::Principal;
 use crate::server::{domain_error_response, internal_rpc, routed_json, AppState, RoutedResponse};
 use crate::storage::open_gxserver_database;
 
-/// The runtime mark on a chat that went to another project: `{ projectId, sessionId, movedAt }` of
+/// The runtime mark on a chat that went to another project: `{ projectId, sessionId, movedAt, cwd }` of
 /// where it came from. Codex's resume reads it to start in the new folder. The key's name is from
 /// when only chats in No project could move.
 pub(crate) const MOVED_FROM_NO_PROJECT_KEY: &str = "movedFromNoProject";
@@ -43,7 +47,7 @@ pub(crate) async fn handle_move_session_to_project(
         };
         return domain_error_response(endpoint_path, request_id, error);
     }
-    match move_session(&state, params).await {
+    match move_session(&state, params, caller.is_users_own_caller()).await {
         Ok(result) => routed_json(
             Some(endpoint_path),
             StatusCode::OK,
@@ -85,6 +89,16 @@ struct Plan {
     joins: bool,
     running: bool,
     side_chats: Vec<String>,
+    /// Back to where it came from.
+    undo: bool,
+}
+
+/// Where the chat's last move took it from, when that is where `undo` asks to take it back.
+fn came_from<'a>(session: &'a Value, target_id: &str, undo: bool) -> Option<&'a Value> {
+    session
+        .get("runtimeSettings")?
+        .get(MOVED_FROM_NO_PROJECT_KEY)
+        .filter(|from| undo && text(from, "projectId") == target_id)
 }
 
 fn plan(state: &AppState, params: &Map<String, Value>) -> Result<Plan, DomainStateError> {
@@ -113,7 +127,16 @@ fn plan(state: &AppState, params: &Map<String, Value>) -> Result<Plan, DomainSta
     }
     let from_no_project = super::is_no_project_project(&project);
     let kept_apart = crate::joined_chat::switch::kept_apart(&db, &session);
-    let target = repository
+    let asks_undo = params.get("undo").and_then(Value::as_bool) == Some(true);
+    let back = came_from(&session, &target_id, asks_undo);
+    let undo = back.is_some();
+    // It moved on since the notice was offered, so this would be a new move nobody was asked about.
+    if asks_undo && !undo {
+        return Err(DomainStateError::bad_request(
+            "The chat has moved again since, so this can't be undone.",
+        ));
+    }
+    let mut target = repository
         .get_project(&target_id)?
         .ok_or_else(|| DomainStateError::not_found(format!("No project {target_id}.")))?;
     let system = super::is_no_project_project(&target)
@@ -121,10 +144,17 @@ fn plan(state: &AppState, params: &Map<String, Value>) -> Result<Plan, DomainSta
         || target
             .get("gbotsProject")
             .is_some_and(|value| !value.is_null());
-    if system {
+    if system && !undo {
         return Err(DomainStateError::bad_request(
             "Pick one of your own projects to move the chat to.",
         ));
+    }
+    // Its own folder there may have been another than the project's (a worktree).
+    let own_folder = back
+        .map(|from| text(from, "cwd"))
+        .filter(|folder| std::path::Path::new(folder).is_dir());
+    if let (Some(folder), Some(target)) = (own_folder, target.as_object_mut()) {
+        target.insert("path".into(), json!(folder));
     }
     let folder = text(&target, "path");
     if folder.is_empty() || !std::path::Path::new(&folder).is_dir() {
@@ -137,7 +167,7 @@ fn plan(state: &AppState, params: &Map<String, Value>) -> Result<Plan, DomainSta
     // The kinds of chat that are more than a conversation leave No project as they always could,
     // when their agent takes its conversation along, and otherwise stay where they are.
     if let Some(reason) = kept_apart {
-        if !from_no_project || !crate::joined_chat::place::follows(family.as_deref()) {
+        if !(from_no_project || undo) || !crate::joined_chat::place::follows(family.as_deref()) {
             return Err(DomainStateError::bad_request(reason));
         }
     }
@@ -156,6 +186,76 @@ fn plan(state: &AppState, params: &Map<String, Value>) -> Result<Plan, DomainSta
         target,
         joins: kept_apart.is_none(),
         side_chats,
+        undo,
+    })
+}
+
+/// `/api/checkProjectMove`: refuses what the move would refuse, and changes nothing.
+pub(crate) async fn handle_check_project_move(
+    state: Arc<AppState>,
+    endpoint_path: String,
+    request_id: String,
+    body: &Value,
+) -> RoutedResponse {
+    let checked = match read_domain_rpc_params(body) {
+        Ok(params) => check_move(&state, params).await,
+        Err(error) => Err(error),
+    };
+    match checked {
+        Ok(result) => routed_json(
+            Some(endpoint_path),
+            StatusCode::OK,
+            rpc_success(request_id, result),
+        ),
+        Err(error) => domain_error_response(endpoint_path, request_id, error),
+    }
+}
+
+async fn check_move(
+    state: &Arc<AppState>,
+    params: Map<String, Value>,
+) -> Result<Value, DomainStateError> {
+    let worker = state.clone();
+    let plan = tokio::task::spawn_blocking(move || plan(&worker, &params))
+        .await
+        .map_err(internal)??;
+    let ends = crate::joined_chat::switch::work_a_move_ends(state, &plan.session).await;
+    let question = if let Some(message) = ends {
+        let agent_id = text(&plan.session, "agentId");
+        let agent = crate::joined_chat::switch::agent_name(&plan.project, &agent_id);
+        MoveQuestion::working(&agent, &message)
+    } else {
+        let folder = Some(text(&plan.session, "cwd"))
+            .filter(|folder| !folder.is_empty())
+            .unwrap_or_else(|| text(&plan.project, "path"));
+        // No project is the home folder, whose files are nobody's unfinished work.
+        let counts = !super::is_no_project_project(&plan.project);
+        let left_behind =
+            tokio::task::spawn_blocking(move || if counts { changed_files(&folder) } else { 0 })
+                .await
+                .map_err(internal)?;
+        let name = crate::joined_chat::place::name_of;
+        MoveQuestion::idle(&name(&plan.project), &name(&plan.target), left_behind)
+    };
+    Ok(json!({ "question": question.to_value() }))
+}
+
+fn changed_files(folder: &str) -> usize {
+    crate::worktree_sessions::run_worktree_git(
+        folder,
+        &[
+            "--no-optional-locks",
+            "status",
+            "--porcelain",
+            "--untracked-files=all",
+        ],
+        crate::worktree_sessions::WORKTREE_GIT_COMMAND_TIMEOUT,
+    )
+    .map_or(0, |status| {
+        status
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .count()
     })
 }
 
@@ -177,6 +277,7 @@ async fn lifecycle(
 async fn move_session(
     state: &Arc<AppState>,
     params: Map<String, Value>,
+    users_own: bool,
 ) -> Result<Value, DomainStateError> {
     // A client that asks its person first says what they answered. One from before that sends
     // nothing, and the move stops the agent as it always did.
@@ -188,6 +289,9 @@ async fn move_session(
             let plan = plan(&worker, &params)?;
             let target = text(&plan.target, "projectId");
             let then = params.get("then").and_then(Value::as_str);
+            if !users_own && !crate::project_chat::is_project_chat(&plan.session) {
+                return Err(after_turn::not_asked_for());
+            }
             after_turn::goes_after_turn(&worker, &plan.session, &target, then)
         })
         .await
@@ -214,6 +318,7 @@ async fn move_session(
         .await?;
     }
     let running = plan.running;
+    let target_name = crate::joined_chat::place::name_of(&plan.target);
     let (old_project, old_session) = (plan.project_id.clone(), plan.session_id.clone());
     let worker = state.clone();
     let moved = tokio::task::spawn_blocking(move || move_in_place(&worker, &plan))
@@ -244,6 +349,9 @@ async fn move_session(
         "moved": "resumed",
         "session": moved,
         "ref": format!("{}:{project_id}:{session_id}", state.metadata.server_id),
+        // This gxserver knows `undo`, so the apps offer it.
+        "canUndo": true,
+        "projectName": target_name,
     }))
 }
 
@@ -257,20 +365,37 @@ fn move_in_place(state: &AppState, plan: &Plan) -> Result<(Value, bool), DomainS
         "projectId": plan.project_id,
         "sessionId": plan.session_id,
         "movedAt": crate::coordinators::now_iso(),
+        "cwd": text(&plan.session, "cwd"),
     });
     // The row as the stopped agent left it.
     let session = repository
         .get_session(&plan.project_id, &plan.session_id)?
         .ok_or_else(|| DomainStateError::not_found("That chat no longer exists."))?;
     let placed = if plan.joins {
-        crate::joined_chat::place::on_project(state, &db, &session, &plan.project, &plan.target)?
+        crate::joined_chat::place::on_project(
+            state,
+            &db,
+            &session,
+            &plan.project,
+            &plan.target,
+            plan.undo,
+        )?
     } else {
         None
     };
     let fresh = placed.as_ref().is_some_and(|placed| placed.fresh);
     let (moved, moves) = crate::server::presentation_write(state, &db, |events| {
         let mut new_ids: Vec<String> = Vec::new();
+        let last_id =
+            came_from(&plan.session, &target_id, true).map(|from| text(from, "sessionId"));
         let mut fresh_id = |old: &str| -> String {
+            let chat = (plan.project_id.as_str(), old);
+            let last = last_id.as_deref().filter(|_| old == plan.session_id);
+            let earlier = super::moved_refs::earlier_id(&db, chat, &target_id, last);
+            if let Some(id) = earlier.filter(|id| !new_ids.contains(id)) {
+                new_ids.push(id.clone());
+                return id;
+            }
             let mut id = old.to_string();
             while session_id_taken(&db, &target_id, &id) || new_ids.contains(&id) {
                 id = crate::ids::create_session_id();

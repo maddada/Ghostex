@@ -865,7 +865,7 @@ function problems(){
       if(out.overlap.length>=SHOWN)break;
     }
   }
-  /* The send bar has a row of its own at the top of the page, or flat on a phone's bottom edge (CDXC:SessionChat 2026-12-23 DECISION in kit/send_bar.js), so it covers no text or control where it rests: with the page at its start for the row at the top, at its end for the one at the bottom (between the two, the page scrolls behind it). Submit at a computer's bottom right may float over the page until its end (CDXC:SessionChat 2026-12-24 DECISION there). The answered pill and the list bar of older kits rest at the end. */
+  /* The send bar has a row of its own at the top of the page, or flat on a phone's bottom edge (CDXC:SessionChat 2026-12-23 DECISION in kit/send_bar.js), so it covers no text or control where it rests: with the page at its start for the row at the top, at its end for the one at the bottom (between the two, the page scrolls behind it). Submit on a computer may float over the page until its end, where it has a strip of its own (CDXC:SessionChat 2026-12-25 DECISION there). The answered pill and the list bar of older kits rest at the end. */
   Array.prototype.forEach.call(document.querySelectorAll(".gx-tally,.gx-rowbar,body>.gx-send,.gx-float"),function(pill){
   if(pill&&visible(pill)){
     var atEnd=!pill.classList.contains("gx-send")||document.documentElement.getAttribute("data-gx-bar")==="bottom";

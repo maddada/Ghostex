@@ -4,7 +4,7 @@
 Run it from the repository root: uvx --from fonttools python tooling/key-font/build.py
 
 The Mac's keys and the named keys are Inter's own drawings (SIL Open Font License, which the result
-stays under). Ctrl, Alt, the Windows key and Hyper are drawn here. The order below is the order of
+stays under). Ctrl, Alt, the Windows key and Hyper are drawn here, and Escape is the letters ESC. The order below is the order of
 `KEYS` in packages/settings-catalog/src/key_icons.rs: change both together.
 """
 
@@ -20,7 +20,7 @@ from fontTools.ttLib import TTFont
 FIRST = 0x10F100
 INTER = ".dependencies/app-fonts/inter/"
 OUT = "packages/settings-catalog/fonts/GhostexKeys.ttf"
-regular, semibold = TTFont(INTER + "Inter-Regular.ttf"), TTFont(INTER + "Inter-SemiBold.ttf")
+regular, medium, semibold = (TTFont(f"{INTER}Inter-{weight}.ttf") for weight in ("Regular", "Medium", "SemiBold"))
 EM = regular["head"].unitsPerEm
 CAP = regular["OS/2"].sCapHeight
 # A drawn key is this wide and high, centred on the capitals, with this much room on each side.
@@ -97,6 +97,22 @@ def mac_control(pen):
     inter(regular, "⌃", TransformPen(pen, (scale, 0, 0, scale, GAP - scale * x0, CAP * 0.52 - scale * (y0 + y1) / 2)))
 
 
+ESC_SCALE, ESC_SPACE, ESC_SIDE = 0.88, 0.03 * EM, 0.1 * EM
+
+
+def esc_width():
+    advances = [medium["hmtx"][medium.getBestCmap()[ord(letter)]][0] for letter in "ESC"]
+    return 2 * ESC_SIDE + ESC_SCALE * sum(advances) + 2 * ESC_SPACE
+
+
+def esc(pen):
+    """The word itself, a little smaller than the capitals and centred on them like the other keys."""
+    x = ESC_SIDE
+    for letter in "ESC":
+        inter(medium, letter, TransformPen(pen, (ESC_SCALE, 0, 0, ESC_SCALE, x, CAP * (1 - ESC_SCALE) / 2)))
+        x += ESC_SCALE * medium["hmtx"][medium.getBestCmap()[ord(letter)]][0] + ESC_SPACE
+
+
 KEYS = [
     ("ctrl", letter_key("C")),
     ("alt", letter_key("A")),
@@ -104,7 +120,7 @@ KEYS = [
     ("hyper", spark),
     ("macControl", mac_control),
     *[(name, character) for name, character in [
-        ("macOption", "⌥"), ("shift", "⇧"), ("macCommand", "⌘"), ("enter", "↵"), ("escape", "⎋"),
+        ("macOption", "⌥"), ("shift", "⇧"), ("macCommand", "⌘"), ("enter", "↵"), ("escape", esc),
         ("tab", "⇥"), ("space", "␣"), ("backspace", "⌫"), ("delete", "⌦"), ("capsLock", "⇪"),
         ("home", "↖"), ("end", "↘"), ("pageUp", "⇞"), ("pageDown", "⇟"), ("insert", "⎀"),
         ("up", "↑"), ("down", "↓"), ("left", "←"), ("right", "→"),
@@ -122,6 +138,8 @@ for index, (name, drawing) in enumerate(KEYS):
         if name == "macControl":
             x0, _, x1, _ = bounds(regular, "⌃")
             width = 2 * GAP + 1.4 * (x1 - x0)
+        elif name == "escape":
+            width = esc_width()
     else:
         inter(regular, drawing, target)
         width = regular["hmtx"][regular.getBestCmap()[ord(drawing)]][0]
