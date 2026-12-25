@@ -122,9 +122,9 @@ impl GhostexGpuiApp {
         }
         for effect in &plan.effects {
             match effect {
-                ActionEffect::CopyText { text } => {
+                ActionEffect::CopyText { text, name } => {
                     self.gx_store.sidebar_actions.copy_text += 1;
-                    self.gpui_copy_session_details_text(text, cx);
+                    self.gpui_copy_session_details_text(text, name.as_deref(), cx);
                 }
                 ActionEffect::NativeProjectPathAction { payload } => {
                     self.gx_store.sidebar_actions.native_project_path += 1;
@@ -183,11 +183,16 @@ impl GhostexGpuiApp {
     pub(crate) fn gpui_copy_session_details_text(
         &mut self,
         details_text: &str,
+        name: Option<&str>,
         cx: &mut gpui::Context<Self>,
     ) {
         if details_text.trim().is_empty() {
             return;
         }
-        gpui_copy_to_clipboard(ClipboardItem::new_string(details_text.to_string()), cx);
+        let item = ClipboardItem::new_string(details_text.to_string());
+        match name {
+            Some(name) => gpui_copy_named_to_clipboard(item, name, cx),
+            None => gpui_copy_to_clipboard(item, cx),
+        }
     }
 }

@@ -47,7 +47,8 @@ pub enum ActionEffect {
     /// `postAppModalHostMessage({ type: 'copySessionDetails', detailsText })`: the text goes to the
     /// clipboard and the copy sound plays. The text is passed on exactly as it arrived, because
     /// `normalizeNonEmptyString` tests the trimmed value and returns the original.
-    CopyText { text: String },
+    /// `name` is what the text is, for the copied notice, when the row that copied says so.
+    CopyText { text: String, name: Option<String> },
     /// `window.ghostexGpui.postNativeProjectPathAction(payload)`: the fixed native bridge, with
     /// the payload already in its wire shape.
     NativeProjectPathAction { payload: Value },
@@ -83,7 +84,7 @@ impl ActionEffect {
     /// that agree produce the same text.
     pub fn to_json(&self) -> Value {
         match self {
-            Self::CopyText { text } => json!({ "call": "copyText", "text": text }),
+            Self::CopyText { text, .. } => json!({ "call": "copyText", "text": text }),
             Self::NativeProjectPathAction { payload } => {
                 json!({ "call": "nativeProjectPathAction", "payload": payload })
             }

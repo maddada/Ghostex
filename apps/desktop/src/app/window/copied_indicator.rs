@@ -3,8 +3,8 @@
 
 use gpui::{
     AnyView, AnyWindowHandle, App, AppContext as _, Bounds, Context, Global, IntoElement,
-    ParentElement as _, Pixels, Point, Render, Styled as _, Window, WindowBackgroundAppearance,
-    WindowBounds, WindowKind, WindowOptions, div, point, px, size,
+    ParentElement as _, Pixels, Point, Render, SharedString, Styled as _, Window,
+    WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div, point, px, size,
 };
 use gpui_component::{ActiveTheme as _, Root};
 use std::time::Duration;
@@ -23,6 +23,8 @@ const FADE: Duration = Duration::from_millis(200);
 const WINDOW_WIDTH: f32 = 140.0;
 /// The bubble's window for a failed copy, wide enough for "Couldn't copy the image".
 const FAILED_WINDOW_WIDTH: f32 = 240.0;
+/// The bubble's window when it says what was copied, wide enough for "Copied Antigravity Session ID".
+const NAMED_WINDOW_WIDTH: f32 = 360.0;
 const WINDOW_HEIGHT: f32 = 48.0;
 /// Room under the bubble inside its window, where the shadow falls.
 const SHADOW_INSET: f32 = 10.0;
@@ -39,7 +41,7 @@ impl Global for CopiedIndicator {}
 
 struct CopiedIndicatorView {
     shown_at: Instant,
-    label: &'static str,
+    label: SharedString,
 }
 
 impl Render for CopiedIndicatorView {
@@ -85,7 +87,7 @@ impl Render for CopiedIndicatorView {
                     .px_2()
                     .text_sm()
                     .opacity(opacity)
-                    .child(self.label),
+                    .child(self.label.clone()),
             )
     }
 }
@@ -103,23 +105,31 @@ impl Render for CopiedIndicatorView {
 /// serves them all without each root drawing an overlay. It never takes key status, ignores the
 /// mouse, and lives in every Space, so it shows over a fullscreen window as well.
 pub(crate) fn show_copied_indicator(cx: &mut App) {
-    show_indicator("Copied!", WINDOW_WIDTH, cx);
+    show_indicator("Copied!".into(), WINDOW_WIDTH, cx);
+}
+
+/// The same, saying what was copied: a session's Copy menu holds several ids, and a letter picks
+/// one without the pointer ever being on its row.
+pub(crate) fn show_copied_name_indicator(name: &str, cx: &mut App) {
+    let name = ghostex_i18n::tr(name);
+    let label = ghostex_i18n::tr_args("Copied {name}", &[("name", name)]);
+    show_indicator(label.into(), NAMED_WINDOW_WIDTH, cx);
 }
 
 /// CDXC:Clipboard 2026-11-11 WHY: a copy that did not land (Copy image on Windows did nothing at
 /// all) says so where "Copied!" would have shown, in the same tooltip or bubble, with the
 /// failure's own plain words, so the user never takes silence for success.
 pub(crate) fn show_copy_failed_indicator(message: &'static str, cx: &mut App) {
-    show_indicator(message, FAILED_WINDOW_WIDTH, cx);
+    show_indicator(message.into(), FAILED_WINDOW_WIDTH, cx);
 }
 
-fn show_indicator(label: &'static str, window_width: f32, cx: &mut App) {
+fn show_indicator(label: SharedString, window_width: f32, cx: &mut App) {
     // Opened outside the update that copied, the way every other popup of the app is opened.
     cx.defer(move |cx| {
         let Some(pointer) = pointer_position(cx) else {
             return;
         };
-        if flash_clicked_tooltip(pointer, label, cx) {
+        if flash_clicked_tooltip(pointer, label.clone(), cx) {
             return;
         }
         if !cx.has_global::<CopiedIndicator>() {
@@ -208,7 +218,7 @@ fn show_indicator(label: &'static str, window_width: f32, cx: &mut App) {
 /// gpui-component's managed tooltips (the trigger just pressed) before GPUI's own. False when no
 /// such control is there, including when GPUI's idea of the pointer is stale because the click
 /// went to a CEF or terminal view that takes the mouse events.
-fn flash_clicked_tooltip(pointer: Point<Pixels>, label: &'static str, cx: &mut App) -> bool {
+fn flash_clicked_tooltip(pointer: Point<Pixels>, label: SharedString, cx: &mut App) -> bool {
     let Some(handle) = cx.active_window() else {
         return false;
     };
@@ -221,9 +231,9 @@ fn flash_clicked_tooltip(pointer: Point<Pixels>, label: &'static str, cx: &mut A
                 return false;
             }
             let tooltip = move |window: &mut Window, cx: &mut App| -> AnyView {
-                crate::app::screenshot_mode::tooltip(label).build(window, cx)
+                crate::app::screenshot_mode::tooltip(label.clone()).build(window, cx)
             };
-            Root::flash_pressed_tooltip(window, cx, TOOLTIP_FLASH, tooltip)
+            Root::flash_pressed_tooltip(window, cx, TOOLTIP_FLASH, tooltip.clone())
                 || window.flash_hovered_tooltip(TOOLTIP_FLASH, tooltip, cx)
         })
         .unwrap_or(false)

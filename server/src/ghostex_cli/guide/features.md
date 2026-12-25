@@ -6028,7 +6028,10 @@ An agent can also read or search any other thread, including a sleeping one:
 conversation, and `--grep "<words>" --context 1` finds where a topic came up.
 `<session>` can be any id from the sidebar's Ghostex Details (right-click a session,
 Copy > Ghostex Details; its Global Ref is the most precise), or the title. Each
-row of a session's Copy menu names what it copies. It starts with Ghostex Session ID
+row of a session's Copy menu names what it copies and has a fixed letter: with the
+session's menu open, C then C copies the agent's own Session ID (Claude, Codex or any
+other agent) and C then G the Ghostex Session ID. D is Ghostex Details, L Session Link,
+B Branch Name and P PR Link. A row that isn't there leaves its letter doing nothing. It starts with Ghostex Session ID
 (named Copy Reference up to 14.0, Copy ID up to 12.1.1), which copies a mention of
 the session, `[<session title>](<Global Ref>)`, to paste into another chat (it
 shows there as the session's underlined name); dragging the session's row from the sidebar
