@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+use ghostex_gx_core::ProjectKey;
 use ghostex_islands_core::{ContentId, LaneId};
 use ghostex_settings_catalog::built_in_extensions::ISLANDS;
 use gpui::{
@@ -79,8 +80,8 @@ pub(crate) struct Islands {
     /// The last island that had the focus: it is nobody's while the overview has the keyboard.
     pub(super) last_focused: Option<ContentId>,
     /// The chat or terminal each lane had the focus on last, of those that count for its strip
-    /// (`islands_counts_for`).
-    pub(super) last_chats: HashMap<LaneId, ContentId>,
+    /// (`islands_counts_for`), and its project, which is still known once it is closed.
+    pub(super) last_chats: HashMap<LaneId, (ContentId, ProjectKey)>,
     /// Where words from the strip on screen go (words.rs).
     pub(super) chat_in_front: Option<ContentId>,
     /// What the views show (`view_project_snapshot`); `None` while Classic shows.
