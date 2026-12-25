@@ -311,6 +311,11 @@ impl CoordinatorModalCache {
         }
         if from_save {
             self.bump_details_mutation(key);
+            if !data.is_object() {
+                self.control_panels.remove(key);
+                self.details.remove(key);
+                return;
+            }
         }
         if let Some(draft) = data.get("draft").and_then(Value::as_object) {
             let goal = draft
@@ -638,7 +643,37 @@ impl GhostexGpuiApp {
                         .remove(&key);
                 }
                 // Drop stale responses that started before a local save mutated this coordinator.
+                // If an active modal still targets this coordinator, restart the read so the modal
+                // is never left unsynchronized with Save disabled.
                 if app.gx_store.coordinator_cache.details_mutation_gen(&key) != started_gen {
+                    if let Some(handle) = app
+                        .gx_store
+                        .coordinator_cache
+                        .active_details_modal
+                        .as_ref()
+                        .filter(|active| active.target == ActiveDetailsTarget::Details(key.clone()))
+                        .map(|active| active.handle.clone())
+                    {
+                        let current_remote = match &session.machine {
+                            MachineId::Local => Some(None),
+                            MachineId::Remote(machine_id) => app
+                                .gpui_remote_gxserver_request_target(machine_id)
+                                .map(Some),
+                        };
+                        if let Some(current_remote) = current_remote {
+                            app.gx_store_fetch_coordinator_details(
+                                session.clone(),
+                                current_remote,
+                                true,
+                                cx,
+                            );
+                        } else {
+                            handle.apply_load_error(
+                                "That computer is not connected.".to_string(),
+                                cx,
+                            );
+                        }
+                    }
                     return;
                 }
                 match answer {
@@ -785,6 +820,36 @@ impl GhostexGpuiApp {
                         .remove(&key);
                 }
                 if app.gx_store.coordinator_cache.playbook_mutation_gen(&key.0) != started_gen {
+                    if let Some(handle) = app
+                        .gx_store
+                        .coordinator_cache
+                        .active_details_modal
+                        .as_ref()
+                        .filter(|active| {
+                            active.target == ActiveDetailsTarget::Playbook(key.clone())
+                        })
+                        .map(|active| active.handle.clone())
+                    {
+                        let current_remote = match &session.machine {
+                            MachineId::Local => Some(None),
+                            MachineId::Remote(machine_id) => app
+                                .gpui_remote_gxserver_request_target(machine_id)
+                                .map(Some),
+                        };
+                        if let Some(current_remote) = current_remote {
+                            app.gx_store_fetch_coordinator_playbook(
+                                session.clone(),
+                                current_remote,
+                                true,
+                                cx,
+                            );
+                        } else {
+                            handle.apply_load_error(
+                                "That computer is not connected.".to_string(),
+                                cx,
+                            );
+                        }
+                    }
                     return;
                 }
                 match playbook {

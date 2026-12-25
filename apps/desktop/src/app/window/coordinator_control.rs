@@ -509,8 +509,17 @@ impl ControlPanel {
         })
         .detach();
     }
+    fn missing_revision(&self) -> bool {
+        !self.fresh()
+            && self.data["revision"]
+                .as_str()
+                .is_none_or(|rev| rev.trim().is_empty())
+    }
     /// Reads the panel again and keeps the user's unsaved edits.
     fn refresh(&mut self, cx: &mut Context<Self>) {
+        if self.missing_revision() {
+            self.error.clear();
+        }
         let remote = self.remote.clone();
         let mut ask = self.ids.clone();
         ask["op"] = json!("read");
@@ -520,9 +529,7 @@ impl ControlPanel {
             .as_ref()
             .map(|hooks| (hooks.read_details_gen)(cx));
         cx.spawn(async move |view, cx| {
-            let Ok(latest) = gx_rpc(remote, "/api/coordinatorControlPanel", ask).await else {
-                return;
-            };
+            let answer = gx_rpc(remote, "/api/coordinatorControlPanel", ask).await;
             let _ = view.update(cx, |this, cx| {
                 // If another user request (e.g. Preview) is in flight, defer a fresh read until
                 // it finishes so a cleared revision/stamp is never left stranded.
@@ -530,19 +537,33 @@ impl ControlPanel {
                     this.pending_refresh = true;
                     return;
                 }
-                if this.data["stamp"] == seen {
-                    this.pending_refresh = false;
-                    if let Some(hooks) = &this.cache_hooks {
-                        (hooks.on_cache)(latest.clone(), false, started_details_gen, cx);
+                if this.data["stamp"] != seen {
+                    return;
+                }
+                match answer {
+                    Ok(latest) => {
+                        this.pending_refresh = false;
+                        this.error.clear();
+                        if let Some(hooks) = &this.cache_hooks {
+                            (hooks.on_cache)(latest.clone(), false, started_details_gen, cx);
+                        }
+                        let mut latest = latest;
+                        if this.fresh()
+                            && let Some(d) = &this.initial
+                        {
+                            latest["draft"] = d.clone();
+                        }
+                        this.take_latest(latest);
+                        cx.notify();
                     }
-                    let mut latest = latest;
-                    if this.fresh()
-                        && let Some(d) = &this.initial
-                    {
-                        latest["draft"] = d.clone();
+                    Err(e) => {
+                        // When cached data lacks a revision to save against, expose the refresh
+                        // failure so the user gets a draft-preserving Try again control.
+                        if this.missing_revision() {
+                            this.error = e.message;
+                            cx.notify();
+                        }
                     }
-                    this.take_latest(latest);
-                    cx.notify();
                 }
             });
         })
@@ -582,12 +603,7 @@ impl ControlPanel {
         if self.busy {
             return;
         }
-        if op == "save"
-            && !self.fresh()
-            && self.data["revision"]
-                .as_str()
-                .is_none_or(|rev| rev.trim().is_empty())
-        {
+        if op == "save" && self.missing_revision() {
             return;
         }
         self.busy = true;
@@ -678,10 +694,11 @@ impl ControlPanel {
                             closing = true;
                             if op == "save" && this.data.is_object() {
                                 this.data["pending"] = json!({});
-                                // Only attach the server's revision/stamp when paired with the
-                                // canonical persisted draft (e.g. server-assigned standing rule
-                                // IDs); against older servers that omit `draft`, clear revision
-                                // and stamp so the next open refreshes before allowing another save.
+                                // Only cache the saved snapshot when the server returns the
+                                // canonical persisted draft + revision (including server-assigned
+                                // standing rule IDs). Against an older server that omits `draft`,
+                                // drop the cached entry so the next open loads canonical state
+                                // instead of risking editing an un-ID'd standing rule.
                                 if v["draft"].is_object() && v["revision"].is_string() {
                                     this.data["draft"] = v["draft"].clone();
                                     this.data["revision"] = v["revision"].clone();
@@ -690,13 +707,11 @@ impl ControlPanel {
                                     } else {
                                         Value::Null
                                     };
-                                } else {
-                                    this.data["draft"] = this.draft.clone();
-                                    this.data["revision"] = Value::Null;
-                                    this.data["stamp"] = Value::Null;
-                                }
-                                if let Some(hooks) = &this.cache_hooks {
-                                    (hooks.on_cache)(this.data.clone(), true, None, cx);
+                                    if let Some(hooks) = &this.cache_hooks {
+                                        (hooks.on_cache)(this.data.clone(), true, None, cx);
+                                    }
+                                } else if let Some(hooks) = &this.cache_hooks {
+                                    (hooks.on_cache)(Value::Null, true, None, cx);
                                 }
                             }
                             (this.host)(PanelAction::Close, cx)
@@ -1950,10 +1965,7 @@ impl Render for ControlPanel {
 
             content = content.child(self.editor(w, cx));
             if self.screen == "review" {
-                let waiting_for_revision = !self.fresh()
-                    && self.data["revision"]
-                        .as_str()
-                        .is_none_or(|rev| rev.trim().is_empty());
+                let waiting_for_revision = self.missing_revision();
                 footer = footer
                     .child(self.btn("back-review", "Back", false, |t, _| t.go(""), cx))
                     .child(self.btn_disabled(
@@ -2059,17 +2071,21 @@ impl Render for ControlPanel {
                                 self.error.clone(),
                             )),
                     )
-                    .child(self.btn(
-                        "reload",
-                        if self.data.is_object() {
-                            "Discard and reload"
-                        } else {
-                            "Try again"
-                        },
-                        false,
-                        |t, cx| t.request("read", cx),
-                        cx,
-                    )),
+                    .child(if self.missing_revision() {
+                        self.btn("reload", "Try again", false, |t, cx| t.refresh(cx), cx)
+                    } else {
+                        self.btn(
+                            "reload",
+                            if self.data.is_object() {
+                                "Discard and reload"
+                            } else {
+                                "Try again"
+                            },
+                            false,
+                            |t, cx| t.request("read", cx),
+                            cx,
+                        )
+                    }),
             );
         }
         let messages = column().child(top);
