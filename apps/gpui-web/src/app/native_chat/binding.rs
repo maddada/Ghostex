@@ -165,8 +165,10 @@ impl GhostexGpuiApp {
         });
         self.native_chats
             .insert(new_key.clone(), (shell_session_id, view));
+        self.web_page_history_moved(&old_key, &new_key);
         self.open_session = Some(new_key.clone());
         self.show_terminal = false;
+        self.web_remember_open_session();
         self.gx_store_select_opened_session(&new_key, cx);
         cx.notify();
     }

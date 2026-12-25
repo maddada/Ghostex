@@ -29,7 +29,7 @@ fn parent_project_id(worktree: Option<&Value>) -> Option<String> {
 }
 
 /// `createGpuiActiveProjectSpaceRefs`. The refs come out in space-id order.
-pub(crate) fn active_project_space_refs(
+pub fn active_project_space_refs(
     store: &PresentationStore,
     active_project_id: Option<&str>,
 ) -> Value {

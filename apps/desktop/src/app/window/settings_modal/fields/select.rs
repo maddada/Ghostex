@@ -291,14 +291,16 @@ fn settings_select_shared<V: SelectOwner>(
     let key_labels: Vec<String> = options
         .iter()
         .map(|option| {
-            // A hotkey's icons come before its words (the Spaces swipe keys).
-            option
-                .label
-                .trim_start_matches(|character: char| {
-                    ghostex_settings_catalog::key_icons::is_key_icon(character)
-                        || character.is_whitespace()
-                })
-                .to_lowercase()
+            // A hotkey's icons come before its words (the Spaces swipe keys), or are all it has.
+            let words = option.label.trim_start_matches(|character: char| {
+                ghostex_settings_catalog::key_icons::is_key_icon(character)
+                    || character.is_whitespace()
+            });
+            if words.is_empty() {
+                ghostex_settings_catalog::key_icons::key_words(&option.label).to_lowercase()
+            } else {
+                words.to_lowercase()
+            }
         })
         .collect();
     let key_change = on_change.clone();

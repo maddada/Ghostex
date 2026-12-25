@@ -50,6 +50,12 @@ impl SessionChatPageState {
         NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     }
 }
+/// Which way a divider splits (the drag strips of `render/resize_rail.rs`).
+#[allow(dead_code)]
+pub(crate) mod workspace_split {
+    include!(concat!(env!("OUT_DIR"), "/workspace_split.rs"));
+}
+pub(crate) use workspace_split::*;
 #[allow(dead_code, unused_imports)]
 pub(crate) mod hotkeys_and_palette {
     use crate::*;

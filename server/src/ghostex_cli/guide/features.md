@@ -28,11 +28,13 @@ the row asks "Are you sure?", press Enter or click it. The arrow keys, Enter and
 Escape work as before, and menus with a search box still take what you type as a
 search. The letters are fixed and need no setup.
 
-Hotkeys are drawn as small key icons side by side everywhere in the app. On
-Windows and Linux, Ctrl is an outlined key with a C, Alt an outlined key with an A, and
-the Windows or Super key four panes; a spark is Ctrl, Alt, Shift and Super held
-together. On a Mac they are the usual Mac symbols. Escape is the letters ESC on every computer. Settings > Hotkeys writes each
-hotkey in words beside its icons, and searching it for "ctrl" or "alt" works.
+Hotkeys are drawn as small keys side by side everywhere in the app, with no plus
+between them. On Windows and Linux, Ctrl and Alt are the letters CTRL and ALT, and
+Tab, Space, Delete, Caps Lock, Home, End, Page Up, Page Down and Insert are
+words too; the Windows or Super key is four panes, and a spark is Ctrl, Alt, Shift and
+Super held together. On a Mac they are the usual Mac symbols, also in the browser version.
+Escape is the letters ESC on every computer. Settings > Hotkeys writes a hotkey that has
+a symbol in it in words too, and searching it for "ctrl" or "alt" works.
 
 ## Views (tabs in the view panel)
 
@@ -3233,7 +3235,7 @@ is crowded, the other pills drop their labels first, then this pill shortens its
 texts and then drops the project. A new chat shows its worktree tray instead.
 The phone has the same pill: tap the branch half for the list, and the project
 half (or hold either half) for the details. In Ghostex Flow the pill names the computer and the
-project, without the branch, and its details leave the folder and the branch out. On a phone whose
+project, or its worktree, without the branch, and its details leave the folder and the branch out. On a phone whose
 list is set to Ghostex Flow it names the computer and the chat's lane: tap the computer for the
 details, or the lane for its coordinator, projects, chats, threads and computers, and to move the
 chat to another lane.
@@ -12156,7 +12158,7 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   All time, and Import brings them in from every account signed in on this
   computer, each into its project folder, the same as Import Chats. Ghostex on
   your phone: Get the app… shows a code for the App Store or Google Play, with
-  both links (the code only gets the app); Pair… opens Connect a Phone as soon as setup ends (once an
+  both links (the code only gets the app); Pair opens Connect a Phone as soon as setup ends (once an
   agent first replies, when there is no project yet). You're all set: three
   keys from your own keymap (Quick Access, Recent sessions, New chat), the
   anonymous usage data switch (see "Usage analytics" below), Start chatting
@@ -12273,7 +12275,8 @@ Flow a click on a chat or a terminal goes to it, or opens it in the strip of its
 is open there. A click on a project goes to its strip the way you left it; when you are there
 already, or nothing of it is open, the click folds or unfolds the project as in Classic. A new chat or
 terminal opens in the strip of its project. Closing an island never closes its chat, and what you
-closed is one click away in the sidebar.
+closed is one click away in the sidebar. Hiding a project or a group in the sidebar closes nothing
+either: what is open of it keeps its strip.
 
 Chats without a project share one strip, **No project**, and Ghostex AI's chats share another. A chat
 with a line of its own in the sidebar has a strip of its own. With a Space picked, the strips are the
