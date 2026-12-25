@@ -15,6 +15,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::http::StatusCode;
+use ghostex_gx_chat_core::extras::chat_move::STILL_WORKING;
 use rusqlite::Connection;
 use serde_json::{json, Map, Value};
 
@@ -689,6 +690,112 @@ pub(crate) async fn is_working(session: &Value) -> bool {
     crate::presentation::presentation_activity(session, &crate::presentation::now_iso())
         == "working"
         || crate::session_chat_queue_runtime::agent_is_busy(session).await
+}
+
+/// What a move would end in this chat, in words for the question the apps ask first; `None` when
+/// its agent is idle and left nothing running.
+///
+/// CDXC:SessionChat 2026-12-25 DECISION:
+/// The background jobs of an agent whose turn is over end with it, and a move in 14.2.0 ended them
+/// without a word. Asked for (W1015): "the same question the app already asks before moving a
+/// working chat, naming the job … No new kind of dialog". So it is the same refusal
+/// ([`AGENT_WORKING`]), and apps from before this ask their usual question for it.
+/// SEE-ALSO: packages/gx-chat-core/src/extras/chat_move.rs (`working_words`).
+async fn work_a_move_ends(state: &Arc<AppState>, session: &Value) -> Option<String> {
+    if is_working(session).await {
+        return Some(STILL_WORKING.to_string());
+    }
+    if crate::presentation::effective_lifecycle_state(session) != "running" {
+        return None;
+    }
+    let (worker, session) = (state.clone(), session.clone());
+    tokio::task::spawn_blocking(move || {
+        let jobs: Vec<String> =
+            match crate::session_chat_composer::session_chat_composer_agent_id(&session).as_deref()
+            {
+                Some("claude" | "openclaude") => {
+                    crate::session_chat_claude_fleet::read_claude_background_tasks(
+                        &session,
+                        u64::MAX,
+                    )
+                    .unwrap_or_default()
+                }
+                Some("codex") => {
+                    crate::session_details::read_codex_running_background_tasks(&session)
+                }
+                _ => Vec::new(),
+            }
+            .into_iter()
+            .map(|job| job.title.split_whitespace().collect::<Vec<_>>().join(" "))
+            .collect();
+        jobs_still_running(&jobs).or_else(|| {
+            // Work that has no name to give: a background subagent, another agent's job.
+            crate::session_details::session_has_running_background_work(
+                &worker,
+                &read_session_text(&session, "projectId")?,
+                &read_session_text(&session, "sessionId")?,
+                &session,
+            )
+            .then(|| "A background job is still running.".to_string())
+        })
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+/// "A background job is still running: Build the app."
+fn jobs_still_running(jobs: &[String]) -> Option<String> {
+    const NAME_MAX_CHARS: usize = 60;
+    let short = |name: &String| match name.char_indices().nth(NAME_MAX_CHARS) {
+        Some((end, _)) => format!("{}\u{2026}", name[..end].trim_end()),
+        None => name.clone(),
+    };
+    match jobs {
+        [] => None,
+        [only] => Some(format!(
+            "A background job is still running: {}.",
+            short(only)
+        )),
+        [first, second] => Some(format!(
+            "2 background jobs are still running: {} and {}.",
+            short(first),
+            short(second)
+        )),
+        [first, rest @ ..] => Some(format!(
+            "{} background jobs are still running: {} and {} more.",
+            jobs.len(),
+            short(first),
+            rest.len()
+        )),
+    }
+}
+
+/// Before a chat moves: stops its turn when `may_stop` says its person agreed, and otherwise
+/// refuses while a move would end anything.
+pub(crate) async fn stop_for_move(
+    state: &Arc<AppState>,
+    session: &Value,
+    may_stop: bool,
+) -> Result<(), DomainStateError> {
+    if !may_stop {
+        return match work_a_move_ends(state, session).await {
+            Some(message) => Err(DomainStateError {
+                code: AGENT_WORKING,
+                message,
+            }),
+            None => Ok(()),
+        };
+    }
+    if is_working(session).await {
+        if let (Some(project_id), Some(session_id)) = (
+            read_session_text(session, "projectId"),
+            read_session_text(session, "sessionId"),
+        ) {
+            stop_turn(state, &project_id, &session_id).await;
+        }
+    }
+    Ok(())
 }
 
 /// Stops the running turn and waits for it to end, so its last words reach the transcript.

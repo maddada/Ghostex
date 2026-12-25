@@ -3,7 +3,7 @@
 //!
 //! The bot's chat (a new one, the sender's standing chat with that bot, or one the sender opened
 //! before) is linked to the sender as a coordinator thread, so the supervisor
-//! (server/coordinator_runtime.rs) forwards its final message, its waiting questions, stalls and
+//! (server/coordinator_runtime/) forwards its final message, its waiting questions, stalls and
 //! closing with no delivery code of its own. A `gbots_assignments` row (assignments.rs) adds what a
 //! thread does not know: work or question, the chain it is part of, and its reworks. The sender's
 //! call returns at once; the report wakes it later, headed "Researcher reports on A12".

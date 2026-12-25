@@ -998,6 +998,10 @@ for changes…** on a Live page, **Mark answered**, **Snooze**, **Dismiss**, **S
 reference**. On the phone, tap an item to open it, or hold it for its answers and the same menu. A
 coordinator's threads aren't listed on their own: what they need is in their coordinator's Inbox.
 
+If a chat is deleted and Ghostex still has your waiting reply, look for **Answer not sent**
+in the project’s Inbox. This excludes automatic answers and answers from outside Ghostex. Select **Copy answer** to paste it where you choose. Copying
+leaves the saved answer in place. Ghostex never forwards it to a different chat.
+
 On the phone the Inbox is a card above the bottom bar, one item at a time, project by project. Swipe
 it left or right for the next one or the one before, answer right on it, or swipe
 it down to tuck it into one line and tap that line to open it again. **Open Live page** shows the page
@@ -4005,10 +4009,10 @@ Queued prompts stay in the list above the input, also when you reopen the chat
 or continue on another device. Tab in the chat box queues what you typed (holding Send and Queue in Send's popup do too);
 Settings > Chat Box > Tab to queue off (`chatTabQueues`, a Power User Flag) stops Tab from queueing, and the
 placeholder and Send's popup stop naming Tab. Settings > Chat Box > Auto List (`chatAutoList`, a Power User Flag, off by default) continues lists: Shift+Enter on a numbered or bulleted line starts the next item, and on an empty item ends the list; the phone's return key does the same.
-A message that has waited about a minute says why under it, for
-example that the agent is still working, is waiting for your answer, or that its input box can't
-be read yet; in that last case Ghostex keeps trying on its own and, if it still can't deliver after
-a few minutes, marks the message Not sent with Retry. When the agent is idle and its input box still
+Hover over the label on a waiting message or tap it on your phone to see why it’s waiting.
+If the agent’s input box stays hidden for five minutes, check Terminal view for anything in the way.
+Ghostex keeps trying. If **Not confirmed** appears after a message leaves the queue, check
+Terminal view before sending it again. When the agent is idle and its input box still
 hasn't come back after about four minutes, Ghostex reloads the agent on its own conversation, as
 Full Reload does, and the message goes in once the new input box is ready. It does not reload an
 agent that is in the middle of a turn, is waiting for an answer, shows background tasks, or was
@@ -8773,7 +8777,12 @@ agents, a connection from either side is enough.
   that names the project and branch, then the computer at the top of its card, and
   pick the other one. The same chat goes on there, with its history, title, unsent
   text, pictures and files. The code changes don't travel, so commit and push them
-  (or pull them on the other computer) first. It works from this computer to a
+  (or pull them on the other computer) first. What waits for you goes along: its open
+  Live pages, to-dos and reminders. Answer them there; an answer from a page still open
+  on the first computer reaches the moved chat when the two computers are connected, and
+  otherwise says that nothing was sent. The chat stays closed on the first computer. A
+  secret it asked for has to be answered or dismissed before it moves. When its agent is
+  working, or a background job of it is still running, Ghostex asks before it stops that. It works from this computer to a
   remote one, back, and between two remote ones, when both run this version of
   Ghostex and the other one has the project. Ghostex doesn't move a session by itself when a
   computer runs low on memory or disk; the Memory guard only acts on that

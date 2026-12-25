@@ -5,7 +5,8 @@ use gpui::{
     Div, ElementId, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
     Rgba, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Svg, div, px,
 };
-use gpui_component::h_flex;
+use gpui_component::tooltip::ManagedTooltipExt as _;
+use gpui_component::{Placement, h_flex};
 
 use crate::app::native_chat::chat_text_look::PROSE_SIZE;
 use crate::app::native_chat::zoom::chat_scale;
@@ -81,6 +82,17 @@ pub(super) fn icon_button(
     label: &'static str,
     p: &ModalPalette,
 ) -> Stateful<Div> {
+    icon_button_with_tip(id, icon, label, Placement::Bottom, p)
+}
+
+/// `icon_button` with its tip on a chosen side, for one with other buttons above and under it.
+pub(super) fn icon_button_with_tip(
+    id: impl Into<ElementId>,
+    icon: &'static str,
+    label: &'static str,
+    tip_side: Placement,
+    p: &ModalPalette,
+) -> Stateful<Div> {
     let wash = ui_hover_wash(p.foreground);
     let ring = p.focus_border;
     div()
@@ -97,7 +109,9 @@ pub(super) fn icon_button(
         .rounded(at(6.0))
         .cursor_pointer()
         .hover(move |button| button.bg(hsla(wash)))
-        .tooltip(move |window, cx| crate::app::screenshot_mode::tooltip(label).build(window, cx))
+        .managed_tooltip_at(tip_side, move |window, cx| {
+            crate::app::screenshot_mode::tooltip(label).build(window, cx)
+        })
         .child(icon_at(icon, 15.0, p.muted))
 }
 

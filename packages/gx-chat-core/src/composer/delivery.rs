@@ -92,26 +92,18 @@ pub fn take(state: &mut ChatState, named: Option<&str>) -> bool {
 /// answering; `serverStarting` is it starting; `sendInProgress` is the first attempt still being
 /// typed, which the same id asks about again; `accountRecoveryNotReady` is the session's account
 /// still coming back. Every other refusal is gxserver's own answer about this message.
-fn waits_for(code: Option<&str>, message: &str) -> Option<String> {
+fn waits_for(code: Option<&str>) -> Option<String> {
     match code {
-        None | Some("unreachable") => Some(
-            "Couldn't reach Ghostex. It may be restarting. It sends by itself when it answers."
-                .to_string(),
-        ),
+        None | Some("unreachable") => {
+            Some("Ghostex may be restarting. This sends when it’s back.".to_string())
+        }
         Some("serverStarting") => {
-            Some("Ghostex is starting. It sends by itself when it is up.".to_string())
+            Some("Ghostex is starting. This sends when it’s ready.".to_string())
         }
         Some("sendInProgress") => {
-            Some("Ghostex is still sending this message. Checking again.".to_string())
+            Some("Ghostex is still sending this message. It’s checking again.".to_string())
         }
-        Some("accountRecoveryNotReady") => {
-            let reason = message.trim().trim_end_matches('.');
-            Some(if reason.is_empty() {
-                "The account is still coming back. It sends by itself then.".to_string()
-            } else {
-                format!("{reason}. It sends by itself then.")
-            })
-        }
+        Some("accountRecoveryNotReady") => Some("Sends when the account is ready.".to_string()),
         Some(_) => None,
     }
 }
@@ -131,13 +123,8 @@ fn delivering(submission: &Submission) -> bool {
 
 /// The head submission's call failed in a way time can fix: it keeps its place and goes again when
 /// its timer fires. Answers whether it did.
-pub fn retry_later(
-    state: &mut ChatState,
-    context: &ChatContext,
-    message: &str,
-    code: Option<&str>,
-) -> bool {
-    let Some(words) = waits_for(code, message) else {
+pub fn retry_later(state: &mut ChatState, context: &ChatContext, code: Option<&str>) -> bool {
+    let Some(words) = waits_for(code) else {
         return false;
     };
     let Some(submission) = state.composer.submitting.as_mut() else {

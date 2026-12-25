@@ -437,7 +437,11 @@ impl NativeChatView {
                         prompt["errorMessage"].as_str().unwrap_or(""),
                     ) {
                         reason if reason.is_empty() => "Not sent.".to_string(),
-                        reason => format!("Not sent: {reason}"),
+                        reason => format!(
+                            "{}. {}",
+                            ghostex_i18n::tr("Not sent"),
+                            ghostex_i18n::tr_sent(&reason)
+                        ),
                     };
                     this.child(undelivered_info(&id, reason, composer, failed_color, s))
                 })
@@ -454,7 +458,14 @@ impl NativeChatView {
                         } else {
                             "titlebar/clock.svg"
                         };
-                        this.child(wait_chip(&id, label, reason, icon, composer, p))
+                        this.child(wait_chip(
+                            &id,
+                            ghostex_i18n::tr_sent(&label),
+                            ghostex_i18n::tr_sent(&reason),
+                            icon,
+                            composer,
+                            p,
+                        ))
                     },
                 )
                 .child(actions);

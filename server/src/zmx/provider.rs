@@ -58,6 +58,11 @@ pub(crate) fn create_attach_session_metadata_with_observed_state(
     let cwd = string_field(&existing_session, "cwd").or_else(|| string_field(&project, "path"));
     let (probe, probed_session, zmx, zmx_name) =
         probe_and_cache_session_provider_with_observed_state(repository, &lifecycle, observed)?;
+    if probe.lifecycle_state == "missing" {
+        if let Some(message) = crate::joined_chat::moved_away::wake_refusal(&probed_session) {
+            return Err(DomainStateError::bad_request(message).into());
+        }
+    }
     // The account check reads the row after the move, so a session on a removed or unusable account is
     // refused only when no other account can take it (CDXC:AgentProviders 2026-10-24 in wake_account.rs).
     let probed_session = if probe.lifecycle_state == "missing" {
@@ -264,6 +269,11 @@ pub(crate) fn start_session_provider_with_observed_state(
     )?;
     let (probe, probed_session, zmx, zmx_name) =
         probe_and_cache_session_provider_with_observed_state(repository, &lifecycle, observed)?;
+    if probe.lifecycle_state == "missing" {
+        if let Some(message) = crate::joined_chat::moved_away::wake_refusal(&probed_session) {
+            return Err(DomainStateError::bad_request(message).into());
+        }
+    }
     // The account check reads the row after the move, so a session on a removed or unusable account is
     // refused only when no other account can take it (CDXC:AgentProviders 2026-10-24 in wake_account.rs).
     let probed_session = if probe.lifecycle_state == "missing" {

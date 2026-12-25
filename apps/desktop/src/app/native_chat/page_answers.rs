@@ -1044,13 +1044,13 @@ impl NativeChatView {
             return note(
                 gpui::Role::Status,
                 None,
-                text(delivery, "waitReason").into(),
+                ghostex_i18n::tr_sent(&text(delivery, "waitReason")).into(),
                 p.muted,
                 actions,
             );
         }
         if !failed {
-            let reason = text(delivery, "waitReason");
+            let reason = ghostex_i18n::tr_sent(&text(delivery, "waitReason"));
             let removable = delivery["state"] == "queued"
                 && !prompt_id.is_empty()
                 && self.snapshot["queue"]["capabilities"]["canRemove"] == true;
@@ -1058,11 +1058,14 @@ impl NativeChatView {
                 // Why gxserver still holds the answers, once they have waited about a minute.
                 reason.into()
             } else if delivery["state"] == "queued" {
-                "Waiting for the agent to finish its turn…".into()
+                ghostex_i18n::tr_sent("Sends when the agent finishes replying.").into()
             } else if delivery["state"] == "reconnecting" {
-                "Reconnecting to Ghostex… your answers go out as soon as it's back.".into()
+                ghostex_i18n::tr_sent(
+                    "Reconnecting to Ghostex… your answers go out as soon as it's back.",
+                )
+                .into()
             } else {
-                "Sending to the agent…".into()
+                ghostex_i18n::tr_sent("Sending to the agent…").into()
             };
             let glyph = svg()
                 .path("titlebar/loader2.svg")
@@ -1092,9 +1095,13 @@ impl NativeChatView {
         }
         let message = text(delivery, "errorMessage");
         let message = if message.is_empty() {
-            "Your answers could not be delivered.".to_string()
+            ghostex_i18n::tr_sent("Answer not sent")
         } else {
-            format!("Your answers could not be delivered: {message}")
+            format!(
+                "{}. {}",
+                ghostex_i18n::tr("Answer not sent"),
+                ghostex_i18n::tr_sent(&message)
+            )
         };
         let error: Hsla = rgb(if p.light { 0xb91c1c } else { 0xfb7185 }).into();
         let mut actions = Vec::new();

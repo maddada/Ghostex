@@ -33,7 +33,7 @@ pub fn coordinator_model_line(family: &str, params: &Map<String, Value>) -> Opti
 ///
 /// CDXC:Coordinators 2026-12-18 WHY:
 /// GitHub #1845: a `/model provider/model variant` line queued ahead of an OpenCode thread's brief left OpenCode 2.5.1's session model unset, so every message ran on opencode.json's default while start-thread reported the chosen model. The deferred session-scoped pick (what `ghostex select-session-chat-model --scope session --defer` sends) sets it; do not go back to the `/model` line for OpenCode.
-/// SEE-ALSO: server/src/ghostex_cli/coordinator/threads.rs, server/src/server/coordinator_runtime.rs (`start_orchestrator_role`).
+/// SEE-ALSO: server/src/ghostex_cli/coordinator/threads.rs, server/src/server/coordinator_runtime/start_role.rs (`start_orchestrator_role`).
 pub fn coordinator_model_selection(family: &str, params: &Map<String, Value>) -> Option<Value> {
     if family != "opencode" {
         return None;
