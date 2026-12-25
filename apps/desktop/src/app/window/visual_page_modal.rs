@@ -58,6 +58,7 @@ use gpui::{
     KeyDownEvent, ParentElement as _, Render, Styled as _, StyledImage as _, Subscription, Task,
     Window, div, point, px, size,
 };
+use gpui_component::tooltip::{ManagedTooltipExt as _, ManagedTooltipPlacement};
 use gpui_component::{h_flex, v_flex};
 use std::{
     rc::Rc,
@@ -1114,7 +1115,7 @@ impl GpuiVisualPageModalWindow {
             .text_color(glass.text)
             .cursor_pointer()
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .tooltip(|window, cx| {
+            .managed_tooltip_with_placement(ManagedTooltipPlacement::Below, |window, cx| {
                 crate::app::screenshot_mode::tooltip("The page's file changed. Reload it")
                     .build(window, cx)
             })
