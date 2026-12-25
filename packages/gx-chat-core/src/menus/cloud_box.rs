@@ -19,6 +19,9 @@
 //! the segment is offered. D4 ("agent list only"): Claude's own cloud is not listed here. D10
 //! ("allow and explain"): a plan limit is explained, not hidden. D8: at the cap new boxes are
 //! refused with Raise the cap; running boxes keep running.
+//!
+//! CDXC:CloudBoxes 2026-12-25 DECISION:
+//! User: "when user picks option to run a chat on remote box we should run agent cli locally and start box for him remotely for agent to do all the work there except editing code". A gxserver that does so says `agentStaysHere`, and the picker is then only which service the box runs at (`menu_here`): snapshots, sizes and running boxes belong to an agent that runs on the box, which is parked ("let's keep this fully for later"). A phone or web page on a computer with an older gxserver keeps that picker, because there the agent still starts on the box.
 //! SEE-ALSO: server/src/server/worktree_ops/draft_cloud_box.rs (facts and start),
 //! apps/desktop/src/app/native_chat/box_picker.rs, apps/mobile/app/src/chat/native/composer/BoxPicker.tsx.
 
@@ -364,6 +367,37 @@ fn settings_command(page: &str) -> Value {
     json!({ "type": "openCloudBoxSettings", "page": page })
 }
 
+/// Whether the chat runs on this computer and the box only takes its heavy work.
+fn agent_stays_here(facts: &Value) -> bool {
+    facts.get("agentStaysHere").and_then(Value::as_bool) == Some(true)
+}
+
+/// The picker while the agent stays here: which service the box runs at.
+fn menu_here(facts: &Value, picked: &Value, on_agentbox: bool) -> Vec<Value> {
+    let provider = text(picked, "provider").unwrap_or_default();
+    let mut rows = vec![heading("Heavy work runs on a box at")];
+    rows.extend(connected_providers(facts).into_iter().filter_map(|row| {
+        let id = text(&row, "id")?;
+        Some(json!({
+            "label": text(&row, "label").unwrap_or_else(|| id.clone()),
+            "detail": text(&row, "plan").unwrap_or_default(),
+            "checked": id == provider && !on_agentbox,
+            "command": { "type": "setDraftCloudBox", "provider": id },
+        }))
+    }));
+    rows.push(json!({
+        "label": "The agent stays on this computer",
+        "description": "It edits here. Builds and tests run on the box, on a copy of the project without ignored files, .env files or keys.",
+        "disabled": true,
+    }));
+    rows.push(separator());
+    rows.push(json!({
+        "label": "Cloud Boxes settings…",
+        "command": settings_command(SETTINGS_PAGE),
+    }));
+    rows
+}
+
 /// The picker as menu rows (the chat menu's shape: `heading`, `separator`, `label`, `detail`,
 /// `description`, `checked`, `disabled`, `children`, `command`), drawn as they are by both
 /// renderers.
@@ -402,6 +436,11 @@ pub fn menu(state: &ChatState, facts: &Value, picked: &Value) -> Vec<Value> {
                 "command": settings_command(SETTINGS_PAGE),
             }));
             rows.push(separator());
+        }
+        if agent_stays_here(facts) {
+            rows.extend(menu_here(facts, picked, on_agentbox));
+            rows.extend(agentbox_rows(state, agentbox.as_ref()));
+            return rows;
         }
         rows.push(heading("New box from a snapshot"));
         for snapshot in ready_snapshots(facts, &provider) {
@@ -495,11 +534,16 @@ pub fn menu(state: &ChatState, facts: &Value, picked: &Value) -> Vec<Value> {
             "command": settings_command(SNAPSHOTS_PAGE),
         }));
     }
+    rows.extend(agentbox_rows(state, agentbox.as_ref()));
+    rows
+}
+
+/// The agentbox places under More providers.
+fn agentbox_rows(state: &ChatState, agentbox: Option<&Value>) -> Vec<Value> {
+    let mut rows = Vec::new();
     let places = agentbox_places(state);
     if !places.is_empty() {
-        let current = agentbox
-            .as_ref()
-            .and_then(|place| text(place, "runLocation"));
+        let current = agentbox.and_then(|place| text(place, "runLocation"));
         rows.push(separator());
         rows.push(heading("More providers"));
         for place in places {
@@ -520,12 +564,15 @@ pub fn menu(state: &ChatState, facts: &Value, picked: &Value) -> Vec<Value> {
 }
 
 /// The chip beside the segment: `{label, star, provider}`.
-pub fn chip(state: &ChatState, picked: &Value) -> Value {
+pub fn chip(state: &ChatState, facts: &Value, picked: &Value) -> Value {
     if let Some(place) = agentbox_picked(state) {
         return json!({ "label": text(&place, "label"), "star": false, "agentbox": true });
     }
     if picked.get("connected").and_then(Value::as_bool) != Some(true) {
         return json!({ "label": "Connect a provider", "star": false });
+    }
+    if agent_stays_here(facts) {
+        return json!({ "label": text(picked, "providerLabel"), "star": false });
     }
     if let Some(row) = picked.get("reuse").filter(|row| row.is_object()) {
         return json!({ "label": text(row, "name"), "star": false });
@@ -559,7 +606,9 @@ pub fn refusal(facts: &Value, picked: &Value) -> Option<String> {
                 .to_string(),
         );
     }
-    if cap_reached(facts) && picked.get("reuse").is_none_or(Value::is_null) {
+    if cap_reached(facts)
+        && (agent_stays_here(facts) || picked.get("reuse").is_none_or(Value::is_null))
+    {
         return Some(
             "This month's Cloud Box spend reached your cap. Raise it in Settings › Cloud Boxes."
                 .to_string(),
@@ -569,7 +618,10 @@ pub fn refusal(facts: &Value, picked: &Value) -> Option<String> {
 }
 
 /// The label the tray shows while the box starts.
-pub fn start_label(picked: &Value) -> String {
+pub fn start_label(facts: &Value, picked: &Value) -> String {
+    if agent_stays_here(facts) {
+        return "Starting the chat…".to_string();
+    }
     if let Some(row) = picked.get("reuse").filter(|row| row.is_object()) {
         return format!(
             "Starting the chat on {}…",
