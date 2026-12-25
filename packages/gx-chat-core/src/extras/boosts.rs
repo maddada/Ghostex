@@ -66,7 +66,7 @@
 //! User: "in the Triage boost we must show more details about the poster of the issue. right now we often dont even show who sent it!" Every Triage card opens with its poster: avatar, linked name and @login, relation to the project, prior issue count, opened and last-activity times, and the reported Ghostex version and OS.
 //! Q1441-Q1444: also a plain "what they hit" line, then under a Details fold: attachments inline, code area, effort and risk, PRs that may already fix it, duplicates, version gap, reactions, the last comment and who owes a reply, and the poster's past reports. Not reproduction status or labels.
 //! CDXC:Boosts 2026-12-25 DECISION:
-//! User, after seeing four cloud box Boosts: "I don't like that we have four, and two of them are very similar, the first two. ... I think we need just two, okay? - About running the agents on the machine and then running the heavy work on the cloud box. - About running the agent, like telling the coordinator to run the agent itself and the work on the cloud box, because maybe the PC, the machine itself that I'm working on, might not be running. You don't want the work to stop." So exactly two, `cloud-box` and `cloud-agent`; testing in the real app, comparing two versions and long jobs are lines in the first one's prompt, never Boosts of their own. The rules and commands are in `ghostex cloud guide` (server/src/cloud_boxes/runs/guide.md).
+//! User, after seeing four cloud box Boosts: "I don't like that we have four, and two of them are very similar, the first two. ... I think we need just two, okay? - About running the agents on the machine and then running the heavy work on the cloud box. - About running the agent, like telling the coordinator to run the agent itself and the work on the cloud box, because maybe the PC, the machine itself that I'm working on, might not be running. You don't want the work to stop." So exactly two: `cloud-box`, and `cloud-agent` once Ghostex can start a coordinator's agent on a box. Testing in the real app, comparing two versions and long jobs are lines in the first one's prompt, never Boosts of their own. The rules and commands are in `ghostex cloud guide` (server/src/cloud_boxes/runs/guide.md).
 //! SEE-ALSO: server/src/boosts.rs (the prompts, the user's Boosts, `/api/boosts`, the block under
 //! the message), apps/desktop/src/app/native_chat/boosts.rs (pill, menu, preview), apps/desktop/src/app/window/settings_modal/tabs/boosts.rs (Settings > Boosts),
 //! composer/trigger.rs and composer/suggestions.rs (`*`), composer/reference_pills.rs
@@ -321,10 +321,10 @@ Put everything on one Live page with Requests and Messages sections and one card
     },
     Boost {
         id: "cloud-box",
-        label: "Heavy work on a cloud box",
+        label: "Heavy work on a box",
         icon: "titlebar/cloud.svg",
         category: "work",
-        description: "The agent stays on this computer; builds and tests run on your box.",
+        description: "The agent stays here; builds and tests run on your cloud box.",
         preview: "cloud",
         prompt: r#"Work here as usual, but run the heavy part on my cloud box, so this computer stays free: full builds, whole test suites, benchmarks, a test copy of the app, and anything that would keep it busy for more than about a minute. Read `ghostex cloud guide` first, then use `ghostex cloud run -- <command>`. Reading, editing, git, quick checks and anything that needs a sign-in or a key stay here.
 

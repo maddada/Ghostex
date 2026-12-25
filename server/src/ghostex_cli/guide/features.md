@@ -3560,7 +3560,7 @@ with suggested replies and a note box; Image Gen, which tells the agent to gener
 computers, models and parallelism in a form, tracks each item in requirement files and a
 tracker, and runs parallel worktree pull requests while watching machine load; Auto balance,
 which spreads threads across reachable computers by picking the least busy one; Try
-it in a worktree; Heavy work on a cloud box, where the agent stays on your computer and its builds,
+it in a worktree; Heavy work on a box, where the agent stays on your computer and its builds,
 tests and test copies of the app run on your cloud box (it needs a service connected in
 Settings > Cloud Boxes, see "Heavy work on a cloud box" below); Ship it, which commits the work on a branch,
 pushes it and opens a pull request, never merging it; Save to Docs; Steps for me, which lists
@@ -10200,7 +10200,7 @@ choice in a new chat's setup bar shows once you've connected a provider
 - **Heavy work on a cloud box**: an agent on this computer can send a build, a
   test suite, a benchmark or a test copy of an app to a box and go on working
   here: the agent and its files stay on your computer. Agents do it when you
-  ask, or when you add the Heavy work on a cloud box Boost to your message (it is in
+  ask, or when you add the Heavy work on a box Boost to your message (it is in
   the Boost menu once a service is connected). The box gets the project as it is at that moment, without the files git ignores,
   `.env` files, keys or databases, and the output comes back into the chat. It
   can also open the app on the box's own screen, click through it and bring
