@@ -1099,16 +1099,34 @@ pub(super) async fn route_sessions_http(
                 },
             ).await
         }
-        // `ghostex sessions search`: every chat's messages (chat_search/).
-        crate::chat_search::SEARCH_ENDPOINT => {
-            let search_state = state.clone();
-            handle_domain_http(
-                &state,
-                endpoint.path,
-                request_id,
-                &body_json,
-                move |_, db, params, _| Ok(crate::chat_search::search(&search_state, db, params)),
-            ).await
+        // The one search and `ghostex sessions search`: every chat's messages, a preview of one
+        // chat (chat_search/) and the names to look through (search_names.rs). Off the async
+        // workers: a search reads the disk for some milliseconds at every key press.
+        crate::chat_search::SEARCH_ENDPOINT
+        | crate::chat_search::PREVIEW_ENDPOINT
+        | crate::search_names::SEARCH_NAMES_ENDPOINT => {
+            let (path, id) = (endpoint.path.clone(), request_id.clone());
+            tokio::task::spawn_blocking(move || {
+                handle_domain_http_blocking(&state, path, id, &body_json, |_, db, params, _| {
+                    match endpoint.path.as_str() {
+                        crate::chat_search::SEARCH_ENDPOINT => {
+                            Ok(crate::chat_search::search(&state, db, params))
+                        }
+                        crate::chat_search::PREVIEW_ENDPOINT => {
+                            Ok(crate::chat_search::preview(&state, db, params))
+                        }
+                        _ => crate::search_names::read(&state, db, params),
+                    }
+                })
+            })
+            .await
+            .unwrap_or_else(|error| {
+                domain_error_response(
+                    crate::chat_search::SEARCH_ENDPOINT.to_string(),
+                    request_id,
+                    DomainStateError::corrupt_state(format!("Search failed: {error}")),
+                )
+            })
         }
         // `ghostex message show` and `list`: the user's numbered messages (chat_message_numbers.rs).
         crate::chat_message_numbers::CHAT_MESSAGES_ENDPOINT => {

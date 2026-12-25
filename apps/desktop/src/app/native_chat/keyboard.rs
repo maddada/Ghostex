@@ -90,7 +90,8 @@ pub(super) fn register(cx: &mut gpui::App) {
     cx.bind_keys(document_selections);
     let send = primary_chord("enter");
     let select_line = primary_chord("l");
-    let delete_line = primary_chord("shift-k");
+    // Delete Line on a Mac, delete to the end of the line on Windows and Linux.
+    let shift_k = primary_chord("shift-k");
     let composer_keys: Vec<_> = [
         ("enter", "enter"),
         ("shift-enter", "enter"),
@@ -105,21 +106,23 @@ pub(super) fn register(cx: &mut gpui::App) {
         ("alt-up", "up"),
         ("down", "down"),
         ("shift-down", "down"),
-        // Line commands (`composer_line_command` in `edit_shortcuts.rs`).
+        // Line commands (`composer_line_command` in `edit_shortcuts.rs`); Ctrl+Shift+K is a
+        // `composer_terminal_chord` there.
         ("alt-down", "down"),
         ("alt-shift-up", "up"),
         ("alt-shift-down", "down"),
         (select_line.as_str(), "l"),
-        (delete_line.as_str(), "k"),
+        (shift_k.as_str(), "k"),
         ("tab", "tab"),
         ("shift-tab", "tab"),
         ("escape", "escape"),
-        // CDXC:SessionChat 2026-09-18 SEE-ALSO: The terminal chords the composer answers itself, matching `sessionChatTerminalShortcut`; `edit_shortcuts.rs` keeps the kill buffer.
+        // CDXC:SessionChat 2026-09-18 SEE-ALSO: The terminal chords the composer answers itself (`composer_terminal_chord`), matching `sessionChatTerminalShortcut`; `edit_shortcuts.rs` keeps the kill buffer.
         ("ctrl-u", "u"),
-        ("ctrl-k", "k"),
         ("ctrl-y", "y"),
     ]
     .into_iter()
+    // Elsewhere Ctrl+K must stay unbound here: this context would win over the app-wide Search key.
+    .chain(chat_mac_keys().then_some(("ctrl-k", "k")))
     .map(|(binding, key)| {
         crate::app::hotkeys::gpui_runtime_key_binding(
             binding,
@@ -512,19 +515,7 @@ impl NativeChatView {
             window.prevent_default();
             return;
         }
-        let terminal_chord = match key.key.as_str() {
-            "u" => Some("killLineLeft"),
-            "k" => Some("killLineRight"),
-            "y" => Some("yank"),
-            _ => None,
-        }
-        .filter(|_| {
-            key.modifiers.control
-                && !key.modifiers.shift
-                && !key.modifiers.alt
-                && !key.modifiers.platform
-        });
-        if let Some(command) = terminal_chord {
+        if let Some(command) = super::edit_shortcuts::composer_terminal_chord(key) {
             this.composer_terminal_edit(command, cx);
             cx.stop_propagation();
             window.prevent_default();

@@ -117,8 +117,8 @@ pub fn hotkey_keystroke(key: &str, platform: Platform) -> Option<String> {
 /// `saved` is its value in `terminalHotkeys`: once the user records or clears the Terminal focused
 /// row, that wins (a blank stays unassigned; a retired default moves to the current one).
 /// Otherwise it follows `customized_normal`, the action's normal chord when the user changed it
-/// from its default (a cleared `""` included), and failing that it is the platform's Terminal
-/// focused default. `None` when the hotkey has no Terminal focused binding.
+/// from its default (a cleared `""` included, a Mac's Cmd+K not: a terminal clears on it), and
+/// failing that it is the platform's Terminal focused default. `None` when the hotkey has no Terminal focused binding.
 ///
 /// CDXC:Hotkeys 2026-10-27 WHY:
 /// The user said "i don't want to really change much about the hotkeys we have", and keys they had set (or cleared) in Settings > Hotkeys before the Terminal focused section existed must keep working in a terminal. `hotkeys` stores the whole table, so "saved" does not mean "changed": each surface passes the normal chord only when it differs from the normal default after its own migrations, and an unchanged key gets the Terminal focused default (Ghostty's on Windows and Linux).
@@ -133,7 +133,13 @@ pub fn terminal_hotkey(
         return None;
     }
     let fallback = || match customized_normal {
-        Some(normal) if crate::hotkeys::hotkey_has_normal_binding(id) => normal.trim().to_string(),
+        Some(normal)
+            if crate::hotkeys::hotkey_has_normal_binding(id)
+                && !(platform == Platform::MacOs
+                    && normal.trim().eq_ignore_ascii_case("cmd+k")) =>
+        {
+            normal.trim().to_string()
+        }
         _ => crate::hotkeys::terminal_default_key(definition, platform).to_string(),
     };
     let Some(saved) = saved else {
@@ -155,8 +161,8 @@ pub fn terminal_hotkey(
 
 /// The normal chord the user changed `id` to, from its saved value in `hotkeys` (`""` when they
 /// cleared it), or `None` while it resolves to its default: `hotkeys` holds the whole table, so a
-/// saved value that equals the default (or a retired default, a macOS default on Windows and Linux,
-/// or macOS's reserved Cmd+K, which all resolve to it) is not a customization.
+/// saved value that equals the default (or a retired default, or a macOS default on Windows and
+/// Linux, which both resolve to it) is not a customization.
 pub fn customized_normal_hotkey(
     id: &str,
     saved: Option<&str>,
@@ -174,7 +180,6 @@ pub fn customized_normal_hotkey(
         .any(|retired| saved.eq_ignore_ascii_case(retired))
         || (platform != Platform::MacOs
             && definition.windows_linux_default_key.is_some()
-            && saved.eq_ignore_ascii_case(definition.default_key))
-        || (platform == Platform::MacOs && saved.split(' ').next() == Some("cmd+k"));
+            && saved.eq_ignore_ascii_case(definition.default_key));
     (!resolves_to_default && !saved.eq_ignore_ascii_case(default_key)).then_some(saved)
 }

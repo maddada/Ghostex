@@ -1,5 +1,5 @@
 //! A row's actions menu: the list the controller (gx-core `quick_access`) sends back for a right-click, for the footer's
-//! Actions panel (Cmd+K), and for a submenu one of those items opens (Tag…).
+//! Actions panel (the right arrow), and for a submenu one of those items opens (Tag…).
 //!
 //! The pointer menu opens where the click landed. The Actions panel opens above the footer's
 //! right edge, is driven from the keyboard, and filters as the user types, like Raycast's.
@@ -147,7 +147,7 @@ impl GpuiQuickAccessWindow {
         cx.notify();
     }
 
-    /// Cmd+K and the footer's Actions button: toggles the panel for the selected row.
+    /// The right arrow and the footer's Actions button: toggles the panel for the selected row.
     pub(super) fn open_actions_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self
             .context_menu
@@ -207,6 +207,23 @@ impl GpuiQuickAccessWindow {
     }
 
     /// An open menu owns the keyboard: Up/Down/Return/Escape, and the panel's typed filter.
+    /// A key the search field would take for itself while the Actions panel is open over it.
+    pub(super) fn panel_key(&mut self, key: &str, cx: &mut Context<Self>) {
+        let Some(menu) = self.context_menu.as_mut() else {
+            return;
+        };
+        cx.stop_propagation();
+        match key {
+            "left" if menu.query.is_empty() => self.context_menu = None,
+            "backspace" if menu.is_panel() => {
+                menu.query.pop();
+                menu.clamp_highlight();
+            }
+            _ => return,
+        }
+        cx.notify();
+    }
+
     pub(super) fn actions_menu_key(
         &mut self,
         event: &KeyDownEvent,
@@ -221,7 +238,7 @@ impl GpuiQuickAccessWindow {
             "escape" => {
                 self.context_menu = None;
             }
-            "k" if modifiers.secondary(cx) => {
+            "left" if menu.is_panel() && menu.query.is_empty() => {
                 self.context_menu = None;
             }
             "up" | "down" => {

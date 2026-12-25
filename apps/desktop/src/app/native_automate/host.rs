@@ -70,9 +70,11 @@ impl GhostexGpuiApp {
 
     /// A GBot routine card's Edit (session_chat/host_actions.rs): the Automate view with routine
     /// `automation_id` selected, when `project_id` (the GBot's project) is the active project, as it
-    /// is while its chat shows. False when it isn't, so the caller opens GBot Settings instead.
+    /// is while its chat shows, and an automation the search found (quick_access/open_found.rs).
+    /// False when it isn't, so the caller opens GBot Settings, or waits for the project.
     pub(crate) fn open_native_automate_for_routine(
         &mut self,
+        remote_machine_id: Option<&str>,
         project_id: &str,
         automation_id: &str,
         window: &mut Window,
@@ -80,7 +82,7 @@ impl GhostexGpuiApp {
     ) -> bool {
         let in_scope = self.native_automate_scope().is_some_and(|scope| {
             !scope.all_projects
-                && scope.remote_machine_id.is_none()
+                && scope.remote_machine_id.as_deref() == remote_machine_id
                 && scope.project_id == project_id
         });
         if !in_scope || !self.titlebar_mode_available(TitlebarMode::Automate) {

@@ -230,17 +230,7 @@ impl NativeChatView {
             }
             return self.composer_background_key(key, window, cx);
         }
-        if key.modifiers.control
-            && !key.modifiers.shift
-            && !key.modifiers.alt
-            && !key.modifiers.platform
-            && let Some(command) = match key.key.as_str() {
-                "u" => Some("killLineLeft"),
-                "k" => Some("killLineRight"),
-                "y" => Some("yank"),
-                _ => None,
-            }
-        {
+        if let Some(command) = super::edit_shortcuts::composer_terminal_chord(key) {
             self.composer_terminal_edit(command, cx);
             return true;
         }

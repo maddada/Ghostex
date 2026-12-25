@@ -845,7 +845,7 @@ impl GhostexGpuiApp {
             let local = machine_id == ghostex_gx_core::LOCAL_MACHINE_ID;
             if local
                 && !project_id.is_empty()
-                && self.open_native_automate_for_routine(&project_id, &routine_id, window, cx)
+                && self.open_native_automate_for_routine(None, &project_id, &routine_id, window, cx)
             {
                 return;
             }
