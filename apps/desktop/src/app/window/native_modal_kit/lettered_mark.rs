@@ -5,7 +5,7 @@
 //! User, of the two Macs in the Workers list: "wish we can add 2 characters to indicate each one like we do for accounts (exactly same look as that but for machine icons this time)". The logo grows to 19.2px and fades to 30%, the letters are centred on it, 11px semibold in a monospace font. A computer's icon and letters take the colour its icon has in that place (red while it is offline). A computer's icon is as large with letters as without (gx-core computer_icons.rs, 2026-12-24).
 //!
 //! CDXC:RemoteMachines 2026-12-25 DECISION:
-//! User, after every computer's icon had grown to the accounts' 19.2px: "the sizes of machine icons everywhere are massive now are u joking please fix". A computer's icon is as large as the other icons of its place, and its letters, which never go under 11px, don't make it larger: they stand on a smaller, slightly stronger logo. Only the accounts' logos keep the 19.2px.
+//! User, after every computer's icon had grown to the accounts' 19.2px: "the sizes of machine icons everywhere are massive now are u joking please fix". A computer's icon is as large as the other icons of its place, and its letters, which never go under 11px, don't make it larger: they stand on a smaller logo. Only the accounts' logos keep the 19.2px.
 //! SEE-ALSO: packages/gx-core/src/computer_letters.rs (which letters fit), `InlineLinkMark::LetteredIcon` and `InlineReplacementMark::LetteredIcon` in .dependencies/gpui-component (the same drawing inside a line of text), apps/mobile/app/src/components/common/LetteredMark.tsx (the phone).
 
 use std::collections::BTreeSet;
@@ -25,9 +25,7 @@ const LETTERS_LINE_HEIGHT: f32 = 9.9;
 const LETTERED_LOGO_OPACITY: f32 = 0.3;
 /// The smallest a computer's icon is drawn, before the zoom: the logo still shows around two
 /// letters.
-pub(crate) const COMPUTER_ICON_MIN: f32 = 13.0;
-/// How strong a computer's logo stays under its letters, more than an account's larger one.
-const LETTERED_COMPUTER_OPACITY: f32 = 0.4;
+pub(crate) const COMPUTER_ICON_MIN: f32 = 14.0;
 
 /// `letters` over `logo`, which must fill `LETTERED_MARK_SIZE` times `scale`.
 pub(crate) fn lettered_mark(
@@ -37,25 +35,23 @@ pub(crate) fn lettered_mark(
     font: &'static str,
     scale: f32,
 ) -> Div {
-    mark(
+    lettered_computer(
         logo,
         letters,
         color,
         font,
         LETTERED_MARK_SIZE * scale,
-        LETTERED_LOGO_OPACITY,
         scale,
     )
 }
 
-/// `letters` over `logo`, which must fill `side`.
-fn mark(
+/// [`lettered_mark`] at a computer's own size: `logo` must fill `side` (with the zoom in it).
+pub(crate) fn lettered_computer(
     logo: impl IntoElement,
     letters: impl Into<SharedString>,
     color: Hsla,
     font: &'static str,
     side: f32,
-    logo_opacity: f32,
     scale: f32,
 ) -> Div {
     div()
@@ -65,7 +61,13 @@ fn mark(
         .flex()
         .items_center()
         .justify_center()
-        .child(div().absolute().inset_0().opacity(logo_opacity).child(logo))
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .opacity(LETTERED_LOGO_OPACITY)
+                .child(logo),
+        )
         .child(
             div()
                 .relative()
@@ -77,26 +79,6 @@ fn mark(
                 .text_color(color)
                 .child(letters.into()),
         )
-}
-
-/// A computer's `letters` over its `logo`, which must fill `side` (with the zoom in it).
-pub(crate) fn lettered_computer(
-    logo: impl IntoElement,
-    letters: impl Into<SharedString>,
-    color: Hsla,
-    font: &'static str,
-    side: f32,
-    scale: f32,
-) -> Div {
-    mark(
-        logo,
-        letters,
-        color,
-        font,
-        side,
-        LETTERED_COMPUTER_OPACITY,
-        scale,
-    )
 }
 
 /// Whether `asset` is one of the drawings computers wear (gx-core computer_icons.rs).
@@ -167,7 +149,7 @@ impl ComputerGlyph {
             font_family: font.into(),
             font_size: px(super::UI_TEXT_MARK * scale),
             font_weight: FontWeight::SEMIBOLD,
-            icon_opacity: LETTERED_COMPUTER_OPACITY,
+            icon_opacity: LETTERED_LOGO_OPACITY,
         })
     }
 
