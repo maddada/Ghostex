@@ -34,6 +34,8 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The floating files list is a window over this one, so it would cover part of the dialog.
+        self.native_docs_close_transient(cx);
         let name = path.rsplit('/').next().unwrap_or(path).to_string();
         let input = cx.new(|cx| InputState::new(window, cx).default_value(name));
         let subscription = cx.subscribe_in(
