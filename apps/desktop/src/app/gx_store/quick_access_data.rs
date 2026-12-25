@@ -140,6 +140,10 @@ impl GhostexGpuiApp {
             } else {
                 HotkeyPlatformWire::Linux
             },
+            #[cfg(not(ghostex_web))]
+            dead_hotkeys: Default::default(),
+            #[cfg(ghostex_web)]
+            dead_hotkeys: crate::app::web_host::hotkeys::web_dead_hotkeys(),
             // The web build compiles this file too, and a page cannot update, restart or quit the app.
             app_lifecycle: cfg!(not(ghostex_web)),
             focused_session_is_native_chat: store

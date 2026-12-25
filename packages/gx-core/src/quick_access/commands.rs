@@ -449,8 +449,13 @@ const QUESTION_COMMAND_IDS: &[&str] = &[
 /// `quickAccessCommandPopulations`.
 pub(crate) fn populations(data: &QuickAccessData) -> Populations {
     let settings = data.settings();
-    let hotkeys: BTreeMap<&'static str, String> =
+    let mut hotkeys: BTreeMap<&'static str, String> =
         normalize_hotkey_settings(&settings["hotkeys"], data.platform());
+    for (id, hotkey) in &mut hotkeys {
+        if data.dead_hotkeys.contains(*id) {
+            hotkey.clear();
+        }
+    }
     let hidden = hidden_workarea_command_ids(data);
     let to_hotkey = |definition: &'static HotkeyDefinition| {
         let hotkey = normalize_hotkey_text(

@@ -311,7 +311,7 @@ impl Render for GhostexGpuiApp {
             )
             .on_action(cx.listener(
                 |app, action: &crate::app::hotkeys::RunConfiguredGhostexHotkey, window, cx| {
-                    if !app.run_configured_ghostex_hotkey(&action.action_id, window, cx) {
+                    if !app.web_run_pressed_hotkey(&action.action_id, window, cx) {
                         cx.propagate();
                     }
                 },

@@ -100,24 +100,6 @@ impl GhostexGpuiApp {
                     cx,
                 );
             }
-            // The side panel's hotkeys, for the views a page can draw (`side_panel.rs`).
-            "runGhostexHotkeyAction"
-                if matches!(
-                    text("actionId").as_deref(),
-                    Some("toggleViewPanel" | "switchKanbanView" | "switchChangesView")
-                ) =>
-            {
-                self.close_gpui_quick_access_window(cx);
-                match text("actionId").as_deref() {
-                    Some("switchKanbanView") => {
-                        self.web_open_view(crate::app::model::TitlebarMode::Kanban, cx);
-                    }
-                    Some("switchChangesView") => {
-                        self.web_open_view(crate::app::model::TitlebarMode::Changes, cx);
-                    }
-                    _ => self.toggle_view_panel(cx),
-                }
-            }
             "runGhostexHotkeyAction"
                 if text("actionId").as_deref() == Some("reopenClosedSession") =>
             {
@@ -148,6 +130,16 @@ impl GhostexGpuiApp {
                         cx,
                     );
                 }
+            }
+            // Every other hotkey the page can run (hotkeys.rs), which is also a Commands row.
+            "runGhostexHotkeyAction"
+                if text("actionId").is_some_and(|action_id| {
+                    super::hotkeys::WEB_HOTKEY_ACTION_IDS.contains(&action_id.as_str())
+                }) =>
+            {
+                let action_id = text("actionId").unwrap_or_default();
+                self.close_gpui_quick_access_window(cx);
+                self.web_run_hotkey_action(&action_id, window, cx);
             }
             "restorePreviousSession" => {
                 if let Some(history_id) = text("historyId") {

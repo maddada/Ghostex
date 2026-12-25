@@ -376,7 +376,10 @@ view from the strip.
   in a terminal until you set that action's Terminal focused row. Every binding
   in either section can be changed or cleared on its own, and the same keys may
   be set in both; `ghostex settings hotkeys` takes `--terminal` for the
-  Terminal focused ones. Cmd+Shift+M (Ctrl+Shift+M on
+  Terminal focused ones. In Ghostex in a browser most of these hotkeys
+  work too, at the same keys. The browser keeps Ctrl+N, Ctrl+T, Ctrl+W and
+  switching tabs for itself, so menus there show no key for them; give the action
+  another key in Settings > Hotkeys to use it there. Cmd+Shift+M (Ctrl+Shift+M on
   Windows and Linux) takes the keyboard out of the terminal (Unfocus
   Terminal), so the other hotkeys apply, and pressed again puts it back in the
   terminal that had it last (Focus Last Terminal). Cmd+Shift+J (Ctrl+Shift+J on
