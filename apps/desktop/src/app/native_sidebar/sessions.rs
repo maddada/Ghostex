@@ -222,6 +222,18 @@ impl GhostexGpuiApp {
             .and_then(Value::as_str)
             .unwrap_or(session.title())
             .to_owned();
+        // Only the failure line is app text. Leave the chat title and paths as written.
+        let tooltip = if session.model_selection_failed {
+            let (reason, rest) = tooltip.split_once("\n\n").unwrap_or((&tooltip, ""));
+            let reason = ghostex_i18n::tr_sent(reason);
+            if rest.is_empty() {
+                reason
+            } else {
+                format!("{reason}\n\n{rest}")
+            }
+        } else {
+            tooltip
+        };
         // A Claude cloud row says where it runs and its status under its own lines (CDXC:ClaudeCloud in claude_cloud.rs).
         let cloud_lines = super::claude_cloud::claude_cloud_tooltip_lines(session);
         let tooltip = match &cloud_lines {

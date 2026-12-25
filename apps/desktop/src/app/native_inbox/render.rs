@@ -93,24 +93,21 @@ impl InboxPage {
                 matches!(run, Some(InboxRunPhase::Start | InboxRunPhase::Item)),
                 |bar| bar.child(div().opacity(shown).child(self.run_stop(p, cx))),
             )
-            .when(
-                !going && list.pings() + list.review() + list.finished() > 0,
-                |bar| {
-                    bar.child(
-                        small_button(
-                            "inbox-catch-up-all",
-                            Some("titlebar/player-play.svg"),
-                            "Catch up",
-                            false,
-                            p,
-                        )
-                        .opacity(shown)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.with_app(cx, |app, cx| app.start_inbox_run(cx));
-                        })),
+            .when(!going && list.can_catch_up(), |bar| {
+                bar.child(
+                    small_button(
+                        "inbox-catch-up-all",
+                        Some("titlebar/player-play.svg"),
+                        "Catch up",
+                        false,
+                        p,
                     )
-                },
-            )
+                    .opacity(shown)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.with_app(cx, |app, cx| app.start_inbox_run(cx));
+                    })),
+                )
+            })
             .when(!going && !list.projects.is_empty(), |bar| {
                 let items = projects_menu(&list);
                 let record = record_menu_owner(&owner);
@@ -158,6 +155,10 @@ impl InboxPage {
         let pings: Vec<&Value> = (project.pings.iter())
             .filter(|row| !(urgent && row["urgent"] == true))
             .collect();
+        let pending = pings
+            .iter()
+            .filter(|row| row["kind"] != "savedAnswer")
+            .count();
         let folded = self.folded.contains(&key);
         let unfolded = self.finished.contains(&key);
         let wash = ui_hover_wash(p.foreground);
@@ -232,9 +233,9 @@ impl InboxPage {
                     })
                     // CDXC:Inbox 2026-12-24 DECISION:
                     // User: "remove numbers on the top bar of each project pls except if that project header collapsed". An open project's rows are right there to see, in the list, beside Catch up and on the phone.
-                    .when(folded && !pings.is_empty(), |line| {
+                    .when(folded && pending > 0, |line| {
                         line.child(count_badge(
-                            pings.len().to_string(),
+                            pending.to_string(),
                             gpui::rgb(QUESTION_COLOR).into(),
                             chat_scale(),
                         ))
@@ -445,8 +446,8 @@ impl InboxPage {
     ) -> AnyElement {
         let parts: Vec<String> = [
             (
-                project.pings.len(),
-                if project.pings.len() == 1 {
+                project.pending_pings(),
+                if project.pending_pings() == 1 {
                     "ping"
                 } else {
                     "pings"

@@ -100,6 +100,8 @@ const KNOWN: &[(&str, &str)] = &[
     ("isn't running in its terminal", NOT_RUNNING),
     ("refused the message", REFUSED),
     ("is not a file on this machine", PICTURE_GONE),
+    ("attachment does not exist on this machine", PICTURE_GONE),
+    ("image file does not exist on this machine", PICTURE_GONE),
     ("is larger than 64 MB", PICTURE_BIG),
     ("handed off to", MOVED),
     ("verified successor", MOVING),
