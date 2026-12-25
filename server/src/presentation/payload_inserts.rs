@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use rusqlite::Connection;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 use crate::domain::DomainStateError;
 
@@ -420,8 +420,9 @@ session notes above — it rides the presentation projection as a post-projectio
 overlay instead of a per-row round trip, and `/api/setSessionChatDraft` publishes
 a session delta so every client's title follows the typing live.
 
-The durable `title` is deliberately left alone: it is still the agent default,
-which is what the row goes back to showing the moment the draft is promoted.
+The durable `title` is deliberately left alone: it is still the agent default.
+Once the draft is sent, `project_session_title` shows the same words until the
+made title arrives (`first_prompt_display_title` in agents/drafts.rs).
 Only the DISPLAY title and its tooltip are rewritten, and `titleSource` is set
 to `draft` so a client can tell this string apart from a real session title.
 */
@@ -435,21 +436,24 @@ fn apply_draft_display_title(session: &mut Value, content: &str) {
     if object.get("isDraft").and_then(Value::as_bool) != Some(true) {
         return;
     }
-    object.insert(
-        "displayTitle".to_string(),
-        Value::String(display_title.clone()),
-    );
+    show_message_words_as_title(object, display_title);
+}
+
+/// Shows the words of the user's own message (unsent, or sent and waiting for a made title) as
+/// the row's name.
+pub(crate) fn show_message_words_as_title(object: &mut Map<String, Value>, words: String) {
+    object.insert("displayTitle".to_string(), Value::String(words.clone()));
     object.insert(
         "displayTitleTooltip".to_string(),
-        Value::String(display_title.clone()),
+        Value::String(words.clone()),
     );
-    object.insert("primaryTitle".to_string(), Value::String(display_title));
+    object.insert("primaryTitle".to_string(), Value::String(words));
     object.insert(
         "titleSource".to_string(),
         Value::String("draft".to_string()),
     );
     object.insert("isTemporaryTitle".to_string(), Value::Bool(false));
-    // The string is the user's unsent text, never something the terminal
+    // The string is the user's own text, never something the terminal
     // painted, so clients must not apply their live-terminal-title treatment
     // (or the "(Unsynced title)" marker) to it.
     object.insert(

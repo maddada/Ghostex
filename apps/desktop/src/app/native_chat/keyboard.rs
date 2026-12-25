@@ -167,6 +167,15 @@ pub(super) trait ComposerInputActions: gpui::InteractiveElement + Sized {
 impl<T: gpui::InteractiveElement> ComposerInputActions for T {}
 
 impl NativeChatView {
+    /// Whether 1 to 9 answer the question on screen now, so whether its rows show their numbers. Any
+    /// field of the chat keeps them: a digit typed in the find bar is part of the search.
+    ///
+    /// CDXC:SessionChat 2026-12-25 DECISION:
+    /// User: "Show the numbers only when they work. No number stands there while the box has the keyboard. Nothing can be answered by accident." The question card and a terminal question's numbered rows share it; the place of the number stays free, so no row moves when it comes back.
+    pub(super) fn number_keys_answer(&self, window: &Window, cx: &gpui::App) -> bool {
+        !self.chat_text_field_focused(window, cx)
+    }
+
     pub(super) fn composer_bound_key(
         &mut self,
         key: &str,
@@ -417,8 +426,7 @@ impl NativeChatView {
         if this.snapshot["questionCard"]["visible"] == true
             && this.snapshot["prompt"]["kind"] == "question"
         {
-            // Any field of the chat: a digit typed in the find bar is part of the search.
-            let editing = this.chat_text_field_focused(window, cx);
+            let editing = !this.number_keys_answer(window, cx);
             let collapsed = this
                 .collapsed
                 .contains(&format!("question:{}", this.snapshot["prompt"]));
@@ -451,7 +459,7 @@ impl NativeChatView {
             && !key.modifiers.alt
             && let Ok(digit @ 1..=9) = key.key.parse::<u64>()
         {
-            let editing = this.chat_text_field_focused(window, cx);
+            let editing = !this.number_keys_answer(window, cx);
             let answer = this.snapshot["terminalNotice"]["choices"]
                 .as_array()
                 .and_then(|choices| choices.iter().find(|choice| choice["number"] == digit))
