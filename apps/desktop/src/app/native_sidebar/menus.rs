@@ -565,14 +565,27 @@ impl GhostexGpuiApp {
                         .and_then(|item| item["menuOwner"].as_str())
                         .map(|owner| (owner.to_owned(), 0));
                     let on_open = items.first().and_then(|item| item.get("onOpen")).cloned();
+                    let mut panel = SidebarMenuPanel {
+                        placement,
+                        max_height,
+                        ..SidebarMenuPanel::new(items, position).with_requested_search()
+                    };
+                    if toggle
+                        .as_ref()
+                        .is_some_and(|(trigger, _)| trigger == SIDEBAR_MORE_TRIGGER)
+                    {
+                        panel.whole_rows_width = Some(panel.whole_rows_width(|text| {
+                            super::link_chips::ui_text_width(
+                                window.text_system(),
+                                &menu_text(text),
+                                13.0,
+                            )
+                        }));
+                    }
                     app.native_sidebar.menu = Some(SidebarMenuState {
                         window: source,
                         account_panel,
-                        panels: vec![SidebarMenuPanel {
-                            placement,
-                            max_height,
-                            ..SidebarMenuPanel::new(items, position).with_requested_search()
-                        }],
+                        panels: vec![panel],
                         focus,
                         previous_focus,
                         trigger: toggle.map(|(trigger, _)| trigger),
