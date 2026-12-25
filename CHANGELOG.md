@@ -41,6 +41,7 @@
 - **A new session in a hidden project brings back only that project.** Every project and group you had hidden came back with it and stayed until you restarted Ghostex. Opening a chat of a hidden project, such as from a notification, did the same.
 - **Ghostex in a browser opens Changes and Beads from the side panel button,** as the app does, with a tab for each. The Beads and shield icons at the top are gone. Beads shows when it is on, and the analytics switch is in Settings > About.
 - **A forked chat opens with everything said so far.** It was empty until you wrote the first message. Now the copied messages and the line "Forked from" are there at once, and **Fork from here** copies up to the message you picked, with every agent.
+- **Computer icons are back to a normal size.** They had grown far too large next to everything else. Now they are as large as the icons beside them, and the two letters on them stay readable.
 
 ## 14.2.0 - 2026-12-25
 

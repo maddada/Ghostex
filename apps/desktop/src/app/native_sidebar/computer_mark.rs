@@ -102,8 +102,7 @@ pub(crate) fn computer_icon(
     )
 }
 
-/// [`computer_icon`] with the dot `gap` under a plain icon and the letters in `font`. The dot of a
-/// lettered icon, which reaches lower, touches its box instead.
+/// [`computer_icon`] with the dot `gap` under the icon and the letters in `font`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn computer_icon_in(
     icon: ComputerGlyph,
@@ -120,7 +119,6 @@ pub(crate) fn computer_icon_in(
         return mark;
     }
     let width = icon.width(size, scale);
-    let lettered = width > size;
     div()
         .flex_shrink_0()
         .my(px((size - width) / 2.0))
@@ -136,7 +134,7 @@ pub(crate) fn computer_icon_in(
             scale,
             true,
             muted,
-            if lettered { 0.0 } else { gap },
+            gap,
         ))
         .into_any_element()
 }
