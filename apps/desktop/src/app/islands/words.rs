@@ -112,9 +112,14 @@ impl GhostexGpuiApp {
         chat.map(shell_id)
     }
 
-    /// Whether the user sees the island now, in the strip or in a popup.
-    pub(crate) fn island_in_sight(&self, shell: TerminalSessionId) -> bool {
-        content_id(shell).is_some_and(|id| self.island_works(id))
+    /// Whether `shell` is an island the user doesn't see now, in the strip or in a popup.
+    pub(crate) fn island_out_of_sight(&self, shell: TerminalSessionId) -> bool {
+        content_id(shell).is_some_and(|id| !self.island_works(id))
+    }
+
+    /// Whether `shell` is an island and the keyboard is in another one.
+    pub(crate) fn island_without_keyboard(&self, shell: TerminalSessionId) -> bool {
+        content_id(shell).is_some_and(|id| self.islands.focused != Some(id))
     }
 
     /// The chat, or the agent in a terminal, that words from this strip go to.

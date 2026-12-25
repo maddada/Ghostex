@@ -219,7 +219,7 @@ impl GhostexGpuiApp {
         chat: TerminalSessionId,
         cx: &mut gpui::Context<Self>,
     ) {
-        if self.island_in_sight(chat) {
+        if !self.island_out_of_sight(chat) {
             return;
         }
         let title = self.agents_workspace_tab_display_title(chat);

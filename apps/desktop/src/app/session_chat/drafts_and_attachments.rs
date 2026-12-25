@@ -921,6 +921,9 @@ impl GhostexGpuiApp {
             .native_chat_view_for_shell_session(session_id)
             .filter(|view| view.read(cx).composer_ready);
         match view {
+            Some(view) if self.island_out_of_sight(session_id) => {
+                view.update(cx, |view, cx| view.append_prompt_without_focus(content, cx));
+            }
             Some(view) => view.update(cx, |view, cx| view.append_prompt(content, cx)),
             None => self.hold_for_session_chat_composer(session_id, content),
         }
@@ -950,7 +953,11 @@ impl GhostexGpuiApp {
             return;
         };
         if let Some(content) = self.pending_session_chat_composer_insert.remove(&key) {
-            view.update(cx, |view, cx| view.append_prompt(&content, cx));
+            let elsewhere = self.island_without_keyboard(session_id);
+            view.update(cx, |view, cx| match elsewhere {
+                true => view.append_prompt_without_focus(&content, cx),
+                false => view.append_prompt(&content, cx),
+            });
             self.help_chat_timing_tab_step(
                 session_id,
                 "draftInComposer",
