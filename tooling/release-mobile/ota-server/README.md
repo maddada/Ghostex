@@ -64,7 +64,13 @@ Settings › Updates on the phone shows the running version and the app build it
 
 ## When an update is bad
 
-Run these from the repo root with `GHOSTEX_OTA_SIGNING_KEY_FILE` (or `GHOSTEX_OTA_SIGNING_KEY`) and `GHOSTEX_OTA_UPLOAD_TOKEN` set:
+From any computer, without the signing key: roll the runtime version back with the "Roll back a mobile over-the-air update" workflow (`-f dry_run=true` signs and checks but changes nothing).
+
+```sh
+gh workflow run release-mobile-ota-rollback.yml --repo maddada/Ghostex --ref main -f platform=android -f runtime=<rv>
+```
+
+With the key: run these from the repo root with `GHOSTEX_OTA_SIGNING_KEY_FILE` (or `GHOSTEX_OTA_SIGNING_KEY`) and `GHOSTEX_OTA_UPLOAD_TOKEN` set:
 
 ```sh
 # Android has two runtimes, the direct download's and the Google Play app's: a bad update needs both.
