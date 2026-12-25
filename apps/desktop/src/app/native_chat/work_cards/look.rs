@@ -247,6 +247,8 @@ pub(in crate::app::native_chat) fn dock_row_mark(
         };
     let color = if row[RECENT_ROW_FLAG] == true {
         p.card_muted
+    } else if text(row, "kind") == "secret" {
+        super::secret_lock_color(p.light).unwrap_or(color)
     } else {
         color
     };

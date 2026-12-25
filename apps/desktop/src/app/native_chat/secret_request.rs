@@ -851,7 +851,12 @@ impl NativeChatView {
             ToneCardParts {
                 look,
                 title: label,
-                detail: text(card, "title"),
+                // In Catch up, whose line above says who asks, and whose bar has the Reply.
+                detail: if reply {
+                    text(card, "title")
+                } else {
+                    String::new()
+                },
                 trailing: trailing.into_iter().collect(),
                 body,
                 footer_start,
