@@ -260,13 +260,15 @@ impl GhostexGpuiApp {
             return;
         };
         let opened = OPENED_ON.with(|opened| opened.borrow().clone());
-        if opened.is_some_and(|opened| opened != wanted) {
-            self.remove_project_workarea_runtime_cef_surface(slot, cx);
-            self.parked_project_workarea_surfaces
-                .retain(|parked| parked.slot_key != slot);
-            OPENED_ON.with(|opened| *opened.borrow_mut() = None);
-        }
-        self.ensure_project_workarea_runtime_cef_surfaces_for_current_context(cx);
+        self.in_web_place(WebPlace::Codex, cx, |this, cx| {
+            if opened.is_some_and(|opened| opened != wanted) {
+                this.remove_project_workarea_runtime_cef_surface(slot, cx);
+                this.parked_project_workarea_surfaces
+                    .retain(|parked| parked.slot_key != slot);
+                OPENED_ON.with(|opened| *opened.borrow_mut() = None);
+            }
+            this.ensure_project_workarea_runtime_cef_surfaces_for_current_context(cx);
+        });
     }
 
     /// A row of the bar's account menu.
@@ -286,10 +288,8 @@ impl GhostexGpuiApp {
         let Some(profile) = OPENED_ON.with(|opened| opened.borrow().clone()) else {
             return;
         };
-        let slot = ProjectWorkareaCefSurfaceSlotKey::Extension(WebPlace::Codex.view_id());
         let Some(surface) = self
-            .project_workarea_runtime_cef_surfaces
-            .get(&slot)
+            .web_place_page(WebPlace::Codex)
             .map(|entry| entry.surface.clone())
         else {
             return;

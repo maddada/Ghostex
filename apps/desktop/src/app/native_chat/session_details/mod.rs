@@ -12,7 +12,7 @@
 //!
 //! CDXC:SessionDetails 2026-11-20 DECISION:
 //! User, of the details opening as a dropdown while Work opened pinned beside the chat: make both "behave the same way, using the Work panel's logic: shown on the right of the session, with the same width rules". The panel is the Work panel's width (380) and docks by its rule (`side_panel_fits`: the chat keeps 620 beside it), so at any width both dock or both float; opening one while the other is docked swaps them in place without a slide. Supersedes docking from the chat's 1,070px breakpoint at 292 wide. The Overview and Limits areas scroll together (the 2026-11-22 decision at `TABS` in gx-chat-core `session_details/document.rs` replaced the tabs).
-//! SEE-ALSO: apps/desktop/src/app/render/workarea_header/session_details_button.rs (the button), apps/gpui-web/src/shell.rs (the web header's button).
+//! SEE-ALSO: apps/desktop/src/app/render/workarea_header/session_details_button.rs (the button), apps/gpui-web/src/app/web_host/header.rs (the web header's button).
 
 mod cards;
 mod choices;

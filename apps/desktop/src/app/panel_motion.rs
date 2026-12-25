@@ -172,7 +172,7 @@ impl GhostexGpuiApp {
             let turns = self.panel_motion.sidebar.turns(open) && !still;
             let extent = if open { open_extent } else { closed_extent };
             let side = stage.update(cx, |stage, _| stage.sidebar_is(extent, turns));
-            if !still && self.islands_inbox().is_none() {
+            if !still && !self.islands_covered() {
                 self.panel_motion
                     .sidebar
                     .follow(open, open_extent, closed_extent, side);

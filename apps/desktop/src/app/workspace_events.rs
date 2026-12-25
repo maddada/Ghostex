@@ -38,6 +38,7 @@ impl GhostexGpuiApp {
         &self,
         slot_key: ProjectWorkareaCefSurfaceSlotKey,
         page: ProjectWorkareaRealRuntimeUrl,
+        loaded: std::sync::Arc<std::sync::atomic::AtomicBool>,
         cx: &mut gpui::Context<Self>,
     ) -> cef::ProjectWorkareaBridgeEventHandler {
         let app = cx.entity().downgrade();
@@ -46,14 +47,17 @@ impl GhostexGpuiApp {
 
         Rc::new(move |event: cef::ProjectWorkareaBridgeEvent| {
             let app = app.clone();
-            let page = page.clone();
+            let (page, loaded) = (page.clone(), loaded.clone());
             let mut async_cx = async_cx.clone();
             foreground
                 .spawn(async move {
                     let _ = app.update_in(&mut async_cx, |this, window, cx| {
-                        this.receive_project_workarea_bridge_event(
-                            slot_key, page, event, window, cx,
-                        );
+                        let pane = this.view_scope_of_page(slot_key, &loaded);
+                        this.in_view_scope(pane.as_ref(), |this| {
+                            this.receive_project_workarea_bridge_event(
+                                slot_key, page, event, window, cx,
+                            );
+                        });
                     });
                 })
                 .detach();
@@ -328,6 +332,7 @@ impl GhostexGpuiApp {
                     })
                     .map(|parked| &parked.owned)
             })
+            .or_else(|| self.island_view_page_at(slot_key, page))
             .map(|owned| owned.surface.clone());
         let Some(surface) = surface else {
             return;

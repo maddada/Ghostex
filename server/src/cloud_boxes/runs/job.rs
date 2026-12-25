@@ -7,6 +7,7 @@ use std::path::{Component, Path};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
+use ghostex_gx_cloud::run_files::holds_a_key;
 use ghostex_gx_protocol::cloud_box::CloudBoxState;
 
 use super::remote::{checksum, JobState, Remote};
@@ -104,6 +105,16 @@ pub(super) fn begin(state: &AppState, cwd: &str, mut run: Run) -> Answer<Run> {
     let project = project::of_folder(cwd)?;
     if project::is_security_work(&project) {
         return Err(project::SECURITY_WORK.to_string());
+    }
+    let look = run
+        .look
+        .iter()
+        .flat_map(|look| look.url.iter().chain(&look.steps));
+    if std::iter::once(&run.command)
+        .chain(look)
+        .any(|text| holds_a_key(text.as_bytes()))
+    {
+        return Err("Nothing was sent: the command holds what looks like a real key, and keys stay on this computer.".to_string());
     }
     if run.command.len() > MAX_COMMAND_BYTES {
         return Err(

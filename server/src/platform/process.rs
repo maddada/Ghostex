@@ -610,7 +610,7 @@ pub(crate) fn running_image_superseded() -> bool {
 }
 
 /// The volume and file id of one file, the same through every hard link, symlink and spelling of its path.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "macos", test))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct FileIdentity {
     volume: u64,
@@ -655,6 +655,61 @@ fn windows_file_identity(path: &std::path::Path) -> Option<FileIdentity> {
 pub(crate) fn running_image_superseded() -> bool {
     std::fs::read_link("/proc/self/exe")
         .is_ok_and(|path| path.to_string_lossy().ends_with(" (deleted)"))
+}
+
+/// CDXC:ServerDaemon 2026-12-25 WHY:
+/// On 2026-12-24 a local install stopped gxserver, something started it again before the new files were copied, and `build-identity.json` was already the new one when it read it: the old program reported the new identity, so the app, the next start and the health check all kept it, without its two new migrations. macOS had no such check. The file mapped as this program is compared with the one at its path, like Windows above, so the daemon reports a superseded identity and the app restarts it on the installed one.
+/// SEE-ALSO: `runs_installed_file` in tooling/xtask/src/gxserver.rs, the same comparison from outside, for a gxserver that cannot tell yet.
+#[cfg(target_os = "macos")]
+pub(crate) fn running_image_superseded() -> bool {
+    // Never changes while this process runs.
+    static RUNNING: std::sync::OnceLock<Option<FileIdentity>> = std::sync::OnceLock::new();
+    let Some(running) = RUNNING.get_or_init(macos_running_image) else {
+        return false;
+    };
+    let installed = std::env::current_exe().and_then(std::fs::metadata);
+    // A path that cannot be read is mid-refresh, which is no proof; the next check decides.
+    installed.is_ok_and(|installed| {
+        use std::os::unix::fs::MetadataExt;
+        *running
+            != FileIdentity {
+                // The kernel's 32-bit device number, sign-extended by `dev`.
+                volume: u64::from(installed.dev() as u32),
+                file: installed.ino(),
+            }
+    })
+}
+
+/// The file this program is mapped from, which stays the old one after another took its path.
+#[cfg(target_os = "macos")]
+fn macos_running_image() -> Option<FileIdentity> {
+    /// `struct proc_regionwithpathinfo`, of which libc only has the second half.
+    #[repr(C)]
+    struct RegionWithPath {
+        /// `struct proc_regioninfo`: 96 bytes, aligned to 8.
+        region: [u64; 12],
+        path: libc::vnode_info_path,
+    }
+    /// <sys/proc_info.h>; the libc version here doesn't have it.
+    const PROC_PIDREGIONPATHINFO: libc::c_int = 8;
+    let mut info: RegionWithPath = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<RegionWithPath>() as libc::c_int;
+    // Any address inside this program names the file it is mapped from.
+    let address = running_image_superseded as *const () as u64;
+    let written = unsafe {
+        libc::proc_pidinfo(
+            std::process::id() as libc::c_int,
+            PROC_PIDREGIONPATHINFO,
+            address,
+            (&mut info as *mut RegionWithPath).cast(),
+            size,
+        )
+    };
+    let stat = &info.path.vip_vi.vi_stat;
+    (written == size && stat.vst_ino != 0).then(|| FileIdentity {
+        volume: u64::from(stat.vst_dev),
+        file: stat.vst_ino,
+    })
 }
 
 /// CDXC:RemoteMachines 2026-09-14 WHY:

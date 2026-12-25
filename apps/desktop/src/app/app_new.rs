@@ -233,6 +233,8 @@ impl GhostexGpuiApp {
                 titlebar_notification_bell_bounds: Rc::new(std::cell::Cell::new(None)),
                 titlebar_git_menu_state: None,
                 titlebar_actions_snapshot: Vec::new(),
+                titlebar_actions_project: None,
+                titlebar_actions_seen: HashMap::new(),
                 titlebar_actions_refresh_in_flight: false,
                 project_views: crate::app::project_views::ProjectViews::default(),
                 parked_project_workarea_surfaces: Vec::new(),

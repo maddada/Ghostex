@@ -1,0 +1,421 @@
+//! `/api/meshChangeRequests`: a paired phone reads who is in the mesh and asks for one change.
+//!
+//! CDXC:RemotePairing 2026-12-25 DECISION:
+//! User, asked what a phone may do with the mesh: "The phone asks, a computer approves". What they
+//! were promised: "You flip the switch on the phone. The change waits until you press Approve in
+//! Ghostex on one of your computers. The phone never gets the power itself, but you need to be at
+//! a computer."
+//!
+//! CDXC:RemotePairing 2026-12-25 WHY:
+//! So an ask is only words here: it changes nothing, holds no record and can't be turned into one
+//! by gxserver, which has no key that counts. The app that approves it writes and signs the record
+//! itself, as for a click in Devices, and hands it to `/api/computerMesh` with the ask's id. That
+//! is taken only if it does exactly what the card said, on the same mesh the phone saw.
+//! SEE-ALSO: apps/desktop/src/app/native_sidebar/device_checks/mesh_asked.rs, the phone's
+//! src/screens/machine-form/MeshPage.tsx, ai/computer-mesh.md.
+use super::{file, mesh, now_ms, start, State, BROKEN};
+use crate::{
+    connected_computers::registry,
+    paths::GxserverPaths,
+    remote_access::{PairedDeviceStatus, RemotePairingRepository},
+    security::{self, ActionRequest, ApprovalRequest, Principal, SecurityEvent, SecurityState},
+};
+use anyhow::{anyhow, bail, ensure, Context, Result};
+use ghostex_gx_protocol::approval::{ApprovalStatus, MeshChange, MeshChangeKind, SensitiveAction};
+use ghostex_pair_route::mesh::{Access, Listed, Mesh, NEW_MEMBER_ACCESS_ON};
+use serde_json::{json, Value};
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::{atomic::Ordering, Mutex},
+};
+
+pub(crate) const ENDPOINT: &str = "/api/meshChangeRequests";
+
+const PHONES_ONLY: &str = "Only a paired phone can ask for this.";
+const UPDATE: &str = "Update Ghostex on this computer to use this.";
+const NO_MESH: &str = "Add your computers to a mesh in Ghostex on a computer first.";
+const CHANGED: &str = "Your mesh just changed. Check it and ask again.";
+const ON_A_COMPUTER: &str = "Do this in Ghostex on a computer: Settings › Devices.";
+const ONE_AT_A_TIME: &str =
+    "Another change still waits for your approval. Cancel it, or answer it on a computer.";
+const TOO_MANY: &str = "You asked for many changes in a short time. Try again in a few minutes.";
+const NOT_ASKED: &str = "This isn’t the change the phone asked for. Nothing was changed.";
+
+/// Why an ask ended before anyone answered, as the security log says it.
+const CANCELLED: &str = "the phone cancelled it";
+const MESH_CHANGED: &str = "the mesh changed";
+const PHONE_REMOVED: &str = "the phone isn't paired any more";
+
+/// How many asks one phone may make in [`ASKS_WITHIN_MS`], so it can't keep putting up cards.
+const ASKS: usize = 5;
+const ASKS_WITHIN_MS: u64 = 10 * 60 * 1000;
+
+/// The name of the phone `caller` is, while it is paired here with a token of its own. Nobody else
+/// may read or ask: not the token file, an agent, another computer or the app itself.
+fn phone(paths: &GxserverPaths, caller: &Principal) -> Result<Option<String>> {
+    let Principal::Device { device_id } = caller else {
+        return Ok(None);
+    };
+    let db = crate::storage::open_gxserver_database(paths)?;
+    Ok(RemotePairingRepository::new(&db)
+        .find_device(device_id)?
+        .filter(|device| {
+            device.status == PairedDeviceStatus::Paired
+                && device.api_token_hash.is_some()
+                && matches!(device.platform.as_str(), "ios" | "android")
+        })
+        .map(|device| device.name))
+}
+
+pub(crate) fn requests(
+    paths: &GxserverPaths,
+    security: &SecurityState,
+    server_id: &str,
+    caller: &Principal,
+    params: &Value,
+) -> Result<Value> {
+    let phone = phone(paths, caller)?.context(PHONES_ONLY)?;
+    ensure!(params["version"] == 1, UPDATE);
+    if BROKEN.load(Ordering::SeqCst) && mesh().is_none() {
+        bail!(ON_A_COMPUTER);
+    }
+    start(paths, server_id)?;
+    end_stale(paths, security);
+    // Before the mesh's lock: the registry asks the mesh.
+    let connected: Vec<(String, String)> = registry::list()
+        .into_iter()
+        .filter(|computer| computer.server_id != server_id)
+        .map(|computer| (computer.server_id, computer.name))
+        .collect();
+    match params["action"].as_str().unwrap_or_default() {
+        "read" => {}
+        "ask" => ask(security, caller, &phone, &connected, params)?,
+        "cancel" => {
+            let id = params["id"].as_str().unwrap_or_default();
+            let ended = security.approvals.withdraw_for_mesh(
+                id,
+                Some(caller),
+                CANCELLED,
+                security::now_ms(),
+            );
+            if let Some(request) = ended {
+                withdrawn(security, request, CANCELLED);
+            }
+        }
+        _ => bail!(UPDATE),
+    }
+    let last = security.approvals.last_for_mesh(caller, security::now_ms());
+    let guard = mesh();
+    Ok(view(guard.as_ref().context(UPDATE)?, &connected, last))
+}
+
+/// What the phone shows: names and switches, never keys, addresses or records.
+fn view(
+    state: &State,
+    connected: &[(String, String)],
+    last: Option<(ApprovalRequest, Option<String>)>,
+) -> Value {
+    let mut computers = vec![];
+    let mut can_add = vec![];
+    if let Some((mesh, view)) = state.mesh().zip(state.view.as_ref()) {
+        let mut members: Vec<&Listed> = mesh.members().iter().collect();
+        // The computer the phone is looking at first, then by name.
+        members.sort_by_key(|m| (m.id != view.me, m.member.end.name.to_lowercase()));
+        for m in members {
+            let here = m.id == view.me;
+            computers.push(json!({
+                "id":m.id, "name":m.member.end.name, "here":here,
+                "on":m.access == Access::On,
+                "online":here || state.online(&m.id),
+                // Only its own app can turn it on again.
+                "offByItself":m.off_by_itself && !here,
+            }));
+        }
+        can_add = connected
+            .iter()
+            .filter(|(id, _)| mesh.members().iter().all(|m| m.member.end.server_id != *id))
+            .map(|(id, name)| json!({"serverId":id,"name":name}))
+            .collect();
+    }
+    json!({
+        "version":1,
+        "name":super::super::this_computer_name(),
+        "meshVersion":state.mesh().map(|mesh| hex::encode(mesh.version())),
+        "computers":computers, "canAdd":can_add,
+        "request":last.map(|(request, ended)| about(&request, ended.as_deref())),
+    })
+}
+
+fn about(request: &ApprovalRequest, ended: Option<&str>) -> Value {
+    let status = match (&request.status, ended) {
+        (ApprovalStatus::Pending, _) => "waiting",
+        (ApprovalStatus::Approved | ApprovalStatus::Consumed, _) => "approved",
+        (ApprovalStatus::Denied, _) => "declined",
+        (_, Some(CANCELLED)) => "cancelled",
+        (_, Some(MESH_CHANGED)) => "changed",
+        _ => "expired",
+    };
+    let asked = request.mesh_change.as_ref();
+    json!({
+        "id":request.id, "status":status,
+        "change":asked.map(|a| a.change.as_str()),
+        "name":asked.map(|a| &a.name),
+        "computer":asked.and_then(|a| a.member.as_ref()),
+        "serverId":asked.map(|a| &a.server_id),
+        "on":asked.and_then(|a| a.on),
+        "expiresAtMs":request.expires_at_ms,
+    })
+}
+
+fn ask(
+    security: &SecurityState,
+    caller: &Principal,
+    phone: &str,
+    connected: &[(String, String)],
+    params: &Value,
+) -> Result<()> {
+    let now = security::now_ms();
+    // Held until the ask is made, so it is about this mesh and one phone has one at a time.
+    let guard = mesh();
+    let state = guard.as_ref().context(UPDATE)?;
+    let mesh = state.mesh().context(NO_MESH)?;
+    let version = hex::encode(mesh.version());
+    ensure!(params["meshVersion"] == version, CHANGED);
+    ensure!(!mesh.crowded() && !mesh.full(), ON_A_COMPUTER);
+    let me = state.view.as_ref().map(|view| view.me.as_str());
+    let change = |change, member: &Listed, on| MeshChange {
+        phone: phone.to_owned(),
+        change,
+        server_id: member.member.end.server_id.clone(),
+        name: member.member.end.name.clone(),
+        member: Some(member.id.clone()),
+        on,
+        mesh: mesh.id().to_owned(),
+        version: version.clone(),
+    };
+    let member = || {
+        mesh.member(params["computer"].as_str().unwrap_or_default())
+            .filter(|m| !m.doubled)
+            .context(CHANGED)
+    };
+    let asked = match params["change"].as_str().unwrap_or_default() {
+        "access" => {
+            let (member, on) = (member()?, params["on"].as_bool().context(UPDATE)?);
+            ensure!((member.access == Access::On) != on, CHANGED);
+            ensure!(
+                !on || !member.off_by_itself || me == Some(member.id.as_str()),
+                "{} turned its own Agent access off. Turn it on there.",
+                member.member.end.name
+            );
+            change(MeshChangeKind::Access, member, Some(on))
+        }
+        "remove" => {
+            let member = member()?;
+            // It would have to leave by its own word, which also ends what it turned on.
+            ensure!(me != Some(member.id.as_str()), ON_A_COMPUTER);
+            change(MeshChangeKind::Remove, member, None)
+        }
+        "add" => {
+            let (server_id, name) = connected
+                .iter()
+                .find(|(id, _)| params["serverId"] == *id)
+                .context(CHANGED)?;
+            let members = mesh.members();
+            ensure!(
+                members.iter().all(|m| m.member.end.server_id != *server_id),
+                CHANGED
+            );
+            MeshChange {
+                phone: phone.to_owned(),
+                change: MeshChangeKind::Add,
+                server_id: server_id.clone(),
+                name: name.clone(),
+                member: None,
+                // One that was taken out before comes back shut, as nobody said otherwise.
+                on: Some(NEW_MEMBER_ACCESS_ON && !mesh.was_removed(server_id)),
+                mesh: mesh.id().to_owned(),
+                version,
+            }
+        }
+        _ => bail!(UPDATE),
+    };
+    let waiting = security.approvals.waiting_for_mesh(now);
+    ensure!(waiting.iter().all(|(_, by)| by != caller), ONE_AT_A_TIME);
+    ensure!(may_ask(caller, now), TOO_MANY);
+    let action = ActionRequest::new(SensitiveAction::MeshChange, summary(&asked))
+        .target(asked.server_id.clone())
+        .detail(format!("The phone {phone} asked for this."))
+        .mesh_change(asked);
+    let request = security
+        .open_request(caller, security::requester_for(caller, phone), &action, now)
+        .request;
+    crate::audit::record(
+        crate::audit::Action::from_approval(&request),
+        crate::audit::Actor::from(caller),
+        crate::audit::Outcome::Pending,
+        Some(crate::audit::ApprovalRef::from(&request)),
+    );
+    Ok(())
+}
+
+/// One line for the security log and for apps that don't know this kind of ask.
+fn summary(asked: &MeshChange) -> String {
+    let name = &asked.name;
+    match (&asked.change, asked.on) {
+        (MeshChangeKind::Add, _) => format!("Add {name} to your mesh"),
+        (MeshChangeKind::Remove, _) => format!("Remove {name} from your mesh"),
+        (_, Some(true)) => format!("Turn on Agent access for {name}"),
+        _ => format!("Turn off Agent access for {name}"),
+    }
+}
+
+fn may_ask(caller: &Principal, now: u64) -> bool {
+    static ASKED: Mutex<Option<HashMap<String, Vec<u64>>>> = Mutex::new(None);
+    let Principal::Device { device_id } = caller else {
+        return false;
+    };
+    let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
+    let asked = asked.get_or_insert_with(HashMap::new);
+    asked.retain(|_, times| {
+        times.retain(|at| now.saturating_sub(*at) < ASKS_WITHIN_MS);
+        !times.is_empty()
+    });
+    let times = asked.entry(device_id.clone()).or_default();
+    let free = times.len() < ASKS;
+    if free {
+        times.push(now);
+    }
+    free
+}
+
+/// Ends the asks that can't be approved any more: the mesh is another one now, or the phone isn't
+/// paired. Their cards close.
+pub(crate) fn end_stale(paths: &GxserverPaths, security: &SecurityState) {
+    let waiting = security.approvals.waiting_for_mesh(security::now_ms());
+    if waiting.is_empty() {
+        return;
+    }
+    let now = {
+        let guard = mesh();
+        // Not read yet: nothing is known about it.
+        if guard.is_none() && file(paths).is_file() {
+            return;
+        }
+        guard.as_ref().and_then(State::mesh).map(named)
+    };
+    for (request, by) in waiting {
+        let about = request.mesh_change.as_ref();
+        let why = if about.map(|a| (a.mesh.clone(), a.version.clone())) != now {
+            MESH_CHANGED
+        } else if matches!(phone(paths, &by), Ok(None)) {
+            PHONE_REMOVED
+        } else {
+            continue;
+        };
+        end(security, &request.id, why);
+    }
+}
+
+fn named(mesh: &Mesh) -> (String, String) {
+    (mesh.id().to_owned(), hex::encode(mesh.version()))
+}
+
+fn end(security: &SecurityState, id: &str, why: &str) {
+    let ended = security
+        .approvals
+        .withdraw_for_mesh(id, None, why, security::now_ms());
+    if let Some(request) = ended {
+        withdrawn(security, request, why);
+    }
+}
+
+fn withdrawn(security: &SecurityState, request: ApprovalRequest, why: &str) {
+    security.publish(SecurityEvent::ApprovalWithdrawn {
+        request,
+        why: why.to_owned(),
+    });
+}
+
+/// The owner's app signed the ask `id`: `after` is `before` with what it signed. Spends the ask, or
+/// says why not. Called under the mesh's lock, right before `after` counts.
+pub(super) fn approve(
+    paths: &GxserverPaths,
+    security: &SecurityState,
+    caller: &Principal,
+    id: &str,
+    before: &Mesh,
+    after: &Mesh,
+) -> Result<ApprovalRequest> {
+    let now = security::now_ms();
+    let request = security
+        .approvals
+        .read(id, caller, now)
+        .filter(|request| request.action == SensitiveAction::MeshChange)
+        .context(security::GONE_MESSAGE)?;
+    let asked = request.mesh_change.as_ref().context(NOT_ASKED)?;
+    if request.status == ApprovalStatus::Pending {
+        let by = Principal::Device {
+            device_id: request.requested_by.device_id.clone().unwrap_or_default(),
+        };
+        if (asked.mesh.clone(), asked.version.clone()) != named(before) {
+            end(security, id, MESH_CHANGED);
+            bail!("Your mesh changed after the phone asked. Ask again from the phone.");
+        }
+        if phone(paths, &by)?.is_none() {
+            end(security, id, PHONE_REMOVED);
+            bail!("That phone isn’t paired with this computer any more.");
+        }
+        ensure!(does_only(before, after, asked), NOT_ASKED);
+    }
+    security
+        .approvals
+        .spend_mesh(&request, caller, now)
+        .map_err(|error| anyhow!(error.to_string()))
+}
+
+/// Whether going from `before` to `after` is `asked` and nothing besides.
+fn does_only(before: &Mesh, after: &Mesh, asked: &MeshChange) -> bool {
+    type Side = (Access, bool, bool);
+    let sides = |mesh: &Mesh| -> BTreeMap<String, Side> {
+        let side = |m: &Listed| (m.id.clone(), (m.access, m.off_by_itself, m.doubled));
+        mesh.members().iter().map(side).collect()
+    };
+    let (mut was, mut is) = (sides(before), sides(after));
+    let hub_stays = before.hub() == after.hub();
+    let on = |side: Option<Side>| side.map(|(access, ..)| access == Access::On);
+    match (&asked.change, asked.member.as_deref()) {
+        (MeshChangeKind::Access, Some(id)) => {
+            was.remove(id).is_some()
+                && asked.on.is_some()
+                && on(is.remove(id)) == asked.on
+                && was == is
+                && hub_stays
+        }
+        (MeshChangeKind::Remove, Some(id)) => {
+            was.remove(id).is_some() && was == is && (hub_stays || before.hub() == id)
+        }
+        (MeshChangeKind::Add, None) => {
+            let mut new = after
+                .members()
+                .iter()
+                .filter(|m| before.member(&m.id).is_none());
+            let (Some(new), None) = (new.next(), new.next()) else {
+                return false;
+            };
+            new.member.end.server_id == asked.server_id
+                && asked.on.is_some()
+                && on(is.remove(&new.id)) == asked.on
+                && was == is
+                && hub_stays
+        }
+        _ => false,
+    }
+}
+
+impl State {
+    fn online(&self, id: &str) -> bool {
+        let now = now_ms();
+        let heard = self.heard.get(id);
+        heard.is_some_and(|h| (0..=super::manage::ONLINE_MS).contains(&(now - h.at_ms)))
+    }
+}

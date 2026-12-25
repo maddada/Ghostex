@@ -1,0 +1,157 @@
+//! Approve on the card of a phone's ask to change the mesh.
+//!
+//! CDXC:RemotePairing 2026-12-25 DECISION:
+//! User: "The phone asks, a computer approves". The phone never gets the power itself.
+//!
+//! CDXC:RemotePairing 2026-12-25 WHY:
+//! The card's words came from a gxserver, which may not decide the mesh. So this reads the change
+//! off the card, holds it against the records this app checked itself, and signs the same record a
+//! click in Devices would. The gxserver the phone asked takes it only for that ask, once.
+//! SEE-ALSO: server/src/connected_computers/mesh/requests.rs.
+use super::mesh::{Candidate, Card, Change, Operation, look};
+use crate::GhostexGpuiApp;
+use crate::app::{
+    helpers::gpui_remote_machine_name_from_settings, model::GpuiRemoteGxserverRequestTarget,
+    remote_conn::connected_computers::gpui_remote_machine_server_id,
+};
+use ghostex_gx_protocol::approval::{ApprovalRequest, MeshChange, MeshChangeKind};
+
+const NOT_HERE: &str = "This computer can’t change your mesh. Check Settings › Devices.";
+const MOVED_ON: &str = "Your mesh changed after the phone asked. Ask again from the phone.";
+const SHARED: &str =
+    "Someone is using this computer’s screen from another device. Stop sharing it, then approve.";
+
+/// A card's ask, with what only the app knows about the computers in it.
+pub(crate) struct AskedMeshChange {
+    id: String,
+    asked: Option<MeshChange>,
+    /// The computer the phone asked, when it isn't this one.
+    machine: Option<GpuiRemoteGxserverRequestTarget>,
+    /// This app's connections, by server id.
+    connected: Vec<(String, GpuiRemoteGxserverRequestTarget)>,
+    /// What the system prompt says, when Approve asks for Touch ID or the password first.
+    prompt: Option<String>,
+    shared: bool,
+}
+
+impl GhostexGpuiApp {
+    pub(crate) fn asked_mesh_change(
+        &self,
+        request: &ApprovalRequest,
+        machine: Option<GpuiRemoteGxserverRequestTarget>,
+        prompt: Option<String>,
+    ) -> AskedMeshChange {
+        AskedMeshChange {
+            id: request.id.clone(),
+            asked: request.mesh_change.clone(),
+            machine,
+            connected: self.collect_pair_remote_targets(),
+            prompt,
+            shared: crate::app::remote_screen_state::this_screen_is_viewed(),
+        }
+    }
+}
+
+impl AskedMeshChange {
+    pub(crate) async fn approve(self, executor: &gpui::BackgroundExecutor) -> Result<(), String> {
+        // The phone that asked could be the one pressing Approve, through this screen.
+        if self.shared {
+            return Err(SHARED.into());
+        }
+        let asked = self.asked.ok_or(NOT_HERE)?;
+        let shown = look(executor, false).await?;
+        let mesh = shown.mesh.clone().ok_or(NOT_HERE)?;
+        if mesh.id() != asked.mesh {
+            return Err(NOT_HERE.into());
+        }
+        if hex::encode(mesh.version()) != asked.version {
+            return Err(if self.machine.is_some() {
+                // The two copies may only need a moment to agree.
+                "Your mesh just changed. Try again in a minute, or ask again from the phone.".into()
+            } else {
+                MOVED_ON.into()
+            });
+        }
+        let (server, name): (String, String) = match &self.machine {
+            None => (shown.server().to_owned(), "this computer".into()),
+            Some(target) => (
+                gpui_remote_machine_server_id(&target.machine_id).ok_or(NOT_HERE)?,
+                gpui_remote_machine_name_from_settings(&target.machine_id)
+                    .unwrap_or_else(|| "that computer".into()),
+            ),
+        };
+        if mesh
+            .members()
+            .iter()
+            .all(|m| m.member.end.server_id != server)
+        {
+            return Err(NOT_HERE.into());
+        }
+        let me = shown.me().ok_or(NOT_HERE)?.id.clone();
+        let member = || {
+            mesh.member(asked.member.as_deref()?).filter(|m| {
+                m.member.end.server_id == asked.server_id && m.member.end.name == asked.name
+            })
+        };
+        let op = match (&asked.change, asked.on) {
+            (MeshChangeKind::Access, Some(on)) => {
+                Operation::Access(member().ok_or(MOVED_ON)?.id.clone(), on)
+            }
+            (MeshChangeKind::Remove, None) => {
+                let gone = member().ok_or(MOVED_ON)?.id.clone();
+                if gone == me {
+                    return Err(format!(
+                        "This would take this computer out. Approve it in Ghostex on {name}."
+                    ));
+                }
+                Operation::Remove(gone)
+            }
+            (MeshChangeKind::Add, Some(on)) => {
+                Operation::Add(candidate(&asked, self.connected)?, on)
+            }
+            _ => return Err(NOT_HERE.into()),
+        };
+        let mut change = Change::new(shown, executor, false).await?;
+        change.card = Some(Card {
+            target: self.machine,
+            name,
+            server,
+            id: self.id,
+        });
+        change.mine().await?;
+        if let Some(reason) = self.prompt {
+            executor
+                .spawn(async move { ghostex_owner_keys::confirm_presence(&reason) })
+                .await
+                .map_err(|error| error.to_string())?;
+        }
+        change.run(op).await.map(drop)
+    }
+}
+
+/// The computer to add as this app knows it: gxserver only named it.
+fn candidate(
+    asked: &MeshChange,
+    connected: Vec<(String, GpuiRemoteGxserverRequestTarget)>,
+) -> Result<Candidate, String> {
+    let mut found = connected
+        .into_iter()
+        .filter(|(server, _)| *server == asked.server_id)
+        .peekable();
+    if found.peek().is_none() {
+        return Err(format!(
+            "{} isn’t connected to this computer. Connect it, then approve.",
+            asked.name
+        ));
+    }
+    let named = found.find(|(_, target)| {
+        gpui_remote_machine_name_from_settings(&target.machine_id).as_ref() == Some(&asked.name)
+    });
+    let (server, target) =
+        named.ok_or("That computer has another name here. Add it in Settings › Devices.")?;
+    Ok(Candidate {
+        server,
+        name: asked.name.clone(),
+        target: Some(target),
+    })
+}

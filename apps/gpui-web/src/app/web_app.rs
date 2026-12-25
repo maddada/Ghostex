@@ -30,6 +30,15 @@ pub(crate) struct GhostexGpuiApp {
     pub(crate) swipe_keys: crate::app::swipe_keys::SwipeKeys,
     pub(crate) gx_store: crate::app::gx_store::GxStoreHost,
     pub(crate) sidebar_width: f32,
+    /// The page's draggable dividers (`web_host/resize.rs`).
+    pub(crate) web_resize: crate::app::web_host::resize::WebResize,
+    /// The header's arrows and reveal button (`web_host/page_history.rs`).
+    pub(crate) page_history: crate::app::web_host::page_history::WebPageHistory,
+    pub(crate) navigation_history_state: crate::app::web_host::GpuiNavigationHistoryState,
+    pub(crate) sidebar_gxserver_presentation_focus_state:
+        crate::app::web_host::page_history::WebPresentationFocus,
+    /// The header's ⋯ menu (`web_host/header_menu.rs`).
+    pub(crate) header_menu: crate::app::web_host::header_menu::WebHeaderMenu,
     pub(crate) sidebar_collapsed: bool,
     /// The header's Session details button: each chat's choice for this page (the page has no
     /// settings file, so it starts closed), where it was painted (the floating card opens under
@@ -116,8 +125,10 @@ pub(crate) struct GhostexGpuiApp {
     pub(crate) native_kanban: crate::app::native_kanban::state::NativeKanbanState,
     /// Whether the Beads panel shows the Board now, so its poll runs only while it is seen.
     pub(crate) native_kanban_shown: bool,
-    /// The side chat drawn beside the chat (`web_host/side_chat.rs`), opened by `openSideChat`.
+    /// The side chat in the side panel's tab strip (`web_host/side_chat.rs`), opened by
+    /// `openSideChat`, and whether its tab is the one showing.
     pub(crate) side_chat_open: Option<ghostex_gx_core::SessionKey>,
+    pub(crate) side_chat_front: bool,
     /// Export's Reveal path; an export never lands on a page's disk, so it stays empty.
     pub(crate) pending_export_transcript_reveal_path: Option<String>,
     /// The agents a worktree or New Thread dialog offers (the HUD's `agents`).
@@ -159,7 +170,12 @@ impl GhostexGpuiApp {
             native_sidebar: NativeSidebarState::default(),
             swipe_keys: Default::default(),
             gx_store: Default::default(),
-            sidebar_width: 300.0,
+            sidebar_width: crate::app::web_host::resize::saved_sidebar_width(),
+            web_resize: crate::app::web_host::resize::WebResize::saved(),
+            page_history: Default::default(),
+            navigation_history_state: Default::default(),
+            sidebar_gxserver_presentation_focus_state: Default::default(),
+            header_menu: Default::default(),
             sidebar_collapsed: false,
             session_details_choices: Default::default(),
             session_details_button_bounds: Rc::default(),
@@ -195,6 +211,7 @@ impl GhostexGpuiApp {
             native_kanban: Default::default(),
             native_kanban_shown: false,
             side_chat_open: None,
+            side_chat_front: false,
             chat_presentations: HashMap::new(),
             terminals: HashMap::new(),
             show_terminal: false,

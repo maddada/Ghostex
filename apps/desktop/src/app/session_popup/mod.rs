@@ -502,7 +502,7 @@ impl GhostexGpuiApp {
             self.say_pages_stay_in_the_window(cx);
             return;
         }
-        if self.islands_on() && self.island_opens_in_classic(&key, cx) {
+        if self.islands_on() && self.islands_open_cloud_chat(&key, cx) {
             return;
         }
         if let Some(id) = self.session_popups.join_target() {

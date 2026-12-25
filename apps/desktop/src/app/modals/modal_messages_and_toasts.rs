@@ -404,6 +404,7 @@ impl GhostexGpuiApp {
         self.flush_shell_layout_state();
         self.stop_gpui_keep_awake_runtime();
         self.source_code_server_runtime.stop();
+        self.stop_other_code_runtimes(cx);
         // The process can exit after this hook without dropping the app, so `Drop for
         // GhostexGpuiApp` must not be the only place the tunnels' ssh children are stopped
         // (tunnel_registry.rs covers a quit that never reaches this hook). They close once the
