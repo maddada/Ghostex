@@ -133,6 +133,8 @@ pub(crate) mod pi_chat_channel;
 pub mod platform;
 pub mod presentation;
 pub mod previous_session_restore;
+#[cfg(target_os = "linux")]
+pub(crate) mod proc_snapshot_linux;
 pub(crate) mod program_status;
 pub mod project_docs;
 pub(crate) mod project_file;

@@ -29,7 +29,7 @@
 //! `coordinatorThreadsPatch: true` gets `coordinatorThreadsPatch` instead: the changed values only,
 //! by path, against the list this socket last carried for that chat, named by its `revision`. The
 //! chat core rebuilds the whole list (packages/gx-chat-core/src/session/thread_patch.rs) and
-//! subscribes again when a patch does not fit. Clients that do not ask (11.2.1 phones, the desktop)
+//! subscribes again when a patch does not fit. Clients that do not ask (e.g. 11.2.1 phones)
 //! get the whole list as before.
 
 use std::collections::HashMap;

@@ -43,6 +43,7 @@
 mod panes;
 mod render;
 mod saved;
+mod shortcuts;
 mod tabs;
 
 use std::collections::HashMap;

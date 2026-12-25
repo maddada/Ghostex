@@ -30,7 +30,8 @@ pub(crate) use card::{
 };
 pub(crate) use pressure::{read_pressure_level, PressureLevel};
 pub(crate) use processes::{
-    alive_members, signal_processes, snapshot_user_processes, supported, Member, StopSignal,
+    alive_members, signal_processes, snapshot_user_processes, snapshot_user_processes_fresh,
+    supported, Member, StopSignal,
 };
 pub(crate) use usage::{min_session_bytes, session_usage, ChildGroup, SessionUsage, Step};
 pub(crate) use words::*;

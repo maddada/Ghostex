@@ -61,8 +61,20 @@ const PUMP_PLACEHOLDER_DELAY_MS: i64 = i32::MAX as i64;
 /// preventing tight spin loops from starving GPUI's X11 event loop while keeping BeginFrame ->
 /// OnPaint round-trips sub-millisecond.
 const PUMP_IMMEDIATE_BACKOFF_DELAY_MS: i64 = 1;
-/// Matches GhostexGpuiCEFMessagePumpMaxTimerDelayMs in the macOS shim.
-const PUMP_MAX_TIMER_DELAY_MS: i64 = 1000 / 30;
+/// Safety cap while CEF is bootstrapping (`!context_initialized()`) or while at least one windowed
+/// X11 page is visible: Chromium's UI-thread X11 event source is glib-hosted and drained by
+/// `dispatch_pending_glib_main_context_sources()` (GPUI owns calloop privately without polling
+/// glib's X11 fd), so keep the historical 30 Hz cap to avoid added input lag on clicks, keys, and
+/// scrolls.
+const PUMP_ACTIVE_MAX_TIMER_DELAY_MS: i64 = 1000 / 30;
+/// Steady fallback safety cap while visible pages are all windowless (GPUI forwards all input and
+/// BeginFrames directly into Chromium, so no glib X11 polling is required; 1 Hz matching upstream
+/// OpenCode `AWAKE_IDLE_PUMP_DELAY` 866cfb0858).
+const PUMP_IDLE_MAX_TIMER_DELAY_MS: i64 = 1_000;
+/// Finite fallback safety cap when zero browser pages are visible (~0.03 Hz, matching upstream
+/// OpenCode `DORMANT_IDLE_PUMP_DELAY` 866cfb0858 and honoring CEF 158's periodic
+/// `do_message_loop_work` contract).
+const PUMP_DORMANT_MAX_TIMER_DELAY_MS: i64 = 30_000;
 
 /// Requested pump delays, sent from any thread by CEF's
 /// on_schedule_message_pump_work and consumed by the main-thread driver
@@ -179,10 +191,14 @@ pub(super) fn schedule_message_pump_work(delay_ms: i64) {
         if let Some(sender) = PUMP_SENDER.get() {
             let _ = sender.unbounded_send(());
         }
-    } else if delay_ms != PUMP_PLACEHOLDER_DELAY_MS {
-        // New real CEF work replaces the pending deadline. The host-owned
-        // placeholder never overwrites work already queued by Chromium.
-        *pending_delay_ms = delay_ms;
+    } else if delay_ms < PUMP_PLACEHOLDER_DELAY_MS {
+        // Keep the earliest real deadline while a dispatch wake is already queued so an immediate
+        // (`0`) wake from an IO/renderer thread is never overwritten by a later delayed timer.
+        if *pending_delay_ms >= PUMP_PLACEHOLDER_DELAY_MS {
+            *pending_delay_ms = delay_ms;
+        } else {
+            *pending_delay_ms = (*pending_delay_ms).min(delay_ms);
+        }
     }
 }
 
@@ -249,6 +265,29 @@ async fn drive_message_pump(
     }
 }
 
+/// CDXC:CefRuntime 2026-12-25 WHY:
+/// Clamping `PUMP_PLACEHOLDER_DELAY_MS` to 33 ms kept Linux CEF waking GPUI's main loop at 30 Hz
+/// forever once CEF initialized, even when all browser pages were hidden or idle (adapted from
+/// OpenCode commit 866cfb0858). When zero pages are visible the cap relaxes to 30 s; when only
+/// windowless pages are visible (GPUI forwards all input and BeginFrames directly into Chromium)
+/// it relaxes to 1 s. Visible windowed X11 pages still depend on
+/// `dispatch_pending_glib_main_context_sources()` to read Chromium's X11 connection because GPUI
+/// owns calloop privately without exposing glib fd integration, so they keep the 33 ms cap while
+/// pointer focus and scroll handoffs in `linux_x11_pointer_focus.rs` nudge the pump immediately.
+fn pump_max_timer_delay_ms() -> i64 {
+    if !super::shell::context_initialized() {
+        return PUMP_ACTIVE_MAX_TIMER_DELAY_MS;
+    }
+    let counts = super::shell::pump_page_counts();
+    if counts.visible == 0 {
+        PUMP_DORMANT_MAX_TIMER_DELAY_MS
+    } else if counts.visible_windowed > 0 {
+        PUMP_ACTIVE_MAX_TIMER_DELAY_MS
+    } else {
+        PUMP_IDLE_MAX_TIMER_DELAY_MS
+    }
+}
+
 fn on_schedule_message_pump_work(
     deadline: &mut Option<Instant>,
     delay_ms: i64,
@@ -259,15 +298,15 @@ fn on_schedule_message_pump_work(
         return;
     }
 
-    if delay_ms == PUMP_PLACEHOLDER_DELAY_MS && PUMP_WORK_PENDING.load(Ordering::SeqCst) {
+    if delay_ms >= PUMP_PLACEHOLDER_DELAY_MS && PUMP_WORK_PENDING.load(Ordering::SeqCst) {
         return;
     }
 
+    let now = Instant::now();
     PUMP_WORK_PENDING.store(false, Ordering::SeqCst);
     *deadline = None;
 
     if delay_ms <= 0 {
-        let now = Instant::now();
         if now.saturating_duration_since(*immediate_window_start) >= Duration::from_millis(1) {
             *immediate_window_start = now;
             *immediate_burst = 0;
@@ -283,9 +322,9 @@ fn on_schedule_message_pump_work(
     }
 
     *immediate_burst = 0;
-    let clamped_delay_ms = delay_ms.min(PUMP_MAX_TIMER_DELAY_MS);
+    let clamped_delay_ms = delay_ms.min(pump_max_timer_delay_ms());
     PUMP_WORK_PENDING.store(true, Ordering::SeqCst);
-    *deadline = Some(Instant::now() + Duration::from_millis(clamped_delay_ms as u64));
+    *deadline = Some(now + Duration::from_millis(clamped_delay_ms as u64));
 }
 
 fn run_scheduled_message_pump_work() {
@@ -1056,6 +1095,11 @@ pub(super) fn set_native_view_visible(native_view: *mut c_void, visible: bool) {
         let _ = connection.unmap_window(target);
     }
     let _ = connection.flush();
+    if visible && PUMP_INSTALLED.load(Ordering::SeqCst) {
+        // Mapping a windowed X11 host while the pump is sleeping on a dormant timer must wake
+        // immediately so `dispatch_pending_glib_main_context_sources()` drains MapNotify/Expose.
+        schedule_message_pump_work(0);
+    }
 }
 
 /// Not read on Linux: a Code window switch there waits out its fixed hold.
@@ -1170,6 +1214,9 @@ pub(super) fn focus_native_view(native_view: *mut c_void) -> bool {
     let (connection, _) = x11_connection();
     let _ = connection.set_input_focus(InputFocus::PARENT, window, x11rb::CURRENT_TIME);
     let _ = connection.flush();
+    if PUMP_INSTALLED.load(Ordering::SeqCst) {
+        schedule_message_pump_work(0);
+    }
     true
 }
 
