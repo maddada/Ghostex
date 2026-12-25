@@ -1120,7 +1120,7 @@ fn remove_popup_window(popup: AnyWindowHandle, cx: &mut Context<GhostexGpuiApp>)
 }
 
 /// `bounds` moved (not resized) so it sits inside `area` where it fits.
-fn clamp_into(bounds: Bounds<Pixels>, area: Bounds<Pixels>) -> Bounds<Pixels> {
+pub(crate) fn clamp_into(bounds: Bounds<Pixels>, area: Bounds<Pixels>) -> Bounds<Pixels> {
     let clamp = |origin: f32, length: f32, start: f32, span: f32| {
         if length >= span {
             start

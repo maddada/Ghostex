@@ -304,7 +304,7 @@ pub fn session_link_unanswered_notice(machine: Option<&str>) -> SessionLinkNotic
 pub fn session_link_restore_failed_notice() -> SessionLinkNotice {
     notice(
         "Couldn't restore this session",
-        "Find it in Quick Access > Sessions > Closed and open it from there.",
+        "Find it in Search > Chats > Closed and open it from there.",
     )
 }
 

@@ -51,15 +51,20 @@ fn is_older(error: &str) -> bool {
 
 /// Asks one computer and keeps what it says. No answer keeps its last reading, but not that it needs
 /// an update: it may be off now.
-async fn ask(state: Arc<AppState>, server_id: String, name: String) {
+async fn ask(state: Arc<AppState>, server_id: String, name: String, probe: bool) {
     let path = format!(
         "{}{}",
         crate::connected_computers::relay_base_url("", &server_id),
         super::READ_ENDPOINT
     );
+    let params = if probe {
+        json!({ "probe": true })
+    } else {
+        json!({})
+    };
     let answer = tokio::time::timeout(
         ANSWER_WITHIN,
-        crate::server::internal_rpc(&state, &path, json!({})),
+        crate::server::internal_rpc(&state, &path, params),
     )
     .await;
     let said = match answer {
@@ -86,7 +91,7 @@ async fn ask(state: Arc<AppState>, server_id: String, name: String) {
 /// Whether the computer answers now, an older Ghostex included.
 pub(crate) async fn answers(state: &Arc<AppState>, server_id: &str, name: &str) -> bool {
     let since = now_ms();
-    ask(state.clone(), server_id.to_string(), name.to_string()).await;
+    ask(state.clone(), server_id.to_string(), name.to_string(), true).await;
     heard()
         .get(server_id)
         .is_some_and(|heard| heard.at >= since)
@@ -100,6 +105,10 @@ async fn ask_all(state: &Arc<AppState>) {
         if computer.server_id == state.metadata.server_id
             || !computer.agent_access
             || computer.waiting_message().is_some()
+            || crate::connected_computers::relay_in_cooldown(
+                &computer.server_id,
+                super::READ_ENDPOINT,
+            )
         {
             continue;
         }
@@ -109,12 +118,15 @@ async fn ask_all(state: &Arc<AppState>) {
         {
             continue;
         }
-        asked.spawn(ask(state.clone(), computer.server_id, computer.name));
+        asked.spawn(ask(state.clone(), computer.server_id, computer.name, false));
     }
     while asked.join_next().await.is_some() {}
 }
 
 /// Asks one computer unless it said something in the last few seconds.
+///
+/// Called from the pre-start admission gate (`start.rs::relay_refusal`), so it probes even during
+/// background read cooldown to avoid stale or missing readings blocking or bypassing start rules.
 pub(super) async fn ask_if_old(state: &Arc<AppState>, server_id: &str) {
     let fresh = heard()
         .get(server_id)
@@ -125,6 +137,7 @@ pub(super) async fn ask_if_old(state: &Arc<AppState>, server_id: &str) {
             state.clone(),
             server_id.to_string(),
             name.unwrap_or_default(),
+            true,
         )
         .await;
     }

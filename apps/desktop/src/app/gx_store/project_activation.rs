@@ -135,7 +135,12 @@ impl GhostexGpuiApp {
             return true;
         }
         cx.spawn(async move |this, cx| {
-            let read = gx_rpc(remote, "/api/readPresentationSnapshot", json!({})).await;
+            let read = gx_rpc(
+                remote,
+                "/api/readPresentationSnapshot",
+                json!({ "probe": true }),
+            )
+            .await;
             // The answer is `{ snapshot }`, as the runtime's `fetchPresentationSnapshot` read it.
             let snapshot = read
                 .ok()

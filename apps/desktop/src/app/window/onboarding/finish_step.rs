@@ -216,8 +216,8 @@ impl GpuiOnboardingWindow {
 /// The three keys You're all set shows, by hotkey action (`OnboardingConfig::done_keys` holds their
 /// labels from the user's keymap, in this order).
 pub(crate) const KEYS: [(&str, &str); 3] = [
-    ("openCommandPalette", "Quick Access"),
-    ("openSessionSearchPalette", "Recent sessions"),
+    ("openSearch", "Search"),
+    ("openSessionSearchPalette", "Chats"),
     ("createAgentSession", "New chat"),
 ];
 

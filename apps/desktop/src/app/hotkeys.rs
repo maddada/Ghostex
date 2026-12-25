@@ -31,23 +31,15 @@ fn gpui_persisted_hotkey_value<'a>(
 }
 
 /*
-CDXC:Hotkeys 2026-08-22:
-Cmd-K clears the focused terminal, matching the `clear_screen` binding
-ghostty ships by default, so the terminal owns that chord outright and no
-configured command may take it over. This mirrors the reserved-chord list in
-packages/shared/ghostex-hotkeys.ts (deleted 2026-10-01): a chord persisted before the reservation falls
-back to its action's default, and the chord itself never registers a gpui
-binding. macOS only, because that is the only platform ghostty binds
-`clear_screen` on, and elsewhere "cmd+k" is how the shared model spells
-Ctrl+K. Written in gpui keystroke syntax so every shared-settings spelling
-normalizes onto it.
+CDXC:Hotkeys 2026-12-25 WHY:
+Cmd-K clears the focused terminal, matching the `clear_screen` binding ghostty ships by default, so no hotkey runs on it while a terminal has the keyboard, and it never registers a gpui binding in the terminal's key context. Everywhere else it is an ordinary chord and opens Search (CDXC:Hotkeys 2026-12-25 DECISION in packages/settings-catalog/src/hotkey_definitions.rs); until then it was reserved in the whole app. macOS only, because that is the only platform ghostty binds `clear_screen` on, and elsewhere "cmd+k" is how the shared model spells Ctrl+K. Written in gpui keystroke syntax so every shared-settings spelling normalizes onto it.
 */
-pub(crate) const GPUI_RESERVED_GHOSTEX_HOTKEY_KEYSTROKES: &[&str] = &["cmd-k"];
+const GPUI_TERMINAL_RESERVED_HOTKEY_KEYSTROKES: &[&str] = &["cmd-k"];
 
-pub(crate) fn gpui_hotkey_is_reserved(key: &str) -> bool {
+fn gpui_hotkey_is_reserved_in_terminal(key: &str) -> bool {
     cfg!(all(target_os = "macos", not(ghostex_web)))
         && gpui_keystroke_from_shared_hotkey(key).is_some_and(|keystroke| {
-            GPUI_RESERVED_GHOSTEX_HOTKEY_KEYSTROKES.contains(&keystroke.as_str())
+            GPUI_TERMINAL_RESERVED_HOTKEY_KEYSTROKES.contains(&keystroke.as_str())
         })
 }
 
@@ -56,7 +48,9 @@ pub(crate) fn gpui_migrated_hotkey_for_action<'a>(
     key: &'a str,
     default_key: &'a str,
 ) -> &'a str {
-    if gpui_hotkey_is_reserved(key) {
+    // Commands' first default, Cmd+K, is Search's now; mirrors retiredDefaultKeys in
+    // packages/settings-catalog/src/hotkey_definitions.rs.
+    if action_id == "openCommandPalette" && key.trim().eq_ignore_ascii_case("cmd+k") {
         return default_key;
     }
     let retired_view_key = match action_id {
@@ -303,6 +297,7 @@ pub(crate) const GPUI_DEFAULT_GHOSTEX_HOTKEYS: &[(&str, &str)] = &[
     ("createAgentSession", "cmd+n"),
     ("createSession", "cmd+shift+t"),
     ("reopenClosedSession", ""),
+    ("openSearch", "cmd+k"),
     ("openCommandPalette", "cmd+shift+p"),
     ("openSessionSearchPalette", "cmd+p"),
     ("openProjectSearchPalette", "cmd+alt+shift+o"),
@@ -664,7 +659,7 @@ pub(crate) fn gpui_configured_hotkey_action_id_for_native_text(
     hotkey_text: &str,
     in_terminal: bool,
 ) -> Option<String> {
-    if gpui_hotkey_is_reserved(hotkey_text) {
+    if in_terminal && gpui_hotkey_is_reserved_in_terminal(hotkey_text) {
         // Reserved chords belong to the focused terminal, so the native
         // dispatch layer resolves no action and the key travels onward.
         return None;
@@ -920,8 +915,9 @@ pub(crate) fn gpui_terminal_hotkey_key_in(
         customized_normal.as_deref(),
         ghostex_settings_catalog::Platform::current(),
     )?;
-    (!gpui_hotkey_is_reserved(&key) && gpui_keystroke_from_shared_hotkey(&key).is_some())
-        .then_some(key)
+    (!gpui_hotkey_is_reserved_in_terminal(&key)
+        && gpui_keystroke_from_shared_hotkey(&key).is_some())
+    .then_some(key)
 }
 
 /// Resolve labels through the same settings, defaults, and migrations as native key bindings.
@@ -996,6 +992,27 @@ pub(crate) fn gpui_keyboard_owner_allows_hotkey(
                 ),
             ))
         );
+    }
+    // Search opens from web pages too, and with nothing holding the keyboard. The Code editor keeps
+    // Cmd+K, the first key of VS Code's own two-key shortcuts (the 2026-09-25 DECISION above).
+    // GPUI's own surfaces run it through the window's key bindings, like the search's other keys.
+    if action_id == "openSearch" {
+        return match owner {
+            GpuiKeyboardOwner::CompositedTerminal(_)
+            | GpuiKeyboardOwner::FirstResponder(FirstResponderTarget::None) => true,
+            GpuiKeyboardOwner::FirstResponder(FirstResponderTarget::CefSurface(surface)) => {
+                !matches!(
+                    surface,
+                    FirstResponderCefSurface::ProjectWorkarea(
+                        ProjectWorkareaCefSurfaceSlotKey::Source
+                            | ProjectWorkareaCefSurfaceSlotKey::CodeWindow(_)
+                    )
+                )
+            }
+            GpuiKeyboardOwner::FirstResponder(
+                FirstResponderTarget::GpuiWindow | FirstResponderTarget::Other,
+            ) => false,
+        };
     }
     // CDXC:Workarea 2026-09-21 WHY:
     // The view panel toggle is window chrome, so it must win from every responder like the New Thread picker. It was only listed for the owners a view leaves behind while it is open, so Cmd+Option+B closed the panel but could not open it again once the keyboard sat with a responder outside those lists: the router passed the chord on to that responder and GPUI never saw it.
@@ -1190,7 +1207,8 @@ pub(crate) fn gpui_configured_hotkey_key_bindings_from_settings(cx: &gpui::App) 
         if gpui_chat_owned_hotkey_action_id(action_id)
             || gpui_shell_owned_hotkey_action_id(action_id)
             || key.trim().is_empty()
-            || gpui_hotkey_is_reserved(key)
+            || (context == Some(terminal_element::TERMINAL_KEY_CONTEXT)
+                && gpui_hotkey_is_reserved_in_terminal(key))
         {
             return;
         }

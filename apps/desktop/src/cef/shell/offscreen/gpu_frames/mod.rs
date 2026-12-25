@@ -219,6 +219,81 @@ fn page_textures(slot: &Arc<FrameSlot>) -> Arc<PageTextures> {
     page
 }
 
+/// Drops any retained GPU popup buffer for `slot` immediately when a popup closes, off-lock.
+pub(super) fn clear_popup(slot: &super::FrameSlot) {
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    {
+        let page = {
+            let pages = PAGES.lock().unwrap_or_else(|poison| poison.into_inner());
+            pages
+                .iter()
+                .find(|page| std::ptr::eq(page.slot.as_ptr(), slot as *const FrameSlot))
+                .cloned()
+        };
+        if let Some(page) = page {
+            let retired = {
+                let mut frames = page.frames();
+                frames.clear_popup()
+            };
+            drop(retired);
+        }
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    let _ = slot;
+}
+
+/// Whether `PAGES` currently retains a `PageTextures` entry for `slot`.
+pub(super) fn has_entry(slot: &super::FrameSlot) -> bool {
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    {
+        let pages = PAGES.lock().unwrap_or_else(|poison| poison.into_inner());
+        pages
+            .iter()
+            .any(|page| std::ptr::eq(page.slot.as_ptr(), slot as *const FrameSlot))
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    {
+        let _ = slot;
+        false
+    }
+}
+
+/// Removes `slot`'s `PageTextures` entry from `PAGES` (also pruning dropped slots) and clears its
+/// GPU view and popup buffers off-lock. Returns true when an entry for `slot` was removed.
+pub(super) fn evict(slot: &super::FrameSlot) -> bool {
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    {
+        let mut evicted_slot = false;
+        let removed: Vec<Arc<PageTextures>> = {
+            let mut pages = PAGES.lock().unwrap_or_else(|poison| poison.into_inner());
+            let mut removed = Vec::new();
+            let mut i = 0;
+            while i < pages.len() {
+                let is_target = std::ptr::eq(pages[i].slot.as_ptr(), slot as *const FrameSlot);
+                if is_target || pages[i].slot.strong_count() == 0 {
+                    if is_target {
+                        evicted_slot = true;
+                    }
+                    removed.push(pages.swap_remove(i));
+                } else {
+                    i += 1;
+                }
+            }
+            removed
+        };
+        for page in removed {
+            let dropped = std::mem::take(&mut *page.frames());
+            drop(dropped);
+        }
+        evicted_slot
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    {
+        let _ = slot;
+        false
+    }
+}
+
 /// The frame slot's hook: keeps the frame (CEF's buffer is valid only during the call) and pushes
 /// a `GpuPageFrame` into the slot.
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]

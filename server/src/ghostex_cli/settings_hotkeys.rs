@@ -86,8 +86,9 @@ fn platform_default(definition: &HotkeyDefinition) -> &str {
     }
 }
 
-/// Mirrors `isReservedghostexHotkeyText`: on macOS the terminal owns Cmd+K.
-fn is_reserved(hotkey: &str) -> bool {
+/// On macOS Cmd+K clears the terminal, so no Terminal focused binding can use it
+/// (CDXC:Hotkeys 2026-12-25 in apps/desktop/src/app/hotkeys.rs).
+fn is_reserved_in_terminal(hotkey: &str) -> bool {
     is_mac() && hotkey.split(' ').next() == Some("cmd+k")
 }
 
@@ -288,7 +289,7 @@ fn effective_hotkeys(
                     let mac_default_elsewhere = !is_mac()
                         && definition.windows_linux_default_key.is_some()
                         && text == definition.default_key;
-                    if retired || mac_default_elsewhere || is_reserved(&text) {
+                    if retired || mac_default_elsewhere {
                         default
                     } else {
                         text
@@ -733,14 +734,13 @@ fn set_command(args: &[String]) -> CliResult<()> {
             ))
         })?
     };
-    if is_reserved(&chord) {
+    let terminal_binding = parsed.flags.truthy("terminal") || !has_normal(&definition.id);
+    if terminal_binding && is_reserved_in_terminal(&chord) {
         return Err(CliError::Other(
-            "Cmd+K belongs to the terminal (it clears the screen), so no hotkey can use it."
-                .to_string(),
+            "Cmd+K clears the terminal, so it cannot be a Terminal focused hotkey.".to_string(),
         ));
     }
     // The app's normalizer turns these back into the default on every read, so they cannot stick.
-    let terminal_binding = parsed.flags.truthy("terminal") || !has_normal(&definition.id);
     let mac_default_elsewhere = !terminal_binding
         && !is_mac()
         && definition.windows_linux_default_key.is_some()
