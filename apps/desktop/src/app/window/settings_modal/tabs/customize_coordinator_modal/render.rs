@@ -1039,6 +1039,8 @@ pub(crate) fn customize_coordinator_control<V: HasCustomizeCoordinator>(
         cx,
     );
     h_flex()
+        .flex_wrap()
+        .justify_end()
         .gap(px(10.0))
         .items_center()
         .child(

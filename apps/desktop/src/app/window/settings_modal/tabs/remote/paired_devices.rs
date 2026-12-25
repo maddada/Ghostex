@@ -144,6 +144,9 @@ pub(super) fn device_rows(
                     let remove_id = device.id.clone();
                     h_flex()
                         .flex_shrink_0()
+                        .max_w_full()
+                        .flex_wrap()
+                        .justify_end()
                         .items_center()
                         .gap(px(6.0))
                         .text_size(px(13.0))

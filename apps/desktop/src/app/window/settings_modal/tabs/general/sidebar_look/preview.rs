@@ -199,6 +199,7 @@ pub(super) fn preview(
         .id("sidebar-look-preview")
         .relative()
         .w(px(WIDTH))
+        .max_w_full()
         .h(px(height))
         .flex_shrink_0()
         .items_stretch()

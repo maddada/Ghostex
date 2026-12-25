@@ -187,7 +187,7 @@ pub(crate) fn settings_fold_row<V: SettingsPage>(
         ))
         .child(
             div()
-                .flex_shrink_0()
+                .min_w_0()
                 .text_size(px(14.0))
                 .line_height(px(18.9))
                 .text_color(hsla(p.foreground))

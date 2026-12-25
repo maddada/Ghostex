@@ -764,6 +764,9 @@ fn change_chip(p: &SettingsPalette, part: Part, shown: bool) -> AnyElement {
 /// The Settings window's width from which the rows have room beside the preview; under it the
 /// preview is above them, and lower so they keep some of the window.
 const BESIDE_FROM: f32 = 980.0;
+/// The height from which that preview stays in view; in a lower window it scrolls with the rows,
+/// which would have no room under it.
+const PINNED_FROM: f32 = 640.0;
 
 /// The preview and the line under it that names what just changed.
 fn preview_column(
@@ -836,15 +839,29 @@ pub(in super::super) fn sections(
     if page.sidebar_look.animating() {
         window.request_animation_frame();
     }
-    // The preview stays in view while only the rows and their fold scroll (page.rs).
     let size = window.viewport_size();
-    page.pinned = Some(if f32::from(size.width) < BESIDE_FROM {
-        let height = (f32::from(size.height) * 0.35).min(FULL_HEIGHT);
-        PinnedPreview::Top(preview_column(page, g, shown, height, cx))
+    let mut blocks = Vec::new();
+    if f32::from(size.width) >= BESIDE_FROM {
+        // The preview stays in view while only the rows and their fold scroll (page.rs).
+        page.pinned = Some(PinnedPreview::Left(preview_column(
+            page,
+            g,
+            shown,
+            FULL_HEIGHT,
+            cx,
+        )));
     } else {
-        PinnedPreview::Left(preview_column(page, g, shown, FULL_HEIGHT, cx))
-    });
-    settings_section(&g.p, "", None, None, rows)
-        .map(|section| vec![PageBlock::section(SECTION, section)])
-        .unwrap_or_default()
+        let height = (f32::from(size.height) * 0.35).min(FULL_HEIGHT);
+        let preview = preview_column(page, g, shown, height, cx);
+        if f32::from(size.height) >= PINNED_FROM {
+            page.pinned = Some(PinnedPreview::Top(preview));
+        } else {
+            blocks.push(PageBlock::plain(preview));
+        }
+    }
+    blocks.extend(
+        settings_section(&g.p, "", None, None, rows)
+            .map(|section| PageBlock::section(SECTION, section)),
+    );
+    blocks
 }

@@ -414,29 +414,32 @@ impl WorkspacesTab {
         ));
 
         // Color.
-        let swatches = h_flex()
-            .gap(px(6.0))
-            .children(WORKSPACE_COLORS.iter().map(|swatch| {
-                let selected = swatch.eq_ignore_ascii_case(&color);
-                let value = swatch.to_string();
-                let target = workspace_id.clone();
-                div()
-                    .id(SharedString::from(format!(
-                        "workspace-color-{workspace_id}-{swatch}"
-                    )))
-                    .size(px(20.0))
-                    .rounded(px(5.0))
-                    .bg(hex(swatch))
-                    .cursor_pointer()
-                    .when(selected, |swatch| {
-                        swatch
-                            .border_2()
-                            .border_color(gpui::Hsla::from(p.foreground))
-                    })
-                    .on_click(cx.listener(move |page, _, _, cx| {
-                        page.update_workspace(&target, json!({ "color": value }), cx);
-                    }))
-            }));
+        let swatches =
+            h_flex()
+                .flex_wrap()
+                .justify_end()
+                .gap(px(6.0))
+                .children(WORKSPACE_COLORS.iter().map(|swatch| {
+                    let selected = swatch.eq_ignore_ascii_case(&color);
+                    let value = swatch.to_string();
+                    let target = workspace_id.clone();
+                    div()
+                        .id(SharedString::from(format!(
+                            "workspace-color-{workspace_id}-{swatch}"
+                        )))
+                        .size(px(20.0))
+                        .rounded(px(5.0))
+                        .bg(hex(swatch))
+                        .cursor_pointer()
+                        .when(selected, |swatch| {
+                            swatch
+                                .border_2()
+                                .border_color(gpui::Hsla::from(p.foreground))
+                        })
+                        .on_click(cx.listener(move |page, _, _, cx| {
+                            page.update_workspace(&target, json!({ "color": value }), cx);
+                        }))
+                }));
         rows.push(setting_row(
             p,
             format!("workspace-color-{workspace_id}"),
@@ -1102,9 +1105,11 @@ impl Render for WorkspacesTab {
         blocks.push(PageBlock::plain(
             h_flex()
                 .w_full()
+                .flex_wrap()
+                .justify_end()
                 .gap(px(12.0))
                 .items_center()
-                .child(div().flex_1().min_w_0().child(intro))
+                .child(div().flex_1().flex_basis(px(200.0)).min_w_0().child(intro))
                 .child(new_button),
         ));
         let unreachable = self.error.as_deref().is_some_and(is_service_unreachable);

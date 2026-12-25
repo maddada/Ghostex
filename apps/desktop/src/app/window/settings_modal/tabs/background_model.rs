@@ -685,6 +685,8 @@ impl BackgroundModelTab {
                 });
 
                 let control = h_flex()
+                    .flex_wrap()
+                    .justify_end()
                     .items_center()
                     .gap(px(8.0))
                     .child(picker)
@@ -718,6 +720,8 @@ impl BackgroundModelTab {
                 }
 
                 let control = h_flex()
+                    .flex_wrap()
+                    .justify_end()
                     .items_center()
                     .gap(px(8.0))
                     .child(badge)

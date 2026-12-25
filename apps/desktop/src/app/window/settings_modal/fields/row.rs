@@ -27,7 +27,8 @@ const CONTROL_GAP: f32 = 8.0;
 /// The least room the label of a [`setting_row`] keeps beside its control (a short label only what
 /// it needs); with less, the control takes a line of its own.
 const LABEL_ROOM: f32 = 120.0;
-/// The same for the text of a [`settings_list_item`], whose detail stays on one line.
+/// The same for the text of a [`settings_list_item`], whose detail stays on one line, and of a
+/// section's heading.
 const LIST_ITEM_TEXT_ROOM: f32 = 150.0;
 /// `--settings-control-height`.
 pub(crate) const CONTROL_HEIGHT: f32 = 32.0;
@@ -532,6 +533,8 @@ fn setting_row_bound(
         .gap(px(4.0))
         .min_w_0()
         .max_w_full()
+        // A readout goes under a label it leaves no room.
+        .when(spec.readout.is_some(), |line| line.flex_wrap())
         .child(
             div()
                 .min_w_0()
@@ -641,9 +644,9 @@ fn setting_row_bound(
             .child(SharedString::from(ghostex_i18n::tr(&hint).to_string()))
     });
     // Under each other (`wide`) the room is a height, which the text has of itself.
-    // 28px: the info icon and its gap.
+    // 24px: the info icon and its gap.
     let label_room =
-        LABEL_ROOM.min(ghostex_i18n::tr(&spec.label).chars().count() as f32 * 8.0 + 28.0);
+        LABEL_ROOM.min(ghostex_i18n::tr(&spec.label).chars().count() as f32 * 8.0 + 24.0);
     let room = |extra: f32| (!spec.wide).then_some(px(label_room + extra));
     let text = v_flex()
         .flex_1()
@@ -868,11 +871,14 @@ pub(crate) fn settings_section_heading(
         .w_full()
         .items_end()
         .justify_between()
-        .gap(px(16.0))
+        .flex_wrap()
+        .gap_x(px(16.0))
+        .gap_y(px(8.0))
         .px(px(2.0))
         .child(
             v_flex()
                 .flex_1()
+                .flex_basis(px(LIST_ITEM_TEXT_ROOM))
                 .min_w_0()
                 .gap(px(4.0))
                 .when(!title.is_empty(), |heading| {
@@ -899,6 +905,8 @@ pub(crate) fn settings_section_heading(
         .children(actions.map(|actions| {
             h_flex()
                 .flex_shrink_0()
+                .max_w_full()
+                .ml_auto()
                 .items_center()
                 .gap(px(8.0))
                 .child(actions)
@@ -972,6 +980,8 @@ fn list_item(
     controls: Option<AnyElement>,
     wrap: bool,
 ) -> AnyElement {
+    let leading =
+        status.map_or(0.0, |_| 6.0 + ROW_GAP) + icon.as_ref().map_or(0.0, |_| 32.0 + ROW_GAP);
     h_flex()
         .w_full()
         .min_h(px(ROW_MIN_HEIGHT))
@@ -982,52 +992,60 @@ fn list_item(
         .gap_y(px(8.0))
         .items_center()
         .justify_between()
-        .children(status.map(|status| {
-            let color = match status {
-                ListItemStatus::Success => modal_rgba(0x34d399, 0.8),
-                ListItemStatus::Warning => modal_rgba(0xfbbf24, 0.85),
-                ListItemStatus::Neutral => modal_rgba(0xffffff, 0.2),
-            };
-            div()
-                .flex_shrink_0()
-                .size(px(6.0))
-                .rounded_full()
-                .bg(hsla(color))
-        }))
-        .children(icon.map(|icon| {
-            div()
-                .flex_shrink_0()
-                .size(px(32.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_color(hsla(p.muted))
-                .child(icon)
-        }))
+        // Together, so the text never leaves its icon when the controls go under them.
         .child(
-            v_flex()
+            h_flex()
                 .flex_1()
-                .flex_basis(px(LIST_ITEM_TEXT_ROOM))
+                .flex_basis(px(LIST_ITEM_TEXT_ROOM + leading))
                 .min_w_0()
-                .gap(px(4.0))
-                .child(
+                .gap(px(ROW_GAP))
+                .items_center()
+                .children(status.map(|status| {
+                    let color = match status {
+                        ListItemStatus::Success => modal_rgba(0x34d399, 0.8),
+                        ListItemStatus::Warning => modal_rgba(0xfbbf24, 0.85),
+                        ListItemStatus::Neutral => modal_rgba(0xffffff, 0.2),
+                    };
                     div()
-                        .text_size(px(14.0))
-                        .line_height(px(18.9))
-                        .text_color(hsla(p.foreground))
-                        .child(title),
-                )
-                .children(detail.map(|detail| {
+                        .flex_shrink_0()
+                        .size(px(6.0))
+                        .rounded_full()
+                        .bg(hsla(color))
+                }))
+                .children(icon.map(|icon| {
                     div()
-                        .min_w_0()
-                        .when(!wrap, |line| {
-                            line.overflow_hidden().whitespace_nowrap().text_ellipsis()
-                        })
-                        .text_size(px(13.0))
-                        .line_height(px(18.2))
+                        .flex_shrink_0()
+                        .size(px(32.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
                         .text_color(hsla(p.muted))
-                        .child(detail)
-                })),
+                        .child(icon)
+                }))
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(4.0))
+                        .child(
+                            div()
+                                .text_size(px(14.0))
+                                .line_height(px(18.9))
+                                .text_color(hsla(p.foreground))
+                                .child(title),
+                        )
+                        .children(detail.map(|detail| {
+                            div()
+                                .min_w_0()
+                                .when(!wrap, |line| {
+                                    line.overflow_hidden().whitespace_nowrap().text_ellipsis()
+                                })
+                                .text_size(px(13.0))
+                                .line_height(px(18.2))
+                                .text_color(hsla(p.muted))
+                                .child(detail)
+                        })),
+                ),
         )
         .children(controls.map(|controls| {
             div()

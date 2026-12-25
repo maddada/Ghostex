@@ -593,6 +593,7 @@ impl MacPermissionsTab {
             .aria_label(id.title())
             .aria_expanded(open)
             .flex_1()
+            .flex_basis(px(210.0))
             .min_w_0()
             .min_h(px(ROW_MIN_HEIGHT))
             .pl(px(ROW_PADDING_X))
@@ -647,7 +648,9 @@ impl MacPermissionsTab {
                 h_flex()
                     .w_full()
                     .items_center()
-                    .gap(px(16.0))
+                    .justify_end()
+                    .flex_wrap()
+                    .gap_x(px(16.0))
                     .pr(px(ROW_PADDING_X))
                     .child(what)
                     .child(end),
