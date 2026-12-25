@@ -188,11 +188,11 @@ fn reason(name: &str, busy: Busy) -> String {
             open_threads,
             done_threads: 0,
         } => format!(
-            "{name} and its {} close together. Restoring {name} from Quick Access > Sessions > Closed brings them back.",
+            "{name} and its {} close together. Restoring {name} from Search > Chats > Closed brings them back.",
             threads(open_threads)
         ),
         Busy::Coordinator { open_threads, .. } => format!(
-            "{name} and its {} close together. Restoring {name} from Quick Access > Sessions > Closed brings back the ones that aren't Done.",
+            "{name} and its {} close together. Restoring {name} from Search > Chats > Closed brings back the ones that aren't Done.",
             threads(open_threads)
         ),
         Busy::Working => format!("{name} is in the middle of a turn, which stops."),
@@ -233,7 +233,7 @@ pub fn close_confirmation_for(
     // The busy ones lead, so the question names what stops first.
     asking.sort_by_key(|(_, busy)| *busy == Busy::Idle);
     let (first_name, first_busy) = asking.first()?.clone();
-    const KEEP: &str = "You can restore them from Quick Access > Sessions > Closed.";
+    const KEEP: &str = "You can restore them from Search > Chats > Closed.";
     if sessions.len() == 1 {
         let title = match first_busy {
             Busy::Coordinator { open_threads, .. } if open_threads > 0 => {
@@ -245,9 +245,9 @@ pub fn close_confirmation_for(
             Busy::Coordinator { open_threads, .. } if open_threads > 0 => {
                 reason(&first_name, first_busy)
             }
-            Busy::Idle => "You can restore it from Quick Access > Sessions > Closed.".to_string(),
+            Busy::Idle => "You can restore it from Search > Chats > Closed.".to_string(),
             _ => format!(
-                "{} You can restore it from Quick Access > Sessions > Closed.",
+                "{} You can restore it from Search > Chats > Closed.",
                 reason(&first_name, first_busy)
             ),
         };

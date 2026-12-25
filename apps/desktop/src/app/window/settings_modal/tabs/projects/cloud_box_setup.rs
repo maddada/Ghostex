@@ -1,7 +1,6 @@
 //! "Set up cloud box" in the selected project's Cloud box section: a new chat in this project with
-//! the Cloud Box segment on a blank box and a setup prompt staged in its message box (Q1003, guided
-//! agent). Nothing starts or bills until the user sends it; the box chip then offers Save as
-//! snapshot. The host side is `apps/desktop/src/app/gx_store/create/cloud_box_setup.rs`.
+//! the Cloud Box segment on and a setup prompt staged in its message box (Q1003, guided agent).
+//! Nothing starts or bills until the user sends it. The host side is `apps/desktop/src/app/gx_store/create/cloud_box_setup.rs`.
 use super::super::super::fields::{ButtonVariant, settings_button};
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::post_store_message;
@@ -39,7 +38,7 @@ impl ProjectsTab {
             &SharedString::from("project-cloud-box-set-up"),
             "Set up cloud box",
             Some(
-                "Opens a new chat on a blank box with a setup prompt: the agent installs the project, runs its tests, writes .ghostex/cloud-setup.sh and signs in to GitHub with you. Save it as the Default snapshot from the box chip when it's done.",
+                "Opens a new chat with a setup prompt: the agent installs the project on a box, runs its tests there, writes .ghostex/cloud-setup.sh and saves the box, so new boxes start ready.",
             ),
             None,
             false,

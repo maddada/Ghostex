@@ -18,7 +18,8 @@ use ghostex_gx_chat_core::transcript::prose::prose_markdown;
 use rusqlite::{params, Connection};
 use serde_json::Value;
 
-use super::store::{self, TranscriptRow};
+use super::rebuild;
+use super::store::{self, IndexedWords, NewMessage, TranscriptRow};
 use crate::domain::DomainRepository;
 use crate::presentation::DbFileStamp;
 use crate::server::{read_runtime_text, AppState};
@@ -54,6 +55,8 @@ const RESOLVE_COMMIT_EVERY: usize = 200;
 /// took (at most [`MAX_FILE_PAUSE`]), so the backfill uses at most about half of one core.
 const BATCH_PAUSE: Duration = Duration::from_millis(20);
 const MAX_FILE_PAUSE: Duration = Duration::from_millis(500);
+/// A message this much older than the newest one in the index was added out of order.
+const LATE_AFTER_MS: i64 = 24 * 60 * 60 * 1_000;
 
 /// What the index knows about a session row, so an unchanged row is never read again.
 struct KnownSession {
@@ -153,15 +156,85 @@ pub(super) struct Indexer {
     /// Transcripts whose stored read position was checked against the file this run.
     verified: HashSet<i64>,
     last_full: Option<Instant>,
+    /// The time of the newest message in the index: ones a day older than it that arrive now are
+    /// out of order (store.rs `create`).
+    newest_at: i64,
+    /// Numbering the rows again failed (a full disk, a locked file): not tried again this run.
+    renumber_failed: bool,
+    words: IndexedWords,
+    stop: Stop,
+}
+
+/// Whether gxserver is shutting down.
+struct Stop {
     shutdown: tokio::sync::broadcast::Receiver<()>,
     /// Latched once a shutdown signal is observed so subsequent checkpoints never miss an already
     /// consumed broadcast message while `AppState` still holds the sender.
     stopped: bool,
 }
 
+impl Stop {
+    fn requested(&mut self) -> bool {
+        if !self.stopped
+            && !matches!(
+                self.shutdown.try_recv(),
+                Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+            )
+        {
+            self.stopped = true;
+        }
+        self.stopped
+    }
+}
+
+/// `db`, or the index built again from it when it [`store::needs_rebuild`].
+fn rebuilt_if_needed(
+    state: &AppState,
+    db: Connection,
+    stop: &mut Stop,
+) -> rusqlite::Result<Connection> {
+    let file = store::database_file(&state.paths);
+    rebuild::remove_unfinished(&file);
+    if !store::needs_rebuild(&db) {
+        return Ok(db);
+    }
+    let started = Instant::now();
+    if !rebuild::build(&file, &db, &mut || stop.requested())? {
+        return Ok(db);
+    }
+    drop(db);
+    let swapped = super::while_no_search_reads(state, || rebuild::swap(&file));
+    if let Err(error) = swapped {
+        rebuild::remove_unfinished(&file);
+        eprintln!("[chat-search] the new index could not take its place: {error}");
+    } else {
+        eprintln!("[chat-search] index rebuilt in {:?}", started.elapsed());
+    }
+    store::open(&file)
+}
+
 impl Indexer {
     pub(super) fn new(state: Arc<AppState>) -> rusqlite::Result<Self> {
+        lower_thread_priority();
+        let mut stop = Stop {
+            shutdown: state.shutdown_tx.subscribe(),
+            stopped: false,
+        };
         let db = store::open(&store::database_file(&state.paths))?;
+        let db = match rebuilt_if_needed(&state, db, &mut stop) {
+            Err(rusqlite::Error::SqliteFailure(error, _))
+                if matches!(
+                    error.code,
+                    rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase
+                ) =>
+            {
+                // Nothing to rebuild from: every chat is read again.
+                let file = store::database_file(&state.paths);
+                super::while_no_search_reads(&state, || store::remove(&file));
+                store::open(&file)?
+            }
+            opened => opened?,
+        };
         let mut sessions: HashMap<String, HashMap<String, KnownSession>> = HashMap::new();
         {
             let mut statement = db.prepare(
@@ -201,6 +274,9 @@ impl Indexer {
             .map(|(id, row)| (id, CachedTranscript::from_row(row)))
             .collect();
         Ok(Self {
+            newest_at: store::newest_message_at(&db)?,
+            renumber_failed: false,
+            words: IndexedWords::default(),
             db,
             sessions,
             transcripts,
@@ -213,8 +289,7 @@ impl Indexer {
             readers: HashMap::new(),
             verified: HashSet::new(),
             last_full: None,
-            shutdown: state.shutdown_tx.subscribe(),
-            stopped: false,
+            stop,
             state,
         })
     }
@@ -222,7 +297,6 @@ impl Indexer {
     /// Runs until gxserver shuts down. Driven by dirty notifications with adaptive idle backoff
     /// so an idle server does not repeatedly query SQLite or scan historical transcripts.
     pub(super) fn run(mut self) {
-        lower_thread_priority();
         let mut seen_gen = super::dirty_generation();
         let mut last_sweep = Instant::now();
         let mut cold_interval = COLD_FALLBACK;
@@ -246,6 +320,9 @@ impl Indexer {
                 if full && outcome.completed {
                     self.last_full = Some(started);
                     super::note_full_sweep(started.elapsed());
+                    if !self.renumber_failed && store::needs_rebuild(&self.db) && !self.renumber() {
+                        return;
+                    }
                 }
                 if outcome.rows_changed || outcome.indexed_any {
                     cold_interval = COLD_FALLBACK;
@@ -299,16 +376,28 @@ impl Indexer {
     }
 
     fn shutting_down(&mut self) -> bool {
-        if self.stopped {
+        self.stop.requested()
+    }
+
+    /// Numbers the rows by time again after many old messages were added (store.rs `create`).
+    /// `false` when the index cannot be opened any more.
+    fn renumber(&mut self) -> bool {
+        let Ok(placeholder) = Connection::open_in_memory() else {
             return true;
+        };
+        let db = std::mem::replace(&mut self.db, placeholder);
+        let file = store::database_file(&self.state.paths);
+        match rebuilt_if_needed(&self.state, db, &mut self.stop).or_else(|_| store::open(&file)) {
+            Ok(db) => {
+                self.db = db;
+                self.renumber_failed = store::needs_rebuild(&self.db);
+            }
+            Err(error) => {
+                eprintln!("[chat-search] index unavailable: {error}");
+                return false;
+            }
         }
-        if !matches!(
-            self.shutdown.try_recv(),
-            Err(tokio::sync::broadcast::error::TryRecvError::Empty)
-        ) {
-            self.stopped = true;
-        }
-        self.stopped
+        true
     }
 
     fn current_rows_stamp(&self) -> SessionRowsStamp {
@@ -809,13 +898,27 @@ impl Indexer {
             crate::session_chat_opencode::refresh_for_path(path);
         }
         let mut last_at = 0i64;
+        let mut late = 0i64;
+        let late_before = self.newest_at - LATE_AFTER_MS;
+        let words = &mut self.words;
         let mut pending = 0usize;
         let mut write = |messages: Vec<SessionChatMessage>| {
             for message in &messages {
                 if let Some((role, text)) = indexed_text(message) {
                     let at = message.timestamp.unwrap_or(0);
                     last_at = last_at.max(at);
-                    let _ = store::insert_message(db, id, &message.id, role, at, &text);
+                    let new = store::insert_message(
+                        db,
+                        words,
+                        &NewMessage {
+                            transcript_id: id,
+                            message_id: &message.id,
+                            role,
+                            at_ms: at,
+                            text: &text,
+                        },
+                    );
+                    late += i64::from(at < late_before && matches!(new, Ok(true)));
                     pending += 1;
                 }
             }
@@ -857,9 +960,11 @@ impl Indexer {
             size: version.size,
             mtime_ms,
         };
-        let saved_ok = store::save_progress(db, id, &saved, last_at).is_ok();
+        let saved_ok = store::save_progress(db, id, &saved, last_at).is_ok()
+            && (late == 0 || store::add_late_messages(db, late).is_ok());
         let commit_ok = db.execute_batch("COMMIT").is_ok();
         if saved_ok && commit_ok {
+            self.newest_at = self.newest_at.max(last_at);
             self.transcripts
                 .insert(id, CachedTranscript::from_row(saved));
         } else {

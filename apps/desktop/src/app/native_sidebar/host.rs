@@ -54,7 +54,7 @@ impl GhostexGpuiApp {
         #[cfg(not(ghostex_web))]
         let floating = self.floating_reveal.panel.is_some();
         #[cfg(ghostex_web)]
-        let floating = self.sidebar_collapsed;
+        let floating = self.sidebar_layout_collapsed();
         if !self.sidebar_collapsed
             && !floating
             && let Some(host) = &self.native_sidebar.host

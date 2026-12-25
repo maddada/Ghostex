@@ -13,6 +13,104 @@ use crate::{
 
 use super::*;
 
+fn poll_revision_boot_nonce() -> u64 {
+    static NONCE: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *NONCE.get_or_init(|| {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_nanos() as u64)
+            .unwrap_or(0);
+        let pid = u64::from(std::process::id());
+        nanos ^ pid.rotate_left(21) ^ 0x9e37_79b9_7f4a_7c15
+    })
+}
+
+fn parse_only_sessions_param(
+    params: &serde_json::Map<String, Value>,
+) -> Option<Vec<(String, String)>> {
+    params
+        .get("onlySessions")
+        .and_then(Value::as_array)
+        .map(|keys| {
+            keys.iter()
+                .filter_map(|key| {
+                    Some((
+                        key.get("projectId")?.as_str()?.to_string(),
+                        key.get("sessionId")?.as_str()?.to_string(),
+                    ))
+                })
+                .collect()
+        })
+}
+
+/// Whether any SQLite table reflected by `sessions_only_poll_revision` currently has an active or
+/// uncommitted WAL writer. While true, `ifRevision` fast paths and `pollRevision` emission are
+/// bypassed so another WAL connection can never cache pre-commit rows under a post-write token.
+fn poll_writers_active() -> bool {
+    crate::domain::sessions_active_writers() != 0
+        || crate::coordinators::coordinator_threads_active_writers() != 0
+        || crate::coordinators::work_items_active_writers() != 0
+        || crate::notification_feed::store::notification_feed_active_writers() != 0
+}
+
+/// Whether any requested session is currently inside the 8-second wall-clock optimistic rename
+/// window (`pending_session_rename_title`), whose projected title can change without a DB write.
+fn sessions_have_pending_rename(sessions: &[Value]) -> bool {
+    let now = chrono::Utc::now().timestamp_millis();
+    sessions
+        .iter()
+        .any(|session| crate::presentation::pending_session_rename_title(session, now).is_some())
+}
+
+/// Opaque per-process revision token for `onlySessions` + `sessionsOnly` peer polls.
+/// Changes whenever any SQLite session row, presentation revision, presentation delta broadcast,
+/// coordinator thread/work/live/rollout/screen-wait/stall state, pending host-mode switch,
+/// self-heal give-up state, notification feed write, sidebar setting, or requested session
+/// key/flag tuple changes, and resets across daemon restarts via `poll_revision_boot_nonce()`.
+fn sessions_only_poll_revision(
+    state: &AppState,
+    keys: &[(String, String)],
+    slim: bool,
+    icon_refs: bool,
+    sidebar_v2_selected: bool,
+) -> String {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+
+    let mut sorted: Vec<(&str, &str)> = keys
+        .iter()
+        .map(|(project_id, session_id)| (project_id.as_str(), session_id.as_str()))
+        .collect();
+    sorted.sort_unstable();
+    sorted.dedup();
+
+    let mut hasher = DefaultHasher::new();
+    poll_revision_boot_nonce().hash(&mut hasher);
+    state.metadata.server_id.hash(&mut hasher);
+    state.paths.state_db_file.hash(&mut hasher);
+    crate::domain::sessions_write_generation().hash(&mut hasher);
+    crate::presentation::presentation_revision_write_generation().hash(&mut hasher);
+    state
+        .event_hub
+        .presentation_change_count()
+        .hash(&mut hasher);
+    crate::coordinators::coordinator_threads_write_generation().hash(&mut hasher);
+    crate::coordinators::work_items_write_generation().hash(&mut hasher);
+    crate::coordinators::live_generation().hash(&mut hasher);
+    crate::coordinators::rollout_write_generation().hash(&mut hasher);
+    crate::coordinators::thread_screen_waits_generation().hash(&mut hasher);
+    crate::coordinators::stuck_sessions_generation().hash(&mut hasher);
+    crate::acp::pending_switch::generation().hash(&mut hasher);
+    crate::acp::host_mode_switching::changes().hash(&mut hasher);
+    crate::session_self_heal::gave_up_generation().hash(&mut hasher);
+    crate::notification_feed::store::notification_feed_write_generation().hash(&mut hasher);
+    slim.hash(&mut hasher);
+    icon_refs.hash(&mut hasher);
+    sidebar_v2_selected.hash(&mut hasher);
+    sorted.hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
+}
+
 pub(super) async fn route_sessions_http(
     request: RouteHttpRequest,
 ) -> Result<RoutedResponse, RouteHttpRequest> {
@@ -738,7 +836,59 @@ pub(super) async fn route_sessions_http(
                 Ok(json!({ "session": session }))
             },
         ).await,
-        "/api/readPresentationSnapshot" => handle_domain_http_as(
+        "/api/readPresentationSnapshot" => {
+            // Fast path for peer `onlySessions` + `sessionsOnly` polls carrying `ifRevision`:
+            // when no writer is active, every requested session was repaired within `REPAIR_EVERY`,
+            // and none of the write/broadcast/in-memory generations moved, answer
+            // `{ unchanged: true }` without borrowing SQLite or serializing a snapshot payload.
+            // Older peers and callers that omit `ifRevision` bypass this completely.
+            if let Ok(pre_params) = crate::domain::read_domain_rpc_params(&body_json) {
+                if let (Some(keys), Some(if_revision)) = (
+                    parse_only_sessions_param(&pre_params)
+                        .filter(|_| slim_payloads::wants(&pre_params, "sessionsOnly")),
+                    pre_params
+                        .get("ifRevision")
+                        .and_then(Value::as_str)
+                        .filter(|value| !value.is_empty()),
+                ) {
+                    if !poll_writers_active()
+                        && crate::server::session_repair_gate::all_session_keys_fresh(
+                            &state.paths.state_db_file,
+                            &keys,
+                        )
+                    {
+                        let slim = slim_payloads::wants(&pre_params, "slim");
+                        let icon_refs = slim_payloads::wants(&pre_params, "iconRefs");
+                        // Avoid blocking `std::fs::metadata`/file read on the Tokio async worker:
+                        // read the watcher's in-memory value when active, else use `blocking_section`.
+                        let sidebar_v2 = match super::shared_settings_watch::cached_watched_sidebar_v2_selected(&state.paths) {
+                            Some(selected) => selected,
+                            None => {
+                                blocking_section(|| {
+                                    session_lifecycle::read_sidebar_v2_selected(&state.paths)
+                                })
+                                .await
+                            }
+                        };
+                        if !poll_writers_active() {
+                            let current_rev = sessions_only_poll_revision(
+                                &state, &keys, slim, icon_refs, sidebar_v2,
+                            );
+                            if if_revision == current_rev && !poll_writers_active() {
+                                return Ok(routed_json(
+                                    Some(endpoint.path),
+                                    StatusCode::OK,
+                                    rpc_success(
+                                        request_id,
+                                        json!({ "unchanged": true, "pollRevision": current_rev }),
+                                    ),
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+            handle_domain_http_as(
             &state,
             endpoint.path,
             request_id,
@@ -779,21 +929,10 @@ pub(super) async fn route_sessions_http(
                 only them. A gxserver from before this ignores it and sends the whole snapshot,
                 which the asker searches the same way.
                 */
-                let only_sessions: Option<Vec<(String, String)>> = params
-                    .get("onlySessions")
-                    .and_then(Value::as_array)
-                    .map(|keys| {
-                        keys.iter()
-                            .filter_map(|key| {
-                                Some((
-                                    key.get("projectId")?.as_str()?.to_string(),
-                                    key.get("sessionId")?.as_str()?.to_string(),
-                                ))
-                            })
-                            .collect()
-                    });
+                let only_sessions = parse_only_sessions_param(params);
                 let slim = slim_payloads::wants(params, "slim");
                 let icon_refs = slim_payloads::wants(params, "iconRefs");
+                let sessions_only = slim_payloads::wants(params, "sessionsOnly");
                 if only_sessions.is_none() {
                     // When all presentation sessions in the cached snapshot were already repaired
                     // within REPAIR_EVERY and the in-memory revision cache hits, serve the
@@ -805,7 +944,7 @@ pub(super) async fn route_sessions_http(
                         try_get_cached_full_presentation_snapshot_in_sequence(
                             &state, db, server_id,
                         )?
-                        .filter(|cached| all_snapshot_sessions_fresh(&cached.snapshot(false)))
+                        .filter(|cached| all_snapshot_sessions_fresh(db, &cached.snapshot(false)))
                     } else {
                         None
                     };
@@ -859,6 +998,40 @@ pub(super) async fn route_sessions_http(
                     return Ok(SnapshotHttpResponse::Owned(result));
                 }
                 let keys = only_sessions.as_deref().unwrap_or(&[]);
+                if !sessions_only && has_fresh_full_repair(db) {
+                    if let Some(cached) = try_get_cached_full_presentation_snapshot_in_sequence(
+                        &state, db, server_id,
+                    )?
+                    .filter(|cached| all_snapshot_sessions_fresh(db, &cached.snapshot(false)))
+                    {
+                        let base = if icon_refs {
+                            cached.http_icon_refs_snapshot()
+                        } else {
+                            cached.snapshot(false)
+                        };
+                        if let Some(filtered) =
+                            filter_cached_snapshot_for_sessions(&base, keys, slim)
+                        {
+                            let mut result = json!({ "snapshot": filtered });
+                            if slim {
+                                slim_payloads::slim_presentation_snapshot(&mut result, true, false);
+                            }
+                            return Ok(SnapshotHttpResponse::Owned(result));
+                        }
+                    }
+                }
+                let if_revision = params
+                    .get("ifRevision")
+                    .and_then(Value::as_str)
+                    .filter(|value| !value.is_empty());
+                let sidebar_v2_selected = sessions_only
+                    .then(|| session_lifecycle::read_sidebar_v2_selected(&state.paths));
+                // Capture active-writer state and revision BEFORE reading sessions from SQLite so
+                // any uncommitted WAL write or concurrent mutation prevents caching pre-commit rows.
+                let writers_active_before = sessions_only && poll_writers_active();
+                let pre_rev = sidebar_v2_selected.map(|sidebar_v2| {
+                    sessions_only_poll_revision(&state, keys, slim, icon_refs, sidebar_v2)
+                });
                 let sessions = repository.list_presentation_sessions_for(keys)?;
                 let sessions_changed = run_due_repair_passes(
                     &state,
@@ -867,12 +1040,35 @@ pub(super) async fn route_sessions_http(
                     &sessions,
                     "read-presentation-snapshot",
                 )?;
+                let has_pending_rename =
+                    sessions_only && sessions_have_pending_rename(&sessions);
+                if sessions_only
+                    && !sessions_changed
+                    && !writers_active_before
+                    && !poll_writers_active()
+                    && !has_pending_rename
+                {
+                    if let (Some(requested), Some(pre_rev), Some(sidebar_v2)) = (
+                        if_revision,
+                        pre_rev.as_deref(),
+                        sidebar_v2_selected,
+                    ) {
+                        let post_rev = sessions_only_poll_revision(
+                            &state, keys, slim, icon_refs, sidebar_v2,
+                        );
+                        if requested == pre_rev && post_rev == pre_rev {
+                            return Ok(SnapshotHttpResponse::Owned(json!({
+                                "unchanged": true,
+                                "pollRevision": pre_rev,
+                            })));
+                        }
+                    }
+                }
                 let sessions = if sessions_changed {
                     repository.list_presentation_sessions_for(keys)?
                 } else {
                     sessions
                 };
-                let sessions_only = slim_payloads::wants(params, "sessionsOnly");
                 let snapshot = if sessions_only {
                     read_sessions_only_presentation_snapshot_in_sequence(
                         &state, db, server_id, sessions,
@@ -883,9 +1079,30 @@ pub(super) async fn route_sessions_http(
                 let mut result = json!({ "snapshot": snapshot });
                 // Opt-in trims for the CLI inventory (slim_payloads.rs).
                 slim_payloads::slim_presentation_snapshot(&mut result, slim, icon_refs);
+                // Only emit `pollRevision` when no writer was active before, during, or after the
+                // read, no repair mutated `sessions`, no requested session is inside a wall-clock
+                // pending rename window, and the revision token stayed stable across the build.
+                if sessions_only
+                    && !sessions_changed
+                    && !writers_active_before
+                    && !poll_writers_active()
+                    && !has_pending_rename
+                {
+                    if let (Some(pre_rev), Some(sidebar_v2)) = (pre_rev, sidebar_v2_selected) {
+                        let post_rev = sessions_only_poll_revision(
+                            &state, keys, slim, icon_refs, sidebar_v2,
+                        );
+                        if post_rev == pre_rev {
+                            if let Some(object) = result.as_object_mut() {
+                                object.insert("pollRevision".to_string(), Value::String(pre_rev));
+                            }
+                        }
+                    }
+                }
                 Ok(SnapshotHttpResponse::Owned(result))
             },
-        ).await,
+        ).await
+        },
         // A board card's Mark done on a thread here resolves it as Mark Thread Done does (the chat's
         // own calls carry the coordinator's ids, so the thread's ride as `thread*`).
         "/api/coordinatorBoard" if board_card_resolves_thread(&body_json).is_some() => {
@@ -923,16 +1140,34 @@ pub(super) async fn route_sessions_http(
                 },
             ).await
         }
-        // `ghostex sessions search`: every chat's messages (chat_search/).
-        crate::chat_search::SEARCH_ENDPOINT => {
-            let search_state = state.clone();
-            handle_domain_http(
-                &state,
-                endpoint.path,
-                request_id,
-                &body_json,
-                move |_, db, params, _| Ok(crate::chat_search::search(&search_state, db, params)),
-            ).await
+        // The one search and `ghostex sessions search`: every chat's messages, a preview of one
+        // chat (chat_search/) and the names to look through (search_names.rs). Off the async
+        // workers: a search reads the disk for some milliseconds at every key press.
+        crate::chat_search::SEARCH_ENDPOINT
+        | crate::chat_search::PREVIEW_ENDPOINT
+        | crate::search_names::SEARCH_NAMES_ENDPOINT => {
+            let (path, id) = (endpoint.path.clone(), request_id.clone());
+            tokio::task::spawn_blocking(move || {
+                handle_domain_http_blocking(&state, path, id, &body_json, |_, db, params, _| {
+                    match endpoint.path.as_str() {
+                        crate::chat_search::SEARCH_ENDPOINT => {
+                            Ok(crate::chat_search::search(&state, db, params))
+                        }
+                        crate::chat_search::PREVIEW_ENDPOINT => {
+                            Ok(crate::chat_search::preview(&state, db, params))
+                        }
+                        _ => crate::search_names::read(&state, db, params),
+                    }
+                })
+            })
+            .await
+            .unwrap_or_else(|error| {
+                domain_error_response(
+                    crate::chat_search::SEARCH_ENDPOINT.to_string(),
+                    request_id,
+                    DomainStateError::corrupt_state(format!("Search failed: {error}")),
+                )
+            })
         }
         // `ghostex message show` and `list`: the user's numbered messages (chat_message_numbers.rs).
         crate::chat_message_numbers::CHAT_MESSAGES_ENDPOINT => {
@@ -1734,8 +1969,14 @@ pub(super) async fn route_sessions_http(
         chat_import_http::SCAN_IMPORTABLE_CHATS
         | chat_import_http::START_CHAT_IMPORT
         | chat_import_http::READ_CHAT_IMPORT_PROGRESS => {
-            chat_import_http::handle_chat_import_http(&state, endpoint.path, request_id, body_json)
-                .await
+            chat_import_http::handle_chat_import_http(
+                &state,
+                &caller,
+                endpoint.path,
+                request_id,
+                body_json,
+            )
+            .await
         }
         "/api/restorePreviousSession" => {
             previous_session_restore_http::handle_restore_previous_session_http(
@@ -1920,4 +2161,93 @@ fn caller_session(caller: &crate::security::Principal) -> Option<(&str, &str)> {
         } => Some((project_id.as_str(), session_id.as_str())),
         _ => None,
     }
+}
+
+/// Serves an `onlySessions` (`sessionsOnly: false`) request by filtering a warm cached full
+/// presentation snapshot instead of rebuilding every project and base64 icon from SQLite.
+/// Keeps the cached snapshot's session order and filters `groups[*].sessionIds` when `!slim`.
+/// Returns `None` if any requested `(projectId, sessionId)` key is absent from the full cache
+/// (for example, an older stopped session beyond `select_presentation_sessions`'s per-project
+/// cap) so the caller falls back to the keyed SQLite read.
+fn filter_cached_snapshot_for_sessions(
+    base: &Value,
+    keys: &[(String, String)],
+    slim: bool,
+) -> Option<Value> {
+    let root = base.as_object()?;
+    let wanted: std::collections::HashSet<(&str, &str)> = keys
+        .iter()
+        .map(|(project_id, session_id)| (project_id.as_str(), session_id.as_str()))
+        .collect();
+    let mut matched: std::collections::HashSet<(&str, &str)> =
+        std::collections::HashSet::with_capacity(wanted.len());
+    let mut kept_sessions = Vec::with_capacity(keys.len());
+    let mut kept_by_project: std::collections::HashMap<String, std::collections::HashSet<String>> =
+        std::collections::HashMap::new();
+    if let Some(sessions) = root.get("sessions").and_then(Value::as_array) {
+        for session in sessions {
+            let (Some(project_id), Some(session_id)) = (
+                session.get("projectId").and_then(Value::as_str),
+                session.get("sessionId").and_then(Value::as_str),
+            ) else {
+                continue;
+            };
+            if wanted.contains(&(project_id, session_id)) {
+                matched.insert((project_id, session_id));
+                if !slim {
+                    kept_by_project
+                        .entry(project_id.to_string())
+                        .or_default()
+                        .insert(session_id.to_string());
+                }
+                kept_sessions.push(session.clone());
+            }
+        }
+    }
+    if matched.len() < wanted.len() {
+        return None;
+    }
+    let mut kept_sessions = Some(kept_sessions);
+    let mut out = serde_json::Map::with_capacity(root.len());
+    for (key, value) in root {
+        if key == "sessions" {
+            out.insert(
+                key.clone(),
+                Value::Array(kept_sessions.take().unwrap_or_default()),
+            );
+            continue;
+        }
+        if key == "groups" {
+            if slim {
+                continue;
+            }
+            if let Some(groups) = value.as_array() {
+                let filtered_groups: Vec<Value> = groups
+                    .iter()
+                    .map(|group| {
+                        let Some(obj) = group.as_object() else {
+                            return group.clone();
+                        };
+                        let project_id = obj
+                            .get("projectId")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default();
+                        let kept_ids = kept_by_project.get(project_id);
+                        let mut next_group = obj.clone();
+                        if let Some(Value::Array(session_ids)) = next_group.get_mut("sessionIds") {
+                            session_ids.retain(|id| {
+                                id.as_str()
+                                    .is_some_and(|id| kept_ids.is_some_and(|set| set.contains(id)))
+                            });
+                        }
+                        Value::Object(next_group)
+                    })
+                    .collect();
+                out.insert(key.clone(), Value::Array(filtered_groups));
+                continue;
+            }
+        }
+        out.insert(key.clone(), value.clone());
+    }
+    Some(Value::Object(out))
 }

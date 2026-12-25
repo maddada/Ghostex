@@ -41,10 +41,14 @@ pub(crate) fn sync_zmx_provider_existence(
                     })
         })
         .filter_map(|session| {
+            let zmx_name = read_session_text(session, "zmxName")?;
+            if crate::zmx::has_pending_teardown(&zmx_name) {
+                return None;
+            }
             Some((
                 read_session_text(session, "projectId")?,
                 read_session_text(session, "sessionId")?,
-                read_session_text(session, "zmxName")?,
+                zmx_name,
                 session
                     .get("providerState")?
                     .get("lifecycleState")?
@@ -59,6 +63,9 @@ pub(crate) fn sync_zmx_provider_existence(
             for (candidate_project_id, candidate_session_id, zmx_name, current_provider_state) in
                 candidates
             {
+                if crate::zmx::has_pending_teardown(&zmx_name) {
+                    continue;
+                }
                 /*
                 CDXC:SessionSleep 2026-11-08 WHY:
                 A running row whose daemon is missing reads as sleeping (GitHub #512,
@@ -93,6 +100,9 @@ pub(crate) fn sync_zmx_provider_existence(
                 else {
                     continue;
                 };
+                if crate::zmx::has_pending_teardown(&zmx_name) {
+                    continue;
+                }
                 let mut provider_state = current
                     .get("providerState")
                     .and_then(Value::as_object)

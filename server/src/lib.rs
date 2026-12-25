@@ -89,6 +89,7 @@ pub mod ghostex_apps;
 pub(crate) mod ghostex_way_page;
 pub mod no_project;
 pub mod project_chat;
+pub(crate) mod search_names;
 /// `gxserver __draw-ghostex-app-icon`, the child that draws an agent's SVG icon (ghostex_apps/icon.rs).
 pub use ghostex_apps::icon::{run_draw_icon_child, DRAW_ICON_COMMAND};
 pub(crate) mod computer_load;
@@ -134,6 +135,8 @@ pub(crate) mod pi_chat_channel;
 pub mod platform;
 pub mod presentation;
 pub mod previous_session_restore;
+#[cfg(target_os = "linux")]
+pub(crate) mod proc_snapshot_linux;
 pub(crate) mod program_status;
 pub mod project_docs;
 pub(crate) mod project_file;

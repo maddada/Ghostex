@@ -2,6 +2,7 @@
 //! Threads panel and `ghostex coordinator status`.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use serde_json::Value;
@@ -717,7 +718,7 @@ fn visible(text: &str) -> String {
 }
 
 /// What the chat last read off a thread's screen that only a person can answer.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ThreadScreenWait {
     prompt: ThreadPrompt,
     /// Structured wait category for work items, the dock, and the Work panel.
@@ -1100,10 +1101,20 @@ fn thread_screen_waits() -> &'static Mutex<HashMap<SessionKey, ThreadScreenWait>
     WAITS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+static THREAD_SCREEN_WAITS_GEN: AtomicU64 = AtomicU64::new(1);
+
+/// Monotonic generation bumped only when the supervisor's thread screen-wait table actually changes.
+pub fn thread_screen_waits_generation() -> u64 {
+    THREAD_SCREEN_WAITS_GEN.load(Ordering::Acquire)
+}
+
 /// Replaces every thread's screen wait with the supervisor's latest reading.
 pub fn replace_thread_screen_waits(waits: HashMap<SessionKey, ThreadScreenWait>) {
     if let Ok(mut current) = thread_screen_waits().lock() {
-        *current = waits;
+        if *current != waits {
+            *current = waits;
+            THREAD_SCREEN_WAITS_GEN.fetch_add(1, Ordering::Release);
+        }
     }
 }
 

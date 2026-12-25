@@ -864,10 +864,12 @@ const FLOW_RUNTIME_KEYS: &[&str] = &[
     crate::flow_agent::FLOW_CHAT_KEY,
 ];
 
-/// The marks of a chat that gets a project. Only gxserver writes them, straight into the row
-/// (project_chat/start.rs, no_project/after_turn.rs), whoever calls: an update keeps them as stored,
-/// and a create starts without them.
-const PROJECT_CHAT_RUNTIME_KEYS: &[&str] = &[
+/// The `runtimeSettings` keys only gxserver writes, straight into the row, whoever calls: the
+/// record of a chat's earlier agents (joined_chat/record.rs) and the marks of a chat that gets a
+/// project (project_chat/start.rs, no_project/after_turn.rs). An update replaces `runtimeSettings`
+/// whole, so it keeps them as stored, and a create starts without them.
+const GXSERVER_RUNTIME_KEYS: &[&str] = &[
+    crate::joined_chat::record::JOINED_CHAT_KEY,
     crate::project_chat::PROJECT_CHAT_KEY,
     crate::no_project::GOES_TO_KEY,
 ];
@@ -997,7 +999,7 @@ pub fn guard_create_session_params(
         runtime.remove(SESSION_ACP_APPROVAL_LEVEL_KEY);
         runtime.remove(SESSION_ACP_APPROVAL_LEVEL_PICKED_KEY);
         runtime.remove(SESSION_ACP_APPROVAL_LEVEL_KEPT_KEY);
-        for key in PROJECT_CHAT_RUNTIME_KEYS {
+        for key in GXSERVER_RUNTIME_KEYS {
             runtime.remove(*key);
         }
         if !is_user_device {
@@ -1227,15 +1229,14 @@ pub fn guard_update_session_params(
             keep_stored_session_chat_prompt(stored_runtime, incoming_runtime);
             // Always keep the stored `acpApprovalLevel` (and whether the user picked it or Ghostex
             // must keep it) so `/api/updateSession` cannot diverge from
-            // `acp::channel::set_approval_level`. The marks of a chat that gets a project stay as
-            // stored too (`PROJECT_CHAT_RUNTIME_KEYS`).
+            // `acp::channel::set_approval_level`, and what only gxserver writes.
             for key in [
                 SESSION_ACP_APPROVAL_LEVEL_KEY,
                 SESSION_ACP_APPROVAL_LEVEL_PICKED_KEY,
                 SESSION_ACP_APPROVAL_LEVEL_KEPT_KEY,
             ]
             .iter()
-            .chain(PROJECT_CHAT_RUNTIME_KEYS)
+            .chain(GXSERVER_RUNTIME_KEYS)
             .copied()
             {
                 match stored_runtime.and_then(|m| m.get(key)) {
