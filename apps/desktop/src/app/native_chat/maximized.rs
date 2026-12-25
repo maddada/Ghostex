@@ -200,6 +200,7 @@ impl NativeChatView {
                     }
                     Ok(handle) => {
                         this.maximized_window = Some(handle);
+                        cx.notify();
                         let chat = cx.weak_entity();
                         this.window_subscription = Some(cx.on_window_closed(move |cx, id| {
                             let _ = chat.update(cx, |chat, cx| {

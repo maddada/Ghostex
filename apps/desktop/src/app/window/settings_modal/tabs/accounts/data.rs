@@ -318,6 +318,32 @@ impl Account {
             .map(str::to_string)
     }
 
+    /// The sign-in ends within the week (gxserver's `signInEndsSoon`, server/src/accounts/sign_in_ends.rs):
+    /// the row offers Sign in again before it does.
+    pub(crate) fn sign_in_ends_soon(&self) -> bool {
+        self.raw["signInEndsSoon"] == true && !self.needs_sign_in() && !self.user_disabled()
+    }
+
+    /// "Sign-in ends 21 Jan", or "Sign-in ends in 3 days" in its last week. `None` when the day is
+    /// not known or a sign-in is needed already.
+    pub(crate) fn sign_in_ends(&self) -> Option<String> {
+        if self.needs_sign_in() || self.user_disabled() {
+            return None;
+        }
+        let ends = chrono::DateTime::parse_from_rfc3339(self.raw["signInEndsAt"].as_str()?).ok()?;
+        if !self.sign_in_ends_soon() {
+            let day = ends.with_timezone(&chrono::Local);
+            return Some(format!("Sign-in ends {}", day.format("%-d %b")));
+        }
+        Some(
+            match (ends.with_timezone(&chrono::Utc) - chrono::Utc::now()).num_days() {
+                ..=0 => "Sign-in ends within a day".to_string(),
+                1 => "Sign-in ends in 1 day".to_string(),
+                days => format!("Sign-in ends in {days} days"),
+            },
+        )
+    }
+
     /// What the CLI itself said when a read stopped, shown only under Details.
     pub(crate) fn usage_error_detail(&self) -> Option<String> {
         self.raw

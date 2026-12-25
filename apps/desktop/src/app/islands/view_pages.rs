@@ -88,6 +88,12 @@ pub(crate) struct ViewPages {
     /// How often a page was made again because it stayed blank (`open_blank_view_page_again`).
     blank: HashMap<(String, ProjectWorkareaCefSurfaceSlotKey), u8>,
     due: bool,
+    /// The project whose page of an extension Classic shows for every project, with that page's load
+    /// mark. It goes back to that project's pane.
+    lent: HashMap<
+        ProjectWorkareaCefSurfaceSlotKey,
+        (String, std::sync::Arc<std::sync::atomic::AtomicBool>),
+    >,
 }
 
 impl GhostexGpuiApp {
@@ -525,6 +531,12 @@ impl GhostexGpuiApp {
         let classics =
             project.is_empty() || self.agents_workspace_project_id.as_deref() == Some(&project);
         let live = self.project_workarea_runtime_cef_surfaces.get(&slot);
+        // One that came from a pane is that project's, whatever project Classic went to since.
+        let lent = self.islands.view_pages.lent.get(&slot);
+        let lent = lent.filter(|(_, mark)| {
+            live.is_some_and(|page| std::sync::Arc::ptr_eq(&page.page_loaded, mark))
+        });
+        let classics = lent.map_or(classics, |(owner, _)| *owner == project);
         let app_wide = live.is_some_and(|page| page.is_app_wide(slot));
         // The one that waited for this pane comes before the one Classic showed everywhere, which
         // goes along only from the project Classic is in.
@@ -566,6 +578,8 @@ impl GhostexGpuiApp {
                         .project_workarea_runtime_cef_surfaces
                         .contains_key(&slot)
                 {
+                    let lent = (project.clone(), page.page_loaded.clone());
+                    self.islands.view_pages.lent.insert(slot, lent);
                     let live = &mut self.project_workarea_runtime_cef_surfaces;
                     live.insert(slot, page);
                 } else {

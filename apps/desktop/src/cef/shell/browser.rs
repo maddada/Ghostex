@@ -267,6 +267,16 @@ impl CefBrowser {
             }
             window_info
         };
+        #[cfg(target_os = "linux")]
+        struct PendingEmbedHostGuard;
+        #[cfg(target_os = "linux")]
+        impl Drop for PendingEmbedHostGuard {
+            fn drop(&mut self) {
+                platform::discard_pending_embed_host();
+            }
+        }
+        #[cfg(target_os = "linux")]
+        let _pending_embed_host_guard = (!windowless).then_some(PendingEmbedHostGuard);
         /*
         macOS `createBrowserIfNeeded` trusted-clipboard parity: only surfaces
         constructed with a trusted clipboard origin (the code-server editor)
@@ -522,11 +532,13 @@ impl CefBrowser {
                 uses_system_page_appearance,
                 keyboard_zoom_enabled,
             );
-            if (profile == "session-chat" || profile == "app-modal") && !native_view.is_null() {
-                SYSTEM_APP_PAGE_APPEARANCE_CEF_NATIVE_VIEWS.with(|views| {
-                    views.borrow_mut().insert(native_view as usize);
+            if let Some(appearance) = app_page_appearance(profile)
+                && !native_view.is_null()
+            {
+                APP_PAGE_APPEARANCE_CEF_NATIVE_VIEWS.with(|views| {
+                    views.borrow_mut().insert(native_view as usize, appearance);
                 });
-                apply_page_color_scheme(&browser, BrowserPageAppearance::System);
+                apply_page_color_scheme(&browser, appearance);
             }
         }
         install_page_input_tracker(&browser);
@@ -1408,6 +1420,20 @@ impl Drop for CefBrowser {
                 return;
             }
         }
+        #[cfg(target_os = "linux")]
+        if let Some(host) = self.browser.borrow().host() {
+            let native_view = platform::native_view_ptr(host.window_handle());
+            unregister_native_view_browser(native_view);
+            platform::release_native_view(native_view);
+            begin_linux_deferred_close(
+                self.browser.borrow().clone(),
+                self._client.take(),
+                self._request_context.clone(),
+                native_view,
+            );
+            return;
+        }
+        #[cfg(not(target_os = "linux"))]
         if let Some(host) = self.browser.borrow().host() {
             #[cfg(not(target_os = "macos"))]
             {
@@ -1439,8 +1465,9 @@ impl Drop for CefBrowser {
             skips DoClose and close_browser is a no-op backstop. Callbacks that
             can fire synchronously in that window (on_before_close) touch only
             thread-local registries, never the gpui App.
-            On Linux release_native_view only unmaps and reparents the embed
-            host; CEF closes its child before on_before_close removes the host.
+            On Linux `begin_linux_deferred_close` above tears down Aura's child
+            window first and then lets CEF close `CefWindowX11` before
+            on_before_close removes the embed host.
             */
             platform::schedule_message_pump_work(0);
         }
@@ -1697,7 +1724,7 @@ pub(crate) fn unregister_native_view_browser(native_view: *mut c_void) {
     SYSTEM_PAGE_APPEARANCE_CEF_NATIVE_VIEWS.with(|views| {
         views.borrow_mut().remove(&(native_view as usize));
     });
-    SYSTEM_APP_PAGE_APPEARANCE_CEF_NATIVE_VIEWS.with(|views| {
+    APP_PAGE_APPEARANCE_CEF_NATIVE_VIEWS.with(|views| {
         views.borrow_mut().remove(&(native_view as usize));
     });
     set_cef_native_view_hidden(native_view, false);
@@ -1708,12 +1735,12 @@ pub(crate) fn unregister_native_view_browser(native_view: *mut c_void) {
 
 pub(crate) fn refresh_system_page_appearance_for_native_view(native_view: *mut c_void) -> c_int {
     if !native_view.is_null()
-        && SYSTEM_APP_PAGE_APPEARANCE_CEF_NATIVE_VIEWS
-            .with(|views| views.borrow().contains(&(native_view as usize)))
+        && let Some(appearance) = APP_PAGE_APPEARANCE_CEF_NATIVE_VIEWS
+            .with(|views| views.borrow().get(&(native_view as usize)).copied())
         && let Some(browser) = CEF_BROWSERS_BY_NATIVE_VIEW
             .with(|browsers| browsers.borrow().get(&(native_view as usize)).cloned())
     {
-        apply_page_color_scheme(&browser, BrowserPageAppearance::System);
+        apply_page_color_scheme(&browser, appearance);
         return 1;
     }
     if native_view.is_null()

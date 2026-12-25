@@ -923,7 +923,12 @@ pub struct GhostexGpuiApp {
     /// macOS Reduce Motion, read at launch and updated from the accessibility display-options notification.
     pub(crate) gpui_reduce_motion_enabled: bool,
     pub(crate) command_pane_side: GpuiCommandPaneSide,
+    /// The width the sidebar is drawn at this frame: `sidebar_chosen_width`, held to what the window
+    /// has room for. Set by the root render, by a divider drag and by the divider's reset only.
     pub(crate) sidebar_width: f32,
+    /// The width the user picked by dragging the divider or resetting it. A window that gets too
+    /// narrow for it never changes it, so it comes back when there is room again.
+    pub(crate) sidebar_chosen_width: f32,
     pub(crate) sidebar_collapsed: bool,
     /// The docked sidebar is left out of this frame's layout because the window is too narrow for
     /// it beside the Agents column and an open view (`sync_sidebar_hidden_for_narrow_window`).
@@ -985,6 +990,8 @@ pub struct GhostexGpuiApp {
     /// opened Connect a device over it (easy_connect_helper_notice_lifecycle.rs).
     pub(crate) easy_connect_helper_notice:
         crate::app::easy_connect_helper_notice_lifecycle::HelperNoticeRun,
+    /// The card "Pick your main computer" and what it waits for.
+    pub(crate) main_card: crate::app::native_sidebar::device_checks::main_card::MainCard,
     /// The open security notice's Show code was clicked: its poll asks for the live pairing code.
     pub(crate) security_notice_code_shown: bool,
     /// The open security notice's Easy Connect computer pairings, by Settings > Devices id.

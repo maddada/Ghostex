@@ -269,10 +269,15 @@ pub(super) fn mobile_session_list_with_preview(
     {
         map.insert("unifiedSessionOrder".to_string(), json!(order));
     }
-    // CDXC:Sidebar 2026-12-05 SEE-ALSO: packages/gx-core/src/sidebar_view/ordering.rs (Session order); the phone's Project list orders Working and Sessions as the computer does (apps/mobile/app/src/contract/grouping.ts). Sent only when it is Alphabetical, Created or Manual (the default is Recent activity); an older phone ignores it and keeps Recent.
+    // CDXC:Sidebar 2026-12-05 SEE-ALSO: packages/gx-core/src/sidebar_view/ordering.rs (Session order); the phone's Project list orders Working and Sessions as the computer does (apps/mobile/app/src/contract/grouping.ts). Sent only when it is Alphabetical, Created or Manual, which is also what an unsaved order is once this computer's rows are numbered for it (server/src/session_order_start.rs); the phone reads a missing one as Recent, and an older phone ignores it and keeps Recent.
+    let unsaved_order = result
+        .pointer("/capabilities/manualSessionOrder")
+        .and_then(Value::as_bool)
+        .and_then(|ready| ready.then_some("manual"));
     if let Some(order) = settings
         .get("projectSessionOrder")
         .and_then(Value::as_str)
+        .or(unsaved_order)
         .filter(|order| matches!(*order, "alphabetical" | "created" | "manual"))
     {
         map.insert("projectSessionOrder".to_string(), json!(order));

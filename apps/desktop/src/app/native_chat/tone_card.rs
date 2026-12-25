@@ -110,6 +110,13 @@ pub(super) fn tone_look(tone: &str, p: &ChatAppearance) -> ToneLook {
     }
 }
 
+/// The lock of a secret request, one colour on its card and on its row in the Inbox.
+pub(crate) fn secret_lock_color(light: bool) -> Option<gpui::Hsla> {
+    let entry = &VISUAL.tones["approval"];
+    let hue = if light { &entry.light } else { &entry.dark };
+    hue.as_deref().and_then(hex)
+}
+
 /// How much a footer button stands out. There is no ghost or outlined footer button: every
 /// labelled one is filled (CDXC:AppModal 2026-10-14 on `neutral_button_fills`).
 #[derive(Clone, Copy, PartialEq)]
@@ -693,33 +700,36 @@ impl NativeChatView {
                 })),
         );
         if open || motion.is_some() {
-            toggle = toggle.child(
-                self.disclosure_body_motion(
-                    &body_key,
-                    motion,
-                    8.0 * s,
-                    div()
-                        .id(gpui::ElementId::Name(
-                            format!("details-text:{body_key}").into(),
-                        ))
-                        .max_h(px(240.0 * s))
-                        .overflow_y_scroll()
-                        .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL * s))
-                        .border_1()
-                        .border_color(p.control_border)
-                        .bg(p.card_row)
-                        .p(px(10.0 * s))
-                        .font_family(crate::app::native_chat::fonts::CHAT_MONO)
-                        .text_size(px(12.0 * s))
-                        .line_height(px(17.0 * s))
-                        .text_color(p.card_muted)
-                        .child(lines.join("\n"))
-                        .into_any_element(),
-                ),
-            );
+            toggle = toggle.child(self.disclosure_body_motion(
+                &body_key,
+                motion,
+                8.0 * s,
+                details_box(&body_key, &lines, p),
+            ));
         }
         Some(toggle.into_any_element())
     }
+}
+
+/// The agent's own words behind a Details toggle, or under a line that opens onto them
+/// (api_error_card.rs): a mono box that scrolls past its cap.
+pub(super) fn details_box(key: &str, lines: &[String], p: &ChatAppearance) -> AnyElement {
+    let s = p.scale;
+    div()
+        .id(gpui::ElementId::Name(format!("details-text:{key}").into()))
+        .max_h(px(240.0 * s))
+        .overflow_y_scroll()
+        .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL * s))
+        .border_1()
+        .border_color(p.control_border)
+        .bg(p.card_row)
+        .p(px(10.0 * s))
+        .font_family(crate::app::native_chat::fonts::CHAT_MONO)
+        .text_size(px(12.0 * s))
+        .line_height(px(17.0 * s))
+        .text_color(p.card_muted)
+        .child(lines.join("\n"))
+        .into_any_element()
 }
 
 /// CDXC:SessionChat 2026-11-08 DECISION: an answered approval card stays drawn, dimmed, with its

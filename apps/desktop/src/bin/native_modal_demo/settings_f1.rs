@@ -318,6 +318,21 @@ fn accounts_rpc(state: &str, params: &Value) -> Answer {
     if state == "accounts-empty" || state == "theme-no-codex" {
         data["accounts"] = json!([]);
     }
+    // Sign-ins with an end day: Work's in four weeks, the next Claude account's in three days
+    // (gxserver's `signInEndsAt` and `signInEndsSoon`).
+    if state == "accounts-sign-in-ends"
+        && let Some(accounts) = data["accounts"].as_array_mut()
+    {
+        let at =
+            |days: i64| (chrono::Utc::now() + chrono::Duration::hours(days * 24 + 2)).to_rfc3339();
+        let claude = accounts
+            .iter_mut()
+            .filter(|a| a["provider"] == "claude" && a["status"] == "ready");
+        for (account, days) in claude.zip([27, 3]) {
+            account["signInEndsAt"] = json!(at(days));
+            account["signInEndsSoon"] = json!(days <= 7);
+        }
+    }
     // GitHub #1656: Work has a reset that only covers Fable (gxserver's `scope`) and, expiring
     // later, one that covers all usage.
     if state.starts_with("accounts-fable-reset")

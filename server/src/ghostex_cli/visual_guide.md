@@ -540,6 +540,9 @@ carry the area, as in the skeleton). `ghostex show --title "…"` overrides
   and what it holds is centred as a group, so a heading lines up with the
   mockup under it. `<gx-wide size="full">` spans the whole window; it is
   rarely needed.
+  Columns you lay out yourself in it must also look right when they wrap to
+  one: size the tracks to the mockup and add `justify-content: center`.
+  `ghostex visual check` fails a wide block whose mockups fill one side only.
 - A mockup keeps its real size: give the mockup itself a fixed width and put
   it inside a `.gx-frame`, which scrolls sideways on a narrow window instead
   of squeezing it. Put notes and captions above or below it, never beside it.

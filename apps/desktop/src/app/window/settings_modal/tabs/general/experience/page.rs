@@ -34,6 +34,11 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 const SECTION: &str = "experience";
+/// Whether the page only shows what is set, with nothing to pick.
+///
+/// CDXC:Experience 2026-12-25 DECISION:
+/// User: "Say that it is only in the app. The page shows what is really set, with one line: change it in the Ghostex app." gxserver takes the experience level only from the Ghostex app (`experienceLevel` is not a setting it writes for a browser), so in the browser Apply was refused while the page said "Saved. This is your Ghostex now.". The Language row above still works there.
+const ONLY_IN_THE_APP: bool = cfg!(ghostex_web);
 /// How long an area's Custom switches take to open or close.
 const CUSTOM_FOLD: Duration = Duration::from_millis(260);
 
@@ -151,9 +156,11 @@ pub(in super::super) fn sections(
         settings_section(
             &g.p,
             "Areas",
-            Some(
-                "Point at one to see it in the preview. Custom opens the switches it sets.".into(),
-            ),
+            Some(if ONLY_IN_THE_APP {
+                "Point at one to see it in the preview.".into()
+            } else {
+                "Point at one to see it in the preview. Custom opens the switches it sets.".into()
+            }),
             None,
             rows,
         )
@@ -272,7 +279,9 @@ fn preview_card(
         draft,
         lit: draft.hovered,
     };
-    let message: SharedString = if !changed.is_empty() {
+    let message: SharedString = if ONLY_IN_THE_APP {
+        ghostex_i18n::tr("This is your Ghostex now. Change it in the Ghostex app.").into()
+    } else if !changed.is_empty() {
         let count = changed.len();
         format!(
             "Trying it out: {count} setting{} would change. Nothing is saved until Apply.",
@@ -346,28 +355,30 @@ fn preview_card(
                         }))
                         .child(message),
                 )
-                .child(settings_button(
-                    p,
-                    "experience-cancel",
-                    "Cancel",
-                    None,
-                    ButtonVariant::Default,
-                    !has_changes,
-                    None,
-                    |page: &mut GeneralTab, _window, cx| cancel(page, cx),
-                    cx,
-                ))
-                .child(settings_button(
-                    p,
-                    "experience-apply",
-                    "Apply",
-                    None,
-                    ButtonVariant::Default,
-                    !has_changes,
-                    None,
-                    |page: &mut GeneralTab, _window, cx| apply(page, cx),
-                    cx,
-                )),
+                .when(!ONLY_IN_THE_APP, |this| {
+                    this.child(settings_button(
+                        p,
+                        "experience-cancel",
+                        "Cancel",
+                        None,
+                        ButtonVariant::Default,
+                        !has_changes,
+                        None,
+                        |page: &mut GeneralTab, _window, cx| cancel(page, cx),
+                        cx,
+                    ))
+                    .child(settings_button(
+                        p,
+                        "experience-apply",
+                        "Apply",
+                        None,
+                        ButtonVariant::Default,
+                        !has_changes,
+                        None,
+                        |page: &mut GeneralTab, _window, cx| apply(page, cx),
+                        cx,
+                    ))
+                }),
         )
         .when(has_changes, |this| {
             this.child(
@@ -445,10 +456,12 @@ fn level_cards(
             } else {
                 p.raised
             }))
-            .cursor_pointer()
-            .hover(move |this| this.bg(hsla(hover)))
-            .on_press(cx, move |page: &mut GeneralTab, _window, cx| {
-                try_writes(page, experience::writes_all(preset), cx);
+            .when(!ONLY_IN_THE_APP, |this| {
+                this.cursor_pointer()
+                    .hover(move |this| this.bg(hsla(hover)))
+                    .on_press(cx, move |page: &mut GeneralTab, _window, cx| {
+                        try_writes(page, experience::writes_all(preset), cx);
+                    })
             })
             .child(
                 h_flex()
@@ -481,10 +494,12 @@ fn level_cards(
         .child(settings_section_heading(
             p,
             "Experience",
-            Some(
+            Some(if ONLY_IN_THE_APP {
+                "How much the chat box, chat, sidebar and Settings show.".into()
+            } else {
                 "Pick how much the chat box, chat, sidebar and Settings show. Click a card to preview before applying."
-                    .into(),
-            ),
+                    .into()
+            }),
             tried.is_none().then(|| custom_note(p)),
         ))
         .child(
@@ -509,22 +524,31 @@ fn area_row(
     let level = experience::shown(area, &|key| page.experience.value(saved, key));
     // Show the matching level even while Custom is expanded.
     let selected = level.map(Preset::id).unwrap_or("custom");
-    let control = settings_select(
-        page,
-        p,
-        format!("experience-{}", area.id),
-        &level_options(),
-        selected,
-        Some(126.0),
-        false,
-        None,
-        move |page: &mut GeneralTab, next, _window, cx| match Preset::from_id(&next) {
-            Some(preset) => try_writes(page, experience::writes(area, preset), cx),
-            None => toggle_custom(page, area.id, cx),
-        },
-        window,
-        cx,
-    );
+    let control = if ONLY_IN_THE_APP {
+        div()
+            .flex_shrink_0()
+            .text_size(px(13.0))
+            .text_color(hsla(p.foreground))
+            .child(ghostex_i18n::tr(level.map_or("Custom", Preset::label)))
+            .into_any_element()
+    } else {
+        settings_select(
+            page,
+            p,
+            format!("experience-{}", area.id),
+            &level_options(),
+            selected,
+            Some(126.0),
+            false,
+            None,
+            move |page: &mut GeneralTab, next, _window, cx| match Preset::from_id(&next) {
+                Some(preset) => try_writes(page, experience::writes(area, preset), cx),
+                None => toggle_custom(page, area.id, cx),
+            },
+            window,
+            cx,
+        )
+    };
     let draft = &page.experience;
     let value = |key: &str| draft.value(saved, key);
     let motion = draft.custom.get(area.id);

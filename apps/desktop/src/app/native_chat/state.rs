@@ -1446,6 +1446,7 @@ impl NativeChatView {
         // And while a card is open, a chat box that holds the keyboard without having been clicked
         // into hands it to the card at every draw: GPUI runs the field's own shortcuts (Paste)
         // before the chat's key handler (`secret_card_key`) can send them to the card.
+        self.settle_private_field(window, cx);
         if self.input_window == Some(window.window_handle().window_id()) {
             let composer_focused = self
                 .input
@@ -1456,7 +1457,8 @@ impl NativeChatView {
             } else if !self.secret_request_inputs.composer_chosen
                 && let Some(secret) = self.open_secret_field()
             {
-                secret.update(cx, |secret, cx| secret.focus(window, cx));
+                let field = secret.read(cx).focus_handle(cx);
+                self.focus_private_field(field, window, cx);
             }
         }
         if self.focus_requested {
@@ -1476,7 +1478,8 @@ impl NativeChatView {
                 } else if was_focused || !self.chat_text_field_focused(window, cx) {
                     match self.open_secret_field() {
                         Some(secret) => {
-                            secret.update(cx, |secret, cx| secret.focus(window, cx));
+                            let field = secret.read(cx).focus_handle(cx);
+                            self.focus_private_field(field, window, cx);
                             focused_secret = true;
                         }
                         None => {

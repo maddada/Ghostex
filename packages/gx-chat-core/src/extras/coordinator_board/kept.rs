@@ -35,6 +35,7 @@ pub struct BoardInputs {
         std::collections::BTreeSet<String>,
         std::collections::BTreeSet<String>,
     ),
+    inbox_dismiss_all: Option<crate::extras::inbox_dismiss_all::DismissAll>,
     command_runs: std::collections::BTreeMap<String, Value>,
     pub(super) askers: Stamped<Vec<crate::transcript::open_questions::Asker>>,
     pub(super) questions: crate::questions::forms::QuestionsInputs,
@@ -103,6 +104,7 @@ impl BoardInputs {
             board_focus: p.board_focus.clone(),
             board_focus_group: p.board_focus_group.clone(),
             inbox_pings_read: (p.inbox_pings.read.clone(), p.inbox_pings.unread.clone()),
+            inbox_dismiss_all: p.inbox_dismiss_all.clone(),
             command_runs: p.command_runs.clone(),
             askers: state.transcript_view.askers.clone(),
             questions: crate::questions::forms::QuestionsInputs::of(&state.questions),
@@ -146,6 +148,7 @@ impl BoardInputs {
             board_focus,
             board_focus_group,
             inbox_pings_read,
+            inbox_dismiss_all,
             command_runs,
             askers,
             questions,
@@ -194,6 +197,7 @@ impl BoardInputs {
             || *board_focus_group != p.board_focus_group
             || inbox_pings_read.0 != p.inbox_pings.read
             || inbox_pings_read.1 != p.inbox_pings.unread
+            || *inbox_dismiss_all != p.inbox_dismiss_all
             || *command_runs != p.command_runs
         {
             return BoardMatch::Changed;

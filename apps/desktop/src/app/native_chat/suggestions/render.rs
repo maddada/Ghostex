@@ -481,6 +481,11 @@ impl Render for SuggestionPanel {
             .border(px(spec.border_px))
             .border_color(card_border)
             .bg(popover)
+            .children(crate::app::helpers::popup_window_backdrop(
+                gpui::Corners::all(card_radius),
+                popover,
+                p.light,
+            ))
             .text_color(p.foreground)
             .font_family(p.font)
             .text_size(px(spec.row_font_size_px * s))

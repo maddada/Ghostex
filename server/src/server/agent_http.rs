@@ -162,6 +162,7 @@ pub(crate) fn dispatch_agent_http_blocking(
             crate::push::observe_agent_start(state, &endpoint_path, &result);
             crate::session_chat_question_resend::observe_turn_end(state, &params, &result);
             crate::session_branch_change::observe_turn_end(state, &params, &result);
+            crate::no_project::observe_turn_end(state, &result);
             crate::session_chat_claude_feedback_card::observe_turn_end(state, &params, &result);
             crate::session_chat_open_questions::observe_activity(state, &params, &result);
             if endpoint_path == "/api/ingestAgentHookEvent" {
