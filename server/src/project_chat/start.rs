@@ -25,7 +25,7 @@ const NOTE: &str = include_str!("note.md");
 pub(crate) const PROJECT_CHAT_CAPABILITY: &str = "projectChat";
 
 /// Marks these chats in their `runtimeSettings`: `{ requestId? }`.
-const PROJECT_CHAT_KEY: &str = "projectChat";
+pub(crate) const PROJECT_CHAT_KEY: &str = "projectChat";
 
 /// One start at a time, so a repeated one finds the chat the first one made.
 static STARTS: Mutex<()> = Mutex::new(());

@@ -289,8 +289,8 @@ async fn move_session(
             let plan = plan(&worker, &params)?;
             let target = text(&plan.target, "projectId");
             let then = params.get("then").and_then(Value::as_str);
-            if !users_own && !crate::project_chat::is_project_chat(&plan.session) {
-                return Err(after_turn::not_asked_for());
+            if !users_own {
+                after_turn::may_take_itself(&plan.project, &plan.session)?;
             }
             after_turn::goes_after_turn(&worker, &plan.session, &target, then)
         })
@@ -334,6 +334,7 @@ async fn move_session(
             return Err(error);
         }
     };
+    after_turn::has_moved(&old_project, &old_session);
     let (project_id, session_id) = (text(&moved, "projectId"), text(&moved, "sessionId"));
     if running {
         // It was running when it moved: it carries on in the new folder.

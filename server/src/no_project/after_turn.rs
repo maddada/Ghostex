@@ -27,7 +27,7 @@ use crate::session_chat_notice::{
 use crate::storage::open_gxserver_database;
 
 /// The runtime mark on a chat that is about to go to a project.
-pub(super) const GOES_TO_KEY: &str = "goesTo";
+pub(crate) const GOES_TO_KEY: &str = "goesTo";
 
 /// The card's buttons, answered as `restartAgent` with these ids.
 pub(crate) const ACTION_MOVE: &str = "moveChatToItsProject";
@@ -96,12 +96,24 @@ pub(super) fn refusal(caller: &Principal, params: &Map<String, Value>) -> Option
     (!own).then_some(ONLY_ITS_OWN)
 }
 
-/// An agent may take along only a chat that was started to get a project (project_chat/).
-pub(super) fn not_asked_for() -> DomainStateError {
-    DomainStateError {
+/// An agent may take along only a chat that was started to get a project (project_chat/) and has
+/// none yet.
+pub(super) fn may_take_itself(project: &Value, session: &Value) -> Result<(), DomainStateError> {
+    let message = match crate::project_chat::is_project_chat(session) {
+        true if super::is_no_project_project(project) => return Ok(()),
+        true => "This chat has its project. The user moves it to another one with Move to Project.",
+        false => "Only a chat the user started with Ask an agent goes to a project by itself. The user moves this one with Move to Project.",
+    };
+    Err(DomainStateError {
         code: "forbidden",
-        message: "Only a chat the user started with Ask an agent goes to a project by itself. The user moves this one with Move to Project."
-            .to_string(),
+        message: message.to_string(),
+    })
+}
+
+/// The chat is somewhere else now, so nothing is left to say about a move that failed.
+pub(super) fn has_moved(project_id: &str, session_id: &str) {
+    if let Ok(mut stayed) = stayed().lock() {
+        stayed.remove(&(project_id.to_string(), session_id.to_string()));
     }
 }
 
@@ -222,6 +234,7 @@ async fn move_now(state: &Arc<AppState>, key: &Key, ends_job: bool) -> Tried {
         Some((session, goes_to, name))
     });
     let Some((session, goes_to, project)) = read.await.ok().flatten() else {
+        say(state, key, None);
         return Tried::Done;
     };
     let refused = |why: String, job: bool| {
@@ -252,9 +265,6 @@ async fn move_now(state: &Arc<AppState>, key: &Key, ends_job: bool) -> Tried {
         Ok(moved) => moved,
         Err(why) => return refused(why, false),
     };
-    if let Ok(mut stayed) = stayed().lock() {
-        stayed.remove(key);
-    }
     if let Some(then) = goes_to.then {
         let (project_id, session_id) = key_of(&moved["session"]);
         // Ghostex's own words and not a note: a chat hides the whole turn a note opens, and the

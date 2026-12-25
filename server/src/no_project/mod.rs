@@ -18,6 +18,7 @@ mod upgrade;
 
 pub(crate) use after_turn::{
     answer_stayed, observe_turn_end, resume_moves, stayed_card, ACTION_MOVE, ACTION_STAY,
+    GOES_TO_KEY,
 };
 pub(crate) use move_chat::{
     handle_check_project_move, handle_move_session_to_project, MOVED_FROM_NO_PROJECT_KEY,

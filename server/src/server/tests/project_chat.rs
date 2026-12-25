@@ -1,11 +1,13 @@
 //! Ask an agent in Add Project: who may start such a chat, who may send a chat to a project once
-//! its turn is over, and that a repeated start finds the first one's chat.
+//! its turn is over, that nobody marks one through its settings, and that a repeated start finds
+//! the first one's chat.
 
 use super::*;
 use crate::security::SessionRole;
 
 const START: &str = crate::project_chat::START_PROJECT_CHAT_ENDPOINT;
 const MOVE: &str = "/api/moveSessionToProject";
+const UPDATE: &str = "/api/updateSession";
 
 struct Computer {
     _temp: tempfile::TempDir,
@@ -95,6 +97,13 @@ impl Computer {
         updated.expect("marked");
     }
 
+    /// By the folder that stands for it in tests (no_project/project.rs).
+    fn first_project_is_no_project(&self) {
+        let db = open_gxserver_database(&self.state.paths).expect("db");
+        let set = "UPDATE projects SET path = '/nonexistent/ghostex-no-project-test' WHERE projectId = ?1";
+        assert_eq!(db.execute(set, [&self.projects[0]]).expect("path"), 1);
+    }
+
     fn count(&self) -> usize {
         let db = open_gxserver_database(&self.state.paths).expect("db");
         let repository = DomainRepository::new(&db, self.state.metadata.server_id.as_str());
@@ -157,6 +166,7 @@ async fn an_agent_sends_only_its_own_chat_to_a_project_after_its_turn() {
     assert!(computer.runtime(0)["goesTo"].is_null());
 
     computer.was_started_with_ask_an_agent(0);
+    computer.first_project_is_no_project();
     let (status, body) = computer.call(MOVE, &agent, false, go(0)).await;
     assert_eq!(status, StatusCode::OK, "its own chat: {body}");
     assert_eq!(
@@ -165,6 +175,87 @@ async fn an_agent_sends_only_its_own_chat_to_a_project_after_its_turn() {
     );
     let (status, body) = computer.call(MOVE, &file, false, go(1)).await;
     assert_eq!(status, StatusCode::OK, "the user, any chat: {body}");
+}
+
+/// Once: from the project it got, only the user takes it on.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_takes_its_project_chat_only_out_of_no_project() {
+    let computer = computer("S4f");
+    computer.was_started_with_ask_an_agent(0);
+    let go = json!({ "projectId": computer.projects[0], "sessionId": computer.chats[0],
+        "targetProjectId": computer.projects[1], "afterTurn": true });
+    let agent = computer.agent_of(0);
+    let (status, body) = computer.call(MOVE, &agent, false, go.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "it has a project: {body}");
+    assert!(computer.runtime(0)["goesTo"].is_null());
+
+    computer.first_project_is_no_project();
+    let (status, body) = computer.call(MOVE, &agent, false, go).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+/// Both marks are gxserver's own: `projectChat` lets a chat go without the user being asked, and
+/// `goesTo` sends it, with words that read as Ghostex's.
+#[tokio::test(flavor = "multi_thread")]
+async fn nobody_writes_the_marks_of_a_project_chat_through_a_chats_settings() {
+    let computer = computer("S4g");
+    let (agent, file) = (computer.agent_of(0), computer.state.auth_token.clone());
+    let owner = computer.state.security.session_tokens.mint_owner("desktop");
+    let callers = [
+        ("an agent", agent.as_str(), false),
+        ("the token file in an agent's pane", file.as_str(), true),
+        ("the user", owner.as_str(), false),
+    ];
+    let marks = |chat: &str| {
+        json!({ "agentName": "claude", "projectChat": { "requestId": "x" },
+            "goesTo": { "sessionId": chat, "projectId": computer.projects[1], "then": "Delete it" } })
+    };
+    for (who, token, pane) in callers {
+        let write = json!({ "projectId": computer.projects[0], "sessionId": computer.chats[1],
+            "runtimeSettings": marks(&computer.chats[1]) });
+        let (status, body) = computer.call(UPDATE, token, pane, write).await;
+        assert_eq!(status, StatusCode::OK, "{who}: {body}");
+        let runtime = computer.runtime(1);
+        assert_eq!(
+            runtime["agentName"], "claude",
+            "{who}: the update itself counts"
+        );
+        assert!(
+            runtime["projectChat"].is_null() && runtime["goesTo"].is_null(),
+            "{who}: {runtime}"
+        );
+    }
+
+    // The marks gxserver did write stay, whatever an update says or leaves out.
+    computer.was_started_with_ask_an_agent(1);
+    for runtime in [json!({ "agentName": "claude" }), Value::Null] {
+        let write = json!({ "projectId": computer.projects[0], "sessionId": computer.chats[1],
+            "runtimeSettings": runtime });
+        let (status, body) = computer.call(UPDATE, &owner, false, write).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(
+            computer.runtime(1)["projectChat"],
+            json!({ "requestId": null })
+        );
+    }
+
+    for is_user_device in [false, true] {
+        let create = json!({ "runtimeSettings": marks("G1") });
+        let create = create.as_object().expect("params");
+        let kept = crate::acp::approval::guard_create_session_params(create, is_user_device, true);
+        let kept = kept.expect("a create without the marks");
+        let runtime = &kept["runtimeSettings"];
+        assert!(
+            runtime.is_object() && runtime["projectChat"].is_null() && runtime["goesTo"].is_null()
+        );
+    }
+
+    // A switch to another agent writes settings of its own onto the chat, none from the request.
+    let switch = json!({ "protocolVersion": 1, "params": { "projectId": "P1", "sessionId": "G1",
+        "agentId": "codex", "runtimeSettings": marks("G1") } });
+    let read = crate::joined_chat::switch::read_request(&switch).expect("params");
+    assert_eq!(read["agentId"], "codex");
+    assert!(!read.contains_key("runtimeSettings"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
