@@ -25,6 +25,9 @@ const WEB_CONFIGURED_HOTKEY_ACTION_IDS: &[&str] = &[
     "snoozeFocusedSession",
     "parkFocusedSession",
     "copyFocusedSessionLink",
+    "toggleViewPanel",
+    "switchKanbanView",
+    "switchChangesView",
 ];
 
 pub(crate) fn web_bind_configured_hotkeys(cx: &mut gpui::App) {

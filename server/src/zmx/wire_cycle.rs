@@ -932,13 +932,13 @@ fn log_unowned_zmx_session_daemon_outcome(
 
 /// The environment variable a daemon names its gxserver's token file in (server/src/zmx/scripts.rs exports it).
 #[cfg(unix)]
-const ZMX_DAEMON_AUTH_TOKEN_FILE_ENV: &str = "GHOSTEX_GXSERVER_AUTH_TOKEN_FILE";
+const ZMX_DAEMON_AUTH_TOKEN_FILE_ENV: &str = super::process_owner::AUTH_TOKEN_FILE_ENV;
 
-/// A `zmx run <name>` process proven to be this server's.
+/// A `zmx run <name>` process proven to be the one to end: this server's, or a stranded one (stranded_daemons.rs).
 #[cfg(unix)]
-struct VerifiedZmxDaemon {
-    name: String,
-    pid: i64,
+pub(super) struct VerifiedZmxDaemon {
+    pub(super) name: String,
+    pub(super) pid: i64,
     /// The process's start time, read before and after its command and environment: pid and start time together name one process, so a reused pid never passes as this daemon.
     started: ZmxProcessStart,
 }
@@ -1039,6 +1039,24 @@ fn same_token_file(daemon: &std::path::Path, own: &std::path::Path) -> bool {
     )
 }
 
+/// `pid` as the `zmx run <name>` process that `judge` had a reason to end, or `None`. The start time is read before and after, so the reason and the name belong to one process.
+#[cfg(unix)]
+pub(super) fn same_run_daemon<T>(
+    pid: i64,
+    zmx_name: &str,
+    judge: impl FnOnce() -> Option<T>,
+) -> Option<(VerifiedZmxDaemon, T)> {
+    let started = zmx_process_start(pid)?;
+    if zmx_run_session_name(&zmx_process_command(pid)?) != Some(zmx_name) {
+        return None;
+    }
+    let reason = judge()?;
+    is_same_zmx_process(pid, started).then(|| {
+        let name = zmx_name.to_string();
+        (VerifiedZmxDaemon { name, pid, started }, reason)
+    })
+}
+
 /// Whether the `zmx run <name>` process `pid` is this server's. The start time is read before and after its command and environment, so all three belong to one process.
 #[cfg(unix)]
 fn zmx_daemon_ownership(
@@ -1076,7 +1094,10 @@ fn zmx_daemon_ownership(
             token_file: None,
         };
     };
-    if !same_token_file(std::path::Path::new(token_file), own_token_file) {
+    // The path can be the same text in a sealed box and still be the box's own file (process_owner.rs).
+    if !same_token_file(std::path::Path::new(token_file), own_token_file)
+        || super::process_owner::belongs_to_another_server_than(pid, own_token_file)
+    {
         return ZmxDaemonOwnership::Kept {
             reason: "otherServer",
             token_file: Some(token_file.clone()),
@@ -1180,7 +1201,7 @@ fn log_kept_zmx_socket(logger: &GxserverLogger, server_id: &str, zmx_name: &str)
 
 /// Signals only verified processes. Before every signal (SIGTERM, then SIGKILL after the grace) the pid is checked to still be the process that was verified (same pid and start time), so a pid reused after the daemon exited is never signalled; a process that is gone counts as ended. Only the moment between that check and `kill` itself is unguarded, since macOS has no pidfd.
 #[cfg(unix)]
-fn terminate_verified_zmx_session_daemons(
+pub(super) fn terminate_verified_zmx_session_daemons(
     daemons: &[VerifiedZmxDaemon],
 ) -> Vec<Result<String, String>> {
     let still_running =
@@ -1337,7 +1358,7 @@ mod unowned_daemon_tests {
 /// time still name the process that was checked. Asked for by the user (Q2273: "add small tests
 /// for the token-file match and the process checks").
 #[cfg(all(test, unix))]
-mod verified_daemon_tests {
+pub(super) mod verified_daemon_tests {
     use super::*;
     use std::process::{Child, Command, Stdio};
 
@@ -1376,7 +1397,7 @@ mod verified_daemon_tests {
 
     /// A long-running process whose command line reads `<folder>/zmx run <name>`: a copy of
     /// `yes`, which takes any arguments and runs until it is ended.
-    fn fake_daemon(
+    pub(in crate::zmx) fn fake_daemon(
         folder: &std::path::Path,
         name: &str,
         token_file: Option<&std::path::Path>,
@@ -1432,7 +1453,7 @@ mod verified_daemon_tests {
         child
     }
 
-    fn end(mut child: Child) {
+    pub(in crate::zmx) fn end(mut child: Child) {
         let _ = child.kill();
         let _ = child.wait();
     }

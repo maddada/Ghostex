@@ -268,7 +268,6 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::SetBoostTab
         | ActionKind::RefreshBoosts
         | ActionKind::SaveAsBoost
-        | ActionKind::DismissBoostHint
         | ActionKind::DismissNativeSwitchOffer
         | ActionKind::SetCoordinatorQualityCollapsed
         | ActionKind::SetGbotDeskOpen
@@ -511,7 +510,6 @@ fn clears_error(kind: &ActionKind) -> bool {
         | ActionKind::SetBoostTab
         | ActionKind::RefreshBoosts
         | ActionKind::SaveAsBoost
-        | ActionKind::DismissBoostHint
         | ActionKind::DismissNativeSwitchOffer
         | ActionKind::SetCoordinatorQualityCollapsed
         | ActionKind::SetGbotDeskOpen
@@ -602,7 +600,6 @@ fn publishes_at_once(kind: &ActionKind) -> bool {
             | ActionKind::SetBoostTab
             | ActionKind::RefreshBoosts
             | ActionKind::SaveAsBoost
-            | ActionKind::DismissBoostHint
             | ActionKind::DismissNativeSwitchOffer
             | ActionKind::SetCoordinatorQualityCollapsed
             | ActionKind::SetGbotDeskOpen

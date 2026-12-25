@@ -74,7 +74,7 @@ impl IslandsStage {
             to.push(row("No project", "messages", json!({ "do": "ungroup" })));
         }
         let mut items = vec![json!({
-            "label": "Move to lane",
+            "label": "Move to Lane",
             "icon": "switch-horizontal",
             "presentation": "beside",
             "children": to,

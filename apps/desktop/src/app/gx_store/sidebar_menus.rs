@@ -463,7 +463,7 @@ impl GhostexGpuiApp {
     }
 
     /// The session menu for a chat island's three-dot button in Flow: the same single-session
-    /// rows as the sidebar (including Move to lane and Popout), without sidebar multi-selection
+    /// rows as the sidebar (including Move to Lane and Popout), without sidebar multi-selection
     /// or list-relative Sleep Below / Close Below rows, and falling back to the unfiltered local
     /// view when the sidebar currently hides or filters the session.
     pub(crate) fn gx_store_island_chat_menu_rows(

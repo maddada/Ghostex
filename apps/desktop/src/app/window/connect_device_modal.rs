@@ -70,8 +70,14 @@ const ICON_TAILSCALE: &str = "modals/settings/world.svg";
 const ICON_SETTINGS: &str = "modals/settings/settings.svg";
 const ICON_ENLARGE: &str = "modals/settings/arrows-maximize.svg";
 
-/// The short website link that redirects to the latest Android APK.
-pub(crate) const GHOSTEX_ANDROID_INSTALL_URL: &str = "https://ghostex.dev/android";
+/// Ghostex for Android on Google Play.
+pub(crate) const GHOSTEX_ANDROID_INSTALL_URL: &str =
+    "https://play.google.com/store/apps/details?id=io.ghostex";
+/// The short website link that redirects to the latest Android APK: only for the sidebar's update
+/// card, whose old phones were set up from the APK; Google Play gets a build only when the native
+/// side changes, after a review.
+#[cfg_attr(ghostex_web, allow(dead_code))]
+pub(crate) const GHOSTEX_ANDROID_APK_URL: &str = "https://ghostex.dev/android";
 /// Ghostex for iPhone on the App Store.
 pub(crate) const GHOSTEX_IPHONE_INSTALL_URL: &str = "https://apps.apple.com/app/id6771707394";
 

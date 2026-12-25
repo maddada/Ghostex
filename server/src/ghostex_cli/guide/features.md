@@ -302,7 +302,8 @@ Whole branch otherwise (Session details opens Whole branch); **VS Code** opens t
 VS Code view. When the chosen view is turned off the other one opens, and when both
 are off a notice says so, with a button to the views' settings. Opening a file to
 edit it keeps following the other File opening settings. In
-Ghostex Web the right-panel button in the header shows Changes beside the chat.
+Ghostex Web the side panel button in the header opens the same **Open a view** picker, with
+Changes and, when it is on, Beads.
 Hide it with `changesViewTabHidden`; give it a key with the **Switch to Changes**
 hotkey (`switchChangesView`).
 On the phone, **Changes** in a session's ⋯ menu or its long-press menu opens the
@@ -1344,9 +1345,8 @@ Drop it between two projects, at the edge of one or in the empty space under the
 list, and it stands on a line of its own, with the threads it started. Coordinators
 and threads can go too. The notice after it has Undo, and a drop on the chat's own
 project, or **Back to** with that project's name in its right-click menu, puts it
-back. The same menu has **Show under project**, a list of your projects and No project
-to put the chat with, and **Its own line**. To make a chat work in another project, use
-**Move to project** in that menu.
+back. To make a chat work in another project, use **More > Move to Project** in that
+menu.
 Click a project header (or the chevron beside it) or a group header to expand
 or collapse it; rename a group from its right-click menu.
 Sessions groups gather some of a project's sessions under a header of their
@@ -2593,12 +2593,6 @@ first, and repeats send only turns added since the last Bring back:
   like "Last 10 turns · Messages only". Export remembers all of this for next time.
   On a computer running a Ghostex from before History, it is hidden and the file has
   the whole conversation.
-- Drag a session onto another project in the Project sidebar to move the chat there.
-  The project's header lights up while you drag (or the session group's, and the chat
-  joins that group). If the agent is still working, Ghostex asks before it stops it. A
-  draft, a terminal, a browser tab, a coordinator and its threads can't be dragged
-  there, so they light nothing. Only the row you drag moves, also when several are
-  selected.
 
 Related settings: `autoSleep*`, `keepViewsLoaded`, `clickToWakeSleepingSessions`,
 `dimSleepingSessions`, `dimInactiveProjects`, `wakeSleepingSessionsOnSelect`,
@@ -3678,7 +3672,7 @@ holds up clearing its conversation. A page with
 questions shows "N of M answered" in its send bar: at the top on a computer, across
 from the window's round buttons, and flat on the bottom edge on a phone, right above the
 keyboard while you type. Submit is always in reach: on a computer it floats at the
-bottom right of the page, with a row of its own below the last answer, and on a phone
+bottom, in line with the right edge of the cards, with a row of its own below the last answer, and on a phone
 it is in that bar, so one press sends (the count
 reads "N suggested" until you change something, then "1 answered · 21 suggested",
 counting the cards you touched yourself and the suggested picks you kept above
@@ -7280,12 +7274,15 @@ session id where it can (`S90:P5nmc:G0ns9`). The old ref keeps working: a
 coordinator's threads, linked work items, Grok Bot relays and anyone messaging
 it by the old ref still reach it, and `ghostex` commands find it by either ref.
 
-**Move to project**: a chat can move into another of your projects
-on the same computer: right-click it in the sidebar (on the phone, long press)
-and pick **Move to project**, then the project. It moves at once and opens in that
+**Move to Project**: a chat can move into another of your projects
+on the same computer: right-click it in the sidebar and pick **More > Move to
+Project**, then the project. A chat in No project has **Move to Project** in the menu
+itself (on the phone, long press it), and the project pill above the chat box moves a
+chat too. Ghostex asks once: it says how many unfinished changes stay behind, or that
+the agent is still working and would be stopped. Then the chat opens in that
 project's folder under a new session ref, as the same chat: a line says it moved, and
-everything above it stays. Files the chat made stay where they are in
-your home folder; nothing is copied.
+everything above it stays. Files stay where they are; nothing is copied. The notice
+after it has **Undo**, which takes the chat back to the project and folder it came from.
 
 While Ghostex works on a chat, its row says so in place of the time: **Moving…**,
 **Going to sleep…**, **Being made…** (a fork) or **Opening…** (a closed chat you
@@ -7297,7 +7294,8 @@ chat in No project, `ghostex create-session --no-project` a terminal there,
 `ghostex agents create <agent> --no-project` and `ghostex coordinator
 start-thread --no-project` an agent or a coordinator's thread there, and
 `ghostex move-session-to-project <session> --to <project id, name or folder>`
-moves a chat out of No project. `ghostex settings set noProjectChatsFolder
+moves a chat to another project (a working agent is stopped; with `--if-idle` the chat
+stays where it is instead). `ghostex settings set noProjectChatsFolder
 ~/Scratch` sets the folder new No project chats start in (`""` puts back the
 home folder).
 
@@ -8950,7 +8948,11 @@ agents, a connection from either side is enough.
   Without the app, the link opens a ghostex.dev page that says how to install
   it. An older phone app can't read the new code with its own scanner: update
   the app first.
-  The Android app is the `ghostex-android.apk` on the GitHub release, built
+  The Android app is on Google Play
+  (https://play.google.com/store/apps/details?id=io.ghostex) and the iPhone app
+  on the App Store (https://apps.apple.com/app/id6771707394). For a phone
+  without Google Play, https://ghostex.dev/android downloads the
+  `ghostex-android.apk` from the GitHub release, built
   for 64-bit (arm64) phones. If Android says "App not installed as package
   appears to be invalid", uninstall any other Ghostex build first (one you
   built yourself is signed differently) and install the latest release's APK;
@@ -10200,6 +10202,22 @@ choice in a new chat's setup bar shows once you've connected a provider
   monthly cap), and the phone can chat with, wake, stop and delete boxes.
   Connecting providers, the first snapshot and picking secrets stay on the
   computer.
+- **Heavy work on a cloud box**: an agent on this computer can send a build, a
+  test suite, a benchmark or a test copy of an app to a box and go on working
+  here: the agent and its files stay on your computer. Agents do it when you
+  ask. The box gets the project as it is at that moment, without the files git
+  ignores, `.env` files, keys or databases, and the output comes back into the chat. It
+  can also open the app on the box's own screen, click through it and bring
+  back pictures, so nothing opens on yours. The first time an agent wants a box
+  in a project, Ghostex asks you once; the answer holds for that project. Boxes
+  sleep after 5 minutes without work and are deleted after 3 hours without use.
+  All of them together stop at a daily limit, $5 unless you change it with
+  `ghostex cloud limit <dollars>`. It works with Instabox, Boat and Agent 37,
+  whichever you connected.
+- **What a service is for**: tell Ghostex why you added a service and every
+  agent that asks how to use your boxes gets your words, e.g.
+  `ghostex cloud purpose instabox "heavy builds, never client work"`, or `--for
+  "…"` when you connect it with `ghostex cloud connect`.
 - **More providers (agentbox)**: under Advanced on Settings > Cloud Boxes,
   boxes run through agentbox, a free open-source command line tool
   (https://github.com/madarco/agentbox), on this computer with Docker, on
@@ -10219,6 +10237,10 @@ Related settings: `cloudBoxesEnabled` (off by default),
 `cloudBoxesPhoneStartEnabled` (default off), `agentboxDefaultLocation` (where
 new agentbox threads run unless you pick another place; default `local`). CLI:
 `ghostex cloud providers`, `ghostex cloud list`, `ghostex cloud spend`,
+`ghostex cloud run -- <command>` and `ghostex cloud look` (heavy work on a box;
+`ghostex cloud guide` explains both), `ghostex cloud runs` (boxes, latest runs
+and today's cost), `ghostex cloud limit`, `ghostex cloud projects` (which
+projects may use boxes; `remove` takes this one back), `ghostex cloud purpose`,
 `ghostex cloud attach <box-id> <project-id> <session-id>` (a box session's
 terminal in any terminal; the ids are the box's own, from `ghostex cloud show`),
 `ghostex agentbox status`, `ghostex agentbox list`,
@@ -10319,6 +10341,12 @@ card, and within an hour of your answer it gets the same file back without a
 new card (also a coordinator's threads, for what the coordinator was given).
 If what you typed was wrong, tell the agent to ask again with `--ask-again`.
 
+Ghostex keeps what each saved secret is for: the card's title and reason, the chat
+that asked and when. `ghostex secret list` shows them, never a value, so you or an
+agent can still tell months later which file is which. A secret saved before
+Ghostex kept this may show no name; `ghostex secret describe <file> --label "…"`
+gives it one.
+
 Settings > Secrets lists the 1Password accounts Ghostex reads keys from, adds
 one (a name and the 1Password account, such as my.1password.com) and removes
 one. It needs the 1Password CLI (`op`, from 1Password or `brew install
@@ -10348,6 +10376,8 @@ Guests and agents cannot do either.
 
 Settings page: Secrets (`ghostex settings open --tab secrets`). CLI:
 `ghostex secret request --label text --reason text`,
+`ghostex secret list`, `ghostex secret about <file>`,
+`ghostex secret describe <file> --label text --reason text`,
 `ghostex secret providers list`,
 `ghostex secret providers add --name Personal --account my.1password.com`,
 `ghostex secret providers remove <id>` and
@@ -12134,9 +12164,8 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   T3 Code, and the ChatGPT and Codex apps), pick Last 7 days, Last 30 days or
   All time, and Import brings them in from every account signed in on this
   computer, each into its project folder, the same as Import Chats. Ghostex on
-  your phone: Get the app… shows a code for the App Store or, for Android, the
-  app from GitHub, with both links (the Android app is also on Google Play:
-  https://play.google.com/store/apps/details?id=io.ghostex); Pair… opens Connect a Phone as soon as setup ends (once an
+  your phone: Get the app… shows a code for the App Store or Google Play, with
+  both links (the code only gets the app); Pair… opens Connect a Phone as soon as setup ends (once an
   agent first replies, when there is no project yet). You're all set: three
   keys from your own keymap (Search, Chats, New chat), the
   anonymous usage data switch (see "Usage analytics" below), Start chatting
@@ -12305,12 +12334,12 @@ of several, **Delete lane** for one you made (its chats go back to their project
 **Hide**, which takes the lane off the list with its chats and closes nothing. **Show Hidden** in
 the sidebar's ☰ menu lists hidden lanes again, faded, and **Unhide** in such a lane's menu
 brings it back. Classic keeps showing its projects. A project you hid in Classic is no lane here;
-Show Hidden lists it too. A chat's menu has **Move to lane**, with **Its own lane** and **New lane**.
+Show Hidden lists it too. A chat's menu has **Move to Lane**, with **Its own lane** and **New lane**.
 
 On the phone: Settings > Sessions > **Ghostex Flow**, under Layout, lists your chats in the same lanes
 (off by default, and each phone's own choice, whether or not Flow is on in the computer's window). Home comes
 first in the Space row. Tap a lane to open its coordinator, or its crown to fold it, and hold it for
-New chat here, Rename and its coordinator's own menu. Hold a chat for **Move to lane**, which has the lanes, **Its own
+New chat here, Rename and its coordinator's own menu. Hold a chat for **Move to Lane**, which has the lanes, **Its own
 lane** and **New lane**, with **Undo** after a move. The computer needs a Ghostex that can send its lanes; with an
 older one the phone keeps its Classic list. With the switch off the phone lists your projects, and a
 chat you moved in Flow stays with its own project there.
@@ -12370,7 +12399,7 @@ overview, which shows every lane that has something open, small. There, **New la
 makes one, a click on a lane's name renames it, and you drag islands from lane to lane or
 onto New lane. Click an island, spread two
 fingers or press Escape to go back in; the arrow keys and Return work there too. An
-island's right-click menu moves it as well, under Move to lane. To go from
+island's right-click menu moves it as well, under Move to Lane. To go from
 lane to lane, swipe up or down with two fingers between or around the islands, or
 press Cmd+Option+1 to 9, which count the lanes as the sidebar lists them. With a Space picked,
 all of this stays inside that Space.

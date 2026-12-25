@@ -368,7 +368,17 @@ pub(super) async fn route_sessions_http(
                 Ok(json!({ "sessions": repository.resource_session_owners(&names)? }))
             },
         ).await,
-        // Move to project: a chat leaves No project for one of the user's projects.
+        // What the apps ask before a chat goes to another project.
+        "/api/checkProjectMove" => {
+            crate::no_project::handle_check_project_move(
+                state.clone(),
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
+        }
+        // Move to Project: a chat goes to another of the user's projects.
         "/api/moveSessionToProject" => {
             crate::no_project::handle_move_session_to_project(
                 state.clone(),

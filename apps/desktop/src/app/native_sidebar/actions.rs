@@ -38,7 +38,7 @@ impl GhostexGpuiApp {
             #[cfg(not(ghostex_web))]
             self.run_islands_menu_command(&action.command, window, cx);
         } else if action.command["type"] == "flowMenu" {
-            // A row of a lane's menu, or Move to lane of a chat's (flow/menus.rs).
+            // A row of a lane's menu, or Move to Lane of a chat's (flow/menus.rs).
             #[cfg(not(ghostex_web))]
             self.run_flow_menu_command(&action.command, window, cx);
         } else if action.command["type"] == "chief" {
@@ -154,13 +154,13 @@ impl GhostexGpuiApp {
             }
             return;
         }
-        // Move to project on a chat in No project (move_to_project.rs): a gxserver call of its
-        // own, then the moved chat opens.
+        // Move to Project (move_to_project.rs): asked once, a gxserver call of its own, then the
+        // moved chat opens.
         if command["type"] == "command" && command["message"]["type"] == "moveSessionToProject" {
             self.move_native_sidebar_session_to_project(&command["message"], cx);
             return;
         }
-        // Its own line, or back with its project (gx_store/chat_places.rs).
+        // Back with its project (gx_store/chat_places.rs).
         if command["type"] == "placeSession" {
             self.gx_store_place_session(&command, cx);
             return;

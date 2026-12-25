@@ -243,7 +243,7 @@ fn attachment_only_writes_the_marker_inside_one_private_file() {
     let temp = tempfile::tempdir().unwrap();
     let paths = get_gxserver_paths(Some(temp.path().to_path_buf()));
     let marker = format!("ghp_{}{}", "Invented707", "Marker123456789");
-    let file = store::attach(&paths, &marker, SecretKeep::Week).unwrap();
+    let file = store::attach(&paths, &marker, SecretKeep::Week, Default::default()).unwrap();
     let dir = store::files_dir(&paths);
     assert_eq!(file.parent(), Some(dir.as_path()));
     assert_eq!(std::fs::read(&file).unwrap(), marker.as_bytes());
@@ -267,11 +267,12 @@ fn attachment_only_writes_the_marker_inside_one_private_file() {
         }
     }
     scan(temp.path(), &file, marker.as_bytes());
-    assert!(store::attach(&paths, " ", SecretKeep::Always).is_err());
+    assert!(store::attach(&paths, " ", SecretKeep::Always, Default::default()).is_err());
     assert!(store::attach(
         &paths,
         &"a".repeat(store::MAX_SECRET_BYTES + 1),
-        SecretKeep::Always
+        SecretKeep::Always,
+        Default::default()
     )
     .is_err());
 }
