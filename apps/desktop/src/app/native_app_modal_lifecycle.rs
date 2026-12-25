@@ -93,6 +93,7 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         let settings = kind.uses_settings_slot();
+        self.session_popup_asks_for_dialog(kind, cx);
         self.remove_gpui_app_modal_window_without_focus_restore(cx);
         // A Ghostex page is put aside rather than closed, so opening a second page (or any other
         // modal) over it loses nothing (app/visual_page_hidden.rs). Onboarding steps aside for

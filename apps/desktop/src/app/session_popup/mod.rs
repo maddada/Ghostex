@@ -50,7 +50,7 @@ use std::collections::HashMap;
 
 use ghostex_gx_core::SessionKey;
 use gpui::{
-    AnyWindowHandle, AppContext as _, Bounds, Context, Pixels, Styled as _, TitlebarOptions,
+    AnyWindowHandle, App, AppContext as _, Bounds, Context, Pixels, Styled as _, TitlebarOptions,
     WindowBounds, WindowOptions, px, size,
 };
 use gpui_component::Root;
@@ -84,6 +84,8 @@ pub(crate) struct SessionPopups {
     reopened: bool,
     /// The popup last brought forward, which a newly popped-out session joins.
     last_active: Option<SessionPopupId>,
+    /// The popup the open dialog was asked for in (`session_popup_asks_for_dialog`).
+    asked_for_dialog: Option<SessionPopupId>,
     /// The tab being dragged out of a popup's tab bar (tabs.rs), so a release outside every window
     /// knows what it carried.
     pub(crate) drag: Option<SessionPopupTabDrag>,
@@ -589,6 +591,35 @@ impl GhostexGpuiApp {
                 );
             });
         });
+    }
+
+    /// A dialog of `kind` opens: one about a chat remembers the popup the user is in.
+    ///
+    /// CDXC:SessionPopup 2026-12-25 WHY:
+    /// Rename, Delayed Send and Note belong to the main window, which comes forward as they close, over the popup whose shortcut opened them. The popup comes forward instead. Not for other dialogs: what is picked in Quick Access, for one, shows in the main window.
+    pub(crate) fn session_popup_asks_for_dialog(&mut self, kind: GpuiAppModalKind, cx: &App) {
+        let about_a_chat = matches!(
+            kind,
+            GpuiAppModalKind::RenameSession
+                | GpuiAppModalKind::DelayedSend
+                | GpuiAppModalKind::SessionNote
+        );
+        let active = cx.active_window().filter(|_| about_a_chat);
+        let mut popups = self.session_popups.windows.iter();
+        self.session_popups.asked_for_dialog = active
+            .and_then(|active| popups.find(|popup| popup.window == active))
+            .map(|popup| popup.id);
+    }
+
+    /// The dialog closed: brings the popup it was asked for in forward. `false` when that was the
+    /// main window, or the popup is gone.
+    pub(crate) fn session_popup_back_after_dialog(&mut self, cx: &mut Context<Self>) -> bool {
+        let popup = self.session_popups.asked_for_dialog.take();
+        let popup = popup.filter(|id| self.session_popups.get(*id).is_some());
+        if let Some(id) = popup {
+            self.session_popup_activate(id, cx);
+        }
+        popup.is_some()
     }
 
     /// The popup window `id` was brought forward by the user, so the next popped-out session
