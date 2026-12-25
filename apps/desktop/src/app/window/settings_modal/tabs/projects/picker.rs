@@ -36,10 +36,9 @@ const ICON_SIZE: f32 = 16.0;
 /// A project's sidebar icon, or a folder when it has none.
 fn project_icon(p: &SettingsPalette, icon_data_url: Option<&str>) -> AnyElement {
     if let Some(image) = icon_data_url.and_then(|url| crate::data_url_image::image(url, false)) {
-        return gpui::img(image)
-            .size(px(ICON_SIZE))
-            .flex_shrink_0()
-            .into_any_element();
+        return crate::app::native_sidebar::project_tile::project_picture(
+            image, p.light, ICON_SIZE,
+        );
     }
     settings_icon(ICON_FOLDER, ICON_SIZE, p.muted)
         .flex_shrink_0()

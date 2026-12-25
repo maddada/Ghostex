@@ -11,9 +11,17 @@ const LARGE_PNG_BYTES: usize = 24 * 1024;
 const MAX_DECODE_SIDE: u32 = 4096;
 const MAX_DECODE_ALLOC: u64 = 96 * 1024 * 1024;
 
-/// `bytes` (PNG, JPEG, WebP or GIF) fitted inside a transparent square, as PNG bytes.
+/// `bytes` (PNG, JPEG, WebP or GIF) as a square PNG: a photo filling it, cut at its longer ends, and
+/// a see-through picture fitted whole inside it (CDXC:Icons 2026-12-25 in
+/// apps/desktop/src/app/native_sidebar/project_tile.rs).
 pub(super) fn small_png(bytes: &[u8]) -> Option<Vec<u8>> {
-    let picture = reader(bytes)?.decode().ok()?.into_rgba8();
+    let mut picture = reader(bytes)?.decode().ok()?.into_rgba8();
+    if picture.pixels().all(|pixel| pixel.0[3] == u8::MAX) {
+        let (width, height) = picture.dimensions();
+        let side = width.min(height);
+        let (left, top) = ((width - side) / 2, (height - side) / 2);
+        picture = image::imageops::crop_imm(&picture, left, top, side, side).to_image();
+    }
     let png = square_png(&picture, SIDE)?;
     match png.len() > LARGE_PNG_BYTES {
         true => square_png(&picture, PHOTO_SIDE),
@@ -46,10 +54,12 @@ fn square_png(picture: &image::RgbaImage, side: u32) -> Option<Vec<u8>> {
 
 /// The width a picture claims, read from its header.
 pub(super) fn width(bytes: &[u8]) -> Option<u32> {
-    reader(bytes)?
-        .into_dimensions()
-        .ok()
-        .map(|(width, _)| width)
+    dimensions(bytes).map(|(width, _)| width)
+}
+
+/// The width and height a picture claims.
+pub(super) fn dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    reader(bytes)?.into_dimensions().ok()
 }
 
 fn reader(bytes: &[u8]) -> Option<image::ImageReader<Cursor<&[u8]>>> {

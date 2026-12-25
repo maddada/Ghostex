@@ -3,7 +3,7 @@
 use super::native_modal_kit::*;
 use super::space_editor_modal::space_editor_logo_input::{PictureField, TakesPicture, other_ways};
 use super::space_editor_modal::{SPACE_EDITOR_COLORS, SPACE_EDITOR_ICONS, color_strip};
-use crate::app::native_sidebar::project_tile::glass_tile;
+use crate::app::native_sidebar::project_tile::{glass_tile, project_picture};
 use ghostex_gx_protocol::ProjectIconTile;
 use ghostex_i18n::{tr, tr_args};
 use gpui::prelude::FluentBuilder as _;
@@ -282,10 +282,7 @@ impl GpuiEditProjectModalWindow {
             _ => None,
         };
         match picture {
-            Some(picture) => gpui::img(picture)
-                .size(px(PREVIEW))
-                .flex_shrink_0()
-                .into_any_element(),
+            Some(picture) => project_picture(picture, self.palette.light, PREVIEW),
             None => glass_tile(
                 tile.map(|icon| ProjectIconTile {
                     icon,
