@@ -1,6 +1,5 @@
 //! The user's no to computers on the card "Pick your main computer" (main_card.rs): an unticked
 //! row, or the card closed in any way. This is the one place that ends what was wished for them.
-use super::*;
 use crate::app::owner_security::mesh_sign::{MeshNote, Wanted, change_mesh_note};
 use std::{
     collections::HashMap,
