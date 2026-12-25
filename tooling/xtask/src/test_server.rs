@@ -143,6 +143,8 @@ pub fn run(args: &[String]) -> Res<i32> {
                 // Folders outside the server's own folder: the home, and a socket folder that is not inside it.
                 if !server.home.starts_with(&folder) {
                     remove_private_home(&server.home)?;
+                } else {
+                    remove_dead_cef_singleton_socket_dir(&server.home);
                 }
                 if !server.zmx_dir.starts_with(&folder) && !server.zmx_dir.starts_with(&server.home)
                 {
@@ -898,8 +900,118 @@ fn remove_private_home(home: &Path) -> Res {
             home.display()
         );
     }
+    remove_dead_cef_singleton_socket_dir(home);
     fs::remove_dir_all(home)?;
     Ok(())
+}
+
+/// Before deleting a test server's `GHOSTEX_HOME`, follow `<home>/cache/cef/SingletonSocket` and
+/// safely remove its dead `/tmp/org.chromium.Chromium.*` target directory so abnormal test-copy
+/// exits do not leave orphaned Chromium socket folders in `/tmp`.
+#[cfg(unix)]
+fn remove_dead_cef_singleton_socket_dir(home: &Path) {
+    use std::os::unix::fs::MetadataExt as _;
+
+    let cef_cache = home.join("cache/cef");
+    let Ok(target) = fs::read_link(cef_cache.join("SingletonSocket")) else {
+        return;
+    };
+    if !target.is_absolute() {
+        return;
+    }
+    let Some(socket_dir) = target.parent() else {
+        return;
+    };
+    let Ok(temp_canon) = fs::canonicalize(std::env::temp_dir()) else {
+        return;
+    };
+    let Some(socket_dir_parent) = socket_dir.parent() else {
+        return;
+    };
+    let Ok(parent_canon) = fs::canonicalize(socket_dir_parent) else {
+        return;
+    };
+    if parent_canon != temp_canon {
+        return;
+    }
+    let Some(name) = socket_dir.file_name().and_then(|name| name.to_str()) else {
+        return;
+    };
+    if !name.starts_with("org.chromium.") {
+        return;
+    }
+    let Ok(dir_meta) = fs::symlink_metadata(socket_dir) else {
+        return;
+    };
+    // SAFETY: `getuid` has no preconditions.
+    let current_uid = unsafe { libc::getuid() };
+    if dir_meta.file_type().is_symlink() || !dir_meta.is_dir() || dir_meta.uid() != current_uid {
+        return;
+    }
+
+    let lock_pid_alive = fs::read_link(cef_cache.join("SingletonLock"))
+        .ok()
+        .and_then(|link| {
+            link.to_str()
+                .and_then(|text| text.rsplit_once('-'))
+                .and_then(|(_, pid)| pid.parse::<u32>().ok())
+        })
+        .is_some_and(|pid| pid > 0 && pid <= i32::MAX as u32 && pid_alive(pid));
+    if lock_pid_alive {
+        let recently_modified = dir_meta
+            .modified()
+            .ok()
+            .and_then(|mtime| std::time::SystemTime::now().duration_since(mtime).ok())
+            .is_none_or(|age| age < Duration::from_secs(10));
+        if recently_modified {
+            return;
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    if unix_socket_listed_in_proc(&target, socket_dir) {
+        return;
+    }
+
+    match std::os::unix::net::UnixStream::connect(&target) {
+        Ok(_) => return,
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NotFound
+            ) => {}
+        Err(_) => return,
+    }
+
+    let _ = fs::remove_dir_all(socket_dir);
+}
+
+#[cfg(not(unix))]
+fn remove_dead_cef_singleton_socket_dir(_home: &Path) {}
+
+#[cfg(target_os = "linux")]
+fn unix_socket_listed_in_proc(target: &Path, socket_dir: &Path) -> bool {
+    let Ok(contents) = fs::read_to_string("/proc/net/unix") else {
+        return false;
+    };
+    let target_str = target.to_string_lossy();
+    let canonical_target = fs::canonicalize(socket_dir)
+        .ok()
+        .and_then(|dir| target.file_name().map(|name| dir.join(name)));
+    let canonical_str = canonical_target.as_ref().map(|path| path.to_string_lossy());
+    contents.lines().skip(1).any(|line| {
+        let mut rest = line.trim_start();
+        for _ in 0..7 {
+            let Some(ws) = rest.find(char::is_whitespace) else {
+                return false;
+            };
+            rest = rest[ws..].trim_start();
+        }
+        let path = rest.trim_end();
+        !path.is_empty()
+            && (path == target_str.as_ref()
+                || canonical_str.as_deref().is_some_and(|canon| path == canon))
+    })
 }
 
 /// CDXC:Build 2026-11-06 DECISION:

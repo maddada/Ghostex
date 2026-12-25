@@ -119,14 +119,8 @@ const NOTICES: &[&[&str]] = &[
         "Ghostex sent this automatically after the usage limit reset. Continue the unfinished task from the last confirmed progress after the temporary error or usage limit.",
         CONTINUE_END,
     ],
-    &[
-        "Ghostex sent this automatically after a temporary error. Continue the unfinished task from the last confirmed progress after the temporary error or usage limit.",
-        CONTINUE_END,
-    ],
-    &[
-        "Continue the unfinished task from the last confirmed progress after the temporary error or usage limit.",
-        CONTINUE_END,
-    ],
+    ERROR_RETRY,
+    ERROR_RETRY_BARE,
     &[
         "Ghostex restarted this chat for Ghostex AI ",
         ", on the same conversation. Check where you were and carry on.",
@@ -162,6 +156,16 @@ const NOTICES: &[&[&str]] = &[
 /// What a chat that got its project goes on with there, one line that the rest of the user's request
 /// ends (`server/src/no_project/after_turn.rs`).
 pub const GO_ON_IN_PROJECT: &str = "Ghostex: this chat is in the project now, and its folder is your working folder. Go on with what the user asked for: ";
+
+const ERROR_RETRY: &[&str] = &[
+    "Ghostex sent this automatically after a temporary error. Continue the unfinished task from the last confirmed progress after the temporary error or usage limit.",
+    CONTINUE_END,
+];
+/// The same until 2026-11-14, when it was also sent after a usage limit.
+const ERROR_RETRY_BARE: &[&str] = &[
+    "Continue the unfinished task from the last confirmed progress after the temporary error or usage limit.",
+    CONTINUE_END,
+];
 
 const CONTINUE_END: &str = " Check the current state first and do not repeat completed actions. If the task is already complete, report that and stop.";
 
@@ -240,6 +244,16 @@ pub fn is_system_prompt(message: &ChatMessage) -> bool {
             .iter()
             .all(|block| matches!(block, ChatBlock::Text { .. }))
         && read(&crate::transcript::prose::prose_markdown(&message.blocks)) == Words::Hidden
+}
+
+/// Whether `message` is the one gxserver types to try again after a failed call
+/// (`api_error_tries.rs`).
+pub(crate) fn is_error_retry(message: &ChatMessage) -> bool {
+    is_system_prompt(message) && {
+        let text = without_added_notes(&crate::transcript::prose::prose_markdown(&message.blocks));
+        let text = text.trim();
+        has_words(text, ERROR_RETRY) || has_words(text, ERROR_RETRY_BARE)
+    }
 }
 
 /// Whether `message` is the instructions a role's first message opens with (a coordinator's, a

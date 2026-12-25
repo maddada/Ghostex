@@ -1,0 +1,331 @@
+//! Every way of connecting a computer brings it in with the others, and what broke off is finished
+//! when it connects again (CDXC:RemotePairing 2026-12-25 DECISION in mesh.rs).
+//!
+//! CDXC:Security 2026-12-25 WHY:
+//! A computer comes in only through something the user did in this app: a code they pasted, the
+//! SSH details they typed, an Approve they pressed here for the computer that then connects back,
+//! or the card that names it (main_card.rs). gxserver also adds saved computers on its own word
+//! (`addRemoteMachine`), and a program that took it over could add its own that way, so those alone
+//! never count: they are on the card, or wait in Settings › Devices.
+use super::mesh::{Came, Candidate, Change, NOT_OWNER, Target, UNCONFIRMED, access_off, look};
+use super::mesh_saved::{DIFFERENT, Others, TOOK_OUT, came_by_itself, connected_here};
+use super::*;
+use crate::app::{
+    model::GpuiRemoteGxserverRequestTarget,
+    owner_security::{
+        mesh_sign::{Wanted, change_mesh_note},
+        re_added,
+    },
+};
+use ghostex_gx_protocol::approval::ApprovalRequest;
+use std::{
+    sync::{LazyLock, Mutex},
+    time::{Duration, Instant},
+};
+
+/// How long a computer has to connect back after its Approve here, and to sign in after its code.
+const CONNECTS_WITHIN: Duration = Duration::from_secs(10 * 60);
+const TRY_AGAIN: &str = "Your computers just changed. Try again.";
+const HAS_OTHERS: &str = "It has others of its own. Ghostex asks about them next.";
+
+/// Computers the user let in with an Approve in this app, by the pairing key each asked with.
+static APPROVED: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
+
+/// The user approved `request` on this computer, in this app.
+pub(crate) fn note_approved(request: &ApprovalRequest) {
+    let Some(key) = request.asking_key.clone() else {
+        return;
+    };
+    let mut approved = APPROVED.lock().unwrap_or_else(|e| e.into_inner());
+    approved.retain(|(_, at)| at.elapsed() < CONNECTS_WITHIN);
+    approved.push((key, Instant::now()));
+}
+
+/// Whether the user approved the computer with pairing key `key` here just now. Each Approve
+/// counts once.
+fn take_approved(key: &str) -> bool {
+    let mut approved = APPROVED.lock().unwrap_or_else(|e| e.into_inner());
+    approved.retain(|(_, at)| at.elapsed() < CONNECTS_WITHIN);
+    let Some(found) = approved.iter().position(|(known, _)| known == key) else {
+        return false;
+    };
+    approved.remove(found);
+    true
+}
+
+/// What came of bringing one computer in.
+#[derive(Clone)]
+pub(super) struct Joined {
+    pub(super) server: String,
+    /// Its entry in Settings › Devices.
+    pub(super) machine: String,
+    pub(super) done: Result<Came, String>,
+}
+
+impl GhostexGpuiApp {
+    /// Finishes what the user chose while computers were away, now that some connected.
+    pub(super) fn finish_wanted_joins(
+        targets: Vec<(String, GpuiRemoteGxserverRequestTarget)>,
+        cx: &mut Context<Self>,
+    ) {
+        Self::finish_joins(targets, true, cx);
+    }
+
+    /// `target`'s computer just let this app in: what waited for that is finished now, not at the
+    /// next connection.
+    pub(crate) fn finish_joins_once_let_in(
+        &mut self,
+        target: GpuiRemoteGxserverRequestTarget,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn(async move |this, cx| {
+            for _ in 0..20 {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                if crate::app::owner_security::signed_in(&target) {
+                    break;
+                }
+            }
+            let _ = this.update(cx, |app, cx| {
+                Self::finish_wanted_joins(app.collect_pair_remote_targets(), cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Brings in the wanted computers that are connected. Only a click's own round
+    /// (`background` off) may put an ask on that computer.
+    pub(super) fn finish_joins(
+        targets: Vec<(String, GpuiRemoteGxserverRequestTarget)>,
+        background: bool,
+        cx: &mut Context<Self>,
+    ) {
+        static ONE_AT_A_TIME: LazyLock<futures::lock::Mutex<()>> = LazyLock::new(Default::default);
+        let executor = cx.background_executor().clone();
+        cx.spawn(async move |this, cx| {
+            let _one = ONE_AT_A_TIME.lock().await;
+            let note = executor.spawn(async {
+                let saved = re_added::configured_machine_ids();
+                change_mesh_note(|note| note.drop_old(super::mesh::now_ms(), saved.as_ref()))
+            });
+            let note = note.await.unwrap_or_default();
+            let mut joined: Vec<Joined> = vec![];
+            let mut others: Option<Others> = None;
+            for mut want in note.wanted {
+                // Only the connection it was chosen for counts, not whoever says to be it.
+                let its_own =
+                    |(id, target): &&(String, GpuiRemoteGxserverRequestTarget)| match &want.machine
+                    {
+                        Some(machine) => target.machine_id == *machine,
+                        None => *id == want.server,
+                    };
+                let Some((server, target)) = targets.iter().find(its_own).cloned() else {
+                    continue;
+                };
+                let new = Candidate {
+                    server: want.server.clone(),
+                    machine: target.machine_id.clone(),
+                    name: want.name.clone(),
+                    target: Some(target),
+                };
+                let done = async {
+                    if server != want.server {
+                        return Err(DIFFERENT.to_owned());
+                    }
+                    let shown = look(&executor, background).await?;
+                    let change = Change::new(shown.clone(), &executor, background).await?;
+                    if !change.is_wanted(&want).await? {
+                        return Ok(Came::No);
+                    }
+                    if want.on && !want.picked {
+                        if others.is_none() {
+                            others = Some(Others::ask(&executor, &targets).await);
+                        }
+                        let others = others.as_ref().expect("asked above");
+                        // Taken out elsewhere, or since the click.
+                        if others.took_out(&server) {
+                            change.forget(&want).await?;
+                            return Err(TOOK_OUT.to_owned());
+                        }
+                        want.on = others.starts_on(&shown, &server);
+                    }
+                    let came = change.add(&new, &want).await?;
+                    if matches!(came, Came::Asks(_)) {
+                        change.forget(&want).await?;
+                    }
+                    Ok(came)
+                }
+                .await;
+                if let Err(error) = &done {
+                    log::warn!("could not finish bringing a computer in: {error}");
+                }
+                joined.push(Joined {
+                    server: new.server,
+                    machine: new.machine,
+                    done,
+                });
+            }
+            if background && joined.is_empty() && note.main.is_none() {
+                return;
+            }
+            let main = async {
+                let shown = look(&executor, background).await?;
+                let change = Change::new(shown, &executor, background).await?;
+                change.settle_main().await
+            }
+            .await;
+            if let Err(error) = &main {
+                log::warn!("could not set the main computer: {error}");
+            }
+            let answer = look(&executor, background).await;
+            let _ = this.update(cx, |app, cx| {
+                let mut off: Vec<String> = vec![];
+                for one in &joined {
+                    if let Ok(Came::In(went_off)) = &one.done {
+                        connected_here(&one.machine, cx);
+                        off.extend(went_off.iter().cloned());
+                    }
+                }
+                let panel = &mut app.native_sidebar.checks.mesh;
+                if let Ok(answer) = answer {
+                    panel.shown = Some(answer);
+                }
+                // It stays wanted when it fails, and the page says why.
+                let quiet = crate::app::owner_security::NOT_OWNER_IN_BACKGROUND;
+                let mut errors = joined.iter().filter_map(|j| j.done.as_ref().err());
+                match errors.next() {
+                    // Not signed in yet, here or there: the next round, or a click, does it.
+                    Some(error)
+                        if background && (error == quiet || error.starts_with(NOT_OWNER)) => {}
+                    Some(error) => panel.notice = error.clone(),
+                    None if !joined.is_empty() => panel.notice.clear(),
+                    None => {}
+                }
+                app.connect_window_joined(&joined, cx);
+                // The open card says so itself.
+                if let Some(line) = access_off(&off).filter(|_| !app.main_card_is_open()) {
+                    app.dispatch_gpui_workspace_action_toast(
+                        "info",
+                        "Your computers are connected",
+                        &line,
+                        cx,
+                    );
+                }
+                let mut asks = joined
+                    .iter()
+                    .filter(|j| matches!(j.done, Ok(Came::Asks(_))));
+                if asks.any(|one| !app.main_card_brings(&one.server)) {
+                    app.main_card_due(cx);
+                }
+                // The card's own round says what went wrong; this one only adds what worked.
+                if background {
+                    joined.retain(|one| one.done.is_ok());
+                }
+                if !background || !joined.is_empty() {
+                    let error = main.err().filter(|_| !background);
+                    app.main_card_joined(&joined, error, background, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The user connected `machine_id` with its code or its SSH details here.
+    pub(crate) fn join_after_connecting(&mut self, machine_id: &str, cx: &mut Context<Self>) {
+        connected_here(machine_id, cx);
+        self.join_once_registered(machine_id, false, cx);
+    }
+
+    /// gxserver saved `machine_id`, a computer that this one was asked to connect back to, with
+    /// pairing key `asking_key`.
+    pub(crate) fn join_after_connecting_back(
+        &mut self,
+        machine_id: &str,
+        asking_key: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        self.main_card.connecting(machine_id);
+        if asking_key.is_some_and(take_approved) {
+            connected_here(machine_id, cx);
+            self.join_once_registered(machine_id, true, cx);
+        } else {
+            came_by_itself(machine_id, cx);
+        }
+    }
+
+    fn join_once_registered(&mut self, machine_id: &str, approved: bool, cx: &mut Context<Self>) {
+        self.main_card.connecting(machine_id);
+        let machine_id = machine_id.to_owned();
+        let name = crate::app::connect_computer_lifecycle::saved_machine_name(&machine_id);
+        let started = Instant::now();
+        cx.spawn(async move |this, cx| {
+            // Its server id comes with its first registration, moments after it connects.
+            let (server, target) = loop {
+                let found = this.update(cx, |app, _| {
+                    let mut all = app.collect_pair_remote_targets().into_iter();
+                    all.find(|(server, target)| {
+                        target.machine_id == machine_id && !server.is_empty()
+                    })
+                });
+                match found {
+                    Ok(Some(found)) => break found,
+                    Ok(None) if started.elapsed() < CONNECTS_WITHIN => {}
+                    _ => return,
+                }
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+            };
+            let executor = cx.background_executor().clone();
+            let new = Candidate {
+                server: server.clone(),
+                machine: target.machine_id.clone(),
+                name,
+                target: None as Target,
+            };
+            let all = this.update(cx, |app, _| app.collect_pair_remote_targets());
+            let wanted = async {
+                let shown = look(&executor, false).await?;
+                let others = Others::ask(&executor, &all.unwrap_or_default()).await;
+                // Nobody was shown its switch here, so one that was removed or shut off comes
+                // back with it off. A computer that is still in keeps its switch.
+                let like = Wanted {
+                    on: others.starts_on(&shown, &server),
+                    approved,
+                    ..Default::default()
+                };
+                let change = Change::new(shown, &executor, false).await?;
+                change.want(&new, like, started).await
+            }
+            .await;
+            let _ = this.update(cx, |app, cx| match wanted {
+                Ok(_) => Self::finish_joins(vec![(server, target)], false, cx),
+                // The card lists the computers, so its button answers that question too.
+                Err(error) if error == UNCONFIRMED => app.main_card_due(cx),
+                Err(error) => app.connect_window_joined(
+                    &[Joined {
+                        server,
+                        machine: target.machine_id,
+                        done: Err(error),
+                    }],
+                    cx,
+                ),
+            });
+        })
+        .detach();
+    }
+
+    /// Tells the pairing window how it went, or shows it when that window is closed by now.
+    fn connect_window_joined(&mut self, joined: &[Joined], cx: &mut Context<Self>) {
+        for one in joined {
+            let done = match &one.done {
+                Ok(Came::In(_)) => Ok(true),
+                Ok(Came::TheyDo) => Ok(false),
+                Ok(Came::Asks(_)) => Err(HAS_OTHERS.to_owned()),
+                Ok(Came::No) => Err(TRY_AGAIN.to_owned()),
+                Err(error) => Err(error.clone()),
+            };
+            // The card that comes next says it better than a notice would.
+            let quiet = matches!(one.done, Ok(Came::Asks(_) | Came::No));
+            self.connect_window_joined_others(&one.machine, done, quiet, cx);
+        }
+    }
+}

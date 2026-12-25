@@ -192,8 +192,7 @@ fn hidden_collection_lookup(
     let any_hidden = !ui.show_hidden
         && collections.collections.iter().any(|collection| {
             ui.hidden_items
-                .collection_keys
-                .contains(&format!("{section_key}:{}", collection.collection_id))
+                .hides_collection(&format!("{section_key}:{}", collection.collection_id))
         });
     if !any_hidden {
         return None;

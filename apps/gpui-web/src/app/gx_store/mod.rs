@@ -10,7 +10,7 @@ mod cloud_boxes;
 mod collection_menu;
 mod computer_icons;
 mod computer_presence;
-mod coordinator_actions;
+pub(crate) mod coordinator_actions;
 mod create;
 mod custom_tags_sync;
 mod default_agent;
@@ -37,6 +37,7 @@ mod primary_launcher;
 mod project_docs;
 mod quick_access_data;
 mod quick_access_files;
+mod quick_access_search;
 mod row_work;
 mod rpc;
 mod rpc_types;
@@ -107,12 +108,13 @@ pub(crate) use cloud_boxes::{
 };
 pub(crate) use computer_icons::computer_picked_short_name;
 pub(crate) use host::GxStoreHost;
-pub(crate) use inbox::{InboxItemRef, InboxWrite, PageAsk};
+pub(crate) use inbox::{InboxItemRef, InboxWrite, PageAsk, can_dismiss_all};
 #[allow(unused_imports)]
 pub(crate) use primary_launcher::{
     read_agent_choices, read_primary_agent_launcher_id, write_agent_choices,
 };
 #[allow(unused_imports)]
+pub(crate) use quick_access_search::QUICK_ACCESS_SEARCH_TYPES;
 pub(crate) use rpc::{gx_rpc, gx_rpc_with_timeout};
 #[allow(unused_imports)]
 pub(crate) use rpc_types::GxRpcError;

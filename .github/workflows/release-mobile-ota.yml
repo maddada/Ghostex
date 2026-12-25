@@ -1,7 +1,8 @@
 name: Release mobile over-the-air update only
 
 # CDXC:Release 2026-10-28 DECISION: an OTA-only release. main's phone JavaScript goes over the air
-# to the apps phones already have, for iOS and Android on the production channel, and nothing else
+# to the apps phones already have, for iOS and Android (the direct download and the Google Play app)
+# on the production channel, and nothing else
 # happens: no desktop builds, no Sparkle appcast, no tag, no GitHub release. The check job refuses
 # when a platform's runtime version (the native side) has no installed app, because an update can't
 # carry native code. Dispatch it with `bun run release:ota` (tooling/release-mobile/ota-release.mjs);
@@ -18,6 +19,7 @@ on:
         options:
           - both
           - android
+          - android-play
           - ios
       expected_sha:
         description: The main commit the dispatcher checked (bun run release:ota sets it); the run refuses when main moved
@@ -102,7 +104,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: apps/mobile/app/assets/chat-core/chat-core.html
-          key: chat-core-page-${{ runner.os }}-${{ hashFiles('packages/gx-chat-wasm/src/**', 'packages/gx-chat-wasm/page/**', 'packages/gx-chat-wasm/Cargo.*', 'packages/gx-chat-wasm/rust-toolchain.toml', 'packages/gx-chat-json/**', 'packages/gx-chat-core/**', 'packages/gx-protocol/**', 'packages/gx-visual/**', 'packages/gx-core/**', 'packages/gx-cloud/**', 'packages/settings-catalog/**', 'tooling/xtask/src/mobile_chat_wasm.rs', 'tooling/release-mobile/chat-core-page.sh') }}
+          key: chat-core-page-${{ runner.os }}-${{ hashFiles('packages/gx-chat-wasm/src/**', 'packages/gx-chat-wasm/page/**', 'packages/gx-chat-wasm/Cargo.*', 'packages/gx-chat-wasm/rust-toolchain.toml', 'packages/gx-chat-wasm/stubs/**', 'packages/gx-chat-json/**', 'packages/gx-chat-core/**', 'packages/gx-protocol/**', 'packages/gx-visual/**', 'packages/gx-core/**', 'packages/gx-cloud/**', 'packages/settings-catalog/**', 'packages/i18n/**', 'packages/core-ui/assets/**', 'agent-model-catalog.json', '.dependencies/markdown-rs/**', 'tooling/xtask/src/mobile_chat_wasm.rs', 'tooling/release-mobile/chat-core-page.sh') }}
       # CDXC:ReleaseKache 2026-11-04: the page build compiles Rust, so it goes through kache like every Rust build. No store is persisted: the page itself is cached on its inputs above, so this only runs on a page cache miss.
       - name: Install kache
         if: steps.chat_core_page_cache.outputs.cache-hit != 'true'
@@ -124,17 +126,15 @@ jobs:
       - name: Export the over-the-air update
         env:
           VERSION: ${{ steps.check.outputs.version }}
-          PLATFORMS: ${{ inputs.platforms }}
           URGENT: ${{ inputs.urgent }}
         run: |
+          # Exactly the phones the check approved.
+          GHOSTEX_OTA_TARGETS="$(node -p 'require("./build/ota-plan.json").platforms.join(" ")')"
+          export GHOSTEX_OTA_TARGETS
           GHOSTEX_OTA_WHATS_NEW="$(node -p 'JSON.stringify(require("./build/ota-plan.json").whatsNew ?? [])')"
           export GHOSTEX_OTA_WHATS_NEW
           if [ "$URGENT" = true ]; then export GHOSTEX_OTA_URGENT=1; else export GHOSTEX_OTA_URGENT=0; fi
           tooling/release-mobile/ota-export.sh "$VERSION" build/ota
-          # ota-export.sh always exports both; publish only the platforms asked for.
-          for platform in android ios; do
-            if [ "$PLATFORMS" != both ] && [ "$PLATFORMS" != "$platform" ]; then rm -rf "build/ota/$platform"; fi
-          done
           node tooling/release-mobile/ota-release.mjs verify-export build/ota --plan build/ota-plan.json
       - uses: actions/upload-artifact@v7
         with:

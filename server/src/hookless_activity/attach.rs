@@ -13,8 +13,16 @@ use serde_json::{json, Value};
 
 use super::claude::{session_dirs, text, LiveRecord};
 
-/// How often the process list is read while the daemon hosts a conversation.
+/// How often the process list is read while a `claude attach` client is tracked.
 const SCAN_EVERY: Duration = Duration::from_secs(2);
+/// Adaptive backoff intervals (in seconds) when the daemon hosts a job and an eligible
+/// non-channel terminal pane exists, but no `claude attach` client is found. Resets immediately
+/// when the hosted job set changes or a client appears. Capped well below `claude::FRESH_START`
+/// (20s) so newly launched `claude attach` clients are always discovered as fresh starts rather
+/// than baselines.
+const EMPTY_SCAN_BACKOFF_SECS: &[u64] = &[2, 4, 8, 10];
+/// Minimum interval between cached zmx/channel terminal-pane eligibility checks.
+const ELIGIBILITY_CHECK_EVERY: Duration = Duration::from_secs(5);
 /// Marks a record made up for an attach client, which is no new process on its conversation.
 pub(super) const ATTACH_CLIENT: &str = "attachClient";
 
@@ -31,19 +39,96 @@ struct Client {
 pub(super) struct AttachClients {
     clients: Vec<Client>,
     scanned_at: Option<Instant>,
+    /// Consecutive scans returning zero `claude attach` clients, driving empty-scan backoff.
+    empty_scans: usize,
+    /// Sorted hosted non-spare daemon job IDs from the previous pass; changes reset backoff.
+    last_hosted_jobs: Vec<String>,
+    /// Cached check of whether any non-channel Ghostex terminal pane exists on this server.
+    has_non_acp_pane: Option<(Instant, bool)>,
+}
+
+fn is_hosted_daemon_job(record: &Value) -> Option<String> {
+    if record["kind"] != "bg" || record["spare"].as_bool() == Some(true) {
+        return None;
+    }
+    text(record, "jobId")
+}
+
+fn pane_from_zmx_name(name: &str) -> Option<(&str, &str)> {
+    let mut parts = name.split('-');
+    let (Some(_server), Some(project), Some(session), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return None;
+    };
+    (project.starts_with('P') && session.starts_with('G')).then_some((project, session))
 }
 
 impl AttachClients {
+    fn has_eligible_hookless_pane(&mut self) -> bool {
+        if let Some((checked_at, eligible)) = self.has_non_acp_pane {
+            if checked_at.elapsed() < ELIGIBILITY_CHECK_EVERY {
+                return eligible;
+            }
+        }
+        let eligible = match crate::zmx::read_cached_zmx_existing_session_names() {
+            Ok(names) => names.iter().any(|name| {
+                let Some((project, session)) = pane_from_zmx_name(name) else {
+                    return false;
+                };
+                crate::pi_chat_channel::live(project, session).is_none()
+            }),
+            // Conservative fallback if zmx listing is temporarily unreadable.
+            Err(_) => true,
+        };
+        self.has_non_acp_pane = Some((Instant::now(), eligible));
+        eligible
+    }
+
+    fn scan_interval(&self) -> Duration {
+        if !self.clients.is_empty() {
+            return SCAN_EVERY;
+        }
+        let idx = self
+            .empty_scans
+            .min(EMPTY_SCAN_BACKOFF_SECS.len().saturating_sub(1));
+        Duration::from_secs(EMPTY_SCAN_BACKOFF_SECS[idx])
+    }
+
     /// One interactive record parked on its job for each live `claude attach` client. The process
-    /// list is read only while Claude's daemon hosts a conversation or a client was seen.
+    /// list is read only while Claude's daemon hosts a non-spare job (or a client was already
+    /// seen) AND an eligible non-ACP terminal pane exists, with adaptive backoff when empty.
     pub(super) fn records(&mut self, home: &Path, live: &[LiveRecord]) -> Vec<LiveRecord> {
-        let daemon_runs = live.iter().any(|live| live.record["kind"] == "bg");
+        let mut hosted_jobs: Vec<String> = live
+            .iter()
+            .filter_map(|live| is_hosted_daemon_job(&live.record))
+            .collect();
+        hosted_jobs.sort();
+        hosted_jobs.dedup();
+        let daemon_runs = !hosted_jobs.is_empty();
         if !daemon_runs && self.clients.is_empty() {
+            self.empty_scans = 0;
+            self.last_hosted_jobs.clear();
             return Vec::new();
         }
-        if self.scanned_at.is_none_or(|at| at.elapsed() >= SCAN_EVERY) {
+        if hosted_jobs != self.last_hosted_jobs {
+            self.last_hosted_jobs = hosted_jobs;
+            self.empty_scans = 0;
+            self.has_non_acp_pane = None;
+        }
+        if self.clients.is_empty() && !self.has_eligible_hookless_pane() {
+            self.empty_scans = 0;
+            return Vec::new();
+        }
+        let interval = self.scan_interval();
+        if self.scanned_at.is_none_or(|at| at.elapsed() >= interval) {
             self.clients = list_attach_clients();
             self.scanned_at = Some(Instant::now());
+            if self.clients.is_empty() {
+                self.empty_scans = self.empty_scans.saturating_add(1);
+            } else {
+                self.empty_scans = 0;
+            }
         }
         if self.clients.is_empty() {
             return Vec::new();
@@ -54,8 +139,7 @@ impl AttachClients {
             .collect();
         let hosted: HashMap<String, &Value> = live
             .iter()
-            .filter(|live| live.record["kind"] == "bg")
-            .filter_map(|live| Some((text(&live.record, "jobId")?, &live.record)))
+            .filter_map(|live| Some((is_hosted_daemon_job(&live.record)?, &live.record)))
             .collect();
         self.clients
             .iter()
@@ -152,21 +236,22 @@ fn list_attach_clients() -> Vec<Client> {
         .collect()
 }
 
-/// Every running `claude attach <id|name>` on Linux, read directly from `/proc` without spawning
-/// `/bin/ps`.
+/// Every running `claude attach <id|name>` on Linux, read through the shared short-TTL `/proc`
+/// snapshot without spawning `/bin/ps` or repeating full `/proc` walks.
 #[cfg(target_os = "linux")]
 fn list_attach_clients() -> Vec<Client> {
-    let Ok(entries) = std::fs::read_dir("/proc") else {
+    let Some(snapshot) = crate::proc_snapshot_linux::snapshot_cached() else {
         return Vec::new();
     };
+    let uid = crate::proc_snapshot_linux::current_uid();
+    let boot_time_secs = crate::proc_snapshot_linux::boot_time_secs().unwrap_or(0) as i64;
+    let ticks_per_sec = crate::proc_snapshot_linux::clock_ticks_per_sec().unwrap_or(1) as i64;
     let mut clients = Vec::new();
-    let mut boot_time_secs: Option<i64> = None;
-    let ticks_per_sec = unsafe { libc::sysconf(libc::_SC_CLK_TCK) }.max(1) as i64;
-    for entry in entries.flatten() {
-        let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else {
+    for entry in snapshot.entries().values() {
+        if entry.uid != Some(uid) {
             continue;
-        };
-        let Ok(cmdline) = std::fs::read(entry.path().join("cmdline")) else {
+        }
+        let Some(cmdline) = snapshot.cmdline_bytes(entry.pid) else {
             continue;
         };
         let mut parts = cmdline.split(|byte| *byte == 0).filter(|s| !s.is_empty());
@@ -186,42 +271,22 @@ fn list_attach_clients() -> Vec<Client> {
         let Some(target) = attach_target(args.iter().map(String::as_str)) else {
             continue;
         };
-        let btime = *boot_time_secs.get_or_insert_with(linux_boot_time_secs);
-        let started_at = linux_process_started_at_ms(pid, btime, ticks_per_sec)
+        let started_at = entry
+            .stat
+            .start_ticks
+            .map(|start_ticks| {
+                boot_time_secs.saturating_mul(1000).saturating_add(
+                    ((i128::from(start_ticks) * 1000) / i128::from(ticks_per_sec)) as i64,
+                )
+            })
             .unwrap_or_else(|| chrono::Utc::now().timestamp_millis());
         clients.push(Client {
-            pid,
+            pid: entry.pid,
             target,
             started_at,
         });
     }
     clients
-}
-
-#[cfg(target_os = "linux")]
-fn linux_boot_time_secs() -> i64 {
-    std::fs::read_to_string("/proc/stat")
-        .ok()
-        .and_then(|stat| {
-            stat.lines().find_map(|line| {
-                line.strip_prefix("btime ")
-                    .and_then(|value| value.trim().parse::<i64>().ok())
-            })
-        })
-        .unwrap_or(0)
-}
-
-#[cfg(target_os = "linux")]
-fn linux_process_started_at_ms(pid: u32, boot_time_secs: i64, ticks_per_sec: i64) -> Option<i64> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    let start_ticks: i64 = stat
-        .rsplit_once(')')?
-        .1
-        .split_whitespace()
-        .nth(19)?
-        .parse()
-        .ok()?;
-    Some(boot_time_secs * 1000 + (start_ticks * 1000) / ticks_per_sec)
 }
 
 /// Every running `claude attach <id|name>` on other Unix systems.

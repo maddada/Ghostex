@@ -363,7 +363,10 @@ fn dispatch_action(
             // needed.
             ActionKind::SearchOpen => {
                 let query = action.param("query").and_then(serde_json::Value::as_str);
-                crate::extras::search::open_with_query(&mut state.extras.search, query);
+                let message = action
+                    .param("messageId")
+                    .and_then(serde_json::Value::as_str);
+                crate::extras::search::open_with_query(&mut state.extras.search, query, message);
                 Vec::new()
             }
             ActionKind::SearchQuery => {

@@ -97,19 +97,20 @@ impl GhostexGpuiApp {
         let label = ghostex_i18n::tr(LABEL);
         let width = button_width(sidebar_width, insets, scale);
         let configured_key = start_shortcut();
-        let shortcut = configured_key
-            .as_deref()
-            .filter(|_| width >= LABEL_WITH_KEY_MIN_WIDTH);
+        let key_size = 11.5 * scale;
+        let room = width - 2.0 * LABEL_PADDING - 15.0 - 8.0;
+        let label_width = super::tooltips::text_width(window, label, 13.0 * scale) / scale;
+        // The shortcut gives way to the label: a narrow button leaves it to the tooltip.
+        let shortcut = configured_key.as_deref().filter(|key| {
+            let key_width = super::tooltips::text_width(window, key, key_size) / scale + 8.0;
+            width >= LABEL_WITH_KEY_MIN_WIDTH && label_width + key_width <= room
+        });
         let aria = match &configured_key {
             Some(key) => format!("{label} ({key})"),
             None => label.to_string(),
         };
         // At hover the wide button already shows its shortcut. Only supply what didn't fit.
-        let key_width = shortcut.map_or(0.0, |key| {
-            super::tooltips::text_width(window, key, 11.5 * scale) / scale + 8.0
-        });
-        let room = width - 2.0 * LABEL_PADDING - 15.0 - 8.0 - key_width;
-        let cut = super::tooltips::text_width(window, label, 13.0 * scale) > room * scale;
+        let cut = label_width > room;
         let tip = crate::app::window::native_modal_kit::button_tooltip(
             if cut { "" } else { label },
             label,
@@ -164,7 +165,7 @@ impl GhostexGpuiApp {
                 */
                 div()
                     .flex_shrink_0()
-                    .text_size(px(11.5 * scale))
+                    .text_size(px(key_size))
                     .text_color(appearance.muted)
                     .opacity(if focused { 1.0 } else { 0.0 })
                     .group_hover(START_GROUP, |key| key.opacity(1.0))

@@ -118,12 +118,15 @@ fn normalize_chord(chord: &str) -> String {
     parts.join("+")
 }
 
-/// `isReservedghostexHotkeyText`: Cmd+K belongs to the focused terminal on macOS
-/// (CDXC:Hotkeys 2026-08-22 in packages/shared/ghostex-hotkeys.ts (deleted 2026-10-01)), judged by the opening chord.
-pub(crate) fn is_reserved_hotkey(text: &str) -> bool {
+/// The id prefix of a Terminal focused row's recorder, so one action's two rows record apart.
+pub(crate) const TERMINAL_ROW_PREFIX: &str = "terminal:";
+
+/// A Terminal focused row cannot take Cmd+K on macOS, where it clears the terminal
+/// (CDXC:Hotkeys 2026-12-25 in apps/desktop/src/app/hotkeys.rs), judged by the opening chord.
+fn is_reserved_hotkey(field: &str, text: &str) -> bool {
     let normalized = normalize_hotkey_text(text);
     let opening = normalized.split(' ').next().unwrap_or_default();
-    is_mac() && opening == "cmd+k"
+    is_mac() && field.starts_with(TERMINAL_ROW_PREFIX) && opening == "cmd+k"
 }
 
 /// `ghostexHotkeyTextFromKeyboardEvent` for a GPUI keystroke: the primary modifier as `cmd`
@@ -181,11 +184,15 @@ fn format_label(text: &str, mac: bool) -> String {
 /// A hotkey as its key icons, with the keys in words after them in the muted colour (`words`).
 ///
 /// CDXC:Hotkeys 2026-12-24 DECISION:
-/// User: hotkeys are key icons "everywhere in the app", with no "+". This page also writes them in words, so an icon nobody knows yet can be looked up here. An unassigned hotkey shows just `-` (2026-09-27).
+/// User: hotkeys are key icons "everywhere in the app", with no "+". This page also writes them in words, so an icon nobody knows yet can be looked up here; a hotkey whose keys are all letters already (CTRL K, 2026-12-25) is not written twice. An unassigned hotkey shows just `-` (2026-09-27).
 fn chord(label: &str, words: Option<gpui::Rgba>) -> AnyElement {
     let in_words = ghostex_settings_catalog::key_icons::chord_words(label).replace('+', " ");
-    // A lone letter already is its word.
-    let spelled = words.filter(|_| in_words != label).map(|color| {
+    // Letters and keys drawn as their names (CTRL K) already are the words.
+    let has_signs = label.chars().any(|key| {
+        ghostex_settings_catalog::key_icons::is_key_icon(key)
+            && !ghostex_settings_catalog::key_icons::is_key_word(key)
+    });
+    let spelled = words.filter(|_| has_signs).map(|color| {
         div()
             .min_w_0()
             .truncate()
@@ -296,7 +303,7 @@ fn handle_recorded_key<V: HotkeyRecorderHost>(
         // A lone modifier: keep listening, and keep it from the rest of the window.
         return true;
     };
-    if is_reserved_hotkey(&recorded)
+    if is_reserved_hotkey(field, &recorded)
         || (ghostex_settings_catalog::hotkeys::is_reply_hotkey(field)
             && ghostex_settings_catalog::hotkeys::reply_keystroke(&recorded, reply_platform())
                 .is_none())
@@ -394,8 +401,7 @@ pub(crate) fn hotkey_recorder_field<V: HotkeyRecorderHost>(
         .id(ElementId::Name(format!("hotkey-{id}").into()))
         .w_full()
         .h(px(CONTROL_HEIGHT))
-        .pl(px(12.0))
-        .pr(px(36.0))
+        .px(px(12.0))
         .flex()
         .items_center()
         .overflow_hidden()

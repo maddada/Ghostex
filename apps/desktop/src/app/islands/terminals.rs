@@ -209,6 +209,24 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// Attaches a terminal that was let go while it was out of sight, before it is on screen again.
+    pub(super) fn attach_island_terminal_again(
+        &mut self,
+        shell: TerminalSessionId,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(terminal) = self.island_terminal_mut(shell) else {
+            return;
+        };
+        let let_go = matches!(terminal.state, Attachment::Idle) && terminal.recipe.is_some();
+        if let_go && !terminal.sleeps() {
+            terminal.seen = Instant::now();
+            if let Some(id) = content_id(shell) {
+                self.start_island_terminal(id, cx);
+            }
+        }
+    }
+
     /// The focused island's session while it shows its terminal.
     pub(crate) fn focused_island_terminal(&self) -> Option<TerminalSessionId> {
         let shell = self.islands_focused_shell_session()?;
@@ -224,10 +242,13 @@ impl GhostexGpuiApp {
     }
 
     pub(crate) fn islands_keyboard_owner(&self) -> ShellKeyboardOwner {
-        if self.islands_inbox().is_some() {
+        if self.islands_covered() {
             return ShellKeyboardOwner::GpuiViewPanelSurface;
         }
         if let Some(owner) = self.island_page_keyboard_owner() {
+            return owner;
+        }
+        if let Some(owner) = self.island_view_keyboard_owner() {
             return owner;
         }
         let Some(shell) = self.islands_focused_shell_session() else {
@@ -294,7 +315,7 @@ impl GhostexGpuiApp {
         let Some(id) = content_id(shell) else {
             return;
         };
-        self.islands.inbox = None;
+        self.islands_uncover();
         let stage = self.islands_stage(cx);
         stage.update(cx, |stage, cx| stage.focus_content(id, cx));
         self.islands_reconcile(cx);

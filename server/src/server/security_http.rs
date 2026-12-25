@@ -477,6 +477,9 @@ enum EnrollRefusal {
 /// this computer has an owner device (CDXC:Security 2026-11-16 in security/policy.rs).
 const DOOR_REFUSAL: &str = "Approve this in the Ghostex app on this computer or on your phone. A terminal or an agent can't approve a new device here.";
 
+/// The same for a change gxserver makes at the owner's click (`is_made_on_approval`).
+const CLICK_REFUSAL: &str = "Answer this in the Ghostex app on this computer or on your phone. A terminal or an agent can't approve it.";
+
 /// `/api/enrollOwnerKey` and `/api/enrollApproverKey`. The first key of each kind is taken on
 /// the owner's word (first owner key: the token file only; first approver key: the desktop's owner
 /// session); every later key needs an approved `addApproverKey` signed by a key already there.
@@ -891,6 +894,23 @@ fn parse<T: serde::de::DeserializeOwned>(
         .map_err(|error| ("badRequest", format!("Invalid parameters: {error}")))
 }
 
+/// The requests waiting for `caller`'s answer. A phone never answers an ask to change the mesh,
+/// so it isn't shown any (CDXC:RemotePairing 2026-12-25 in connected_computers/mesh/requests.rs).
+fn waiting_for(
+    security: &security::SecurityState,
+    caller: &Principal,
+    now: u64,
+) -> Vec<security::ApprovalRequest> {
+    let mut waiting = security.approvals.list_pending(now);
+    waiting.retain(|request| shows_to(request, caller));
+    waiting
+}
+
+fn shows_to(request: &security::ApprovalRequest, caller: &Principal) -> bool {
+    let phone = matches!(caller, Principal::Device { .. });
+    !phone || request.action != security::SensitiveAction::MeshChange
+}
+
 fn handle(
     state: &AppState,
     caller: &Principal,
@@ -902,13 +922,14 @@ fn handle(
     security.expire_lapsed(now);
     match endpoint_path {
         security::APPROVALS_LIST_ENDPOINT => {
-            Ok(json!({ "requests": security.approvals.list_pending(now) }))
+            Ok(json!({ "requests": waiting_for(security, caller, now) }))
         }
         security::APPROVALS_READ_ENDPOINT => {
             // A replaced request points at the newest one (`current`), so a card holding the
             // old id moves there (CDXC:Security 2026-11-10 in security/approvals.rs).
             let ReadApprovalParams { id } = parse(params)?;
-            let Some(request) = security.approvals.read(&id, caller, now) else {
+            let request = security.approvals.read(&id, caller, now);
+            let Some(request) = request.filter(|request| shows_to(request, caller)) else {
                 log_read_when_changed(state, caller, &id, "notFound");
                 return Err(("notFound", security::GONE_MESSAGE.to_string()));
             };
@@ -938,6 +959,7 @@ fn handle(
                 key_id,
                 understands,
                 signature,
+                choice,
             } = parse(params)?;
             // A new device, a terminal's pairing code or another owner: only the door's keepers
             // (CDXC:Security 2026-11-16 in security/policy.rs).
@@ -960,6 +982,22 @@ fn handle(
                         Some(crate::audit::ApprovalRef::from(&asked)),
                     );
                     return Err(("forbidden", DOOR_REFUSAL.to_string()));
+                }
+            }
+            // The token file is also what an agent's shell can read, so a terminal can't give these.
+            let made_here = security
+                .approvals
+                .read(&id, caller, now)
+                .filter(|asked| asked.action.is_made_on_approval());
+            if let Some(asked) = &made_here {
+                if !security.makes_owner_clicks(caller) {
+                    crate::audit::record(
+                        crate::audit::Action::from_approval(asked),
+                        crate::audit::Actor::from(caller),
+                        crate::audit::Outcome::Refused(CLICK_REFUSAL.to_string()),
+                        Some(crate::audit::ApprovalRef::from(asked)),
+                    );
+                    return Err(("forbidden", CLICK_REFUSAL.to_string()));
                 }
             }
             // The proven ask to manage this computer reached gxserver with the token file the
@@ -988,6 +1026,7 @@ fn handle(
                     now,
                     own_ok,
                     &understands,
+                    choice.as_deref(),
                 )
             }
             .map_err(|error| approval_error(&error))?;
@@ -1006,6 +1045,9 @@ fn handle(
             // The request's outcome against its id, by the device that approved it.
             let mut logged = crate::audit::Action::from_approval(&request);
             logged.kind = "approval.approved".to_string();
+            if let Some(answer) = request.decided_label() {
+                logged.summary.push_str(&format!(" ({answer})"));
+            }
             crate::audit::record(
                 logged,
                 crate::audit::Actor::from(caller),
@@ -1016,10 +1058,32 @@ fn handle(
                 request: request.clone(),
                 key_id,
             });
+            if made_here.is_some() {
+                crate::cloud_boxes::raise_approved(&state.paths, security, &request)
+                    .map_err(|error| ("internalError", error))?;
+                crate::cloud_boxes::spend_changed(state);
+            }
             Ok(json!({ "request": request }))
         }
         security::APPROVALS_DENY_ENDPOINT => {
             let DenyApprovalParams { id } = parse(params)?;
+            // A phone cancels its own ask about the mesh (mesh/requests.rs) and no other phone's.
+            if matches!(caller, Principal::Device { .. })
+                && security
+                    .approvals
+                    .read(&id, caller, now)
+                    .is_some_and(|asked| asked.action == security::SensitiveAction::MeshChange)
+            {
+                return Err((
+                    "forbidden",
+                    "Answer this in Ghostex on a computer.".to_string(),
+                ));
+            }
+            let _one_ask = security
+                .approvals
+                .read(&id, caller, now)
+                .is_some_and(|asked| asked.action.is_made_on_approval())
+                .then(crate::cloud_boxes::hold_raises);
             let request = security
                 .approvals
                 .deny(&id, caller, now)
@@ -1030,6 +1094,9 @@ fn handle(
                 }
                 ghostex_gx_protocol::approval::SensitiveAction::AddApproverKey => {
                     security.note_owner_key_denial(now);
+                }
+                ghostex_gx_protocol::approval::SensitiveAction::RaiseCloudLimit => {
+                    crate::cloud_boxes::raise_denied(&state.paths);
                 }
                 _ => {}
             }
@@ -1311,7 +1378,7 @@ fn handle(
             // and `ghostex computer-code` (CDXC:Security 2026-11-17 at `approvers_here`).
             "approvesHere": approvers_here(state, caller, &params),
             "pendingApprovals": if caller.has(security::Capability::DecideApprovals) {
-                security.approvals.list_pending(now).len()
+                waiting_for(security, caller, now).len()
             } else {
                 0
             },
@@ -1537,6 +1604,11 @@ pub(crate) fn start_security_events(state: std::sync::Arc<AppState>) {
                 _ = sweep.tick() => {
                     let Some(state) = weak.upgrade() else { return };
                     state.security.expire_lapsed(security::now_ms());
+                    let (paths, security) = (state.paths.clone(), state.security.clone());
+                    let _ = tokio::task::spawn_blocking(move || {
+                        crate::connected_computers::mesh::end_stale_requests(&paths, &security);
+                    })
+                    .await;
                     // Every 5 minutes, and once at start: tokens of deleted sessions go.
                     if ticks % 20 == 0 {
                         let paths = state.paths.clone();
@@ -1573,6 +1645,11 @@ pub(crate) fn start_security_events(state: std::sync::Arc<AppState>) {
                         "change": change,
                         "request": request,
                     }));
+                    if request.action.is_made_on_approval() {
+                        tokio::spawn(async move {
+                            let _ = crate::inbox_list::refresh(&state).await;
+                        });
+                    }
                 }
             }
         }

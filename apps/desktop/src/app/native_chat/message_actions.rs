@@ -110,39 +110,8 @@ impl NativeChatView {
         cache.as_ref().is_some_and(|(_, ids)| ids.contains(id))
     }
 
-    /// A turn's final answer with no tool calls of its own: it is drawn flush with the chat column,
-    /// without the reply dot.
-    ///
-    /// CDXC:SessionChat 2026-10-09 DECISION: User: the dot before the agent's last message shifted the whole message right, so "the card for the html mockup" was narrower than the chat box; remove the dot for the agent's final reply. Commentary between tool calls keeps its dot, and an answer with tool calls keeps its chevron.
-    pub(super) fn is_flush_reply(&self, message: &Value) -> bool {
-        message["role"] == "assistant"
-            && message["tools"]
-                .as_array()
-                .is_none_or(|tools| tools.is_empty())
-            && self.is_final_reply(message)
-    }
-
-    pub(super) fn reply_marker(&self, p: &ChatAppearance) -> AnyElement {
-        div()
-            .relative()
-            .w(px(16.0 * p.scale))
-            .h(px(22.75 * p.scale))
-            .ml(px(2.0 * p.scale))
-            .flex_shrink_0()
-            .child(
-                div()
-                    .absolute()
-                    .left(px(6.0 * p.scale))
-                    .top(px(9.5 * p.scale))
-                    .size(px(4.0 * p.scale))
-                    .rounded_full()
-                    .bg(p.primary),
-            )
-            .into_any_element()
-    }
-
     /// CDXC:SessionChat 2026-09-19 SEE-ALSO:
-    /// React's `CopyFooter` and `.ghostex-chat-message-actions` in packages/core-ui/styles/chat.css (both deleted 2026-09-25) carried the user decision this mirrors: a final reply's actions sit in a row below it, Copy, Reply by Annotating, Save to md, then the time it arrived, starting at the prose column. Read aloud joins the row just before the time (CDXC:VoiceMode below).
+    /// React's `CopyFooter` and `.ghostex-chat-message-actions` in packages/core-ui/styles/chat.css (both deleted 2026-09-25) carried the user decision this mirrors: a final reply's actions sit in a row below it, Copy, Reply by Annotating, Save to md, then the time it arrived, starting at the column's left edge, as the words do. Read aloud joins the row just before the time (CDXC:VoiceMode below).
     ///
     /// `work` is the reply's work under Agent work Quiet (hidden_work.rs): its button leads the
     /// row, and an opened work keeps the row shown so the button that closes it stays.
@@ -176,19 +145,11 @@ impl NativeChatView {
         };
         let more =
             self.message_more_button(&id, std::sync::Arc::clone(message), compact, tone, p, cx);
-        // The prose column: the marker's 2px inset, its 16px slot, and the 6px gap before the text,
-        // or the column's own edge for an answer drawn without the dot.
-        let prose_column = if self.is_flush_reply(message) {
-            0.0
-        } else {
-            24.0
-        };
-        // Message spacing Compact: the work button at the footer's left, from the prose column,
+        // Message spacing Compact: the work button at the footer's left,
         // the time and the ⋯ at its right (message_spacing.rs).
         if compact {
             return Some(
                 super::message_spacing::message_footer(p)
-                    .pl(px(prose_column * p.scale))
                     .tab_group()
                     .children(work_button)
                     .child(
@@ -204,7 +165,6 @@ impl NativeChatView {
         }
         Some(
             message_actions_row(p)
-                .pl(px(prose_column * p.scale))
                 .tab_group()
                 .children(work_button)
                 .children(message_time(&id, message, p))

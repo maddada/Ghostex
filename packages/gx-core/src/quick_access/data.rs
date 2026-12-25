@@ -87,6 +87,31 @@ pub struct QuickAccessRemoteScreen {
     pub name: String,
 }
 
+/// A connected computer the search asks.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct QuickAccessMachine {
+    pub id: String,
+    pub name: String,
+    pub online: bool,
+}
+
+/// One thing in the Inbox.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct QuickAccessInboxItem {
+    pub id: String,
+    pub title: String,
+    pub detail: String,
+    pub icon: String,
+    /// Epoch ms.
+    pub at: i64,
+    /// An agent stopped for it.
+    pub waiting: bool,
+    /// The Live page it shows, if it is one.
+    pub page_id: String,
+}
+
 /// Everything the model reads that the host owns, read at the moment the model asks.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -106,6 +131,9 @@ pub struct QuickAccessData {
     /// The connected computers whose screen can be opened, by name.
     pub remote_screens: Vec<QuickAccessRemoteScreen>,
     pub platform: HotkeyPlatformWire,
+    /// Hotkeys (by action id) whose key does nothing on this host: their Commands rows show none
+    /// (the browser, apps/gpui-web/src/app/web_host/hotkeys.rs).
+    pub dead_hotkeys: std::collections::BTreeSet<String>,
     /// The host is the desktop app, which can check for updates, restart and quit.
     pub app_lifecycle: bool,
     /// The focused session is a Native chat, which offers no Sleep or Wake
@@ -117,6 +145,9 @@ pub struct QuickAccessData {
     /// The user uninstalled the desktop's built-in browser (Chromium), so the rows that open the
     /// Browser or Code view are not offered (commands.rs `hidden_workarea_command_ids`).
     pub built_in_browser_missing: bool,
+    /// The connected computers, in the sidebar's order.
+    pub machines: Vec<QuickAccessMachine>,
+    pub inbox: Vec<QuickAccessInboxItem>,
 }
 
 /// [`HotkeyPlatform`] as the replay files spell it.
@@ -146,6 +177,14 @@ impl QuickAccessData {
 
     pub(crate) fn platform(&self) -> HotkeyPlatform {
         self.platform.into()
+    }
+
+    /// A connected computer's name; empty for this one.
+    pub(crate) fn machine_name(&self, machine_id: &str) -> &str {
+        self.machines
+            .iter()
+            .find(|machine| machine.id == machine_id)
+            .map_or("", |machine| &machine.name)
     }
 
     /// `sessionsById[sessionId]`.

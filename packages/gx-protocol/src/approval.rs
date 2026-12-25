@@ -118,9 +118,11 @@ open_string_enum! {
         /// `allowed: true`, `projectSettings` with `settings`).
         CloudBoxShareLogins => "cloudBoxShareLogins",
         /// Run a project's heavy commands on the user's cloud boxes (`ghostex cloud run`, the
-        /// first time in a project; the target is the repository's folder), or raise the daily
-        /// limit of those boxes (the target is `limit`).
+        /// first time in a project; the target is the repository's folder).
         UseCloudBoxes => "useCloudBoxes",
+        /// Raise the daily limit of the boxes agents' commands run on (`ghostex cloud limit`).
+        /// gxserver makes this change itself the moment it is approved.
+        RaiseCloudLimit => "raiseCloudLimit",
         // What agents change for the user (server/src/agent_controls/)
         /// Change which agent, model and effort new threads use, or what they do when one runs low.
         ChangeThreadModels => "changeThreadModels",
@@ -133,7 +135,46 @@ open_string_enum! {
         /// (`ghostex team deploy`'s last step), by anyone but the owner's devices; the target is
         /// the backend's address. Joining, invites and the team's keys are the owner's alone.
         TeamSyncConnect => "teamSyncConnect",
+        // The mesh
+        /// A paired phone asking to change the mesh ([`MeshChange`]). Never approved with
+        /// `/api/approveApprovalRequest`: the app signs the change itself and hands it in with the
+        /// request's id (server/src/connected_computers/mesh/requests.rs).
+        MeshChange => "meshChange",
     }
+}
+
+open_string_enum! {
+    /// The changes a phone may ask for in the mesh.
+    MeshChangeKind {
+        /// Agent access of a computer in it, on or off.
+        Access => "access",
+        /// Take a computer out of it.
+        Remove => "remove",
+        /// Let one of the user's computers in.
+        Add => "add",
+    }
+}
+
+/// The one change a phone asks for, as gxserver wrote it down from the mesh the phone saw. The
+/// app shows it, checks it against the records it holds and signs only this.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MeshChange {
+    /// The paired phone's name on this computer.
+    pub phone: String,
+    pub change: MeshChangeKind,
+    /// The computer it is about, by its Ghostex server id and name.
+    pub server_id: String,
+    pub name: String,
+    /// Its place in the mesh; none for one to add.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub member: Option<String>,
+    /// Agent access after the change; none for a removal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<bool>,
+    /// The mesh, and the version of it the phone saw (hex). Any change since ends the request.
+    pub mesh: String,
+    pub version: String,
 }
 
 /// Who an action in [`STILL_ASKS`] asks for: anyone, or only an agent (your own click is the
@@ -222,13 +263,31 @@ pub const STILL_ASKS: &[(SensitiveAction, AsksWhen, &str)] = &[
         "An agent waking one of your computers",
     ),
     /*
+    CDXC:RemotePairing 2026-12-25 DECISION:
+    User, on what a phone may do with the mesh: "The phone asks, a computer approves". The phone's request waits until Approve is pressed in Ghostex on one of the user's computers, whose app signs the change; the phone never gets the power itself. This line adds to the 2026-11-10 list of what still asks.
+    */
+    (
+        SensitiveAction::MeshChange,
+        AsksWhen::Always,
+        "A phone asking to change your computers or a computer’s Agent access",
+    ),
+    /*
     CDXC:CloudBoxes 2026-12-25 DECISION:
     User, on which projects an agent may run on the cloud boxes: "ask per project". This line adds to the 2026-11-10 list of what still asks.
     */
     (
         SensitiveAction::UseCloudBoxes,
         AsksWhen::AgentAsks,
-        "An agent running a project's commands on your cloud boxes (once for each project), or raising their daily limit",
+        "An agent running a project's commands on your cloud boxes (once for each project)",
+    ),
+    /*
+    CDXC:CloudBoxes 2026-12-25 DECISION:
+    User, on the daily limit of those boxes: "Make it 20 by default and allow agent to show me a ping to change it if needed if i accept it raises". A terminal gets the card too: an agent types there as well.
+    */
+    (
+        SensitiveAction::RaiseCloudLimit,
+        AsksWhen::AgentAsks,
+        "An agent or a terminal asking to raise the daily limit of your cloud boxes, or to start one past it or without a known price",
     ),
 ];
 
@@ -308,6 +367,32 @@ pub struct ApprovalRequester {
     pub device_id: Option<String>,
 }
 
+/// The target of a [`SensitiveAction::RaiseCloudLimit`] that is about one box without a known price.
+/// Any other is about the limit.
+pub const CLOUD_BOX_WITHOUT_PRICE: &str = "boxWithoutPrice";
+
+/// One more way to say yes on a card, beside plain Approve.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApprovalChoice {
+    /// What [`ApproveApprovalParams::choice`] names.
+    pub id: String,
+    /// Its button.
+    pub label: String,
+}
+
+impl ApprovalRequest {
+    /// The words of the yes it got (or is getting), where its card has more than one.
+    pub fn decided_label(&self) -> Option<&str> {
+        match &self.decided_choice {
+            Some(id) => (self.choices.iter())
+                .find(|choice| &choice.id == id)
+                .map(|choice| choice.label.as_str()),
+            None => self.approve_label.as_deref(),
+        }
+    }
+}
+
 /// One request for the owner's approval.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -353,11 +438,29 @@ pub struct ApprovalRequest {
     /// the wire so older phones (11.2.1+) ignore it cleanly and sign the same payload.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pin: Option<String>,
+    /// The change a phone asks for in the mesh ([`SensitiveAction::MeshChange`]). Older apps
+    /// ignore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mesh_change: Option<MeshChange>,
     /// Until when a paired phone that is connecting two computers answers this itself
     /// (CDXC:RemotePairing 2026-12-25 in server/src/remote_access/pairing_code.rs): the desktop
     /// holds its card back until then. It says nothing about who may approve. Older apps ignore it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phone_answers_until_ms: Option<u64>,
+    /// More ways to say yes than plain Approve, which always grants the least. Older apps ignore
+    /// them and show Approve alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<ApprovalChoice>,
+    /// What plain Approve's button says beside `choices`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approve_label: Option<String>,
+    /// The id of the one of `choices` the owner took; `None` for plain Approve.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decided_choice: Option<String>,
+    /// The id of the pairing key a computer asks to connect with, so the app knows that computer
+    /// again when it connects back. Older apps ignore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asking_key: Option<String>,
 }
 
 /// An app that words a server link's ask as one ("Let B link its agents with A?") says so when it
@@ -377,6 +480,7 @@ pub fn expired_message(request: &ApprovalRequest) -> String {
         }
         SensitiveAction::PairingApproveDevice => "Ask again from the other computer.",
         SensitiveAction::CollabApproveGuestMessage => "The guest can send it again.",
+        SensitiveAction::MeshChange => "Ask again from the phone.",
         _ => "The agent can ask again.",
     };
     format!("This request expired. {again}")
@@ -422,6 +526,9 @@ pub struct ApproveApprovalParams {
     /// gxservers ignore it; older apps don't send it.
     #[serde(default)]
     pub understands: Vec<String>,
+    /// The one of the request's [`ApprovalRequest::choices`] the owner took.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choice: Option<String>,
 }
 
 /// `/api/denyApprovalRequest`.
@@ -499,6 +606,12 @@ impl SensitiveAction {
     /// Both actions require a live, single-use card signed after device authentication.
     pub fn is_executor_setup(&self) -> bool {
         matches!(self, Self::InstallExecutor | Self::UseLocalExecutor)
+    }
+
+    /// gxserver makes the change itself at the owner's click, so an approval of it is never handed
+    /// to the asker to spend, and only the app or a paired phone gives it.
+    pub fn is_made_on_approval(&self) -> bool {
+        matches!(self, Self::RaiseCloudLimit)
     }
 }
 

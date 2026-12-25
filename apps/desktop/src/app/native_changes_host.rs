@@ -93,6 +93,9 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        if self.wants_strip_project() {
+            return self.in_strip_project(|this| this.open_file_changes(paths, window, cx));
+        }
         let prefer_code =
             shared_settings::shared_sidebar_settings_snapshot().file_changes_open_in_code();
         let changes_on = !gpui_titlebar_mode_hidden_from_settings(TitlebarMode::Changes)
@@ -211,7 +214,7 @@ impl GhostexGpuiApp {
             ChangesRequest::Comment { text, pill, done } => {
                 // The comment goes where Files annotations go: the session last clicked in the
                 // sidebar for this project, its chat composer or its terminal, else the clipboard.
-                let target = self.docs_annotation_feedback_target();
+                let target = self.docs_annotation_feedback_target(cx);
                 self.deliver_docs_annotation_feedback_as(
                     text,
                     Some(pill),

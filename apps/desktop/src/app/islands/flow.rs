@@ -212,7 +212,7 @@ impl GhostexGpuiApp {
         let lanes = &stage.read(cx).scene.lanes;
         let in_view = lanes.current().is_some_and(|current| current.id == lane);
         let at = lanes.list().iter().position(|open| open.id == lane);
-        let Some(at) = at.filter(|_| !in_view || self.islands_inbox().is_some()) else {
+        let Some(at) = at.filter(|_| !in_view || self.islands_covered()) else {
             return false;
         };
         self.islands_act(Action::Lane(at), cx);
@@ -350,7 +350,7 @@ impl GhostexGpuiApp {
                 session.is_some_and(|session| !skip(self, session))
             });
         if let Some(next) = next {
-            self.islands.inbox = None;
+            self.islands_uncover();
             stage.update(cx, |stage, cx| stage.focus_content(next, cx));
         }
     }
@@ -399,7 +399,7 @@ impl GhostexGpuiApp {
     /// CDXC:Islands 2026-12-23 DECISION: User (Q17): a new person sees just a message box.
     pub(crate) fn islands_put_message_box(&mut self, cx: &mut Context<Self>) {
         // The box would take the Inbox's place; it comes once the strip is back.
-        if self.islands_inbox().is_some() {
+        if self.islands_covered() {
             return;
         }
         let empty = self.islands.stage.as_ref().filter(|_| self.islands_on());

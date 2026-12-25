@@ -221,7 +221,7 @@ impl GhostexGpuiApp {
             return;
         };
         let mode = crate::TitlebarMode::Extension(extension_id);
-        if self.active_mode == mode {
+        if self.active_mode == mode && !self.islands_on() {
             self.focus_project_editor_surface(mode, window, cx);
             return;
         }
@@ -311,7 +311,7 @@ impl GhostexGpuiApp {
         }
         let sidebar_action = |action: &str| json!({"type": "sidebarAction", "action": action});
         match key {
-            "search" => self.dispatch_native_sidebar_ui(sidebar_action("sessions"), cx),
+            "search" => self.dispatch_native_sidebar_ui(sidebar_action("search"), cx),
             "commands" => self
                 .dispatch_native_sidebar_ui(sidebar_action(ghostex_gx_core::COMMANDS_ACTION), cx),
             "mainHub" => self.handle_native_sidebar_action(

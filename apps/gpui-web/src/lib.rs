@@ -132,7 +132,15 @@ pub fn run() -> Result<(), JsValue> {
     let app = gpui_platform::application();
     #[cfg(target_family = "wasm")]
     let app = {
-        let app = gpui_platform::single_threaded_web();
+        // CDXC:WebGpui 2026-12-25 DECISION:
+        // User: "Use the letters of your computer. The browser draws them with the letters your computer has. Hebrew needs a small file, which I add." The page's own faces have no Chinese, Japanese or Korean, and `gpui_platform::single_threaded_web()` asks the browser only for emoji, so those three drew as boxes. The Hebrew face is loaded with the others below, because the browser draws one letter at a time and only left to right.
+        let app = Application::with_platform(std::rc::Rc::new(
+            gpui_web::WebPlatform::new_with_backend_and_font_fallback(
+                false,
+                gpui_web::WebBackendPreference::Auto,
+                gpui_web::CanvasFontFallback::EmojiAndCjk,
+            ),
+        ));
         // `run()` returns to JavaScript instead of blocking in a native run loop, so the app cell is leaked to stay alive (same workaround as gpui-component's story-web).
         struct WasmApplication(std::rc::Rc<AppCell>);
         let wasm_app = unsafe { std::mem::transmute::<Application, WasmApplication>(app) };
@@ -167,7 +175,16 @@ pub fn run() -> Result<(), JsValue> {
         cx.set_global(gpui_component::input::MacTextKeys(
             terminal_element::uses_macos_text_editing(),
         ));
+        // And hotkeys drawn with the Mac's signs.
+        if terminal_element::uses_macos_text_editing() {
+            ghostex_settings_catalog::key_icons::use_mac_keyboard();
+        }
         gpui_component::init(cx);
+        cx.set_reduce_motion(app::helpers::gpui_macos_reduce_motion_enabled());
+        gpui_component::Theme::update(cx, |theme| {
+            theme.cursor_blink = gpui_component::input::CursorBlink::default()
+                .with_idle_timeout(std::time::Duration::from_secs(10));
+        });
         // A session pill's tooltip is its hover card (native_chat/session_card.rs).
         crate::app::native_chat::session_card::install(cx);
         crate::app::helpers::install_tooltip_backdrop(cx);
@@ -193,9 +210,14 @@ pub fn run() -> Result<(), JsValue> {
         let emoji_font = Cow::Borrowed(include_bytes!("../fonts/NotoEmoji-Regular.ttf").as_slice());
         let mono_font =
             Cow::Borrowed(include_bytes!("../fonts/JetBrainsMono-Regular.ttf").as_slice());
-        // CDXC:WebGpui 2026-10-22 DECISION: The user asked for Noto Sans Arabic in the web build: a browser page has no system fonts and the Canvas fallback only covers emoji and CJK, so Arabic, Persian and Urdu text drew as boxes. Text shaping finds it as a fallback face for those letters; the desktop app keeps using the system's fonts. The OFL licence sits beside the file (`fonts/NotoSansArabic-OFL.txt`).
+        // CDXC:WebGpui 2026-10-22 DECISION: The user asked for Noto Sans Arabic in the web build: a browser page has no system fonts and the browser fallback only covers emoji and Chinese, Japanese and Korean, so Arabic, Persian and Urdu text drew as boxes. Text shaping finds it as a fallback face for those letters; the desktop app keeps using the system's fonts. The OFL licence sits beside the file (`fonts/NotoSansArabic-OFL.txt`).
         let arabic_font =
             Cow::Borrowed(include_bytes!("../fonts/NotoSansArabic-Regular.ttf").as_slice());
+        // Hebrew the same way (CDXC:WebGpui 2026-12-25 above): a 15KB subset of Noto Sans Hebrew
+        // (U+0590-05FF, U+FB1D-FB4F, U+20AA; `pyftsubset --no-hinting --layout-features='*'`),
+        // with its licence in `fonts/NotoSansHebrew-OFL.txt`.
+        let hebrew_font =
+            Cow::Borrowed(include_bytes!("../fonts/NotoSansHebrew-Regular.ttf").as_slice());
         // CDXC:WebGpui 2026-12-08 WHY: none of the bundled faces has U+2217 (`∗`), the mark before
         // an agent session's placeholder title ("∗ Claude Session"), nor most of the dingbat
         // asterisks and half-filled circles agents put before their terminal titles, so the page
@@ -210,6 +232,7 @@ pub fn run() -> Result<(), JsValue> {
                 emoji_font,
                 mono_font,
                 arabic_font,
+                hebrew_font,
                 marks_font,
                 Cow::Borrowed(ghostex_settings_catalog::key_icons::KEY_FONT),
             ])

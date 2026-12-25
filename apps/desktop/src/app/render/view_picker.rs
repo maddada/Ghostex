@@ -47,21 +47,6 @@ impl ViewPickerGroup {
     }
 }
 
-/// Whether a pane of Flow can show this view.
-///
-/// CDXC:Islands 2026-12-24 WHY:
-/// A view made of a web page is never drawn in a pane: Flow keeps the classic window's pages hidden (`view_page_on_screen`, `browser_awake` in browser_pane.rs), so the pane stayed empty. A website opens in Flow as a page of its own (Cmd+T). The Terminal view draws only its bar there, and its + starts a shell in the classic window's Commands pane; New chat's terminals open in Flow as islands.
-pub(crate) fn draws_in_an_island(mode: TitlebarMode) -> bool {
-    !matches!(
-        mode,
-        TitlebarMode::Source
-            | TitlebarMode::Browser
-            | TitlebarMode::Terminal
-            | TitlebarMode::Work
-            | TitlebarMode::Extension(_)
-    )
-}
-
 /// What a card says under a view's name: the line it shows, and the whole text its hover shows
 /// when that line is only part of it. Built-ins say what the view is for in the product's own
 /// words; a website view shows the first sentence of its catalog description; a custom view says
@@ -135,7 +120,10 @@ impl GhostexGpuiApp {
         scroll: &gpui::ScrollHandle,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        self.render_view_picker_inner(Some(content.0), Some(scroll), cx)
+        // What a project offers is asked for the strip's.
+        self.in_view_scope(Some(&Default::default()), |app| {
+            app.render_view_picker_inner(Some(content.0), Some(scroll), cx)
+        })
     }
 
     fn render_view_picker_inner(
@@ -144,10 +132,7 @@ impl GhostexGpuiApp {
         scroll: Option<&gpui::ScrollHandle>,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        let mut modes = self.view_picker_entries();
-        if island_content.is_some() {
-            modes.retain(|item| draws_in_an_island(item.mode));
-        }
+        let modes = self.view_picker_entries();
         // CDXC:Workarea 2026-09-22 WHY:
         // The list is sorted by the user's view order, and a built-in that order has never seen
         // (a Terminal view added after the order was saved) sorts to the end, behind the
@@ -420,7 +405,7 @@ impl GhostexGpuiApp {
                         .text_size(px(11.0))
                         .font_family(ACCOUNT_INDICATOR_FONT_FAMILY)
                         .text_color(titlebar_disabled_text_color())
-                        .child(shortcut.to_string()),
+                        .child(crate::hotkey_label::key_cap_label(&shortcut.to_string())),
                 )
             })
     }

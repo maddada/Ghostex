@@ -9,7 +9,7 @@ impl GhostexGpuiApp {
         content: &str,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
-        let Some(view) = self.native_chat_views.get(&session_id).cloned() else {
+        let Some(view) = self.native_chat_view_for_shell_session(session_id) else {
             return false;
         };
         if !view.read(cx).composer_ready {

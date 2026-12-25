@@ -90,10 +90,13 @@ fn locations_for(params: &Map<String, Value>) -> Locations {
 
 pub(crate) async fn handle_chat_import_http(
     state: &AppState,
+    caller: &crate::security::Principal,
     endpoint_path: String,
     request_id: String,
     body: Value,
 ) -> RoutedResponse {
+    // Read here: the request's caller does not follow it onto the worker thread.
+    let users_own_caller = caller.is_users_own_caller();
     let worker_state = state.clone();
     let worker_endpoint = endpoint_path.clone();
     let worker_request_id = request_id.clone();
@@ -105,7 +108,7 @@ pub(crate) async fn handle_chat_import_http(
             &body,
             |_repository, db, params, _| match worker_endpoint.as_str() {
                 SCAN_IMPORTABLE_CHATS => scan(&worker_state, db, params),
-                START_CHAT_IMPORT => start(&worker_state, db, params),
+                START_CHAT_IMPORT => start(&worker_state, users_own_caller, db, params),
                 _ => Ok(read_progress().json()),
             },
         )
@@ -149,8 +152,43 @@ fn scan(
     Ok(answer)
 }
 
+/// Why an agent's import stops here, or `None` when it may go on.
+///
+/// CDXC:ChatImport 2026-12-25 WHY:
+/// The user found old chats in the sidebar that they never imported. A thread's test script loaded the environment of a test server that had not started, so its `ghostex import-chats run --range all` reached the user's real Ghostex and imported 1,315 chats. An import started from a Ghostex session, or by another computer's agents, now stops until it is repeated with `confirm` naming this gxserver and how many chats it takes, so a script written for another Ghostex can't confirm it by accident. The user's own app, phone and terminal import as before.
+fn unconfirmed_import(
+    state: &AppState,
+    params: &Map<String, Value>,
+    chosen: &[(Candidate, bool)],
+) -> Option<DomainStateError> {
+    if chosen.is_empty() {
+        return None;
+    }
+    let server_id = state.metadata.server_id.as_str();
+    let total = chosen.len();
+    let expected = format!("{server_id}:{total}");
+    if params.get("confirm").and_then(Value::as_str) == Some(expected.as_str()) {
+        return None;
+    }
+    let folders = chosen
+        .iter()
+        .map(|(candidate, _)| candidate.project_key())
+        .collect::<std::collections::HashSet<_>>()
+        .len();
+    let computer = crate::remote_access::identity::host_name()
+        .map(|name| format!(" on {name}"))
+        .unwrap_or_default();
+    Some(DomainStateError::bad_request(format!(
+        "Nothing was imported. This would bring {total} {} from {folders} {} into the sidebar of the Ghostex{computer} (server {server_id}, state in {}). If the user asked for exactly this, run the same command again with --confirm {expected}. If this is a test, check that the state folder is your test server's; if it is not, that server did not start or its env.sh was not loaded.",
+        if total == 1 { "chat" } else { "chats" },
+        if folders == 1 { "folder" } else { "folders" },
+        state.paths.root_dir.display(),
+    )))
+}
+
 fn start(
     state: &AppState,
+    users_own_caller: bool,
     db: &rusqlite::Connection,
     params: &Map<String, Value>,
 ) -> Result<Value, DomainStateError> {
@@ -158,6 +196,22 @@ fn start(
         return Err(DomainStateError::bad_request(
             "Read chats from outside Ghostex is off in Settings > Accounts, so nothing can be imported.",
         ));
+    }
+    let choose = || -> Result<Vec<(Candidate, bool)>, DomainStateError> {
+        let filters = Filters::read(params);
+        let locations = locations_for(params);
+        let refresh = params.get("refresh").and_then(Value::as_bool) == Some(true);
+        let discovery = chat_import::discover(db, &locations, refresh)?;
+        let known = Known::read(db)?;
+        Ok(select(&discovery, &known, &filters)
+            .into_iter()
+            .map(|(candidate, already)| (candidate.clone(), already))
+            .collect())
+    };
+    if !users_own_caller {
+        if let Some(stop) = unconfirmed_import(state, params, &choose()?) {
+            return Err(stop);
+        }
     }
     // The job is claimed under the same lock that checks for one, so two starts at once (the
     // computer and the phone, a double click) can't both import the same chats.
@@ -178,18 +232,7 @@ fn start(
         };
         job
     };
-    let chosen = (|| -> Result<Vec<(Candidate, bool)>, DomainStateError> {
-        let filters = Filters::read(params);
-        let locations = locations_for(params);
-        let refresh = params.get("refresh").and_then(Value::as_bool) == Some(true);
-        let discovery = chat_import::discover(db, &locations, refresh)?;
-        let known = Known::read(db)?;
-        Ok(select(&discovery, &known, &filters)
-            .into_iter()
-            .map(|(candidate, already)| (candidate.clone(), already))
-            .collect())
-    })();
-    let chosen = match chosen {
+    let chosen = match choose() {
         Ok(chosen) => chosen,
         Err(error) => {
             update_progress(|progress| {

@@ -16,6 +16,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use serde_json::Value;
@@ -359,6 +360,14 @@ pub struct StuckChanges {
     pub cleared: Vec<SessionKey>,
 }
 
+static STUCK_SESSIONS_GEN: AtomicU64 = AtomicU64::new(1);
+
+/// Monotonic generation bumped only when the stuck-session set or any stuck timestamp
+/// (`session_stuck_since`) changes.
+pub fn stuck_sessions_generation() -> u64 {
+    STUCK_SESSIONS_GEN.load(Ordering::Acquire)
+}
+
 /// Replaces an owner's output clocks with its latest reading.
 pub fn replace_session_quiet(
     owner: QuietOwner,
@@ -367,15 +376,21 @@ pub fn replace_session_quiet(
     let Ok(mut maps) = quiet_maps().lock() else {
         return StuckChanges::default();
     };
-    let stuck_keys = |map: &HashMap<SessionKey, SessionQuiet>| {
+    let stuck_entries = |map: &HashMap<SessionKey, SessionQuiet>| {
         map.iter()
             .filter(|(_, quiet)| quiet.stuck)
-            .map(|(key, _)| key.clone())
-            .collect::<HashSet<_>>()
+            .map(|(key, quiet)| (key.clone(), quiet.quiet_since))
+            .collect::<HashMap<_, _>>()
     };
-    let before = maps.get(&owner).map(stuck_keys).unwrap_or_default();
-    let after = stuck_keys(&quiet);
+    let before_entries = maps.get(&owner).map(stuck_entries).unwrap_or_default();
+    let after_entries = stuck_entries(&quiet);
+    let stuck_changed = before_entries != after_entries;
+    let before: HashSet<SessionKey> = before_entries.into_keys().collect();
+    let after: HashSet<SessionKey> = after_entries.into_keys().collect();
     maps.insert(owner, quiet);
+    if stuck_changed {
+        STUCK_SESSIONS_GEN.fetch_add(1, Ordering::Release);
+    }
     StuckChanges {
         became_stuck: after.difference(&before).cloned().collect(),
         cleared: before.difference(&after).cloned().collect(),

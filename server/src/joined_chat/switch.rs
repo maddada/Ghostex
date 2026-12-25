@@ -47,8 +47,8 @@ const STOP_WAIT: Duration = Duration::from_secs(15);
 /// How long the new agent has to show it is up, or that it is signed out.
 const START_WAIT: Duration = Duration::from_secs(20);
 
-/// CDXC:Security 2026-12-25 WHY:
-/// `runtimeSettings` in these params is Ghostex's own (`fresh_row`: the account a chat keeps, from place.rs) and no client sends it. Taken from a request it lands on the row past `guard_update_session_params`, so an agent could give a chat marks that only gxserver writes, such as the one that lets it go to a project unasked (project_chat/).
+/// A chat's settings come from its own row and from gxserver (`fresh_row`), not from the request;
+/// no client sends any.
 pub(crate) fn read_request(body: &Value) -> Result<Map<String, Value>, DomainStateError> {
     let mut params = read_domain_rpc_params(body)?;
     params.remove("runtimeSettings");

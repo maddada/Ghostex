@@ -102,6 +102,11 @@ pub(super) fn names_security_work(name: &str) -> bool {
             .any(|word| word == "security" || word == "cve")
 }
 
+/// Whether this computer's agents have boxes at all: Cloud Boxes is on and a service is connected.
+pub(crate) fn can_run(paths: &GxserverPaths) -> bool {
+    crate::agentbox::cloud_boxes_enabled() && !connected(paths).is_empty()
+}
+
 /// The services a run can use, in the order they are tried.
 pub(super) fn connected(paths: &GxserverPaths) -> Vec<super::super::store::StoredProvider> {
     [
@@ -121,7 +126,7 @@ pub(super) fn connected(paths: &GxserverPaths) -> Vec<super::super::store::Store
     .collect()
 }
 
-/// The approval a run action needs: the first one in a project, and a higher daily limit.
+/// The approval a run action needs: the first one in a project. A higher daily limit is `raise.rs`.
 ///
 /// CDXC:CloudBoxes 2026-12-25 DECISION:
 /// User, on which projects may use the boxes: "ask per project". One card the first time an agent wants a box in a project; its other worktrees, chats and later runs never ask again.
@@ -162,20 +167,6 @@ pub(crate) fn approval_for(
                 .params(json!({ "project": project.key }))
                 .shared(),
             )
-        }
-        "runLimit" => {
-            let usd = params.get("usd").and_then(Value::as_f64)?;
-            let now = super::limits::daily_limit(paths);
-            // Whatever the limit is now: `limits::set_daily_limit` refuses a raise that doesn't say so.
-            (params.get("raise") == Some(&json!(true))).then(|| {
-                ActionRequest::new(
-                    SensitiveAction::UseCloudBoxes,
-                    format!("Raise the daily limit of your cloud boxes to ${usd:.2}"),
-                )
-                .detail(format!("It is ${now:.2} now."))
-                .target("limit")
-                .params(json!({ "limitUsd": usd }))
-            })
         }
         _ => None,
     }

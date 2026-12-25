@@ -177,6 +177,7 @@ pub fn hidden_items_from_storage(raw: Option<&str>) -> SidebarHiddenItems {
         group_ids: list("groupIds"),
         collection_keys: list("collectionKeys"),
         auto_hidden_group_ids: list("autoHiddenGroupIds"),
+        shown_again: Vec::new(),
     }
 }
 

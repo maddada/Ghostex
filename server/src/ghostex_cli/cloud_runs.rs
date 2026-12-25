@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 
 use super::args::{parse_args, Flags};
 use super::output::print_json;
-use super::rpc::{call_gxserver_rpc, shell_quote, CliError, CliResult};
+use super::rpc::{self, call_gxserver_rpc, shell_quote, CliError, CliResult};
 use super::set_exit_code;
 
 pub(super) const HELP: &str =
@@ -25,7 +25,7 @@ USAGE
                      [--open-within <seconds>] [steps] [-- <command that opens the app>]
   ghostex cloud runs [--json]
   ghostex cloud drop [--box <name>]
-  ghostex cloud limit [<dollars a day>] [--json]
+  ghostex cloud limit [<dollars>] [--why \"<reason>\"] [--no-wait] [--json]
   ghostex cloud projects [allow | remove] [--json]
   ghostex cloud guide
 
@@ -35,7 +35,9 @@ USAGE
   look opens an app or a page on the box's own screen, does the steps and brings pictures back.
   Steps, in order: --click x,y --double-click x,y --right-click x,y --move x,y --drag x,y,x,y
   --scroll x,y,lines --type <text> --key <key> --wait <seconds> --shot <name>
-  The first run in a project asks the user once. `ghostex cloud guide` says when to use a box.
+  The first run in a project asks the user once. `ghostex cloud guide` has the rest.
+  limit shows the daily limit and what today cost. More dollars than that shows the user a card with
+  your reason; they allow it for today or from now on. After a no, nobody can ask for an hour.
 
 EXAMPLES
   ghostex cloud run -- cargo test --workspace
@@ -416,6 +418,31 @@ fn replace(from: &Path, to: &Path) -> std::io::Result<()> {
     put
 }
 
+/// `runLimit`. A higher limit waits for the user's card, and gxserver raises it as they click, also
+/// when this command has ended by then. The second part of the answer: whether they just allowed it.
+fn ask_for_limit(params: Value, no_wait: bool) -> CliResult<(Value, bool)> {
+    let mut flags = Flags::default();
+    flags.insert_text("timeout", "120000");
+    flags.insert_text("no-wait", "true");
+    let mut body = params;
+    body["action"] = json!("runLimit");
+    let target = rpc::resolve_gxserver_server_target(&flags, &body)?;
+    match rpc::request_gxserver_rpc(&target, CLOUD_BOXES_ROUTE, &body, &flags) {
+        Err(CliError::Rpc { message, response })
+            if response["error"] == ghostex_gx_protocol::approval::APPROVAL_REQUIRED_ERROR =>
+        {
+            if no_wait {
+                return Err(wrong(
+                    "The user has the card. The limit rises when they allow it; `ghostex cloud limit` shows it.",
+                ));
+            }
+            rpc::wait_for_approval(&target, &message, &response, &flags)?;
+            Ok((call("runLimit", json!({}))?, true))
+        }
+        other => Ok((other?, false)),
+    }
+}
+
 fn other(verb: &str, args: &[String]) -> CliResult<()> {
     let parsed = parse_args(args);
     let first = parsed.rest.first().map(String::as_str);
@@ -449,13 +476,21 @@ fn other(verb: &str, args: &[String]) -> CliResult<()> {
                 let now = call("runLimit", json!({}))?["limitUsd"].as_f64();
                 params["usd"] = json!(usd);
                 params["raise"] = json!(now.is_some_and(|now| usd > now));
+                params["why"] = json!(parsed.flags.string_value("why"));
             }
-            let result = call("runLimit", params)?;
+            let (result, allowed) = ask_for_limit(params, parsed.flags.contains("noWait"))?;
             if !json_output {
+                let usd = |key: &str| result[key].as_f64().unwrap_or(0.0);
                 println!(
-                    "Cloud runs cost ${:.2} today, of ${:.2} a day.",
-                    result["todayUsd"].as_f64().unwrap_or(0.0),
-                    result["limitUsd"].as_f64().unwrap_or(0.0)
+                    "{}Cloud boxes cost ${:.2} today, of ${:.2} {}.",
+                    if allowed { "The user allowed it. " } else { "" },
+                    usd("todayUsd"),
+                    usd("limitUsd"),
+                    if result["keptUsd"] != result["limitUsd"] {
+                        format!("for today (${:.2} on other days)", usd("keptUsd"))
+                    } else {
+                        "a day".to_string()
+                    }
                 );
                 return Ok(());
             }

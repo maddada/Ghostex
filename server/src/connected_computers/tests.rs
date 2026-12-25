@@ -8,6 +8,7 @@ pub(crate) fn reset() {
     registry::reset_for_tests();
     pairs::reset_for_tests();
     mesh::reset_for_tests();
+    reachability::reset_for_tests();
 }
 
 /// The turn of a test that uses the process's connected computers. It starts with none, whatever

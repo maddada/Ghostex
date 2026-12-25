@@ -1738,6 +1738,11 @@ impl Render for ProjectPickerCard {
             .border_1()
             .border_color(edge)
             .bg(p.menu_surface())
+            .children(crate::app::helpers::popup_window_backdrop(
+                gpui::Corners::all(px(CARD_RADIUS * s)),
+                p.menu_surface(),
+                p.light,
+            ))
             .font_family(p.font.clone())
             .text_color(p.foreground)
             .capture_key_down(cx.listener(Self::key))

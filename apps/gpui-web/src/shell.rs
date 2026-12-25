@@ -1,8 +1,8 @@
-//! The page's root view, laid out as the desktop's window (render/root.rs): the rail, the docked sidebar and the work area card in the frame's gutter, and the hidden sidebar floating out over the work area (app/floating_reveal/). The card's header keeps the desktop's measurements, palette and icons. Chat and terminal switch through the surfaces' own buttons, as on the desktop (the composer's Terminal View, the terminal bar's Chat View); the header carries no toggle.
+//! The page's root view, laid out as the desktop's window (render/root.rs): the rail, the docked sidebar and the work area card in the frame's gutter, and the hidden sidebar floating out over the work area (app/floating_reveal/). The header is web_host/header.rs, the side panel beside it web_host/side_panel.rs. Chat and terminal switch through the surfaces' own buttons, as on the desktop (the composer's Terminal View, the terminal bar's Chat View); the header carries no toggle.
 //!
 //! CDXC:WebGpui 2026-12-08 DECISION: User: "make the web build draw just like the dekstop app in terms of the layout of stuff please so we can use it for testing later". The page draws the desktop's frame with the desktop's own pieces (helpers/work_area_frame.rs, element/work_area_frame.rs, native_sidebar/host.rs, app/sidebar_rail/), so a change to the card, the gutter or the sidebar's forms shows here the same way; what still differs is listed in apps/gpui-web/README.md (Known gaps).
 //!
-//! CDXC:WebGpui 2026-09-22 DECISION: User: "just disable some buttons that don't apply for the web version (show them in ui but disabled)", and earlier "you can hide the stuff like Code/Docs/Automate in the web version". So Start, Open, Commit, the more menu and the bottom panel toggle are drawn where the desktop draws them and do nothing (the side panel's opens Changes and Beads: web_host/side_panel.rs), and the view tabs other than Agents are not drawn at all.
+//! CDXC:WebGpui 2026-12-25 DECISION: User: "we're only keeping browser one matching the real one so when agents test in the browser app instead of launching separate app they get sort of similar view. it's not really about fully compat and users never actually use the web version". So the page follows the desktop's look and leaves out what needs a large port; the views a page cannot draw (Code, Browser, Docs, Automate) are not offered, as the user asked on 2026-09-22.
 use gpui::{
     AnyElement, Context, Hsla, IntoElement, Render, SharedString, Window, div, prelude::*, px, rgb,
 };
@@ -15,369 +15,7 @@ use crate::app::consts::*;
 use crate::app::helpers::*;
 use crate::app::native_sidebar::actions::NativeSidebarAction;
 
-const WEB_DISABLED_REASON: &str = "Not available in the browser yet";
-
 impl GhostexGpuiApp {
-    fn open_session_titles(&self) -> Option<(String, String)> {
-        let key = self.web_visible_session()?;
-        self.gx_store
-            .sidebar_view()
-            .groups
-            .iter()
-            .find_map(|group| {
-                group
-                    .core
-                    .sessions
-                    .iter()
-                    .find(|session| session.row.key.as_ref() == Some(key))
-                    .map(|session| {
-                        // A worktree session its parent project lists is the worktree's (gx-core
-                        // sidebar_view/worktree_fold.rs), as the desktop header names it.
-                        let project = match &session.row.worktree {
-                            Some(worktree) if !worktree.name.is_empty() => worktree.name.clone(),
-                            _ => group.core.title.clone(),
-                        };
-                        (project, session.row.display_title.clone())
-                    })
-            })
-    }
-
-    /// A header button the browser build has no behaviour for yet: drawn, dimmed, and explained on hover.
-    fn render_disabled_header_button(
-        id: &'static str,
-        icon: &'static str,
-        label: Option<&'static str>,
-    ) -> AnyElement {
-        let color: Hsla = titlebar_active_text_color().opacity(0.35);
-        h_flex()
-            .id(id)
-            .h(px(TITLEBAR_CONTROL_HEIGHT))
-            .px(px(7.0))
-            .gap(px(5.0))
-            .rounded(px(6.0))
-            .items_center()
-            .text_size(px(12.0))
-            .text_color(color)
-            .cursor_not_allowed()
-            .child(titlebar_svg_icon(icon, 16.0, color))
-            .when_some(label, |button, label| button.child(label))
-            .tooltip(|window, cx| Tooltip::new(WEB_DISABLED_REASON).build(window, cx))
-            .into_any_element()
-    }
-
-    /// Built-in extension `id` is on in the settings gxserver gave this page.
-    fn web_built_in_enabled(id: &str) -> bool {
-        ghostex_settings_catalog::built_in_extensions::enabled(
-            crate::shared_settings::shared_sidebar_settings_snapshot().object(),
-            id,
-        )
-    }
-
-    fn render_workarea_header(&self, cx: &mut Context<Self>) -> AnyElement {
-        let text = titlebar_active_text_color();
-        let titles = self.open_session_titles();
-        h_flex()
-            .h(px(WORKAREA_HEADER_HEIGHT))
-            .w_full()
-            .flex_none()
-            .px(px(WORKAREA_HEADER_EDGE_PADDING))
-            .gap(px(8.0))
-            .items_center()
-            // The colour of the surface beneath it, with no line under it, as the desktop header
-            // (`workarea_header_surface_color` in render/workarea_header/overlap.rs): the chat's
-            // background over a chat, the work area's otherwise, clear over an artwork; then the
-            // selected Space's colour (helpers/space_tint.rs).
-            .bg(crate::app::helpers::space_tinted(
-                self.web_workarea_header_surface(),
-                crate::app::helpers::SpaceTintPart::Header,
-            ))
-            // Where the header ends, for what opens below it (the floating sidebar).
-            .on_prepaint(|bounds, _, _| {
-                crate::app::render::workarea_header::record_workarea_header_bottom_y(
-                    bounds.bottom().as_f32(),
-                );
-            })
-            // Toggle sidebar is the rail's top button (app/sidebar_rail/render.rs).
-            .when_some(titles, |header, (project, session)| {
-                header.child(
-                    h_flex()
-                        .min_w_0()
-                        .gap(px(6.0))
-                        .text_size(px(12.5))
-                        .overflow_hidden()
-                        .child(
-                            div()
-                                .flex_none()
-                                .text_color(text.opacity(0.6))
-                                .child(SharedString::from(project)),
-                        )
-                        .child(div().flex_none().text_color(text.opacity(0.35)).child("/"))
-                        .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .text_color(text)
-                                .child(SharedString::from(session)),
-                        ),
-                )
-            })
-            .child(div().flex_1())
-            // Approvals put aside with Escape or Close, as on the desktop (notice_modal_host.rs).
-            .children(self.render_approvals_waiting_pill(false, cx))
-            // Start and Open follow the Actions and Open In extensions, as the desktop header does.
-            .when(
-                Self::web_built_in_enabled(ghostex_settings_catalog::built_in_extensions::ACTIONS),
-                |header| {
-                    header.child(Self::render_disabled_header_button(
-                        "web-header-start",
-                        TITLEBAR_ICON_PLAYER_PLAY,
-                        Some("Start"),
-                    ))
-                },
-            )
-            .when(
-                Self::web_built_in_enabled(ghostex_settings_catalog::built_in_extensions::OPEN_IN),
-                |header| {
-                    header.child(Self::render_disabled_header_button(
-                        "web-header-open",
-                        TITLEBAR_ICON_FOLDER_OPEN,
-                        Some("Open"),
-                    ))
-                },
-            )
-            .child(self.render_web_git_button(cx))
-            .children(self.render_web_work_button(cx))
-            .children(self.render_web_session_details_button(cx))
-            .child(Self::render_disabled_header_button(
-                "web-header-panel-bottom",
-                TITLEBAR_ICON_PANEL_BOTTOM,
-                None,
-            ))
-            .child(self.render_web_side_panel_button(cx))
-            .into_any_element()
-    }
-
-    /// The header's fill before the Space's tint (the desktop's `workarea_header_surface_color`).
-    fn web_workarea_header_surface(&self) -> Hsla {
-        if window_glass_active() {
-            return gpui::transparent_black();
-        }
-        let chat_shown = self
-            .web_visible_session()
-            .is_some_and(|session| !self.web_shows_terminal(session));
-        if chat_shown {
-            rgb(gpui_session_chat_background_rgb(
-                crate::shared_settings::shared_sidebar_settings_snapshot().object(),
-            ))
-            .into()
-        } else {
-            workspace_background_color()
-        }
-    }
-
-    /// The Work button, as the desktop header draws it (`render/workarea_header/work_button.rs`):
-    /// the open chat's Work panel, no count badge; Session details makes way while
-    /// it opens.
-    fn render_web_work_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let session = self.web_visible_session()?;
-        if self.web_shows_terminal(session) {
-            return None;
-        }
-        let open = {
-            let view = self.native_chats.get(session)?.1.read(cx);
-            if !view.work_panel_available() {
-                return None;
-            }
-            view.work_panel_shown()
-        };
-        let key = session.to_sidebar_session_id();
-        let bounds = self.work_button_bounds.clone();
-        let text = titlebar_active_text_color();
-        Some(
-            div()
-                .id("web-header-work")
-                .role(gpui::Role::Button)
-                .aria_label("Work")
-                .aria_expanded(open)
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(px(5.0))
-                .px(px(6.0))
-                .py(px(3.0))
-                .rounded(px(6.0))
-                .cursor_pointer()
-                .when(open, |button| button.bg(titlebar_popup_menu_hover_color()))
-                .hover(|button| button.bg(titlebar_popup_menu_hover_color()))
-                .child(
-                    gpui::svg()
-                        .path("titlebar/layout-board-split.svg")
-                        // The desktop header's sizing rule: a solid shape drawn to about 11px
-                        // (render/workarea_header/header_pins.rs `header_icon_size`).
-                        .size(px(15.0))
-                        .flex_none()
-                        .text_color(text),
-                )
-                .child(div().text_size(px(12.0)).text_color(text).child("Work"))
-                .tooltip(move |window, cx| {
-                    Tooltip::new(if open {
-                        "Hide work items"
-                    } else {
-                        "Show work items"
-                    })
-                    .build(window, cx)
-                })
-                .on_click(cx.listener(move |app, _, window, cx| {
-                    let Some(session) = app.web_visible_session().cloned() else {
-                        return;
-                    };
-                    let Some((_, view)) = app.native_chats.get(&session).cloned() else {
-                        return;
-                    };
-                    let details_put_away = !view.read(cx).work_panel_shown_or_closing()
-                        && app.session_details_choices.is_open(&key);
-                    if details_put_away {
-                        app.session_details_choices.set(&key, false);
-                    }
-                    let anchor = app.work_button_bounds.get();
-                    view.update(cx, |view, cx| {
-                        view.toggle_work_panel_from_header(anchor, details_put_away, window, cx)
-                    });
-                    cx.notify();
-                }))
-                .on_prepaint(move |painted, _, _| bounds.set(painted))
-                .into_any_element(),
-        )
-    }
-
-    /// The Session details button, as the desktop header draws it
-    /// (`render/workarea_header/session_details_button.rs`): the open chat's context ring, which
-    /// shows and hides that chat's Session details panel.
-    fn render_web_session_details_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let session = self.web_visible_session()?;
-        if self.web_shows_terminal(session) {
-            return None;
-        }
-        let (percent, label, tokens) = {
-            let view = self.native_chats.get(session)?.1.read(cx);
-            if !view.session_details_available() {
-                return None;
-            }
-            let (percent, label) = view.session_details_ring();
-            (percent, label, view.context_tokens_label())
-        };
-        let open = self
-            .session_details_choices
-            .is_open(&session.to_sidebar_session_id());
-        // The context's tokens, as the desktop header's hover says them (CDXC:SessionDetails
-        // 2026-11-27 on `context_tokens_label`).
-        let action = if open {
-            "Hide session details"
-        } else {
-            "Show session details"
-        };
-        let tooltip: gpui::SharedString = match tokens {
-            Some(tokens) => format!("{action} \u{b7} {tokens}").into(),
-            None => action.into(),
-        };
-        let key = session.to_sidebar_session_id();
-        let bounds = self.session_details_button_bounds.clone();
-        let text = titlebar_active_text_color();
-        Some(
-            div()
-                .id("web-header-session-details")
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(px(5.0))
-                .px(px(6.0))
-                .py(px(3.0))
-                .rounded(px(6.0))
-                .cursor_pointer()
-                .when(open, |button| button.bg(titlebar_popup_menu_hover_color()))
-                .hover(|button| button.bg(titlebar_popup_menu_hover_color()))
-                .child(
-                    crate::app::native_chat::session_details::session_details_ring(
-                        percent.unwrap_or(0.0) as f32,
-                        text.opacity(0.18),
-                        text,
-                        14.0,
-                    ),
-                )
-                .child(
-                    crate::app::native_chat::session_details::session_details_ring_label(
-                        label, text,
-                    ),
-                )
-                .tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
-                })
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    // The click that just closed the floating card does not reopen it.
-                    let open = app.session_details_choices.is_open(&key);
-                    let reopening = !open
-                        && app
-                            .session_details_dismissed_at
-                            .is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(350));
-                    if !reopening {
-                        app.session_details_choices.set(&key, !open);
-                        // One panel at a time beside the chat: the Work panel makes way.
-                        if !open {
-                            if let Some(session) = app.web_visible_session() {
-                                if let Some((_, view)) = app.native_chats.get(session) {
-                                    view.update(cx, |view, cx| view.close_work_panel(cx));
-                                }
-                            }
-                        }
-                        cx.notify();
-                    }
-                }))
-                .on_prepaint(move |painted, _, _| bounds.set(painted))
-                .into_any_element(),
-        )
-    }
-
-    /// Commit opens the Git menu, as the desktop's Commit split button's main half does (`CDXC:Git 2026-09-20`).
-    /// It shows the desktop pill's summary of the active project's Git state (render/workarea_header/git_summary.rs):
-    /// the same numbers, arrows and tooltip, the icon left out while an arrow shows, and "Commit" with nothing to show.
-    fn render_web_git_button(&self, cx: &mut Context<Self>) -> AnyElement {
-        let text = titlebar_active_text_color();
-        let recorded = self.web_host.git_button_bounds.clone();
-        let summary = self.workarea_header_git_summary();
-        h_flex()
-            .id("web-header-commit")
-            .h(px(TITLEBAR_CONTROL_HEIGHT))
-            .px(px(7.0))
-            .gap(px(5.0))
-            .rounded(px(6.0))
-            .items_center()
-            .text_size(px(12.0))
-            .text_color(text)
-            .cursor_pointer()
-            .hover(|button| button.bg(titlebar_popup_menu_hover_color()))
-            .when(!summary.shows_arrows(), |button| {
-                button.child(titlebar_svg_icon(TITLEBAR_ICON_GIT_COMMIT, 16.0, text))
-            })
-            .map(|button| match summary.render() {
-                Some(rich) => button.child(rich),
-                None => button.child("Commit"),
-            })
-            .when_some(summary.tooltip(), |button, tooltip| {
-                let tooltip = SharedString::from(tooltip);
-                button.tooltip(move |window, cx| titlebar_tooltip(tooltip.clone(), window, cx))
-            })
-            .child(
-                gpui::canvas(
-                    move |element_bounds, _, _| recorded.set(Some(element_bounds)),
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .size_full(),
-            )
-            .on_click(cx.listener(move |app, _, window, cx| app.web_toggle_git_menu(window, cx)))
-            .into_any_element()
-    }
-
     /// Whether the work area draws `session`'s terminal: the page's Chat/Terminal choice, unless
     /// gx-core rules Chat View out for the session.
     pub(crate) fn web_shows_terminal(&self, session: &ghostex_gx_core::SessionKey) -> bool {
@@ -431,7 +69,12 @@ impl GhostexGpuiApp {
         }
         let mut visible = std::collections::BTreeSet::new();
         if !self.web_hub_page_open() {
-            visible.extend(self.web_visible_session().cloned());
+            // A side panel that is expanded, or has no room beside the chat, covers it.
+            visible.extend(
+                self.web_visible_session()
+                    .filter(|_| !self.web_side_panel_expanded())
+                    .cloned(),
+            );
             visible.extend(self.web_side_chat_shown().cloned());
         }
         crate::app::gx_store::client_presence::update_window_viewed_sessions(
@@ -465,13 +108,18 @@ impl Render for GhostexGpuiApp {
         if window.focused(cx).is_none() {
             window.focus(&self.root_action_focus_handle, cx);
         }
+        // What fits this window: the docked sidebar, then the side panel beside the chat.
+        self.sync_web_narrow_window(window.bounds().size.width.as_f32());
+        self.web_sync_panel_room(window);
+        self.web_fit_sidebar_width(window);
         self.web_sync_client_viewed_sessions(window, cx);
         self.web_sync_terminal_zmx_visibility(cx);
         self.web_report_chat_grid_claims(cx);
         // An entry waiting in a sidebar that was just hidden ends at once (native_sidebar/keyboard.rs).
         self.check_native_sidebar_keyboard_entry(cx);
         // The docked sidebar as the desktop's body row draws it: its cached view (native_sidebar/host.rs).
-        let sidebar = (!self.sidebar_collapsed).then(|| self.render_docked_native_sidebar(cx));
+        let sidebar =
+            (!self.sidebar_layout_collapsed()).then(|| self.render_docked_native_sidebar(cx));
         // The rail, left of the sidebar; it stays when the sidebar hides (app/sidebar_rail/).
         let rail = self.render_sidebar_rail(window, cx);
         let status = self.gx_store.status.clone();
@@ -560,12 +208,11 @@ impl Render for GhostexGpuiApp {
                 view.set_work_header_anchor(Some(work_anchor));
             });
         }
-        let header = self.render_workarea_header(cx);
+        let header = self.render_workarea_header(window, cx);
         let side_panel = self.render_web_side_panel(window, cx);
         let inbox = self.render_web_inbox_page(window, cx);
         let storage = self.render_web_storage_page(window, cx);
         let media_gen = self.render_web_media_gen_page(window, cx);
-        let side_chat = self.render_web_side_chat_panel(cx);
         let terminal_bar = (shows_terminal
             && surface.is_some()
             && open.as_ref().is_some_and(|session| {
@@ -578,6 +225,7 @@ impl Render for GhostexGpuiApp {
         let card_left_gutter = self.work_area_frame_left_gutter(sidebar_shown);
         let floating_sidebar = self.render_web_floating_reveal(window, cx);
         let edge_strip = self.render_web_floating_reveal_edge_strip(cx);
+        let narrow_sidebar_dim = self.render_web_narrow_sidebar_dim(cx);
         // The work area column: the desktop's card (render/root.rs), its header in the card's top.
         let column = v_flex()
             .id("ghostex-gpui-workspace-column")
@@ -602,33 +250,42 @@ impl Render for GhostexGpuiApp {
         } else if let Some(storage) = storage {
             column.child(storage)
         } else {
+            let surface = match surface {
+                Some(surface) => div().size_full().overflow_hidden().child(surface),
+                None => div()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_color(rgb(0x8a8a8a))
+                    .child(status.unwrap_or_else(|| "Select a session".to_string())),
+            };
+            let chat = v_flex()
+                .size_full()
+                .min_h_0()
+                .child(div().flex_1().min_h_0().child(surface))
+                .children(terminal_bar);
+            // The desktop's band over its body (render/workarea_header/band.rs): the header above
+            // the chat, the tab strip above the side panel, both rows split alike.
+            let (strip, panel) = side_panel.unzip();
+            let expanded = panel.is_some() && self.web_side_panel_expanded();
+            // With no room for the chat there is none for its header either; the strip ends with
+            // the side panel's button, which brings both back.
+            let covered = self.web_side_panel_covers_chat();
             column
-                .child(header)
+                .child(self.web_workarea_split_row("header", header, strip, covered, window, cx))
                 .child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .flex()
-                        .child(match surface {
-                            Some(surface) => div()
-                                .flex_1()
-                                .min_w_0()
-                                .h_full()
-                                .overflow_hidden()
-                                .child(surface),
-                            None => div()
-                                .flex_1()
-                                .min_w_0()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .text_color(rgb(0x8a8a8a))
-                                .child(status.unwrap_or_else(|| "Select a session".to_string())),
-                        })
-                        .children(side_panel)
-                        .children(side_chat),
+                    self.web_workarea_split_row(
+                        "body",
+                        chat.into_any_element(),
+                        panel,
+                        expanded,
+                        window,
+                        cx,
+                    )
+                    .flex_1()
+                    .min_h_0(),
                 )
-                .children(terminal_bar)
         };
         // The gutter between the card and the page's edges.
         let margin = px(WORK_AREA_FRAME_MARGIN);
@@ -662,7 +319,7 @@ impl Render for GhostexGpuiApp {
             )
             .on_action(cx.listener(
                 |app, action: &crate::app::hotkeys::RunConfiguredGhostexHotkey, window, cx| {
-                    if !app.run_configured_ghostex_hotkey(&action.action_id, window, cx) {
+                    if !app.web_run_pressed_hotkey(&action.action_id, window, cx) {
                         cx.propagate();
                     }
                 },
@@ -680,9 +337,18 @@ impl Render for GhostexGpuiApp {
                     crate::app::gx_store::client_presence::note_user_interaction(cx);
                 }
             }))
-            .capture_key_down(cx.listener(|_, _: &gpui::KeyDownEvent, _, cx| {
+            .capture_key_down(cx.listener(|app, event: &gpui::KeyDownEvent, _, cx| {
                 if crate::app::collab_guest::guest().is_none() {
                     crate::app::gx_store::client_presence::note_user_interaction(cx);
+                }
+                // Escape puts a narrow window's sidebar away before it reaches the chat, where it
+                // would stop the agent. An open menu takes it first.
+                if event.keystroke.key == "escape"
+                    && app.web_narrow_sidebar_open()
+                    && app.native_sidebar.menu.is_none()
+                {
+                    cx.stop_propagation();
+                    app.web_close_floating_reveal(cx);
                 }
             }))
             .child(
@@ -717,14 +383,7 @@ impl Render for GhostexGpuiApp {
                         // The divider draws nothing of its own: the body row (or, over an
                         // artwork, the gutter ring) paints there and the card's border is the
                         // edge (the desktop's `render_sidebar_resize_divider`).
-                        .child(
-                            div()
-                                .relative()
-                                .h_full()
-                                .w(px(SIDEBAR_DIVIDER_WIDTH))
-                                .flex_none()
-                                .child(crate::app::element::work_area_frame_sidebar_edge_marker()),
-                        )
+                        .child(self.render_web_sidebar_divider(cx))
                     })
                     // Over an artwork the frame's gutter is a ring the card sits in, painted
                     // before it.
@@ -750,9 +409,12 @@ impl Render for GhostexGpuiApp {
                     // The hidden sidebar's hot zone over the card's left edge, then the floating
                     // sidebar itself over the work area (app/floating_reveal/).
                     .children(edge_strip)
+                    .children(narrow_sidebar_dim)
                     .children(floating_sidebar),
             )
             .children(self.render_web_git_menu(cx))
+            .children(self.render_web_header_more_menu(cx))
+            .children(self.render_web_resize_listener(cx))
             .children(self.render_web_toasts())
             .into_any_element()
     }

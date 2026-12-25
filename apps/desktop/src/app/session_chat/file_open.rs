@@ -274,6 +274,19 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        if self.wants_strip_project() {
+            return self.in_project_of_strip(resolved.project_id.clone(), cx, |this, cx| {
+                this.open_resolved_project_file(
+                    resolved,
+                    line,
+                    column,
+                    requested_view,
+                    origin,
+                    window,
+                    cx,
+                );
+            });
+        }
         let file_path = resolved.file_path;
         let root = resolved.project_root;
         let session_project_id = Some(resolved.project_id);
@@ -414,7 +427,8 @@ impl GhostexGpuiApp {
             };
             self.report_session_chat_file_opening("Files view", &file_path, cx);
             self.pending_docs_file_open = Some(relative_path);
-            self.native_docs.pending_origin = origin;
+            self.native_docs.pending_origin =
+                origin.and_then(|session| self.workspace_terminal_session_key(session));
             self.switch_workarea_from_hotkey(TitlebarMode::Manage, window, cx);
             self.mark_project_editor_mode_awake(TitlebarMode::Manage, cx);
             self.focus_project_editor_surface(TitlebarMode::Manage, window, cx);

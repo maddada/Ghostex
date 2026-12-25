@@ -60,6 +60,8 @@ impl GhostexGpuiApp {
         self.storage_takeover = None;
         self.media_gen_open = false;
         self.media_gen_takeover = None;
+        // The page they open, or the chat they leave for, is behind a narrow window's sidebar.
+        self.web_put_away_narrow_sidebar();
     }
 
     pub(crate) fn open_inbox_chat(

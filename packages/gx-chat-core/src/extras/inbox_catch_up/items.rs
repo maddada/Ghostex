@@ -238,6 +238,13 @@ fn ping(state: &ChatState, context: &ChatContext, row: &Value) -> Value {
         "why": why::asked(state, row),
         "snooze": row_snooze::choices(row),
         "dismiss": dismiss_of(row),
+        // The rows folded into it, which Dismiss all takes away with it.
+        "copyIds": row["duplicates"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|copy| text(copy, "key"))
+            .collect::<Vec<_>>(),
         "markAnswered": row["markAnswered"],
         "menu": menu_of(row),
         "reference": reference_of(row),

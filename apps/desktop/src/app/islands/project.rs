@@ -18,7 +18,9 @@ impl GhostexGpuiApp {
     /// CDXC:Islands 2026-12-25 WHY:
     /// `latest_sidebar_project_snapshot` stays Classic's while Flow is on screen, because Classic's tabs, code windows and extension pages follow it and must come back as they were left (the 2026-12-23 decision in mod.rs). Files and Changes in Flow read it too and showed Classic's project. So Flow has a project of its own, and every view Flow can draw asks here.
     pub(crate) fn view_project_snapshot(&self) -> Option<&GpuiProjectSnapshot> {
-        match self.islands_on() {
+        // The app works for one pane, whose project is in Classic's place (`in_view_scope`).
+        let flow = self.islands_on() && self.view_scope().is_none();
+        match flow {
             true => self.islands.project.as_ref(),
             false => self.latest_sidebar_project_snapshot.as_ref(),
         }
@@ -40,8 +42,14 @@ impl GhostexGpuiApp {
 
     /// The user went to another chat or lane, or the projects changed.
     pub(crate) fn islands_follow_project(&mut self, cx: &mut Context<Self>) {
+        let chat = self.islands.chat_in_front;
         let project = self.islands_on().then(|| self.islands_project_now(cx));
         let project = project.flatten();
+        // The views say which chat gets what is written in them.
+        if self.islands.chat_in_front != chat {
+            cx.notify();
+        }
+        self.refresh_view_projects(cx);
         if self.islands.project == project {
             return;
         }
@@ -52,7 +60,9 @@ impl GhostexGpuiApp {
             self.gx_store_git_active_project_changed(cx);
             self.restore_gpui_titlebar_project_selections();
             self.refresh_titlebar_actions_in_background(cx);
+            self.islands_sidebar_shows_whose_page(cx);
         }
+        self.island_view_pages_due(cx);
         cx.notify();
     }
 
@@ -80,7 +90,7 @@ impl GhostexGpuiApp {
         });
         match chat {
             Some(chat) => {
-                self.islands.inbox = None;
+                self.islands_uncover();
                 stage.update(cx, |stage, cx| stage.open_beside(chat, None, true, cx));
                 self.islands_reconcile(cx);
             }
@@ -95,7 +105,8 @@ impl GhostexGpuiApp {
 
     fn islands_project_now(&mut self, cx: &App) -> Option<GpuiProjectSnapshot> {
         let stage = self.islands.stage.clone()?;
-        let lane = stage.read(cx).scene.lanes.current();
+        let stage = stage.read(cx);
+        let lane = stage.scene.lanes.current();
         if let Some(lane) = lane
             && let Some(focused) = lane.focused().map(|tile| tile.content().id)
             && self.islands.contents.key(focused).is_some()
@@ -103,6 +114,9 @@ impl GhostexGpuiApp {
             self.islands.last_chats.insert(lane.id, focused);
         }
         let project = lane.and_then(|lane| self.islands_lane_project(lane));
+        self.islands.chat_in_front = lane
+            .zip(project.as_ref())
+            .and_then(|(lane, project)| self.islands_find_chat_in_front(stage, lane, project));
         let payload = project
             .and_then(|key| project_context_payload(self.gx_store.core.presentation(), &key))
             .unwrap_or_else(quick_projectless_payload);

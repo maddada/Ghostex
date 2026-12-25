@@ -39,6 +39,14 @@ pub(crate) struct ChiefAgent {
     family: Option<String>,
 }
 
+/// One earlier chat of Ghostex AI returned by `/api/chief` status `earlierChats`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ChiefEarlierChat {
+    pub(super) project_id: String,
+    pub(super) session_id: String,
+    pub(super) title: String,
+}
+
 /// What this app knows of one computer's list.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ChiefAgents {
@@ -47,6 +55,8 @@ pub(crate) struct ChiefAgents {
     pub(crate) current: Option<String>,
     /// Its gxserver gives the same chat to the picked agent; an older one starts a new chat.
     pub(super) in_place: bool,
+    /// Last-seen earlier chats from `/api/chief` status so Earlier Chats… opens instantly.
+    pub(super) earlier_chats: Option<Vec<ChiefEarlierChat>>,
     reading: bool,
     /// `None` before the first read ended, else whether the last one was answered.
     answered: Option<bool>,
@@ -170,6 +180,21 @@ impl GhostexGpuiApp {
                 })
             })
             .collect();
+        let earlier_chats = status["earlierChats"].as_array().map(|chats| {
+            chats
+                .iter()
+                .filter_map(|chat| {
+                    Some(ChiefEarlierChat {
+                        project_id: chat["projectId"].as_str()?.to_string(),
+                        session_id: chat["sessionId"].as_str()?.to_string(),
+                        title: chat["title"]
+                            .as_str()
+                            .unwrap_or(super::chief_row_view::CHIEF_LABEL)
+                            .to_string(),
+                    })
+                })
+                .collect::<Vec<_>>()
+        });
         let known = self
             .native_sidebar
             .chief_agents
@@ -178,6 +203,9 @@ impl GhostexGpuiApp {
         known.agents = agents;
         known.current = text(&status["chief"], "agentId");
         known.in_place = status["changesAgentInPlace"] == true;
+        if earlier_chats.is_some() {
+            known.earlier_chats = earlier_chats;
+        }
         known.answered = Some(true);
         self.refill_open_chief_agents_menu(machine_id);
     }

@@ -236,9 +236,15 @@ impl Render for GhostexGpuiApp {
         self.sync_main_window_glass(window, cx);
         crate::app::window::frosted_host::sync_frosted_tooltip_presenter(window, cx);
         crate::app::render::terminal_agent_action_bar::drop_unseen_terminal_bar_hosts(window, cx);
-        self.native_docs_drop_unseen_drawer(cx);
-        self.native_docs_drop_unseen_format_bar(cx);
-        self.native_docs_drop_unseen_notes_windows(cx);
+        #[cfg(not(ghostex_web))]
+        let files_in_pane = self.files_pane_on_screen();
+        #[cfg(ghostex_web)]
+        let files_in_pane = false;
+        if !files_in_pane {
+            self.native_docs_drop_unseen_drawer(cx);
+            self.native_docs_drop_unseen_format_bar(cx);
+            self.native_docs_drop_unseen_notes_windows(cx);
+        }
         self.main_window_display_id = window.display(cx).map(|display| display.id());
         self.background_page_frame = Some((
             self.background_browser_page_bounds(window),
@@ -264,10 +270,8 @@ impl Render for GhostexGpuiApp {
         CDXC:Sidebar 2026-06-26-23:35:
         Sidebar layout is normal sibling order, never overlays or hit-test rerouting: expanded is sidebar/divider/workspace, and collapsed mode removes sidebar/divider while preserving the saved expanded width.
         */
-        self.sidebar_width = clamp_sidebar_width(
-            self.sidebar_width,
-            current_sidebar_max_width(window, self.active_mode),
-        );
+        self.sidebar_width =
+            clamp_sidebar_width(self.sidebar_chosen_width, self.sidebar_max_width(window));
         // Before anything lays out from the sidebar: a window too narrow for it beside an open view
         // leaves it out of this frame (sidebar_dispatch/sidebar_divider.rs).
         self.sync_sidebar_hidden_for_narrow_window(window, cx);

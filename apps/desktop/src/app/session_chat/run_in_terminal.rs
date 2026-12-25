@@ -40,7 +40,7 @@ impl GhostexGpuiApp {
                 return;
             }
         };
-        if self.command_pane_belongs_to_session_project(&session) {
+        if !self.islands_on() && self.command_pane_belongs_to_session_project(&session) {
             self.send_session_chat_command_to_command_pane(command, submit, window, cx);
             return;
         }
@@ -50,6 +50,12 @@ impl GhostexGpuiApp {
             .presentation()
             .session(&session)
             .and_then(|row| row.cwd.clone());
+        // Flow has no Commands panel: there the terminal is a pane beside the chat.
+        #[cfg(not(ghostex_web))]
+        if self.islands_on() {
+            self.islands_run_chat_command(session, cwd, command.to_string(), submit, cx);
+            return;
+        }
         self.gx_store_create_command_terminal(
             ProjectKey {
                 machine: session.machine,
@@ -59,7 +65,8 @@ impl GhostexGpuiApp {
             command.to_string(),
             submit,
             cx,
-        );
+        )
+        .detach();
     }
 
     /// Whether the Commands panel shown now is the session's project's: the panel follows the

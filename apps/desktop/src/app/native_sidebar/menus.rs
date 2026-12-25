@@ -322,8 +322,14 @@ impl GhostexGpuiApp {
             // A row the rail reaches (pinned or under its ⋯) is the rail's
             // (CDXC:Sidebar 2026-11-27 DECISION on gx-core `more_menu_row_rail_key`).
             let not_on_rail = |row: &Value| {
-                ghostex_gx_core::more_menu_row_rail_key(row)
-                    .is_none_or(|key| !self.sidebar_rail_item_state(key, cx).available)
+                ghostex_gx_core::more_menu_row_rail_key(row).is_none_or(|key| {
+                    // A page in a browser has neither page, so it offers no row for them.
+                    #[cfg(ghostex_web)]
+                    if matches!(key, "agentsHub" | "allAutomations") {
+                        return false;
+                    }
+                    !self.sidebar_rail_item_state(key, cx).available
+                })
             };
             rows.retain(not_on_rail);
             let offered = |row: &Value| {
@@ -564,14 +570,27 @@ impl GhostexGpuiApp {
                         .and_then(|item| item["menuOwner"].as_str())
                         .map(|owner| (owner.to_owned(), 0));
                     let on_open = items.first().and_then(|item| item.get("onOpen")).cloned();
+                    let mut panel = SidebarMenuPanel {
+                        placement,
+                        max_height,
+                        ..SidebarMenuPanel::new(items, position).with_requested_search()
+                    };
+                    if toggle
+                        .as_ref()
+                        .is_some_and(|(trigger, _)| trigger == SIDEBAR_MORE_TRIGGER)
+                    {
+                        panel.whole_rows_width = Some(panel.whole_rows_width(|text| {
+                            super::link_chips::ui_text_width(
+                                window.text_system(),
+                                &menu_text(text),
+                                13.0,
+                            )
+                        }));
+                    }
                     app.native_sidebar.menu = Some(SidebarMenuState {
                         window: source,
                         account_panel,
-                        panels: vec![SidebarMenuPanel {
-                            placement,
-                            max_height,
-                            ..SidebarMenuPanel::new(items, position).with_requested_search()
-                        }],
+                        panels: vec![panel],
                         focus,
                         previous_focus,
                         trigger: toggle.map(|(trigger, _)| trigger),
@@ -972,7 +991,21 @@ impl GhostexGpuiApp {
                 if !toggle {
                     child.select_first_row();
                 }
+                let playbook_prefetch_sid = children
+                    .iter()
+                    .find(|row| {
+                        row["command"]["type"] == "coordinatorSessionAction"
+                            && matches!(
+                                row["command"]["action"].as_str(),
+                                Some("viewPlaybook" | "playbookOverrides")
+                            )
+                    })
+                    .and_then(|row| row["command"]["sessionId"].as_str())
+                    .map(str::to_owned);
                 menu.panels.push(child);
+                if let Some(sid) = playbook_prefetch_sid {
+                    self.gx_store_prefetch_coordinator_playbook_for_row(&sid, cx);
+                }
             }
         } else if let Some(command) = item.get("command") {
             if command["type"] == "sessionAccounts" && command["action"] == "load" {

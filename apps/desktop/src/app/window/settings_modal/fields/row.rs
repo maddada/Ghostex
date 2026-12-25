@@ -22,6 +22,8 @@ pub(crate) const ROW_MIN_HEIGHT: f32 = 52.0;
 pub(crate) const ROW_PADDING_X: f32 = 20.0;
 pub(crate) const ROW_PADDING_Y: f32 = 10.0;
 pub(crate) const ROW_GAP: f32 = 24.0;
+/// The least room the text of a stacking row keeps beside its controls.
+const STACKING_TEXT_ROOM: f32 = 150.0;
 /// `--settings-control-height`.
 pub(crate) const CONTROL_HEIGHT: f32 = 32.0;
 /// `--settings-select-width`.
@@ -902,7 +904,20 @@ pub(crate) fn settings_list_item(
     detail: Option<AnyElement>,
     controls: Option<AnyElement>,
 ) -> AnyElement {
-    list_item(p, status, icon, title, detail, controls, false)
+    list_item(p, status, icon, title, detail, controls, false, false)
+}
+
+/// [`settings_list_item`] whose controls take a line of their own when the title would get less
+/// than [`STACKING_TEXT_ROOM`] beside them.
+pub(crate) fn settings_list_item_stacking(
+    p: &SettingsPalette,
+    status: Option<ListItemStatus>,
+    icon: Option<AnyElement>,
+    title: impl IntoElement,
+    detail: Option<AnyElement>,
+    controls: Option<AnyElement>,
+) -> AnyElement {
+    list_item(p, status, icon, title, detail, controls, false, true)
 }
 
 /// [`settings_list_item`] whose detail wraps onto as many lines as it needs instead of one
@@ -914,7 +929,7 @@ pub(crate) fn settings_list_item_wrapped(
     detail: AnyElement,
     controls: Option<AnyElement>,
 ) -> AnyElement {
-    list_item(p, None, None, title, Some(detail), controls, true)
+    list_item(p, None, None, title, Some(detail), controls, true, false)
 }
 
 /// [`settings_list_item_wrapped`] with a status dot (Settings > Connectors' Executor CLI rows,
@@ -926,7 +941,16 @@ pub(crate) fn settings_list_item_wrapped_with_status(
     detail: AnyElement,
     controls: Option<AnyElement>,
 ) -> AnyElement {
-    list_item(p, Some(status), None, title, Some(detail), controls, true)
+    list_item(
+        p,
+        Some(status),
+        None,
+        title,
+        Some(detail),
+        controls,
+        true,
+        false,
+    )
 }
 
 /// [`settings_list_item_wrapped`] with a leading icon (Settings > Accounts' Claude Swap and
@@ -938,9 +962,19 @@ pub(crate) fn settings_list_item_wrapped_with_icon(
     detail: AnyElement,
     controls: Option<AnyElement>,
 ) -> AnyElement {
-    list_item(p, None, Some(icon), title, Some(detail), controls, true)
+    list_item(
+        p,
+        None,
+        Some(icon),
+        title,
+        Some(detail),
+        controls,
+        true,
+        false,
+    )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn list_item(
     p: &SettingsPalette,
     status: Option<ListItemStatus>,
@@ -949,6 +983,7 @@ fn list_item(
     detail: Option<AnyElement>,
     controls: Option<AnyElement>,
     wrap: bool,
+    stacks: bool,
 ) -> AnyElement {
     h_flex()
         .w_full()
@@ -956,6 +991,7 @@ fn list_item(
         .px(px(ROW_PADDING_X))
         .py(px(ROW_PADDING_Y))
         .gap(px(ROW_GAP))
+        .when(stacks, |row| row.flex_wrap().gap_y(px(8.0)))
         .items_center()
         .justify_between()
         .children(status.map(|status| {
@@ -983,6 +1019,7 @@ fn list_item(
         .child(
             v_flex()
                 .flex_1()
+                .when(stacks, |text| text.flex_basis(px(STACKING_TEXT_ROOM)))
                 .min_w_0()
                 .gap(px(4.0))
                 .child(
@@ -1007,7 +1044,8 @@ fn list_item(
         .children(controls.map(|controls| {
             div()
                 .flex_shrink_0()
-                .max_w(gpui::relative(0.6))
+                .max_w(gpui::relative(if stacks { 1.0 } else { 0.6 }))
+                .when(stacks, |controls| controls.ml_auto())
                 .flex()
                 .items_center()
                 .justify_end()

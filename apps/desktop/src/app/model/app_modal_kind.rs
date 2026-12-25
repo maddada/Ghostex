@@ -23,6 +23,8 @@ pub(crate) enum GpuiAppModalKind {
     BrowserHistory,
     RecentProjects,
     StashedPrompts,
+    /// The search over everything, and its Inbox and Settings kinds.
+    QuickAccess,
     /// Quick Access on its Files tab.
     QuickAccessFiles,
     AgentsHub,
@@ -107,6 +109,9 @@ pub(crate) enum GpuiAppModalKind {
     /// The one-time Linux notice that Easy Connect now runs only Ghostex's own helper and phones
     /// need to pair again (easy_connect_helper_notice_lifecycle.rs). Opened when gxserver says so.
     EasyConnectHelperNotice,
+    /// "Pick your main computer" (native_sidebar/device_checks/main_card.rs). Opened when a
+    /// connected computer isn't in with the others yet.
+    MainComputer,
 }
 
 impl GpuiAppModalKind {
@@ -116,6 +121,7 @@ impl GpuiAppModalKind {
             "agentHooksRequired" => Some(Self::AgentHooksRequired),
             "securityUpgrade" => Some(Self::SecurityUpgrade),
             "easyConnectHelperNotice" => Some(Self::EasyConnectHelperNotice),
+            "mainComputer" => Some(Self::MainComputer),
             "settings" => Some(Self::Settings),
             "themeEditor" => Some(Self::ThemeEditor),
             "hotkeys" => Some(Self::Hotkeys),
@@ -126,6 +132,7 @@ impl GpuiAppModalKind {
             "browserHistory" => Some(Self::BrowserHistory),
             "recentProjects" => Some(Self::RecentProjects),
             "stashedPrompts" => Some(Self::StashedPrompts),
+            "quickAccess" => Some(Self::QuickAccess),
             "quickAccessFiles" => Some(Self::QuickAccessFiles),
             "agentsHub" => Some(Self::AgentsHub),
             "delayedSend" => Some(Self::DelayedSend),
@@ -182,6 +189,7 @@ impl GpuiAppModalKind {
             Self::AgentHooksRequired => "agentHooksRequired",
             Self::SecurityUpgrade => "securityUpgrade",
             Self::EasyConnectHelperNotice => "easyConnectHelperNotice",
+            Self::MainComputer => "mainComputer",
             Self::Settings => "settings",
             Self::Docs => "docs",
             Self::ThemeEditor => "themeEditor",
@@ -193,6 +201,7 @@ impl GpuiAppModalKind {
             Self::BrowserHistory => "browserHistory",
             Self::RecentProjects => "recentProjects",
             Self::StashedPrompts => "stashedPrompts",
+            Self::QuickAccess => "quickAccess",
             Self::QuickAccessFiles => "quickAccessFiles",
             Self::AgentsHub => "agentsHub",
             Self::DelayedSend => "delayedSend",
@@ -247,6 +256,7 @@ impl GpuiAppModalKind {
             Self::AgentHooksRequired => "Ghostex Install Required Hooks",
             Self::SecurityUpgrade => "Ghostex Pair Your Devices Again",
             Self::EasyConnectHelperNotice => "Ghostex Easy Connect Is More Secure",
+            Self::MainComputer => "Ghostex Pick Your Main Computer",
             Self::Settings => "Ghostex Settings",
             Self::Docs => "Ghostex Docs",
             Self::ThemeEditor => "Ghostex Floating Editor",
@@ -256,6 +266,7 @@ impl GpuiAppModalKind {
             | Self::PreviousSessions
             | Self::RecentProjects
             | Self::StashedPrompts
+            | Self::QuickAccess
             | Self::QuickAccessFiles => "Ghostex Quick Access",
             Self::FindPrompts => "Ghostex Search by Prompt",
             Self::AgentsHub => "Ghostex Agents Hub",
@@ -361,11 +372,12 @@ impl GpuiAppModalKind {
                 px(APP_MODAL_HOST_COMMAND_PALETTE_WINDOW_WIDTH),
                 px(APP_MODAL_HOST_BROWSER_HISTORY_WINDOW_HEIGHT),
             ),
-            /* All five Quick Access tabs share one stable child-window frame. */
+            /* Every kind of the search shares one stable child-window frame. */
             Self::CommandPalette
             | Self::PreviousSessions
             | Self::RecentProjects
             | Self::StashedPrompts
+            | Self::QuickAccess
             | Self::QuickAccessFiles => size(
                 px(APP_MODAL_HOST_COMMAND_PALETTE_WINDOW_WIDTH),
                 px(APP_MODAL_HOST_PREVIOUS_SESSIONS_WINDOW_HEIGHT),
@@ -399,6 +411,10 @@ impl GpuiAppModalKind {
             Self::SecurityUpgrade => size(
                 px(crate::app::window::SECURITY_UPGRADE_MODAL_WIDTH),
                 px(crate::app::window::SECURITY_UPGRADE_MODAL_INITIAL_HEIGHT),
+            ),
+            Self::MainComputer => size(
+                px(crate::app::window::MAIN_COMPUTER_MODAL_WIDTH),
+                px(crate::app::window::MAIN_COMPUTER_MODAL_INITIAL_HEIGHT),
             ),
             Self::EasyConnectHelperNotice => size(
                 px(crate::app::window::EASY_CONNECT_HELPER_NOTICE_WIDTH),
@@ -662,6 +678,7 @@ impl GpuiAppModalKind {
             | Self::PreviousSessions
             | Self::RecentProjects
             | Self::StashedPrompts
+            | Self::QuickAccess
             | Self::QuickAccessFiles
             | Self::AgentsHub
             | Self::DelayedSend
@@ -733,6 +750,7 @@ impl GpuiAppModalKind {
             | Self::AgentHooksRequired
             | Self::SecurityUpgrade
             | Self::EasyConnectHelperNotice
+            | Self::MainComputer
             | Self::CrashReport
             | Self::DeleteWorktree
             | Self::RenameWorktree
@@ -757,12 +775,13 @@ pub(crate) fn gpui_app_modal_kind_for_hotkey_action_id(
         "openSettings" => Some(GpuiAppModalKind::Settings),
         "openHotkeys" => Some(GpuiAppModalKind::Hotkeys),
         "openCommandPalette" => Some(GpuiAppModalKind::CommandPalette),
-        // Search Chats (the retired Search by Prompt's id): Quick Access on Sessions, whose
+        // Search Chats (the retired Search by Prompt's id): the search's Chats kind, whose
         // search finds chats by what was said in them (CDXC:Sessions 2026-11-27 in
         // find_prompts_modal_lifecycle.rs).
         "openFindPrompts" => Some(GpuiAppModalKind::PreviousSessions),
         "openSessionSearchPalette" => Some(GpuiAppModalKind::PreviousSessions),
         "openProjectSearchPalette" => Some(GpuiAppModalKind::RecentProjects),
+        "openSearch" => Some(GpuiAppModalKind::QuickAccess),
         "openQuickAccessFiles" => Some(GpuiAppModalKind::QuickAccessFiles),
         "openPreviousSessions" => Some(GpuiAppModalKind::PreviousSessions),
         "agentsHub" | "openAgentsHub" => Some(GpuiAppModalKind::AgentsHub),
