@@ -168,9 +168,7 @@ impl GhostexGpuiApp {
             request.initial_tab = Some(page);
         }
         request.account_launch_group = self.local_account_launch_group();
-        if let Some(id) = self.focused_agents_or_companion_shell_session_id()
-            && self.agents_chat_mode_sessions.contains(&id)
-            && let Some(view) = self.native_chat_views.get(&id)
+        if let Some(view) = self.focused_native_chat()
             && let Some(key) = self.gx_store_focused_session()
             && let Some(row) = self
                 .gx_store
@@ -179,7 +177,7 @@ impl GhostexGpuiApp {
                 .loaded(&key.machine)
                 .and_then(|loaded| loaded.server_session(&key.project_id, &key.session_id))
         {
-            request.bind_account_chat(view, row);
+            request.bind_account_chat(&view, row);
         }
         // Settings > Projects opens on this window's project unless the opener named one.
         if request.initial_project_id.is_none() {

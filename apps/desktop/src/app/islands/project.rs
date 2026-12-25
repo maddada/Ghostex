@@ -55,6 +55,7 @@ impl GhostexGpuiApp {
             self.gx_store_git_active_project_changed(cx);
             self.restore_gpui_titlebar_project_selections();
             self.refresh_titlebar_actions_in_background(cx);
+            self.islands_sidebar_shows_whose_page(cx);
         }
         self.island_view_pages_due(cx);
         cx.notify();

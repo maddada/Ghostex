@@ -101,10 +101,8 @@ impl GhostexGpuiApp {
         let Some(shell_session_id) = self.focused_agents_or_companion_shell_session_id() else {
             return false;
         };
-        let key = self
-            .local_workspace_session_mappings
-            .iter()
-            .find_map(|(key, mapped)| (*mapped == shell_session_id).then(|| key.clone()));
+        let key = self.workspace_terminal_key_for_shell_session(shell_session_id);
+        let key = key.as_ref().and_then(|key| key.as_local());
         let modal = GpuiAppModalKind::StashedPrompts;
         let sidebar_state_message = self.gpui_app_modal_sidebar_state_message_for_open(modal, cx);
         let mut open_message = serde_json::json!({

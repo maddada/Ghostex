@@ -36,5 +36,7 @@ mod store;
 mod time;
 
 pub(crate) use project::without_credentials;
-pub(crate) use runs::{agent_note, approval_for as run_approval_for, can_run};
+pub(crate) use runs::{
+    agent_note, approval_for as run_approval_for, begin_early as begin_early_run, can_run,
+};
 pub(crate) use scheduler::start_cloud_boxes_scheduler;

@@ -163,8 +163,12 @@ impl GhostexGpuiApp {
         command: &serde_json::Map<String, serde_json::Value>,
         cx: &mut gpui::Context<Self>,
     ) {
-        if let Some(session_id) = self.gpui_agents_delayed_send_session_id_from_command(command) {
-            let _ = self.toggle_gpui_close_after_done_for_agents_session(session_id, cx);
+        // On this computer or another one, in a tab or in Ghostex Flow.
+        let session = command.get("sessionId").and_then(serde_json::Value::as_str);
+        if let Some(session) =
+            session.filter(|id| ghostex_gx_core::SessionKey::parse_sidebar_session_id(id).is_some())
+        {
+            self.gx_store_toggle_close_after_done(session, cx);
             return;
         }
         let Some((_group_id, session_id)) =
