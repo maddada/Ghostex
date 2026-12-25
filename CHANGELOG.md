@@ -16,6 +16,7 @@
 - **Changes: files with a space in their name can be left out of a commit.** They had no tick box. If Git isn't installed, Changes now says so.
 - **A Live page's theme is one button.** **More > Light theme** in its three-dot menu turns the page light, and reads Dark theme while it is light. It was a switch.
 - **Review rows in the Inbox show no labels like Pictures or Page.** The title has that room now. Only **Not merged** is left, because approving there means the work can go in.
+- **Ghostex in a browser opens Changes and Beads from the side panel button,** as the app does, with a tab for each. The Beads and shield icons at the top are gone. Beads shows when it is on, and the analytics switch is in Settings > About.
 
 ## 14.2.0 - 2026-12-25
 
