@@ -134,9 +134,7 @@ impl IslandsStage {
         });
         let content = content.map(|tab| tab.content);
         if let Some(page) = content.filter(|content| content.kind == ContentKind::Page) {
-            if !items.is_empty() {
-                items.push(line());
-            }
+            items.push(line());
             let face = self.face(page.id).and_then(|face| face.page.as_ref());
             let muted = face.is_some_and(|page| page.sound == Some(TabSound::Muted));
             items.extend(page_rows(page.id, muted, row));

@@ -357,7 +357,7 @@ impl NativeChatView {
             }
         };
         let mut rows = pill["card"]["rows"].as_array().into_iter().flatten();
-        // The top row over the strip names it too (islands/top_row.rs).
+        // The views beside the chat are about it too (islands/project.rs).
         let worktree = rows.find(|row| row["id"] == "worktree");
         let project = match worktree {
             Some(worktree) => text(worktree, "value"),

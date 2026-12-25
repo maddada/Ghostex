@@ -3,13 +3,12 @@
 ## Unreleased
 
 - **Ghostex Flow has Classic's sidebar, and every project its own strip.** The lanes are gone. The sidebar is the same in both windows, with your projects, groups, menus and dragging. Click a chat to open it in its project's strip, and click a project to go back to what you had open there. Every chat is still there, with its project. Closing an island never closes its chat.
-- **Start, Open and Commit in Ghostex Flow.** A slim row over each strip names its project, and its computer when that is another one, and has New pane, Start, Open and Commit for it. In a worktree's chat they work in the worktree. Commands that Start runs still need Classic.
 - **The three dots on a pane in Ghostex Flow hold only what belongs to the pane.** Move left, Move right, Join as a tab, Popout, and for a web page its History and address. Every pane has them now, and a right-click on its bar opens the same menu. The chat's own menu is still in the chat box.
+- **Files, Changes, the Board and Automate in Ghostex Flow stay with the strip's project.** In a worktree's chat they show the worktree, and what you commit in Changes goes there. Commit, Push and Create PR no longer take you out of Flow.
 - **A chat you move to another project stays open in Ghostex Flow** and goes to that project's strip.
 - **A commit message you typed stays with its project** when Changes turns to another one.
 - **Ghostex Flow's pill names the project.** Above the chat box it shows the computer and the project the chat works in, or its worktree.
-- **Hiding a project or a group closes nothing in Ghostex Flow.** What you have open of it keeps its strip, with its name, Start, Open and Commit.
-- **Start and Open hidden for a project** are hidden over that project's strip in Ghostex Flow, and no longer over every strip.
+- **Hiding a project or a group closes nothing in Ghostex Flow.** What you have open of it keeps its strip.
 - **Submit on a Live page sits with the content.** On the computer it floats in line with the right edge of the cards instead of in the window's corner. It keeps the same spot while you scroll, and the page leaves room for it at the end.
 - **Tips on a Live page's top bar can be read.** The page hid most of them, such as the one on the (i) beside Ask for changes. In the Inbox and Catch up, tips no longer cover the button beside them.
 - **A chat's model no longer changes by accident.** Enter could pick the model the mouse was resting on. Now it picks only one you reached with the arrow keys or by typing. The effort, permission and other lists in the message box work the same way.
