@@ -126,8 +126,8 @@ impl NativeChatView {
         control: Option<Bounds<Pixels>>,
         cx: &mut Context<Self>,
     ) {
-        // A deferred canvas callback from the frame before a pane hid, a modal opened, or the
-        // Boost callout was dismissed must never reopen an overlay over another chat.
+        // A deferred canvas callback from the frame before a pane hid or a modal opened must
+        // never reopen an overlay over another chat.
         let control = control.filter(|_| self.frosted_overlay_allowed(overlay, cx));
         let state = self.frosted_overlays.state(overlay);
         state.wanted = control.map(window_frame);
