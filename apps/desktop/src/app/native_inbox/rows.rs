@@ -17,7 +17,9 @@ use serde_json::Value;
 use super::menus::item_menu;
 use super::motion::{Rows, row_name};
 use super::page::{InboxPage, row_key, session_of};
-use super::parts::{COMMAND_TEXT, PILL_TEXT, ROW_TEXT, age, at, icon_at, small_button};
+use super::parts::{
+    COMMAND_TEXT, PILL_TEXT, ROW_TEXT, age, at, icon_at, icon_button, small_button,
+};
 use crate::app::native_sidebar::status::{APPROVAL_COLOR, QUESTION_COLOR};
 use crate::app::screenshot_mode::{masked_command, masked_string};
 use crate::app::window::native_modal_kit::{ModalPalette, hsla, ui_hover_wash};
@@ -54,6 +56,7 @@ pub(crate) fn row_icon(row: &Value) -> &'static str {
         "todo" => "checkbox",
         "blocked" => "barrier-block",
         "wait" => "clock",
+        "suggestion" => "bulb",
         _ if row["finished"] == true => "circle-check",
         _ => "help-circle",
     }
@@ -78,6 +81,7 @@ pub(super) fn mark(row: &Value, p: &ModalPalette) -> (&'static str, Rgba) {
         "todo" => ("titlebar/checkbox.svg", pink),
         "blocked" => ("titlebar/barrier-block.svg", pink),
         "wait" => ("titlebar/clock.svg", pink),
+        "suggestion" => ("titlebar/bulb.svg", p.muted),
         _ if row["finished"] == true => ("titlebar/circle-check.svg", p.success),
         _ => ("titlebar/help-circle.svg", pink),
     }
@@ -106,8 +110,8 @@ impl InboxPage {
         &self,
         project: &InboxProject,
         row: &Value,
-        // In the Urgent group, whose rows say which project they are from.
-        urgent: bool,
+        // In a group of every project (Urgent, Suggestions), whose rows say which one they are from.
+        named: bool,
         rows: &Rows,
         p: &ModalPalette,
         cx: &mut Context<Self>,
@@ -126,8 +130,13 @@ impl InboxPage {
         let title = masked_string(text(row, "title"));
         let finished = row["finished"] == true;
         let review = &row["review"];
-        // For review reads like a ping until it was opened; the rest of what is finished is quiet.
-        let quiet = finished && (!review.is_object() || review["opened"] == true);
+        // For review reads like a ping until it was opened; the rest of what is finished is quiet,
+        // and so is a ping that was marked read.
+        let quiet = if finished {
+            !review.is_object() || review["opened"] == true
+        } else {
+            !saved && row["unread"] == false
+        };
         // The computer that holds the chat names the row, and one from before 2026-12-25 still names
         // every row (Pictures, Page, To check; gx-chat-core `extras/inbox_review.rs`).
         let pill = match text(review, "icon") {
@@ -237,7 +246,7 @@ impl InboxPage {
                                         .child(pill),
                                 )
                             })
-                            .when(urgent, |line| {
+                            .when(named, |line| {
                                 line.child(
                                     div()
                                         .flex_shrink_0()
@@ -398,19 +407,32 @@ impl InboxPage {
         let mut buttons = Vec::new();
         if row["kind"] == "savedAnswer" {
             let answer = text(row, "command").to_string();
-            return vec![
-                small_button(
+            buttons.push(
+                icon_button(
                     id("copy-answer"),
-                    None,
-                    ghostex_i18n::tr("Copy answer").to_owned(),
-                    false,
+                    "titlebar/copy.svg",
+                    ghostex_i18n::tr("Copy answer"),
                     p,
                 )
                 .on_click(cx.listener(move |_, _, _, cx| {
                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(answer.clone()))
                 }))
                 .into_any_element(),
-            ];
+            );
+            if row["removable"] == true {
+                let row = row.clone();
+                buttons.push(
+                    icon_button(id("remove-answer"), "titlebar/trash.svg", "Remove", p)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let (session, row) = (session.clone(), row.clone());
+                            this.with_app(cx, move |app, cx| {
+                                app.gx_store_remove_inbox_answer(session, &row, cx)
+                            });
+                        }))
+                        .into_any_element(),
+                );
+            }
+            return buttons;
         }
         if row["busy"] == true {
             buttons.push(

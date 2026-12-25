@@ -132,6 +132,19 @@ pub(super) fn urgent_tile() -> impl IntoElement {
         .child(icon_at("titlebar/flame-filled.svg", 12.0, pink))
 }
 
+/// The suggestions' mark, in the same tile.
+pub(super) fn suggestions_tile(p: &ModalPalette) -> impl IntoElement {
+    div()
+        .flex_shrink_0()
+        .size(at(16.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(at(3.0))
+        .bg(hsla(p.raised))
+        .child(icon_at("titlebar/bulb.svg", 12.0, p.muted))
+}
+
 /// How long ago `at` was, in the chat's own words.
 pub(super) fn age(at: Option<i64>) -> String {
     let Some(at) = at else {

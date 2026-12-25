@@ -14,9 +14,12 @@ use serde_json::{Value, json};
 use super::menus::{PROJECTS_MENU, all_menu, project_menu, projects_menu};
 use super::motion::{Rows, Side, SplitFrame, finished_name, head_name};
 use super::page::{InboxPage, session_of};
-use super::parts::{ROW_TEXT, at, icon_at, icon_button, small_button, urgent_tile};
+use super::parts::{
+    ROW_TEXT, at, icon_at, icon_button, small_button, suggestions_tile, urgent_tile,
+};
 use super::rows::text;
 use crate::app::element::count_badge;
+use crate::app::gx_store::{InboxSweep, can_sweep};
 use crate::app::helpers::workspace_column_background;
 use crate::app::native_chat::card_deck::CardDeck as _;
 use crate::app::native_chat::zoom::chat_scale;
@@ -93,6 +96,30 @@ impl InboxPage {
                 matches!(run, Some(InboxRunPhase::Start | InboxRunPhase::Item)),
                 |bar| bar.child(div().opacity(shown).child(self.run_stop(p, cx))),
             )
+            .children(
+                Some(all_menu(&list))
+                    .filter(|items| !going && !items.is_empty())
+                    .map(|items| {
+                        let owner = MenuOwner::default();
+                        let record = record_menu_owner(&owner);
+                        icon_button("inbox-all-more", "titlebar/dots.svg", "More", p)
+                            .opacity(shown)
+                            .on_prepaint(record)
+                            .on_click(cx.listener(
+                                move |this, event: &gpui::ClickEvent, window, cx| {
+                                    let Some(bounds) = owner.get() else { return };
+                                    this.show_menu(
+                                        "inbox-all-more".to_string(),
+                                        items.clone(),
+                                        bounds,
+                                        press_position(event),
+                                        window,
+                                        cx,
+                                    );
+                                },
+                            ))
+                    }),
+            )
             .when(!going && list.can_catch_up(), |bar| {
                 bar.child(
                     small_button(
@@ -138,30 +165,6 @@ impl InboxPage {
                     )),
                 )
             })
-            .children(
-                Some(all_menu(&list))
-                    .filter(|items| !going && !items.is_empty())
-                    .map(|items| {
-                        let owner = MenuOwner::default();
-                        let record = record_menu_owner(&owner);
-                        icon_button("inbox-all-more", "titlebar/dots.svg", "More", p)
-                            .opacity(shown)
-                            .on_prepaint(record)
-                            .on_click(cx.listener(
-                                move |this, event: &gpui::ClickEvent, window, cx| {
-                                    let Some(bounds) = owner.get() else { return };
-                                    this.show_menu(
-                                        "inbox-all-more".to_string(),
-                                        items.clone(),
-                                        bounds,
-                                        press_position(event),
-                                        window,
-                                        cx,
-                                    );
-                                },
-                            ))
-                    }),
-            )
             .into_any_element()
     }
 
@@ -360,17 +363,26 @@ impl InboxPage {
         column.into_any_element()
     }
 
-    /// What an agent has stopped for, of every project.
-    fn render_urgent(
+    /// A group of every project's rows: Urgent, what an agent has stopped for, or Suggestions.
+    fn render_group(
         &self,
+        group: Group,
         rows: &[(&InboxProject, &Value)],
         line_under: bool,
         place: &Rows,
         p: &ModalPalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let folded = self.folded.contains(URGENT);
+        let key = group.key();
+        let folded = self.folded.contains(key);
         let wash = ui_hover_wash(p.foreground);
+        let read = InboxSweep::ReadSuggestions;
+        let reads = group == Group::Suggestions
+            && (rows.iter()).any(|(project, _)| can_sweep(project, read));
+        let color = match group {
+            Group::Urgent => gpui::rgb(QUESTION_COLOR),
+            Group::Suggestions => p.muted,
+        };
         let mut column = v_flex()
             .w_full()
             .py(at(8.0))
@@ -379,44 +391,72 @@ impl InboxPage {
             })
             .child(
                 place.row(
-                    head_name(None),
+                    group.head(),
                     (54.0, 18.0),
                     h_flex()
-                        .id("inbox-fold-urgent")
-                        .role(gpui::Role::Button)
-                        .aria_label("Urgent")
-                        .aria_expanded(!folded)
-                        .tab_index(0)
+                        .id(SharedString::from(format!("inbox-group-{key}")))
                         .w_full()
                         .h(at(36.0))
-                        .pl(at(6.0))
                         .pr(at(8.0))
-                        .gap(at(9.0))
                         .rounded(at(8.0))
-                        .cursor_pointer()
                         .hover(move |head| head.bg(hsla(wash)))
-                        .child(head_chevron(folded, p))
-                        .child(urgent_tile())
                         .child(
-                            div()
-                                .text_size(at(ROW_TEXT))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(hsla(p.foreground))
-                                .child("Urgent"),
+                            h_flex()
+                                .id(SharedString::from(format!("inbox-fold-{key}")))
+                                .role(gpui::Role::Button)
+                                .aria_label(group.name())
+                                .aria_expanded(!folded)
+                                .tab_index(0)
+                                .flex_1()
+                                .min_w_0()
+                                .h_full()
+                                .pl(at(6.0))
+                                .gap(at(9.0))
+                                .cursor_pointer()
+                                .child(head_chevron(folded, p))
+                                .child(match group {
+                                    Group::Urgent => urgent_tile().into_any_element(),
+                                    Group::Suggestions => suggestions_tile(p).into_any_element(),
+                                })
+                                .child(
+                                    div()
+                                        .text_size(at(ROW_TEXT))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(hsla(p.foreground))
+                                        .child(group.name()),
+                                )
+                                .when(folded, |head| {
+                                    head.child(count_badge(
+                                        rows.len().to_string(),
+                                        hsla(color),
+                                        chat_scale(),
+                                    ))
+                                })
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if !this.folded.remove(key) {
+                                        this.folded.insert(key.to_string());
+                                    }
+                                    cx.notify();
+                                })),
                         )
-                        .when(folded, |head| {
-                            head.child(count_badge(
-                                rows.len().to_string(),
-                                gpui::rgb(QUESTION_COLOR).into(),
-                                chat_scale(),
-                            ))
-                        })
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            if !this.folded.remove(URGENT) {
-                                this.folded.insert(URGENT.to_string());
-                            }
-                            cx.notify();
-                        })),
+                        .when(reads, |head| {
+                            head.child(
+                                small_button(
+                                    "inbox-suggestions-read",
+                                    None,
+                                    read.menu_row().0,
+                                    false,
+                                    p,
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| {
+                                        this.with_app(cx, move |app, cx| {
+                                            app.gx_store_sweep_inbox(read, None, cx)
+                                        });
+                                    },
+                                )),
+                            )
+                        }),
                 ),
             );
         if folded {
@@ -611,8 +651,36 @@ impl InboxPage {
     }
 }
 
-/// What `folded` calls the Urgent group; a project's own key names its computer too.
-const URGENT: &str = "urgent";
+/// A group whose rows are every project's.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Group {
+    Urgent,
+    Suggestions,
+}
+
+impl Group {
+    /// What `folded` calls it; a project's own key names its computer too.
+    fn key(self) -> &'static str {
+        match self {
+            Self::Urgent => "urgent",
+            Self::Suggestions => "suggestions",
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Urgent => "Urgent",
+            Self::Suggestions => "Suggestions",
+        }
+    }
+
+    fn head(self) -> SharedString {
+        head_name(match self {
+            Self::Urgent => None,
+            Self::Suggestions => Some(self.key()),
+        })
+    }
+}
 
 fn head_chevron(folded: bool, p: &ModalPalette) -> impl IntoElement {
     let icon = if folded {
@@ -763,18 +831,31 @@ impl InboxPage {
         let foot = (self.render_foot(p, cx)).map(|foot| place.row("foot", (0.0, 0.0), foot));
         let urgent = list.urgent();
         let empty = list.shown().next().is_none();
+        let suggestions = list.suggestions();
         let shown: Vec<_> = (list.shown())
-            .filter(|project| urgent.is_empty() || project.rows().any(|row| row["urgent"] != true))
+            .filter(|project| {
+                let grouped = |row: &Value| {
+                    row["kind"] == "suggestion" || !urgent.is_empty() && row["urgent"] == true
+                };
+                project.rows().any(|row| !grouped(row))
+            })
             .collect();
+        let under = !suggestions.is_empty() || foot.is_some();
         if !urgent.is_empty() {
-            let line_under = !shown.is_empty() || foot.is_some();
-            column = column.child(self.render_urgent(&urgent, line_under, &place, p, cx));
+            let line_under = !shown.is_empty() || under;
+            let group = Group::Urgent;
+            column = column.child(self.render_group(group, &urgent, line_under, &place, p, cx));
         }
         for (at, project) in shown.iter().enumerate() {
-            let line_under = at + 1 < shown.len() || foot.is_some();
+            let line_under = at + 1 < shown.len() || under;
             let urgent = !urgent.is_empty();
             let project = self.render_project(project, urgent, line_under, &place, p, cx);
             column = column.child(project);
+        }
+        if !suggestions.is_empty() {
+            let (group, line_under) = (Group::Suggestions, foot.is_some());
+            let rows = self.render_group(group, &suggestions, line_under, &place, p, cx);
+            column = column.child(rows);
         }
         // The offline line already says why nothing shows.
         if empty && list.offline.is_empty() {
