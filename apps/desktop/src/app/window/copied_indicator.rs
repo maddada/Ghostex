@@ -23,8 +23,8 @@ const FADE: Duration = Duration::from_millis(200);
 const WINDOW_WIDTH: f32 = 140.0;
 /// The bubble's window for a failed copy, wide enough for "Couldn't copy the image".
 const FAILED_WINDOW_WIDTH: f32 = 240.0;
-/// The bubble's window when it says what was copied, wide enough for "Copied Antigravity Session ID".
-const NAMED_WINDOW_WIDTH: f32 = 360.0;
+/// The bubble's widest window when it says what was copied.
+const NAMED_WINDOW_MAX_WIDTH: f32 = 420.0;
 const WINDOW_HEIGHT: f32 = 48.0;
 /// Room under the bubble inside its window, where the shadow falls.
 const SHADOW_INSET: f32 = 10.0;
@@ -113,7 +113,14 @@ pub(crate) fn show_copied_indicator(cx: &mut App) {
 pub(crate) fn show_copied_name_indicator(name: &str, cx: &mut App) {
     let name = ghostex_i18n::tr(name);
     let label = ghostex_i18n::tr_args("Copied {name}", &[("name", name)]);
-    show_indicator(label.into(), NAMED_WINDOW_WIDTH, cx);
+    // No wider than the words need (a wide script's letters take twice the room), so the window
+    // covers as little as it can of what is under it.
+    let text: f32 = label
+        .chars()
+        .map(|letter| if letter.is_ascii() { 8.5 } else { 15.0 })
+        .sum();
+    let width = (text + 40.0).clamp(WINDOW_WIDTH, NAMED_WINDOW_MAX_WIDTH);
+    show_indicator(label.into(), width, cx);
 }
 
 /// CDXC:Clipboard 2026-11-11 WHY: a copy that did not land (Copy image on Windows did nothing at
