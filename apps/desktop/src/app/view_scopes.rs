@@ -1,4 +1,5 @@
 use crate::*;
+use ghostex_gx_core::hud::active_project_space_refs;
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -233,6 +234,17 @@ impl ViewScope {
     }
 }
 
+fn space_keys_of(refs: &Value) -> Vec<String> {
+    let refs = refs.as_array().into_iter().flatten();
+    let key = |reference: &Value| {
+        Some(view_scope_space_key(
+            reference.get("sectionKey").and_then(Value::as_str)?,
+            reference.get("spaceId").and_then(Value::as_str)?,
+        ))
+    };
+    refs.filter_map(key).collect()
+}
+
 impl GhostexGpuiApp {
     /// The spaces the ACTIVE project resolves into, as `sectionKey:spaceId` override keys, with group
     /// and worktree-parent inheritance already applied by the store's HUD (gx-core
@@ -242,18 +254,34 @@ impl GhostexGpuiApp {
             .snapshot
             .as_ref()
             .and_then(|snapshot| snapshot.hud.get("activeProjectSpaceRefs"))
-            .and_then(Value::as_array)
-            .map(|refs| {
-                refs.iter()
-                    .filter_map(|reference| {
-                        Some(view_scope_space_key(
-                            reference.get("sectionKey").and_then(Value::as_str)?,
-                            reference.get("spaceId").and_then(Value::as_str)?,
-                        ))
-                    })
-                    .collect()
-            })
+            .map(space_keys_of)
             .unwrap_or_default()
+    }
+
+    /// Whether the header shows this button: `view_scope_allows` for the project the header is
+    /// about.
+    ///
+    /// CDXC:Islands 2026-12-25 WHY:
+    /// In Flow the active project stays the one Classic was left on, so hiding Start or Open there hid them over every strip, and hiding them in the strip's own project did nothing. Only the header's buttons ask here: which of Classic's own views may be open, and is saved as open, still goes by Classic's project.
+    pub(crate) fn header_button_scope_allows(&self, official_extension_id: &str) -> bool {
+        let key = official_view_scope_key(official_extension_id);
+        if !self.islands_on() {
+            return self.view_scope_allows(&key);
+        }
+        let settings = shared_settings::shared_sidebar_settings_snapshot();
+        let settings = settings.object();
+        let Some(scope) = settings.get("viewScopes").and_then(|map| map.get(&key)) else {
+            return true;
+        };
+        let project = self.view_project_id();
+        let spaces = match ghostex_settings_catalog::spaces::enabled(settings) {
+            true => space_keys_of(&active_project_space_refs(
+                self.gx_store.core.presentation(),
+                project,
+            )),
+            false => Vec::new(),
+        };
+        ViewScope::from_json(scope).resolve(project, &spaces) == ViewScopeState::Shown
     }
 
     /// False when the user hid this view in the active project, in one of its spaces, or everywhere.

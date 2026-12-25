@@ -102,11 +102,7 @@ impl GhostexGpuiApp {
             .child(rail_button_artwork(&face, color))
             .on_click(cx.listener(move |app, _, _, cx| {
                 cx.stop_propagation();
-                match islands && app.islands_on() {
-                    // The lanes come back when another of the rail's lists has their place.
-                    true => app.gx_store_list_flow_lanes(cx),
-                    false => app.set_islands_on(islands, cx),
-                }
+                app.set_islands_on(islands, cx);
                 app.sidebar_rail_picked(cx);
             }))
             .rail_tooltip(

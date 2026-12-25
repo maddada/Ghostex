@@ -344,10 +344,6 @@ impl GhostexGpuiApp {
                     }
                 }
             }
-            #[cfg(not(ghostex_web))]
-            if self.islands_on() {
-                self.flow_more_menu(rows);
-            }
             // A submenu every row of which is switched off has nothing to open.
             rows.retain(|row| {
                 row.get("children")
@@ -1007,8 +1003,6 @@ impl GhostexGpuiApp {
                 command[CONFIRMED_IN_PLACE] = true.into();
             }
             let action = NativeSidebarAction { command };
-            #[cfg(not(ghostex_web))]
-            self.note_flow_start(&action.command);
             if item["keepOpen"] != true {
                 self.close_native_sidebar_menu(window, cx);
             }

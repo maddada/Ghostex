@@ -1,6 +1,5 @@
 //! The header of a chat that stands on a line of its own among Ghostex Classic's projects (gx-core
-//! `sidebar_view/placed_chats.rs`), and the mark it shares with the header of a lane of Ghostex Flow
-//! (flow/lane_header.rs), which has a tile where that has a crown.
+//! `sidebar_view/placed_chats.rs`), and its mark.
 
 use std::rc::Rc;
 

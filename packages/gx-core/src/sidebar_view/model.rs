@@ -35,7 +35,7 @@ use super::spaces::SpacesState;
 use super::tags::{tag_label, TagCatalog};
 use super::threads::{coordinator_titles, tally_threads};
 use super::view::{
-    GroupCore, MachineSummary, RemoteMachineView, SessionRow, SidebarView, ThreadTally,
+    GroupCore, GroupView, MachineSummary, RemoteMachineView, SessionRow, SidebarView, ThreadTally,
 };
 
 /// The inputs of one group, so a group that nothing touched is kept as it is.
@@ -144,6 +144,8 @@ struct CacheState {
     next_row_id: u64,
     groups: BTreeMap<String, CachedGroup>,
     view: SidebarView,
+    /// What the list leaves out (`left_out`).
+    left_out: Vec<GroupView>,
     next_deadline_ms: Option<u64>,
     machine_loaded: bool,
     /// The badge counts of every machine tab, kept until that machine's rows move. The selected
@@ -194,6 +196,12 @@ impl SidebarViewModel {
             Some(state) => &state.view,
             None => EMPTY.get_or_init(SidebarView::default),
         }
+    }
+
+    /// The projects the list leaves out, as it would have them: hidden by the user, or without a
+    /// session. They are no part of [`Self::view`], so a chat of one never draws the list again.
+    pub fn left_out(&self) -> &[GroupView] {
+        self.state.as_ref().map_or(&[], |state| &state.left_out)
     }
 
     /// What each project is called where the chats' places are saved, by its group, in every Space.
@@ -631,6 +639,7 @@ impl SidebarViewModel {
             next_row_id,
             groups: BTreeMap::new(),
             view: SidebarView::default(),
+            left_out: Vec::new(),
             next_deadline_ms: None,
             machine_loaded,
             machine_summaries: BTreeMap::new(),
@@ -1019,7 +1028,7 @@ impl SidebarViewModel {
         let spaces = merged_documents
             .0
             .map(|spaces| super::home_space::without_home_only(store, effective, &machine, spaces));
-        state.view = assemble(AssembleInput {
+        (state.view, state.left_out) = assemble(AssembleInput {
             tag_filter_labels,
             plans: &plans,
             placed: &placed,

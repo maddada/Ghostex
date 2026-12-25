@@ -9,9 +9,9 @@ use crate::json::J;
 use crate::rows::{option, row, section, Section, SettingOption};
 use crate::{hotkey_words, Platform};
 
-/// Moving around Flow: a swipe in any direction, or a mouse wheel from lane to lane.
+/// Moving around Flow: a swipe in any direction, or a mouse wheel from project to project.
 pub const FLOW_KEY: &str = "flowSwipeKeys";
-/// Moving along a Flow lane with a mouse wheel.
+/// Moving along a strip of Flow with a mouse wheel.
 pub const FLOW_SIDEWAYS_KEY: &str = "flowSidewaysWheelKeys";
 /// Going to the next or previous Space.
 pub const SPACES_KEY: &str = "spaceSwipeKeys";
@@ -154,12 +154,12 @@ pub fn group(platform: Platform) -> Section {
         (
             FLOW_KEY,
             "Move around Flow",
-            "Hold these keys and swipe with two fingers to move between lanes and along them, whatever is under the pointer. A mouse wheel goes from lane to lane.",
+            "Hold these keys and swipe with two fingers to move between projects and along what is open in one, whatever is under the pointer. A mouse wheel goes from project to project.",
         ),
         (
             FLOW_SIDEWAYS_KEY,
             "Move sideways with a mouse wheel",
-            "Hold these keys and turn the mouse wheel to move along the lane in Flow.",
+            "Hold these keys and turn the mouse wheel to move along what is open in a project in Flow.",
         ),
         (
             SPACES_KEY,

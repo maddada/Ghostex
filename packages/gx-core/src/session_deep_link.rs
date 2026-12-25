@@ -36,7 +36,10 @@ pub enum SessionLinkPlace {
 
 /// The chat a ref named before it moved, on any computer that can answer: its new row lists the
 /// refs it had (`movedFromRefs`), so an old link opens it with its first computer off.
-fn moved_session(store: &PresentationStore, target: &GlobalSessionRef<'_>) -> Option<SessionKey> {
+pub fn moved_session(
+    store: &PresentationStore,
+    target: &GlobalSessionRef<'_>,
+) -> Option<SessionKey> {
     let old = format!(
         "{}:{}:{}",
         target.server_id, target.project_id, target.session_id

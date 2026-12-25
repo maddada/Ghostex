@@ -1,19 +1,11 @@
 //! Whether Flow works by itself on this computer.
 
-use crate::flow_lanes::flow_on_in;
-use crate::server::title_generation::{
-    background_job_enabled, quick_tasks_off, BACKGROUND_MODEL_FLOW_LANES_KEY,
-};
 use crate::server::AppState;
-use crate::session_chat_catch_up::read_settings_arc;
 
-/// Flow is on here, and so are "Let Flow keep lanes organized" and the Background model that does
-/// the work. The New lane box and Flow's chat are asked for, so they only need Flow itself.
+/// Never: nothing files chats into lanes or suggests merges of them.
 ///
-/// Asked on every change of a chat, with Flow off too, so it reads the kept settings once.
-pub(super) fn organizes(state: &AppState) -> bool {
-    let settings = read_settings_arc(&state.paths);
-    flow_on_in(Some(&settings))
-        && background_job_enabled(&settings, BACKGROUND_MODEL_FLOW_LANES_KEY)
-        && !quick_tasks_off(&settings)
+/// CDXC:Islands 2026-12-25 WHY:
+/// The user went back to one strip per project (Q135, `FlowDocument::for_strips` in gx-core), so no window shows the lanes this filed chats into, and it would go on moving chats where nobody sees it. Its switch in Settings > Background model went with it. The rest of the agent goes with the code of the lanes.
+pub(super) fn organizes(_state: &AppState) -> bool {
+    false
 }

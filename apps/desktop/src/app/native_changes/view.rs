@@ -66,6 +66,18 @@ pub(crate) struct ChangesPreset {
     /// A file to show (absolute, or relative to the project): the view picks Uncommitted when
     /// the file has uncommitted work and Against main otherwise, and scrolls to it.
     pub(crate) reveal: Option<String>,
+    /// The project it is about ([`ChangesTarget::project_key`]); `None` for the one on screen.
+    pub(crate) project_key: Option<String>,
+}
+
+impl ChangesPreset {
+    /// Whether it may be shown over `target`. A commit bar made ready for one project must never
+    /// stand under the changes of another.
+    pub(crate) fn is_for(&self, target: Option<&ChangesTarget>) -> bool {
+        let shown = target.map(|target| target.project_key.as_str());
+        let asked = self.project_key.as_deref();
+        asked.is_none() || asked == shown
+    }
 }
 
 /// The commit bar's main button.
@@ -290,6 +302,8 @@ struct ProjectMemory {
     viewed: HashMap<String, u64>,
     comments: Vec<ChangesComment>,
     excluded: HashSet<String>,
+    /// What the message box said: it is about that project's changes, so it never goes along.
+    message: String,
 }
 
 pub(crate) struct ChangesView {
@@ -344,6 +358,9 @@ pub(crate) struct ChangesView {
     pub(crate) dragging: bool,
     pub(crate) editor: Option<CommentEditor>,
     pub(crate) message: Option<Entity<TextareaState>>,
+    /// Until when the box may take the keyboard once it is drawn: it was asked for while the
+    /// changes were still being read, and a box that is not on screen can't have it.
+    pub(crate) message_wanted_until: Option<u64>,
     pub(crate) commit_action: CommitAction,
     pub(crate) agent_id: Option<String>,
     pub(crate) agent_select: ModalSelect,
@@ -448,6 +465,7 @@ impl ChangesView {
             dragging: false,
             editor: None,
             message: None,
+            message_wanted_until: None,
             commit_action: CommitAction::Commit,
             agent_id: None,
             agent_select: ModalSelect::new(),
@@ -512,7 +530,7 @@ impl ChangesView {
         self.info = Some(info);
         self.ensure_message_input(window, cx);
         if target != self.target {
-            self.switch_target(target, cx);
+            self.switch_target(target, window, cx);
             changed = true;
         }
         if let Some(preset) = preset {
@@ -527,9 +545,7 @@ impl ChangesView {
             }
             if let Some(action) = preset.action {
                 self.commit_action = action;
-                if let Some(message) = &self.message {
-                    message.update(cx, |input, cx| input.focus(window, cx));
-                }
+                self.message_wanted_until = Some(now_ms() + 5_000);
             }
             changed = true;
         }
@@ -560,8 +576,17 @@ impl ChangesView {
         self.message = Some(input);
     }
 
-    fn switch_target(&mut self, target: Option<ChangesTarget>, cx: &mut Context<Self>) {
+    fn switch_target(
+        &mut self,
+        target: Option<ChangesTarget>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let input = self.message.clone();
         if let Some(old) = self.target.take() {
+            let message = input
+                .as_ref()
+                .map(|input| input.read(cx).value().to_string());
             self.memory.insert(
                 old.project_key,
                 ProjectMemory {
@@ -572,6 +597,7 @@ impl ChangesView {
                     viewed: std::mem::take(&mut self.viewed),
                     comments: std::mem::take(&mut self.comments),
                     excluded: std::mem::take(&mut self.excluded),
+                    message: message.unwrap_or_default(),
                 },
             );
         }
@@ -588,7 +614,11 @@ impl ChangesView {
         self.viewed = memory.viewed;
         self.comments = memory.comments;
         self.excluded = memory.excluded;
+        if let Some(input) = input {
+            input.update(cx, |input, cx| input.set_value(memory.message, window, cx));
+        }
         self.target = target;
+        self.message_wanted_until = None;
         self.data = None;
         self.error = None;
         self.selection = None;
@@ -1539,7 +1569,14 @@ impl ChangesView {
             let ended = ended.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.committing.remove(&project_key);
-                if let Some(input) = this.message.clone() {
+                let shown = this.target.as_ref().map(|target| &target.project_key);
+                if shown != Some(&project_key) {
+                    if let Some(memory) = this.memory.get_mut(&project_key)
+                        && message_was_committed(&memory.message, &sent, ended)
+                    {
+                        memory.message.clear();
+                    }
+                } else if let Some(input) = this.message.clone() {
                     let shown = input.read(cx).value().to_string();
                     if message_was_committed(&shown, &sent, ended) {
                         input.update(cx, |input, cx| input.set_value("", window, cx));

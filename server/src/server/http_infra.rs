@@ -91,7 +91,7 @@ fn open_files_report() -> Option<crate::protocol::OpenFilesReport> {
 /// The identity clients compare with the installed build. A daemon still running a replaced image
 /// must not claim the build that replaced it, or the app keeps it (see `running_image_superseded`).
 fn reported_build_identity(state: &AppState) -> String {
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     if crate::platform::process::running_image_superseded() {
         return format!("{}:superseded", state.build_identity);
     }

@@ -40,8 +40,6 @@ const ICON_CHECK: &str = "modals/space-editor/check.svg";
 const TITLE_EDIT: &str = "Edit Space";
 const TITLE_CREATE: &str = "New Space";
 const DESCRIPTION: &str = "A Space is a saved sidebar filter. Add groups and ungrouped projects to it from their own right-click menus.";
-const LANES_DESCRIPTION: &str =
-    "A Space is a saved sidebar filter. Drag lanes onto it, or use Move to Space in a lane's menu.";
 const NAME_LABEL: &str = "Name";
 const ICON_LABEL: &str = "Icon";
 const COLOR_LABEL: &str = "Color";
@@ -247,8 +245,6 @@ pub(crate) struct SpaceEditorModalConfig {
     pub(crate) initial_logo: Option<String>,
     /// The Space's stored icon choice (gx-protocol `SpaceIconChoice`).
     pub(crate) initial_icon_source: Option<String>,
-    /// Opened in Ghostex Flow, whose Spaces hold lanes.
-    pub(crate) for_lanes: bool,
     pub(crate) palette: ModalPalette,
 }
 
@@ -273,7 +269,6 @@ pub(crate) struct GpuiSpaceEditorModalWindow {
     host: SpaceEditorModalHost,
     palette: ModalPalette,
     mode: SpaceEditorMode,
-    for_lanes: bool,
     name: gpui::Entity<InputState>,
     /// The picked glyph; `None` for a Space saved as Color only that never had one.
     icon: Option<usize>,
@@ -344,7 +339,6 @@ impl GpuiSpaceEditorModalWindow {
             host,
             palette: config.palette,
             mode: config.mode,
-            for_lanes: config.for_lanes,
             name,
             icon: (config.initial_icon.as_deref() != Some(SPACE_COLOR_TILE_ICON))
                 .then(|| resolve_icon_index(config.initial_icon.as_deref())),
@@ -1290,12 +1284,8 @@ impl Render for GpuiSpaceEditorModalWindow {
         } else {
             TITLE_CREATE
         };
-        let description = match self.for_lanes {
-            true => LANES_DESCRIPTION,
-            false => DESCRIPTION,
-        };
         let content = vec![
-            modal_header(&p, title, Some(description)),
+            modal_header(&p, title, Some(DESCRIPTION)),
             self.render_body(window, cx),
         ];
         let footer = self.render_footer(cx);
