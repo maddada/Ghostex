@@ -9,7 +9,7 @@
 //! pending message also sets `updatedAt`, and the writes that do not (a restore moving threads to
 //! another coordinator, clearing `closedWithCoordinatorAt`) change a short column the query reads.
 //! The panels are still built after the tick's supervision, from a fresh read of the open threads,
-//! so a thread's change reaches the board on the tick it happened (coordinator_runtime.rs `tick`).
+//! so a thread's change reaches the board on the tick it happened (coordinator_runtime/tick.rs `tick`).
 //!
 //! CDXC:Coordinators 2026-11-10 WHY (review): the kept threads are per database file, so two
 //! databases in one process (parallel tests) never see each other's. Two text-only writes within

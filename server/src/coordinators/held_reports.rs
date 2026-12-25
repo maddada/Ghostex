@@ -5,7 +5,7 @@
 //! GitHub #809 (12.5.1 triage Q211): "a thread's in-between turns shouldn't cost a coordinator turn. We'll hold reports that carry no result (nothing finished, asked or blocked) and deliver them with the thread's next real report."
 //! Classification is conservative: a finished turn is held only when it carries no result signal (no Needs you, Blocked, question, approval or decision ask, PR link, finished or resolved outcome, finding, error, or recent thread note) and positively matches an in-between update (waiting on a running job or check, duplicate wakeup with no new finding, mid-task pause, or an ongoing-only handover).
 //! Held reports persist in SQLite metadata with monotonic version ordering so a restart or concurrent delivery never loses or overwrites them, and are delivered with the thread's next real report, when the thread closes, after HELD_REPORT_IDLE_FLUSH_MS without background work, or after HELD_REPORT_MAX_AGE_MS whatever the background state.
-//! SEE-ALSO: server/src/server/coordinator_runtime.rs (holds and flushes reports), server/src/coordinators/idle_wait.rs (shared waiting and carrying-on checks).
+//! SEE-ALSO: server/src/server/coordinator_runtime/ (holds and flushes reports), server/src/coordinators/idle_wait.rs (shared waiting and carrying-on checks).
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};

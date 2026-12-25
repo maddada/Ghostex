@@ -234,6 +234,30 @@ pub(super) fn write_page_marked(
     Ok(id)
 }
 
+/// Stores a page that came with its chat from another computer (moved.rs) under its own id.
+pub(super) fn write_moved_page(
+    gxserver_state_dir: &Path,
+    id: &str,
+    mut record: serde_json::Value,
+    html: &str,
+) -> std::io::Result<()> {
+    let _guard = RECORD_WRITE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let dir = visual_pages_dir(gxserver_state_dir);
+    fs::create_dir_all(&dir)?;
+    let html_path = dir.join(format!("{id}.html"));
+    fs::write(&html_path, html)?;
+    if let Some((len, secs, nanos)) = html_fingerprint(&html_path) {
+        let parsed_questions = super::questions::parse_questions(html);
+        record["indexedQuestionTags"] = json!(super::questions::tags_of(&parsed_questions));
+        record["indexedHtmlLen"] = json!(len);
+        record["indexedHtmlMtimeSecs"] = json!(secs);
+        record["indexedHtmlMtimeNanos"] = json!(nanos);
+    }
+    write_record(gxserver_state_dir, id, &record)
+}
+
 /// Exact file fingerprint (`len`, modification time seconds + subsec nanos) tying
 /// `indexedQuestionTags` in `<id>.json` to the exact `<id>.html` version on disk.
 fn html_fingerprint(path: &Path) -> Option<(u64, u64, u32)> {

@@ -982,7 +982,7 @@ pub fn coordinator_blocks_subagents(
         .block_subagents
 }
 
-/// Convenience helper for `coordinator_runtime.rs`: whether stall/idle auto-heal nudges are
+/// Convenience helper for `coordinator_runtime/`: whether stall/idle auto-heal nudges are
 /// enabled for a coordinator in `project_id`.
 pub fn coordinator_auto_heal_enabled(
     paths: &GxserverPaths,

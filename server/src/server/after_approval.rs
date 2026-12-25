@@ -11,7 +11,7 @@
 //!
 //! CDXC:Coordinators 2026-12-24 SEE-ALSO:
 //! Every way to answer comes here: visual_pages/answers.rs (a Live page, whole or card by card),
-//! session_needs_you/api.rs (a to-do) and coordinator_runtime.rs (a work item's question).
+//! session_needs_you/api.rs (a to-do) and coordinator_runtime/ (a work item's question).
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
