@@ -4,6 +4,7 @@
 use super::side_question::{answering_placeholder, side_button};
 use super::{
     appearance::{ChatAppearance, ChatFilledButton as _},
+    composer_rows::{PAD, SCROLLBAR_EDGE, TEXT_INSET},
     state::NativeChatView,
     transcript::text,
 };
@@ -60,7 +61,9 @@ impl NativeChatView {
             *fade
         });
         let fading = fade.changed_at.is_some_and(|at| at.elapsed() < BUTTON_FADE);
-        if !shown || !(visible || fading) {
+        // A long paste drops the button at once: it stands beside the field, and a field that
+        // scrolls spans the box (`SCROLLBAR_EDGE` in composer_rows.rs).
+        if !shown || !(visible || (fading && self.composer_rows.lines == 1)) {
             return editor.into_any_element();
         }
         let s = p.scale;
@@ -140,9 +143,10 @@ impl NativeChatView {
         div()
             .flex()
             .items_start()
-            .gap(px(8.0 * s))
             .w_full()
             .min_w_0()
+            // The row reaches past the text's edge for the field's scroll bar; the button does not.
+            .pr(px((PAD + TEXT_INSET - SCROLLBAR_EDGE) * s))
             .child(editor.flex_1().min_w_0())
             .child(button)
             .into_any_element()

@@ -1,5 +1,6 @@
 /* CDXC:SessionChat 2026-12-23 DECISION: User: "For this bar that we show floating at the bottom in live pages, I don't like it. It's covering up part of the screen, and there's margin below it, taking up space ... Actually, it can be on the top, opposite of the side that has those close/minimize buttons." On the page "Live pages: where the send bar goes" the user picked "A. Top, across from the window buttons" for the computer (Q2370) and "A. Flat on the bottom" for the phone (Q2371). Supersedes the 2026-12-16 DECISION ("should be just 1 floating near the bottom one"): there is still just one bar, but it never floats over the page, except for Submit (next).
-   CDXC:SessionChat 2026-12-24 DECISION: User, of that row: "please mirror the order of these buttons here on the left when the close button is set to appear on the right side" and "take out the submit button from being shown there and instead have it floating on top of the page on the bottom right so i can click it any time and it's in the right spot"; then, on the page "Live page buttons: what I understood" (Q2616, Q2617): "in the smaller widths it's fine for the submit button to be floating above the content as long as when we reach the end it gets it's own row ... so it doesn't cover the last text/content of the page", the phone's bar stays as it is, and "let's please fully remove the "skip all" action i think it's useless. (for desktop and mobile)". So on a computer Submit is one button that stays at the bottom right (`gx-float`) and the page ends above it (`data-gx-float`); the row reads outwards from the edge the same way on both sides (`seat`). Supersedes Submit in the top row and its second copy at the page's end.
+   CDXC:SessionChat 2026-12-24 DECISION: User, of that row: "please mirror the order of these buttons here on the left when the close button is set to appear on the right side" and "take out the submit button from being shown there and instead have it floating on top of the page on the bottom right so i can click it any time and it's in the right spot"; then, on the page "Live page buttons: what I understood" (Q2616, Q2617): "in the smaller widths it's fine for the submit button to be floating above the content as long as when we reach the end it gets it's own row ... so it doesn't cover the last text/content of the page", the phone's bar stays as it is, and "let's please fully remove the "skip all" action i think it's useless. (for desktop and mobile)". So on a computer Submit is one button that floats over the page (`gx-float`; where, next) and the page ends above it (`data-gx-float`); the row reads outwards from the edge the same way on both sides (`seat`). Supersedes Submit in the top row and its second copy at the page's end.
+   CDXC:SessionChat 2026-12-25 DECISION: User, of Submit at the window's bottom right: "yeah, I changed my mind. I want the Submit button to be more centered. I don't like how it's almost touching the bottom-right edge. I want it to be inside the container width that we have for the rest of the content. ... We just need to make sure that we have some height left at the bottom, some padding left at the bottom, specifically for this Send to Agent button to have some space and not cover the last bit of content in the whole page. The button is always shown in the same spot when we scroll to the very bottom. It has its own area to fit into, so it doesn't cover content." So its right edge is the right edge of the page's cards at every width (`column`), it never moves while the page scrolls, and the page keeps an empty strip at its end as tall as the button and its air (`--gx-float-room`). Supersedes the window's bottom right corner of 2026-12-24.
    Where it is drawn (`data-gx-bar` on <html>): `window`, the page's window draws it in its own row of round buttons (`__ghostexHostBar`, apps/desktop/src/app/window/visual_page_modal/send_bar.js); `top`, a thin row the page draws itself where there is no such row (a browser, the Files view, Catch up, and the page windows of older apps); `bottom`, flat on the bottom edge of a phone.
    The buttons in the page stay the real ones wherever they are drawn: the window shows a copy of the bar's children (`items`) and presses them through `barPress`, so a button added to the bar shows up in every place, the installed apps included. Give it `data-gx-item="<id>"`, and its words through `barText(el, long, short)`.
    What gives way when the row is tight (`data-gx-fold`, one step at a time): the (i), Ask for changes into the ⋯ menu, nothing at step 3 (Skip all's until 2026-12-24; the windows of installed apps count it), the count's long words, the main button's long words.
@@ -14,7 +15,7 @@ function sendBar(root,bar,send,label,count,status,info,panels){
   var phoneApp=!!window.ReactNativeWebView;
   /* A phone app whose own ⋯ menu has Ask for changes says so on <html>, and the page leaves it there; phones that never say keep it in the page. */
   function askInMenu(){return html.hasAttribute("data-gx-ask-menu");}
-  var fold=0,place="",closed=false,told="",LAST=5,view=window.visualViewport,lift=0,zoomKept=false;
+  var fold=0,place="",closed=false,inside=false,told="",LAST=5,view=window.visualViewport,lift=0,zoomKept=false;
   bar.setAttribute("role","group");bar.setAttribute("aria-label","Send your answers");
   var more=el("button","gx-bar-more");more.type="button";more.setAttribute("aria-label","More");more.setAttribute("aria-haspopup","menu");more.innerHTML='<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>';
   var menu=el("div","gx-bar-menu"),noteCard=el("div","gx-bar-note"),line=el("div","gx-bar-line"),float=el("div","gx-float");
@@ -105,7 +106,22 @@ function sendBar(root,bar,send,label,count,status,info,panels){
     windowKeys.addEventListener("focusin",function(){tell();});windowKeys.addEventListener("focusout",function(){setTimeout(tell,0);});
   }
   function tell(){if(!host)return;var f=document.activeElement,s=JSON.stringify({items:items(),button:windowKeys&&windowKeys.contains(f)?f.getAttribute("data-gx-window"):""});if(s!==told){told=s;host(s);}}
-  /* Submit floats at the page's bottom right, or sits in a phone's bar. The rest of the row is in the order the reader sees it, so the Tab key follows it: the count is always furthest from the window's edge. Nothing is moved that is in its place already, which would take the focus from it. */
+  /* The page's column as the reader sees it: the right edge of the last card, or of the one beside it, whatever width the page gave its cards. The style's own value (the kit's column) stands in until there is a card to measure. */
+  function column(){
+    if(float.hidden)return;
+    var cards=Array.prototype.filter.call(root.querySelectorAll("gx-question,.gx-notes"),function(c){return c.getClientRects().length;}),last=cards[cards.length-1];
+    if(!last)html.style.removeProperty("--gx-float-right");
+    else{
+      var end=Math.max.apply(null,cards.filter(function(c){return c.parentNode===last.parentNode;}).map(function(c){return c.getBoundingClientRect().right;}))+scrollX;
+      var room=Math.max(0,html.clientWidth-float.offsetWidth-16),right=Math.min(room,Math.max(16,Math.round((html.clientWidth-end)*100)/100))+"px";
+      if(html.style.getPropertyValue("--gx-float-right")!==right)html.style.setProperty("--gx-float-right",right);
+    }
+    /* A page that keeps <body> as tall as the window, or scrolls in a box of its own, ends below <body>: there the strip goes under the questions. */
+    if(html.getAttribute("data-gx-float")===""&&root.getBoundingClientRect().bottom>document.body.getBoundingClientRect().bottom+1)inside=true,set("data-gx-float","inside");
+    var tall=float.offsetHeight+"px";if(html.style.getPropertyValue("--gx-float-tall")!==tall)html.style.setProperty("--gx-float-tall",tall);
+  }
+  if(window.ResizeObserver){var sized=new ResizeObserver(column);[html,document.body,root,float].forEach(function(e){sized.observe(e);});}
+  /* Submit floats in the page's column (`column`), or sits in a phone's bar. The rest of the row is in the order the reader sees it, so the Tab key follows it: the count is always furthest from the window's edge. Nothing is moved that is in its place already, which would take the focus from it. */
   function seat(){
     var low=place==="bottom",order=[count,status,info,bar.querySelector(".gx-ask-changes"),more].filter(Boolean),held=document.activeElement;
     if(!low&&html.getAttribute("data-gx-controls")==="right")order.reverse();
@@ -114,7 +130,7 @@ function sendBar(root,bar,send,label,count,status,info,panels){
     if(held&&held!==document.activeElement&&(bar.contains(held)||float.contains(held)))held.focus({preventScroll:true});
     /* An answered page has nothing left to press; Send again brings the button back. */
     float.hidden=low||closed&&send.disabled||bar.hasAttribute("data-gx-preview-hidden");
-    set("data-gx-float",float.hidden?null:"");
+    set("data-gx-float",float.hidden?null:inside?"inside":"");column();
   }
   var WATCH={subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:["class","hidden","disabled","data-gx-tip","data-gx-tip-keys","data-gx-preview-hidden"]};
   var watch=new MutationObserver(render);
