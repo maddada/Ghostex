@@ -88,6 +88,24 @@ pub(crate) fn insert_sidebar_spaces_enabled_presentation_payload(
     }
 }
 
+/// `capabilities.manualSessionOrder`: this computer's rows are numbered for Manual, so a Session
+/// order nobody saved is Manual here (session_order_start.rs). Left out until they are.
+pub(crate) fn insert_manual_session_order_presentation_payload(
+    snapshot: &mut Value,
+    db: &Connection,
+) -> Result<(), DomainStateError> {
+    if !crate::session_order_start::manual_order_ready(db)? {
+        return Ok(());
+    }
+    if let Some(capabilities) = snapshot
+        .get_mut("capabilities")
+        .and_then(Value::as_object_mut)
+    {
+        capabilities.insert("manualSessionOrder".to_string(), Value::Bool(true));
+    }
+    Ok(())
+}
+
 pub(crate) fn insert_custom_session_tags_presentation_payload(
     snapshot: &mut Value,
     db: &Connection,
