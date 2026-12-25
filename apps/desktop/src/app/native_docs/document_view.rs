@@ -455,7 +455,7 @@ impl GhostexGpuiApp {
                             )),
                         )
                     })
-                    // The page's Dark and Light, which the page no longer draws itself here
+                    // The page's theme row, which the page no longer draws itself here
                     // (CDXC:SessionChat 2026-12-06 DECISION in server/src/visual_pages/kit.rs).
                     .when(published_page || page_file, |this| {
                         this.child(

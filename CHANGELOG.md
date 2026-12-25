@@ -10,6 +10,8 @@
 - **Automations, reminders and Spaces on the phone.** Create, edit and delete automations and Spaces there, and cancel the reminders agents set. Red and grey texts have their colors again, and the Codex logo shows on light themes.
 - **Windows: text files stay as they were.** Files keeps a file's line ends and encoding when it saves, opens files made by PowerShell, and shows the marks beside changed lines. Text you type in PowerShell is readable on light themes, and chats use Ghostex's own font.
 - **Changes: files with a space in their name can be left out of a commit.** They had no tick box. If Git isn't installed, Changes now says so.
+- **A Live page's theme is one button.** **More > Light theme** in its three-dot menu turns the page light, and reads Dark theme while it is light. It was a switch.
+- **Review rows in the Inbox show no labels like Pictures or Page.** The title has that room now. Only **Not merged** is left, because approving there means the work can go in.
 
 ## 14.2.0 - 2026-12-25
 

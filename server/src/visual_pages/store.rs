@@ -894,7 +894,7 @@ pub(super) fn note_awaits_seen(
     write_record(gxserver_state_dir, id, &record).map_err(StoreAnswersError::Io)
 }
 
-/// Marks a page that shows pictures or a video, which the Inbox's Review says on its row.
+/// Marks a page that shows pictures or a video, which gives its row in the Inbox's Review a picture for an icon.
 pub(super) fn note_has_pictures(
     gxserver_state_dir: &Path,
     id: &str,

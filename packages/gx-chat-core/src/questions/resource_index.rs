@@ -125,8 +125,8 @@ pub struct ResourceEntry {
     /// this optional field.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub requested: bool,
-    /// The page shows pictures or a video, so the Inbox's Review says "Pictures" on it
-    /// (`extras::inbox_review`). Older gxservers and clients leave it out.
+    /// The page shows pictures or a video, so its row in the Inbox's Review has a picture
+    /// for an icon (`extras::inbox_review`). Older gxservers and clients leave it out.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub has_pictures: bool,
     /// When the reader answered, marked seen, dismissed, or opened this resource (epoch ms), so

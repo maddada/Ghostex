@@ -5,13 +5,15 @@
 //! (`bin/native_modal_demo/page_window_menu.rs`).
 //!
 //! CDXC:SessionChat 2026-12-24 DECISION:
-//! User, of this menu's twelve rows under four headings: "please lets simplify this now", then picked "B. Like the Inbox menu" on the page "A shorter Live page menu" (Q2759, Q2760): the Inbox menus' headings (gx-chat-core `extras/inbox_menu.rs`), "Off my list" (Snooze, Dismiss) and "Use elsewhere" (Copy reference, Share link, Open in browser), then More, which opens Star page, Export page, Import answers and one Light theme switch in place of the Dark and Light rows. Reference in chat and the title and age on top are gone, and Ask for changes shows only while the page's bar has no button for it. Supersedes the 2026-11-25 picks D (sections "This page" and "Share") and G (the title header).
+//! User, of this menu's twelve rows under four headings: "please lets simplify this now", then picked "B. Like the Inbox menu" on the page "A shorter Live page menu" (Q2759, Q2760): the Inbox menus' headings (gx-chat-core `extras/inbox_menu.rs`), "Off my list" (Snooze, Dismiss) and "Use elsewhere" (Copy reference, Share link, Open in browser), then More, which opens Star page, Export page, Import answers and one row for the page's theme in place of the Dark and Light rows. Reference in chat and the title and age on top are gone, and Ask for changes shows only while the page's bar has no button for it. Supersedes the 2026-11-25 picks D (sections "This page" and "Share") and G (the title header).
+//!
+//! CDXC:SessionChat 2026-12-25 DECISION:
+//! User, of the Light theme row that was a switch here for a day: "make the light theme button not show toggle. should be a button that toggles the theme instead". So it is a plain row named by what a press does, "Light theme" (sun) while the page is dark and "Dark theme" (moon) while it is light; the page changes at once and the menu closes, as after any other row. The Files view's page menu (native_docs/page_theme_menu.rs) and the phone (`CardMoreMenu.tsx` `pageThemeRow`) have the same row.
 //!
 //! CDXC:SessionChat 2026-11-25 DECISION:
 //! User, of the Live page window's ⋯ menu ("color of the bg of that menu and it's style in general is bit too basic"), picked from the mockup page (page-window/page.html, Q4904): "A (but bit darker bg in darkmode pls) + D + G". A: raised glass, a thinner grey glass over a stronger blur with a 14% hairline, a lit 1px top edge, 12px corners and a soft shadow (the host window's own, `more_menu.rs`), a 10% hover wash with 8px corners, and in dark mode a fill a step darker than A's.
 
 use crate::app::helpers::menu_letters::{menu_key_cell, menu_row_key};
-use crate::app::window::native_modal_kit::{SwitchOff, SwitchShape, draw_switch};
 use ghostex_gx_core::menu_letters::{MenuLabel, MenuLetter, menu_letters};
 use ghostex_gx_protocol::snooze::{CUSTOM_LABEL, SNOOZE_CHOICES};
 use gpui::{
@@ -46,17 +48,15 @@ pub(crate) enum MoreAction {
     Star,
     Export,
     Import,
-    LightTheme,
+    PageTheme,
 }
 
-/// One row: its label, its icon, and what it shows at its right: a chevron when it opens a panel, a
-/// switch when it turns something on and off.
+/// One row: its label, its icon, and whether it opens a panel (a chevron at its right).
 #[derive(Clone, Copy)]
 pub(crate) struct MenuRow {
     pub(crate) label: &'static str,
     pub(crate) icon: Option<&'static str>,
     pub(crate) submenu: bool,
-    pub(crate) switch: Option<bool>,
     /// What a press does; `None` on the Snooze lengths, which go by their place.
     pub(crate) action: Option<MoreAction>,
 }
@@ -100,7 +100,6 @@ fn row(action: MoreAction, label: &'static str, icon: &'static str) -> MenuLine 
         label,
         icon: Some(icon),
         submenu: matches!(action, MoreAction::Snooze | MoreAction::More),
-        switch: None,
         action: Some(action),
     })
 }
@@ -176,15 +175,19 @@ pub(crate) fn more_lines(offers: MenuOffers) -> Vec<MenuLine> {
     // The page's theme is switched here, not on the page (CDXC:SessionChat 2026-12-06 DECISION in
     // server/src/visual_pages/kit.rs).
     if let Some(light) = offers.light {
-        lines.push(MenuLine::Row(MenuRow {
-            label: "Light theme",
-            icon: Some("modals/settings/sun.svg"),
-            submenu: false,
-            switch: Some(light),
-            action: Some(MoreAction::LightTheme),
-        }));
+        let (label, icon) = page_theme_row(light);
+        lines.push(row(MoreAction::PageTheme, label, icon));
     }
     lines
+}
+
+/// The label and icon of the row that switches a page's theme, named by what a press does.
+pub(crate) fn page_theme_row(light: bool) -> (&'static str, &'static str) {
+    if light {
+        ("Dark theme", "modals/settings/moon.svg")
+    } else {
+        ("Light theme", "modals/settings/sun.svg")
+    }
 }
 
 /// What the rows of `lines` do, in order.
@@ -205,7 +208,6 @@ pub(crate) fn snooze_lines() -> Vec<MenuLine> {
             label,
             icon: None,
             submenu: false,
-            switch: None,
             action: None,
         })
     };
@@ -336,26 +338,7 @@ pub(crate) fn panel(
                     if let Some(key) = menu_row_key(letters[index], None) {
                         item = item.child(menu_key_cell(key, ink.foreground.into(), 1.0));
                     }
-                    if let Some(on) = row.switch {
-                        item = item
-                            .role(gpui::Role::MenuItemCheckBox)
-                            .aria_toggled(if on {
-                                gpui::Toggled::True
-                            } else {
-                                gpui::Toggled::False
-                            })
-                            .child(draw_switch(
-                                SwitchShape::SMALL,
-                                SwitchOff {
-                                    track: ink.foreground.opacity(0.18).into(),
-                                    edge: None,
-                                    thumb: ink.foreground.opacity(0.75).into(),
-                                },
-                                ink.light,
-                                on,
-                                false,
-                            ));
-                    } else if arrows && !row.submenu {
+                    if arrows && !row.submenu {
                         item = item.child(div().flex_none().w(px(14.0)));
                     }
                     if row.submenu {
