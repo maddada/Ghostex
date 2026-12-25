@@ -152,6 +152,32 @@ async fn an_agent_sends_only_its_own_chat_to_a_project_after_its_turn() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn only_the_user_answers_the_card_of_a_chat_that_did_not_move() {
+    let computer = computer("S4e");
+    let (agent, file) = (computer.agent_of(0), computer.state.auth_token.clone());
+    for action in [
+        crate::no_project::ACTION_MOVE,
+        crate::no_project::ACTION_STAY,
+    ] {
+        let press = json!({ "projectId": computer.projects[0], "sessionId": computer.chats[0],
+            "kind": "restartAgent", "actionId": action });
+        for (token, pane) in [(agent.as_str(), false), (file.as_str(), true)] {
+            let answer = "/api/answerSessionChatPrompt";
+            let (status, body) = computer.call(answer, token, pane, press.clone()).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{action}: {body}");
+            assert_eq!(
+                body["message"],
+                "Only you can press this, on one of your own devices."
+            );
+        }
+        let owner = computer.state.security.session_tokens.mint_owner("desktop");
+        let answer = "/api/answerSessionChatPrompt";
+        let (status, body) = computer.call(answer, &owner, false, press).await;
+        assert_eq!(status, StatusCode::OK, "{action}: {body}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_repeated_start_finds_the_chat_the_first_one_made() {
     let computer = computer("S4c");
     let db = open_gxserver_database(&computer.state.paths).expect("db");
