@@ -211,6 +211,14 @@ impl GhostexGpuiApp {
             return;
         };
         if ok {
+            let machine = id.to_owned();
+            cx.background_executor()
+                .spawn(async move {
+                    let _ = crate::app::owner_security::mesh_sign::change_mesh_note(|note| {
+                        note.wanted.retain(|w| w.machine.as_ref() != Some(&machine));
+                    });
+                })
+                .detach();
             c.notice = Some(format!("Removed {} from this computer.", remove.name));
             c.removal = None;
             c.stale = true;

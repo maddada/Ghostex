@@ -267,7 +267,7 @@ pub const STILL_ASKS: &[(SensitiveAction, AsksWhen, &str)] = &[
     (
         SensitiveAction::MeshChange,
         AsksWhen::Always,
-        "A phone asking to change your mesh or a computer’s Agent access",
+        "A phone asking to change your computers or a computer’s Agent access",
     ),
     /*
     CDXC:CloudBoxes 2026-12-25 DECISION:
@@ -410,6 +410,10 @@ pub struct ApprovalRequest {
     /// holds its card back until then. It says nothing about who may approve. Older apps ignore it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phone_answers_until_ms: Option<u64>,
+    /// The id of the pairing key a computer asks to connect with, so the app knows that computer
+    /// again when it connects back. Older apps ignore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asking_key: Option<String>,
 }
 
 /// An app that words a server link's ask as one ("Let B link its agents with A?") says so when it

@@ -1025,6 +1025,7 @@ wrap_keyboard_handler! {
             if event.type_ != KeyEventType::RAWKEYDOWN && event.type_ != KeyEventType::KEYDOWN {
                 return 0;
             }
+            crate::app::gx_store::client_presence::note_key();
             let control = cef::sys::cef_event_flags_t::EVENTFLAG_CONTROL_DOWN.0 as u32;
             let command = cef::sys::cef_event_flags_t::EVENTFLAG_COMMAND_DOWN.0 as u32;
             let alt = cef::sys::cef_event_flags_t::EVENTFLAG_ALT_DOWN.0 as u32;

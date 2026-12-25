@@ -436,7 +436,7 @@ pub(crate) fn import_source_logo(p: &ModalPalette, source: &str, size: f32) -> A
 
 /// The checkbox of a project row: a neutral fill, never the accent, and never a near-black fill
 /// on glass (the go-back dialog's).
-fn checkbox(p: &ModalPalette, checked: bool) -> AnyElement {
+pub(super) fn checkbox(p: &ModalPalette, checked: bool) -> AnyElement {
     let fill = if p.light {
         gpui::rgb(0x5c5c5c)
     } else {

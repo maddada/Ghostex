@@ -131,6 +131,9 @@ pub struct QuickAccessData {
     /// The connected computers whose screen can be opened, by name.
     pub remote_screens: Vec<QuickAccessRemoteScreen>,
     pub platform: HotkeyPlatformWire,
+    /// Hotkeys (by action id) whose key does nothing on this host: their Commands rows show none
+    /// (the browser, apps/gpui-web/src/app/web_host/hotkeys.rs).
+    pub dead_hotkeys: std::collections::BTreeSet<String>,
     /// The host is the desktop app, which can check for updates, restart and quit.
     pub app_lifecycle: bool,
     /// The focused session is a Native chat, which offers no Sleep or Wake
