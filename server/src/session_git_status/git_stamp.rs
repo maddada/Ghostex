@@ -10,7 +10,7 @@ use std::hash::{Hash, Hasher};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock, RwLock};
-use std::time::{Duration, Instant, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::DefaultBranch;
 
@@ -36,25 +36,54 @@ const MAX_FACT_CACHE_ENTRIES: usize = 512;
 const MAX_COMMIT_GRAPH_CACHE_ENTRIES: usize = 1024;
 const MAX_INVALIDATION_ENTRIES: usize = 2048;
 
+/// How long a worktree known to overflow the bounded BFS walk uses the cheap top-level +
+/// known-dirty-paths overflow fingerprint before re-checking whether it shrank under the cap.
+const OVERFLOW_WORKTREE_RECHECK_TTL: Duration = Duration::from_secs(5 * 60);
+
+/// Minimum age before `PreReadStamp::started_at` required for a newly-discovered dirty path on a
+/// partial-walk (`!walked_all`) worktree to be considered quiescent (not edited concurrently with
+/// the Git read). Covers 1-second filesystem timestamp granularity with margin.
+const NEW_PATH_QUIESCENCE_MARGIN: Duration = Duration::from_secs(2);
+
 /// Standard build/dependency/cache directory names skipped during the bounded worktree walk so
 /// compiler/package-manager writes do not churn stamps on untouched source trees.
 const SKIPPED_WALK_DIRS: &[&str] = &[
     ".git",
+    ".dependencies",
     "target",
     "node_modules",
+    "vendor",
+    "Pods",
     "dist",
     "build",
     "out",
     ".next",
     ".nuxt",
+    ".svelte-kit",
+    ".astro",
+    ".output",
+    ".expo",
     ".turbo",
     ".cache",
+    ".parcel-cache",
     ".build",
+    ".angular",
+    ".dart_tool",
+    ".pnpm-store",
+    ".yarn",
     "coverage",
     "DerivedData",
     ".gradle",
     ".venv",
+    "venv",
     "__pycache__",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".tox",
+    ".nox",
+    ".terraform",
+    "CMakeFiles",
     ".zig-cache",
     "zig-out",
     ".vite",
@@ -136,6 +165,9 @@ pub(crate) struct PreReadStamp {
     pub stamp: RepoStamp,
     pub invalidation_gen: u64,
     pub watched_paths: Vec<String>,
+    /// Wall-clock time captured immediately before the Git read, used to verify newly-discovered
+    /// paths on partial-walk worktrees were quiescent before the read started.
+    pub started_at: SystemTime,
 }
 
 fn path_contains_dot_git_component(path: &Path) -> bool {
@@ -559,23 +591,171 @@ pub(crate) fn compute_git_meta_stamp(layout: &RepoLayout) -> u64 {
     hasher.finish()
 }
 
+fn overflowed_worktrees() -> &'static Mutex<HashMap<PathBuf, Instant>> {
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, Instant>>> = OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+fn is_recently_overflowed(worktree_root: &Path) -> bool {
+    overflowed_worktrees().lock().is_ok_and(|map| {
+        map.get(worktree_root)
+            .is_some_and(|at| at.elapsed() < OVERFLOW_WORKTREE_RECHECK_TTL)
+    })
+}
+
+fn mark_worktree_overflowed(worktree_root: &Path) {
+    let Ok(mut map) = overflowed_worktrees().lock() else {
+        return;
+    };
+    let now = Instant::now();
+    if map.len() >= MAX_FACT_CACHE_ENTRIES && !map.contains_key(worktree_root) {
+        map.retain(|_, at| now.duration_since(*at) < OVERFLOW_WORKTREE_RECHECK_TTL);
+        if map.len() >= MAX_FACT_CACHE_ENTRIES {
+            map.clear();
+        }
+    }
+    map.insert(worktree_root.to_path_buf(), now);
+}
+
+fn clear_worktree_overflowed(worktree_root: &Path) {
+    if let Ok(mut map) = overflowed_worktrees().lock() {
+        map.remove(worktree_root);
+    }
+}
+
+fn hash_extra_watch_paths(
+    hasher: &mut std::collections::hash_map::DefaultHasher,
+    layout: &RepoLayout,
+    extra_watch_paths: &[String],
+) {
+    // Stat known dirty paths (and their immediate parent directories) so edits to already-dirty
+    // files at any depth invalidate immediately even on large monorepos.
+    let mut seen_parents: HashSet<PathBuf> = HashSet::new();
+    for rel in extra_watch_paths.iter().take(MAX_TRACKED_DIRTY_PATHS) {
+        let full_path = layout.worktree_root.join(rel);
+        rel.hash(hasher);
+        hash_path_meta(hasher, &full_path);
+        if let Some(parent) = full_path.parent() {
+            if parent != layout.worktree_root && seen_parents.insert(parent.to_path_buf()) {
+                hash_path_meta(hasher, parent);
+            }
+        }
+    }
+}
+
 /// Computes both the `.git` metadata stamp and a bounded worktree stamp (plus known dirty paths).
+///
+/// Small repositories (<= `MAX_WORKTREE_STAT_ENTRIES` entries) are walked in full. Large
+/// repositories that exceed the walk cap fall back to a canonical shallow fingerprint (`git_meta`
+/// + root dir + `.gitignore` + sorted top-level entries + `extra_watch_paths`) and remember their
+/// overflow status for `OVERFLOW_WORKTREE_RECHECK_TTL` so repeated polls avoid burning hundreds
+/// of syscalls walking subdirectories that always overflow — while still producing the exact same
+/// deterministic fingerprint on the overflowing pass and every subsequent fast-path pass.
 pub(crate) fn compute_repo_stamp(layout: &RepoLayout, extra_watch_paths: &[String]) -> RepoStamp {
+    const STAMP_MODE_COMPLETE: u8 = 1;
+    const STAMP_MODE_OVERFLOW: u8 = 2;
+
     let git_meta = compute_git_meta_stamp(layout);
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    git_meta.hash(&mut hasher);
+    let mut base_hasher = std::collections::hash_map::DefaultHasher::new();
+    git_meta.hash(&mut base_hasher);
 
-    hash_path_meta(&mut hasher, &layout.worktree_root);
-    hash_path_meta(&mut hasher, &layout.worktree_root.join(".gitignore"));
+    hash_path_meta(&mut base_hasher, &layout.worktree_root);
+    hash_path_meta(&mut base_hasher, &layout.worktree_root.join(".gitignore"));
 
-    // Bounded breadth-first walk of the worktree skipping `.git` and common build directories.
-    // Directory enumeration is bounded before collecting or sorting so flat directories with
-    // tens of thousands of entries abort immediately without hashing an order-dependent sample.
-    let mut queue = VecDeque::new();
-    queue.push_back(layout.worktree_root.clone());
     let mut visited = 0usize;
     let mut raw_seen = 0usize;
     let mut walked_all = true;
+    let mut queue = VecDeque::new();
+
+    // Level 0 (the worktree root itself) is always hashed into `base_hasher` when it fits within
+    // the enumeration cap so both small and overflowing repos detect top-level additions/removals
+    // immediately.
+    let mut root_overflowed = false;
+    match std::fs::read_dir(&layout.worktree_root) {
+        Ok(read_dir) => {
+            let mut root_entries = Vec::new();
+            for entry_res in read_dir {
+                raw_seen += 1;
+                if raw_seen > MAX_WORKTREE_ENUM_ENTRIES {
+                    walked_all = false;
+                    root_overflowed = true;
+                    break;
+                }
+                let Ok(entry) = entry_res else {
+                    walked_all = false;
+                    continue;
+                };
+                let file_name = entry.file_name();
+                if let Some(name) = file_name.to_str() {
+                    if name == ".git" {
+                        continue;
+                    }
+                    if SKIPPED_WALK_DIRS.contains(&name)
+                        && entry.file_type().is_ok_and(|kind| kind.is_dir())
+                    {
+                        walked_all = false;
+                        continue;
+                    }
+                }
+                if root_entries.len() >= MAX_WORKTREE_STAT_ENTRIES {
+                    walked_all = false;
+                    root_overflowed = true;
+                    break;
+                }
+                root_entries.push(entry);
+            }
+            if !root_overflowed {
+                root_entries.sort_by_key(|entry| entry.file_name());
+                root_entries.len().hash(&mut base_hasher);
+                for entry in root_entries {
+                    visited += 1;
+                    let file_name = entry.file_name();
+                    let path = entry.path();
+                    file_name.hash(&mut base_hasher);
+                    match std::fs::symlink_metadata(&path) {
+                        Ok(meta) => {
+                            hash_metadata(&mut base_hasher, &meta);
+                            if meta.is_dir() {
+                                queue.push_back(path);
+                            }
+                        }
+                        Err(_) => false.hash(&mut base_hasher),
+                    }
+                }
+            }
+        }
+        Err(_) => {
+            walked_all = false;
+        }
+    }
+
+    if root_overflowed {
+        mark_worktree_overflowed(&layout.worktree_root);
+        STAMP_MODE_OVERFLOW.hash(&mut base_hasher);
+        hash_extra_watch_paths(&mut base_hasher, layout, extra_watch_paths);
+        return RepoStamp {
+            git_meta,
+            full: base_hasher.finish(),
+            walked_all: false,
+        };
+    }
+
+    // Fast path for worktrees already known to exceed the BFS cap: skip subdirectory traversal
+    // completely and emit the exact same canonical overflow fingerprint.
+    if !queue.is_empty() && is_recently_overflowed(&layout.worktree_root) {
+        STAMP_MODE_OVERFLOW.hash(&mut base_hasher);
+        hash_extra_watch_paths(&mut base_hasher, layout, extra_watch_paths);
+        return RepoStamp {
+            git_meta,
+            full: base_hasher.finish(),
+            walked_all: false,
+        };
+    }
+
+    // Bounded breadth-first walk of subdirectories into a cloned hasher so an overflow cleanly
+    // falls back to `base_hasher` (matching the fast path bit-for-bit).
+    let mut full_hasher = base_hasher.clone();
+    let mut overflowed = false;
     while let Some(dir) = queue.pop_front() {
         let Ok(read_dir) = std::fs::read_dir(&dir) else {
             walked_all = false;
@@ -615,45 +795,45 @@ pub(crate) fn compute_repo_stamp(layout: &RepoLayout, extra_watch_paths: &[Strin
             entries.push(entry);
         }
         if dir_overflowed {
-            false.hash(&mut hasher);
+            overflowed = true;
             break;
         }
         entries.sort_by_key(|entry| entry.file_name());
-        entries.len().hash(&mut hasher);
+        entries.len().hash(&mut full_hasher);
         for entry in entries {
             visited += 1;
             let file_name = entry.file_name();
             let path = entry.path();
-            file_name.hash(&mut hasher);
+            file_name.hash(&mut full_hasher);
             match std::fs::symlink_metadata(&path) {
                 Ok(meta) => {
-                    hash_metadata(&mut hasher, &meta);
+                    hash_metadata(&mut full_hasher, &meta);
                     if meta.is_dir() {
                         queue.push_back(path);
                     }
                 }
-                Err(_) => false.hash(&mut hasher),
+                Err(_) => false.hash(&mut full_hasher),
             }
         }
     }
 
-    // Stat known dirty paths (and their immediate parent directories) so edits to already-dirty
-    // files at any depth invalidate immediately even on large monorepos.
-    let mut seen_parents: HashSet<PathBuf> = HashSet::new();
-    for rel in extra_watch_paths.iter().take(MAX_TRACKED_DIRTY_PATHS) {
-        let full_path = layout.worktree_root.join(rel);
-        rel.hash(&mut hasher);
-        hash_path_meta(&mut hasher, &full_path);
-        if let Some(parent) = full_path.parent() {
-            if parent != layout.worktree_root && seen_parents.insert(parent.to_path_buf()) {
-                hash_path_meta(&mut hasher, parent);
-            }
-        }
+    if overflowed {
+        mark_worktree_overflowed(&layout.worktree_root);
+        STAMP_MODE_OVERFLOW.hash(&mut base_hasher);
+        hash_extra_watch_paths(&mut base_hasher, layout, extra_watch_paths);
+        return RepoStamp {
+            git_meta,
+            full: base_hasher.finish(),
+            walked_all: false,
+        };
     }
 
+    clear_worktree_overflowed(&layout.worktree_root);
+    STAMP_MODE_COMPLETE.hash(&mut full_hasher);
+    hash_extra_watch_paths(&mut full_hasher, layout, extra_watch_paths);
     RepoStamp {
         git_meta,
-        full: hasher.finish(),
+        full: full_hasher.finish(),
         walked_all,
     }
 }
@@ -673,19 +853,78 @@ pub(crate) fn capture_pre_read_stamp_with_paths(
     watched_paths.sort();
     watched_paths.dedup();
     watched_paths.truncate(MAX_TRACKED_DIRTY_PATHS);
+    let started_at = SystemTime::now();
     let invalidation_gen = invalidation_generation(layout);
     let stamp = compute_repo_stamp(layout, &watched_paths);
     PreReadStamp {
         stamp,
         invalidation_gen,
         watched_paths,
+        started_at,
+    }
+}
+
+fn metadata_quiescent_before(meta: &std::fs::Metadata, cutoff: SystemTime) -> bool {
+    let Ok(mtime) = meta.modified() else {
+        return false;
+    };
+    if mtime >= cutoff {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let Ok(secs) = u64::try_from(meta.ctime()) else {
+            return false;
+        };
+        let Ok(nanos) = u32::try_from(meta.ctime_nsec()) else {
+            return false;
+        };
+        let Some(ctime) = UNIX_EPOCH.checked_add(Duration::new(secs, nanos)) else {
+            return false;
+        };
+        if ctime >= cutoff {
+            return false;
+        }
+    }
+    true
+}
+
+/// Whether `rel` (or its nearest existing ancestor directory for a deleted path) was last modified
+/// strictly before `started_at - NEW_PATH_QUIESCENCE_MARGIN`, proving it did not change while the
+/// Git read was in flight.
+fn path_quiescent_before(layout: &RepoLayout, rel: &str, started_at: SystemTime) -> bool {
+    let Some(cutoff) = started_at.checked_sub(NEW_PATH_QUIESCENCE_MARGIN) else {
+        return false;
+    };
+    let full_path = layout.worktree_root.join(rel);
+    match std::fs::symlink_metadata(&full_path) {
+        Ok(meta) => metadata_quiescent_before(&meta, cutoff),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            let mut ancestor = full_path.parent();
+            while let Some(dir) = ancestor {
+                if !dir.starts_with(&layout.worktree_root) {
+                    return false;
+                }
+                match std::fs::symlink_metadata(dir) {
+                    Ok(meta) => return metadata_quiescent_before(&meta, cutoff),
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                        ancestor = dir.parent();
+                    }
+                    Err(_) => return false,
+                }
+            }
+            false
+        }
+        Err(_) => false,
     }
 }
 
 /// Validates that neither the invalidation generation nor any filesystem state observed in `pre`
 /// changed while a Git read ran. Returns `Some((validated_stamp, watched_paths))` safe to pair
 /// with the read's answer, or `None` if an edit or invalidation overlapped the read (or an
-/// unmonitored deep path became dirty, in which case its path hint is remembered for next time).
+/// unmonitored deep path was modified concurrently, in which case its path hint is remembered for
+/// next time).
 pub(crate) fn validate_post_read_stamp(
     layout: &RepoLayout,
     pre: &PreReadStamp,
@@ -708,9 +947,9 @@ pub(crate) fn validate_post_read_stamp(
         return Some((pre.stamp, next_paths));
     }
     let all_covered = pre.stamp.walked_all
-        || next_paths
-            .iter()
-            .all(|path| pre.watched_paths.contains(path));
+        || next_paths.iter().all(|path| {
+            pre.watched_paths.contains(path) || path_quiescent_before(layout, path, pre.started_at)
+        });
     if !all_covered {
         remember_dirty_path_hints(&layout.worktree_root, next_paths);
         return None;
@@ -872,28 +1111,54 @@ fn dirty_path_hints() -> &'static Mutex<HashMap<PathBuf, Vec<String>>> {
 
 /// Remembers observed dirty relative paths for `worktree_root` so future pre-read stamps monitor
 /// already-dirty files at any directory depth even on large repositories.
+///
+/// Merges new paths ahead of previously remembered hints rather than clearing on empty lists:
+/// `project_git_state` (`diff HEAD`) reports an empty dirty list on a clean feature branch while
+/// `session_git_status` (`diff <merge-base>`) watches the branch's committed files, so clearing on
+/// empty would thrash both caches on every poll.
 pub(crate) fn remember_dirty_path_hints(worktree_root: &Path, mut paths: Vec<String>) {
     paths.sort();
     paths.dedup();
     paths.truncate(MAX_TRACKED_DIRTY_PATHS);
+    if paths.is_empty() {
+        return;
+    }
     let Ok(mut hints) = dirty_path_hints().lock() else {
         return;
     };
-    if paths.is_empty() {
-        hints.remove(worktree_root);
-        return;
-    }
     if hints.len() >= MAX_FACT_CACHE_ENTRIES && !hints.contains_key(worktree_root) {
         hints.clear();
     }
-    hints.insert(worktree_root.to_path_buf(), paths);
+    let mut merged = Vec::with_capacity(MAX_TRACKED_DIRTY_PATHS);
+    let mut seen: HashSet<String> = HashSet::new();
+    for path in paths {
+        if merged.len() >= MAX_TRACKED_DIRTY_PATHS {
+            break;
+        }
+        if seen.insert(path.clone()) {
+            merged.push(path);
+        }
+    }
+    if let Some(existing) = hints.get(worktree_root) {
+        for path in existing {
+            if merged.len() >= MAX_TRACKED_DIRTY_PATHS {
+                break;
+            }
+            if seen.insert(path.clone()) {
+                merged.push(path.clone());
+            }
+        }
+    }
+    merged.sort();
+    hints.insert(worktree_root.to_path_buf(), merged);
 }
 
 /// Records the latest observed tracked-clean / `diff --numstat HEAD` / dirty-paths facts for a
 /// canonical worktree so `project_git_state` and `session_git_status` can reuse them without
-/// spawning duplicate `git diff` subprocesses. Only publishes a reusable fact when the pre/post
-/// stamp check proves nothing changed during the read AND the stamp covered the entire worktree
-/// (`walked_all && paths_complete`).
+/// spawning duplicate `git diff` subprocesses. On macOS/Windows (where OS folder watchers trigger
+/// re-reads on deep edits), only complete-walk facts (`walked_all && paths_complete`) are shared;
+/// on Linux (stat-stamp gated with adaptive backoff), verified `paths_complete` facts are also
+/// shared across caches for idle worktrees so large monorepos do not double-spawn `git diff`.
 pub(crate) fn record_worktree_tracked_fact(
     layout: &RepoLayout,
     pre: &PreReadStamp,
@@ -908,7 +1173,12 @@ pub(crate) fn record_worktree_tracked_fact(
     else {
         return;
     };
+    #[cfg(any(windows, target_os = "macos"))]
     if !validated_stamp.walked_all || !paths_complete {
+        return;
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    if !paths_complete {
         return;
     }
     let Ok(mut cache) = worktree_facts().lock() else {
@@ -925,7 +1195,7 @@ pub(crate) fn record_worktree_tracked_fact(
         layout.worktree_root.clone(),
         WorktreeTrackedFact {
             stamp: validated_stamp.full,
-            walked_all: true,
+            walked_all: validated_stamp.walked_all,
             paths_complete: true,
             invalidation_gen: pre.invalidation_gen,
             head_oid,
@@ -937,8 +1207,10 @@ pub(crate) fn record_worktree_tracked_fact(
     );
 }
 
-/// Looks up a previously recorded tracked fact for `layout`, verifying complete worktree coverage,
-/// `invalidation_gen`, freshness (`max_age`), and that the current complete worktree stamp matches.
+/// Looks up a previously recorded tracked fact for `layout`, verifying `invalidation_gen`,
+/// freshness (`max_age`), and that the current worktree stamp matches. On macOS/Windows requires
+/// `walked_all`; on Linux allows verified partial-walk facts (capped tightly while a session is
+/// actively working) so idle large worktrees share `diff --numstat` results across caches.
 pub(crate) fn lookup_worktree_tracked_fact(
     layout: &RepoLayout,
     invalidation_gen: u64,
@@ -949,15 +1221,27 @@ pub(crate) fn lookup_worktree_tracked_fact(
         .ok()?
         .get(&layout.worktree_root)?
         .clone();
-    if !fact.walked_all
+    #[cfg(any(windows, target_os = "macos"))]
+    let require_walked_all = true;
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let require_walked_all = false;
+    if (require_walked_all && !fact.walked_all)
         || !fact.paths_complete
         || fact.invalidation_gen != invalidation_gen
-        || fact.observed_at.elapsed() >= max_age
     {
         return None;
     }
+    let effective_max_age = if !fact.walked_all && repo_has_working_session(&layout.worktree_root) {
+        max_age.min(Duration::from_secs(10))
+    } else {
+        max_age
+    };
+    if fact.observed_at.elapsed() >= effective_max_age {
+        return None;
+    }
     let current = compute_repo_stamp(layout, &fact.dirty_paths);
-    (current.walked_all && current.full == fact.stamp).then_some(fact)
+    let coverage_ok = !require_walked_all || current.walked_all;
+    (coverage_ok && current.full == fact.stamp).then_some(fact)
 }
 
 /// Returns previously observed dirty relative paths for `worktree_root` so stamp checks watch
