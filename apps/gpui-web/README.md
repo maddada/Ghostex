@@ -117,7 +117,7 @@ All are no-ops for native builds; `cargo check --bins` of the desktop crate pass
 
 - Child windows show a dark pixel at their rounded corners.
 - The chat's native file pickers, attachments from disk and Save as Markdown have no browser implementation yet (they compile and fail softly). Pasting an image works; pasting a copied FILE does not.
-- Colour emoji draw as a missing glyph; SVGs with `color(display-p3 ...)` fills fall back to black in resvg.
+- SVGs with `color(display-p3 ...)` fills fall back to black in resvg.
 - The terminal has no context menu, and Cmd+C / Cmd+V go through gpui_web's clipboard, which cannot read outside a paste event.
 - A terminal attached here is a visible zmx client with its own grid, so a desktop pane showing the same session reflows while both are open.
 - Settings are saved through gxserver (`updateSettingsPatch`, see `web_host/settings.rs`); the page reads this computer's settings from gxserver (`/api/readSharedSettings`) when its event stream opens and again on each `sharedSettingsChanged` frame (gxserver checks the settings file every second), so a change made in the app's Settings or with `ghostex settings set` reaches the page within about two seconds (`app/gx_store/shared_settings_sync.rs`). A test can lay values over them with `?settings=<url-encoded JSON object>` (for example `{"sessionChatTheme":"light","markedHandovers":"all","markedHandoversStyle":"badge"}`), which `lib.rs` installs before the app starts; those, and what the page changes itself (a zoom chord), stay on top of every later read until the page reloads. The Open In targets stay empty.
