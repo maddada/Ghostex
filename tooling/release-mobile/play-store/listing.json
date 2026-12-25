@@ -1,9 +1,9 @@
 {
   "locale": "en-US",
   "packageName": "io.ghostex",
-  "versionName": "11.0.0",
+  "versionName": "14.1.0",
   "name": "Ghostex: AI Coding Agents",
-  "shortDescription": "Follow your coding agents, answer them, and open their terminal.",
+  "shortDescription": "Follow and answer the AI coding agents that run on your own computer.",
   "privacyPolicyUrl": "https://ghostex.dev/privacy-policy",
   "supportUrl": "https://ghostex.dev/support",
   "marketingUrl": "https://ghostex.dev",

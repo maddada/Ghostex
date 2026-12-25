@@ -1,0 +1,60 @@
+{
+  "feature": {
+    "file": "02-question.png",
+    "crop": [30, 860, 1050, 1850],
+    "width": 440,
+    "top": 128,
+    "headline": ["Your computer's", "AI coding agents,", "on your phone"],
+    "subline": ["Follow and answer them."]
+  },
+  "phone": [
+    {
+      "file": "01-chats.png",
+      "headline": "See what every agent is doing",
+      "subline": "Your projects and chats, live from your computer",
+      "alt": "A list of three projects with their chats. Coloured dots show which chats are working, finished or waiting for an answer."
+    },
+    {
+      "file": "02-question.png",
+      "headline": "Answer its questions",
+      "subline": "Pick an answer, or type your own",
+      "alt": "A chat where the agent asks which map to use on a page, with three answers to pick from and a box to type another answer."
+    },
+    {
+      "file": "03-reply.png",
+      "headline": "Read what it did, and reply",
+      "subline": "The whole chat, on your phone",
+      "alt": "A chat where the agent says the shopping list works, lists what it does, and asks if the list should be sorted."
+    },
+    {
+      "file": "04-allow.png",
+      "headline": "Allow or refuse a step",
+      "subline": "See the command before it runs",
+      "alt": "A card says the agent wants to run a command. It shows the command and two buttons, Allow and Deny."
+    },
+    {
+      "file": "05-web-page.png",
+      "headline": "Open the site you are building",
+      "subline": "Straight from your computer",
+      "alt": "A recipe website that runs on the computer, open inside the phone app, with a Cook and an Add to list button."
+    },
+    {
+      "file": "06-changes.png",
+      "headline": "See what changed",
+      "subline": "File by file, with new lines in green",
+      "alt": "A list of code changes in two files of a recipe project. The new lines are green."
+    },
+    {
+      "file": "07-terminal.png",
+      "headline": "Use a real terminal",
+      "subline": "With the keys a phone keyboard leaves out",
+      "alt": "A terminal on the computer shows that six tests passed. Extra keys such as Esc, Tab and Ctrl sit above the phone keyboard."
+    },
+    {
+      "file": "08-connect.png",
+      "headline": "Connect by scanning a code",
+      "subline": "Works with Ghostex on your computer",
+      "alt": "The first screen of the app, with buttons to scan the code shown on the computer or to try a demo."
+    }
+  ]
+}
