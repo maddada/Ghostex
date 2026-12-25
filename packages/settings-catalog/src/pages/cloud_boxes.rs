@@ -56,6 +56,7 @@ pub(crate) fn cloud_providers() -> Section {
             row("cloudBoxesInstabox", "Instabox", "Connect your Instabox.sh account in the browser, or paste an API key. Boxes run on your account and bill to it."),
             row("cloudBoxesAgent37", "Agent 37", "Paste an API key from your Agent 37 dashboard. Agent 37 bills for running time and disk space."),
             row("cloudBoxesBoat", "Boat", "Connect your Boat.dev account: Ghostex asks for your email, opens Boat's page and shows a 6-digit code to type there. Or paste an API key."),
+            row("agentboxStatus", "AgentBox", "A free, open-source command that makes boxes in Docker on this computer or on your own server, with no account. Install it here, see its version and whether Docker is running, and run its check."),
         ],
     )
 }
@@ -116,7 +117,6 @@ pub(crate) fn overview() -> Section {
         "overview",
         "More providers (agentbox)",
         vec![
-            row("agentboxStatus", "agentbox", "Install agentbox, the free open-source command line tool Ghostex uses to run agent sessions in boxes, see its version and whether Docker is running, and run its check."),
             row("agentboxSetUpForMe", "Set it up for me", "Start an agent that installs agentbox, asks which clouds you want, creates the API tokens in your browser, and signs Claude and Codex in for boxes."),
             row("agentboxWhatIsABox", "What is a box?", "A box is an isolated copy of your project where an agent works without touching this computer. Your agent's settings, skills and Codex sign-in go with it, and its web app opens on this computer."),
         ],
