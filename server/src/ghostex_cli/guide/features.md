@@ -9281,6 +9281,14 @@ agents, a connection from either side is enough.
   it's back. A computer without Tailscale needs a newer
   Ghostex on each computer it should reach. It sets itself up the first time, which can take a few
   minutes. Phones are not part of this switch.
+  **Your phone on all of them**: a phone paired with one of your computers can use the others too,
+  without pairing with each. The card you approve for a new phone names them, so one Approve is
+  enough, also for computers you add later. A phone you paired before asks "Use all your computers
+  from this phone?" once; tap Use them all and approve it on the computer. Later it is on the phone
+  under the computer's page > Your computers. The phone reaches them over Tailscale, or over Easy
+  Connect where that is on for phones. A Windows computer may ask for one click there first. Remove
+  the phone in Settings > Devices on any computer and it is out on all of them. This needs the newest
+  Ghostex on the computers and the phone.
   Computers connect directly when they can; when two can't, the main computer
   passes their encrypted traffic on and can't read it. When it is off, the
   others go on, and Ghostex offers Use this one. Changing it disconnects nobody.

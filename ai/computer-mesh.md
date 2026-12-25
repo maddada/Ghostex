@@ -75,6 +75,19 @@ The user's decision (2026-12-26): Easy Connect takes over by itself, with a swit
 - **A computer without Tailscale** has an address in its records that Tailscale never gives out (`stand_in_address`). When it gets Tailscale later, its door says where.
 - The app waits for both doors before it brings such a computer in, and says "still being set up" while a helper is downloaded or, on a Mac, built. A group that had the switch off comes over only with a click on a screen that showed the switch.
 
+## Phones that use all of them
+
+The user's decision (2026-12-26): "i want my phone to access all the machines without needing to pair with each machine. just pairing with one of those in the mesh should be enough", and "Yes, one approval for all" (`packages/pair-route/src/phones.rs`, `mesh/phones.rs`, `mesh/phone_rows.rs`, `mesh/phone_page.rs`, `server/src/remote_access/mesh_phones.rs`, the app's `device_checks/mesh_phones.rs`, the phone's `src/machines/groupComputers.ts`).
+
+- **The phone's card** is signed with its device key: its name, the SSH key it uses on computers it didn't pair with itself, its Easy Connect key and the key it approves with. It shows the card to a computer it is paired with (`/api/computerPhones`).
+- **Letting it in** is signed by an owner's app for that very card, never by a gxserver. It travels with the check-ins in a part older copies skip, beside the doors, and is saved in `pairing/computer-phones.json`.
+- **One approval.** The card of a new pairing also names the other computers. Right after its Approve the phone asks to use them (`meshChange`, kind `phone`), and the app signs that without a second card for that key and those computers only. In every other case (a phone paired earlier, one approved somewhere else, computers that came in meanwhile) the ask gets a card with a PIN.
+- **Each computer follows the list** by itself: it makes a pairing with an id that starts with `mesh-`, what an approved pairing writes, and says how the phone gets there (Tailscale address, SSH port, its Easy Connect for phones when that is on). The phone gets its token there with its device key. A computer that joins later does the same.
+- **Out is out everywhere.** Remove on any computer ends it on all, also a pairing it had with one of them alone. Taking a computer out also takes out the phones it let in; the dialog names them. A phone comes back with a new approval.
+- A computer whose Agent access is off, or that is out, takes no phone this way. What it paired with itself stays.
+- **Windows** may keep the keys behind an administrator prompt. Then the phone waits for one click on that computer, and so does the key of a phone that is out; a card there says so.
+- Easy Connect for phones stays opt-in on each computer, and the way a phone goes stays the person's choice on the phone. Computers still get no login on each other.
+
 ## Offline
 
 - Computers that connect directly carry on while the hub, or any other computer, is off.
