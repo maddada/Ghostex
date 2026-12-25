@@ -275,7 +275,7 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         if self.wants_strip_project() {
-            return self.in_strip_project(Some(resolved.project_id.clone()), |this| {
+            return self.in_project_of_strip(resolved.project_id.clone(), cx, |this, cx| {
                 this.open_resolved_project_file(
                     resolved,
                     line,

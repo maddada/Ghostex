@@ -75,7 +75,6 @@ mod switch;
 mod tabs;
 mod terminal_pane;
 mod terminals;
-mod top_row;
 mod view_menu;
 mod view_pages;
 mod view_pane;

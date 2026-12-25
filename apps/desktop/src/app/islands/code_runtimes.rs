@@ -113,6 +113,11 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// VS Code pages that waited in Classic for their panes went to sleep, so their servers may go.
+    pub(crate) fn stop_code_runtimes_without_pages(&mut self, cx: &mut Context<Self>) {
+        self.stop_code_runtimes_but_of(Vec::new(), cx);
+    }
+
     /// Stops the servers nothing needs: no page of a pane, no page of Classic, and no project of
     /// `open`.
     pub(super) fn stop_code_runtimes_but_of(&mut self, open: Vec<String>, cx: &mut Context<Self>) {
@@ -131,7 +136,8 @@ impl GhostexGpuiApp {
         let classics = self.project_workarea_runtime_cef_surfaces.keys();
         let classics = classics.copied().any(|slot| slot.is_code_editor());
         let current = &self.source_code_server_runtime;
-        if self.islands_on()
+        // In Classic, VS Code on screen may still be starting, without a page.
+        if (self.islands_on() || self.active_mode != TitlebarMode::Source)
             && !current.is_unused()
             && !needs(current)
             && !classics

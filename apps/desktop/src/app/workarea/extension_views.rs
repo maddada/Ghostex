@@ -353,7 +353,7 @@ impl GhostexGpuiApp {
                         this.in_view_scope(pane.as_ref(), |this| {
                             this.handle_extension_bridge_event(
                                 event,
-                                this.extension_surface_context(GpuiExtensionPlacement::View),
+                                this.extension_view_context(),
                                 responder,
                                 Some(close_handler),
                                 cx,

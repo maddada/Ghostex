@@ -20,6 +20,7 @@ pub(crate) use create::{box_agent_family, prepare_box_launch};
 pub(crate) use first_prompt::claim_launch_prompt_echo;
 pub(crate) use input_ready::{is_agentbox_session_by_ids, wait_for_box_agent_input};
 pub(crate) use lifecycle::stop_session_box_in_background;
+pub(crate) use location::cloud_boxes_enabled;
 pub(crate) use location::{
     provider_label, requested_agentbox_provider, run_location_from_cli, AGENTBOX_AGENTS,
 };

@@ -1,13 +1,11 @@
-//! The project Flow's views (Files, Changes, Project Board, Automate) and its top row (Start, Open,
-//! Commit) are about.
+//! The project Flow's views (Files, Changes, Project Board, Automate), Start, Open and Commit are
+//! about.
 
-use ghostex_gx_core::computer_short_names::computer_short_name;
 use ghostex_gx_core::{ProjectKey, SessionKey, project_context_payload, quick_projectless_payload};
 use ghostex_islands_core::{ContentId, Lane};
 use gpui::{App, Context};
 
 use crate::GhostexGpuiApp;
-use crate::app::connect_computer_lifecycle::saved_machine_name;
 use crate::app::helpers::{
     gpui_active_project_id_from_snapshot, gpui_project_snapshot_from_sidebar_contract_value,
 };
@@ -63,7 +61,7 @@ impl GhostexGpuiApp {
     }
 
     /// Makes the strip be about `project`: goes to its strip and there to a chat or terminal of it,
-    /// the one used last if it is one. Returns whether the views and the top row are about it now.
+    /// the one used last if it is one. Returns whether the views are about it now.
     pub(crate) fn islands_focus_project(
         &mut self,
         project: &ProjectKey,
@@ -115,7 +113,7 @@ impl GhostexGpuiApp {
         gpui_project_snapshot_from_sidebar_contract_value(&payload).ok()
     }
 
-    /// The project the strip in view works in, which is the one the top row names.
+    /// The project the strip in view works in, which is the one its views show.
     pub(crate) fn islands_project_in_view(&self, cx: &App) -> Option<ProjectKey> {
         let stage = self.islands.stage.as_ref()?.read(cx);
         self.islands_lane_project(stage.scene.lanes.current()?)
@@ -125,23 +123,6 @@ impl GhostexGpuiApp {
         let list = self.gx_store_flow_list()?;
         let lane = list.lane(self.islands.lanes.flow(lane.id)?)?;
         self.gx_store_flow_lane_project(lane)
-    }
-
-    /// The project of the sidebar the top row names, which is the one its buttons work in. None in
-    /// the strips without one.
-    pub(super) fn islands_row_project(&self) -> Option<&GpuiProjectSnapshot> {
-        let project = ProjectKey::parse_workspace_project_id(self.view_project_id()?)?;
-        self.view_project_snapshot()
-            .filter(|_| self.gx_store_is_project(&project))
-    }
-
-    /// What the computer of that project is called, when it is not this one.
-    pub(super) fn islands_row_computer(&self) -> Option<String> {
-        let project = ProjectKey::parse_workspace_project_id(self.view_project_id()?)?;
-        let machine = project.machine.remote_id()?;
-        let picked = crate::app::gx_store::computer_picked_short_name(machine);
-        let name = saved_machine_name(machine);
-        Some(computer_short_name(&name, picked.as_deref()))
     }
 
     /// The project of the chat or terminal the user is in or was in last in this strip, else of the

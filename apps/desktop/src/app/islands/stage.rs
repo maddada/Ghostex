@@ -13,7 +13,7 @@ use ghostex_islands_core::{
 };
 use gpui::{
     Bounds, Context, EventEmitter, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, Point, Render, SharedString, Styled as _, Window, div,
+    Pixels, Point, Render, SharedString, Styled as _, Task, Window, div,
 };
 
 use super::body::Body;
@@ -83,6 +83,9 @@ pub(crate) struct OtherViewAsked(pub(super) ContentId);
 /// A menu row wants the session in a window of its own.
 pub(crate) struct PopOutAsked(pub(super) ContentId);
 
+/// A menu row wants a new view island beside this one.
+pub(crate) struct NewPaneAsked;
+
 /// The three-dot menu button on a chat island's bar was pressed.
 #[derive(Clone)]
 pub(crate) struct ChatMenuAsked {
@@ -132,6 +135,8 @@ pub(crate) struct IslandsStage {
     /// The lanes changed since `StageChanged` last said so.
     changed: bool,
     whereabouts: Option<Whereabouts>,
+    /// Runs when something is due although nothing moves (`Scene::wakes_in`).
+    pub(super) due: Option<Task<()>>,
     on_screen: BTreeSet<ContentId>,
     /// The chats are kept from putting anything up while they slide.
     pub(super) hushed: bool,
@@ -160,6 +165,7 @@ impl EventEmitter<KeyboardLeft> for IslandsStage {}
 impl EventEmitter<CloseAsked> for IslandsStage {}
 impl EventEmitter<OtherViewAsked> for IslandsStage {}
 impl EventEmitter<PopOutAsked> for IslandsStage {}
+impl EventEmitter<NewPaneAsked> for IslandsStage {}
 impl EventEmitter<ChatMenuAsked> for IslandsStage {}
 impl EventEmitter<PageAsked> for IslandsStage {}
 impl EventEmitter<AddTabAsked> for IslandsStage {}
@@ -182,6 +188,7 @@ impl IslandsStage {
             asked: None,
             changed: false,
             whereabouts: None,
+            due: None,
             on_screen: BTreeSet::new(),
             hushed: false,
             under_way: false,

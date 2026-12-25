@@ -171,29 +171,53 @@ impl GhostexGpuiApp {
         self.islands_on() && self.view_scope().is_none()
     }
 
-    /// Runs `run` for a project while the strip is on screen: this one, or the one the strip in view
-    /// is about. What opens a view then opens it for that project, never for the one Classic has.
-    pub(crate) fn in_strip_project<R>(
-        &mut self,
-        project: Option<String>,
-        run: impl FnOnce(&mut Self) -> R,
-    ) -> R {
+    /// Runs `run` for the project the strip in view is about, while the strip is on screen. What opens
+    /// a view then opens it for that project, never for the one Classic has.
+    pub(crate) fn in_strip_project<R>(&mut self, run: impl FnOnce(&mut Self) -> R) -> R {
         if !self.wants_strip_project() {
             return run(self);
         }
-        let store = self.gx_store.core.presentation();
-        let known = project.and_then(|project| {
-            let key = ProjectKey::parse_workspace_project_id(&project)?;
-            let payload = project_context_payload(store, &key)?;
-            let snapshot = gpui_project_snapshot_from_sidebar_contract_value(&payload).ok()?;
-            Some((project, snapshot))
-        });
         let scope = ViewScope {
-            project: known.as_ref().map(|(project, _)| project.clone()),
+            project: None,
             mode: TitlebarMode::Agents,
         };
-        self.islands.view_pages.projects.extend(known);
         self.in_view_scope(Some(&scope), run)
+    }
+
+    /// The same for a project that something names. One that is not there is refused: in the strip's
+    /// project instead, a file or a command would end up in the wrong one.
+    pub(crate) fn in_project_of_strip(
+        &mut self,
+        project: String,
+        cx: &mut Context<Self>,
+        run: impl FnOnce(&mut Self, &mut Context<Self>),
+    ) {
+        if !self.wants_strip_project() {
+            return run(self, cx);
+        }
+        let store = self.gx_store.core.presentation();
+        let key = ProjectKey::parse_workspace_project_id(&project);
+        let payload = key.and_then(|key| project_context_payload(store, &key));
+        let snapshot = payload
+            .and_then(|payload| gpui_project_snapshot_from_sidebar_contract_value(&payload).ok());
+        // Its computer may be away for a moment; the project is still what it was.
+        let known = snapshot.or_else(|| self.islands.view_pages.projects.get(&project).cloned());
+        let Some(known) = known else {
+            self.dispatch_gpui_workspace_action_toast(
+                "warning",
+                "Project not available",
+                "It was removed, or its computer is not connected.",
+                cx,
+            );
+            return;
+        };
+        let projects = &mut self.islands.view_pages.projects;
+        projects.insert(project.clone(), known);
+        let scope = ViewScope {
+            project: Some(project),
+            mode: TitlebarMode::Agents,
+        };
+        self.in_view_scope(Some(&scope), |app| run(app, cx));
     }
 
     /// `cx.listener` for what a view draws: it runs for the pane the view was drawn for.
@@ -312,7 +336,7 @@ impl GhostexGpuiApp {
         self.refresh_view_projects(cx);
         self.let_go_of_view_pages(&panes, cx);
         // The list of views offers what the strip's project has.
-        self.in_strip_project(None, |app| app.ensure_custom_project_views(cx));
+        self.in_strip_project(|app| app.ensure_custom_project_views(cx));
         let mut done = Vec::new();
         for (_, scope) in &panes {
             if done.contains(&scope) {
@@ -419,11 +443,15 @@ impl GhostexGpuiApp {
         }
         let classics = self.agents_workspace_project_id.as_deref() == Some(&project);
         let live = self.project_workarea_runtime_cef_surfaces.get(&slot);
-        let live = live.is_some_and(|page| classics || page.is_app_wide(slot));
-        let page = match live {
-            true => self.project_workarea_runtime_cef_surfaces.remove(&slot),
-            false => self.take_parked_page_of(&project, slot),
-        };
+        let app_wide = live.is_some_and(|page| page.is_app_wide(slot));
+        // The one that waited for this pane comes before the one Classic showed everywhere.
+        let own = (app_wide || !(classics && live.is_some()))
+            .then(|| self.take_parked_page_of(&project, slot))
+            .flatten();
+        let page = own.or_else(|| {
+            let live = &mut self.project_workarea_runtime_cef_surfaces;
+            (app_wide || classics).then(|| live.remove(&slot)).flatten()
+        });
         let Some(page) = page else {
             return;
         };
@@ -431,6 +459,8 @@ impl GhostexGpuiApp {
         if page.surface.read(cx).browser().is_windowless() {
             let pages = self.islands.view_pages.pages.entry(project).or_default();
             pages.insert(slot, page);
+            // An extension's page was told of Classic's project, or of another strip's.
+            self.in_view_scope(Some(scope), |app| app.send_context_to_extension_views(cx));
         }
     }
 
@@ -445,10 +475,16 @@ impl GhostexGpuiApp {
                 hide(&page, cx);
                 if page.runtime_url.project_view_key.is_some() {
                     self.park_custom_project_view(page);
-                } else if page.is_app_wide(slot) {
+                } else if page.is_app_wide(slot)
+                    && !self
+                        .project_workarea_runtime_cef_surfaces
+                        .contains_key(&slot)
+                {
                     let live = &mut self.project_workarea_runtime_cef_surfaces;
-                    live.entry(slot).or_insert(page);
+                    live.insert(slot, page);
                 } else {
+                    // Classic has one page of an extension for every project. The other projects'
+                    // wait for their panes, with what was typed in them.
                     self.park_page_from_flow(page, slot, project.clone());
                 }
             }

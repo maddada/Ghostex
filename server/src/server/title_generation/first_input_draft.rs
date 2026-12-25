@@ -103,6 +103,68 @@ pub(crate) fn update_first_user_input_draft_status(
     Ok(())
 }
 
+fn mark_first_user_input_draft_failed_blocking(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+) {
+    if let Ok(db) = open_gxserver_database(&state.paths) {
+        let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+        let _ = update_first_user_input_draft_status(&repository, project_id, session_id, "failed");
+        let _ =
+            schedule_presentation_session_delta(state, &db, &repository, project_id, session_id);
+    }
+}
+
+fn deliver_first_user_input_draft_blocking(state: &AppState, target: FirstUserInputDraftTarget) {
+    let Ok(db) = open_gxserver_database(&state.paths) else {
+        return;
+    };
+    let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+    /*
+    CDXC:Drafts 2026-09-02:
+    The marker was claimed (`typing`) before this wait, and a Chat launch
+    may have taken the draft for the chat composer in the meantime
+    (`claim_first_user_input_draft_for_chat`). Re-read it here so a draft
+    that already lives in the chat composer is never also typed into the
+    parked terminal, where it would sit unseen and later be stashed as a
+    stray Saved Prompt by the chat send.
+    */
+    if !take_first_user_input_draft_for_terminal(
+        &repository,
+        &target.project_id,
+        &target.session_id,
+    ) {
+        return;
+    }
+    let mut params = Map::new();
+    params.insert("projectId".to_string(), json!(target.project_id.clone()));
+    params.insert("sessionId".to_string(), json!(target.session_id.clone()));
+    params.insert(
+        "diagnosticInputSource".to_string(),
+        json!("first-user-input-draft"),
+    );
+    params.insert("submit".to_string(), Value::Bool(false));
+    params.insert("text".to_string(), Value::String(target.draft));
+    if dispatch_zmx_session_interaction_endpoint(&repository, "/api/sendSessionMessage", &params)
+        .is_err()
+    {
+        let _ = update_first_user_input_draft_status(
+            &repository,
+            &target.project_id,
+            &target.session_id,
+            "failed",
+        );
+    }
+    let _ = schedule_presentation_session_delta(
+        state,
+        &db,
+        &repository,
+        &target.project_id,
+        &target.session_id,
+    );
+}
+
 pub(crate) fn schedule_first_user_input_draft(state: AppState, target: FirstUserInputDraftTarget) {
     /*
     CDXC:Drafts 2026-08-20:
@@ -118,15 +180,26 @@ pub(crate) fn schedule_first_user_input_draft(state: AppState, target: FirstUser
     repaint, with nothing anywhere to recover it from.
     */
     tokio::spawn(async move {
+        let is_agentbox = {
+            let paths = state.paths.clone();
+            let server_id = state.metadata.server_id.clone();
+            let project_id = target.project_id.clone();
+            let session_id = target.session_id.clone();
+            tokio::task::spawn_blocking(move || {
+                crate::agentbox::is_agentbox_session_by_ids(
+                    &paths,
+                    server_id.as_str(),
+                    &project_id,
+                    &session_id,
+                )
+            })
+            .await
+            .unwrap_or(false)
+        };
         let server_id = state.metadata.server_id.as_str();
         // A box session's agent needs its box first; the draft never goes into boot output or
         // agentbox's sign-in prompt (agentbox/input_ready.rs).
-        if crate::agentbox::is_agentbox_session_by_ids(
-            &state.paths,
-            server_id,
-            &target.project_id,
-            &target.session_id,
-        ) {
+        if is_agentbox {
             if !crate::agentbox::wait_for_box_agent_input(
                 &state.paths,
                 server_id,
@@ -135,16 +208,17 @@ pub(crate) fn schedule_first_user_input_draft(state: AppState, target: FirstUser
             )
             .await
             {
-                if let Ok(db) = open_gxserver_database(&state.paths) {
-                    let repository = DomainRepository::new(&db, server_id);
-                    let _ = update_first_user_input_draft_status(
-                        &repository,
-                        &target.project_id,
-                        &target.session_id,
-                        "failed",
+                let fail_state = state.clone();
+                let project_id = target.project_id.clone();
+                let session_id = target.session_id.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    mark_first_user_input_draft_failed_blocking(
+                        &fail_state,
+                        &project_id,
+                        &session_id,
                     );
-                }
-                schedule_delta_for_ids(&state, &target.project_id, &target.session_id);
+                })
+                .await;
                 return;
             }
         } else {
@@ -173,50 +247,11 @@ pub(crate) fn schedule_first_user_input_draft(state: AppState, target: FirstUser
                 }
             }
         }
-        let Ok(db) = open_gxserver_database(&state.paths) else {
-            return;
-        };
-        let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-        /*
-        CDXC:Drafts 2026-09-02:
-        The marker was claimed (`typing`) before this wait, and a Chat launch
-        may have taken the draft for the chat composer in the meantime
-        (`claim_first_user_input_draft_for_chat`). Re-read it here so a draft
-        that already lives in the chat composer is never also typed into the
-        parked terminal, where it would sit unseen and later be stashed as a
-        stray Saved Prompt by the chat send.
-        */
-        if !take_first_user_input_draft_for_terminal(
-            &repository,
-            &target.project_id,
-            &target.session_id,
-        ) {
-            return;
-        }
-        let mut params = Map::new();
-        params.insert("projectId".to_string(), json!(target.project_id.clone()));
-        params.insert("sessionId".to_string(), json!(target.session_id.clone()));
-        params.insert(
-            "diagnosticInputSource".to_string(),
-            json!("first-user-input-draft"),
-        );
-        params.insert("submit".to_string(), Value::Bool(false));
-        params.insert("text".to_string(), Value::String(target.draft));
-        if dispatch_zmx_session_interaction_endpoint(
-            &repository,
-            "/api/sendSessionMessage",
-            &params,
-        )
-        .is_err()
-        {
-            let _ = update_first_user_input_draft_status(
-                &repository,
-                &target.project_id,
-                &target.session_id,
-                "failed",
-            );
-        }
-        schedule_delta_for_ids(&state, &target.project_id, &target.session_id);
+        let deliver_state = state.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            deliver_first_user_input_draft_blocking(&deliver_state, target);
+        })
+        .await;
     });
 }
 

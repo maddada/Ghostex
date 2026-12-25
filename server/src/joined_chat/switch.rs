@@ -701,7 +701,7 @@ pub(crate) async fn is_working(session: &Value) -> bool {
 /// working chat, naming the job … No new kind of dialog". So it is the same refusal
 /// ([`AGENT_WORKING`]), and apps from before this ask their usual question for it.
 /// SEE-ALSO: packages/gx-chat-core/src/extras/chat_move.rs (`working_words`).
-async fn work_a_move_ends(state: &Arc<AppState>, session: &Value) -> Option<String> {
+pub(crate) async fn work_a_move_ends(state: &Arc<AppState>, session: &Value) -> Option<String> {
     if is_working(session).await {
         return Some(STILL_WORKING.to_string());
     }

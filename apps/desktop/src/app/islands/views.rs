@@ -3,8 +3,9 @@
 //!
 //! CDXC:Islands 2026-12-25 DECISION:
 //! User (Q99 A, Q100 B, Q102 "New pane"): "New pane" opens
-//! a movable island next to the current chats, starting on the view picker. Its button is in the
-//! row over the strip (top_row.rs). A `+` button in the island's bar adds more views as tabs inside that same island, and tabs drag out to split or drag
+//! a movable island next to the current chats, starting on the view picker. It is a row of the
+//! sidebar (native_sidebar/flow/new_pane_row.rs) and of an island's menu. A `+` button in the
+//! island's bar adds more views as tabs inside that same island, and tabs drag out to split or drag
 //! together to combine just as in the islands GPUI demo.
 
 use std::collections::BTreeSet;
@@ -49,7 +50,7 @@ pub(super) fn keeps_project(mode: TitlebarMode) -> bool {
 
 impl GhostexGpuiApp {
     /// Opens a new movable pane (starting on the view picker) beside the focused island in the
-    /// strip in view: "New pane" in the row over the strip.
+    /// strip in view: "New pane" in the sidebar and in the menu of an island's bar.
     pub(crate) fn islands_open_new_pane(&mut self, cx: &mut Context<Self>) {
         if !self.islands_on() {
             return;

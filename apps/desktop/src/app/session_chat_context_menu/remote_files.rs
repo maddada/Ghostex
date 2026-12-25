@@ -53,7 +53,7 @@ impl GhostexGpuiApp {
     ) {
         if self.wants_strip_project() {
             let project = gpui_remote_scoped_project_id(&key.remote_machine_id, &key.project_id);
-            return self.in_strip_project(Some(project), |this| {
+            return self.in_project_of_strip(project, cx, |this, cx| {
                 this.open_remote_session_chat_file_for_key(
                     key,
                     path,

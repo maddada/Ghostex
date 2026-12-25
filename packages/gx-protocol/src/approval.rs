@@ -117,6 +117,10 @@ open_string_enum! {
         /// project's secret files onto a box (`/api/cloudBoxes` `create`, `setAgentLogin` with
         /// `allowed: true`, `projectSettings` with `settings`).
         CloudBoxShareLogins => "cloudBoxShareLogins",
+        /// Run a project's heavy commands on the user's cloud boxes (`ghostex cloud run`, the
+        /// first time in a project; the target is the repository's folder), or raise the daily
+        /// limit of those boxes (the target is `limit`).
+        UseCloudBoxes => "useCloudBoxes",
         // What agents change for the user (server/src/agent_controls/)
         /// Change which agent, model and effort new threads use, or what they do when one runs low.
         ChangeThreadModels => "changeThreadModels",
@@ -216,6 +220,15 @@ pub const STILL_ASKS: &[(SensitiveAction, AsksWhen, &str)] = &[
         SensitiveAction::WakeComputer,
         AsksWhen::AgentAsks,
         "An agent waking one of your computers",
+    ),
+    /*
+    CDXC:CloudBoxes 2026-12-25 DECISION:
+    User, on which projects an agent may run on the cloud boxes: "ask per project". This line adds to the 2026-11-10 list of what still asks.
+    */
+    (
+        SensitiveAction::UseCloudBoxes,
+        AsksWhen::AgentAsks,
+        "An agent running a project's commands on your cloud boxes (once for each project), or raising their daily limit",
     ),
 ];
 
