@@ -240,7 +240,7 @@ fn open_store(os: &str) {
     let url = if os == "ios" {
         crate::app::window::connect_device_modal::GHOSTEX_IPHONE_INSTALL_URL
     } else {
-        crate::app::window::connect_device_modal::GHOSTEX_ANDROID_INSTALL_URL
+        crate::app::window::connect_device_modal::GHOSTEX_ANDROID_APK_URL
     };
     if let Err(error) = gpui_open_external_http_url(url) {
         log::warn!("Could not open {url}: {error}");
