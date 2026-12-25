@@ -39,6 +39,8 @@ pub(crate) enum TailcatLane {
     Public,
     Relay,
     Door,
+    /// The door of the user's own computers (`group.rs`), whether or not phones use Easy Connect.
+    Group,
 }
 
 impl TailcatLane {
@@ -47,19 +49,20 @@ impl TailcatLane {
             Self::Public => "public",
             Self::Relay => "relay",
             Self::Door => "door",
+            Self::Group => "group",
         }
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct TailcatServeSpec {
-    lane: TailcatLane,
-    addr_file: PathBuf,
+    pub(super) lane: TailcatLane,
+    pub(super) addr_file: PathBuf,
     /// Sorted. Empty admits any client, which only the door does while a pairing code is shown.
     pub(super) allowed_client_keys: Vec<String>,
-    binary_path: PathBuf,
-    key_file: PathBuf,
-    ports: Vec<u16>,
+    pub(super) binary_path: PathBuf,
+    pub(super) key_file: PathBuf,
+    pub(super) ports: Vec<u16>,
 }
 
 #[derive(Clone, Default)]
@@ -92,6 +95,7 @@ pub(super) struct TailcatRuntimeInner {
     public: TailcatLaneState,
     relay: TailcatLaneState,
     door: TailcatLaneState,
+    group: TailcatLaneState,
     binary_version: Option<(PathBuf, Option<String>)>,
     /// While set and in the future, a pairing code is shown or a device waits as Pending: the door
     /// runs open and a key turned away at a helper is let in (`door.rs`).
@@ -118,6 +122,7 @@ impl TailcatRuntimeInner {
             TailcatLane::Public => &mut self.public,
             TailcatLane::Relay => &mut self.relay,
             TailcatLane::Door => &mut self.door,
+            TailcatLane::Group => &mut self.group,
         }
     }
 }
@@ -142,6 +147,12 @@ impl TailcatRuntime {
             inner.logger = Some(logger);
         }
         runtime
+    }
+
+    pub(super) fn one_at_a_time(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.reconciling
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     pub(crate) fn snapshot(&self) -> TailcatRuntimeSnapshot {
@@ -191,6 +202,14 @@ impl TailcatRuntime {
     /// keys, the allow-list, the ports and the devices let in on a knock stay as they are.
     /// SEE-ALSO: server/src/tailcat/install.rs (`update`).
     pub(crate) fn restart_helpers(&self, paths: &GxserverPaths, reason: &'static str) {
+        {
+            let _one_at_a_time = self.one_at_a_time();
+            let group = self.inner.lock().ok();
+            if let Some(spec) = group.and_then(|mut i| i.lane(TailcatLane::Group).spec.clone()) {
+                self.stop_lane(TailcatLane::Group, reason);
+                self.start(spec, reason);
+            }
+        }
         let Ok(db) = crate::storage::open_gxserver_database(paths) else {
             return;
         };
@@ -203,10 +222,7 @@ impl TailcatRuntime {
             return;
         }
         {
-            let _one_at_a_time = self
-                .reconciling
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let _one_at_a_time = self.one_at_a_time();
             for lane in [TailcatLane::Public, TailcatLane::Relay, TailcatLane::Door] {
                 let running = self
                     .inner
@@ -232,10 +248,7 @@ impl TailcatRuntime {
         if RECONCILE_AFTER_ANSWER.with(|held| held.replace(held.get().map(|_| true)).is_some()) {
             return;
         }
-        let _one_at_a_time = self
-            .reconciling
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _one_at_a_time = self.one_at_a_time();
         if let Ok(mut inner) = self.inner.lock() {
             inner.paths.get_or_insert_with(|| paths.clone());
         }
@@ -446,7 +459,7 @@ impl TailcatRuntime {
         }
     }
 
-    fn reconcile_lane(&self, spec: TailcatServeSpec) {
+    pub(super) fn reconcile_lane(&self, spec: TailcatServeSpec) {
         if self.is_current_spec(&spec) {
             return;
         }
@@ -556,6 +569,7 @@ impl TailcatRuntime {
         if let Ok(mut inner) = self.inner.lock() {
             inner.stopped = true;
         }
+        self.stop_lane(TailcatLane::Group, "gxserverStopping");
         self.stop_because("gxserverStopping");
     }
 
@@ -600,7 +614,7 @@ impl TailcatRuntime {
         stop_tx.send(reply_tx).ok().map(|()| reply_rx)
     }
 
-    fn stop_lane(&self, lane: TailcatLane, reason: &'static str) {
+    pub(super) fn stop_lane(&self, lane: TailcatLane, reason: &'static str) {
         if let Some(reply_rx) = self.begin_stop_lane(lane, reason) {
             let _ = reply_rx.recv_timeout(STOP_WAIT_TIMEOUT);
         }

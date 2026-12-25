@@ -16,8 +16,8 @@ use crate::app::owner_security::OwnAsk;
 use crate::app::owner_security::mesh_sign::{Wanted, change_mesh_note};
 use crate::app::owner_security::re_added;
 use crate::app::window::{
-    GpuiMainComputerModalWindow, MAIN_COMPUTER_MODAL_INITIAL_HEIGHT, MAIN_COMPUTER_MODAL_WIDTH,
-    MainComputerCommand, MainComputerRow, MainComputerState,
+    EasyPick, GpuiMainComputerModalWindow, MAIN_COMPUTER_MODAL_INITIAL_HEIGHT,
+    MAIN_COMPUTER_MODAL_WIDTH, MainComputerCommand, MainComputerRow, MainComputerState,
 };
 use std::{
     collections::HashMap,
@@ -53,6 +53,8 @@ pub(crate) struct MainCard {
     looked: Vec<String>,
     /// Something the user started has to be asked, so the card opens whatever it showed before.
     due: bool,
+    /// "Fall back to Easy Connect" as Connect a computer had it last.
+    pub(super) easy: Option<(EasyPick, Instant)>,
     /// Every click on every card has a number of its own.
     clicks: u32,
     /// What the open card shows, and its computers to bring in. After its click it stays until all
@@ -220,6 +222,7 @@ async fn find(
     let mut rows = vec![(mine, me.1)];
     let (mut joins, mut news, mut fresh) = (vec![], false, false);
     let mut settled = vec![];
+    let mut easy_off_there = false;
     let listed = |server: &str| saved.iter().any(|one| one.server == server);
     for ((one, answer), first) in saved.iter().zip(&answers).zip(&firsts) {
         let (mut comes, mut moves) = (true, false);
@@ -350,11 +353,18 @@ async fn find(
         });
         // With others there and none here, its own app shows the card for this computer.
         let theirs = matches!(answer, Some(Ok(status)) if has_others(status));
+        easy_off_there |= matches!(answer, Some(Ok(status)) if status["easy"]["on"] == false);
         fresh |= one.fresh;
         news |= one.target.is_some()
             && !shown.asked_about(&one.server)
             && (one.here || has_others(&shown.status) || !theirs);
     }
+    // One that comes over from a group that had it off starts the switch off.
+    let easy = shown.easy_pick();
+    let easy = match easy_off_there {
+        true => easy.starts_off(),
+        false => easy,
+    };
     // Computers of the group that aren't saved here.
     for member in mesh.iter().flat_map(|mesh| mesh.members()) {
         let end = &member.member.end;
@@ -396,6 +406,7 @@ async fn find(
             suggested,
             note: unconfirmed.then_some(ALL_YOURS),
             again: false,
+            easy,
         },
         joins,
         settled,
@@ -602,8 +613,8 @@ impl GhostexGpuiApp {
             .detach();
         let palette = self.gpui_native_dialog_palette();
         let host = self.native_app_modal_host(cx, |app, command, cx| match command {
-            MainComputerCommand::Connect { main, ticked } => {
-                app.connect_from_main_card(main, ticked, cx)
+            MainComputerCommand::Connect { main, ticked, easy } => {
+                app.connect_from_main_card(main, ticked, easy, cx)
             }
             MainComputerCommand::NotNow => {
                 app.release_native_app_modal_window(GpuiAppModalKind::MainComputer, cx)
@@ -628,6 +639,7 @@ impl GhostexGpuiApp {
         &mut self,
         main: Option<String>,
         ticked: Vec<String>,
+        easy: EasyPick,
         cx: &mut Context<Self>,
     ) {
         let click = self.next_click();
@@ -637,6 +649,7 @@ impl GhostexGpuiApp {
         (found.clicks, found.at_work) = (click, true);
         found.waiting.clear();
         found.ticked = ticked;
+        found.state.easy = easy;
         let asked = Instant::now();
         let found = found.clone();
         if crate::app::remote_screen_state::this_screen_is_viewed() {
@@ -666,11 +679,16 @@ impl GhostexGpuiApp {
                     shown = look(&executor, false).await?;
                 }
                 let change = Change::new(shown, &executor, false).await?;
+                if !this.update(cx, |app, _| counts(app)).unwrap_or(false) {
+                    return Ok(false);
+                }
+                let change = change.with_easy(easy).await?;
                 for join in found.coming() {
                     let like = Wanted {
                         on: join.on,
                         moves: join.moves,
                         saw: join.saw.clone(),
+                        saw_easy: easy.on,
                         ..Default::default()
                     };
                     change.want(&join.new, like, asked).await?;

@@ -9271,7 +9271,16 @@ agents, a connection from either side is enough.
   goes on while you use other windows. Settings > Devices >
   Your computers has
   Change main computer and a Connect button beside each one that isn't in.
-  Every computer needs Tailscale and Ghostex 14.1.0 or later.
+  Every computer needs Ghostex 14.1.0 or later.
+  **Fall back to Easy Connect**: when Tailscale is off or missing on one of them, your
+  computers reach each other through Easy Connect by themselves, and go back to Tailscale when it
+  is there again. Easy Connect is an encrypted link over the internet that only your own computers
+  can use. The switch is on by default. It is on the card and in Connect a computer, and later
+  under the list in Settings > Devices > Your computers, for all your computers at once. With it off, they
+  need Tailscale to reach each other. A computer that was off when you turned it off hears of it when
+  it's back. A computer without Tailscale needs a newer
+  Ghostex on each computer it should reach. It sets itself up the first time, which can take a few
+  minutes. Phones are not part of this switch.
   Computers connect directly when they can; when two can't, the main computer
   passes their encrypted traffic on and can't read it. When it is off, the
   others go on, and Ghostex offers Use this one. Changing it disconnects nobody.

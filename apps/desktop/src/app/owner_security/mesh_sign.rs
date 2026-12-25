@@ -10,7 +10,10 @@
 //! SEE-ALSO: `Record::signing_payload` in packages/pair-route/src/mesh.rs.
 use super::{Transport, owner_key_for};
 use ghostex_owner_keys::{DeviceKey, MAX_NOTE, read_note, write_note};
-use ghostex_pair_route::mesh::{Bundle, Record, Signed};
+use ghostex_pair_route::{
+    easy::{Rule, Rules},
+    mesh::{Bundle, Record, Signed},
+};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashSet, VecDeque},
@@ -41,6 +44,9 @@ pub(crate) struct Wanted {
     /// Its Agent access switch was on the screen at the click.
     #[serde(default, skip_serializing_if = "is_unset")]
     pub(crate) picked: bool,
+    /// "Fall back to Easy Connect" was on the screen at the click, and on.
+    #[serde(default, skip_serializing_if = "is_unset")]
+    pub(crate) saw_easy: bool,
     /// The saved connection it was chosen for. Nothing else brings it in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) machine: Option<String>,
@@ -84,6 +90,10 @@ pub(crate) struct MeshNote {
     /// The mesh that pick was for, if there was one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) main_in: Option<String>,
+    /// When the user turned "Fall back to Easy Connect" off, until every record says so: before
+    /// there was a group to say it in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) easy_off: Option<u64>,
     /// The computers the card that opens by itself has shown (device_checks/main_card.rs).
     #[serde(default)]
     pub(crate) asked: Vec<String>,
@@ -116,6 +126,8 @@ impl MeshNote {
                 .is_some_and(|(machine, saved)| !saved.contains(machine));
             now_ms.saturating_sub(want.at) < WANTED_MS && !gone
         });
+        self.easy_off
+            .take_if(|at| now_ms.saturating_sub(*at) >= WANTED_MS);
     }
 
     /// The note as it is kept: a key store takes [`MAX_NOTE`] bytes at a time, and a click on many
@@ -262,14 +274,26 @@ impl MeshSigner {
         self.0.public_key_b64()
     }
 
+    fn signed(&self, body: String, payload: &[u8]) -> Result<Signed, String> {
+        let signature = self
+            .0
+            .sign_b64(payload)
+            .map_err(|error| error.to_string())?;
+        Ok(Signed { body, signature })
+    }
+
+    /// The rule for a click on "Fall back to Easy Connect".
+    pub(crate) fn sign_rule(&self, rule: &Rule) -> Result<Rules, String> {
+        let body = rule.body().map_err(|error| error.to_string())?;
+        let payload = Rule::signing_payload(&body);
+        self.signed(body, &payload).map(Rules::one)
+    }
+
     pub(crate) fn sign(&self, records: &[Record]) -> Result<Bundle, String> {
         let sign = |record: &Record| {
             let body = record.body().map_err(|error| error.to_string())?;
-            let signature = self
-                .0
-                .sign_b64(&Record::signing_payload(&body))
-                .map_err(|error| error.to_string())?;
-            Ok(Signed { body, signature })
+            let payload = Record::signing_payload(&body);
+            self.signed(body, &payload)
         };
         let records = records.iter().map(sign).collect::<Result<_, String>>()?;
         Ok(Bundle { records })

@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **Pick your main computer, and all your computers can use each other.** Ghostex asks once, with one button for all of them. A computer you connect after that comes in by itself, whichever of yours you connect it to. One that had its own group comes over after you say so. Settings > Devices > Your computers has Change main computer.
+- **Your computers reach each other without Tailscale.** When it is off or missing on one of them, Easy Connect takes over by itself, and Tailscale again when it's back. Turn off Fall back to Easy Connect where you connect a computer or in Settings > Devices > Your computers if you don't want that.
 - **Menus in the browser no longer let the words behind them through.** On themes with a picture they show it blurred, as in the app. On the others they are solid.
 - **A chat keeps the record of its earlier agents** whenever its settings change.
 - **Chats stay where you put them in the browser too.** Session order is Manual from the first start, as Settings says, also on a computer where the Ghostex app never ran. Drag a chat and it stays there. If you picked another order, it stays.

@@ -19,8 +19,10 @@
 //! the user's is theirs to say too, with its computers in view: the next version took the first
 //! one gxserver showed when a computer was paired, and added that computer to it.
 use super::mesh_answer::{note_main, note_wish};
+use super::mesh_easy::EasyParts;
 use super::mesh_saved::{DIFFERENT, shut_there};
 use super::*;
+use crate::app::window::EasyPick;
 use crate::app::{
     gx_store::gx_rpc_with_timeout,
     model::GpuiRemoteGxserverRequestTarget,
@@ -60,9 +62,9 @@ pub(super) struct Panel {
 /// What the page's dialog asks before anything is signed.
 #[derive(Clone)]
 pub(super) enum Ask {
-    /// Add it to the mesh, with its Agent access switch, and whom it leaves behind when it has
-    /// others of its own (known once that computer answered).
-    Add(Candidate, bool, Option<Vec<Behind>>),
+    /// Add it to the mesh, with its Agent access switch, whom it leaves behind when it has
+    /// others of its own (known once that computer answered), and "Fall back to Easy Connect".
+    Add(Candidate, bool, Option<Vec<Behind>>, EasyPick),
     /// Which computer is the main one, with the one picked in the dialog.
     Main(MemberId),
     Remove(MemberId),
@@ -81,13 +83,16 @@ pub(super) struct Candidate {
 
 #[derive(Clone)]
 pub(super) enum Operation {
-    /// With its Agent access switch, and the others the user read that it leaves behind.
-    Add(Candidate, bool, Option<Vec<Behind>>),
+    /// With its Agent access switch, the others the user read that it leaves behind, and "Fall
+    /// back to Easy Connect" where that was on the screen.
+    Add(Candidate, bool, Option<Vec<Behind>>, Option<EasyPick>),
     /// A computer that was to join when it connects doesn't have to any more.
     Forget(String),
     Remove(MemberId),
     Access(MemberId, bool),
     Hub(MemberId),
+    /// "Fall back to Easy Connect", for all of them.
+    Easy(bool),
     /// This app didn't start the mesh shown: the user says it is theirs.
     UseThisMesh(String),
     /// A step only this computer's gxserver takes: nothing is signed.
@@ -116,9 +121,9 @@ pub(super) enum Came {
 
 /// This app's own side: its key and what it remembers.
 #[derive(Clone)]
-struct Own {
+pub(super) struct Own {
     key: String,
-    note: MeshNote,
+    pub(super) note: MeshNote,
 }
 
 /// What the card draws.
@@ -131,7 +136,7 @@ pub(super) struct Shown {
     pub(super) unreadable: bool,
     /// gxserver didn't answer the last look, so how each computer is doing is old.
     pub(super) stale: bool,
-    own: Result<Own, String>,
+    pub(super) own: Result<Own, String>,
 }
 
 impl Shown {
@@ -444,7 +449,7 @@ fn keep_shut(mesh: &Mesh, me: &str, status: &Value) -> Result<Vec<Record>, Strin
         .map_err(|error| error.to_string())
 }
 
-fn no_answer(name: &str) -> String {
+pub(super) fn no_answer(name: &str) -> String {
     ghostex_i18n::tr_args("No answer on {name}. Try again.", &[("name", name)])
 }
 
@@ -528,11 +533,13 @@ pub(super) struct Card {
 
 /// One change, from what the user saw to every computer it concerns.
 pub(super) struct Change {
-    shown: Shown,
-    signer: MeshSigner,
-    executor: gpui::BackgroundExecutor,
-    background: bool,
+    pub(super) shown: Shown,
+    pub(super) signer: MeshSigner,
+    pub(super) executor: gpui::BackgroundExecutor,
+    pub(super) background: bool,
     pub(super) card: Option<Card>,
+    /// What the approved card says "Fall back to Easy Connect" becomes.
+    pub(super) card_easy: Option<bool>,
 }
 
 impl Change {
@@ -551,10 +558,11 @@ impl Change {
             executor: executor.clone(),
             background,
             card: None,
+            card_easy: None,
         })
     }
 
-    async fn note(
+    pub(super) async fn note(
         &self,
         change: impl FnOnce(&mut MeshNote) + Send + 'static,
     ) -> Result<MeshNote, String> {
@@ -563,7 +571,7 @@ impl Change {
             .await
     }
 
-    async fn local(&self, mut params: Value) -> Result<Value, String> {
+    pub(super) async fn local(&self, mut params: Value) -> Result<Value, String> {
         params["expected"] = json!(self.shown.server());
         params["background"] = json!(self.background);
         call(None, "this computer", params).await
@@ -583,15 +591,20 @@ impl Change {
         Ok((mesh, me))
     }
 
-    /// Signs `records` and has gxserver take them. Returns the mesh with them in it.
-    async fn apply(&self, mesh: &Mesh, records: &[Record]) -> Result<Mesh, String> {
+    /// Signs `records` and has gxserver take them, with `easy`. Returns the mesh with them in it.
+    pub(super) async fn apply(
+        &self,
+        mesh: &Mesh,
+        records: &[Record],
+        easy: EasyParts,
+    ) -> Result<Mesh, String> {
         let bundle = self.signer.sign(records)?;
         let mut after = mesh.clone();
         after.merge(&bundle);
         if !bundle.records.iter().all(|record| after.holds(record)) {
             return Err(CHANGED.into());
         }
-        let mut params = json!({"action":"apply","bundle":bundle});
+        let mut params = json!({"action":"apply","bundle":bundle,"easy":easy});
         match &self.card {
             None => self.local(params).await?,
             Some(card) => {
@@ -629,13 +642,18 @@ impl Change {
         if note.mesh.as_deref() != Some(mesh.id()) {
             return Err(CHANGED.into());
         }
-        self.local(json!({"action":"join","bundle":bundle,"nonce":ready["nonce"]}))
+        let easy = match note.easy_off {
+            Some(_) => self.easy_rule(&mesh, &me, false)?,
+            None => EasyParts::default(),
+        };
+        self.local(json!({"action":"join","bundle":bundle,"nonce":ready["nonce"],"easy":easy}))
             .await?;
+        self.note(|note| note.easy_off = None).await?;
         Ok((Arc::new(mesh), me))
     }
 
     /// Whether the user still wants it, or chose anew meanwhile.
-    async fn still(&self, wish: &Wanted) -> Result<bool, String> {
+    pub(super) async fn still(&self, wish: &Wanted) -> Result<bool, String> {
         // A phone's ask counts as long as its card does.
         if self.card.is_some() {
             return Ok(true);
@@ -713,7 +731,11 @@ impl Change {
             return Err(DIFFERENT.into());
         }
         // Ask the new computer first: nothing here changes when it can't join.
-        let mut ready = there(json!({"action":"prepare"})).await?;
+        let prepare = async |wait: bool| {
+            let door = if wait { "wait" } else { "ready" };
+            there(json!({"action":"prepare","door":door})).await
+        };
+        let mut ready = prepare(false).await?;
         member_from(&ready, &new.server)?;
         let known: Vec<&Listed> = self
             .shown
@@ -744,6 +766,11 @@ impl Change {
                 Way::Asks => return Ok(Came::Asks(left_behind(&old, &self.shown))),
             }
         }
+        // It had Easy Connect off in its own group, and nobody was asked about that here.
+        if leaves && self.easy_on() && old["easy"]["on"] == false && !wish.saw_easy {
+            return Ok(Came::Asks(left_behind(&old, &self.shown)));
+        }
+        let doors = self.doors_for(new, &mut ready, &prepare).await?;
         // One that lost its place (a reset, a connecting that broke off) gets a new one and keeps
         // its switch, and one that was switched off in its own group stays off.
         let off_there = leaves
@@ -808,7 +835,7 @@ impl Change {
             })
             .await?;
             there(json!({"action":"forget"})).await?;
-            ready = there(json!({"action":"prepare"})).await?;
+            ready = prepare(doors).await?;
             if ready["mesh"].is_string() {
                 return Err(CHANGED.into());
             }
@@ -818,7 +845,8 @@ impl Change {
         if !on && !(wish.picked && !wish.on) {
             off.insert(0, new.name.clone());
         }
-        let after = self.apply(&mesh, &records).await?;
+        let easy = self.easy_for(&mesh, &me, &place, &ready)?;
+        let after = self.apply(&mesh, &records, easy).await?;
         if self.card.is_some() {
             // Approved and signed now, so it is finished like any other that breaks off.
             let wish = Wanted {
@@ -837,7 +865,10 @@ impl Change {
         })
         .await?;
         drop(adding);
-        let join = json!({"action":"join","bundle":after.bundle(),"nonce":ready["nonce"]});
+        let easy = self.easy_now(doors).await?;
+        let join = json!({
+            "action":"join", "bundle":after.bundle(), "nonce":ready["nonce"], "easy":easy,
+        });
         for pause in [0, 2, 5] {
             self.executor.timer(Duration::from_secs(pause)).await;
             let answer = there(join.clone()).await;
@@ -927,7 +958,8 @@ impl Change {
         if !mesh.hub_chosen() || mesh.hub() != who.id {
             let (mesh, me) = self.mine().await?;
             let op = Operation::Hub(who.id.clone());
-            self.apply(&mesh, &records_for(&mesh, &me, &op)?).await?;
+            self.apply(&mesh, &records_for(&mesh, &me, &op)?, EasyParts::default())
+                .await?;
         }
         self.note(move |note| {
             if note.main.as_ref() == Some(&main) {
@@ -941,13 +973,14 @@ impl Change {
     pub(super) async fn run(&self, op: Operation) -> Result<Done, String> {
         match &op {
             Operation::Local(_) => return Err(CHANGED.into()),
-            Operation::Add(new, on, leaves) => {
+            Operation::Add(new, on, leaves, easy) => {
                 let saw = leaves.iter().flatten().map(|one| one.server.clone());
                 let like = Wanted {
                     on: *on,
                     moves: leaves.is_some(),
                     saw: saw.collect(),
                     picked: true,
+                    saw_easy: easy.is_some_and(|easy| easy.on),
                     ..Default::default()
                 };
                 // An approved ask that fails here changed nothing, so nothing is left to finish.
@@ -1015,7 +1048,9 @@ impl Change {
                     .member(who)
                     .map(|m| m.member.end.server_id.clone())
                     .ok_or(CHANGED)?;
-                self.apply(&mesh, &records_for(&mesh, &me, &op)?).await?;
+                let records = records_for(&mesh, &me, &op)?;
+                let easy = self.easy_stays(&mesh, &me, &records)?;
+                self.apply(&mesh, &records, easy).await?;
                 let left = who == &me;
                 self.note(move |note| {
                     if left {
@@ -1031,11 +1066,13 @@ impl Change {
             }
             Operation::Access(..) | Operation::Hub(_) => {
                 let (mesh, me) = self.mine().await?;
-                self.apply(&mesh, &records_for(&mesh, &me, &op)?).await?;
+                let records = records_for(&mesh, &me, &op)?;
+                self.apply(&mesh, &records, EasyParts::default()).await?;
                 if matches!(op, Operation::Hub(_)) {
                     self.note(|note| note.set_main(None, None)).await?;
                 }
             }
+            Operation::Easy(on) => self.set_easy(*on).await?,
         }
         Ok(Done::Said(String::new()))
     }
@@ -1151,7 +1188,11 @@ impl GhostexGpuiApp {
                         .await
                         .map(|_| Done::Said(String::new()));
                 }
-                Change::new(shown, &executor, false).await?.run(op).await
+                let mut change = Change::new(shown, &executor, false).await?;
+                if let Operation::Add(_, _, _, Some(easy)) = &op {
+                    change = change.with_easy(*easy).await?;
+                }
+                change.run(op).await
             }
             .await;
             let answer = look(&executor, false).await;
@@ -1165,7 +1206,7 @@ impl GhostexGpuiApp {
                     }
                     // The dialog says so now, and its button does it.
                     Ok(Done::Asks(left)) => {
-                        if let Some(Ask::Add(_, _, leaves)) = &mut panel.ask {
+                        if let Some(Ask::Add(_, _, leaves, _)) = &mut panel.ask {
                             *leaves = Some(left);
                         }
                     }

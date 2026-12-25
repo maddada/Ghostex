@@ -8,6 +8,7 @@
 //! (`addRemoteMachine`), and a program that took it over could add its own that way, so those alone
 //! never count: they are on the card, or wait in Settings › Devices.
 use super::mesh::{Came, Candidate, Change, NOT_OWNER, Target, UNCONFIRMED, access_off, look};
+use super::mesh_easy::is_setting_up;
 use super::mesh_saved::{DIFFERENT, Others, TOOK_OUT, came_by_itself, connected_here};
 use super::*;
 use crate::app::{
@@ -16,6 +17,7 @@ use crate::app::{
         mesh_sign::{Wanted, change_mesh_note},
         re_added,
     },
+    window::EasyPick,
 };
 use ghostex_gx_protocol::approval::ApprovalRequest;
 use std::{
@@ -25,6 +27,8 @@ use std::{
 
 /// How long a computer has to connect back after its Approve here, and to sign in after its code.
 const CONNECTS_WITHIN: Duration = Duration::from_secs(10 * 60);
+/// How soon a computer whose Easy Connect wasn't ready yet is tried again.
+const SET_UP_WITHIN: Duration = Duration::from_secs(20);
 const TRY_AGAIN: &str = "Your computers just changed. Try again.";
 const HAS_OTHERS: &str = "It has others of its own. Ghostex asks about them next.";
 
@@ -110,6 +114,7 @@ impl GhostexGpuiApp {
             let note = note.await.unwrap_or_default();
             let mut joined: Vec<Joined> = vec![];
             let mut others: Option<Others> = None;
+            let mut soon = false;
             for mut want in note.wanted {
                 // Only the connection it was chosen for counts, not whoever says to be it.
                 let its_own =
@@ -157,6 +162,7 @@ impl GhostexGpuiApp {
                 .await;
                 if let Err(error) = &done {
                     log::warn!("could not finish bringing a computer in: {error}");
+                    soon |= is_setting_up(error, &new.name);
                 }
                 joined.push(Joined {
                     server: new.server,
@@ -164,19 +170,24 @@ impl GhostexGpuiApp {
                     done,
                 });
             }
-            if background && joined.is_empty() && note.main.is_none() {
+            let settled = note.main.is_none() && note.easy_off.is_none();
+            if background && joined.is_empty() && settled {
                 return;
             }
             let main = async {
                 let shown = look(&executor, background).await?;
                 let change = Change::new(shown, &executor, background).await?;
-                change.settle_main().await
+                let main = change.settle_main().await;
+                change.settle_easy().await.and(main)
             }
             .await;
             if let Err(error) = &main {
-                log::warn!("could not set the main computer: {error}");
+                log::warn!("could not set the main computer or Easy Connect: {error}");
             }
             let answer = look(&executor, background).await;
+            if soon {
+                Self::finish_joins_later(this.clone(), cx);
+            }
             let _ = this.update(cx, |app, cx| {
                 let mut off: Vec<String> = vec![];
                 for one in &joined {
@@ -230,10 +241,49 @@ impl GhostexGpuiApp {
         .detach();
     }
 
+    /// Easy Connect is being set up on one of them, which takes a moment.
+    fn finish_joins_later(this: gpui::WeakEntity<Self>, cx: &mut gpui::AsyncApp) {
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(SET_UP_WITHIN).await;
+            let _ = this.update(cx, |app, cx| {
+                Self::finish_wanted_joins(app.collect_pair_remote_targets(), cx);
+            });
+        })
+        .detach();
+    }
+
     /// The user connected `machine_id` with its code or its SSH details here.
     pub(crate) fn join_after_connecting(&mut self, machine_id: &str, cx: &mut Context<Self>) {
         connected_here(machine_id, cx);
         self.join_once_registered(machine_id, false, cx);
+    }
+
+    /// Connect a computer opened: its "Fall back to Easy Connect" starts as it is now.
+    pub(crate) fn read_easy_for_connecting(&mut self, cx: &mut Context<Self>) {
+        self.easy_picked_connecting(EasyPick::default());
+        let executor = cx.background_executor().clone();
+        cx.spawn(async move |this, cx| {
+            let Ok(shown) = look(&executor, true).await else {
+                return;
+            };
+            let _ = this.update(cx, |app, cx| app.connect_window_easy(shown.easy_pick(), cx));
+        })
+        .detach();
+    }
+
+    /// What that switch says now. It goes for every computer connected from there, by its code,
+    /// its SSH details or with this one's code on it.
+    pub(crate) fn easy_picked_connecting(&mut self, easy: EasyPick) {
+        self.main_card.easy = Some((easy, Instant::now()));
+    }
+
+    /// The switch as the user left it. It is moved only once.
+    fn easy_of_connecting(&mut self) -> Option<EasyPick> {
+        let (easy, at) = self.main_card.easy.take()?;
+        (at.elapsed() < CONNECTS_WITHIN).then(|| {
+            self.main_card.easy = Some((EasyPick::new(easy.on), at));
+            easy
+        })
     }
 
     /// gxserver saved `machine_id`, a computer that this one was asked to connect back to, with
@@ -254,6 +304,7 @@ impl GhostexGpuiApp {
     }
 
     fn join_once_registered(&mut self, machine_id: &str, approved: bool, cx: &mut Context<Self>) {
+        let easy = self.easy_of_connecting();
         self.main_card.connecting(machine_id);
         let machine_id = machine_id.to_owned();
         let name = crate::app::connect_computer_lifecycle::saved_machine_name(&machine_id);
@@ -290,9 +341,13 @@ impl GhostexGpuiApp {
                 let like = Wanted {
                     on: others.starts_on(&shown, &server),
                     approved,
+                    saw_easy: easy.is_some_and(|easy| easy.on),
                     ..Default::default()
                 };
-                let change = Change::new(shown, &executor, false).await?;
+                let mut change = Change::new(shown, &executor, false).await?;
+                if let Some(easy) = easy {
+                    change = change.with_easy(easy).await?;
+                }
                 change.want(&new, like, started).await
             }
             .await;

@@ -6,7 +6,8 @@
 //! something else signed. Joining needs the owner session of the computer that joins; every later
 //! change is accepted by its signature alone.
 use super::{
-    file, mesh, requests, start, sync, After, Block, Closed, Id, Joined, Pending, State, BROKEN,
+    door, file, mesh, requests, requests::Side, run, start, After, Block, Closed, Id, Joined,
+    Pending, State, BROKEN,
 };
 use crate::{
     connected_computers::pairs,
@@ -15,8 +16,9 @@ use crate::{
 };
 use anyhow::{bail, ensure, Context, Result};
 use ghostex_pair_route::{
+    easy::{Doors, Rules, SignedDoor},
     mesh::{Access, Bundle, Mesh},
-    Identity,
+    Identity, Route,
 };
 use serde_json::{json, Value};
 use std::{
@@ -26,6 +28,9 @@ use std::{
 
 const UPDATE: &str = "Update Ghostex on this computer first.";
 const CHANGED: &str = "Your computers changed while you were deciding. Check them and try again.";
+/// How long the app waits for this computer's own door at a time: the helper may have to be
+/// downloaded first.
+const DOOR_WAIT: Duration = Duration::from_secs(12);
 /// Heard from within this long counts as online: a round is a minute.
 pub(super) const ONLINE_MS: i64 = 150 * 1000;
 
@@ -54,6 +59,10 @@ pub(crate) fn manage(
         params["expected"] == server_id,
         "The computer changed. Check Devices again."
     );
+    if action == "door" {
+        start(paths, server_id)?;
+        return own_door(paths, params["wait"] == true);
+    }
     if action == "forget" && mesh().is_none() {
         return forget_broken(paths, server_id, caller);
     }
@@ -90,7 +99,7 @@ pub(crate) fn manage(
         requests::end_stale(paths, security);
         after.run(paths);
         if mesh().as_ref().is_some_and(|s| s.saved.joined.is_some()) {
-            sync::run();
+            run(paths);
         }
         ensure!(
             !BROKEN.load(Ordering::SeqCst),
@@ -139,6 +148,15 @@ fn prepare(
     let fresh = Identity::new(server_id.to_owned(), name, address)
         .map_err(|_| anyhow::anyhow!("Could not prepare this computer."))?;
     let nonce = rand::random::<Id>();
+    // Before the lock: the helper may have to be downloaded first. Whoever asks says whether the
+    // others need the door to get here.
+    let door = match params["door"].as_str() {
+        Some("wait") => door::details(paths, DOOR_WAIT),
+        Some("ready") => door::details(paths, Duration::ZERO),
+        _ => None,
+    };
+    let door = door.and_then(|door| SignedDoor::new(&fresh, &door).ok());
+    let tailscale = door::has_tailscale();
     let mut keys = app_keys(security);
     let owner_key = match params["ownerKey"].as_str() {
         // The app here names its own; asked from another computer, the newest one is taken.
@@ -156,6 +174,7 @@ fn prepare(
     let result = json!({
         "version":1, "end":fresh.public, "nonce":nonce, "ownerKey":owner_key,
         "mesh":state.mesh().map(Mesh::id),
+        "easy":{"door":door,"tailscale":tailscale,"helper":door::Helper::now().word()},
     });
     state.pending = Some(Pending {
         me: fresh,
@@ -178,7 +197,7 @@ type Changed = (Value, After, Vec<String>);
 fn change(
     action: &str,
     params: &Value,
-    allow: impl FnOnce(&Mesh, &Mesh) -> Result<()>,
+    allow: impl FnOnce(Side<'_>, Side<'_>) -> Result<()>,
 ) -> Result<Changed> {
     match action {
         "join" => join(params),
@@ -190,6 +209,66 @@ fn change(
     }
 }
 
+/// What the app sends about Easy Connect beside the records.
+fn easy(params: &Value) -> Result<(Rules, Doors)> {
+    #[derive(Default, serde::Deserialize)]
+    struct Sent {
+        #[serde(default)]
+        rules: Rules,
+        #[serde(default)]
+        doors: Doors,
+    }
+    let sent: Option<Sent> = serde_json::from_value(params["easy"].clone()).context(CHANGED)?;
+    let sent = sent.unwrap_or_default();
+    Ok((sent.rules, sent.doors))
+}
+
+/// Takes in what the app sent about Easy Connect.
+fn take_easy(state: &mut State, rules: &Rules, doors: &Doors) -> Vec<String> {
+    let was_on = state.easy_on();
+    state.with_easy(|easy, mesh| easy.merge(rules, doors, mesh, true));
+    let on = state.easy_on();
+    let word = if on { "on" } else { "off" };
+    let note = format!("Turned Easy Connect between your computers {word}");
+    (on != was_on).then_some(note).into_iter().collect()
+}
+
+/// Whether this computer has its own door and Tailscale. `wait` gives the door a moment to be
+/// there, before or after this computer is in a mesh.
+fn own_door(paths: &GxserverPaths, wait: bool) -> Result<Value> {
+    let tailscale = door::has_tailscale();
+    let until = Instant::now() + if wait { DOOR_WAIT } else { Duration::ZERO };
+    run(paths);
+    loop {
+        // `None` while this computer is in no mesh.
+        let signed = {
+            let guard = mesh();
+            let state = guard.as_ref().context(UPDATE)?;
+            state.mesh().map(|_| state.own_door().is_some())
+        };
+        let ready =
+            signed.unwrap_or_else(|| wait && door::details(paths, Duration::ZERO).is_some());
+        if ready || Instant::now() >= until {
+            let guard = mesh();
+            let state = guard.as_ref().context(UPDATE)?;
+            return Ok(json!({
+                "version":1, "ready":ready, "tailscale":tailscale,
+                "helper":door::Helper::now().word(), "easy":about_easy(state),
+            }));
+        }
+        door::wake();
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
+fn about_easy(state: &State) -> Option<Value> {
+    let mesh = state.mesh()?;
+    Some(json!({
+        "on":state.easy.on(mesh), "rules":state.easy.rules(), "doors":state.easy.doors(),
+        "helper":door::Helper::now().word(),
+    }))
+}
+
 fn records(params: &Value) -> Result<Bundle> {
     serde_json::from_value(params["bundle"].clone()).context(CHANGED)
 }
@@ -199,6 +278,7 @@ pub(super) fn join(params: &Value) -> Result<Changed> {
     // Checking the signatures takes a while, so before the lock.
     let mut joining = Mesh::open(&records(params)?)?;
     let nonce: Id = serde_json::from_value(params["nonce"].clone()).context(CHANGED)?;
+    let (rules, doors) = easy(params)?;
     let mut guard = mesh();
     let state = guard.as_mut().context(UPDATE)?;
     let pending = state.pending.take().context(CHANGED)?;
@@ -232,16 +312,19 @@ pub(super) fn join(params: &Value) -> Result<Changed> {
     next.was_removed = false;
     state.uncheck();
     state.heard.clear();
-    let (after, mut notes) = sync::follow(state, next);
+    let (after, mut notes) = super::sync::follow(state, next);
     notes.insert(0, "This computer was connected to the others".to_owned());
+    // Whoever is let in goes by the others' word from now on.
+    notes.extend(take_easy(state, &rules, &doors));
     Ok((json!({"version":1}), after, notes))
 }
 
 /// Takes in what the owner's app signed: all of it, or nothing. `allow` sees the mesh before and
 /// after, last, right before it counts.
-fn apply(params: &Value, allow: impl FnOnce(&Mesh, &Mesh) -> Result<()>) -> Result<Changed> {
+fn apply(params: &Value, allow: impl FnOnce(Side<'_>, Side<'_>) -> Result<()>) -> Result<Changed> {
     let offered = records(params)?;
     ensure!(offered.records.len() <= 64, CHANGED);
+    let (rules, doors) = easy(params)?;
     let mut guard = mesh();
     let state = guard.as_mut().context(UPDATE)?;
     let mut next = state.saved.clone();
@@ -255,14 +338,29 @@ fn apply(params: &Value, allow: impl FnOnce(&Mesh, &Mesh) -> Result<()>) -> Resu
         offered.records.iter().all(|r| joined.mesh.holds(r)),
         CHANGED
     );
-    allow(&before, &joined.mesh)?;
+    let mut after = state.easy.rules().clone();
+    after.merge(&rules, &joined.mesh);
+    ensure!(after.hold(&rules), CHANGED);
+    let was = Side {
+        mesh: &before,
+        easy: state.easy.on(&before),
+    };
+    let is = Side {
+        mesh: &joined.mesh,
+        easy: state.easy.would_be_on(&rules, &joined.mesh),
+    };
+    allow(was, is)?;
     let notes = describe(&before, &joined.mesh);
     // Turning a switch on here is the owner's word that this computer's settings are right again
     // after a damaged file (`pairs::settings_recovery`).
     if notes.iter().any(|n| n.starts_with("Turned on")) {
         joined.settings_recovery = pairs::settings_recovery(&state.paths);
     }
-    let (after, more) = sync::follow(state, next);
+    let (after, more) = super::sync::follow(state, next);
+    let more: Vec<String> = more
+        .into_iter()
+        .chain(take_easy(state, &rules, &doors))
+        .collect();
     // The owner took this computer out from here, so there is nothing to tell them.
     if state.saved.joined.is_none() {
         state.saved.was_removed = false;
@@ -301,7 +399,7 @@ fn settle(state: &mut State, action: &str, params: &Value) -> Result<Changed> {
             );
             return Ok((
                 json!({"version":1}),
-                sync::leave(state),
+                super::sync::leave(state),
                 vec!["This computer left the others without telling them".to_owned()],
             ));
         }
@@ -371,7 +469,11 @@ fn status(state: &State) -> Value {
                 let about = json!({
                     "online":heard.is_some_and(|h| (0..=ONLINE_MS).contains(&(now - h.at_ms))),
                     "lastHeardMs":heard.map(|h| h.at_ms),
-                    "route":heard.map(|h| if h.direct { "direct" } else { "hub" }),
+                    "route":heard.map(|h| match h.route {
+                        Route::Direct => "direct",
+                        Route::Easy => "easy",
+                        Route::Backup => "hub",
+                    }),
                     // It knows of every computer here that is in or out.
                     "upToDate":heard.is_some_and(|h| h.agreement == mesh.agreement()),
                     "agents":agents,
@@ -389,7 +491,7 @@ fn status(state: &State) -> Value {
         .collect();
     json!({
         "version":1, "serverId":state.server_id, "name":super::super::this_computer_name(),
-        "mesh":mesh, "blocked":blocked,
+        "mesh":mesh, "blocked":blocked, "easy":about_easy(state),
         "wasRemoved":state.saved.was_removed, "broken":BROKEN.load(Ordering::SeqCst),
     })
 }

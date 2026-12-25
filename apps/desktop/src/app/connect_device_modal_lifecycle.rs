@@ -334,6 +334,7 @@ impl GhostexGpuiApp {
             },
             cx,
         );
+        self.read_easy_for_connecting(cx);
     }
 
     /// Runs `update` on the open Connect a phone window, if it is open.

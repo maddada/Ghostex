@@ -29,7 +29,7 @@ The user's decision (2026-12-25): "i pick main machine. and all my machines bein
 
 ## A change asked for on a phone
 
-The user's decision (2026-12-25): "The phone asks, a computer approves". `/api/meshChangeRequests` (`mesh/requests.rs`) lets a paired phone read who is in the mesh and ask for one change: Agent access on or off, remove a computer, or add one this computer is already connected to. The ask is an ordinary approval request of the kind `meshChange` and changes nothing. On Approve, the desktop app does what a click in Devices does (`device_checks/mesh_asked.rs`): the same checks against its own copy, the same presence prompt, a record it signs itself, handed to `/api/computerMesh` with the ask's id. gxserver takes that only when it does exactly what the card says.
+The user's decision (2026-12-25): "The phone asks, a computer approves". `/api/meshChangeRequests` (`mesh/requests.rs`) lets a paired phone read who is in the mesh and ask for one change: Agent access on or off, remove a computer, or add one this computer is already connected to. The ask is an ordinary approval request of the kind `meshChange` and changes nothing. On Approve, the desktop app does what a click in Devices does (`device_checks/mesh_asked.rs`): the same checks against its own copy, the same presence prompt, a record it signs itself, handed to `/api/computerMesh` with the ask's id. It can also ask to turn Fall back to Easy Connect. gxserver takes that only when it does exactly what the card says.
 
 - Only an app with an owner session answers it. A phone neither sees nor answers one, its own or another phone's; the token file can only decline.
 - An ask names the mesh's version and ends when the mesh changes, the phone cancels or isn't paired any more, or ten minutes pass. It is used once.
@@ -64,6 +64,17 @@ A call goes over one link, once. The hub is only tried when the direct connectio
 
 Each computer asks every other one each minute, and at once after a change (`mesh/sync.rs`). They compare versions first and send the records only when they differ. This runs while Agent access is off, so removals and off switches always get through. When two can't connect directly, the hub passes the encrypted bytes on; it can't read them.
 
+## When Tailscale is off or missing
+
+The user's decision (2026-12-26): Easy Connect takes over by itself, with a switch, **Fall back to Easy Connect**, on by default (`packages/pair-route/src/easy.rs`, `mesh/easy.rs`, `mesh/door.rs`, `server/src/tailcat/group.rs`).
+
+- **One switch for all of them.** A click signs a rule with the app's key, numbered above every earlier one. An off counts from anyone who was ever let in; an on only from a computer that is in and only above the last off. No rule means on. A computer keeps asking the ones that didn't confirm the last off, also through their doors, and does nothing else there. The remover signs the on again when the computer that signed it is taken out; one that leaves by itself takes its on along.
+- **Each computer has a door**: a tailcat helper of its own, apart from the user's Easy Connect for phones, with its own keys and an allow-list of the other computers' keys. Behind it is a loopback listener that answers mesh links and nothing else, so the same TLS link with the same certificates runs inside. A computer signs its door's address and keys with the certificate of its place, and any computer may pass that on.
+- **Rules and doors are not records.** Copies from before this refuse a saved file with a kind they don't know. They travel in a part of the check-in those copies skip, and are saved in `pairing/computer-doors.json`. When that file can't be read the switch is off here until an app says otherwise.
+- **Tailscale first.** A call tries Tailscale, then the door, then the main computer the same two ways. While a door answered in the last minute calls use it first; the round every minute always tries Tailscale first, so it goes back there. A door that doesn't answer is left alone for a while, longer each time.
+- **A computer without Tailscale** has an address in its records that Tailscale never gives out (`stand_in_address`). When it gets Tailscale later, its door says where.
+- The app waits for both doors before it brings such a computer in, and says "still being set up" while a helper is downloaded or, on a Mac, built. A group that had the switch off comes over only with a click on a screen that showed the switch.
+
 ## Offline
 
 - Computers that connect directly carry on while the hub, or any other computer, is off.
@@ -94,4 +105,5 @@ When it had many made-up computers turn a real one off, those offs stay after it
 - A computer that was removed keeps the names and Tailscale addresses it knew (`Saved::left`), with no key that opens anything.
 - A late addition from a computer that was behind puts a removed computer back in the list, switched off, and it is a member again: whoever holds its app can sign changes from it, also an on for itself. That takes a real add of it on the computer that was behind. Removing it again ends it. Records have no order, so the copies can't tell its place from a wanted one without shutting out computers it rightly added.
 - A computer whose switch nobody touched turns off when it is added again after somebody else removed an earlier place of it, or when another entry of it is removed. Its older links then stay shut until it is turned on.
-- A changed Tailscale address needs the computer to be added again.
+- A changed Tailscale address needs the computer to be added again to be reached over Tailscale. Until then its door is used, while the switch is on.
+- Every computer in the group keeps one more helper connected to the relay while the switch is on.

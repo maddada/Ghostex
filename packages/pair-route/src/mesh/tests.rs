@@ -6,13 +6,13 @@ use ring::{
 };
 
 /// A computer with its own app: a link certificate and an owner key.
-struct Computer {
-    member: Member,
+pub(crate) struct Computer {
+    pub(crate) member: Member,
     key: EcdsaKeyPair,
 }
 
 impl Computer {
-    fn new(n: u8) -> Self {
+    pub(crate) fn new(n: u8) -> Self {
         let rng = SystemRandom::new();
         let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &rng).unwrap();
         let key = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, pkcs8.as_ref(), &rng)
@@ -25,7 +25,7 @@ impl Computer {
             key,
         }
     }
-    fn id(&self) -> MemberId {
+    pub(crate) fn id(&self) -> MemberId {
         self.member.id()
     }
     fn server(&self) -> &str {
@@ -37,16 +37,17 @@ impl Computer {
     }
     fn sign(&self, record: &Record) -> Signed {
         let body = record.body().unwrap();
-        let signature = self
-            .key
-            .sign(&SystemRandom::new(), &Record::signing_payload(&body))
-            .unwrap();
+        let payload = Record::signing_payload(&body);
+        self.sign_as(body, &payload)
+    }
+    pub(crate) fn sign_as(&self, body: String, payload: &[u8]) -> Signed {
+        let signature = self.key.sign(&SystemRandom::new(), payload).unwrap();
         Signed {
             body,
             signature: STANDARD.encode(signature),
         }
     }
-    fn bundle(&self, records: &[Record]) -> Bundle {
+    pub(crate) fn bundle(&self, records: &[Record]) -> Bundle {
         Bundle {
             records: records.iter().map(|r| self.sign(r)).collect(),
         }
@@ -54,11 +55,11 @@ impl Computer {
     fn tell(&self, mesh: &mut Mesh, records: &[Record]) -> bool {
         mesh.merge(&self.bundle(records))
     }
-    fn add(&self, mesh: &mut Mesh, new: &Computer, on: bool) {
+    pub(crate) fn add(&self, mesh: &mut Mesh, new: &Computer, on: bool) {
         let records = mesh.add(&self.id(), new.member.clone(), on, 0).unwrap();
         assert!(self.tell(mesh, &records));
     }
-    fn remove(&self, mesh: &mut Mesh, gone: &Computer) {
+    pub(crate) fn remove(&self, mesh: &mut Mesh, gone: &Computer) {
         let records = mesh.remove(&self.id(), &gone.id(), 0).unwrap();
         assert!(self.tell(mesh, &records));
     }

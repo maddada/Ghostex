@@ -112,6 +112,15 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// The open Connect window shows `now`, or what the user picked there meanwhile.
+    pub(crate) fn connect_window_easy(&mut self, now: EasyPick, cx: &mut gpui::Context<Self>) {
+        let mut picked = None;
+        self.update_connect_window_in(cx, |modal, _, cx| picked = Some(modal.easy_is(now, cx)));
+        if let Some(easy) = picked {
+            self.easy_picked_connecting(easy);
+        }
+    }
+
     pub(crate) fn handle_gpui_connect_computer_command(
         &mut self,
         command: ConnectDeviceCommand,
@@ -214,6 +223,7 @@ impl GhostexGpuiApp {
             ConnectDeviceCommand::BringIn { remote_machine_id } => {
                 self.join_after_connecting(&remote_machine_id, cx);
             }
+            ConnectDeviceCommand::EasyFallback(easy) => self.easy_picked_connecting(easy),
             ConnectDeviceCommand::AskToManage {
                 remote_machine_id,
                 handover,

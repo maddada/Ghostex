@@ -124,6 +124,8 @@ mod delayed_send_modal;
 mod delete_worktree_demo;
 #[path = "../app/window/delete_worktree_modal.rs"]
 mod delete_worktree_modal;
+#[path = "../app/window/easy_fallback.rs"]
+mod easy_fallback;
 #[path = "native_modal_demo/extension_menu.rs"]
 mod extension_menu_demo;
 #[path = "native_modal_demo/gbot_settings.rs"]
