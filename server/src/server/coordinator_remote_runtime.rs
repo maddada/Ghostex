@@ -2226,16 +2226,23 @@ async fn deliver(
                     }
                 }
                 RemoteReport::Finished | RemoteReport::TurnEnded { .. } => {
-                    if let Some(cue) = crate::coordinators::classify_remote_idle_cue(&excerpt) {
+                    let answered = chat.as_ref().is_some_and(|chat| {
+                        chat_answers(chat, crate::coordinators::is_job_reminder_text)
+                    });
+                    let cue =
+                        crate::coordinators::classify_remote_idle_cue(&excerpt).or_else(|| {
+                            (answered
+                                && crate::coordinators::reminder_answer_has_nothing_new(&excerpt))
+                            .then_some(crate::coordinators::REMOTE_WAITING_CUE)
+                        });
+                    if let Some(cue) = cue {
                         memory.remote_idles.insert(
                             key.clone(),
                             RemoteIdleWatch {
                                 since: now_ms(),
                                 cue,
                                 reported_rounds: 0,
-                                answered: chat.as_ref().is_some_and(|chat| {
-                                    chat_answers(chat, crate::coordinators::is_job_reminder_text)
-                                }),
+                                answered,
                                 saw_job: false,
                             },
                         );

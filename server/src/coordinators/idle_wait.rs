@@ -260,6 +260,7 @@ impl IdleWatch {
                 session,
                 thread.last_report.as_deref(),
                 turn_open,
+                answered,
                 &mut self.path,
             );
             self.reason = self.waits.settle(look, answered);
@@ -337,15 +338,20 @@ pub fn session_idle_reason(
     turn_open: bool,
     path: &mut super::delivery::ThreadTranscriptPath,
 ) -> Option<IdleWaitReason> {
-    idle_look(session, last, turn_open, path).reason
+    idle_look(session, last, turn_open, false, path).reason
 }
 
+/// `answered`: `last` answers the job reminder, so "nothing has finished" says it waits too.
 fn idle_look(
     session: &Value,
     last: Option<&str>,
     turn_open: bool,
+    answered: bool,
     path: &mut super::delivery::ThreadTranscriptPath,
 ) -> IdleLook {
+    let says_it_waits = |last: &str| {
+        says_it_waits(last) || (answered && super::reminder_answer_has_nothing_new(last))
+    };
     let queued = queued_harness_rows(session, path);
     if queued > 0 {
         return Some(IdleWaitReason::Queued(queued)).into();

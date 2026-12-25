@@ -82,7 +82,23 @@ mod processes {
         /// What started it is gone and a process outside the session took it over: init, the
         /// user's systemd, or whatever a container puts in their place.
         detached: bool,
+        /// It is the command its terminal is running, started from the session's shell.
+        in_front: bool,
         command: String,
+    }
+
+    #[cfg(target_os = "macos")]
+    fn holds_terminal(pid: i64) -> bool {
+        crate::zmx::process_table_macos::process_group_and_foreground(pid)
+            .is_some_and(|(group, front)| group == front)
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn holds_terminal(pid: i64) -> bool {
+        u32::try_from(pid)
+            .ok()
+            .and_then(crate::proc_snapshot_linux::read_proc_stat)
+            .is_some_and(|stat| stat.foreground_group > 0 && stat.group == stat.foreground_group)
     }
 
     #[cfg(target_os = "macos")]
@@ -160,6 +176,7 @@ mod processes {
                     session,
                     by_agent,
                     detached: false,
+                    in_front: false,
                     command,
                 };
                 Some((process, parent))
@@ -171,10 +188,15 @@ mod processes {
             .collect();
         for (process, parent) in &mut found {
             // The session's own shell and agent hang below Ghostex's programs.
-            process.detached = sessions.get(parent) != Some(&process.session)
-                && !parent_and_command(*parent)
-                    .and_then(|(_, command)| crate::zmx::command_program(&command))
-                    .is_some_and(|program| is_resident(&program));
+            if parent_and_command(*parent)
+                .and_then(|(_, command)| crate::zmx::command_program(&command))
+                .is_some_and(|program| is_resident(&program))
+            {
+                continue;
+            }
+            process.detached = sessions.get(parent) != Some(&process.session);
+            process.in_front =
+                !process.detached && !process.by_agent && holds_terminal(process.pid);
         }
         let started = Arc::new(
             found
@@ -212,7 +234,12 @@ mod processes {
                 {
                     detached.push((process, program));
                 }
-            } else if !process.by_agent {
+            } else if process.in_front
+                && crate::zmx::command_program(&process.command)
+                    .is_some_and(|program| !is_resident(&program))
+            {
+                // Not `zmx_session_runs_foreground_command`: it takes `bash build.sh` for a shell at
+                // its prompt.
                 terminals.insert(&process.session);
             }
         }
@@ -233,7 +260,6 @@ mod processes {
             .filter(|name| {
                 opens_terminals
                     && (names(&transcript, name) || names(&transcript, &name.replace('-', ":")))
-                    && crate::zmx::zmx_session_runs_foreground_command(name) == Some(true)
             })
             .map(|name| OwnScript::QuickTerminal(name.to_string()));
         scripts.chain(terminals).collect()
