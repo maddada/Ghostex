@@ -1,4 +1,6 @@
-# The mesh: add a computer once and it reaches all the others
+# The mesh: connect a computer to any of yours and it reaches all the others
+
+"Mesh" and "hub" are words for the code only. On every screen it is "your computers" and "your main computer" (user decision 2026-12-25).
 
 Read this before changing `packages/pair-route/src/mesh.rs`, `server/src/connected_computers/mesh/` or the "Your computers" list on the Devices page (`apps/desktop/src/app/native_sidebar/device_checks/mesh*.rs`). It builds on the approved pairs of PR #1949: same listener, same TLS 1.3 link, same allowlist of agent calls.
 
@@ -11,8 +13,19 @@ A computer's place in the mesh (`MemberId`) is a hash of everything about it: se
 ## Who decides
 
 - **A record counts** when the app key of a computer in the mesh signed it. gxserver holds no such key, so a program that takes over one gxserver can't add a computer.
-- **The app trusts gxserver with nothing** (`device_checks/mesh.rs`, `owner_security/mesh_sign.rs`). It opens and checks the records itself, draws only those, writes the record for the user's click and signs it. gxserver adds how each computer is doing (online, direct or through the hub). The app keeps with its keys which mesh is the user's, so one it didn't start is not changed until the user has looked at its computers and chosen **Yes, use this mesh**, and which computers they added while those were away.
+- **The app trusts gxserver with nothing** (`device_checks/mesh.rs`, `owner_security/mesh_sign.rs`). It opens and checks the records itself, draws only those, writes the record for the user's click and signs it. gxserver adds how each computer is doing (online, direct or through the hub). The app keeps with its keys which mesh is the user's, so one it didn't start is not changed until the user has looked at its computers and chosen **Yes, all mine** (or clicked Connect on the card below, which lists them), and which computers they added while those were away.
 - **Joining** also needs the owner session on the computer that joins, and the nonce of that approval.
+
+## How a computer comes in
+
+The user's decision (2026-12-25): "i pick main machine. and all my machines being connected to that main machine can connect and access each other please". It replaces "Nothing joins until it is clicked" of 2026-12-22.
+
+- **What the user connects comes in by itself** (`device_checks/mesh_join.rs`): a code they pasted, SSH details they typed, two computers they linked in Devices, or a computer that connects back after they pressed Approve for it in this app (its pairing key, once, within ten minutes). A computer gxserver only lists never comes in on gxserver's word.
+- **One card for the rest** (`device_checks/main_card.rs`, `window/main_computer_modal.rs`): "Pick your main computer" opens by itself once for each computer that is connected here and not in, and its one click brings all ticked ones in and records the main one. Every row is ticked, except a computer that asked to connect by itself and that the user never connected in this app (`mesh_saved.rs`). The card waits while somebody types or views the screen from another device, "Not now" has the focus, and only a click or Ctrl/Cmd+Enter connects.
+- **A computer that has others of its own comes over with a click that said so**: its row on the card, or the dialog in Devices, which names whom it leaves behind. Its app signs nothing: this app takes it out of the old group with the owner session it has there (`forget`), then lets it in like a new one. When only one side has others, that side stays and the other one moves by itself (`way`), so two apps never pull at each other.
+- **A switch the user turned off stays off.** What the computer that comes over had taken out or switched off is switched off here too (`keep_shut`), and a computer that any connected one took out is not brought in (`mesh_saved.rs`, `Others`).
+- **A join that breaks off stays wanted** (`Wanted` beside the app's keys) and is tried again each time that computer connects, without a click. After four tries it waits for one, and it ends after 30 days, on Not now, and when the saved connection is removed.
+- One that was removed or switched off before comes back with Agent access off.
 
 ## A change asked for on a phone
 
@@ -41,7 +54,7 @@ One switch per computer. Agents pass between two computers only while both are o
 
 - An off counts until an on that names it by its id, so an on signed without knowing about it can't undo it. The id hangs on a random number, so nobody can name an off before it was made.
 - A computer that turned itself off can only be turned on there.
-- `NEW_MEMBER_ACCESS_ON` in `mesh.rs` is what a new computer starts with (on; the dialog that adds it shows the switch). Connecting a computer with "Add it to your mesh" shows no switch, so one that was removed or shut off before comes back with it off.
+- `NEW_MEMBER_ACCESS_ON` in `mesh.rs` is what a new computer starts with (on; the dialog that connects it from the list shows the switch). Connecting a computer shows no switch, so one that was removed or shut off before comes back with it off.
 
 The calls that may cross an approved or mesh link are a short list (`pairs::allowed`): listing (`readPresentationSnapshot` is what `ghostex sessions --computer` reads), reading, messaging and starting chats. Terminals, stopping a chat and answering its prompts are not on it, and the relay answers those with `notOverMesh`. Adding one is a security change. The session list goes out without the user's notes on chats and without a token in a git address (`link_reply.rs`).
 

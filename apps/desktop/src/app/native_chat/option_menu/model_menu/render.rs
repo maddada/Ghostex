@@ -349,19 +349,21 @@ impl ChatOptionMenuPanel {
             .child(body)
             .children(about)
             .when_some(row["shortcut"].as_u64(), |item, slot| {
+                let keys =
+                    crate::app::native_chat::keyboard::chat_chord_label(&format!("alt+{slot}"));
                 item.child(
                     div()
                         .flex_shrink_0()
-                        .px(px(5.0 * scale))
-                        .py(px(1.0 * scale))
-                        .rounded(px(5.0 * scale))
-                        .bg(palette.ink(0.05))
+                        .when(!crate::hotkey_label::is_spaced_label(&keys), |chip| {
+                            chip.px(px(5.0 * scale))
+                                .py(px(1.0 * scale))
+                                .rounded(px(5.0 * scale))
+                                .bg(palette.ink(0.05))
+                        })
                         .font_family(crate::app::native_chat::fonts::CHAT_MONO)
                         .text_size(px(11.0 * scale))
                         .text_color(palette.muted)
-                        .child(crate::app::native_chat::keyboard::chat_chord_label(
-                            &format!("alt+{slot}"),
-                        )),
+                        .child(keys),
                 )
             })
             .when(starrable, |item| {
@@ -1286,6 +1288,8 @@ fn render_key_hints(
         ("Esc", "close"),
     ];
     let scale = appearance.scale;
+    // Spaced keys bring half of the gap to their words themselves.
+    let spaced = crate::hotkey_label::is_spaced_label(&crate::hotkey_label::key_cap_label("Tab"));
     div()
         .flex_shrink_0()
         .min_h(px(HINTS_HEIGHT * scale))
@@ -1310,7 +1314,7 @@ fn render_key_hints(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(4.0 * scale))
+                        .gap(px(if spaced { 2.0 } else { 4.0 } * scale))
                         .child(
                             div()
                                 .text_color(palette.text)

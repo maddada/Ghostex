@@ -131,11 +131,11 @@ pub(super) enum RemoteFold {
     Advanced,
 }
 
-/// The search section of the Overview's "Your computers" card, the mesh, which the app draws.
+/// The search section of the Overview's "Your computers" card, which the app draws.
 pub(crate) const YOUR_COMPUTERS: &str = "yourComputers";
 /// The section name that opens This computer with its SSH access row highlighted.
 const CURRENT_MACHINE_SSH: &str = "currentMachineSsh";
-/// The browser has no mesh card, also when the page's own name is searched.
+/// The browser has no such card, also when the page's own name is searched.
 const DRAWS_YOUR_COMPUTERS: bool = !cfg!(ghostex_web);
 
 /// The sections of the Devices pages (`SettingsTabId::devices_section`) a Settings search matches, in
