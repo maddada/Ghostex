@@ -1064,11 +1064,40 @@ extern "C" fn on_linux_sigterm(_signal: libc::c_int) {
     let write_fd = LINUX_SIGTERM_PIPE_WRITE.load(Ordering::Acquire);
     if write_fd >= 0 {
         let byte: u8 = 1;
-        // SAFETY: `write` on a non-blocking pipe fd is async-signal-safe.
+        // SAFETY: `write` on a non-blocking pipe fd is async-signal-safe; saving and restoring
+        // `errno` avoids clobbering the interrupted thread's `errno` if `write` fails.
         unsafe {
+            let errno_ptr = libc::__errno_location();
+            let saved_errno = *errno_ptr;
             let _ = libc::write(write_fd, (&byte as *const u8).cast(), 1);
+            *errno_ptr = saved_errno;
         }
     }
+}
+
+#[cfg(target_os = "linux")]
+fn set_linux_sigterm_action() -> bool {
+    // SAFETY: `on_linux_sigterm` uses only async-signal-safe operations (atomics, errno
+    // save/restore, write, _exit).
+    unsafe {
+        let mut action: libc::sigaction = std::mem::zeroed();
+        action.sa_sigaction = on_linux_sigterm as extern "C" fn(libc::c_int) as usize;
+        action.sa_flags = libc::SA_RESTART;
+        libc::sigemptyset(&mut action.sa_mask);
+        libc::sigaction(libc::SIGTERM, &action, std::ptr::null_mut()) == 0
+    }
+}
+
+/// Re-installs Ghostex's Linux `SIGTERM` handler onto the existing self-pipe after
+/// `cef::initialize()` succeeds. Chromium's `InstallShutdownSignalHandlers()` overwrites `SIGTERM`
+/// during lazy CEF startup, which would otherwise bypass GPUI's clean quit and `cef::shutdown()`.
+/// No-op if the handler was not installed.
+#[cfg(target_os = "linux")]
+pub(crate) fn reinstall_linux_sigterm_handler() {
+    if LINUX_SIGTERM_PIPE_WRITE.load(Ordering::Acquire) < 0 {
+        return;
+    }
+    let _ = set_linux_sigterm_action();
 }
 
 #[cfg(target_os = "linux")]
@@ -1088,18 +1117,14 @@ fn install_linux_sigterm_handler(cx: &App) {
     }
     LINUX_SIGTERM_PIPE_WRITE.store(write_fd, Ordering::Release);
 
-    // SAFETY: `on_linux_sigterm` uses only async-signal-safe operations (atomics, write, _exit).
-    unsafe {
-        let mut action: libc::sigaction = std::mem::zeroed();
-        action.sa_sigaction = on_linux_sigterm as extern "C" fn(libc::c_int) as usize;
-        action.sa_flags = libc::SA_RESTART;
-        libc::sigemptyset(&mut action.sa_mask);
-        if libc::sigaction(libc::SIGTERM, &action, std::ptr::null_mut()) != 0 {
-            LINUX_SIGTERM_PIPE_WRITE.store(-1, Ordering::Release);
+    if !set_linux_sigterm_action() {
+        LINUX_SIGTERM_PIPE_WRITE.store(-1, Ordering::Release);
+        // SAFETY: closing our own descriptors after `sigaction` failed.
+        unsafe {
             libc::close(read_fd);
             libc::close(write_fd);
-            return;
         }
+        return;
     }
 
     let (tx, rx) = futures::channel::oneshot::channel::<()>();

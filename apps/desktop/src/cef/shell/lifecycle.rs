@@ -157,6 +157,10 @@ pub fn initialize(cx: &gpui::App) -> Result<()> {
             }
             anyhow::bail!("CEF initialization returned false (exit code {exit_code})");
         }
+        // Chromium's `InstallShutdownSignalHandlers()` overwrites Linux's `SIGTERM` handler during
+        // `cef::initialize()`, so restore Ghostex's self-pipe handler right after init succeeds.
+        #[cfg(target_os = "linux")]
+        crate::reinstall_linux_sigterm_handler();
         CEF_INITIALIZED.store(true, Ordering::Release);
         crate::crash_report::note_cef_phase("initializeDone");
         start_cef_devtools_relay();

@@ -61,18 +61,12 @@ const PUMP_PLACEHOLDER_DELAY_MS: i64 = i32::MAX as i64;
 /// preventing tight spin loops from starving GPUI's X11 event loop while keeping BeginFrame ->
 /// OnPaint round-trips sub-millisecond.
 const PUMP_IMMEDIATE_BACKOFF_DELAY_MS: i64 = 1;
-/// Safety cap while CEF is bootstrapping (`!context_initialized()`) or during brief active bursts
-/// on visible windowed X11 pages, matching the historical 30 Hz cap so active glib/X11 input has
-/// zero added latency.
+/// Safety cap while CEF is bootstrapping (`!context_initialized()`) or while at least one windowed
+/// X11 page is visible: Chromium's UI-thread X11 event source is glib-hosted and drained by
+/// `dispatch_pending_glib_main_context_sources()` (GPUI owns calloop privately without polling
+/// glib's X11 fd), so keep the historical 30 Hz cap to avoid added input lag on clicks, keys, and
+/// scrolls.
 const PUMP_ACTIVE_MAX_TIMER_DELAY_MS: i64 = 1000 / 30;
-/// Idle safety cap while at least one windowed X11 page is visible: Chromium's UI-thread X11
-/// event source is glib-hosted and drained by `dispatch_pending_glib_main_context_sources()`, so
-/// cap idle fallback wakeups at 100 ms (10 Hz, 3x fewer wakeups than 30 Hz) without breaking X11
-/// event delivery.
-const PUMP_VISIBLE_WINDOWED_IDLE_DELAY_MS: i64 = 100;
-/// How long after real CEF pump work a visible windowed X11 page stays at the 30 Hz glib cap
-/// before relaxing to 100 ms (keeps continuous typing, hovering, and scrolling crisp).
-const PUMP_WINDOWED_BURST_DURATION: Duration = Duration::from_secs(2);
 /// Steady fallback safety cap while visible pages are all windowless (GPUI forwards all input and
 /// BeginFrames directly into Chromium, so no glib X11 polling is required; 1 Hz matching upstream
 /// OpenCode `AWAKE_IDLE_PUMP_DELAY` 866cfb0858).
@@ -223,7 +217,6 @@ async fn drive_message_pump(
     let mut deadline: Option<Instant> = None;
     let mut immediate_window_start = Instant::now();
     let mut immediate_burst: u8 = 0;
-    let mut windowed_burst_until: Option<Instant> = None;
     loop {
         let event = match deadline {
             Some(at) => {
@@ -257,7 +250,6 @@ async fn drive_message_pump(
                     delay_ms,
                     &mut immediate_window_start,
                     &mut immediate_burst,
-                    &mut windowed_burst_until,
                 );
             }
             PumpEvent::DeadlineReached => {
@@ -280,9 +272,9 @@ async fn drive_message_pump(
 /// windowless pages are visible (GPUI forwards all input and BeginFrames directly into Chromium)
 /// it relaxes to 1 s. Visible windowed X11 pages still depend on
 /// `dispatch_pending_glib_main_context_sources()` to read Chromium's X11 connection because GPUI
-/// owns calloop privately without exposing glib fd integration, so they keep 33 ms during 2 s
-/// active bursts and relax to 100 ms (10 Hz, 3x fewer wakeups) when quiet.
-fn pump_max_timer_delay_ms(now: Instant, windowed_burst_until: Option<Instant>) -> i64 {
+/// owns calloop privately without exposing glib fd integration, so they keep the 33 ms cap while
+/// pointer focus and scroll handoffs in `linux_x11_pointer_focus.rs` nudge the pump immediately.
+fn pump_max_timer_delay_ms() -> i64 {
     if !super::shell::context_initialized() {
         return PUMP_ACTIVE_MAX_TIMER_DELAY_MS;
     }
@@ -290,11 +282,7 @@ fn pump_max_timer_delay_ms(now: Instant, windowed_burst_until: Option<Instant>) 
     if counts.visible == 0 {
         PUMP_DORMANT_MAX_TIMER_DELAY_MS
     } else if counts.visible_windowed > 0 {
-        if windowed_burst_until.is_some_and(|until| now < until) {
-            PUMP_ACTIVE_MAX_TIMER_DELAY_MS
-        } else {
-            PUMP_VISIBLE_WINDOWED_IDLE_DELAY_MS
-        }
+        PUMP_ACTIVE_MAX_TIMER_DELAY_MS
     } else {
         PUMP_IDLE_MAX_TIMER_DELAY_MS
     }
@@ -305,7 +293,6 @@ fn on_schedule_message_pump_work(
     delay_ms: i64,
     immediate_window_start: &mut Instant,
     immediate_burst: &mut u8,
-    windowed_burst_until: &mut Option<Instant>,
 ) {
     if !PUMP_INSTALLED.load(Ordering::SeqCst) {
         return;
@@ -316,10 +303,6 @@ fn on_schedule_message_pump_work(
     }
 
     let now = Instant::now();
-    if delay_ms < PUMP_PLACEHOLDER_DELAY_MS {
-        *windowed_burst_until = Some(now + PUMP_WINDOWED_BURST_DURATION);
-    }
-
     PUMP_WORK_PENDING.store(false, Ordering::SeqCst);
     *deadline = None;
 
@@ -339,7 +322,7 @@ fn on_schedule_message_pump_work(
     }
 
     *immediate_burst = 0;
-    let clamped_delay_ms = delay_ms.min(pump_max_timer_delay_ms(now, *windowed_burst_until));
+    let clamped_delay_ms = delay_ms.min(pump_max_timer_delay_ms());
     PUMP_WORK_PENDING.store(true, Ordering::SeqCst);
     *deadline = Some(now + Duration::from_millis(clamped_delay_ms as u64));
 }

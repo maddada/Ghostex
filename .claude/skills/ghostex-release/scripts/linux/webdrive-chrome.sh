@@ -9,7 +9,7 @@ PROFILE="${WEBDRIVE_PROFILE:-$HOME/.local/share/agent-work/Ghostex/smoke/chrome-
 clean_singleton_socket_dir() {
   local link="$PROFILE/SingletonSocket"
   [ -L "$link" ] || return 0
-  local target dir parent name tmp_canon parent_canon
+  local target dir parent name tmp_canon parent_canon target_canon line seen_header=0
   target="$(readlink "$link" 2>/dev/null || true)"
   [[ "$target" == /* ]] || return 0
   dir="$(dirname "$target")"
@@ -23,9 +23,15 @@ clean_singleton_socket_dir() {
   parent_canon="$(realpath "$parent" 2>/dev/null || true)"
   [ -n "$tmp_canon" ] && [ "$parent_canon" = "$tmp_canon" ] || return 0
   [ -d "$dir" ] && [ ! -L "$dir" ] && [ -O "$dir" ] || return 0
-  if [ -r /proc/net/unix ] && grep -Fq "$target" /proc/net/unix 2>/dev/null; then
-    return 0
-  fi
+  [ -r /proc/net/unix ] || return 0
+  target_canon="$parent_canon/$name/$(basename "$target")"
+  while IFS= read -r line || [ -n "$line" ]; do
+    seen_header=1
+    case "$line" in
+      *" $target"|*$'\t'"$target"|*" $target_canon"|*$'\t'"$target_canon") return 0 ;;
+    esac
+  done < /proc/net/unix || return 0
+  [ "$seen_header" -eq 1 ] || return 0
   rm -rf "$dir"
 }
 
