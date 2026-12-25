@@ -742,7 +742,7 @@ Boosts:
   Options, Map it, Ask me in a form; Browser use, Computer use, Embedded
   Browser use, Fix and prove, Second opinion; Triage, Image Gen, Video Gen,
   Lead, Plan with workers, Swarm, Auto balance, Try it in a worktree, Run it
-  on a cloud box, Test it on a cloud box, Before and after on cloud boxes,
+  on a cloud box, Test it on a cloud box, Compare on cloud boxes,
   Long job on a cloud box, Ship it, Save to Docs, Steps for me, Add to Pings,
   Inbox it!, Schedule it, Tell me when done; or their own).
   Ghostex adds its prompt under that message in a <ghostex-system> block; do

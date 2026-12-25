@@ -17,8 +17,10 @@ RUN ONE COMMAND
   --box <name> uses a second box beside the first, for work side by side (before and after a change).
   --on instabox|agent37|boat picks the service; otherwise the first one that can start is used.
 
-  A run goes on when your command ends, your chat closes or this computer sleeps. When your own time
-  limit is shorter than the work, start it, then watch it again:
+  A run goes on when your command ends, your chat closes or this computer sleeps. For work that may
+  take more than an hour, say the most it may take: with `--max 300` the box stays awake those 300
+  minutes (720 at most) with this computer off; without it, an hour.
+  When your own time limit is shorter than the work, start it, then watch it again:
   ghostex cloud run --follow <run>      its last lines, then the rest as it comes; brings files back
   ghostex cloud run --stop <run>
   ghostex cloud runs                    boxes, the latest runs and today's cost

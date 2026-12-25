@@ -3,8 +3,8 @@
 
 use ghostex_gx_cloud::http::ProviderError;
 use ghostex_gx_cloud::run_box::{
-    agent37_nap_request, boat_resume_request, create_request, grow_disk_request, run_sizes,
-    size_refused, RunBoxSpec, RunSize, NAP_SECONDS,
+    boat_resume_request, create_request, grow_disk_request, run_sizes, size_refused,
+    stay_awake_request, RunBoxSpec, RunSize, DELETE_AFTER_SECONDS,
 };
 use ghostex_gx_cloud::{agent37, boat, instabox};
 use ghostex_gx_protocol::cloud_box::{CloudBoxState, CloudProviderId};
@@ -15,10 +15,6 @@ use super::remote::Remote;
 use super::store::{self, now_ms, Answer, Image, Run, RunBox};
 use super::{limits, project};
 use crate::paths::GxserverPaths;
-
-/// How long an Agent 37 box may work on a long command with nobody asking about it: this computer
-/// may sleep or be off meanwhile.
-const LONG_NAP_SECONDS: u64 = 6 * 3600;
 
 pub(super) fn target(row: &RunBox) -> Target {
     Target {
@@ -50,11 +46,20 @@ pub(super) fn ready(
                 .is_none_or(|wanted| *wanted == row.provider)
     });
     if let Some(row) = had {
-        if let Some(found) = wake(paths, row, say)? {
+        if deleted_before(&row, now_ms() + run.sure_minutes() as i64 * 60_000) {
+            say("The box is a day old. Starting a fresh one.".to_string());
+            drop_box(paths, &row)?;
+        } else if let Some(found) = wake(paths, row, say)? {
             return Ok(found);
         }
     }
     make(paths, run, say)
+}
+
+/// Whether Instabox deletes the box before `until_ms`: its day can't be made longer.
+fn deleted_before(row: &RunBox, until_ms: i64) -> bool {
+    row.provider == CloudProviderId::Instabox
+        && row.created_ms + DELETE_AFTER_SECONDS as i64 * 1000 < until_ms
 }
 
 /// `None` when the service no longer has the box.
@@ -77,7 +82,8 @@ fn wake(
         drop_box(paths, &row)?;
         return Ok(None);
     }
-    if machine.state != CloudBoxState::Running {
+    let slept = machine.state != CloudBoxState::Running;
+    if slept {
         say(format!("Waking the box ({}).", row.label()));
         match &remote.ops {
             // Its time limit starts again.
@@ -92,7 +98,12 @@ fn wake(
             _ => remote.ops.resume(&remote.target, &machine.state)?,
         }
     }
-    let row = store::change_box(paths, &row.id, |row| row.stopped = false)?;
+    let row = store::change_box(paths, &row.id, |row| {
+        row.stopped = false;
+        if slept {
+            row.awake_since_ms = now_ms();
+        }
+    })?;
     // A newer Ghostex may bring a newer script.
     remote.push_script()?;
     Ok(Some((row, remote)))
@@ -269,7 +280,8 @@ fn make_at(
         deleted_ms: None,
         uses: vec![(now_ms(), None)],
         stopped: false,
-        long_nap: false,
+        awake_since_ms: 0,
+        awake_until_ms: 0,
     };
     store::save_box(paths, &row)?;
     let mut remote = Remote {
@@ -328,18 +340,34 @@ pub(in crate::cloud_boxes) fn drop_provider(paths: &GxserverPaths, provider: &Cl
     }
 }
 
-/// Lets an Agent 37 box work on without this computer, or puts it back to sleeping soon.
-pub(super) fn set_long_nap(paths: &GxserverPaths, row: &RunBox, long: bool) {
-    let Ok(Ops::Agent37 { key }) = Ops::for_provider(paths, &row.provider) else {
-        return;
+/// Keeps the box awake until `until_ms` with or without this computer, or lets it sleep soon again
+/// (`None`). Whether the service took it.
+pub(super) fn keep_awake(paths: &GxserverPaths, row: &RunBox, until_ms: Option<i64>) -> bool {
+    let key = match Ops::for_provider(paths, &row.provider) {
+        Ok(Ops::Instabox { key } | Ops::Agent37 { key }) => key,
+        Ok(_) => return true,
+        Err(_) => return false,
     };
-    let seconds = if long { LONG_NAP_SECONDS } else { NAP_SECONDS };
-    if call(
-        agent37_nap_request(&key, &row.provider_box_id, seconds),
-        agent37::read,
-    )
-    .is_ok()
-    {
-        let _ = store::change_box(paths, &row.id, |row| row.long_nap = long);
+    let now = now_ms();
+    let minutes = |ms: i64| (ms.max(0) as u64).div_ceil(60_000);
+    let Some(request) = stay_awake_request(
+        &row.provider,
+        &key,
+        &row.provider_box_id,
+        minutes(now - row.awake_since_ms.max(row.created_ms)),
+        until_ms.map(|until| minutes(until - now)),
+        &format!("{}-awake-{now}", row.id),
+    ) else {
+        return true;
+    };
+    let taken = call(request, |response| {
+        ghostex_gx_cloud::http::json_or_error(response, row.provider.label())
+    })
+    .is_ok();
+    if taken {
+        let _ = store::change_box(paths, &row.id, |row| {
+            row.awake_until_ms = until_ms.unwrap_or(0)
+        });
     }
+    taken
 }

@@ -7,6 +7,8 @@ use std::path::{Component, Path};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
+use ghostex_gx_protocol::cloud_box::CloudBoxState;
+
 use super::remote::{checksum, JobState, Remote};
 use super::source::{self, Repo};
 use super::store::{self, now_ms, AllowedProject, Answer, Image, Run, RunBox, RunState};
@@ -20,8 +22,13 @@ const MAX_MINUTES: u64 = 12 * 60;
 const MAX_COMMAND_BYTES: usize = 30_000;
 /// The log kept here; a command that prints more goes on, its output past this is dropped.
 const MAX_LOG_BYTES: u64 = 256 * 1024 * 1024;
-/// An Agent 37 box counts a working command as idle: past this it gets a longer nap time.
-const LONG_AFTER_MS: i64 = 3 * 60 * 1000;
+/// A command still running after this keeps its box awake by itself, with this computer or without.
+const LONG_AFTER_MS: i64 = 15 * 1000;
+/// How long at a time, when the caller didn't say how long it may take: a box this computer never
+/// asks about again costs no more than that.
+const AWAKE_MS: i64 = 60 * 60 * 1000;
+/// How long a box may stay silent, past the command's own time, before the run counts as lost.
+const SILENT: Duration = Duration::from_secs(3600);
 
 /// A run a thread works on now.
 pub(super) struct Live {
@@ -152,6 +159,7 @@ pub(super) fn begin(state: &AppState, cwd: &str, mut run: Run) -> Answer<Run> {
     run.project_key = project.key;
     run.project_name = project.name;
     run.folder = project.folder;
+    run.planned = run.max_minutes != 0;
     run.max_minutes = match run.max_minutes {
         0 => DEFAULT_MINUTES,
         minutes => minutes.min(MAX_MINUTES),
@@ -198,8 +206,8 @@ fn spawn(paths: &GxserverPaths, run: Run) {
                     *until = Some(now_ms());
                 }
             }) {
-                if row.long_nap {
-                    boxes::set_long_nap(&live.paths, &row, false);
+                if row.awake_until_ms != 0 {
+                    boxes::keep_awake(&live.paths, &row, None);
                 }
             }
         }
@@ -455,19 +463,29 @@ fn follow(live: &Live, row: &RunBox, remote: &Remote) -> Answer<()> {
         to: run.worktree.clone().into_bytes(),
         held: Vec::new(),
     };
-    let (mut seen, mut failures, mut long_nap) = (run.seen, 0_u64, row.long_nap);
-    let give_up_ms = run.started_ms + (run.max_minutes as i64 + 60) * 60_000;
+    let (mut seen, mut failures) = (run.seen, 0_u64);
+    let latest_end_ms = run.started_ms + (run.max_minutes as i64 + 10) * 60_000;
+    let (mut awake_until, mut ask_again) = (row.awake_until_ms, 0);
+    let mut silent_since = None;
     loop {
         let followed = match remote.follow(&run.id, seen, 15) {
             Ok(followed) => followed,
             Err(error) => {
                 failures += 1;
-                if matches!(remote.ops.get(&remote.target), Ok(None)) {
-                    return Err(
-                        "The box is gone. Run the command again to start a new one.".to_string()
-                    );
+                let since = *silent_since.get_or_insert_with(std::time::Instant::now);
+                match remote.ops.get(&remote.target) {
+                    Ok(None) => {
+                        return Err("The box is gone. Run the command again to start a new one."
+                            .to_string())
+                    }
+                    // Its time awake was over before this computer came back; the command waits
+                    // where it was.
+                    Ok(Some(machine)) if machine.state != CloudBoxState::Running => {
+                        let _ = remote.ops.resume(&remote.target, &machine.state);
+                    }
+                    _ => {}
                 }
-                if now_ms() > give_up_ms {
+                if now_ms() > latest_end_ms && since.elapsed() > SILENT {
                     return Err(format!("The box stopped answering: {error}"));
                 }
                 // This computer may be offline; the command goes on without it.
@@ -476,6 +494,7 @@ fn follow(live: &Live, row: &RunBox, remote: &Remote) -> Answer<()> {
             }
         };
         failures = 0;
+        silent_since = None;
         seen += followed.bytes.len() as u64;
         let whole = seen >= followed.size;
         let over = whole && !matches!(followed.state, JobState::Running);
@@ -508,9 +527,21 @@ fn follow(live: &Live, row: &RunBox, remote: &Remote) -> Answer<()> {
             }
             _ => {}
         }
-        if !long_nap && now_ms() - run.started_ms > LONG_AFTER_MS {
-            long_nap = true;
-            boxes::set_long_nap(&live.paths, row, true);
+        let now = now_ms();
+        if now - run.started_ms > LONG_AFTER_MS
+            && now > ask_again
+            && awake_until < latest_end_ms
+            && awake_until - now < AWAKE_MS / 2
+        {
+            let until = if run.planned {
+                latest_end_ms
+            } else {
+                latest_end_ms.min(now + AWAKE_MS)
+            };
+            if boxes::keep_awake(&live.paths, row, Some(until)) {
+                awake_until = until;
+            }
+            ask_again = now + 60_000;
         }
     }
 }

@@ -166,18 +166,42 @@ pub fn grow_disk_request(key: &str, machine_id: &str, disk_gb: u64) -> HttpReque
     .json(json!({ "persistentDiskGiB": disk_gb }))
 }
 
-/// How long an Agent 37 box may sit without a call before it sleeps. A command that works on its own
-/// doesn't count as use there, so a long one gets a longer time while it runs.
-pub fn agent37_nap_request(key: &str, instance_id: &str, seconds: u64) -> HttpRequest {
-    HttpRequest::new(
-        Method::Patch,
-        format!(
-            "https://api.agent37.com/v1/instances/{}",
-            encode_query(instance_id)
+/// Keeps a box awake for `minutes` more, or lets it sleep soon again (`None`). A command that works
+/// on its own doesn't count as use at Agent 37, nor a quiet one at Instabox, so without this a box
+/// sleeps in the middle of it once this computer stops asking. `awake_minutes` is how long the box
+/// has been awake. Boat has no idle pause.
+pub fn stay_awake_request(
+    provider: &CloudProviderId,
+    key: &str,
+    box_id: &str,
+    awake_minutes: u64,
+    minutes: Option<u64>,
+    once: &str,
+) -> Option<HttpRequest> {
+    let (address, body) = match provider {
+        // Its limit counts from when the box woke, and holds with nobody there to end it.
+        CloudProviderId::Instabox => (
+            "https://api.instabox.sh/v1/machines",
+            match minutes {
+                Some(minutes) => json!({
+                    "autoSuspendAfterSeconds": 0,
+                    "maxRunMinutes": awake_minutes + minutes,
+                }),
+                None => json!({ "autoSuspendAfterSeconds": NAP_SECONDS, "maxRunMinutes": -1 }),
+            },
         ),
+        CloudProviderId::Agent37 => (
+            "https://api.agent37.com/v1/instances",
+            json!({ "idle_timeout_seconds": minutes.map_or(NAP_SECONDS, |minutes| (minutes * 60).max(NAP_SECONDS)) }),
+        ),
+        _ => return None,
+    };
+    Some(
+        HttpRequest::new(Method::Patch, format!("{address}/{}", encode_query(box_id)))
+            .bearer(key)
+            .header("Idempotency-Key", once)
+            .json(body),
     )
-    .bearer(key)
-    .json(json!({ "idle_timeout_seconds": seconds }))
 }
 
 /// Wakes a stopped Boat box, which then gets its time limit back.

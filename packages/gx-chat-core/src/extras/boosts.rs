@@ -69,7 +69,7 @@
 //! User: "in the Triage boost we must show more details about the poster of the issue. right now we often dont even show who sent it!" Every Triage card opens with its poster: avatar, linked name and @login, relation to the project, prior issue count, opened and last-activity times, and the reported Ghostex version and OS.
 //! Q1441-Q1444: also a plain "what they hit" line, then under a Details fold: attachments inline, code area, effort and risk, PRs that may already fix it, duplicates, version gap, reactions, the last comment and who owes a reply, and the poster's past reports. Not reproduction status or labels.
 //! CDXC:Boosts 2026-12-25 DECISION:
-//! User, on when agents here use the user's cloud boxes for heavy work: "we need good boosts about this i believe that can be used for these cases" (and before: "i dont want ui for it, max we add is a boost maybe that tells the agent what a key was added for and to run heavy things remotely on the cloud machine while keeping infrence running here on the local machine"). Four, one for each case: Run it on a cloud box, Test it on a cloud box, Before and after on cloud boxes, Long job on a cloud box. The rules and commands are in `ghostex cloud guide` (server/src/cloud_boxes/runs/guide.md), which says what the user added each service for; a prompt only says what to do with it.
+//! User, on when agents here use the user's cloud boxes for heavy work: "we need good boosts about this i believe that can be used for these cases" (and before: "i dont want ui for it, max we add is a boost maybe that tells the agent what a key was added for and to run heavy things remotely on the cloud machine while keeping infrence running here on the local machine"). Four, one for each case: Run it on a cloud box, Test it on a cloud box, Compare on cloud boxes, Long job on a cloud box. The rules and commands are in `ghostex cloud guide` (server/src/cloud_boxes/runs/guide.md), which says what the user added each service for; a prompt only says what to do with it.
 //! SEE-ALSO: server/src/boosts.rs (the prompts, the user's Boosts, `/api/boosts`, the block under
 //! the message), apps/desktop/src/app/native_chat/boosts.rs (pill, menu, preview, hint chip, Try a
 //! Boost), apps/desktop/src/app/window/settings_modal/tabs/boosts.rs (Settings > Boosts),
@@ -343,10 +343,10 @@ Put everything on one Live page with Requests and Messages sections and one card
     },
     Boost {
         id: "cloud-compare",
-        label: "Before and after on cloud boxes",
+        label: "Compare on cloud boxes",
         icon: "titlebar/layout-columns.svg",
         category: "work",
-        description: "The old and the new version run side by side on two boxes, then get compared.",
+        description: "The old and the new version run side by side and get compared.",
         preview: "shots",
         prompt: "Compare the version before this change with the one after it on my cloud boxes, side by side. Read `ghostex cloud guide` first. Make a temporary git worktree of the version before (the commit this branch started from, unless I name another), and run the same command with `ghostex cloud run` from both folders at the same time: each folder gets its own box. Compare what matters here: speed (at least three runs each, on the same service and size, with the spread), test results, size of the build, or pictures from `ghostex cloud look`. Show me both next to each other, say what differs and whether it is real or noise, then remove the temporary worktree and its box (`ghostex cloud drop` in it) and say what it cost.",
     },
@@ -355,7 +355,7 @@ Put everything on one Live page with Requests and Messages sections and one card
         label: "Long job on a cloud box",
         icon: "titlebar/moon.svg",
         category: "work",
-        description: "Hours of work go on on a box, even while this computer sleeps.",
+        description: "Hours of work go on there, even while this computer sleeps.",
         preview: "cloud-job",
         prompt: "Run this as a long job on my cloud box, one that goes on when this chat ends or this computer sleeps. Read `ghostex cloud guide` first. Try a short version of it there first, so it doesn't fail hours in. Then start it with `ghostex cloud run --no-wait --max <minutes> --get <results> -- <command>`: have it print its progress and write its results into files as it goes, so a job that stops early still leaves something. Tell me the run's name, how long it should take and roughly what it costs. Look in on it with `ghostex cloud run --follow <run>`, and when it ends tell me the result, how long it took, what it cost, and where the files are.",
     },

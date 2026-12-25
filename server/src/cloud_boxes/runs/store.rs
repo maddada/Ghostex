@@ -66,9 +66,12 @@ pub(super) struct RunBox {
     /// Ghostex stopped it (Boat, which has no pause of its own).
     #[serde(default)]
     pub(super) stopped: bool,
-    /// It may sit longer without a call than usual (Agent 37, while a long command runs).
+    /// When it last woke; 0: when it was made.
     #[serde(default)]
-    pub(super) long_nap: bool,
+    pub(super) awake_since_ms: i64,
+    /// A command keeps it awake until then at the latest; 0: it sleeps soon after its last use.
+    #[serde(default)]
+    pub(super) awake_until_ms: i64,
 }
 
 impl RunBox {
@@ -115,6 +118,8 @@ pub(super) struct Run {
     pub(super) get: Vec<String>,
     pub(super) save: bool,
     pub(super) max_minutes: u64,
+    /// The caller said how long it may take, so the box stays awake for all of it.
+    pub(super) planned: bool,
     /// What Ghostex did, one line each.
     pub(super) steps: Vec<String>,
     pub(super) started_ms: i64,
@@ -135,6 +140,17 @@ pub(super) struct Look {
     pub(super) size: Option<String>,
     pub(super) wait_seconds: Option<u64>,
     pub(super) steps: Vec<String>,
+}
+
+impl Run {
+    /// How long its box has to be there for sure.
+    pub(super) fn sure_minutes(&self) -> u64 {
+        if self.planned {
+            self.max_minutes + 10
+        } else {
+            60
+        }
+    }
 }
 
 /// Where a run's log and files are on this computer.

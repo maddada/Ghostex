@@ -3562,7 +3562,7 @@ tracker, and runs parallel worktree pull requests while watching machine load; A
 which spreads threads across reachable computers by picking the least busy one; Try
 it in a worktree; Run it on a cloud box, where the agent works on your computer and its
 builds and test suites run on your cloud box; Test it on a cloud box, where the agent opens the
-app there, uses it and shows you pictures; Before and after on cloud boxes, which runs the old
+app there, uses it and shows you pictures; Compare on cloud boxes, which runs the old
 and the new version side by side and compares them; Long job on a cloud box, which goes on while
 your computer sleeps (these four need a service connected in Settings > Cloud Boxes, see
 "Heavy work on a cloud box" below); Ship it, which commits the work on a branch,

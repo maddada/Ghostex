@@ -36,6 +36,10 @@ pub(in crate::cloud_boxes) fn tick(paths: &GxserverPaths) {
         if busy {
             continue;
         }
+        if row.awake_until_ms != 0 {
+            // The service didn't hear that the command ended.
+            boxes::keep_awake(paths, &row, None);
+        }
         let unused = now - row.last_used_ms();
         if unused > UNUSED_MS || !std::path::Path::new(&row.worktree).is_dir() {
             if boxes::drop_box(paths, &row).is_ok() {
