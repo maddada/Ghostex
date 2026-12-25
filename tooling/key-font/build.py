@@ -101,7 +101,7 @@ class Word:
 
 # The room on each side of a Windows or Linux key, so twice this between two: wide enough that CTRL ALT K
 # reads as three keys and Shift stands clear of the letter after it.
-BESIDE = 0.28 * EM
+BESIDE = 0.19 * EM
 
 
 class Key:
