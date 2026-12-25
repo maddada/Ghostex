@@ -427,7 +427,8 @@ impl GhostexGpuiApp {
             };
             self.report_session_chat_file_opening("Files view", &file_path, cx);
             self.pending_docs_file_open = Some(relative_path);
-            self.native_docs.pending_origin = origin;
+            self.native_docs.pending_origin =
+                origin.and_then(|session| self.workspace_terminal_session_key(session));
             self.switch_workarea_from_hotkey(TitlebarMode::Manage, window, cx);
             self.mark_project_editor_mode_awake(TitlebarMode::Manage, cx);
             self.focus_project_editor_surface(TitlebarMode::Manage, window, cx);

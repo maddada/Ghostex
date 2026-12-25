@@ -242,13 +242,13 @@ impl NativeChatView {
 
     /// `text` with the find's occurrences highlighted, when `key` is a label the core searches
     /// (a tool row's name or preview, a thinking headline) in a row that holds a match.
-    pub(super) fn find_label(&self, key: &str, text: String) -> AnyElement {
+    pub(super) fn find_label(&self, key: &str, text: String) -> gpui::StyledText {
         let highlights = self.label_highlights(key, &text);
         if highlights.is_empty() {
-            return text.into_any_element();
+            return gpui::StyledText::new(text);
         }
-        gpui::StyledText::new(text)
-            .with_highlights(highlights.into_iter().map(|(range, background)| {
+        gpui::StyledText::new(text).with_highlights(highlights.into_iter().map(
+            |(range, background)| {
                 (
                     range,
                     gpui::HighlightStyle {
@@ -256,8 +256,8 @@ impl NativeChatView {
                         ..Default::default()
                     },
                 )
-            }))
-            .into_any_element()
+            },
+        ))
     }
 
     /// The byte ranges of the find's occurrences in label `key`, each with its background.

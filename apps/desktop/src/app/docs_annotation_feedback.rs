@@ -9,14 +9,22 @@
 
 use std::time::Duration;
 
+use ghostex_gx_core::SessionKey;
 use gpui::ClipboardItem;
 
 use crate::app::helpers::*;
+use crate::app::islands::words::IslandWords;
 use crate::app::model::*;
 use crate::*;
 
 const DOCS_ANNOTATION_FEEDBACK_COPIED_TOAST_ID: &str = "gpui-docs-annotation-feedback-copied";
 const DOCS_ANNOTATION_FEEDBACK_READINESS_TIMEOUT: Duration = Duration::from_secs(4);
+
+/// Said in Ghostex Flow when no chat can take what was written.
+pub(crate) const NO_CHAT_IN_FRONT: &str = "No chat of this project is open beside it.";
+/// Said when the agent's terminal was attached only just now.
+pub(crate) const TERMINAL_NOT_READY: &str =
+    "The agent's terminal isn't ready yet. Try again in a moment.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DocsAnnotationFeedbackSurface {
@@ -72,22 +80,44 @@ fn docs_annotation_feedback_agent_label(agent_icon: &str) -> String {
 impl GhostexGpuiApp {
     /// The session the user last clicked in the sidebar for the active project,
     /// when it is a running agent session. Nothing else is considered: the user
-    /// changes the target by clicking another session.
-    pub(crate) fn docs_annotation_feedback_target(&self) -> Option<DocsAnnotationFeedbackTarget> {
+    /// changes the target by clicking another session. In Ghostex Flow, the chat in front in the
+    /// strip (islands/words.rs).
+    pub(crate) fn docs_annotation_feedback_target(
+        &self,
+        cx: &gpui::App,
+    ) -> Option<DocsAnnotationFeedbackTarget> {
+        if self.islands_on() {
+            let front = self.islands_chat_in_front()?;
+            return self.docs_annotation_feedback_target_for_session(front, cx);
+        }
         let active_project_id = self.view_project_id()?;
         let latest_key = self.local_workspace_latest_focus_key.as_ref()?;
         if latest_key.project_id != active_project_id {
             return None;
         }
         let shell_session_id = *self.local_workspace_session_mappings.get(latest_key)?;
-        self.docs_annotation_feedback_target_for_session(shell_session_id)
+        self.docs_annotation_feedback_target_for_session(shell_session_id, cx)
     }
 
     /// `shell_session_id` as a feedback target, when it is a running agent session.
     pub(crate) fn docs_annotation_feedback_target_for_session(
         &self,
         shell_session_id: TerminalSessionId,
+        cx: &gpui::App,
     ) -> Option<DocsAnnotationFeedbackTarget> {
+        if self.is_island_shell_session(shell_session_id) {
+            let agent_icon = self.island_agent_icon(shell_session_id)?;
+            let surface = match self.island_takes_words(shell_session_id, cx)? {
+                IslandWords::Chat => DocsAnnotationFeedbackSurface::Chat,
+                IslandWords::Terminal => DocsAnnotationFeedbackSurface::Terminal,
+            };
+            return Some(DocsAnnotationFeedbackTarget {
+                shell_session_id,
+                agent_label: docs_annotation_feedback_agent_label(agent_icon),
+                session_title: self.agents_workspace_tab_display_title(shell_session_id),
+                surface,
+            });
+        }
         let session = self.agents_workspace.session(shell_session_id)?;
         if session.presentation_state != TerminalSessionPresentationState::Running {
             return None;
@@ -110,8 +140,9 @@ impl GhostexGpuiApp {
         &self,
         action: &str,
         request_id: &str,
+        cx: &gpui::App,
     ) -> serde_json::Value {
-        let target = self.docs_annotation_feedback_target().map(|target| {
+        let target = self.docs_annotation_feedback_target(cx).map(|target| {
             serde_json::json!({
                 "agentLabel": target.agent_label,
                 "sessionTitle": target.session_title,
@@ -187,11 +218,14 @@ impl GhostexGpuiApp {
     /// User chose that notes go back to the agent a document came from: an agent reply opened with Reply by Annotating, or a file opened by clicking it in an agent's chat, sends to that agent's session even after another session is clicked in the sidebar ("12a makes sense"). A file opened from the Docs files list has no origin and keeps the sidebar rule below. When the origin agent is no longer running the notes are copied, never sent to a different agent. This refines the 2026-09-15 rule that every send went to the last sidebar click.
     pub(crate) fn docs_annotation_feedback_target_or_origin(
         &self,
-        origin: Option<TerminalSessionId>,
+        origin: Option<&SessionKey>,
+        cx: &gpui::App,
     ) -> Option<DocsAnnotationFeedbackTarget> {
         match origin {
-            Some(origin) => self.docs_annotation_feedback_target_for_session(origin),
-            None => self.docs_annotation_feedback_target(),
+            Some(origin) => {
+                self.docs_annotation_feedback_target_for_session(self.session_on_show(origin)?, cx)
+            }
+            None => self.docs_annotation_feedback_target(cx),
         }
     }
 
@@ -202,7 +236,7 @@ impl GhostexGpuiApp {
     pub(crate) fn deliver_docs_annotation_feedback(
         &mut self,
         content: String,
-        origin: Option<TerminalSessionId>,
+        origin: Option<SessionKey>,
         cx: &mut gpui::Context<Self>,
         done: impl FnOnce(&mut Self, Result<&'static str, String>, &mut gpui::Context<Self>) + 'static,
     ) {
@@ -215,7 +249,7 @@ impl GhostexGpuiApp {
         &mut self,
         content: String,
         chat_content: Option<String>,
-        origin: Option<TerminalSessionId>,
+        origin: Option<SessionKey>,
         cx: &mut gpui::Context<Self>,
         done: impl FnOnce(&mut Self, Result<&'static str, String>, &mut gpui::Context<Self>) + 'static,
     ) {
@@ -223,13 +257,15 @@ impl GhostexGpuiApp {
             done(self, Err("There is nothing to send.".to_string()), cx);
             return;
         }
-        let Some(target) = self.docs_annotation_feedback_target_or_origin(origin) else {
+        let Some(target) = self.docs_annotation_feedback_target_or_origin(origin.as_ref(), cx)
+        else {
             self.copy_docs_annotation_feedback_to_clipboard(
                 &content,
-                if origin.is_some() {
-                    "The agent session this came from is not running."
-                } else {
-                    "No running agent session is selected in the sidebar."
+                match (self.islands_on(), origin.is_some()) {
+                    (true, true) => "The chat this came from isn't open.",
+                    (true, false) => NO_CHAT_IN_FRONT,
+                    (false, true) => "The agent session this came from is not running.",
+                    (false, false) => "No running agent session is selected in the sidebar.",
                 },
                 cx,
             );
@@ -274,7 +310,7 @@ impl GhostexGpuiApp {
             let _ = this.update(cx, |this, cx| {
                 // The target is re-read after the round trip: the user may have
                 // clicked another session while gxserver looked at the screen.
-                let current = this.docs_annotation_feedback_target_or_origin(origin);
+                let current = this.docs_annotation_feedback_target_or_origin(origin.as_ref(), cx);
                 let delivery = match (current, verdict.as_deref()) {
                     (Some(current), Some("ready"))
                         if current.shell_session_id == expected_session_id
@@ -322,6 +358,9 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) -> bool {
         let session_id = target.shell_session_id;
+        if self.is_island_shell_session(session_id) {
+            return self.add_words_to_island(session_id, content, false, cx);
+        }
         if !self.agents_chat_mode_sessions.contains(&session_id) {
             return false;
         }
@@ -487,7 +526,7 @@ impl GhostexGpuiApp {
             "title": format!("Reply from {agent_label}"),
         });
         self.pending_docs_review_open = Some(payload.to_string());
-        self.native_docs.pending_origin = Some(session_id);
+        self.native_docs.pending_origin = self.workspace_terminal_session_key(session_id);
         self.switch_workarea_from_hotkey(TitlebarMode::Manage, window, cx);
         self.mark_project_editor_mode_awake(TitlebarMode::Manage, cx);
         self.focus_project_editor_surface(TitlebarMode::Manage, window, cx);

@@ -13,6 +13,9 @@ use crate::app::helpers::*;
 use crate::app::model::*;
 use crate::*;
 
+/// How long a terminal attached for words it could not take yet stays attached out of sight.
+const KEPT_FOR_NEXT_PRESS: std::time::Duration = std::time::Duration::from_secs(60);
+
 #[derive(Clone, Debug, PartialEq, gpui::Action)]
 #[action(namespace = ghostex_gpui, no_json)]
 pub(crate) struct PickTerminalAttachmentKind {
@@ -391,21 +394,29 @@ impl GhostexGpuiApp {
                 self.open_docs_file_in_code_view(path, cx)
             }
             ManageFilesBridgeSideEffect::AddToSessionContext(prompt) => {
+                use crate::app::docs_annotation_feedback::{NO_CHAT_IN_FRONT, TERMINAL_NOT_READY};
+                let none = match self.islands_on() {
+                    true => NO_CHAT_IN_FRONT,
+                    false => "No active agent session is available.",
+                };
                 let session_id = self
                     .manage_session_context_target_session_id()
-                    .ok_or_else(|| "No active agent session is available.".to_string())?;
+                    .ok_or_else(|| none.to_string())?;
                 if self
                     .insert_manage_file_context_into_agents_session(session_id, &prompt, true, cx)
                 {
                     Ok(())
                 } else {
-                    Err("No active agent session is available.".to_string())
+                    Err(TERMINAL_NOT_READY.to_string())
                 }
             }
         }
     }
 
     pub(crate) fn manage_session_context_target_session_id(&self) -> Option<TerminalSessionId> {
+        if self.islands_on() {
+            return self.islands_chat_in_front();
+        }
         let mut candidates = Vec::new();
         if let Some(session_id) = self.focused_agents_or_companion_shell_session_id() {
             candidates.push(session_id);
@@ -448,6 +459,10 @@ impl GhostexGpuiApp {
         reveal: bool,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
+        if self.is_island_shell_session(shell_session_id) {
+            return !prompt.is_empty()
+                && self.add_words_to_island(shell_session_id, prompt, reveal, cx);
+        }
         if prompt.is_empty()
             || !self
                 .agents_workspace
@@ -479,19 +494,39 @@ impl GhostexGpuiApp {
                 true
             }
             SessionContextDestination::Terminal => {
-                self.ensure_agents_gpui_engine_terminal_view(shell_session_id, cx);
                 let Some(view) = self
                     .agents_gpui_engine_terminals
                     .get(&shell_session_id)
                     .map(|record| record.view.clone())
                 else {
+                    // Attached again, but its agent has not drawn yet.
+                    self.ensure_agents_gpui_engine_terminal_view(shell_session_id, cx);
+                    self.keep_attached_for_next_press(shell_session_id, cx);
                     return false;
                 };
-                view.update(cx, |view, cx| view.paste_text(prompt, cx));
                 cx.notify();
-                true
+                view.update(cx, |view, cx| view.paste_as_a_whole(prompt, cx))
             }
         }
+    }
+
+    /// CDXC:Docs 2026-12-25 WHY:
+    /// The user is told to try again in a moment. A terminal behind a view that fills the window is out of sight, so it would be let go again right away, and every later press would find nothing attached.
+    fn keep_attached_for_next_press(
+        &mut self,
+        session_id: TerminalSessionId,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let record = self.agents_gpui_engine_terminals.get(&session_id);
+        let Some(lease) = record.map(|record| record.pin_viewer()) else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(KEPT_FOR_NEXT_PRESS).await;
+            drop(lease);
+            let _ = this.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
     }
 
     /// Inserts a stashed prompt back into the mapped Agents input surface for a
