@@ -74,6 +74,7 @@ const SENT: &[&str] = &[
     "The agent's terminal could not be reached, so nothing was typed.",
     "The chat changed while your message was going out, so nothing was sent. Send it again.",
     "The chat started, but Ghostex couldn't save it on this computer. Keep its link so you can open it again.",
+    "The coordinator will work less well. Use at least Sonnet or Terra at High effort; Opus or Sol does best.",
     "The file is over 32 KB, so saving here would cut it. Use Open file to change it.",
     "The first message to a box cannot carry images. Send the text first, then attach images once the box is running.",
     "The last saved rules are back, and the damaged file is kept as {file}. Check them in Settings > Connectors.",

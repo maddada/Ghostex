@@ -5344,6 +5344,7 @@
  "Model changed from {from} to {model}": "モデルを {from} から {model} に変更しました",
  "Model changed from {from} to {model} with {effort} effort": "モデルを {from} から {model}（推論レベル {effort}）に変更しました",
  "Model changed to {model}": "モデルを {model} に変更しました",
+ "The coordinator will work less well. Use at least Sonnet or Terra at High effort; Opus or Sol does best.": "コーディネーターの働きが悪くなります。少なくとも Sonnet か Terra を「高」の推論レベルで使ってください。Opus か Sol が最適です。",
  "Go back to {model}": "{model} に戻す",
  "A safety check stopped {model}'s reply.": "安全チェックが {model} の返信を停止しました。",
  "A safety check stopped the reply.": "安全チェックが返信を停止しました。",

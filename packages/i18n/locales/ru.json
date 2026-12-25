@@ -5344,6 +5344,7 @@
  "Model changed from {from} to {model}": "Модель изменена с {from} на {model}",
  "Model changed from {from} to {model} with {effort} effort": "Модель изменена с {from} на {model}, уровень рассуждений {effort}",
  "Model changed to {model}": "Модель изменена на {model}",
+ "The coordinator will work less well. Use at least Sonnet or Terra at High effort; Opus or Sol does best.": "Координатор будет работать хуже. Используйте как минимум Sonnet или Terra с высоким уровнем усилий; лучше всего подходят Opus или Sol.",
  "Go back to {model}": "Вернуться на {model}",
  "A safety check stopped {model}'s reply.": "Проверка безопасности остановила ответ {model}.",
  "A safety check stopped the reply.": "Проверка безопасности остановила ответ.",

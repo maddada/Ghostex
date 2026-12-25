@@ -5342,6 +5342,7 @@
  "Model changed from {from} to {model}": "Model {from} yerine {model} olarak değişti",
  "Model changed from {from} to {model} with {effort} effort": "Model {from} yerine {model} olarak değişti, efor {effort}",
  "Model changed to {model}": "Model {model} olarak değişti",
+ "The coordinator will work less well. Use at least Sonnet or Terra at High effort; Opus or Sol does best.": "Koordinatör daha kötü çalışır. En az Sonnet veya Terra modelini yüksek eforla kullanın; en iyisi Opus veya Sol.",
  "Go back to {model}": "{model} modeline dön",
  "A safety check stopped {model}'s reply.": "Bir güvenlik denetimi, {model} yanıtını durdurdu.",
  "A safety check stopped the reply.": "Bir güvenlik denetimi yanıtı durdurdu.",

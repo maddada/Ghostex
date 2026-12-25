@@ -2013,6 +2013,9 @@ where they are while you open, change and close views.
   that line puts the old model and its effort back (on the phone it is under the line).
   When a safety check made Claude Code change it, the line under it says so; new chats and
   new coordinators still start on the model you picked.
+  In a coordinator's chat the line also warns when the new model is less than Sonnet or Terra
+  at High effort, the least a coordinator should run on; Opus or Sol does best. The coordinator
+  carries on.
 - A red dot on a working session can also mean it is not moving: it has shown
   no new output (no new chat row and no change on its screen) for 8 minutes, so
   it may be stuck on a hung command. Hovering it says "Not moving", Ghostex adds

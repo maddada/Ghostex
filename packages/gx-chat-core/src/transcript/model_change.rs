@@ -28,6 +28,13 @@ pub const MODEL_CHANGE: &str = "model-change";
 /// Where [`stamp_go_back`] marks the one row that offers the way back.
 const GO_BACK: &str = "goBack";
 
+/// Where [`stamp_go_back`] marks the one row that warns about the model the coordinator is on.
+const ADVICE: &str = "coordinatorAdvice";
+
+/// CDXC:Coordinators 2026-12-25 DECISION:
+/// User (Q2820, a coordinator that lands on a smaller model): it carries on with only the line in the chat, and "Warn that this will degrade the experience and say that they should use a minimum of Sonnet or Terra level model at High effort for the coordinator (Opus/Sol level does best)." The warning belongs to a change of model; the amber pill on Low effort keeps its own rule (gx-protocol coordinator.rs, 2026-12-07).
+const COORDINATOR_ADVICE: &str = "The coordinator will work less well. Use at least Sonnet or Terra at High effort; Opus or Sol does best.";
+
 /// The custom message type gxserver gives the row, whose details are `from`, `to` and `category`.
 pub const MODEL_REFUSAL_FALLBACK: &str = "model-refusal-fallback";
 
@@ -179,9 +186,15 @@ pub fn presentation(message: &ChatMessage) -> Option<Value> {
         "label": label,
         "text": "",
         "statuses": [{ "label": label, "tone": "neutral" }],
-        "note": if is_plain_change(message) { String::new() } else { note(details) },
+        "note": noted(message, details),
         "goBack": go_back(message, details),
     }))
+}
+
+fn noted(message: &ChatMessage, details: &Value) -> String {
+    let why = (!is_plain_change(message)).then(|| note(details));
+    let advice = (details[ADVICE] == true).then(|| COORDINATOR_ADVICE.to_string());
+    why.into_iter().chain(advice).collect::<Vec<_>>().join(" ")
 }
 
 fn go_back(message: &ChatMessage, details: &Value) -> Option<Value> {
@@ -211,6 +224,32 @@ pub fn running_model(state: &ChatState) -> Option<String> {
     Some(label.unwrap_or(value))
 }
 
+/// Whether this is a coordinator's chat on less than a Sonnet or Terra level model at High effort.
+/// A stronger model counts at any level, and a level not known yet is no reason.
+pub fn below_coordinator_minimum(state: &ChatState) -> bool {
+    if !crate::extras::coordinator_threads::is_coordinator(
+        state.session.coordinator_threads.as_deref(),
+    ) {
+        return false;
+    }
+    let effort = state
+        .pickers
+        .model_menu_context
+        .as_ref()
+        .and_then(|menu| menu.effort_value.as_deref())
+        .unwrap_or_default();
+    running_model(state).is_some_and(|model| {
+        let model = model.to_ascii_lowercase();
+        let is = |names: &[&str]| {
+            model
+                .split(|letter: char| !letter.is_ascii_alphanumeric())
+                .any(|word| names.contains(&word))
+        };
+        is(&["haiku", "luna", "mini", "nano", "lite", "flash"])
+            || (is(&["sonnet", "terra"]) && ["none", "minimal", "low", "medium"].contains(&effort))
+    })
+}
+
 /// Whether the change's `key` side is the model called `name`.
 fn is_model(details: &Value, key: &str, name: &str) -> bool {
     model_name(details, key).is_some_and(|it| same_model(&it, name))
@@ -222,8 +261,18 @@ pub fn any_change(rows: &[ChatRow]) -> bool {
     rows.iter().any(|row| details(row).is_some())
 }
 
-/// Marks the newest change with the way back while the chat runs on the model it moved to.
-pub fn stamp_go_back(rows: &mut [ChatRow], running: Option<&str>) {
+/// Marks the newest change with the way back while the chat runs on the model it moved to, and with
+/// the coordinator's warning when that model is `below` what a coordinator needs.
+pub fn stamp_go_back(rows: &mut [ChatRow], running: Option<&str>, below: bool) {
+    let warned = rows
+        .iter()
+        .rposition(|row| details(row).is_some())
+        .filter(|at| {
+            below
+                && details(&rows[*at]).is_some_and(|details| {
+                    running.is_some_and(|running| is_model(details, "to", running))
+                })
+        });
     let mut changes = rows
         .iter()
         .enumerate()
@@ -245,7 +294,10 @@ pub fn stamp_go_back(rows: &mut [ChatRow], running: Option<&str>) {
     });
     for (at, row) in rows.iter_mut().enumerate() {
         let offered = Some(at) == newest;
-        if details(row).is_none_or(|details| (details[GO_BACK] == true) == offered) {
+        let advised = Some(at) == warned;
+        if details(row).is_none_or(|details| {
+            (details[GO_BACK] == true) == offered && (details[ADVICE] == true) == advised
+        }) {
             continue;
         }
         if let Some(details) = Arc::make_mut(row)
@@ -254,6 +306,7 @@ pub fn stamp_go_back(rows: &mut [ChatRow], running: Option<&str>) {
             .and_then(|custom| custom.details.as_mut())
         {
             details[GO_BACK] = json!(offered);
+            details[ADVICE] = json!(advised);
         }
     }
 }

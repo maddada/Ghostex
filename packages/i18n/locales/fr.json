@@ -5342,6 +5342,7 @@
  "Model changed from {from} to {model}": "Modèle changé de {from} à {model}",
  "Model changed from {from} to {model} with {effort} effort": "Modèle changé de {from} à {model} avec l'effort {effort}",
  "Model changed to {model}": "Modèle changé pour {model}",
+ "The coordinator will work less well. Use at least Sonnet or Terra at High effort; Opus or Sol does best.": "Le coordinateur travaillera moins bien. Utilisez au moins Sonnet ou Terra avec un effort élevé ; Opus ou Sol donnent les meilleurs résultats.",
  "Go back to {model}": "Revenir à {model}",
  "A safety check stopped {model}'s reply.": "Un contrôle de sécurité a arrêté la réponse de {model}.",
  "A safety check stopped the reply.": "Un contrôle de sécurité a arrêté la réponse.",
