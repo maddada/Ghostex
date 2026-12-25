@@ -273,7 +273,7 @@ impl GhostexGpuiApp {
         let settings = &self.gx_store.sidebar_list.last_inputs.settings;
         let mut items = menu_to_json(&new_session_menu(settings));
         label_menu_hotkeys(&mut items);
-        items[0]["menuMinWidth"] = (f32::from(row.size.width) / scale).into();
+        items[0]["menuButtonWidth"] = (f32::from(row.size.width) / scale).into();
         let opener = SidebarMenuOpener::below(row).toggled_by(MENU_STOP, press_position(event));
         Self::show_native_sidebar_menu_from(&items, opener, scale, window, cx);
     }

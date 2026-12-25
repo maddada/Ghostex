@@ -575,9 +575,10 @@ impl GhostexGpuiApp {
                         max_height,
                         ..SidebarMenuPanel::new(items, position).with_requested_search()
                     };
-                    if toggle
-                        .as_ref()
-                        .is_some_and(|(trigger, _)| trigger == SIDEBAR_MORE_TRIGGER)
+                    if panel.button_width().is_some()
+                        || toggle
+                            .as_ref()
+                            .is_some_and(|(trigger, _)| trigger == SIDEBAR_MORE_TRIGGER)
                     {
                         panel.whole_rows_width = Some(panel.whole_rows_width(|text| {
                             super::link_chips::ui_text_width(
