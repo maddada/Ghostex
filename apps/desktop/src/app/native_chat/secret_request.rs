@@ -277,6 +277,7 @@ impl NativeChatView {
         self.watch_keys_for_secret_cards(cx);
         self.secret_request_inputs.window_activation =
             Some(cx.observe_window_activation(window, |this, window, cx| {
+                this.settle_private_field(window, cx);
                 if !window.is_window_active() {
                     this.secret_request_inputs.inactive_since = Some(web_time::Instant::now());
                     return;

@@ -52,7 +52,8 @@ impl NativeChatView {
     }
 
     /// Takes the keyboard off the private field when a card opened, and gives it back when the last
-    /// one closed. Runs at every draw and before every key.
+    /// one closed. Runs at every draw (whatever opens a card redraws the chat once its window is
+    /// there, so a click into the field after that counts as the user's) and before every key.
     pub(super) fn settle_private_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.input_window != Some(window.window_handle().window_id()) {
             return;
@@ -62,6 +63,8 @@ impl NativeChatView {
             return;
         }
         self.secret_request_inputs.keyboard.under_card = under_card;
+        // The field drops or shows its caret and ring even when this ran inside a draw.
+        window.defer(cx, |window, _| window.refresh());
         if under_card {
             let held = self
                 .secret_fields()

@@ -530,7 +530,10 @@ impl NativeChatView {
             let _ = chat.update(cx, |chat, cx| {
                 chat.reply_popover.opening = false;
                 match result {
-                    Ok(handle) => chat.reply_popover.handle = Some(handle),
+                    Ok(handle) => {
+                        chat.reply_popover.handle = Some(handle);
+                        cx.notify();
+                    }
                     Err(error) => {
                         chat.error = Some(
                             crate::app::native_chat::child_window::window_open_failed(error),

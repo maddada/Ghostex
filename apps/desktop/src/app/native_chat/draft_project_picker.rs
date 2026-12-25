@@ -1010,6 +1010,7 @@ impl NativeChatView {
                         handle: Some(handle),
                         closed_at: None,
                     });
+                    cx.notify();
                 }
                 Err(error) => {
                     chat.draft_project_picker = None;
