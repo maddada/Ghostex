@@ -179,7 +179,7 @@ fn unconfirmed_import(
         .map(|name| format!(" on {name}"))
         .unwrap_or_default();
     Some(DomainStateError::bad_request(format!(
-        "Nothing was imported. This would bring {total} {} from {folders} {} into the sidebar of the Ghostex{computer} (server {server_id}, state in {}). If the user asked for exactly this, run the same command again with --confirm {expected}. If you meant a test server, this is not it unless that folder is the test server's: check that it started and that its env.sh was loaded.",
+        "Nothing was imported. This would bring {total} {} from {folders} {} into the sidebar of the Ghostex{computer} (server {server_id}, state in {}). If the user asked for exactly this, run the same command again with --confirm {expected}. If this is a test, check that the state folder is your test server's; if it is not, that server did not start or its env.sh was not loaded.",
         if total == 1 { "chat" } else { "chats" },
         if folders == 1 { "folder" } else { "folders" },
         state.paths.root_dir.display(),
