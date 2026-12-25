@@ -97,9 +97,6 @@ impl ExtensionsTab {
                             .child(
                                 div()
                                     .min_w_0()
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .text_ellipsis()
                                     .text_size(px(16.0))
                                     .line_height(px(24.0))
                                     .text_color(hsla(p.foreground))
