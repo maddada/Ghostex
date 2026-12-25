@@ -10,13 +10,15 @@
 use std::collections::BTreeSet;
 
 use ghostex_islands_core::{ContentId, TileId};
-use gpui::{AnyElement, AppContext as _, Context, SharedString, Window};
+use gpui::{AnyElement, App, AppContext as _, Context, SharedString, Window};
 
 use super::body::Body;
 use super::stage::Face;
 use super::view_pane::ViewPane;
 use crate::GhostexGpuiApp;
+use crate::app::helpers::gpui_titlebar_mode_hidden_from_settings;
 use crate::app::model::TitlebarMode;
+use crate::app::render::view_picker::draws_in_an_island;
 
 /// Which view tab an island holds. `mode: None` is an empty picker tab waiting for the user to pick
 /// a view. `id` distinguishes separate picker or view tabs inside `Contents`.
@@ -42,6 +44,40 @@ impl GhostexGpuiApp {
         }
         stage.update(cx, |stage, cx| stage.open_beside(content, by, true, cx));
         self.islands_reconcile(cx);
+    }
+
+    /// Shows `mode` in the strip in view: goes to its pane there, or opens one beside the island
+    /// the user is in. Returns false for a view only Classic can show.
+    ///
+    /// CDXC:Islands 2026-12-25 WHY:
+    /// Every view opened in Classic's side panel, also from Flow. So Commit in the row over the strip left Flow, and showed the changes of the project selected in Classic instead of the one it was pressed for.
+    pub(crate) fn islands_show_view(&mut self, mode: TitlebarMode, cx: &mut Context<Self>) -> bool {
+        if !self.islands_on()
+            || mode == TitlebarMode::Agents
+            || !draws_in_an_island(mode)
+            || gpui_titlebar_mode_hidden_from_settings(mode)
+        {
+            return false;
+        }
+        self.islands.inbox = None;
+        let stage = self.islands_stage(cx);
+        let lane = stage.read(cx).scene.lanes.current();
+        let open = lane.into_iter().flat_map(|lane| lane.contents());
+        let contents = &self.islands.contents;
+        let shows = |id| {
+            contents
+                .view(id)
+                .is_some_and(|view| view.mode == Some(mode))
+        };
+        let there = open.into_iter().find(|content| shows(content.id));
+        let content = there.unwrap_or_else(|| self.islands.contents.view_opened(Some(mode)));
+        let by = self.islands.focused.filter(|by| !self.is_popped_out(*by));
+        if let Some(by) = by.filter(|_| there.is_none()) {
+            self.islands.contents.came_from(content.id, by);
+        }
+        stage.update(cx, |stage, cx| stage.open_beside(content, by, true, cx));
+        self.islands_reconcile(cx);
+        true
     }
 
     /// Adds a new view picker tab inside an existing island (`+` button in the island's bar).
@@ -109,10 +145,17 @@ impl GhostexGpuiApp {
                 pane.update(cx, |pane, cx| pane.set_mode(mode, cx));
             } else {
                 let app = app.clone();
-                let pane = cx.new(|_| ViewPane::new(app, id, mode));
+                let pane = cx.new(|cx| ViewPane::new(app, id, mode, cx));
                 self.islands.views.insert(id, pane);
             }
         }
+    }
+
+    /// Whether a text box, or something else that takes keys, of the focused view has the keyboard.
+    pub(crate) fn island_view_holds_keyboard(&self, window: &Window, cx: &App) -> bool {
+        let focused = self.islands.focused.filter(|_| self.islands_on());
+        let pane = focused.and_then(|id| self.islands.views.get(&id));
+        pane.is_some_and(|pane| pane.read(cx).holds_keyboard(window, cx))
     }
 
     /// What the strip's bar shows for a view tab.

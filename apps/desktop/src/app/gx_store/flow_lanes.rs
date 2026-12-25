@@ -54,6 +54,8 @@ pub(crate) struct FlowLanesHost {
 pub(crate) struct FlowPlace {
     pub(crate) chat: String,
     pub(crate) lane: String,
+    /// The user put it there, or the coordinator it goes with, and it is no strip of its own.
+    pub(crate) brought: bool,
 }
 
 impl GhostexGpuiApp {
@@ -293,25 +295,35 @@ fn known_spaces(list: &FlowList) -> Vec<FlowSpaceRef> {
 }
 
 fn places(list: &FlowList) -> HashMap<SessionKey, FlowPlace> {
-    let key = |chat: &FlowChat| chat.row.as_deref()?.key.clone();
-    let with_ai = |chat: &FlowChat| list.ghostex_ai.iter().any(|known| known.id == chat.id);
-    let chats = list.chats().into_iter().map(|(lane, chat)| {
-        let lane = match lane {
-            Some(lane) => lane.id.as_str(),
-            None if with_ai(chat) => GHOSTEX_AI_STRIP,
-            None => NO_PROJECT_STRIP,
+    let mut places = HashMap::new();
+    for lane in list.lanes() {
+        // A strip that is one chat's own is where that chat belongs.
+        let lead = lane.coordinator.iter();
+        lead.for_each(|chat| place(&mut places, &lane.id, chat, chat.by_hand && !lane.own));
+        for chat in &lane.chats {
+            place(&mut places, &lane.id, chat, chat.by_hand);
+        }
+    }
+    // One with Flow itself, from before the sidebar was Classic's, has no row there.
+    for chat in list.ghostex_ai.iter().chain(list.flow_chats()) {
+        place(&mut places, GHOSTEX_AI_STRIP, chat, chat.by_hand);
+    }
+    for chat in list.recent.iter().chain(&list.more) {
+        place(&mut places, NO_PROJECT_STRIP, chat, chat.by_hand);
+    }
+    places
+}
+
+fn place(places: &mut HashMap<SessionKey, FlowPlace>, lane: &str, chat: &FlowChat, brought: bool) {
+    if let Some(key) = chat.row.as_deref().and_then(|row| row.key.clone()) {
+        let place = FlowPlace {
+            chat: chat.id.clone(),
+            lane: lane.to_string(),
+            brought,
         };
-        (lane, chat)
-    });
-    chats
-        // One with Flow itself, from before the sidebar was Classic's, has no row there.
-        .chain(list.flow_chats().map(|chat| (GHOSTEX_AI_STRIP, chat)))
-        .filter_map(|(lane, chat)| {
-            let place = FlowPlace {
-                chat: chat.id.clone(),
-                lane: lane.to_string(),
-            };
-            Some((key(chat)?, place))
-        })
-        .collect()
+        places.insert(key, place);
+    }
+    for thread in &chat.threads {
+        place(places, lane, thread, brought || thread.by_hand);
+    }
 }

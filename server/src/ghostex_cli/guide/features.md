@@ -12292,7 +12292,7 @@ project to project, swipe up or down with two fingers between or around the isla
 press Cmd+Option+1 to 9, which count the projects as the sidebar lists them. With a Space picked,
 all of this stays inside that Space.
 
-The slim row over the strip names the project you are in. On its right are that project's **Start**,
+The slim row over the strip names the project you are in, and its computer when that is another one. On its right are that project's **Start**,
 **Open** and **Commit**, the buttons of Classic's header with the same menus. A web page that Start opens
 comes beside your chats; a command that Start runs still needs Classic. The strips without a project
 have none of the three.

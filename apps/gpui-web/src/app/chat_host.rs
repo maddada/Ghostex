@@ -995,6 +995,7 @@ impl GhostexGpuiApp {
                 Some(crate::app::native_changes::ChangesPreset {
                     scope: crate::app::native_changes::ChangesScope::AgainstMain,
                     action: None,
+                    project_key: None,
                     reveal: message["paths"]
                         .as_array()
                         .and_then(|paths| paths.first())

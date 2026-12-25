@@ -24,6 +24,7 @@ const LABELS_FROM: f32 = 640.0;
 const INSET: f32 = 10.0;
 /// A longer name must not push the buttons out.
 const NAME_WIDEST: f32 = 260.0;
+const COMPUTER_WIDEST: f32 = 120.0;
 
 impl GhostexGpuiApp {
     /// `left` is where the strip rests from the sidebar's edge, `past_lights` how far the window's
@@ -39,9 +40,7 @@ impl GhostexGpuiApp {
         let width = window.viewport_size().width.as_f32() - beside - left;
         let compact = width < LABELS_FROM;
         // Named by what the buttons work in: in a worktree's chat that is the worktree.
-        let project = self
-            .view_project_snapshot()
-            .filter(|_| self.islands_row_project(cx).is_some());
+        let project = self.islands_row_project();
         let icon = project
             .and_then(|snapshot| snapshot.project_icon_data_url.as_deref())
             .and_then(gpui_project_icon_image_from_data_url);
@@ -49,6 +48,7 @@ impl GhostexGpuiApp {
             Some(project) => project.display_name.clone(),
             None => self.islands_window_name(cx).unwrap_or_default(),
         };
+        let computer = project.and_then(|_| self.islands_row_computer());
         // The strips without a project have no folder to run, open or commit anything in.
         let buttons = match project {
             Some(_) => self.render_project_buttons(compact, |_| true, window, cx),
@@ -87,7 +87,16 @@ impl GhostexGpuiApp {
                                 .text_color(titlebar_project_text_color())
                                 .child(crate::app::screenshot_mode::masked_string(name)),
                         )
-                    }),
+                    })
+                    .children(computer.map(|computer| {
+                        div()
+                            .id("islands-top-row-computer")
+                            .max_w(px(COMPUTER_WIDEST))
+                            .flex_shrink_0()
+                            .truncate()
+                            .text_color(titlebar_inactive_text_color())
+                            .child(crate::app::screenshot_mode::masked_string(computer))
+                    })),
             )
             .child(self.render_new_pane_button(compact, cx))
             .child(div().flex_1())
