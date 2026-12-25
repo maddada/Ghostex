@@ -408,6 +408,19 @@ pub(super) fn append_platform_command_line_switches(command_line: &mut cef::Comm
     command_line.append_switch(Some(&cef::CefString::from(
         "disable-backgrounding-occluded-windows",
     )));
+    // Pin Chromium's GPU process to the DXGI adapter GPUI draws on so shared D3D11 NT
+    // handles open on the same GPU on hybrid iGPU + dGPU systems instead of defaulting to
+    // DXGI Adapter 0. Skip software adapters (WARP / Microsoft Basic Render Driver).
+    if gpui_windows::is_software_adapter() != Some(true)
+        && let Some((high, low)) = gpui_windows::adapter_luid()
+    {
+        let luid = format!("{high},{low}");
+        command_line.append_switch_with_value(
+            Some(&cef::CefString::from("use-adapter-luid")),
+            Some(&cef::CefString::from(luid.as_str())),
+        );
+        super::shell::gpu_frames::note_windows_chromium_adapter_luid((high, low));
+    }
 }
 
 pub(super) fn child_window_info(
