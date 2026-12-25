@@ -11,13 +11,16 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use ghostex_gx_core::flow_lanes::{
-    flow_chat_ref, flow_project_key, flow_repo_keys, FlowChatLine, FlowDocument, FlowHolds,
-    FlowPlaces, FlowProjectIdentity, FlowSpaceRef,
+    flow_chat_ref, flow_project_keys, FlowChatLine, FlowCopies, FlowDocument, FlowHolds,
+    FlowKeptSpace, FlowPlaces, FlowProjectIdentity, FlowSpaceRef,
 };
 use rusqlite::Connection;
 use serde_json::{json, Map, Value};
 
 use crate::domain::{DomainRepository, DomainStateError};
+use crate::paths::GxserverPaths;
+
+use super::kept_spaces::{kept_projects, KEPT_KEY};
 
 /// The lane a new chat was made in (its `runtimeSettings`), until its place is saved: the window
 /// that made it saves it with the chat's first message.
@@ -43,12 +46,17 @@ pub(crate) struct ChatSpace {
 /// What a chat's Space is worked out from, as this computer has it now.
 pub(super) struct Here {
     server_id: String,
+    /// Everything saved, for what the Spaces hold.
     document: FlowDocument,
+    /// Where the chats are, as the windows have it (`FlowDocument::for_strips`).
+    strips: FlowDocument,
     places: FlowPlaces,
     /// Each project's key in the lanes; a project whose chats are outside every lane has none.
     keys: HashMap<String, String>,
     /// The projects whose chats are at Home, by id: Ghostex AI's and No project's.
     at_home: HashSet<String>,
+    /// The projects whose pages kept the sign-ins of another Space, by id.
+    kept: HashMap<String, FlowKeptSpace>,
 }
 
 struct Reading {
@@ -89,29 +97,14 @@ pub(super) fn browser_sign_ins(db: &Connection) -> Map<String, Value> {
     let Some(here) = here(db) else {
         return Map::new();
     };
-    let sign_ins = |line: FlowChatLine| {
-        let space = here.document.space_of_chat(&line, &here.places)?;
-        let holds = here.document.space_holds(&space, &here.places.spaces);
-        super::holds::sign_ins_value(&holds.browser)
-    };
-    let in_lanes = here.keys.iter().map(|(project, key)| {
-        let line = FlowChatLine {
-            project: Some(key.clone()),
-            ..FlowChatLine::default()
-        };
-        (project, line)
+    let sign_ins = here.projects().filter_map(|project| {
+        let holds = here.space_of_project(project)?.holds;
+        Some((
+            project.clone(),
+            super::holds::sign_ins_value(&holds.browser)?,
+        ))
     });
-    let at_home = here.at_home.iter().map(|project| {
-        let line = FlowChatLine {
-            at_home: true,
-            ..FlowChatLine::default()
-        };
-        (project, line)
-    });
-    in_lanes
-        .chain(at_home)
-        .filter_map(|(project, line)| Some((project.clone(), sign_ins(line)?)))
-        .collect()
+    sign_ins.collect()
 }
 
 /// The Spaces of this computer, in their order.
@@ -182,7 +175,8 @@ fn here(db: &Connection) -> Option<Arc<Here>> {
             }
         }
     }
-    let here = read_here(db).map(Arc::new);
+    let paths = crate::paths::get_gxserver_paths(None);
+    let here = Here::read(db, &paths, FlowDocument::for_strips).map(Arc::new);
     if let Ok(mut last) = LAST.lock() {
         *last = Some(Reading {
             of,
@@ -193,16 +187,28 @@ fn here(db: &Connection) -> Option<Arc<Here>> {
     here
 }
 
-fn read_here(db: &Connection) -> Option<Here> {
-    let paths = crate::paths::get_gxserver_paths(None);
-    if !super::flow_on(&paths) || !crate::sidebar_spaces::read_sidebar_spaces_enabled(&paths) {
-        return None;
-    }
-    let document = super::read_flow_document(db).ok()?;
-    if !document.any_space_holds() {
-        return None;
-    }
-    let server_id = crate::identity::read_gxserver_identity(&paths)
+/// How the sidebar lists the copies of one repository, from the settings of this computer.
+fn copies_listed(paths: &GxserverPaths) -> FlowCopies {
+    let settings = crate::shared_settings_file::read_shared_settings(paths);
+    let is_on = |key: &str, default: bool| {
+        let value = settings.as_ref().and_then(|settings| settings.get(key));
+        value.and_then(Value::as_bool).unwrap_or(default)
+    };
+    FlowCopies::of(
+        is_on("sidebarSeparateByMachine", false),
+        is_on("sidebarMergeRepositoryCopies", true),
+    )
+}
+
+/// `strips` is where the chats are, from what is saved.
+fn read_here(
+    db: &Connection,
+    paths: &GxserverPaths,
+    strips: FlowDocument,
+    document: FlowDocument,
+    copies: FlowCopies,
+) -> Option<Here> {
+    let server_id = crate::identity::read_gxserver_identity(paths)
         .ok()??
         .server_id;
     let state = crate::sidebar_spaces::read_sidebar_spaces(db).ok()?;
@@ -228,7 +234,9 @@ fn read_here(db: &Connection) -> Option<Here> {
         at_home,
         mut projects,
     } = DomainRepository::new(db, &server_id)
-        .with_project_metadata(|projects| project_places(projects, &server_id, &document, space_of))
+        .with_project_metadata(|projects| {
+            project_places(projects, &server_id, &strips, copies, space_of)
+        })
         .ok()?;
     // A project only the other computers have still says which Space its lane is in.
     for (key, space) in crate::settings_sync::synced_project_spaces(db) {
@@ -241,6 +249,7 @@ fn read_here(db: &Connection) -> Option<Here> {
     let mut here = Here {
         server_id,
         document,
+        strips,
         places: FlowPlaces {
             spaces,
             projects,
@@ -248,6 +257,7 @@ fn read_here(db: &Connection) -> Option<Here> {
         },
         keys,
         at_home,
+        kept: HashMap::new(),
     };
     here.places.own = here.own_lanes(db);
     Some(here)
@@ -287,6 +297,7 @@ fn project_places(
     projects: &[Value],
     server_id: &str,
     document: &FlowDocument,
+    copies: FlowCopies,
     space_of: impl Fn(&str) -> Option<FlowSpaceRef>,
 ) -> Known {
     let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
@@ -328,11 +339,15 @@ fn project_places(
         .filter_map(|project| Some((project, identity(project)?)))
         .collect();
     known.sort_by_cached_key(|(project, _)| crate::presentation::project_sort_key(project));
-    let repos = flow_repo_keys(known.iter().map(|(_, identity)| identity), document);
+    let known_keys =
+        flow_project_keys(known.iter().map(|(_, identity)| identity), document, copies);
     let mut keys = HashMap::new();
     let mut places: Vec<(String, FlowSpaceRef)> = Vec::new();
     for (project, identity) in &known {
-        let key = flow_project_key(identity, &repos);
+        let of = (identity.server_id.as_str(), identity.project_id.as_str());
+        let Some(key) = known_keys.get(&of).cloned() else {
+            continue;
+        };
         let is_listed = crate::presentation::should_include_presentation_project(project);
         if is_listed && places.iter().all(|(known, _)| *known != key) {
             places.extend(space_of(&identity.project_id).map(|space| (key.clone(), space)));
@@ -361,12 +376,77 @@ fn is_at_home(project: &Value) -> bool {
 }
 
 impl Here {
+    /// As this computer has it, with the chats where `strips` puts them by what is saved. `None`
+    /// while Flow or Spaces is off and while no Space has a choice.
+    pub(super) fn read(
+        db: &Connection,
+        paths: &GxserverPaths,
+        strips: impl FnOnce(&FlowDocument) -> FlowDocument,
+    ) -> Option<Self> {
+        Self::read_with(db, paths, strips, copies_listed(paths))
+    }
+
+    /// As 14.2.0 and older had it: the chats in the lanes made then, which held every copy of a
+    /// repository.
+    pub(super) fn read_lanes(db: &Connection, paths: &GxserverPaths) -> Option<Self> {
+        Self::read_with(db, paths, FlowDocument::clone, FlowCopies::Together)
+    }
+
+    fn read_with(
+        db: &Connection,
+        paths: &GxserverPaths,
+        strips: impl FnOnce(&FlowDocument) -> FlowDocument,
+        copies: FlowCopies,
+    ) -> Option<Self> {
+        if !super::flow_on(paths) || !crate::sidebar_spaces::read_sidebar_spaces_enabled(paths) {
+            return None;
+        }
+        let document = super::read_flow_document(db).ok()?;
+        if !document.any_space_holds() {
+            return None;
+        }
+        let mut here = read_here(db, paths, strips(&document), document, copies)?;
+        here.kept = kept_projects(db);
+        Some(here)
+    }
+
+    /// Every project whose pages may open with a Space's sign-ins, by id.
+    pub(super) fn projects(&self) -> impl Iterator<Item = &String> {
+        self.keys.keys().chain(&self.at_home)
+    }
+
+    /// The Space the pages of a project are in.
+    pub(super) fn space_of_project(&self, project: &str) -> Option<ChatSpace> {
+        let line = FlowChatLine {
+            project: self.keys.get(project).cloned(),
+            at_home: self.at_home.contains(project),
+            ..FlowChatLine::default()
+        };
+        self.with_holds(self.strips.space_of_chat(&line, &self.places), {
+            self.kept.get(project)
+        })
+    }
+
+    fn with_holds(
+        &self,
+        space: Option<FlowSpaceRef>,
+        kept: Option<&FlowKeptSpace>,
+    ) -> Option<ChatSpace> {
+        let spaces = &self.places.spaces;
+        let space = match kept {
+            Some(kept) => kept.space(space, spaces),
+            None => space,
+        }?;
+        let holds = self.document.space_holds(&space, spaces);
+        Some(ChatSpace { space, holds })
+    }
+
     /// The chats' own lanes that are there, each with the Space of the lane it came from. A chat of
     /// another computer counts as open, and only its own computer knows that Space.
     fn own_lanes(&self, db: &Connection) -> HashMap<String, Option<FlowSpaceRef>> {
         let repository = DomainRepository::new(db, &self.server_id);
         let mut found = HashMap::new();
-        for (lane, chat) in self.document.own_lanes() {
+        for (lane, chat) in self.strips.own_lanes() {
             let here = chat
                 .strip_prefix(&self.server_id)
                 .and_then(|chat| chat.strip_prefix(':')?.split_once(':'));
@@ -379,41 +459,50 @@ impl Here {
             let Some(session) = session.filter(is_open) else {
                 continue;
             };
-            let mut line = self.line(db, &session, None);
+            let (mut line, _) = self.line(db, &session, None);
             // Without its own place it is where it came from.
             line.chats.remove(0);
-            let space = self.document.space_of_chat(&line, &self.places);
+            let space = self.strips.space_of_chat(&line, &self.places);
             found.insert(lane.to_string(), space);
         }
         found
     }
 
-    fn space_of(
+    pub(super) fn space_of(
         &self,
         db: &Connection,
         session: &Value,
         made_by: Option<&str>,
     ) -> Option<ChatSpace> {
-        let line = self.line(db, session, made_by);
-        let space = self.document.space_of_chat(&line, &self.places)?;
-        let holds = self.document.space_holds(&space, &self.places.spaces);
-        Some(ChatSpace { space, holds })
+        let (line, kept) = self.line(db, session, made_by);
+        let space = self.strips.space_of_chat(&line, &self.places);
+        self.with_holds(space, kept.as_ref())
     }
 
-    /// The chat, then its coordinators as the sidebar nests them, and the last one's project.
-    fn line(&self, db: &Connection, session: &Value, made_by: Option<&str>) -> FlowChatLine {
+    /// The chat, then its coordinators as the sidebar nests them, and the last one's project; and
+    /// the Space the first of them kept, unless one before it was put somewhere.
+    fn line(
+        &self,
+        db: &Connection,
+        session: &Value,
+        made_by: Option<&str>,
+    ) -> (FlowChatLine, Option<FlowKeptSpace>) {
         let repository = DomainRepository::new(db, &self.server_id);
         let mut line = FlowChatLine::default();
+        let (mut kept, mut is_placed) = (None, false);
         let mut at = Some(session.clone());
         let mut above = made_by.map(str::to_string);
         while let Some(session) = at.take().filter(|_| line.chats.len() < MAX_DEPTH) {
             let project = session["projectId"].as_str().unwrap_or_default();
             let id = session["sessionId"].as_str().unwrap_or_default();
             let made_in = session["runtimeSettings"][MADE_IN_KEY].as_str();
-            line.chats.push((
-                flow_chat_ref(&self.server_id, project, id),
-                made_in.map(str::to_string),
-            ));
+            let chat = flow_chat_ref(&self.server_id, project, id);
+            if kept.is_none() && !is_placed {
+                let note = session["runtimeSettings"].get(KEPT_KEY).cloned();
+                kept = note.and_then(|note| serde_json::from_value(note).ok());
+                is_placed = made_in.is_some() || self.strips.has_place(&chat);
+            }
+            line.chats.push((chat, made_in.map(str::to_string)));
             line.project = self.keys.get(project).cloned();
             line.at_home = self.at_home.contains(project);
             let Some(chat) = above
@@ -431,7 +520,7 @@ impl Here {
                 _ => line.chats.push((chat, None)),
             }
         }
-        line
+        (line, kept)
     }
 
     fn above(&self, db: &Connection, project: &str, id: &str, session: &Value) -> Option<String> {

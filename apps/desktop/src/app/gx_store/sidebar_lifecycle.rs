@@ -655,10 +655,6 @@ impl GhostexGpuiApp {
         placement_target: Option<&SessionKey>,
         cx: &mut gpui::Context<Self>,
     ) {
-        #[cfg(not(ghostex_web))]
-        if let Some(source) = placement_target {
-            self.gx_store_flow_chat_forked(source, session);
-        }
         self.swap_agents_workspace_to_project_id(Some(session.project_id.clone()), cx);
         // The store's focus takes the fork (held until its row arrives), so no publish before the
         // attach returns pulls the workspace back to the source's project (focus_publish.rs).

@@ -852,22 +852,21 @@ const SESSION_CONVERSATION_KEYS: &[&str] = &[
     "agentId",
 ];
 
-/// The `runtimeSettings` keys gxserver writes for Ghostex Flow: the lane a chat was made in, who
-/// picked its account, and the mark of Flow's own chat. The first two decide which accounts and
-/// connected apps a chat gets, the last hides a chat outside Flow and holds what that chat may do,
+/// The `runtimeSettings` keys gxserver writes for Ghostex Flow: the lane a chat was made in, the
+/// Space it kept, who picked its account, and the mark of Flow's own chat. The first three decide
+/// which accounts and connected apps a chat gets, the last hides a chat outside Flow and holds what that chat may do,
 /// so for a caller that is not one of the user's own devices a create drops them and an update
 /// keeps the stored values, beside `LAUNCH_RUNTIME_KEYS`.
 const FLOW_RUNTIME_KEYS: &[&str] = &[
     crate::flow_lanes::MADE_IN_KEY,
+    crate::flow_lanes::KEPT_KEY,
     crate::accounts::space_pool::PICK_KEY,
     crate::flow_agent::FLOW_CHAT_KEY,
 ];
 
-/// The marks that let a chat go to a project without the user being asked, and carry words to it as
-/// Ghostex's own.
-///
-/// CDXC:AddProject 2026-12-25 WHY:
-/// gxserver writes both straight into the row (project_chat/start.rs, no_project/after_turn.rs). An update replaces `runtimeSettings` whole, so an agent could mark any chat through it and get past every check of the move. Held for every caller: `is_user_device` also counts the token file, which an agent's pane can read.
+/// The marks of a chat that gets a project. Only gxserver writes them, straight into the row
+/// (project_chat/start.rs, no_project/after_turn.rs), whoever calls: an update keeps them as stored,
+/// and a create starts without them.
 const PROJECT_CHAT_RUNTIME_KEYS: &[&str] = &[
     crate::project_chat::PROJECT_CHAT_KEY,
     crate::no_project::GOES_TO_KEY,

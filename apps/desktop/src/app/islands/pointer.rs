@@ -236,16 +236,9 @@ impl IslandsStage {
         let at = on_stage(event.position, self.origin);
         let hit = self.scene.hit(at);
         let left = event.button == MouseButton::Left;
-        // Beside the field of a lane's name.
-        let named = self.naming.as_ref().map(|naming| Hit::Label(naming.lane));
-        if named.is_some_and(|label| label != hit) {
-            self.end_naming(true, cx);
-        }
         match hit {
-            // Theirs, as buttons and fields.
-            Hit::Label(_) | Hit::NewLane => false,
             // The window moves with it, and nothing has the keyboard any more.
-            Hit::Nothing => {
+            Hit::Nothing | Hit::Label(_) => {
                 if left && self.scene.focused().is_some() {
                     self.scene.blur();
                     self.wake(window, cx);
@@ -411,7 +404,7 @@ impl IslandsStage {
         if moved {
             self.note_change();
         }
-        self.taken_away(window, cx);
+        self.taken_away(cx);
         self.wake(window, cx);
         moved
     }

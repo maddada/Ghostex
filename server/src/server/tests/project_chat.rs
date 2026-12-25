@@ -194,8 +194,7 @@ async fn an_agent_takes_its_project_chat_only_out_of_no_project() {
     assert_eq!(status, StatusCode::OK, "{body}");
 }
 
-/// Both marks are gxserver's own: `projectChat` lets a chat go without the user being asked, and
-/// `goesTo` sends it, with words that read as Ghostex's.
+/// Both marks are gxserver's own.
 #[tokio::test(flavor = "multi_thread")]
 async fn nobody_writes_the_marks_of_a_project_chat_through_a_chats_settings() {
     let computer = computer("S4g");

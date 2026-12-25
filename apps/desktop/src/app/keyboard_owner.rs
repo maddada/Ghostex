@@ -582,6 +582,11 @@ impl GhostexGpuiApp {
             ShellKeyboardOwner::Nothing => {
                 self.pending_keyboard_handoff = None;
                 if self.islands_on() {
+                    // A press on a text box of a view focuses the box and the island; the box keeps
+                    // the keyboard.
+                    if self.island_view_holds_keyboard(window, cx) {
+                        return;
+                    }
                     // The chat that had it is still there, but not focused any more.
                     self.park_keyboard_on_root_for_loading_chat(window, cx);
                 } else {

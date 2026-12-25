@@ -268,7 +268,7 @@ impl crate::GhostexGpuiApp {
             return false;
         };
         if let Some(change) = &pending.lanes {
-            self.gx_store_undo_flow_change(Some(change), cx);
+            self.gx_store_undo_chat_place(change, cx);
         }
         STATE.with(|state| state.borrow_mut().replaying = true);
         for step in pending.steps.iter().rev() {

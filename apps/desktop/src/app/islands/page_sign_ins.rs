@@ -29,7 +29,7 @@ impl GhostexGpuiApp {
         let here = self.browser_tabs_project_id.as_deref() == Some(&page.project);
         if profile == BrowserProfileId::default_profile() {
             let space = match self.place_of_page(page, cx) {
-                PagePlace::Lane(lane) => self.space_page_profile_of_lane(&lane),
+                PagePlace::Lane(lane) => self.sign_ins_of_strip(&lane),
                 PagePlace::Loose => None,
                 PagePlace::Unseen => self.space_page_profile_of_project(&page.project),
             };
@@ -44,6 +44,18 @@ impl GhostexGpuiApp {
         })
     }
 
+    /// gxserver says which sign-ins the pages of a project of this computer have: they may be the
+    /// ones they had in a lane (server/src/flow_lanes/kept_spaces.rs).
+    fn sign_ins_of_strip(&self, strip: &str) -> Option<String> {
+        let list = self.gx_store_flow_list()?;
+        let project = list.lane(strip).filter(|lane| !lane.own);
+        let project = project.and_then(|lane| self.gx_store_flow_lane_project(lane));
+        match project.filter(|project| project.machine.is_local()) {
+            Some(project) => self.space_page_profile_of_project(&project.to_workspace_project_id()),
+            None => self.space_page_profile_of_lane(strip),
+        }
+    }
+
     fn place_of_page(&self, page: &PageKey, cx: &App) -> PagePlace {
         let stage = self.islands.stage.as_ref();
         let place = self.islands.contents.id_of_page(page).and_then(|id| {
@@ -54,8 +66,9 @@ impl GhostexGpuiApp {
             return PagePlace::Unseen;
         };
         let lane = self.islands.lanes.flow(lane);
-        match lane.and_then(|lane| self.gx_store_flow_lane_now(lane)) {
-            Some(lane) => PagePlace::Lane(lane),
+        let list = self.gx_store_flow_list();
+        match lane.filter(|lane| list.is_some_and(|list| list.lane(lane).is_some())) {
+            Some(lane) => PagePlace::Lane(lane.to_string()),
             None => PagePlace::Loose,
         }
     }

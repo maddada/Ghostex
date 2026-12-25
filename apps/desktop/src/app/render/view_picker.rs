@@ -51,7 +51,7 @@ impl ViewPickerGroup {
 ///
 /// CDXC:Islands 2026-12-24 WHY:
 /// A view made of a web page is never drawn in a pane: Flow keeps the classic window's pages hidden (`view_page_on_screen`, `browser_awake` in browser_pane.rs), so the pane stayed empty. A website opens in Flow as a page of its own (Cmd+T). The Terminal view draws only its bar there, and its + starts a shell in the classic window's Commands pane; New chat's terminals open in Flow as islands.
-fn draws_in_an_island(mode: TitlebarMode) -> bool {
+pub(crate) fn draws_in_an_island(mode: TitlebarMode) -> bool {
     !matches!(
         mode,
         TitlebarMode::Source

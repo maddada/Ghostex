@@ -84,11 +84,10 @@ mod diagnostics_remote_last_seen;
 mod diagnostics_runtime_facts;
 mod draft_arrivals;
 mod effects;
-pub(crate) mod flow_agent;
 mod flow_keys;
-mod flow_lanes;
+pub(crate) mod flow_lanes;
 mod flow_new_chats;
-mod flow_sidebar;
+mod flow_scope;
 mod flow_sign_ins;
 mod focus_perform;
 mod focus_publish;
@@ -98,7 +97,6 @@ mod hud;
 mod inbox;
 mod indicators;
 #[cfg(not(ghostex_web))]
-mod lane_list;
 /// The current Language's file and its download (CDXC:Languages 2026-12-03).
 pub(crate) mod language_files;
 mod layout_persist;

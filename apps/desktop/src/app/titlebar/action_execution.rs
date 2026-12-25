@@ -38,7 +38,7 @@ impl GhostexGpuiApp {
         through the http/https-only OS open helper after the same toolbar
         normalization as typed addresses.
         */
-        let remote_project = self.active_gpui_remote_project_reference();
+        let remote_project = self.view_remote_project_reference();
         for link in links {
             // CDXC:RemoteMachines 2026-09-23 WHY:
             // An Action's localhost belongs to its project host. Opening an external saved link in the OS browser instead reaches the client's own service; keep the same machine-scoped Browser route used by remote chat and terminal links.
@@ -388,6 +388,12 @@ impl GhostexGpuiApp {
         self.scroll_focused_command_active_tab();
         self.persist_shell_layout_state();
         cx.notify();
+    }
+
+    /// The project Start and Open work in, when another computer has it.
+    pub(super) fn view_remote_project_reference(&self) -> Option<GpuiRemoteProjectReference> {
+        self.view_project_id()
+            .and_then(gpui_remote_project_reference_from_project_id)
     }
 
     pub(crate) fn active_gpui_remote_project_reference(

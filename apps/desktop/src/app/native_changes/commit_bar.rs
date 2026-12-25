@@ -11,6 +11,7 @@ use gpui::{
 };
 use gpui_component::{h_flex, v_flex};
 
+use super::comments::now_ms;
 use super::rows::{ICON_CHEVRON_DOWN, small_button};
 use super::style::{CODE_SIZE, COMMIT_BUTTON_HEIGHT, ChangesStyle, ICON_SIZE, SMALL_SIZE};
 use super::view::{ChangesView, CommitAction, Confirm};
@@ -55,6 +56,11 @@ impl ChangesView {
         }
         let data = self.data.as_ref()?;
         let input = self.message.clone()?;
+        if let Some(until) = self.message_wanted_until.take()
+            && now_ms() < until
+        {
+            input.update(cx, |input, cx| input.focus(window, cx));
+        }
         let on_default = data.on_default_branch;
         let branch = data.branch.clone().unwrap_or_default();
         let base = data

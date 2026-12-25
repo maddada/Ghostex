@@ -181,11 +181,15 @@ fn format_label(text: &str, mac: bool) -> String {
 /// A hotkey as its key icons, with the keys in words after them in the muted colour (`words`).
 ///
 /// CDXC:Hotkeys 2026-12-24 DECISION:
-/// User: hotkeys are key icons "everywhere in the app", with no "+". This page also writes them in words, so an icon nobody knows yet can be looked up here. An unassigned hotkey shows just `-` (2026-09-27).
+/// User: hotkeys are key icons "everywhere in the app", with no "+". This page also writes them in words, so an icon nobody knows yet can be looked up here; a hotkey whose keys are all letters already (CTRL K, 2026-12-25) is not written twice. An unassigned hotkey shows just `-` (2026-09-27).
 fn chord(label: &str, words: Option<gpui::Rgba>) -> AnyElement {
     let in_words = ghostex_settings_catalog::key_icons::chord_words(label).replace('+', " ");
-    // A lone letter already is its word.
-    let spelled = words.filter(|_| in_words != label).map(|color| {
+    // Letters and keys drawn as their names (CTRL K) already are the words.
+    let has_signs = label.chars().any(|key| {
+        ghostex_settings_catalog::key_icons::is_key_icon(key)
+            && !ghostex_settings_catalog::key_icons::is_key_word(key)
+    });
+    let spelled = words.filter(|_| has_signs).map(|color| {
         div()
             .min_w_0()
             .truncate()
