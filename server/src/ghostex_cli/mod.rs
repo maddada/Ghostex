@@ -28,6 +28,7 @@ mod cleanup;
 mod clear_command;
 mod cloud_attach;
 mod cloud_cli;
+mod cloud_runs;
 mod compact_command;
 mod computers_command;
 mod coordinator;
@@ -256,6 +257,15 @@ fn dispatch(argv: &[String]) -> CliResult<i32> {
     // The child's flags belong to it, including --help and --computer.
     if command_name == "wait" {
         task_wait::run(&args)?;
+        return Ok(exit_code());
+    }
+    // As in `wait`, what follows `--` belongs to the command that runs on the box.
+    if command_name == "cloud"
+        && args
+            .first()
+            .is_some_and(|verb| matches!(verb.as_str(), "run" | "look"))
+    {
+        cloud_runs::run(&args)?;
         return Ok(exit_code());
     }
     if !is_known_command(command_name) {

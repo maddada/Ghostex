@@ -14,7 +14,9 @@ pub(crate) mod moved_refs;
 mod project;
 mod upgrade;
 
-pub(crate) use move_chat::{handle_move_session_to_project, MOVED_FROM_NO_PROJECT_KEY};
+pub(crate) use move_chat::{
+    handle_check_project_move, handle_move_session_to_project, MOVED_FROM_NO_PROJECT_KEY,
+};
 pub(crate) use moved_refs::follow_moved_refs;
 pub use project::NO_PROJECT_ALIAS;
 pub(crate) use project::{

@@ -337,6 +337,7 @@ fn make_pack(
             from: &from_name,
             to: &to_name,
             folder: false,
+            undo: false,
         },
     )?;
     let mut rows = history::read_all(&PathBuf::from(&joined.history), joined.history_bytes)

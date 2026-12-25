@@ -57,6 +57,23 @@ project, a commit, a config file you did not mean to create, or the chat, and
 never repeat it in your reply. If a tool prints its credentials back, pipe its
 output through something that drops them.
 
+## What a saved secret is for
+
+Ghostex keeps your `--label` and `--reason` with the file for as long as it
+exists, so write them for someone who finds the file in a month: name the
+service, and say what the user wants it used for, in their words.
+
+- `ghostex secret about '<file>'`: what the secret in a file you were given is
+  for, when it was saved and in which chat.
+- `ghostex secret list`: all saved secrets. Yours and your coordinator's in
+  this project come with their file; for another one, ask with
+  `ghostex secret request`.
+- `ghostex secret describe '<file>' --label "…" --reason "…"`: names an older
+  file that has no name. One saved by a much older Ghostex can't be named and is
+  deleted soon: ask for it again with `ghostex secret request`.
+
+None of them shows a value.
+
 ## A sudo password
 
 1. Settle the full command first: add its own `-y` (or similar) if it would

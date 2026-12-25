@@ -17,7 +17,8 @@ const HELP: &str =
 
 USAGE
   ghostex cloud providers [--json]
-  ghostex cloud connect <instabox|boat|agent37> [--key-stdin | --key <api-key>] [--email <email>] [--no-browser] [--json]
+  ghostex cloud connect <instabox|boat|agent37> [--key-stdin | --key <api-key>] [--email <email>] [--no-browser]
+                        [--for \"<what the key is for>\"] [--json]
   ghostex cloud disconnect <provider> [--json]
   ghostex cloud sizes [--provider <provider>] [--json]
   ghostex cloud list [--project <project-id>] [--all] [--json]
@@ -36,6 +37,10 @@ USAGE
   ghostex cloud project <project-id> [--json]
   ghostex cloud spend [--refresh] [--json]
   ghostex cloud cap <dollars>|off
+  ghostex cloud purpose <provider> \"<what its key is for>\"
+
+  ghostex cloud run -- <command>     one heavy command of this project on a box, while you work here
+  ghostex cloud look | runs | drop | limit | projects | guide     (ghostex cloud run --help)
 
   A box is a machine at your provider running Ghostex, where an agent works on its
   own branch. create returns at once with the box starting; --wait waits until it
@@ -45,7 +50,8 @@ USAGE
   boxes, and running boxes keep running. attach makes this terminal the session's
   terminal on a running box (the ids are the box's own, as `ghostex cloud show` lists
   them); it does not wake a stopped box. An Instabox box has one fixed size (4x8),
-  so sizes lists only that one there and create refuses any other --size.
+  so sizes lists only that one there and create refuses any other --size. --for keeps the user's
+  words for what they added the key for, so agents know; purpose changes them later.
 
 EXAMPLES
   ghostex cloud connect instabox
@@ -58,6 +64,12 @@ EXAMPLES
 const WAIT_LIMIT: Duration = Duration::from_secs(600);
 
 pub(crate) fn run(args: &[String]) -> CliResult<()> {
+    if args
+        .first()
+        .is_some_and(|verb| super::cloud_runs::is_verb(verb))
+    {
+        return super::cloud_runs::run(args);
+    }
     let parsed = parse_args(args);
     let mut flags = parsed.flags.clone();
     if flags.contains("help") || flags.contains("h") || parsed.rest.is_empty() {
@@ -137,6 +149,16 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
                 status.insert("provider".into(), result["provider"].clone());
                 status.insert("connectId".into(), result["connectId"].clone());
                 result = request("connectStatus", status)?;
+            }
+            // A sign-in that failed leaves the key that was there, and what it is for.
+            let purpose = flags
+                .string_value("for")
+                .filter(|_| result["state"] == "connected");
+            if let Some(purpose) = purpose {
+                let mut params = Map::new();
+                params.insert("provider".into(), json!(arg(1, "a provider")?));
+                params.insert("purpose".into(), json!(purpose));
+                request("runPurpose", params)?;
             }
             result
         }

@@ -216,22 +216,7 @@ pub fn document_with_board(
     if box_asleep {
         into.empty_state = crate::session::cloud_box::asleep_empty_state();
     }
-    // The one-time Boosts callout shows only in a chat with no messages sent yet; once the first
-    // message is sent it steps away without marking the hint dismissed forever.
-    let no_messages_yet = !box_asleep
-        && shows_new_session_welcome(view_kind)
-        && state.messages.list.is_empty()
-        && state.messages.composed.is_empty()
-        && state.pending.sends.is_empty()
-        && state.composer.submitting.is_none()
-        && state.composer.waiting.is_empty()
-        && !state.messages.has_more
-        && state
-            .session
-            .queue_prompts
-            .as_deref()
-            .is_none_or(<[_]>::is_empty);
-    into.boosts = crate::extras::boosts::document(state, no_messages_yet);
+    into.boosts = crate::extras::boosts::document(state);
     let show_welcome = !box_asleep
         && (shows_new_session_welcome(view_kind)
             || (view_kind == "loading" && state.session.available_agents.is_some()));
