@@ -203,7 +203,7 @@ impl InboxPage {
                         "inbox-run-more",
                         "titlebar/dots.svg",
                         "More",
-                        gpui_component::Placement::Top,
+                        gpui_component::Placement::Left,
                         p,
                     )
                     .on_prepaint(record_menu_owner(&more))

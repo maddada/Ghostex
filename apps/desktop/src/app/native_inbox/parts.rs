@@ -85,7 +85,7 @@ pub(super) fn icon_button(
     icon_button_with_tip(id, icon, label, Placement::Bottom, p)
 }
 
-/// `icon_button` with its tip on a chosen side, for one with other buttons right under it.
+/// `icon_button` with its tip on a chosen side, for one with other buttons above and under it.
 pub(super) fn icon_button_with_tip(
     id: impl Into<ElementId>,
     icon: &'static str,
