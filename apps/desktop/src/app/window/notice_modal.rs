@@ -566,16 +566,20 @@ impl GpuiNoticeModalWindow {
             .next()
             .unwrap_or("Approve")
             .to_lowercase();
+        // Windows and Linux keys take no cap around them.
+        let spaced = ghostex_settings_catalog::key_icons::keys_are_spaced(mac);
         let cap = h_flex()
             .flex_none()
             .items_center()
             .justify_center()
-            .gap(px(4.0))
             .h(px(20.0))
             .min_w(px(20.0))
-            .px(px(6.0))
-            .rounded(px(5.0))
-            .bg(hsla(p.foreground).opacity(0.1))
+            .when(!spaced, |cap| {
+                cap.gap(px(4.0))
+                    .px(px(6.0))
+                    .rounded(px(5.0))
+                    .bg(hsla(p.foreground).opacity(0.1))
+            })
             .text_size(px(12.0))
             .line_height(px(16.0))
             .font_weight(FontWeight::MEDIUM)

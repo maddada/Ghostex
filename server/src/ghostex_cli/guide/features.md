@@ -29,11 +29,12 @@ Escape work as before, and menus with a search box still take what you type as a
 search. The letters are fixed and need no setup.
 
 Hotkeys are drawn as small keys side by side everywhere in the app, with no plus
-between them. On Windows and Linux, Ctrl and Alt are the letters CTRL and ALT, and
-Tab, Space, Delete, Caps Lock, Home, End, Page Up, Page Down and Insert are
-words too; the Windows or Super key is four panes, and a spark is Ctrl, Alt, Shift and
-Super held together. On a Mac they are the usual Mac symbols, also in the browser version.
-Escape is the letters ESC on every computer. Settings > Hotkeys writes a hotkey that has
+between them. On Windows and Linux CTRL, ALT, TAB, SPACE,
+DEL, CAPS, HOME, END, PGUP, PGDN and INS are words, Shift, Enter, Backspace and the
+arrows are their signs, the Windows or Super key is four panes, and a spark is Ctrl, Alt,
+Shift and Super held together, all in capitals of one height with a clear space between
+the keys. On a Mac they are the usual Mac symbols, also in the browser version. Escape is
+the letters ESC on every computer. Settings > Hotkeys writes a hotkey that has
 a symbol in it in words too, and searching it for "ctrl" or "alt" works.
 
 ## Views (tabs in the view panel)
