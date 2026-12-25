@@ -56,6 +56,10 @@ struct CachedRepoCheckout {
     stashes: Vec<Value>,
     main_repo_state: Option<Value>,
     main_submodules: Vec<Value>,
+    /// Lazily populated submodule lists keyed by normalized worktree path for linked-worktree
+    /// reads, so main-worktree reads do not scan every linked worktree's submodules while linked
+    /// worktrees still report and cache their own submodule state.
+    worktree_submodules: Mutex<HashMap<String, Vec<Value>>>,
     worktrees: Vec<Value>,
 }
 
@@ -344,8 +348,16 @@ fn scan_repo_checkout(top: &Path, common_dir: Option<&str>) -> CachedRepoCheckou
             ScanOutcome::Worktree(value) => worktrees.push(value),
         }
     }
-    if !has_main_task && main_repo_state.is_none() {
+    if !has_main_task && main_repo_state.is_none() && find_worktree_state(&worktrees, top).is_none()
+    {
         main_repo_state = Some(repository(top, main_ref_ref, &[]));
+    }
+    let mut worktree_submodules = HashMap::new();
+    if main_worktree_path.is_none() {
+        worktree_submodules.insert(
+            normalize_checkout_path(&top.to_string_lossy()),
+            main_submodules.clone(),
+        );
     }
 
     CachedRepoCheckout {
@@ -354,8 +366,47 @@ fn scan_repo_checkout(top: &Path, common_dir: Option<&str>) -> CachedRepoCheckou
         stashes,
         main_repo_state,
         main_submodules,
+        worktree_submodules: Mutex::new(worktree_submodules),
         worktrees,
     }
+}
+
+fn scan_submodules(top: &Path, main_ref: Option<&str>) -> Vec<Value> {
+    let (entries, pinned_on_main) = list_submodules(top, main_ref);
+    if entries.is_empty() {
+        return Vec::new();
+    }
+    parallel_map(entries, |(marker, path)| {
+        let pin = pinned_on_main.get(&path).cloned();
+        scan_submodule(top, marker, path, pin)
+    })
+}
+
+fn submodules_for_worktree(
+    snapshot: &CachedRepoCheckout,
+    top: &Path,
+    is_main_worktree: bool,
+) -> Vec<Value> {
+    if is_main_worktree {
+        return snapshot.main_submodules.clone();
+    }
+    let key = normalize_checkout_path(&top.to_string_lossy());
+    if let Some(cached) = snapshot
+        .worktree_submodules
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(&key)
+        .cloned()
+    {
+        return cached;
+    }
+    let scanned = scan_submodules(top, snapshot.main_ref.as_deref());
+    snapshot
+        .worktree_submodules
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(key, scanned.clone());
+    scanned
 }
 
 fn assemble_checkout_state(
@@ -374,6 +425,7 @@ fn assemble_checkout_state(
         find_worktree_state(&snapshot.worktrees, top)
             .unwrap_or_else(|| repository(top, snapshot.main_ref.as_deref(), &[]))
     };
+    let submodules = submodules_for_worktree(snapshot, top, is_main_worktree);
     let object = state.as_object_mut().expect("repository answers an object");
     object.remove("missing");
     object.insert("isRepo".into(), json!(true));
@@ -384,7 +436,7 @@ fn assemble_checkout_state(
     object.insert("commonDir".into(), json!(common_dir));
     object.insert("isMainWorktree".into(), json!(is_main_worktree));
     object.insert("stashes".into(), json!(snapshot.stashes));
-    object.insert("submodules".into(), json!(snapshot.main_submodules));
+    object.insert("submodules".into(), json!(submodules));
     object.insert("worktrees".into(), json!(snapshot.worktrees));
     state
 }
@@ -416,19 +468,31 @@ fn find_worktree_state(worktrees: &[Value], top: &Path) -> Option<Value> {
         .cloned()
 }
 
-fn normalize_checkout_path(path: &str) -> String {
-    let mut normalized = path.trim().replace('\\', "/");
+fn is_windows_path(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    (bytes.len() >= 2
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes.len() == 2 || matches!(bytes[2], b'/' | b'\\')))
+        || path.starts_with("\\\\")
+        || path.starts_with("//")
+}
+
+pub fn normalize_checkout_path(path: &str) -> String {
+    let trimmed = path.trim();
+    let windows = is_windows_path(trimmed);
+    let mut normalized = if windows {
+        trimmed.replace('\\', "/")
+    } else {
+        trimmed.to_string()
+    };
     while normalized.len() > 1 && normalized.ends_with('/') {
-        if normalized.len() == 3 && normalized.as_bytes()[1] == b':' {
+        if windows && normalized.len() == 3 && normalized.as_bytes()[1] == b':' {
             break;
         }
         normalized.pop();
     }
-    let is_windows_path = (normalized.len() >= 2
-        && normalized.as_bytes()[0].is_ascii_alphabetic()
-        && normalized.as_bytes()[1] == b':')
-        || normalized.starts_with("//");
-    if is_windows_path {
+    if windows {
         normalized.make_ascii_lowercase();
     }
     normalized
@@ -470,6 +534,40 @@ fn v2_xy_to_v1(xy: &str) -> String {
     xy.chars()
         .map(|ch| if ch == '.' { ' ' } else { ch })
         .collect()
+}
+
+/// Applies Git's `core.quotePath=false` C-style quoting so filenames containing control characters
+/// (such as newlines), quotes, or backslashes match `git status --porcelain=v1` and never split
+/// rendered lines.
+fn quote_porcelain_v1_path(path: &str) -> std::borrow::Cow<'_, str> {
+    let needs_quote = path
+        .bytes()
+        .any(|b| b < 0x20 || b == 0x7f || b == b'"' || b == b'\\');
+    if !needs_quote {
+        return std::borrow::Cow::Borrowed(path);
+    }
+    let mut quoted = String::with_capacity(path.len() + 4);
+    quoted.push('"');
+    for ch in path.chars() {
+        match ch {
+            '\\' => quoted.push_str("\\\\"),
+            '"' => quoted.push_str("\\\""),
+            '\x07' => quoted.push_str("\\a"),
+            '\x08' => quoted.push_str("\\b"),
+            '\t' => quoted.push_str("\\t"),
+            '\n' => quoted.push_str("\\n"),
+            '\x0b' => quoted.push_str("\\v"),
+            '\x0c' => quoted.push_str("\\f"),
+            '\r' => quoted.push_str("\\r"),
+            c if (c as u32) < 0x20 || c as u32 == 0x7f => {
+                use std::fmt::Write as _;
+                let _ = write!(quoted, "\\{:03o}", c as u32);
+            }
+            c => quoted.push(c),
+        }
+    }
+    quoted.push('"');
+    std::borrow::Cow::Owned(quoted)
 }
 
 /// Parses `git status --porcelain=v2 --branch -z --untracked-files=all --ignore-submodules=all`
@@ -517,14 +615,20 @@ fn parse_checkout_status_v2_z(stdout: &str) -> ParsedCheckoutStatus {
             }
         } else if let Some(path) = entry.strip_prefix("? ") {
             if !path.is_empty() {
-                parsed.changed.push(format!("?? {path}"));
+                parsed
+                    .changed
+                    .push(format!("?? {}", quote_porcelain_v1_path(path)));
             }
         } else if entry.starts_with("1 ") {
             // `1 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <path>`
             let mut parts = entry.splitn(9, ' ');
             let _tag = parts.next();
             if let (Some(xy), Some(path)) = (parts.next(), parts.nth(6)) {
-                parsed.changed.push(format!("{} {path}", v2_xy_to_v1(xy)));
+                parsed.changed.push(format!(
+                    "{} {}",
+                    v2_xy_to_v1(xy),
+                    quote_porcelain_v1_path(path)
+                ));
             }
         } else if entry.starts_with("2 ") {
             // `2 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <X><score> <path>\0<origPath>`
@@ -535,11 +639,15 @@ fn parse_checkout_status_v2_z(stdout: &str) -> ParsedCheckoutStatus {
             let orig_path = entries.next();
             if let (Some(xy), Some(path)) = (xy, path) {
                 let xy_v1 = v2_xy_to_v1(xy);
+                let quoted_path = quote_porcelain_v1_path(path);
                 match orig_path {
                     Some(orig) if !orig.is_empty() => {
-                        parsed.changed.push(format!("{xy_v1} {orig} -> {path}"));
+                        let quoted_orig = quote_porcelain_v1_path(orig);
+                        parsed
+                            .changed
+                            .push(format!("{xy_v1} {quoted_orig} -> {quoted_path}"));
                     }
-                    _ => parsed.changed.push(format!("{xy_v1} {path}")),
+                    _ => parsed.changed.push(format!("{xy_v1} {quoted_path}")),
                 }
             }
         } else if entry.starts_with("u ") {
@@ -547,11 +655,29 @@ fn parse_checkout_status_v2_z(stdout: &str) -> ParsedCheckoutStatus {
             let mut parts = entry.splitn(11, ' ');
             let _tag = parts.next();
             if let (Some(xy), Some(path)) = (parts.next(), parts.nth(8)) {
-                parsed.changed.push(format!("{} {path}", v2_xy_to_v1(xy)));
+                parsed.changed.push(format!(
+                    "{} {}",
+                    v2_xy_to_v1(xy),
+                    quote_porcelain_v1_path(path)
+                ));
             }
         }
     }
     parsed
+}
+
+fn rev_list_ahead_behind(dir: &Path, base: &str) -> Option<(u64, u64)> {
+    let counts = git(
+        dir,
+        &[
+            "rev-list",
+            "--left-right",
+            "--count",
+            &format!("HEAD...{base}"),
+        ],
+    )?;
+    let mut parts = counts.split_whitespace().map(|n| n.parse::<u64>().ok());
+    Some((parts.next()??, parts.next()??))
 }
 
 /// Branch, HEAD, the upstream's ahead/behind, changed files and the commits not on origin of the
@@ -561,8 +687,8 @@ fn repository(dir: &Path, main_ref: Option<&str>, pins: &[String]) -> Value {
     // One `git status --porcelain=v2 --branch -z --untracked-files=all --ignore-submodules=all`
     // replaces five serial git spawns (`symbolic-ref`, `rev-parse HEAD`, `rev-parse @{upstream}`,
     // `rev-list --count`, `status --porcelain=v1`). Fall back to `rev-list --left-right --count`
-    // only when detached or without an upstream so detached checkouts still report vs `main_ref`.
-    let status_output = git(
+    // only when detached, without an upstream, or when the tracking ref was pruned/gone.
+    let status = git(
         dir,
         &[
             "status",
@@ -572,40 +698,33 @@ fn repository(dir: &Path, main_ref: Option<&str>, pins: &[String]) -> Value {
             "--untracked-files=all",
             "--ignore-submodules=all",
         ],
-    );
-    let (status_ok, status) = match status_output {
-        Some(raw) => (true, parse_checkout_status_v2_z(&raw)),
-        None => (false, ParsedCheckoutStatus::default()),
-    };
+    )
+    .map(|raw| parse_checkout_status_v2_z(&raw))
+    .unwrap_or_default();
+    let mut upstream = status.upstream;
     let (ahead, behind) = if let Some((ahead, behind)) = status.ahead_behind {
         (json!(ahead), json!(behind))
-    } else if status_ok && !status.is_initial {
-        status
-            .upstream
+    } else if !status.is_initial {
+        let tried_upstream = upstream.clone();
+        let counts = upstream
             .as_deref()
-            .or(main_ref)
-            .and_then(|base| {
-                git(
-                    dir,
-                    &[
-                        "rev-list",
-                        "--left-right",
-                        "--count",
-                        &format!("HEAD...{base}"),
-                    ],
-                )
-            })
-            .and_then(|counts| {
-                let mut parts = counts.split_whitespace().map(|n| n.parse::<u64>().ok());
-                Some((parts.next()??, parts.next()??))
-            })
-            .map_or((Value::Null, Value::Null), |(ahead, behind)| {
-                (json!(ahead), json!(behind))
-            })
+            .and_then(|base| rev_list_ahead_behind(dir, base))
+            .or_else(|| {
+                // `porcelain=v2` emits `branch.upstream` without `branch.ab` when the tracking ref
+                // was pruned/gone (unlike `rev-parse @{upstream}`, which failed). Clear unresolved
+                // upstreams and compare against `main_ref`.
+                upstream = None;
+                main_ref
+                    .filter(|base| tried_upstream.as_deref() != Some(*base))
+                    .and_then(|base| rev_list_ahead_behind(dir, base))
+            });
+        counts.map_or((Value::Null, Value::Null), |(ahead, behind)| {
+            (json!(ahead), json!(behind))
+        })
     } else {
         (Value::Null, Value::Null)
     };
-    let (not_on_origin_count, not_on_origin) = if status_ok && !status.is_initial {
+    let (not_on_origin_count, not_on_origin) = if !status.is_initial {
         commits_not_on_origin(dir, main_ref, pins)
     } else {
         (0, Vec::new())
@@ -614,7 +733,7 @@ fn repository(dir: &Path, main_ref: Option<&str>, pins: &[String]) -> Value {
         "path": dir.to_string_lossy(),
         "branch": status.branch,
         "head": status.head,
-        "upstream": status.upstream,
+        "upstream": upstream,
         "ahead": ahead,
         "behind": behind,
         "changedCount": status.changed.len(),

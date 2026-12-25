@@ -22,7 +22,9 @@ use super::output::print_json;
 use super::rpc::{
     request_gxserver_rpc, resolve_local_gxserver_target, CliError, CliResult, Target,
 };
-use crate::project_git_state::checkout::{normalize_origin, read_checkout_state};
+use crate::project_git_state::checkout::{
+    normalize_checkout_path, normalize_origin, read_checkout_state,
+};
 
 const HELP: &str = "Usage: ghostex project status [--computer <name> | --all-computers] [--project-id <id> | --path <folder>] [--json]
 
@@ -416,12 +418,12 @@ fn read_candidate_checkouts(
                         .unwrap_or_else(|poisoned| poisoned.into_inner());
                     let checkout_path = text(checkout, "path");
                     if !checkout_path.is_empty() {
-                        covered.insert(normalize_remote_path(checkout_path));
+                        covered.insert(normalize_checkout_path(checkout_path));
                     }
                     for worktree in list(checkout, "worktrees") {
                         let worktree_path = text(worktree, "path");
                         if !worktree_path.is_empty() {
-                            covered.insert(normalize_remote_path(worktree_path));
+                            covered.insert(normalize_checkout_path(worktree_path));
                         }
                     }
                 }
@@ -472,7 +474,7 @@ fn read_candidate_checkouts(
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         iter.filter(|project| {
             let path = text(project, "path");
-            path.is_empty() || !covered.contains(&normalize_remote_path(path))
+            path.is_empty() || !covered.contains(&normalize_checkout_path(path))
         })
         .collect()
     };
@@ -506,7 +508,7 @@ fn read_candidate_checkouts(
                     let already_covered = covered_paths
                         .lock()
                         .unwrap_or_else(|poisoned| poisoned.into_inner())
-                        .contains(&normalize_remote_path(path));
+                        .contains(&normalize_checkout_path(path));
                     if already_covered {
                         continue;
                     }
@@ -527,24 +529,6 @@ fn read_candidate_checkouts(
             .flatten(),
     );
     results
-}
-
-fn normalize_remote_path(path: &str) -> String {
-    let mut normalized = path.trim().replace('\\', "/");
-    while normalized.len() > 1 && normalized.ends_with('/') {
-        if normalized.len() == 3 && normalized.as_bytes()[1] == b':' {
-            break;
-        }
-        normalized.pop();
-    }
-    let is_windows_path = (normalized.len() >= 2
-        && normalized.as_bytes()[0].is_ascii_alphabetic()
-        && normalized.as_bytes()[1] == b':')
-        || normalized.starts_with("//");
-    if is_windows_path {
-        normalized.make_ascii_lowercase();
-    }
-    normalized
 }
 
 /// How long one project's checkout read may take through the relay.

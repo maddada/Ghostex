@@ -199,8 +199,8 @@ async fn read_checkout(
     params: &Map<String, Value>,
     projects: &[Value],
 ) -> Result<Value, TypedOperationError> {
-    static CHECKOUT_READ_PERMITS: tokio::sync::Semaphore =
-        tokio::sync::Semaphore::const_new(CONCURRENT_CHECKOUT_READS);
+    static CHECKOUT_READ_PERMITS: std::sync::OnceLock<std::sync::Arc<tokio::sync::Semaphore>> =
+        std::sync::OnceLock::new();
     let path = projects
         .first()
         .and_then(|project| project.get("path"))
@@ -212,10 +212,14 @@ async fn read_checkout(
         .get("ifOrigin")
         .and_then(Value::as_str)
         .map(str::to_string);
-    let _permit = CHECKOUT_READ_PERMITS.acquire().await.map_err(|error| {
+    let permits = CHECKOUT_READ_PERMITS.get_or_init(|| {
+        std::sync::Arc::new(tokio::sync::Semaphore::new(CONCURRENT_CHECKOUT_READS))
+    });
+    let permit = permits.clone().acquire_owned().await.map_err(|error| {
         TypedOperationError::bad_request(format!("Reading the checkout failed: {error}"))
     })?;
     let checkout = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
         checkout::read_checkout_state(&path, if_origin.as_deref())
     })
     .await

@@ -674,7 +674,7 @@ fn cycle_wire_incompatible_zmx_session_daemon(
     zmx_name: &str,
     target_lifecycle: &str,
 ) -> Result<String, String> {
-    let killed = kill_and_cache_session_provider(repository, lifecycle, target_lifecycle)
+    let killed = kill_and_cache_session_provider_sync(repository, lifecycle, target_lifecycle)
         .map(|(kill, _)| kill.killed)
         .map_err(zmx_endpoint_error_message)?;
     if killed && zmx_session_daemon_socket_present(zmx_name) != Some(true) {

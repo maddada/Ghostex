@@ -720,16 +720,30 @@ pub(crate) fn probe_and_cache_session_provider_with_observed_state(
 
 type TeardownBarrier = Arc<(Mutex<bool>, Condvar)>;
 
-fn pending_teardowns() -> &'static Mutex<HashMap<String, TeardownBarrier>> {
-    static PENDING_TEARDOWNS: OnceLock<Mutex<HashMap<String, TeardownBarrier>>> = OnceLock::new();
+fn pending_teardowns() -> &'static Mutex<HashMap<String, Vec<TeardownBarrier>>> {
+    static PENDING_TEARDOWNS: OnceLock<Mutex<HashMap<String, Vec<TeardownBarrier>>>> =
+        OnceLock::new();
     PENDING_TEARDOWNS.get_or_init(Default::default)
 }
 
-/// RAII guard for an in-flight background provider teardown of `zmx_name`. Always removes this
-/// barrier from the registry and notifies every waiter on drop, including on panic unwind.
+/// RAII guard for an in-flight background provider teardown of `zmx_name`. Always removes only
+/// its own barrier from the per-name queue and notifies every waiter on drop, including on panic
+/// unwind, so an early error in a successor teardown never hides a still-running predecessor.
 pub(crate) struct PendingTeardownGuard {
     zmx_name: String,
     barrier: TeardownBarrier,
+}
+
+impl PendingTeardownGuard {
+    /// Whether this guard is still the newest registered teardown for its `zmx_name`.
+    fn is_latest(&self) -> bool {
+        let map = pending_teardowns()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        map.get(&self.zmx_name)
+            .and_then(|queue| queue.last())
+            .is_some_and(|last| Arc::ptr_eq(last, &self.barrier))
+    }
 }
 
 impl Drop for PendingTeardownGuard {
@@ -738,11 +752,11 @@ impl Drop for PendingTeardownGuard {
             let mut map = pending_teardowns()
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if map
-                .get(&self.zmx_name)
-                .is_some_and(|current| Arc::ptr_eq(current, &self.barrier))
-            {
-                map.remove(&self.zmx_name);
+            if let Some(queue) = map.get_mut(&self.zmx_name) {
+                queue.retain(|entry| !Arc::ptr_eq(entry, &self.barrier));
+                if queue.is_empty() {
+                    map.remove(&self.zmx_name);
+                }
             }
         }
         let (lock, cvar) = &*self.barrier;
@@ -752,18 +766,21 @@ impl Drop for PendingTeardownGuard {
     }
 }
 
-/// Registers an in-flight background teardown barrier for `zmx_name`. If an earlier teardown for
-/// the same `zmx_name` is already pending, returns its barrier so the new teardown chains behind
-/// it before running and before releasing the new guard.
+/// Registers an in-flight background teardown barrier for `zmx_name`. Returns all earlier pending
+/// barriers for the same `zmx_name` so the new teardown chains behind every active predecessor
+/// before running and before releasing its own guard.
 pub(crate) fn begin_background_teardown(
     zmx_name: &str,
-) -> (PendingTeardownGuard, Option<TeardownBarrier>) {
+) -> (PendingTeardownGuard, Vec<TeardownBarrier>) {
     let barrier: TeardownBarrier = Arc::new((Mutex::new(false), Condvar::new()));
     let previous = {
         let mut map = pending_teardowns()
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        map.insert(zmx_name.to_string(), barrier.clone())
+        let queue = map.entry(zmx_name.to_string()).or_default();
+        let previous = queue.clone();
+        queue.push(barrier.clone());
+        previous
     };
     (
         PendingTeardownGuard {
@@ -788,16 +805,18 @@ fn wait_for_barrier(barrier: &TeardownBarrier) {
 /// chained teardown registered while waiting). Returns immediately when none is pending.
 pub(crate) fn wait_for_pending_teardown(zmx_name: &str) {
     loop {
-        let barrier = {
+        let barriers = {
             let map = pending_teardowns()
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             map.get(zmx_name).cloned()
         };
-        let Some(barrier) = barrier else {
+        let Some(barriers) = barriers else {
             return;
         };
-        wait_for_barrier(&barrier);
+        for barrier in barriers {
+            wait_for_barrier(&barrier);
+        }
     }
 }
 
@@ -809,7 +828,9 @@ pub(crate) fn wait_for_all_pending_teardowns() {
             let map = pending_teardowns()
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            map.values().cloned().collect()
+            map.values()
+                .flat_map(|queue| queue.iter().cloned())
+                .collect()
         };
         if barriers.is_empty() {
             return;
@@ -825,7 +846,7 @@ pub(crate) fn has_pending_teardown(zmx_name: &str) -> bool {
     let map = pending_teardowns()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    map.contains_key(zmx_name)
+    map.get(zmx_name).is_some_and(|queue| !queue.is_empty())
 }
 
 struct BackgroundTeardownContext {
@@ -840,7 +861,7 @@ type BackgroundTeardownPayload = (
     String,
     String,
     PendingTeardownGuard,
-    Option<TeardownBarrier>,
+    Vec<TeardownBarrier>,
     Option<BackgroundTeardownContext>,
 );
 
@@ -986,30 +1007,36 @@ fn run_session_provider_kill(zmx_name: &str, zmx_executable_path: &str) -> Provi
 }
 
 fn run_background_teardown_payload(slot: Arc<Mutex<Option<BackgroundTeardownPayload>>>) {
-    let Some((zmx_name, zmx_executable_path, _guard, previous, context)) = slot
+    let Some((zmx_name, zmx_executable_path, guard, previous, context)) = slot
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .take()
     else {
         return;
     };
-    if let Some(previous) = previous {
-        wait_for_barrier(&previous);
+    let had_previous = !previous.is_empty();
+    for barrier in previous {
+        wait_for_barrier(&barrier);
     }
     let kill = run_session_provider_kill(&zmx_name, &zmx_executable_path);
     if !kill.killed {
         if let Some(context) = context {
-            record_background_kill_error(&context, &kill);
+            record_background_kill_error(&context, &guard, &kill);
+        }
+    } else if had_previous {
+        if let Some(context) = context {
+            record_background_kill_success(&context, &guard);
         }
     }
     super::invalidate_zmx_process_identity_cache();
+    drop(guard);
 }
 
 fn spawn_background_teardown_with_barrier(
     zmx_name: String,
     zmx_executable_path: String,
     guard: PendingTeardownGuard,
-    previous: Option<TeardownBarrier>,
+    previous: Vec<TeardownBarrier>,
     context: Option<BackgroundTeardownContext>,
 ) {
     let payload: Arc<Mutex<Option<BackgroundTeardownPayload>>> = Arc::new(Mutex::new(Some((
@@ -1029,7 +1056,11 @@ fn spawn_background_teardown_with_barrier(
     }
 }
 
-fn record_background_kill_error(context: &BackgroundTeardownContext, kill: &ProviderKill) {
+fn record_background_kill_error(
+    context: &BackgroundTeardownContext,
+    guard: &PendingTeardownGuard,
+    kill: &ProviderKill,
+) {
     let message = kill
         .error
         .clone()
@@ -1040,21 +1071,34 @@ fn record_background_kill_error(context: &BackgroundTeardownContext, kill: &Prov
         "[gxserver] background session teardown failed for {}/{} ({}): {}",
         context.project_id, context.session_id, kill.zmx_name, message
     );
+    if !guard.is_latest() {
+        return;
+    }
     let Some(db_path) = context.db_path.as_deref() else {
         return;
     };
-    let Ok(db) =
+    let Ok(mut db) =
         rusqlite::Connection::open_with_flags(db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
     else {
         return;
     };
     let _ = db.busy_timeout(std::time::Duration::from_secs(2));
-    let repository = DomainRepository::new(&db, context.server_id.as_str());
+    let Ok(transaction) = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+    else {
+        return;
+    };
+    // Re-check ownership after taking the SQLite writer lock so a stale worker never stamps an
+    // error over a newer teardown's commit.
+    if !guard.is_latest() {
+        return;
+    }
+    let repository = DomainRepository::new(&transaction, context.server_id.as_str());
     let Ok(Some(current)) = repository.get_session(&context.project_id, &context.session_id) else {
         return;
     };
-    // Only stamp `killError` while the session still sits in the target lifecycle state, and keep
-    // `lifecycleState` intact (never `"unknown"`) so row visibility is never broken.
+    // Only stamp `killError` while the session still sits in the target lifecycle state inside
+    // this IMMEDIATE transaction, and never rewrite `lifecycleState` so a concurrent `"stopped"`
+    // close or `"running"` wake is never overwritten.
     if string_field(&current, "lifecycleState").as_deref() != Some(context.lifecycle_state.as_str())
     {
         return;
@@ -1065,9 +1109,66 @@ fn record_background_kill_error(context: &BackgroundTeardownContext, kill: &Prov
     let mut update = Map::new();
     update.insert("projectId".to_string(), json!(context.project_id));
     update.insert("sessionId".to_string(), json!(context.session_id));
-    update.insert("lifecycleState".to_string(), json!(context.lifecycle_state));
     update.insert("providerState".to_string(), Value::Object(provider_state));
-    let _ = repository.update_session_for_lifecycle(&update);
+    if repository.update_session_for_lifecycle(&update).is_ok() && transaction.commit().is_ok() {
+        crate::domain::note_sessions_written();
+    }
+}
+
+/// Clears stale `killError`/`probeError` left by an earlier failed teardown in the chain once
+/// this chained teardown succeeds and is still the latest teardown for the session.
+fn record_background_kill_success(
+    context: &BackgroundTeardownContext,
+    guard: &PendingTeardownGuard,
+) {
+    if !guard.is_latest() {
+        return;
+    }
+    let Some(db_path) = context.db_path.as_deref() else {
+        return;
+    };
+    let Ok(mut db) =
+        rusqlite::Connection::open_with_flags(db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
+    else {
+        return;
+    };
+    let _ = db.busy_timeout(std::time::Duration::from_secs(2));
+    let Ok(transaction) = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+    else {
+        return;
+    };
+    if !guard.is_latest() {
+        return;
+    }
+    let repository = DomainRepository::new(&transaction, context.server_id.as_str());
+    let Ok(Some(current)) = repository.get_session(&context.project_id, &context.session_id) else {
+        return;
+    };
+    if string_field(&current, "lifecycleState").as_deref() != Some(context.lifecycle_state.as_str())
+    {
+        return;
+    }
+    let needs_cleanup = current
+        .get("providerState")
+        .and_then(Value::as_object)
+        .is_none_or(|provider| {
+            provider.get("lifecycleState").and_then(Value::as_str) != Some("missing")
+                || provider.contains_key("killError")
+                || provider.contains_key("probeError")
+        });
+    if !needs_cleanup {
+        return;
+    }
+    let Ok(provider_state) = missing_provider_state_patch(&current, &now_iso()) else {
+        return;
+    };
+    let mut update = Map::new();
+    update.insert("projectId".to_string(), json!(context.project_id));
+    update.insert("sessionId".to_string(), json!(context.session_id));
+    update.insert("providerState".to_string(), Value::Object(provider_state));
+    if repository.update_session_for_lifecycle(&update).is_ok() && transaction.commit().is_ok() {
+        crate::domain::note_sessions_written();
+    }
 }
 
 fn spawn_background_draft_kill(zmx_name: String, zmx_executable_path: String) {
