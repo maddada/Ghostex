@@ -10,7 +10,8 @@
 
 use ghostex_gx_core::{
     ChangeSummary, HotkeyPlatformWire, MachineId, QuickAccessData, QuickAccessOpenTarget,
-    QuickAccessRunState, QuickAccessStoreGroup, SidebarViewModel, quick_access_store_groups,
+    QuickAccessRunState, QuickAccessStoreGroup, SidebarViewModel, project_sidebar_icon_data_url,
+    project_sidebar_icon_tile, quick_access_store_groups,
 };
 use serde_json::Value;
 
@@ -161,6 +162,37 @@ impl GhostexGpuiApp {
             ),
             #[cfg(ghostex_web)]
             built_in_browser_missing: false,
+        }
+    }
+
+    /// Gives the Projects tab's rows (`recentProjectsResult`) the icons chosen in Edit Project. The
+    /// message carries only the logo gxserver found in a project's folder.
+    pub(crate) fn gx_store_add_chosen_project_icons(&self, message: &mut Value) {
+        let machine = match message["machineId"].as_str() {
+            Some(id) => MachineId::Remote(id.to_string()),
+            None => MachineId::Local,
+        };
+        let Some(machine) = self.gx_store.core.presentation().machine(&machine) else {
+            return;
+        };
+        for project in message["recentProjects"]
+            .as_array_mut()
+            .into_iter()
+            .flatten()
+        {
+            // Another computer's row is `remote:<machine>:project:<id>`.
+            let Some(project_id) = project["projectId"]
+                .as_str()
+                .map(|id| id.rsplit(':').next().unwrap_or(id).to_string())
+            else {
+                continue;
+            };
+            if let Some(tile) = project_sidebar_icon_tile(machine, &project_id) {
+                project["icon"] = tile.to_icon();
+                project["iconDataUrl"] = Value::Null;
+            } else if let Some(url) = project_sidebar_icon_data_url(machine, &project_id) {
+                project["iconDataUrl"] = Value::String(url);
+            }
         }
     }
 }

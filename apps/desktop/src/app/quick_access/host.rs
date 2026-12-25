@@ -155,7 +155,14 @@ impl GhostexGpuiApp {
 
     /// An answer to a request Quick Access posted (recent projects, a sessions page, transcript
     /// sizes, saved prompts and their tags).
-    pub(crate) fn quick_access_receive(&mut self, message: Value, cx: &mut gpui::Context<Self>) {
+    pub(crate) fn quick_access_receive(
+        &mut self,
+        mut message: Value,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if message["type"] == "recentProjectsResult" {
+            self.gx_store_add_chosen_project_icons(&mut message);
+        }
         let effects = self.with_quick_access(cx, |controller, context| {
             let mut effects = controller.receive(&message, context);
             let mut flush_now = false;
