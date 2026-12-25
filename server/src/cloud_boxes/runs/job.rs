@@ -7,6 +7,7 @@ use std::path::{Component, Path};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
+use ghostex_gx_cloud::agentbox;
 use ghostex_gx_cloud::run_files::holds_a_key;
 use ghostex_gx_protocol::cloud_box::{CloudBoxState, CloudProviderId};
 
@@ -99,10 +100,16 @@ pub(super) fn read(paths: &GxserverPaths, run_id: &str) -> Answer<Run> {
 /// before the call came here, `project::approval_for`) and starts it.
 pub(super) fn begin(state: &AppState, cwd: &str, mut run: Run) -> Answer<Run> {
     let paths = &state.paths;
-    if project::connected(paths).is_empty() {
+    let with_agentbox = run.provider.as_ref().is_some_and(agentbox::is);
+    if with_agentbox {
+        project::agentbox_ready(paths, run.provider.as_ref())?;
+        if run.save {
+            return Err("--save doesn't work with AgentBox: its box stays as it is until it wasn't used for 3 hours.".to_string());
+        }
+    } else if project::connected(paths).is_empty() {
         return Err(super::guide::NOT_CONNECTED.to_string());
     }
-    let project = project::of_folder(cwd)?;
+    let mut project = project::of_folder(cwd)?;
     if project::is_security_work(&project) {
         return Err(project::SECURITY_WORK.to_string());
     }
@@ -154,8 +161,12 @@ pub(super) fn begin(state: &AppState, cwd: &str, mut run: Run) -> Answer<Run> {
             busy.id
         ));
     }
-    super::super::spend::check_cap(state).map_err(|error| error.message)?;
-    limits::check(paths, false)?;
+    if with_agentbox {
+        project = project::at_agentbox(paths, project, run.provider.as_ref())?;
+    } else {
+        super::super::spend::check_cap(state).map_err(|error| error.message)?;
+        limits::check(paths, false)?;
+    }
     allow(paths, &project)?;
     run.id = format!("r{}", &uuid::Uuid::new_v4().simple().to_string()[..6]);
     run.project_key = project.key;
@@ -203,6 +214,9 @@ pub(crate) fn begin_early(
     if project::connected(paths).is_empty() {
         return Err(super::guide::NOT_CONNECTED.to_string());
     }
+    if provider.as_ref().is_some_and(agentbox::is) {
+        return Err("Sending the chat is no yes for AgentBox: it asks with a card.".to_string());
+    }
     allow(paths, &project)?;
     super::super::spend::check_cap(state).map_err(|error| error.message)?;
     limits::check(paths, false)?;
@@ -228,7 +242,7 @@ pub(crate) fn begin_early(
     // A folder that has its box keeps it, whichever service it is at.
     let has_box = store::live_boxes(paths)?
         .iter()
-        .any(|row| ours(&row.worktree, &row.name));
+        .any(|row| ours(&row.worktree, &row.name) && !agentbox::is(&row.provider));
     run.provider = provider.filter(|_| !has_box);
     store::save_run(paths, &run)?;
     spawn(paths, run);

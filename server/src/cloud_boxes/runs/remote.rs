@@ -171,7 +171,10 @@ impl Remote {
             return Err("The box has no folder to work in.".to_string());
         }
         self.push_script()?;
-        self.side(&["setup"], 300).map(|_| ())
+        // A box in Docker shares its computer's kernel: swap made in it would be the computer's.
+        let swap = !matches!(self.ops, Ops::AgentBox { .. });
+        self.side(&["setup", if swap { "swap" } else { "-" }], 300)
+            .map(|_| ())
     }
 
     pub(super) fn push_script(&self) -> Answer<()> {
@@ -183,6 +186,7 @@ impl Remote {
         match self.ops {
             Ops::Instabox { .. } => 8 * 1024 * 1024,
             Ops::Boat { .. } => 3 * 1024 * 1024,
+            Ops::AgentBox { .. } => 32 * 1024 * 1024,
             _ => 600 * 1024,
         }
     }
@@ -193,6 +197,7 @@ impl Remote {
         match self.ops {
             Ops::Instabox { .. } => 720 * 1024,
             Ops::Agent37 { .. } => 370 * 1024,
+            Ops::AgentBox { .. } => 2 * 1024 * 1024,
             _ => 180 * 1024,
         }
     }

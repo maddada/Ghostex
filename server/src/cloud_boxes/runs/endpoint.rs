@@ -238,6 +238,9 @@ fn read(paths: &GxserverPaths, request: &CloudRunReadParams) -> store::Answer<Va
                 .into_iter()
                 .find(|row| row.id == *id)
         });
+        let price = (row.as_ref())
+            .and_then(|row| ghostex_gx_cloud::agentbox::place(&row.provider))
+            .map(|place| place.price());
         return Ok(json!({
             "runId": run.id,
             "state": run.state,
@@ -262,6 +265,7 @@ fn read(paths: &GxserverPaths, request: &CloudRunReadParams) -> store::Answer<Va
                 let hours = (run.ended_ms.unwrap_or_else(now_ms) - run.started_ms) as f64 / 3_600_000.0;
                 hours * row.size.usd_per_hour
             }),
+            "price": price,
             "todayUsd": limits::spent_today(paths)?,
             "limitUsd": limits::daily_limit(paths),
         }));

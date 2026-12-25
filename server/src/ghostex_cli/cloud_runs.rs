@@ -32,6 +32,8 @@ USAGE
   run copies the project as it is now (files git ignores, .env files and keys stay here), runs the
   command in the folder you are in and ends with its exit code; 75 means there is no result: it
   could not run there, was stopped, or the box ran out of time, memory or disk.
+  --on picks the service: instabox, agent37, boat, or agentbox for a free box in Docker on this
+  computer (agentbox:<server> for one on a server the user added to AgentBox).
   look opens an app or a page on the box's own screen, does the steps and brings pictures back.
   Steps, in order: --click x,y --double-click x,y --right-click x,y --move x,y --drag x,y,x,y
   --scroll x,y,lines --type <text> --key <key> --wait <seconds> --shot <name>
@@ -327,16 +329,20 @@ fn finish(run_id: &str, run: &Value, get: &[Get]) -> CliResult<()> {
         brought = put_files(run, get)?;
     }
     let usd = run["runUsd"].as_f64().unwrap_or(0.0);
-    let cost = if usd < 0.01 {
-        "less than $0.01".to_string()
-    } else {
-        format!("about ${usd:.2}")
+    let today = format!(
+        "(today ${:.2} of ${:.2})",
+        run["todayUsd"].as_f64().unwrap_or(0.0),
+        run["limitUsd"].as_f64().unwrap_or(0.0)
+    );
+    let cost = match run["price"].as_str() {
+        // AgentBox: free here, unknown on a server of the user's.
+        Some(price) => price.to_string(),
+        None if usd < 0.01 => format!("less than $0.01 {today}"),
+        None => format!("about ${usd:.2} {today}"),
     };
     let mut line = format!(
-        "cloud: {run_id} on {box_label}: {ended}, {}, {cost} (today ${:.2} of ${:.2}).",
+        "cloud: {run_id} on {box_label}: {ended}, {}, {cost}.",
         duration(run["seconds"].as_i64().unwrap_or(0)),
-        run["todayUsd"].as_f64().unwrap_or(0.0),
-        run["limitUsd"].as_f64().unwrap_or(0.0),
     );
     if brought > 0 {
         let files = if brought == 1 { "file" } else { "files" };

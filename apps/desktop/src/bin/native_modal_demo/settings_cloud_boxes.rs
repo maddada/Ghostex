@@ -27,12 +27,15 @@ pub(super) fn gxserver_rpc_available(state: &str) -> bool {
 
 fn status(state: &str) -> Value {
     match state {
-        "cloud-boxes-missing" => json!({ "supported": true, "installed": false, "providers": [] }),
+        "cloud-boxes-missing" => json!({
+            "supported": true, "installed": false, "providers": [],
+            "installCommand": "npm install -g @madarco/agentbox@0.38.0 && agentbox install"
+        }),
         "cloud-boxes-windows" => json!({ "supported": false, "installed": false, "providers": [] }),
         _ => json!({
             "supported": true,
             "installed": true,
-            "version": "0.33.0",
+            "version": "0.38.0",
             "dockerReady": true,
             "portlessInstalled": false,
             "agentSignIns": { "claude": false, "codex": true },

@@ -63,6 +63,9 @@ const WATCH_WINDOW: Duration = Duration::from_secs(5 * 60);
 
 const AGENTBOX_REPO_URL: &str = "https://github.com/madarco/agentbox";
 const AGENTBOX_HOMEPAGE: &str = "https://agent-box.sh";
+/// What AgentBox 0.38 copies by itself. Boxes for heavy work are made without any of it
+/// (server/src/agentbox/run_boxes.rs).
+const AGENTBOX_SIGN_INS: &str = "A chat's box gets that agent's sign-in and can push with your git sign-in; a box for heavy work gets neither.";
 
 pub(crate) fn cloud_boxes_tab_view(
     store: &Entity<SettingsStore>,
@@ -372,6 +375,14 @@ pub(super) fn linked_info_row(
     controls: Vec<AnyElement>,
 ) -> AnyElement {
     let group: SharedString = format!("cloud-boxes-row-{id}").into();
+    let icon = settings_icon(icon, 17.0, p.muted).into_any_element();
+    let controls = (!controls.is_empty()).then(|| {
+        h_flex()
+            .items_center()
+            .gap(px(8.0))
+            .children(controls)
+            .into_any_element()
+    });
     let title_line = h_flex()
         .min_w_0()
         .items_center()
@@ -391,18 +402,12 @@ pub(super) fn linked_info_row(
         .child(settings_list_item(
             p,
             status,
-            Some(settings_icon(icon, 17.0, p.muted).into_any_element()),
+            Some(icon),
             title_line,
             state
                 .filter(|state| !state.is_empty())
                 .map(|state| div().child(state).into_any_element()),
-            (!controls.is_empty()).then(|| {
-                h_flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .children(controls)
-                    .into_any_element()
-            }),
+            controls,
         ))
         .into_any_element()
 }
@@ -434,8 +439,11 @@ pub(super) fn homepage_link(
 }
 
 impl CloudBoxesTab {
-    /// The agentbox row: installed or not, its version, Docker, and the status read's failure.
-    fn status_row(
+    /// The AgentBox row: installed or not, its version, Docker, and the status read's failure.
+    ///
+    /// CDXC:AgentBox 2026-12-25 DECISION:
+    /// User: "add this to supported agent boxes https://agent-box.sh/". So AgentBox is a row of Providers like the paid services; what is behind it (its clouds, servers and sign-ins) stays under Advanced (Q997). User, on a row that also spelled out the install command, the cost and the sign-ins: "bro way too much text under them wtf?". So the row has one short line, and all of that is in its tooltip.
+    pub(super) fn status_row(
         &mut self,
         p: &SettingsPalette,
         summary: &StatusSummary,
@@ -471,15 +479,30 @@ impl CloudBoxesTab {
         } else if summary.installed == Some(false) {
             (
                 ListItemStatus::Warning,
-                "Not installed".to_string(),
-                "Install adds it with npm.".to_string(),
+                "Free · Not installed".to_string(),
+                summary
+                    .install_command
+                    .as_ref()
+                    .map(|command| format!("Install runs `{command}` in a terminal."))
+                    .unwrap_or_default(),
+            )
+        } else if summary.too_old.is_some() {
+            let version = summary.version.as_deref().unwrap_or("here");
+            (
+                ListItemStatus::Warning,
+                format!("Version {version} is too old"),
+                summary
+                    .install_command
+                    .as_ref()
+                    .map(|command| format!("Update runs `{command}` in a terminal."))
+                    .unwrap_or_default(),
             )
         } else {
-            let mut state = vec![match &summary.version {
-                Some(version) => format!("Version {version}"),
-                None => "Installed".to_string(),
-            }];
+            let mut state = vec!["Free".to_string()];
             let mut full = Vec::new();
+            if let Some(version) = &summary.version {
+                full.push(format!("Version {version}."));
+            }
             match summary.docker_ready {
                 Some(true) => state.push("Docker running".to_string()),
                 Some(false) => {
@@ -507,11 +530,12 @@ impl CloudBoxesTab {
         let installed = summary.installed == Some(true);
         let mut controls: Vec<AnyElement> = Vec::new();
         let unsupported = !summary.supported;
-        if connected && summary.installed == Some(false) && !unsupported {
+        let missing = summary.installed == Some(false) || summary.too_old.is_some();
+        if connected && missing && !unsupported {
             controls.push(settings_button(
                 p,
                 "cloud-boxes-install",
-                "Install agentbox",
+                if installed { "Update" } else { "Install" },
                 Some(ICON_DOWNLOAD),
                 ButtonVariant::Outline,
                 false,
@@ -547,7 +571,7 @@ impl CloudBoxesTab {
             ));
         }
         let tooltip = format!(
-            "agentbox is the free, open-source command line tool Ghostex uses to run boxes. Run Check shows its own health check. {full}"
+            "Makes boxes in Docker on this computer, for free, or on your own server. {AGENTBOX_SIGN_INS} {full}"
         );
         linked_info_row(
             p,
@@ -618,9 +642,6 @@ impl CloudBoxesTab {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let mut rows = Vec::new();
-        if show("agentboxStatus") {
-            rows.push(self.status_row(p, summary, cx));
-        }
         if show("agentboxSetUpForMe") && summary.supported {
             rows.push(self.set_up_row(p, cx));
         }

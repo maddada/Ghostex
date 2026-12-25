@@ -13950,6 +13950,17 @@
       "agentWritable": false
     },
     {
+      "key": "agentboxStatus",
+      "title": "AgentBox",
+      "subtitle": "A free, open-source command that makes boxes in Docker on this computer or on your own server, with no account. Install it here, see its version and whether Docker is running, and run its check.",
+      "tab": "cloudBoxes",
+      "tabTitle": "Cloud Boxes",
+      "section": "cloudProviders",
+      "sectionTitle": "Providers",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
       "key": "cloudBoxesPrices",
       "title": "Prices",
       "subtitle": "What a box costs an hour at Instabox, Boat and Agent 37 for every size, what each service's plan costs, and what a new account gets for free.",
@@ -14117,17 +14128,6 @@
       "tabTitle": "Cloud Boxes",
       "section": "cloudAgentLogins",
       "sectionTitle": "Agent logins for boxes",
-      "type": "ui",
-      "agentWritable": false
-    },
-    {
-      "key": "agentboxStatus",
-      "title": "agentbox",
-      "subtitle": "Install agentbox, the free open-source command line tool Ghostex uses to run agent sessions in boxes, see its version and whether Docker is running, and run its check.",
-      "tab": "cloudBoxes",
-      "tabTitle": "Cloud Boxes",
-      "section": "overview",
-      "sectionTitle": "More providers (agentbox)",
       "type": "ui",
       "agentWritable": false
     },

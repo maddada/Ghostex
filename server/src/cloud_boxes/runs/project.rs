@@ -2,11 +2,13 @@
 
 use std::path::{Path, PathBuf};
 
+use ghostex_gx_cloud::agentbox::{self, Place};
 use ghostex_gx_protocol::approval::SensitiveAction;
 use ghostex_gx_protocol::cloud_box::{CloudProviderConnectionState, CloudProviderId};
 use serde_json::{json, Map, Value};
 
 use super::store::{self, Answer};
+use crate::agentbox::run_boxes::Engine;
 use crate::paths::GxserverPaths;
 use crate::platform::git_program::own_git_command;
 use crate::security::ActionRequest;
@@ -126,6 +128,60 @@ pub(super) fn connected(paths: &GxserverPaths) -> Vec<super::super::store::Store
     .collect()
 }
 
+fn agentbox_engine(
+    paths: &GxserverPaths,
+    provider: Option<&CloudProviderId>,
+) -> Answer<(Place, Engine)> {
+    let place = provider
+        .and_then(agentbox::place)
+        .ok_or("Say --on agentbox for a box on this computer, or --on agentbox:<server> for one on a server of the user's.")?;
+    let engine = Engine::at(paths, &place)?;
+    Ok((place, engine))
+}
+
+/// Whether AgentBox can make a box where `provider` says.
+pub(super) fn agentbox_ready(
+    paths: &GxserverPaths,
+    provider: Option<&CloudProviderId>,
+) -> Answer<()> {
+    agentbox_engine(paths, provider)?.1.installed()
+}
+
+/// The project as it is allowed at one place of AgentBox's. A yes for the paid services isn't one for
+/// Docker on this computer or on a server of the user's, nor the other way round, and one for a server
+/// is for its address: the same name may mean another server later.
+pub(super) fn at_agentbox(
+    paths: &GxserverPaths,
+    mut project: Project,
+    provider: Option<&CloudProviderId>,
+) -> Answer<Project> {
+    let (place, engine) = agentbox_engine(paths, provider)?;
+    let at = match (&place, engine.address()) {
+        (Place::Server(name), Some(address)) => format!("{name}={address}:"),
+        _ => String::new(),
+    };
+    project.key = format!("{}:{at}{}", agentbox::PROVIDER, project.key);
+    project.name = format!("{} ({})", project.name, place.label());
+    Ok(project)
+}
+
+/// The card for a project's first AgentBox box at one place.
+fn agentbox_card(project: &Project, place: &Place, address: &str) -> ActionRequest {
+    let (what, detail) = match place {
+        Place::Computer => (
+            format!("Run {}'s commands in a box on this computer", project.name),
+            "AgentBox makes the box in Docker here, free, with up to half of this computer's processors and memory.".to_string(),
+        ),
+        Place::Server(server) => (
+            format!("Run {}'s commands on your server {server} ({address})", project.name),
+            "AgentBox makes the box in Docker there. The project's files go to that server, and Ghostex can't count what it costs.".to_string(),
+        ),
+    };
+    ActionRequest::new(SensitiveAction::UseCloudBoxes, what).detail(format!(
+        "{detail} Files git ignores, .env files, keys and your sign-ins stay out of it. Only for code you trust: a harmful program could get out of a box in Docker and into the computer it runs on. You are asked once for this project."
+    ))
+}
+
 /// The approval a run action needs: the first one in a project, and a higher daily limit (`raise.rs`).
 ///
 /// CDXC:CloudBoxes 2026-12-25 DECISION:
@@ -141,6 +197,30 @@ pub(crate) fn approval_for(
                 return None;
             }
             let project = of_folder(params.get("cwd").and_then(Value::as_str)?).ok()?;
+            let provider = params
+                .get("provider")
+                .and_then(Value::as_str)
+                .map(CloudProviderId::from_wire)
+                .filter(|_| action == "runStart")
+                .filter(agentbox::is);
+            if provider.is_some() {
+                let (place, engine) = agentbox_engine(paths, provider.as_ref()).ok()?;
+                let key = at_agentbox(paths, project.clone(), provider.as_ref())
+                    .ok()?
+                    .key;
+                if is_security_work(&project)
+                    || store::project(paths, &key).ok()?.is_some()
+                    || engine.installed().is_err()
+                {
+                    return None;
+                }
+                return Some(
+                    agentbox_card(&project, &place, engine.address().unwrap_or_default())
+                        .target(key.clone())
+                        .params(json!({ "project": key }))
+                        .shared(),
+                );
+            }
             let services = connected(paths);
             // A run that is refused anyway asks nothing. Allowing the project always does.
             let refused = services.is_empty() || is_security_work(&project);
