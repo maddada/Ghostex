@@ -2305,8 +2305,8 @@ compaction to finish and prints the size the conversation had before; the
 compaction ends quietly, with no finished notice. It has the same refusals and the
 same callers as `clear-command`, and each compaction is in the activity log.
 Fork (More in a session's right-click menu or its chat box's ⋯ menu) opens the new
-session beside the original and switches to it. It starts as
-`Fork: <original name>` and saves that name through the agent's own rename
+session beside the original and switches to it, with everything said so far
+already there. It starts as `Fork: <original name>` and saves that name through the agent's own rename
 command so it survives reopening the conversation.
 Fork works for Claude, Codex, Pi, Empryo, GitHub Copilot, Grok Build and Muse Code sessions,
 and for OpenCode and Antigravity in Native chats. OMP has
@@ -2322,8 +2322,9 @@ last reply of a turn (a long press on the message on the phone), makes the
 same kind of fork, but its conversation ends at that message: everything after
 it is left out, and the original session carries on untouched. It works for
 every agent: Claude Code cuts its own history at that message, and every other
-agent starts a new chat of the same agent in the same folder seeded with the
-recent prompts and replies up to that message, linked in Branches. From a
+agent starts a new chat of the same agent in the same folder that shows
+everything up to that message and is told the recent prompts and replies,
+linked in Branches. From a
 terminal: `ghostex fork-session <selector> --message-id <id>`, with the id
 `ghostex read-session-chat <selector> --json` shows for the message.
 A forked chat shows a "Forked from <chat>" line where the fork happened (at the
