@@ -23,8 +23,7 @@ pub const SESSION_TOKEN_ENV: &str = "GHOSTEX_SESSION_TOKEN";
 struct Tokens {
     /// SHA-256 of every live token → who it stands for (lookups never compare raw tokens).
     by_hash: HashMap<String, Principal>,
-    /// `<project id>:<session id>` → its token, so a session started again (or attached through a script that
-    /// may start it) gets the same token its running processes already hold.
+    /// `<project id>:<session id>` → the token its running processes hold.
     session_token: HashMap<String, String>,
     /// Owner session hashes, oldest first, with their device.
     owner_sessions: Vec<(String, String)>,
@@ -37,8 +36,8 @@ struct Tokens {
 pub const OWNER_SESSIONS_PER_DEVICE: usize = 4;
 
 /*
-CDXC:Security 2026-11-08 WHY:
-A session's token must be issued again unchanged: zmx daemons outlive gxserver restarts and attach scripts start a session only if it is missing, so minting a new token each time would revoke the one the running agent holds. The session's token is therefore kept (in memory and in the 0600 `auth/security.json`) until the session ends. That file is as readable to a same-user program as the token file was, the documented limit of #495; what a session token adds over the token file is the session's identity and its revocation, not secrecy from other programs of the user.
+CDXC:Security 2026-12-26 WHY (replaces 2026-11-08, which kept one token until the session ended):
+A session gets a new token, and its earlier one ends, only when its terminal is really started again: inside the per-session start gate, after nothing of it was found running (zmx/launch.rs `run_zmx_start_command`). A start that finds it running, or can't tell, issues the same token again, because zmx daemons outlive gxserver restarts and the running agent holds that token. The token is therefore kept in memory and in the 0600 `auth/security.json`, where a script that outlived the restart finds the present one (ghostex_cli/rpc.rs `present_session_token`). That file is as readable to a same-user program as the token file was, the documented limit of #495; what a session token adds over the token file is the session's identity and its revocation, not secrecy from other programs of the user.
 */
 #[derive(Clone, Default)]
 pub struct SessionTokens {
@@ -73,8 +72,34 @@ impl SessionTokens {
 
     /// A new token for the session, revoking its earlier one.
     pub fn mint_session(&self, project_id: &str, session_id: &str, role: SessionRole) -> String {
-        self.revoke_session(project_id, session_id);
-        self.issue_session(project_id, session_id, role).0
+        let token = mint(SESSION_TOKEN_PREFIX);
+        self.replace_session(project_id, session_id, role, token.clone());
+        token
+    }
+
+    /// Makes `token` the session's only one.
+    pub(super) fn replace_session(
+        &self,
+        project_id: &str,
+        session_id: &str,
+        role: SessionRole,
+        token: String,
+    ) {
+        let mut tokens = self.write();
+        tokens.by_hash.insert(
+            hash_token(&token),
+            Principal::Session {
+                project_id: project_id.to_string(),
+                session_id: session_id.to_string(),
+                role: role.stored(),
+            },
+        );
+        let earlier = tokens
+            .session_token
+            .insert(session_key(project_id, session_id), token);
+        if let Some(earlier) = earlier {
+            tokens.by_hash.remove(&hash_token(&earlier));
+        }
     }
 
     /// An owner session for the desktop app on `device_id`, after it proved the owner key.

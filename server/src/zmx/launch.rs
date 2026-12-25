@@ -43,6 +43,12 @@ pub(crate) fn run_zmx_interaction_command(
     Ok(result)
 }
 
+/// Whether a start may give the session a new token: its terminal is proven gone, and so is a
+/// Native chat's host, which can outlive it and still holds the token it has.
+fn nothing_runs(session_name: &str, alive: &Result<Option<&'static str>, ()>) -> bool {
+    matches!(alive, Ok(None)) && !super::endpoint::native_host_process_found(session_name)
+}
+
 /// wmx's start waits up to 20 s for a slow first host (`START_READY_TIMEOUT` in
 /// .dependencies/wmx/src/client.rs); cutting it off sooner failed starts that then succeeded.
 #[cfg(not(target_os = "macos"))]
@@ -52,7 +58,7 @@ const ZMX_START_COMMAND_TIMEOUT_MS: u64 = 25_000;
 pub(crate) fn run_zmx_start_command(
     session_name: &str,
     _zmx_executable_path: &str,
-    script: String,
+    script: impl FnOnce(bool) -> String,
 ) -> ZmxEndpointResult<ZmxStartOutcome> {
     let gate = zmx_start_gate(session_name);
     let (_start_guard, _waited) = match gate.try_lock() {
@@ -63,12 +69,11 @@ pub(crate) fn run_zmx_start_command(
         ),
     };
     super::wait_for_pending_teardown(session_name);
-    if matches!(
-        super::session_daemon_alive_fallback(session_name),
-        Ok(Some(_))
-    ) {
+    let alive = super::session_daemon_alive_fallback(session_name);
+    if matches!(alive, Ok(Some(_))) {
         return Ok(zmx_start_observed_success());
     }
+    let script = script(nothing_runs(session_name, &alive));
     /*
     CDXC:Zmx 2026-09-01:
     Linux's start is a plain detached `zmx run`, so a zero exit means the
@@ -144,7 +149,7 @@ only hashed identity and runtime paths.
 pub(crate) fn run_zmx_start_command(
     session_name: &str,
     zmx_executable_path: &str,
-    script: String,
+    script: impl FnOnce(bool) -> String,
 ) -> ZmxEndpointResult<ZmxStartOutcome> {
     let gate = zmx_start_gate(session_name);
     let (_start_guard, waited) = match gate.try_lock() {
@@ -155,14 +160,14 @@ pub(crate) fn run_zmx_start_command(
         ),
     };
     super::wait_for_pending_teardown(session_name);
-    if (waited && macos_zmx_session_exists(session_name, zmx_executable_path))
-        || matches!(
-            super::session_daemon_alive_fallback(session_name),
-            Ok(Some(_))
-        )
-    {
+    if waited && macos_zmx_session_exists(session_name, zmx_executable_path) {
         return Ok(zmx_start_observed_success());
     }
+    let alive = super::session_daemon_alive_fallback(session_name);
+    if matches!(alive, Ok(Some(_))) {
+        return Ok(zmx_start_observed_success());
+    }
+    let script = script(nothing_runs(session_name, &alive));
     let job = MacosZmxLaunchdJob::new(session_name)?;
     let foreground = script.contains(ZMX_DETACHED_RUN_ARGUMENTS)
         && current_zmx_supports_foreground(zmx_executable_path);
