@@ -125,6 +125,8 @@ fn plan_sidebar_action(view: &SidebarView, action: &str) -> Option<SidebarAction
         "importSessions" => quick_access_sessions(None, "external"),
         // The More menu's Import Chats... (CDXC:ChatImport, apps/desktop/src/app/window/import_chats/).
         "importChats" => json!({ "type": "open", "modal": "importChats" }),
+        // The rail's Search button: the one search, on everything.
+        "search" => json!({ "type": "open", "modal": "quickAccess", "initialQuery": "" }),
         // `openQuickAccess('commands')` falls through the helper's ifs to its last line.
         "commands" => json!({ "type": "open", "modal": "commandPalette", "initialQuery": "" }),
         "powerSettings" => json!({

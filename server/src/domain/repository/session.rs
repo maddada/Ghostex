@@ -1,18 +1,56 @@
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use rusqlite::{params, OptionalExtension, Transaction, TransactionBehavior};
 use serde_json::{Map, Value};
 
 static SESSIONS_WRITE_GEN: AtomicU64 = AtomicU64::new(1);
 
-/// Monotonic in-process generation bumped on every `DomainRepository` write to `sessions`.
+/// Number of active/uncommitted writers to `sessions` (tracked via pooled connection `update_hook`
+/// + `Drop`/`rollback_hook` and [`SessionsWriteGuard`] for explicit transactions). While non-zero,
+/// session-row caches and `ifRevision` fast paths bypass both cache hits and cache admission so
+/// another WAL connection can never cache pre-commit rows under a post-write generation.
+static SESSIONS_ACTIVE_WRITERS: AtomicUsize = AtomicUsize::new(0);
+
+/// Monotonic in-process generation bumped on every write to `sessions`.
 pub(crate) fn sessions_write_generation() -> u64 {
     SESSIONS_WRITE_GEN.load(Ordering::Acquire)
 }
 
+pub(crate) fn sessions_active_writers() -> usize {
+    SESSIONS_ACTIVE_WRITERS.load(Ordering::Acquire)
+}
+
+pub(crate) fn note_sessions_write_started() {
+    SESSIONS_ACTIVE_WRITERS.fetch_add(1, Ordering::AcqRel);
+    SESSIONS_WRITE_GEN.fetch_add(1, Ordering::Release);
+}
+
+pub(crate) fn note_sessions_write_finished() {
+    SESSIONS_WRITE_GEN.fetch_add(1, Ordering::Release);
+    SESSIONS_ACTIVE_WRITERS.fetch_sub(1, Ordering::AcqRel);
+}
+
 pub(crate) fn note_sessions_written() {
     SESSIONS_WRITE_GEN.fetch_add(1, Ordering::AcqRel);
+}
+
+/// RAII guard for multi-statement transactions that write `sessions`: keeps
+/// `SESSIONS_ACTIVE_WRITERS` non-zero until dropped strictly after `commit()` (or rollback),
+/// guaranteeing no concurrent WAL reader caches pre-commit session rows.
+pub(crate) struct SessionsWriteGuard;
+
+impl SessionsWriteGuard {
+    pub(crate) fn new() -> Self {
+        note_sessions_write_started();
+        Self
+    }
+}
+
+impl Drop for SessionsWriteGuard {
+    fn drop(&mut self) {
+        note_sessions_write_finished();
+    }
 }
 
 /// Index-only (`idx_sessions_lifecycle_updated`) stamp of currently running rows.
@@ -314,12 +352,13 @@ impl<'a> DomainRepository<'a> {
         cannot invalidate this connection's WAL snapshot between allocation
         reads and inserts.
         */
+        let _sessions_guard = SessionsWriteGuard::new();
         let transaction = Transaction::new_unchecked(self.db, TransactionBehavior::Immediate)
             .map_err(sql_error)?;
         let repository = DomainRepository::new(&transaction, self.server_id.as_str());
         let session = repository.create_session(params, create_agent_session)?;
         transaction.commit().map_err(sql_error)?;
-        note_sessions_written();
+        drop(_sessions_guard);
         Ok(session)
     }
 
@@ -340,12 +379,13 @@ impl<'a> DomainRepository<'a> {
         if !self.db.is_autocommit() {
             return self.update_session_row(params, allow_stopped_lifecycle_revive);
         }
+        let _sessions_guard = SessionsWriteGuard::new();
         let transaction = Transaction::new_unchecked(self.db, TransactionBehavior::Immediate)
             .map_err(sql_error)?;
         let session = DomainRepository::new(&transaction, self.server_id.as_str())
             .update_session_row(params, allow_stopped_lifecycle_revive)?;
         transaction.commit().map_err(sql_error)?;
-        note_sessions_written();
+        drop(_sessions_guard);
         Ok(session)
     }
 
@@ -472,10 +512,12 @@ impl<'a> DomainRepository<'a> {
     }
 
     pub fn update_session_order(&self, params: &Map<String, Value>) -> DomainResult<Vec<Value>> {
+        let _sessions_guard = SessionsWriteGuard::new();
         let tx = Transaction::new_unchecked(self.db, TransactionBehavior::Immediate)
             .map_err(sql_error)?;
         let sessions = self.update_session_order_in_transaction(params, |_, _| Ok(()))?;
         tx.commit().map_err(sql_error)?;
+        drop(_sessions_guard);
         Ok(sessions)
     }
     pub(crate) fn update_session_order_in_transaction(

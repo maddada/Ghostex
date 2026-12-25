@@ -1092,6 +1092,11 @@ impl ChatOptionMenuPanel {
             .border_1()
             .border_color(palette.border)
             .bg(palette.surface)
+            .children(crate::app::helpers::popup_window_backdrop(
+                gpui::Corners::all(self.card_radius),
+                palette.surface,
+                appearance.light,
+            ))
             .overflow_hidden()
             // Only scroll the card itself if even one model and the fixed controls cannot fit.
             .overflow_y_scroll()

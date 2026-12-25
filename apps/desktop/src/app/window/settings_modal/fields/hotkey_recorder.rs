@@ -118,12 +118,15 @@ fn normalize_chord(chord: &str) -> String {
     parts.join("+")
 }
 
-/// `isReservedghostexHotkeyText`: Cmd+K belongs to the focused terminal on macOS
-/// (CDXC:Hotkeys 2026-08-22 in packages/shared/ghostex-hotkeys.ts (deleted 2026-10-01)), judged by the opening chord.
-pub(crate) fn is_reserved_hotkey(text: &str) -> bool {
+/// The id prefix of a Terminal focused row's recorder, so one action's two rows record apart.
+pub(crate) const TERMINAL_ROW_PREFIX: &str = "terminal:";
+
+/// A Terminal focused row cannot take Cmd+K on macOS, where it clears the terminal
+/// (CDXC:Hotkeys 2026-12-25 in apps/desktop/src/app/hotkeys.rs), judged by the opening chord.
+fn is_reserved_hotkey(field: &str, text: &str) -> bool {
     let normalized = normalize_hotkey_text(text);
     let opening = normalized.split(' ').next().unwrap_or_default();
-    is_mac() && opening == "cmd+k"
+    is_mac() && field.starts_with(TERMINAL_ROW_PREFIX) && opening == "cmd+k"
 }
 
 /// `ghostexHotkeyTextFromKeyboardEvent` for a GPUI keystroke: the primary modifier as `cmd`
@@ -300,7 +303,7 @@ fn handle_recorded_key<V: HotkeyRecorderHost>(
         // A lone modifier: keep listening, and keep it from the rest of the window.
         return true;
     };
-    if is_reserved_hotkey(&recorded)
+    if is_reserved_hotkey(field, &recorded)
         || (ghostex_settings_catalog::hotkeys::is_reply_hotkey(field)
             && ghostex_settings_catalog::hotkeys::reply_keystroke(&recorded, reply_platform())
                 .is_none())

@@ -2139,6 +2139,11 @@ impl Render for SessionLinksList {
             // CDXC:SessionLinks 2026-11-06 DECISION:
             // User, of the Links panel a hovered session row opens: "this panel for links is too dark man, please fix it to be like the other panels in the sidebar like the hamburger menu one for example". The card and the dropdown both take the sidebar menus' surface (`popup_menu_surface`), hairline, row hover and header rule; the card's own chrome-coloured fill (the sidebar's raw base, near-black on a dark theme) is gone.
             .bg(popup_menu_surface())
+            .children(crate::app::helpers::popup_window_backdrop(
+                gpui::Corners::all(px(8.0)),
+                popup_menu_surface(),
+                crate::app::helpers::chrome_uses_light_appearance(),
+            ))
             .text_color(chrome_ink())
             // The card stays while the pointer is on it and closes once it leaves both the card
             // and its row (window/session_links_card.rs).

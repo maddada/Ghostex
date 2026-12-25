@@ -69,7 +69,12 @@ impl NativeChatView {
         self.invoke(json!({"type":"interrupt"}), cx);
     }
 
-    pub(super) fn render_send_control(&self, p: &ChatAppearance, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn render_send_control(
+        &self,
+        p: &ChatAppearance,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         // A picture still being saved can be sent on its own: it goes the moment it is in.
         let has_draft = !self.draft.trim().is_empty()
             || self.attachments_on_their_way()
@@ -234,6 +239,6 @@ impl NativeChatView {
         if !show_dot && !self.send_tip_open {
             return button;
         }
-        self.wrap_send_with_tip(button, show_dot, p, cx)
+        self.wrap_send_with_tip(button, show_dot, p, window, cx)
     }
 }

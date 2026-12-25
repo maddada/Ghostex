@@ -17,23 +17,35 @@
 use super::appearance::{ChatAppearance, ChatFilledButton as _};
 use super::indicator_overlay;
 use super::state::NativeChatView;
-use crate::app::helpers::{ThrottledAnimationExt as _, gpui_macos_reduce_motion_enabled};
+use crate::app::helpers::ThrottledAnimationExt as _;
 use crate::app::native_chat::cursor::ChatCursor as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, anchored, deferred, div, point, px,
+    StatefulInteractiveElement as _, Styled as _, Window, anchored, deferred, div, point, px,
 };
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
+use web_time::Instant;
 
 const UNKNOWN: u8 = 0;
 const PENDING: u8 = 1;
 const SEEN: u8 = 2;
 
+const SEND_TIP_PULSE_PERIOD: Duration = Duration::from_millis(1_800);
+const SEND_TIP_MAX_PULSES: u32 = 3;
+const SEND_TIP_PULSE_ACTIVE_END: f32 = 0.8;
+
 /// Whether the tip was seen, read from disk once per process and shared by every chat.
 static TIP_STATE: AtomicU8 = AtomicU8::new(UNKNOWN);
+
+thread_local! {
+    /// When the tip's dot first breathed in an active window this process, so it pulses
+    /// `SEND_TIP_MAX_PULSES` times (~5.4s) and then rests as a crisp static dot until clicked.
+    static SEND_TIP_PULSE_START: Cell<Option<Instant>> = const { Cell::new(None) };
+}
 
 fn tip_seen_path() -> std::path::PathBuf {
     crate::app::helpers::ghostex_state_root().join("gpui-send-tip-seen.json")
@@ -104,12 +116,13 @@ impl NativeChatView {
         button: AnyElement,
         show_dot: bool,
         p: &ChatAppearance,
+        window: &Window,
         cx: &Context<Self>,
     ) -> AnyElement {
         let s = p.scale;
         let color = dot_color(p.light);
         let background = p.background;
-        let build_breathe_ring = move || {
+        let build_breathe_ring = move |start: Instant| {
             // The ring breathes out of the dot's centre (7px into the 14px click area) and fades.
             let ring_at = move |ring: gpui::Div, diameter: f32| {
                 ring.left(px((7.0 - diameter / 2.0) * s))
@@ -119,14 +132,16 @@ impl NativeChatView {
             ring_at(div().absolute().rounded_full().bg(color), 8.0)
                 .with_throttled_animation(
                     "chat-send-tip-breathe",
-                    Duration::from_millis(1_800),
+                    SEND_TIP_PULSE_PERIOD,
                     move |ring, frame| {
-                        let grow = (frame / 0.8).min(1.0);
+                        let grow = (frame / SEND_TIP_PULSE_ACTIVE_END).min(1.0);
                         ring_at(ring, 8.0 * (1.0 + 1.6 * grow)).opacity(0.7 * (1.0 - grow))
                     },
                 )
+                .start_at(start)
+                .max_cycles(SEND_TIP_MAX_PULSES)
                 .keep_phase()
-                .pause_after(0.8)
+                .pause_after(SEND_TIP_PULSE_ACTIVE_END)
                 .into_any_element()
         };
         let build_solid_dot = move || {
@@ -138,9 +153,18 @@ impl NativeChatView {
                 .border_color(background)
                 .into_any_element()
         };
-        let reduced_motion = gpui_macos_reduce_motion_enabled();
-        let lifted = show_dot && !reduced_motion && self.indicators_lifted(cx.entity_id());
-        if lifted {
+        let pulse_start = if show_dot && window.is_window_active() && !cx.reduce_motion() {
+            let start = SEND_TIP_PULSE_START.with(|cell| {
+                let start = cell.get().unwrap_or_else(Instant::now);
+                cell.set(Some(start));
+                start
+            });
+            (start.elapsed() < SEND_TIP_PULSE_PERIOD * SEND_TIP_MAX_PULSES).then_some(start)
+        } else {
+            None
+        };
+        let lifted = pulse_start.is_some() && self.indicators_lifted(cx.entity_id());
+        if let Some(start) = pulse_start.filter(|_| lifted) {
             // Lift the 30 FPS breathing ring + dot visual into `IndicatorOverlay` so a pending
             // send tip never wakes `NativeChatView` or `ComposerHost` while the chat is idle.
             let place = self.send_tip_ring.clone();
@@ -154,7 +178,7 @@ impl NativeChatView {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(build_breathe_ring())
+                            .child(build_breathe_ring(start))
                             .child(build_solid_dot())
                             .into_any_element(),
                     )
@@ -184,8 +208,10 @@ impl NativeChatView {
             })
             .when(lifted, |this| this.child(self.send_tip_ring.recorder()))
             .when(!lifted, |this| {
-                this.when(!reduced_motion, |this| this.child(build_breathe_ring()))
-                    .child(build_solid_dot())
+                this.when_some(pulse_start, |this, start| {
+                    this.child(build_breathe_ring(start))
+                })
+                .child(build_solid_dot())
             })
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(|this, _, _, cx| {

@@ -199,6 +199,9 @@ fn receive_press(app: &gpui::AsyncApp, owner: X11Window, child: X11Window, time:
     if native_view_owns_first_responder(native_view) {
         super::super::shell::receive_native_pointer_focus(native_view);
     }
+    if PUMP_INSTALLED.load(Ordering::SeqCst) {
+        super::schedule_message_pump_work(0);
+    }
 }
 
 /// CDXC:ContextMenus 2026-12-15 WHY:
@@ -212,6 +215,9 @@ fn receive_scroll(app: &gpui::AsyncApp, owner: X11Window) {
     };
     if let Some(window) = gpui_window_of_embed_host(host) {
         app.update(|cx| crate::app::window::popup_dismissal::note_page_focus(window, cx));
+    }
+    if PUMP_INSTALLED.load(Ordering::SeqCst) {
+        super::schedule_message_pump_work(0);
     }
 }
 
@@ -237,6 +243,9 @@ fn deliver_lost_scroll(owner: X11Window, x: f64, y: f64, modifiers: u32, lost: L
         lost.x.round() as i32,
         lost.y.round() as i32,
     );
+    if PUMP_INSTALLED.load(Ordering::SeqCst) {
+        super::schedule_message_pump_work(0);
+    }
 }
 
 fn owner_of(child: X11Window) -> Option<X11Window> {

@@ -208,7 +208,7 @@ impl ChatAppearance {
         rgb(if light { 0x059669 } else { 0x34d399 }).into()
     }
 
-    /// The look of the agent's thinking: a thought's prose, its lane marker and a reasoning
+    /// The look of the agent's thinking: a thought's prose, its arrow and a reasoning
     /// headline. Light mode always mutes it; dark mode draws it like the answer unless Grey
     /// thinking is on.
     ///
@@ -384,7 +384,9 @@ impl ChatAppearance {
             self.card_row = control;
         }
         if let Some(menu) = role("menu") {
-            self.menu = menu;
+            // Laid over the menus' own colour, as on the sidebar's menus
+            // (`titlebar_popup_menu_background`): a see-through role value still gives a solid menu.
+            self.menu = self.menu.blend(menu);
         }
         self.ring = theme_role_or("focusRing", light, self.ring);
         if let Some(message) = text_roles.user_message {

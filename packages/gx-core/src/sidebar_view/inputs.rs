@@ -340,6 +340,30 @@ pub struct SidebarHiddenItems {
     /// Projects Ghostex hid once on its own (Autopilot's project, `SidebarUiStore::hide_once`), so
     /// one the user shows again is never hidden again.
     pub auto_hidden_group_ids: Vec<String>,
+    /// The hidden projects and collections (their ids above) that are in the list anyway, because a
+    /// chat of them was put on screen. Never saved, like Show Hidden: a restart hides them again.
+    ///
+    /// CDXC:Sidebar 2026-12-25 WHY:
+    /// A new session in a hidden project turned Show Hidden on for its row to be seen, so every hidden project came back with it and stayed until a restart. Now only the hidden thing the row is in comes back. It is not unhidden for good, because a notification or Autopilot opening a chat is not the user's Unhide.
+    pub shown_again: Vec<String>,
+}
+
+impl SidebarHiddenItems {
+    /// Whether the list leaves this project out while Show Hidden is off.
+    pub fn hides_group(&self, group_id: &str) -> bool {
+        self.hides(&self.group_ids, group_id)
+    }
+
+    /// Whether the list leaves this collection out while Show Hidden is off, by its
+    /// `<section key>:<collection id>`.
+    pub fn hides_collection(&self, storage_id: &str) -> bool {
+        self.hides(&self.collection_keys, storage_id)
+    }
+
+    fn hides(&self, hidden: &[String], id: &str) -> bool {
+        let has = |list: &[String]| list.iter().any(|held| held == id);
+        has(hidden) && !has(&self.shown_again)
+    }
 }
 
 /// The sidebar's own state: what is collapsed, hidden, filtered, and selected.

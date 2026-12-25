@@ -400,7 +400,7 @@ view from the strip.
   Power User Flags > Confirm before closing a session changes that: Smart (the
   default, as above), Always (every session asks, idle ones too) or Never (no
   dialog, and a menu's Close skips its "Are you sure?" too) (`confirmSessionClose`). You can restore a closed session
-  from Quick Access > Sessions > Closed. In a right-click or ⋯
+  from Search > Chats > Closed. In a right-click or ⋯
   menu (on the computer) and in the phone's menus, a row that closes, deletes
   or removes something (Close, busy or not, Close Below, Close Inactive, Close
   Project, a group's Close and Close All, Delete in the Files list and on a
@@ -440,6 +440,9 @@ view from the strip.
   switch says so instead. No sign-in is needed: it reads
   this computer's VS Code files, and the code view has Settings Sync off.
   Extensions don't come over.
+  It is light or dark like Ghostex, also while it is open. A theme already picked in VS
+  Code stays, and so do linked VS Code settings: turn on Auto Detect Color Scheme there
+  to follow Ghostex.
   VS Code shows one window per project;
   turn on Open VS Code windows as tabs (Settings > Files & Links >
   Power User Flags) and a window VS Code opens (File > New Window, a folder or workspace
@@ -808,7 +811,7 @@ view from the strip.
   folds or unfolds every file, runs the search again, clears it, or goes back to
   the files list; your search stays there for next time. With text selected in
   the editor, Cmd+Shift+F searches for it. Outside Files, Cmd+Shift+F still opens
-  Quick Access > Sessions to search chats. To open an HTML, Markdown, or Excalidraw
+  Search > Chats to search chats. To open an HTML, Markdown, or Excalidraw
   file in your web browser, use the open-in-browser button in the file's header
   or Open Externally at the top right of the view: HTML pages open as they are,
   Markdown opens as a formatted page, and drawings open in an Excalidraw editor
@@ -1160,7 +1163,9 @@ agents, and Configure). A project's worktrees sit inside its header: right-click
 or right-click a session in a worktree for its own Delete Worktree. Both open the
 same Delete worktree dialog as the Project sidebar.
 A project you hid in the Project sidebar leaves this
-list and its filter too, until you turn on Show Hidden. In the ☰ menu, Sort &
+list and its filter too, until you turn on Show Hidden. In both sidebars, starting or
+opening a chat in a hidden project or project group brings back that one alone, until you hide it
+again or restart Ghostex. In the ☰ menu, Sort &
 Filter offers Show Hidden, Group by Project, Group by tags and Moving
 Section here (Moving Section only while grouping is off), and Collapse All folds
 the project groups while Group by Project is on and Group sessions by tags is off.
@@ -1809,7 +1814,9 @@ where they are while you open, change and close views.
   slide the full list out. The column shows the Space you are in; with Home picked it keeps the
   projects of the Space you had before. **Hide it fully**, the default, leaves
   only the rail. In a window too narrow for the sidebar, Classic hides the column too, and Flow
-  keeps it. The web app always hides the sidebar fully.
+  keeps it. The web app always hides the sidebar fully. In a narrow browser window
+  it does so by itself: the sidebar button opens it over the chat, and it closes when you
+  pick a chat.
 - Reveal active session: the hollow-circle header button expands its section and scrolls
   the active session into view with 50px of space from the top or bottom edge
   (below any pinned headers, where scrolling allows), then blinks its outline
@@ -2221,7 +2228,8 @@ syncs those names without running a first-prompt title job or blocking terminal
 input. If Claude or Codex has not named a session about a minute after a
 prompt, Ghostex names it in the background with the Background model,
 without blocking typing, and the agent's own name replaces it if the agent names
-the session later.
+the session later. Until a made name comes, the session is named after the words you sent.
+`ghostex rename <session> <title>` renames any session, by its alias, id or title.
 Pi uses the Background model for first-prompt names, and so does OMP in Native
 chat. In a terminal, OMP names its own sessions once a prompt says enough to name,
 and Ghostex syncs that name; renaming
@@ -2303,8 +2311,8 @@ compaction to finish and prints the size the conversation had before; the
 compaction ends quietly, with no finished notice. It has the same refusals and the
 same callers as `clear-command`, and each compaction is in the activity log.
 Fork (More in a session's right-click menu or its chat box's ⋯ menu) opens the new
-session beside the original and switches to it. It starts as
-`Fork: <original name>` and saves that name through the agent's own rename
+session beside the original and switches to it, with everything said so far
+already there. It starts as `Fork: <original name>` and saves that name through the agent's own rename
 command so it survives reopening the conversation.
 Fork works for Claude, Codex, Pi, Empryo, GitHub Copilot, Grok Build and Muse Code sessions,
 and for OpenCode and Antigravity in Native chats. OMP has
@@ -2320,8 +2328,9 @@ last reply of a turn (a long press on the message on the phone), makes the
 same kind of fork, but its conversation ends at that message: everything after
 it is left out, and the original session carries on untouched. It works for
 every agent: Claude Code cuts its own history at that message, and every other
-agent starts a new chat of the same agent in the same folder seeded with the
-recent prompts and replies up to that message, linked in Branches. From a
+agent starts a new chat of the same agent in the same folder that shows
+everything up to that message and is told the recent prompts and replies,
+linked in Branches. From a
 terminal: `ghostex fork-session <selector> --message-id <id>`, with the id
 `ghostex read-session-chat <selector> --json` shows for the message.
 A forked chat shows a "Forked from <chat>" line where the fork happened (at the
@@ -2399,41 +2408,54 @@ first, and repeats send only turns added since the last Bring back:
   insertion line marks where the session moves when you drop it, and no line
   means the drop would change nothing. Projects and project groups show the same
   line where they will land, after an open project's whole list of sessions.
-- Recent Sessions (Cmd+P) opens Quick Access to jump between sessions,
-  Cmd+Option+Shift+O opens it on recent projects, and Cmd+O on Files.
-  Its five tabs are Commands, Projects, Sessions, Saved Prompts and Files; they
-  sit at the bottom left of the window and Cmd+1 through Cmd+5 switch between
-  them (Cmd+5 means Files only while Quick Access is open; elsewhere it still
-  focuses session 5). Files searches the files of every project in the sidebar,
-  the current project first, with a few of the best matches from each other
-  project: type part of a name or path, and letters in order are enough
-  (`qawin` finds `quick_access/window.rs`). It lists what git would, so files
-  your `.gitignore` skips stay out, and leaves out build and dependency folders
-  such as `node_modules`, `target` and `dist`; an empty search shows the files
-  at the top of the current project. Enter opens the file where Settings > File
+- **Search** (Cmd+K, Ctrl+K on Windows and Linux; the Search button on the rail
+  opens it too) finds everything in one box, also called Quick Access: chats by
+  their name or by what was said in them, open or closed however old, projects,
+  Inbox items and Live pages, commands, settings, files, GBots,
+  automations and saved prompts. Before you type it lists the commands.
+  Results come in groups, names first and messages in a group of their own; a
+  heading's "12 more" shows the rest. While a terminal has the keyboard, Cmd+K
+  on a Mac still clears it and Ctrl+K on Windows and Linux still belongs to the
+  program in it: Cmd+Shift+K (Ctrl+Shift+K) opens Search there. The Code editor
+  keeps its own Cmd+K. Hotkey: `openSearch`.
+  The kinds at the bottom left narrow it: All, Chats, Projects, Files, Inbox,
+  Commands, Settings and Prompts. Tab and Shift+Tab go through them, Cmd+1
+  through Cmd+8 (Ctrl on Windows and Linux) pick one while Search is open, a
+  `>` first means commands, and Backspace in an empty box goes back to All.
+  These open it on one kind: Cmd+P or Cmd+Shift+F on Chats, Cmd+Shift+P on
+  Commands, Cmd+O on Files, Cmd+Option+Shift+O on Projects and Cmd+Option+S on
+  Prompts. All of them can be changed in Settings > Hotkeys.
+  Up and Down choose a row and Enter opens it. A chat found by a message opens
+  at that message. Space shows the chosen chat at the right without opening it:
+  the message that was found, or the end of the chat when its name matched;
+  Space again hides it. While you are typing words Space is just a space. The
+  right arrow, the Actions button at the bottom right or a right-click lists
+  everything else the row can do (star, tag, copy, edit, delete, New Prompt)
+  with each action's hotkey. Cmd+K again or Escape closes Search.
+  A closed chat is marked Closed; Enter reopens it, and Cmd+Enter reopens it
+  and keeps Search open, so you can bring back several in a row. Chats from
+  outside Ghostex are marked too, while Read chats from outside Ghostex is on
+  (Settings > Accounts). Every connected computer is searched; one that is off
+  gets a line at the end that says its messages are not searched.
+  Chats has filters at the right of the box (All/Closed/External, project,
+  tags) and so does Prompts (Saved/Recovered/Sent). History, under More in a
+  project's menu (its ⋯ button or a right-click on the project), opens Chats
+  with that project selected and Closed active. With Computers (Settings >
+  Sidebar) set to One list, History of a project that is on several computers
+  lists the closed chats of every copy, newest first, each marked with its
+  computer's icon and name.
+  Files searches every project in the sidebar, the current project first, with
+  a few of the best matches from each other project: type part of a name or
+  path, and letters in order are enough (`qawin` finds
+  `quick_access/window.rs`). It lists what git would, so files your
+  `.gitignore` skips stay out, and leaves out build and dependency folders such
+  as `node_modules`, `target` and `dist`; an empty box shows the files at the
+  top of the current project. Enter opens the file where Settings > File
   opening says (the Files view unless you picked otherwise), switching to its
-  project first; Copy Path (Cmd+Shift+C) copies its full path. It searches a
-  remote computer's projects on that computer, and Ghostex web searches too,
-  though opening a file there needs the app. Hotkey: `openQuickAccessFiles`. Filters (Saved/Recovered/Sent, All/Closed/External, project, tags) are
-  dropdowns at the right of the search line. Enter runs the selected row;
-  Cmd+K, the Actions button at the bottom right, or a right-click lists
-  everything else the row can do (star, tag, copy, edit, delete, remove, New
-  Prompt) with each action's hotkey. Cmd+Shift+P opens Commands directly to
-  search app commands, pane actions, and project actions. Commands on the
-  rail (its ⋯ menu) opens the
-  same thing, and Settings is the sidebar menu's last row
-  (Cmd+, opens it too).
-  The Search button on the rail opens Quick Access > Sessions,
-  which lists past conversations from every agent CLI with resume and fork,
-  with the ones from outside Ghostex on its External tab. History, under More in a project's menu (its ⋯ button or a
-  right-click on the project), opens Quick Access > Sessions with that project
-  selected and Closed active, ready to search sessions you closed. Enter or a
-  click on a closed session brings it back and keeps Quick Access open, so you
-  can bring back several in a row; each one leaves the list. With Computers
-  (Settings > Sidebar) set to One list, History of a project that is on several computers lists the
-  closed sessions of every copy, newest first, each marked with its computer's
-  icon and name, and brings one back on its own computer; a computer that isn't
-  connected shows a "<computer> is offline" line instead.
+  project first; Copy Path (Cmd+Shift+C) copies its full path. Ghostex web
+  finds files too, though opening one there needs the app. Hotkey:
+  `openQuickAccessFiles`.
+  Settings is also the sidebar menu's last row (Cmd+, opens it).
   From a terminal, `ghostex previous-sessions [--query text] --json` lists closed
   sessions and `ghostex restore-previous-session --project-id <id> --session-id <id>`
   brings one back.
@@ -2502,24 +2524,23 @@ first, and repeats send only turns added since the last Bring back:
   (default 30d), `--source claudeCode|claudeDesktop|t3Code|codex`, `--project
   <folder>`, `--include-missing-folders` and `--no-skip-duplicates` (refresh
   titles and read-only copies) narrow or widen it, and `--json` prints JSON.
-- The Sessions search also finds a chat by what was said in it: type words from
-  a chat (yours or the agent's) in Quick Access > Sessions, and every open or
-  closed chat whose title or messages contain all the words is listed in one
-  list, best match first (title matches, then whole words, then word starts,
-  newest first among equals). A row matched by its messages shows the matched
-  words on a second line under its title, after "You:" or the agent's name. The
-  Search Chats hotkey (`openFindPrompts`, default `cmd+shift+f`, Ctrl+Shift+F on
-  Windows and Linux) opens Quick Access on Sessions with the cursor in the
-  search box. Ghostex reads your chats in the background after it starts, so an
-  older chat may take a while to show up the first time, and a running chat is
-  found a few seconds after its latest words. On the phone, the Sessions search matches chat words the same
-  way through the computer and shows the same matched-words line. From a
+  When an agent runs it, nothing is imported at first: it says which Ghostex it
+  would change and how many chats it would bring in, and goes on only when
+  repeated with the `--confirm` it prints.
+- Search finds a chat by what was said in it: type words from a chat (yours or
+  the agent's), and every open or closed chat with a message that contains all
+  the words is listed under In messages, the best match first, with the matched
+  words under its title after "You:" or the agent's name. The Search Chats
+  hotkey (`openFindPrompts`, default `cmd+shift+f`, Ctrl+Shift+F on Windows and
+  Linux) opens Search on Chats. Ghostex reads your chats in the background
+  after it starts, so an older chat may take a while to show up the first time,
+  and a running chat is found a few seconds after its latest words. From a
   terminal, `ghostex sessions search <text> [--project-id <id>] [--limit <n>]
   [--json]` searches the same index and prints each match's session, whose
   words they are and a snippet; `ghostex previous-sessions --query <text>
   --chat-search --json` adds each closed session's `chatMatch` and the open
   sessions' `chatMatches`.
-- The Search by Prompt window is gone: its hotkey opens the Sessions search
+- The Search by Prompt window is gone: its hotkey opens Search on Chats
   instead. `gx f` in a terminal still fuzzy-searches every prompt you
   sent to an agent; Enter resumes that session, and starred prompts stay on
   top. On the phone, Search Prompts in the menu at the top right searches the
@@ -7868,7 +7889,7 @@ before.
   profile folder in any of your Open In targets (VS Code, Cursor, Finder, and
   so on).
 - Hermes conversations you started outside Ghostex are listed under their bot
-  in Quick Access > Sessions (see Sessions), and the Hermes Agent hooks cover
+  in Search > Chats (see Sessions), and the Hermes Agent hooks cover
   every profile (see Agents, actions, and orchestration).
 
 Setting: `botsHidden` (on by default, which keeps Bots hidden).
@@ -9032,15 +9053,17 @@ agents, a connection from either side is enough.
   To send text, a link, pictures or files from another app to a chat, share them
   to Ghostex: pick a chat, or New chat in… on top and then a project. They wait
   in the chat box until you send them.
-  To find a session on the phone, tap Search in the bar at the bottom of the
-  Sessions list (beside Voice, Web and Devices) and type part of its name or tag, or words
-  said in the chat; it searches the open and closed sessions of every connected computer
-  like the desktop's Sessions search: newest first, and with words typed one list, best
-  match first, with the matched chat words under each chat after "You:" or the agent's
-  name (words said in chats are matched once that computer runs this release or later).
-  Under the chats, **Files** lists the files of all your projects whose names match, from
-  every connected computer; tapping one opens it. (A phone that reaches a computer only over
-  SSH needs a current Ghostex on it for this group.)
+  To find anything on the phone, tap Search in the bar at the bottom of the
+  Sessions list (beside Voice, Web and Devices) and type: like Search on the
+  computer it finds chats by their name or by what was said in them, open or
+  closed, on every connected computer, and projects, Inbox items, Live pages,
+  settings, files, GBots, automations and saved prompts, in groups. The row of
+  kinds under the box (All, Chats, Projects, Files, Inbox, Settings, Prompts)
+  narrows it, and "12 more" on a heading shows the rest of that kind. A chat
+  found by a message opens at that message. Hold a chat to preview it without
+  opening it: the message that was found, or the end of the chat when its name
+  matched. A computer on an older Ghostex is still searched for chats, without
+  the preview.
   Tapping an open session opens it; tapping a closed one (shown
   with a hollow dot) brings it back on its computer and opens it. Closed
   sessions appear once that computer runs an up-to-date Ghostex.
@@ -9793,7 +9816,8 @@ agents, a connection from either side is enough.
   actions, the Git menu and Quick Access), chat, terminal, Board and Settings
   running in a browser, for this computer only; other computers, the commit
   review and the Files, Browser, Code and Automate views stay in the desktop
-  app. It is built from a Ghostex source checkout
+  app. The side panel stands beside the chat; in a window too narrow for both
+  it covers the chat, and opening a chat closes it. It is built from a Ghostex source checkout
   with `cargo xtask start-web` and is not part of the installed app.
 - **CLI**: `ghostex attach <selector>` attaches to a session from any terminal,
   including over SSH.
@@ -10100,12 +10124,12 @@ CLI: `ghostex create-agent claude-cloud --project-id <id> --prompt "<task>"`,
 `ghostex claude-cloud status <session>`, `ghostex claude-cloud send <session>
 <message>`, `ghostex claude-cloud bring-back <session>`.
 
-## Cloud Boxes (sessions on a machine in the cloud)
+## Cloud Boxes (heavy work on a machine in the cloud)
 
 A Cloud Box is a Linux machine on your own Instabox (instabox.sh), Boat
-(boat.dev) or Agent 37 (agent37.com) account that runs a Ghostex session: the agent works there, not on
-this computer, and keeps working when this computer sleeps. Ghostex never
-bills; your provider account does. Cloud Boxes is a built-in extension, off by
+(boat.dev) or Agent 37 (agent37.com) account. Your agent works on this computer
+and sends its heavy work there: builds, test suites, test copies of an app.
+Ghostex never bills; your provider account does. Cloud Boxes is a built-in extension, off by
 default (Settings > Extensions > Staff picks, `cloudBoxesEnabled`); it stays on
 for anyone who had already set up a Cloud Box or provider. Its Settings page is
 in the sidebar only while it is on; turning it off hides it everywhere and keeps
@@ -10117,8 +10141,7 @@ choice in a new chat's setup bar shows once you've connected a provider
   Connect signs in in your browser. Boat's Connect asks for your Boat email,
   opens Boat's page and shows a 6-digit code to type there. Paste Key takes an
   API key instead. For Agent 37, click Paste Key and save the API key from
-  your Agent 37 dashboard. Pick Agent 37 and a size under Cloud Box in a new
-  chat. Running boxes share 32 GB of memory before the first top-up. If you
+  your Agent 37 dashboard. Running boxes share 32 GB of memory before the first top-up. If you
   hit that limit, stop another box or pick a smaller size. Agent 37 charges
   for disk even while stopped. Delete the box to end charges. Spending shows
   the whole workspace for today (UTC) and this month. Compute can take up
@@ -10129,31 +10152,29 @@ choice in a new chat's setup bar shows once you've connected a provider
   says its limit is reached, the message names the sandbox holding the slot:
   delete a Ghostex box in Your boxes, or one made outside Ghostex at
   dashboard.instabox.sh or with `instabox rm <name>`.
-- **Start one**: in a new chat pick Cloud Box in the setup bar's where part
-  (Option+W); the choice is
-  remembered per project. The bar's last part then picks what the box starts from:
-  a snapshot (★ is the project's Default), a Blank box, or a running box to
-  reuse (the chat gets its own worktree there), plus the provider and size
-  with their price per hour. Nothing starts or bills until you send the first
-  message; it waits with a progress card while the box starts, fetches the
-  code and starts the agent, then the chat opens on the box. The box chip in
-  the session's header shows its state, running time and about-$ cost; its
+- **Start a chat with one**: in a new chat pick Cloud Box in the setup bar's
+  where part (Option+W); the choice is remembered per project. The agent runs on
+  this computer, in the project's folder, and does its editing there. Your
+  message carries the Heavy work on a box Boost, so builds, test suites and test
+  copies of an app run on the box, which starts as soon as you send. The bar's
+  last part picks the service it runs at. Nothing starts or bills before you
+  send, and picking Cloud Box is your yes for the project, so no card asks
+  again. Keep this computer on: when it sleeps, the agent stops too.
+- **Set up cloud box**: Settings > Projects > Cloud box opens a new chat with a
+  prompt that installs the project on a box, runs its tests there, writes the
+  steps to `.ghostex/cloud-setup.sh` and saves the box, so new boxes start ready.
+  Check it and press Enter.
+- **Chats that run on a box**: new chats no longer start their agent on the box.
+  The ones you started that way earlier go on working. The box chip in the
+  session's header shows its state, running time and about-$ cost; its
   menu has Open terminal, Save as snapshot, Update snapshot, Pull branch, Open
-  PR, Stop and Delete. Cloud sessions sit in their project in the sidebar with
+  PR, Stop and Delete. They sit in their project in the sidebar with
   a cloud badge whose dot shows the box's state (blue starting, green running,
   amber idle, grey paused or stopped, red failed); the sidebar menu's Sort &
-  Filter > Cloud Box Sessions shows only them. Each box session works on its own new branch, cut from the
-  latest base branch and named from the first message; pictures attached to
-  that message go to the box with it. The agent pushes the branch (a GitHub
-  login saved in the project's snapshot lets it; a private repository needs
-  that login to be fetched at all, and a box without one says so), and Pull branch brings it to
+  Filter > Cloud Box Sessions shows only them. Each works on its own branch,
+  which the agent pushes, and Pull branch brings it to
   this computer as a worktree of the project (an existing worktree of that
   branch is brought up to date).
-- **Set up cloud box**: Settings > Projects > Cloud box opens a new chat on a
-  blank box with a setup prompt (install the project, run its tests, write
-  `.ghostex/cloud-setup.sh`, sign in to GitHub with you). Check it, press
-  Enter, and when it's done use Save as snapshot on the box chip so new boxes
-  start ready.
 - **Snapshots**: a project's snapshot holds its tools and caches, so a box
   starts ready; the code is always fetched fresh. Settings > Projects > Cloud
   box lists them: the Default (★) is what new boxes start from, Update saves a
@@ -12170,7 +12191,7 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   your phone: Get the app… shows a code for the App Store or Google Play, with
   both links (the code only gets the app); Pair opens Connect a Phone as soon as setup ends (once an
   agent first replies, when there is no project yet). You're all set: three
-  keys from your own keymap (Quick Access, Recent sessions, New chat), the
+  keys from your own keymap (Search, Chats, New chat), the
   anonymous usage data switch (see "Usage analytics" below), Start chatting
   and Back. Start chatting closes setup and opens a new chat with
   your default agent (in Main Hub on a new computer), ready to type in; with
@@ -12637,7 +12658,7 @@ for every part (struck through when it is off), and pointing at an area lights
 it in the preview. Custom on an area opens the exact switches its levels set,
 right there; flipping one is tried on the preview too, and an area whose
 switches match no level says Custom. Every switch also stays on its own
-Settings page.
+Settings page. In the browser the page shows only what is set; change it in the Ghostex app.
 On the computer, the level you pick for the whole app is saved (`experienceLevel`).
 Advanced also shows every Settings page's Power User Flags, the rarely needed rows
 each page keeps together in a collapsed section at its bottom. Chill or Regular hide
