@@ -511,6 +511,14 @@ pub(crate) trait CardDeck: Sized + 'static {
         self.look_mut().picked = Some(item.to_string());
     }
 
+    /// The page can't be reached now and its card says why: those words are there at once, with no
+    /// browser to wait for.
+    fn catch_up_page_away(&mut self, cx: &mut Context<Self>) {
+        if !std::mem::replace(&mut self.look_mut().page_ready, true) {
+            self.redraw_deck(cx);
+        }
+    }
+
     /// Notes the card this frame shows. A new one comes from the deck while the last one leaves; a
     /// `page` that was clicked or follows no other card is there at once. `has_list`: it stands beside a list,
     /// whose room it can take.

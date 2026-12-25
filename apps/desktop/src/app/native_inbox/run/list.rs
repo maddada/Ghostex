@@ -399,7 +399,8 @@ impl InboxPage {
                         let (back, later) = (back.clone().flatten(), later.clone());
                         match (back, later) {
                             (Some(project), _) => {
-                                this.run_step(cx, move |run| run.unskip(&project))
+                                this.run_step(cx, move |run| run.unskip(&project));
+                                this.note_picked_step(cx);
                             }
                             (None, Some(id)) => this.pick_run_step(id, cx),
                             _ => {}
