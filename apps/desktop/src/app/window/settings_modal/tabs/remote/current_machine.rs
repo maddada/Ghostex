@@ -185,6 +185,7 @@ fn icon_row(
         Some(
             div()
                 .w(px(240.0))
+                .max_w_full()
                 .flex_shrink_0()
                 .child(super::computer_icon::computer_icon_picker(
                     tab,
@@ -221,6 +222,7 @@ fn letters_row(
         Some(
             div()
                 .w(px(240.0))
+                .max_w_full()
                 .flex_shrink_0()
                 .child(field)
                 .into_any_element(),

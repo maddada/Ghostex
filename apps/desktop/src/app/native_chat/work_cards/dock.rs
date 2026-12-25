@@ -286,9 +286,11 @@ impl NativeChatView {
             } else {
                 dock["pings"].clone()
             };
-            // Its bulk actions reach only the pings drawn here; Snooze all, which names none, goes.
+            // Its bulk actions reach only the pings drawn here; Snooze all
+            // and Dismiss all, which name none, go.
             if beside_panel && pings.is_object() {
                 pings["snoozeAll"] = Value::Null;
+                pings["dismissAll"] = Value::Null;
                 let unread: Vec<Value> = rows
                     .iter()
                     .filter(|row| row["unread"] == true)

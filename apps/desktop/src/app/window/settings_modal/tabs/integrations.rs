@@ -608,6 +608,8 @@ fn integration_row_with_info(
                 .child(settings_icon(ICON_INFO_CIRCLE, 15.0, p.muted))
                 .into_any_element()
         }));
+    // The status dot and the icon stay beside the text when the controls go under them.
+    let leading = status.map_or(0.0, |_| 6.0 + 24.0) + icon.map_or(0.0, |_| 32.0 + 24.0);
     h_flex()
         .id(ElementId::Name(group.clone()))
         .group(group)
@@ -615,36 +617,48 @@ fn integration_row_with_info(
         .min_h(px(52.0))
         .px(px(20.0))
         .py(px(10.0))
-        .gap(px(24.0))
+        .flex_wrap()
+        .gap_x(px(24.0))
+        .gap_y(px(8.0))
         .items_center()
         .justify_between()
-        .children(status.map(|status| {
-            let color = match status {
-                ListItemStatus::Success => modal_rgba(0x34d399, 0.8),
-                ListItemStatus::Warning => modal_rgba(0xfbbf24, 0.85),
-                ListItemStatus::Neutral => modal_rgba(0xffffff, 0.2),
-            };
-            div()
-                .flex_shrink_0()
-                .size(px(6.0))
-                .rounded_full()
-                .bg(hsla(color))
-        }))
-        .children(icon.map(|icon| {
-            div()
-                .flex_shrink_0()
-                .size(px(32.0))
-                .flex()
+        .child(
+            h_flex()
+                .flex_1()
+                .flex_basis(px(150.0 + leading))
+                .min_w_0()
+                .gap(px(24.0))
                 .items_center()
-                .justify_center()
-                .child(settings_icon(icon, 18.0, p.muted))
-        }))
-        .child(v_flex().flex_1().min_w_0().gap(px(4.0)).child(label_line))
+                .children(status.map(|status| {
+                    let color = match status {
+                        ListItemStatus::Success => modal_rgba(0x34d399, 0.8),
+                        ListItemStatus::Warning => modal_rgba(0xfbbf24, 0.85),
+                        ListItemStatus::Neutral => modal_rgba(0xffffff, 0.2),
+                    };
+                    div()
+                        .flex_shrink_0()
+                        .size(px(6.0))
+                        .rounded_full()
+                        .bg(hsla(color))
+                }))
+                .children(icon.map(|icon| {
+                    div()
+                        .flex_shrink_0()
+                        .size(px(32.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(settings_icon(icon, 18.0, p.muted))
+                }))
+                .child(v_flex().flex_1().min_w_0().gap(px(4.0)).child(label_line)),
+        )
         .when(!controls.is_empty(), |this| {
             this.child(
                 h_flex()
                     .flex_shrink_0()
-                    .max_w(gpui::relative(0.6))
+                    .max_w_full()
+                    .ml_auto()
+                    .flex_wrap()
                     .items_center()
                     .justify_end()
                     .gap(px(8.0))

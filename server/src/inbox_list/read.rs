@@ -128,6 +128,12 @@ pub(crate) fn mark_answered(project_id: &str, session_id: &str, item: &str) -> O
     Some(Answering { key, number })
 }
 
+/// Whether an answer to it is on its way, waiting out its Undo or not.
+pub(crate) fn is_answering(project_id: &str, session_id: &str, item: &str) -> bool {
+    (marks().answering.keys())
+        .any(|(project, session, id)| project == project_id && session == session_id && id == item)
+}
+
 pub(crate) fn note_refusal(answering: &Answering, words: &str) {
     marks()
         .refused
@@ -259,7 +265,12 @@ pub(crate) async fn list(state: &AppState) -> Result<Value, String> {
         });
         futures_util::future::join_all(reads).await;
     }
-    Ok(grouped(state, &seen, &projects, saved))
+    // Asked for once the chats are read, so an answer given meanwhile is not shown as open.
+    let mut own = super::approvals::rows(state);
+    for (project_id, rows) in saved {
+        own.entry(project_id).or_default().extend(rows);
+    }
+    Ok(grouped(state, &seen, &projects, own))
 }
 
 /// Every session that may have something open, and the projects by id.
@@ -430,7 +441,8 @@ fn grouped(
     state: &AppState,
     seen: &[Seen],
     projects: &[(String, String)],
-    mut saved: HashMap<String, Vec<Value>>,
+    // Rows that are not read from a chat.
+    mut own: HashMap<String, Vec<Value>>,
 ) -> Value {
     let choice = super::projects::read(&state.paths);
     let Ok(kept) = kept().lock() else {
@@ -494,7 +506,7 @@ fn grouped(
                 }
             }
         }
-        pings.extend(saved.remove(project_id).unwrap_or_default());
+        pings.extend(own.remove(project_id).unwrap_or_default());
         // A linked session keeps its own rows here, and its request shows in its Lead's chat too,
         // maybe in another project: only that row stays, unless its project is not looked at.
         pings.retain(|item| {

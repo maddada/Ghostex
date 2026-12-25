@@ -138,6 +138,7 @@ fn story_settings(state: &str) -> serde_json::Map<String, Value> {
     settings_machines::story_settings(state, &mut settings);
     settings_mac_permissions::story_settings(state, &mut settings);
     settings_updates::story_settings(state, &mut settings);
+    settings_cloud_boxes::story_settings(state, &mut settings);
     if let Ok(Value::Object(extra)) = std::env::var("GHOSTEX_NATIVE_MODAL_DEMO_SETTINGS")
         .map_err(|_| ())
         .and_then(|text| serde_json::from_str::<Value>(&text).map_err(|_| ()))

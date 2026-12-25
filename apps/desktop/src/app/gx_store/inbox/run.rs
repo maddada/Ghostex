@@ -256,6 +256,11 @@ impl GhostexGpuiApp {
         if mark != InboxMark::Later && answers.is_empty() {
             return;
         }
+        // It counts as it is given.
+        let undo = undo
+            && !answers
+                .iter()
+                .any(|answer| super::approvals::is_approval(&answer.command));
         let sent = (!answers.is_empty()).then(|| uuid::Uuid::new_v4().to_string());
         self.with_inbox_run(
             |run| {

@@ -1034,6 +1034,11 @@ also under **Inbox** in the ☰ menu. Nothing shows when nothing waits.
   - The list shows what is done and what is left. Click any row to jump to it, and **Skip** on a
     project leaves it for later. **Stop** (Escape) ends it; the rest stays in your Inbox.
   - On the phone it fills the screen, and the list button at the top right opens the list.
+- **Dismiss all pings**: of one project, in its **⋯** (hold the project on the phone); of every project
+  shown, in the **⋯** at the top of the list (on the phone, at the end of the projects menu). It does what
+  Dismiss does to each ping. Permissions and secrets stay, and the notice says how many. **Undo** brings
+  them all back for five seconds, and nothing is dismissed before that: if you close Ghostex meanwhile,
+  the pings are all still there.
 - **Mute a project**: its **⋯** (or a right-click; hold it on the phone) and **Mute project**. It leaves
   the list and the number until you press **Unmute** under **Muted projects** at the list's end.
 - **Show only some projects**: **All projects** at the top right, then untick the others. Ghostex
@@ -4845,7 +4850,12 @@ Copilot and Antigravity accounts. Its tabs are **Overview**, **Rules** (which
 account new chats start on, and what happens at a limit), **Privacy**, **Tools**
 (Claude Swap, Codex Swap and other sign-ins) and **Hubs** (CLIProxyAPI hubs). The Overview lists each agent's accounts with which one new chats start on,
 and each account shows its 5-hour and weekly usage with reset times, or "Sign in
-needed" with **Reconnect** when its login stopped working; usage-only accounts
+needed" with **Reconnect** when its login stopped working. A Claude sign-in ends
+on a fixed day, about a month after it was made, however much you use it: its row
+says when ("Sign-in ends 21 Jan"), and in the last week it offers **Sign in
+again** and one notification reminds you, so chats don't stop (`ghostex accounts`
+shows the day too; an account signed in with an older Claude Code shows no day
+until its next sign-in). Usage-only accounts
 sit under Usage only. Turned-off accounts (Paused) sit at the bottom.
 **Add account** is a two-step wizard: pick the agent from its tiles (Claude and
 Codex for chats; Cursor, Antigravity, Grok Build and Copilot for usage), press
@@ -6458,14 +6468,18 @@ version of the Projects features in Cursor and Claude Code.
   has waited on for over 24 hours (the question itself, with its answers or its
   page, near the top again), or an older coordinator's open ask moved to its successor. The asks sit under a **Pings** header: click it
   (tap it on the phone) to fold them away. While they show, the header's **⋯**
-  has **Snooze all** and **Mark all as read**. Snooze all offers the same times as a single Snooze (1 hour, 1
+  has **Snooze all**, **Mark all as read** and **Dismiss all**. Snooze all offers the same times as a single Snooze (1 hour, 1
   day, Indefinite, Custom…) and moves every ping that can be snoozed to Snoozed,
   each coming back with its own Unsnooze. **Mark all as read** dims
   every ping's title and clears the pink number and the sidebar's pink dot, as
   in email: nothing is answered or dismissed, the pings stay in the list, a
   ping that arrives later counts again, and the computer and the phone agree on
   what is read. Approvals and other waits that can't be snoozed
-  stay put. A Live page leaves Pings by itself once its question is over: the
+  stay put. **Dismiss all** does what Dismiss does to every ping at once: they leave the
+  list without an answer, and permissions, secrets and anything else without a
+  Dismiss stay (the notice says how many). **Undo** brings all of them back for eight
+  seconds. Nothing is dismissed until then, so closing Ghostex meanwhile leaves
+  every ping where it was. A Live page leaves Pings by itself once its question is over: the
   pull request it asks you to merge was merged, or the release it is about came
   out. It goes to Recent with the reason, still opens and takes answers, and
   **Mark as unread** puts it back for good. A page with answers you picked and
@@ -10200,7 +10214,10 @@ choice in a new chat's setup bar shows once you've connected a provider
 - **Agent logins for boxes**: Settings > Cloud Boxes. Allow on Cloud Boxes for
   a Claude account approves a one-year box token once in your browser, so
   Claude on this computer stays signed in (claude.ai connectors and Remote
-  Control don't work on a box). A Codex account is allowed as it is: each box
+  Control don't work on a box). The row shows the day the token ends, and one
+  notification reminds you a week before. **Remove** makes boxes stop using it,
+  but the token still works at Claude until you delete it there: Remove offers
+  **Open Claude**, where the trash icon beside the token ends it. A Codex account is allowed as it is: each box
   gets a fresh copy of its login and sends refreshed sign-ins back. Logins and
   the secrets you send wait on the box in a private folder that only the box's
   user can read and that no snapshot saves; this works on Instabox too, whose
@@ -10249,9 +10266,25 @@ choice in a new chat's setup bar shows once you've connected a provider
   back pictures, so nothing opens on yours. The first time an agent wants a box
   in a project, Ghostex asks you once; the answer holds for that project. Boxes
   sleep after 5 minutes without work and are deleted after 3 hours without use.
-  All of them together stop at a daily limit, $5 unless you change it with
-  `ghostex cloud limit <dollars>`. It works with Instabox, Boat and Agent 37,
-  whichever you connected.
+  It works with Instabox, Boat and Agent 37, whichever you connected.
+- **The daily limit of those boxes**: all of them together stop at $20 a day.
+  Change it in Settings > Cloud Boxes > Daily limit. An agent that needs more
+  asks you with `ghostex cloud limit <dollars> --why "<reason>"`: you get a
+  card in the Inbox and pick For today, Keep from now on, or Deny. Only you can
+  raise it, no agent or Autopilot can, and after a Deny agents can't ask again
+  for an hour. A chat's Cloud Box that an agent or a routine starts counts too:
+  past the limit, or when Ghostex knows no price for it, you get the same card
+  before it starts. One you start yourself in the app just starts, and a chat's
+  box that already runs is never stopped by this limit.
+- **What boxes cost**: Settings > Cloud Boxes > Prices and `ghostex cloud sizes`
+  show each size's price per hour at Instabox, Boat and Agent 37, read from their
+  price pages on the day shown; a new chat's Cloud Box pick shows it for the box
+  builds and tests run on. Agent 37
+  gives a new account $5 of credit once a card is added, about a month of its
+  smallest box. `ghostex cloud spend` shows what each box cost today and in the
+  last 7 days, so you can also ask an agent "what did my boxes cost". Boat and
+  Agent 37 report the cost themselves; for Instabox it is the hours it reports
+  times its price.
 - **What a service is for**: tell Ghostex why you added a service and every
   agent that asks how to use your boxes gets your words, e.g.
   `ghostex cloud purpose instabox "heavy builds, never client work"`, or `--for
@@ -10274,7 +10307,8 @@ Related settings: `cloudBoxesEnabled` (off by default),
 15), `cloudBoxesDeleteStoppedAfterDays` (default 7),
 `cloudBoxesPhoneStartEnabled` (default off), `agentboxDefaultLocation` (where
 new agentbox threads run unless you pick another place; default `local`). CLI:
-`ghostex cloud providers`, `ghostex cloud list`, `ghostex cloud spend`,
+`ghostex cloud providers`, `ghostex cloud list`, `ghostex cloud sizes` (prices),
+`ghostex cloud spend` (this month, and each box today and over 7 days),
 `ghostex cloud run -- <command>` and `ghostex cloud look` (heavy work on a box;
 `ghostex cloud guide` explains both), `ghostex cloud runs` (boxes, latest runs
 and today's cost), `ghostex cloud limit`, `ghostex cloud projects` (which

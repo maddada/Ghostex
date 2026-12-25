@@ -964,8 +964,8 @@ pub fn usage() -> String {
             "Check agentbox readiness, list boxes, and print a box session's web app or screen URL",
         ),
         format_help_command(
-            "cloud providers | connect | list | create | resume | stop | delete | spend | cap [--json]",
-            "Run agent sessions on Cloud Boxes: connect Instabox, Boat or Agent 37, start, wake, stop and delete boxes, and see this month's spend (ghostex cloud --help)",
+            "cloud providers | connect | sizes | list | create | resume | stop | delete | spend | cap [--json]",
+            "Run agent sessions on Cloud Boxes: connect Instabox, Boat or Agent 37, see the prices, start, wake, stop and delete boxes, and see what each cost (ghostex cloud --help)",
         ),
         format_help_command(
             "cloud run [--get <file>] -- <command> | look | runs | limit | projects | purpose | guide",

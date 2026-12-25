@@ -322,6 +322,7 @@ pub struct DockInputs {
     being_built_restarted: std::collections::BTreeSet<String>,
     inbox_catch_up: crate::extras::inbox_catch_up::CatchUpState,
     last_mark_all_read: Option<crate::state::MarkAllReadUndo>,
+    inbox_dismiss_all: Option<crate::extras::inbox_dismiss_all::DismissAll>,
     /// Pure UI fold/hide toggles: when ONLY these changed, the kept dock is patched in place.
     work_dock_hidden: Option<std::collections::BTreeSet<String>>,
     inbox_pings_folded: bool,
@@ -393,6 +394,7 @@ impl DockInputs {
             being_built_restarted: p.being_built.restarted.clone(),
             inbox_catch_up: p.inbox_catch_up.clone(),
             last_mark_all_read: p.last_mark_all_read.clone(),
+            inbox_dismiss_all: p.inbox_dismiss_all.clone(),
             work_dock_hidden: p.work_dock_hidden.clone(),
             inbox_pings_folded: p.inbox_pings.folded,
             inbox_statuses_folded: p.inbox_statuses.folded,
@@ -456,6 +458,7 @@ impl DockInputs {
             being_built_restarted,
             inbox_catch_up,
             last_mark_all_read,
+            inbox_dismiss_all,
             work_dock_hidden,
             inbox_pings_folded,
             inbox_statuses_folded,
@@ -529,6 +532,7 @@ impl DockInputs {
             || *being_built_restarted != p.being_built.restarted
             || *inbox_catch_up != p.inbox_catch_up
             || *last_mark_all_read != p.last_mark_all_read
+            || *inbox_dismiss_all != p.inbox_dismiss_all
             || *retired_page_ids != state.session.retired_page_ids
             || *pending_page_withdrawals != p.pending_page_withdrawals
             || *pending_page_updates != p.pending_page_updates
@@ -572,6 +576,7 @@ fn dock_changes_at(
         .last_mark_all_read
         .as_ref()
         .is_some_and(|undo| undo.expires_at_ms > now_ms)
+        || state.extras.panels.inbox_dismiss_all.is_some()
         || !state.questions.later.removing.is_empty()
         || !state.questions.later.opening.is_empty()
         || state

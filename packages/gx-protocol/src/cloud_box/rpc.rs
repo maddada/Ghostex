@@ -56,6 +56,9 @@ open_string_enum! {
         DeleteSnapshot => "deleteSnapshot",
         /// [`SpendParams`] → [`super::CloudSpend`].
         Spend => "spend",
+        /// → `{ boxes, others, todayUsd, weekUsd }`: what each box cost today and in the last seven
+        /// days, for `ghostex cloud spend` (server/src/cloud_boxes/costs.rs).
+        Costs => "costs",
         /// [`ProjectSettingsParams`] → [`ProjectSettingsResult`]. Reads, and with `settings` replaces,
         /// the project's Cloud Box settings.
         ProjectSettings => "projectSettings",
@@ -90,7 +93,8 @@ open_string_enum! {
         Runs => "runs",
         /// [`super::CloudRunsParams`]: deletes the worktree's boxes.
         RunDrop => "runDrop",
-        /// [`super::CloudRunLimitParams`] → `{ limitUsd, todayUsd }`.
+        /// [`super::CloudRunLimitParams`] → `{ limitUsd, keptUsd, todayUsd }`: today's
+        /// limit, the one for every day, and whether today's was raised above it.
         RunLimit => "runLimit",
         /// [`super::CloudRunFolderParams`] → `{ text }`.
         RunGuide => "runGuide",
@@ -201,6 +205,9 @@ pub struct SizesParams {
 #[serde(rename_all = "camelCase")]
 pub struct SizesResult {
     pub sizes: Vec<CloudBoxSize>,
+    /// Every size's price per service. Absent from a gxserver older than 2026-12-25.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub prices: Vec<super::CloudPrices>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

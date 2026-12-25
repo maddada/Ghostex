@@ -608,6 +608,8 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         );
         done_entries.push((done_at, work_row(item, &turns, now_ms, Some(key))));
     }
+    // What Dismiss all just took away, while it can be undone (`inbox_dismiss_all`).
+    needs.retain(|(_, at, row)| !crate::extras::inbox_dismiss_all::holds(state, row, *at));
     // Q4682 C: group duplicate rows sharing a Q-tag or pageId under one expandable row.
     let needs = group_duplicate_rows(needs);
     // The pages that ask nothing leave the asks for their own Statuses section, and an opened one
@@ -793,6 +795,17 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             "command": { "type": "undoMarkAllInboxRead", "id": undo.id },
         }),
         (None, None) => Value::Null,
+    };
+    // Dismiss all's own notice, when it was the last press.
+    let undo_toast = match crate::extras::inbox_dismiss_all::undo_toast(state, now_ms) {
+        Some((until, toast))
+            if undo_toast["remainingMs"]
+                .as_i64()
+                .is_none_or(|left| until >= now_ms + left) =>
+        {
+            toast
+        }
+        _ => undo_toast,
     };
     // The Live pages the user asked for that are not shown yet (`being_built`).
     let being_built = super::being_built::dock_value(state, context);
