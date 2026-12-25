@@ -306,7 +306,9 @@ impl UpdatesTab {
             .w_full()
             .items_end()
             .justify_between()
-            .gap(px(16.0))
+            .flex_wrap()
+            .gap_x(px(16.0))
+            .gap_y(px(10.0))
             .px(px(2.0))
             .child(
                 v_flex()
@@ -349,7 +351,11 @@ impl UpdatesTab {
             .child(
                 h_flex()
                     .flex_shrink_0()
+                    .max_w_full()
+                    .ml_auto()
+                    .flex_wrap()
                     .items_center()
+                    .justify_end()
                     .gap(px(8.0))
                     .when(options.len() > 2, |this| {
                         this.child(settings_segmented(

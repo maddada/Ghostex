@@ -301,6 +301,7 @@ pub(super) fn reach_card(
     );
     body = body.child(
         h_flex()
+            .flex_wrap()
             .gap(px(8.0))
             .child(settings_button_sized(
                 &t.p,

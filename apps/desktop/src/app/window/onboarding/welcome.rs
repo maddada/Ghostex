@@ -8,8 +8,9 @@ use super::super::native_modal_kit::{bind_press, hsla, modal_icon, rgba_of};
 use super::intro_web_view::IntroWebView;
 use super::{GpuiOnboardingWindow, OnboardingCommand, Screen, footer_row, ui};
 use gpui::{
-    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, canvas, div, img, px,
+    AnyElement, AvailableSpace, Context, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, canvas,
+    div, img, point, prelude::FluentBuilder as _, px,
 };
 use std::rc::Rc;
 
@@ -19,8 +20,15 @@ const INTRO_VIDEO_ID: &str = "QzjFB4J6-8E";
 /// User, on the Welcome screen: "make the video here bigger please". The card is 576x324 (16:9, was 400x225), still under the 1600x900 still.
 const CARD_WIDTH: f32 = 576.0;
 const CARD_HEIGHT: f32 = 324.0;
+/// The height the card keeps for its "Watch the 3-minute tour" beside the play button.
+const CARD_LABEL_FROM: f32 = 150.0;
 const POPUP_WIDTH: f32 = 768.0;
 const POPUP_HEIGHT: f32 = 432.0;
+/// What the popup needs around its video: its padding, its line with Close, and a margin.
+const POPUP_AROUND: (f32, f32) = (60.0, 100.0);
+/// A window lower than this has no room for the icon and a video card you can make out; the
+/// icon goes, it is in the card's picture too.
+pub(super) const ICON_FROM: f32 = 520.0;
 
 fn embed_url() -> String {
     format!(
@@ -94,16 +102,19 @@ impl GpuiOnboardingWindow {
         }
     }
 
-    pub(super) fn render_welcome(&mut self, cx: &mut Context<Self>) -> (AnyElement, AnyElement) {
+    /// The video card, `width` wide.
+    fn intro_card(&self, width: f32, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
-        let card = div()
+        let height = width * CARD_HEIGHT / CARD_WIDTH;
+        let play = (height * 0.4).min(64.0);
+        div()
             .id("onboarding-intro-video")
             .role(gpui::Role::Button)
             .aria_label(SharedString::from("Watch the intro video"))
             .accessibility_id("onboarding-intro-video")
             .relative()
-            .w(px(CARD_WIDTH))
-            .h(px(CARD_HEIGHT))
+            .w(px(width))
+            .h(px(height))
             .rounded(px(14.0))
             .overflow_hidden()
             .border_1()
@@ -118,8 +129,8 @@ impl GpuiOnboardingWindow {
                     .absolute()
                     .top_0()
                     .left_0()
-                    .w(px(CARD_WIDTH))
-                    .h(px(CARD_HEIGHT)),
+                    .w(px(width))
+                    .h(px(height)),
             )
             .child(
                 div()
@@ -134,7 +145,7 @@ impl GpuiOnboardingWindow {
                     .hover(|this| this.bg(hsla(rgba_of(gpui::rgb(0x000000), 0.05))))
                     .child(
                         div()
-                            .size(px(64.0))
+                            .size(px(play))
                             .rounded_full()
                             .flex()
                             .items_center()
@@ -143,26 +154,63 @@ impl GpuiOnboardingWindow {
                             .shadow_lg()
                             .child(modal_icon(
                                 "modals/settings/player-play.svg",
-                                28.0,
+                                play * 28.0 / 64.0,
                                 gpui::rgb(0x111111),
                             )),
                     ),
             )
-            .child(
-                div()
-                    .absolute()
-                    .left(px(12.0))
-                    .bottom(px(10.0))
-                    .px(px(8.0))
-                    .py(px(2.0))
-                    .rounded(px(6.0))
-                    .bg(hsla(rgba_of(gpui::rgb(0x000000), 0.6)))
-                    .text_size(px(12.0))
-                    .line_height(px(17.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(hsla(gpui::rgb(0xffffff)))
-                    .child(tr_text("Watch the 3-minute tour")),
-            );
+            .when(height >= CARD_LABEL_FROM, |card| {
+                card.child(
+                    div()
+                        .absolute()
+                        .left(px(12.0))
+                        .bottom(px(10.0))
+                        .px(px(8.0))
+                        .py(px(2.0))
+                        .rounded(px(6.0))
+                        .bg(hsla(rgba_of(gpui::rgb(0x000000), 0.6)))
+                        .text_size(px(12.0))
+                        .line_height(px(17.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(hsla(gpui::rgb(0xffffff)))
+                        .child(tr_text("Watch the 3-minute tour")),
+                )
+            })
+            .into_any_element()
+    }
+
+    pub(super) fn render_welcome(&mut self, cx: &mut Context<Self>) -> (AnyElement, AnyElement) {
+        let p = self.palette;
+        let this = cx.entity().downgrade();
+        // The card takes the room between the line above and the buttons, so it never reaches
+        // under them in the small window of a small or scaled-up screen.
+        let card = canvas(
+            move |room, window, cx| {
+                let width = f32::from(room.size.width)
+                    .min(f32::from(room.size.height) * CARD_WIDTH / CARD_HEIGHT)
+                    .min(CARD_WIDTH)
+                    .floor();
+                let mut card = this
+                    .update(cx, |this, cx| this.intro_card(width, cx))
+                    .ok()?;
+                let left = (room.size.width - px(width)) / 2.0;
+                card.prepaint_as_root(
+                    room.origin + point(left, px(0.0)),
+                    room.size.map(AvailableSpace::Definite),
+                    window,
+                    cx,
+                );
+                Some(card)
+            },
+            |_, card, window, cx| {
+                if let Some(mut card) = card {
+                    card.paint(window, cx);
+                }
+            },
+        )
+        .w_full()
+        .flex_1()
+        .min_h_0();
         let body = div()
             .size_full()
             .flex()
@@ -176,8 +224,7 @@ impl GpuiOnboardingWindow {
                 )
                 .mt(px(6.0)),
             )
-            .child(div().mt(px(24.0)).child(card))
-            .child(div().flex_1())
+            .child(card.mt(px(24.0)))
             .into_any_element();
         let next = ui::continue_button(
             &p,
@@ -208,8 +255,18 @@ impl GpuiOnboardingWindow {
     }
 
     /// The popup the video plays in: the system web view on the popup's video rect, a Close above.
-    pub(super) fn render_video_popup(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_video_popup(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         self.forward_video_links(cx);
+        let room = window.viewport_size();
+        let width = (f32::from(room.width) - POPUP_AROUND.0)
+            .min((f32::from(room.height) - POPUP_AROUND.1) * POPUP_WIDTH / POPUP_HEIGHT)
+            .min(POPUP_WIDTH)
+            .floor();
+        let height = width * POPUP_HEIGHT / POPUP_WIDTH;
         let p = self.palette;
         let web_view = self.intro_view.clone();
         let close = ui::link_button(
@@ -220,8 +277,8 @@ impl GpuiOnboardingWindow {
         );
         let video = div()
             .relative()
-            .w(px(POPUP_WIDTH))
-            .h(px(POPUP_HEIGHT))
+            .w(px(width))
+            .h(px(height))
             .rounded(px(12.0))
             .overflow_hidden()
             .bg(hsla(gpui::rgb(0x000000)))
@@ -230,8 +287,8 @@ impl GpuiOnboardingWindow {
                     .absolute()
                     .top_0()
                     .left_0()
-                    .w(px(POPUP_WIDTH))
-                    .h(px(POPUP_HEIGHT)),
+                    .w(px(width))
+                    .h(px(height)),
             )
             .child(
                 canvas(

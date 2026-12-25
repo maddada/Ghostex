@@ -280,6 +280,7 @@ impl AgentsTab {
             .child(div().flex_1())
             .child(
                 div()
+                    .min_w_0()
                     .text_size(px(12.5))
                     .text_color(hsla(p.muted))
                     .child(ghostex_i18n::tr(
@@ -390,6 +391,7 @@ impl AgentsTab {
             .aria_label(SharedString::from(format!("{name} options")))
             .aria_expanded(expanded)
             .flex_1()
+            .flex_basis(px(164.0))
             .min_w_0()
             .p(px(8.0))
             .gap(px(12.0))
@@ -480,20 +482,35 @@ impl AgentsTab {
             .px(px(16.0))
             .py(px(6.0))
             .min_h(px(56.0))
-            .gap(px(10.0))
+            .flex_wrap()
+            .gap_x(px(10.0))
             .items_center()
             .hover(move |this| this.bg(hsla(hover)))
             .child(grip)
             .child(main)
+            // Together, so they take a line of their own when the agent's name has no room.
             .child(
                 h_flex()
                     .flex_shrink_0()
+                    .max_w_full()
+                    .ml_auto()
+                    .flex_wrap()
                     .items_center()
-                    .gap(px(8.0))
-                    .children(row_status),
-            )
-            .child(switch)
-            .child(chevron);
+                    .justify_end()
+                    .gap(px(10.0))
+                    .child(
+                        h_flex()
+                            .flex_shrink_0()
+                            .max_w_full()
+                            .flex_wrap()
+                            .items_center()
+                            .justify_end()
+                            .gap(px(8.0))
+                            .children(row_status),
+                    )
+                    .child(switch)
+                    .child(chevron),
+            );
         let mut row = v_flex().w_full().child(header);
         if let Some(step) = self.render_turn_on_step(p, agent, expanded, window, cx) {
             row = row.child(step);
