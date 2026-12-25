@@ -69,7 +69,12 @@ impl GhostexGpuiApp {
         }
         let mut visible = std::collections::BTreeSet::new();
         if !self.web_hub_page_open() {
-            visible.extend(self.web_visible_session().cloned());
+            // The expanded side panel covers the chat.
+            visible.extend(
+                self.web_visible_session()
+                    .filter(|_| !self.web_side_panel_expanded())
+                    .cloned(),
+            );
             visible.extend(self.web_side_chat_shown().cloned());
         }
         crate::app::gx_store::client_presence::update_window_viewed_sessions(
@@ -103,6 +108,7 @@ impl Render for GhostexGpuiApp {
         if window.focused(cx).is_none() {
             window.focus(&self.root_action_focus_handle, cx);
         }
+        self.web_fit_sidebar_width(window);
         self.web_sync_client_viewed_sessions(window, cx);
         self.web_sync_terminal_zmx_visibility(cx);
         self.web_report_chat_grid_claims(cx);

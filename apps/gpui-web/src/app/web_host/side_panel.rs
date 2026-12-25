@@ -83,7 +83,8 @@ impl GhostexGpuiApp {
 
     /// Whether the panel covers the chat (the desktop's `view_panel_maximized`).
     pub(crate) fn web_side_panel_expanded(&self) -> bool {
-        self.web_side_panel().is_some_and(|panel| panel.expanded)
+        self.web_side_panel()
+            .is_some_and(|panel| panel.open && panel.expanded)
     }
 
     /// What the panel shows changed: which chats are on screen is reported again.
@@ -211,7 +212,7 @@ impl GhostexGpuiApp {
                 }
             }
         }
-        cx.notify();
+        self.web_side_panel_changed(cx);
     }
 
     /// The picker's "Manage your extensions" link.
@@ -361,7 +362,17 @@ impl GhostexGpuiApp {
                     .items_center()
                     .gap(px(WORKAREA_VIEW_TAB_GAP))
                     .overflow_hidden()
-                    .children(tabs)
+                    .child(
+                        // Tabs that do not fit scroll; the `+` after them stays.
+                        h_flex()
+                            .id("ghostex-gpui-view-tabs")
+                            .flex_shrink(1.0)
+                            .min_w_0()
+                            .items_center()
+                            .gap(px(WORKAREA_VIEW_TAB_GAP))
+                            .overflow_x_scroll()
+                            .children(tabs),
+                    )
                     .child(if no_tabs {
                         strip_button("ghostex-gpui-view-tab-close-panel", TITLEBAR_ICON_X, 14.0)
                             .role(gpui::Role::Button)

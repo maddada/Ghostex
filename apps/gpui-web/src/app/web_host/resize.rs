@@ -29,6 +29,8 @@ pub(crate) struct WebResize {
     /// The rail being dragged, the pointer's x at the press and the value it started from.
     dragging: Option<(WebRail, f32, f32)>,
     hovered: Option<WebRail>,
+    /// The width the sidebar was left at. It is drawn narrower while the window has no room for it.
+    sidebar_width: f32,
     /// The chat column's share of the work area while the side panel is open.
     split_ratio: f32,
 }
@@ -38,6 +40,7 @@ impl WebResize {
         Self {
             dragging: None,
             hovered: None,
+            sidebar_width: saved_sidebar_width(),
             split_ratio: saved_number(SPLIT_RATIO_KEY).unwrap_or(WORKAREA_SPLIT_DEFAULT_RATIO),
         }
     }
@@ -103,6 +106,28 @@ impl GhostexGpuiApp {
         self.web_workarea_span(window) * share < WORKAREA_HEADER_COMPACT_WIDTH
     }
 
+    /// The widest the sidebar can be and still leave the work area its room.
+    fn web_sidebar_max_width(&self, window: &Window) -> f32 {
+        let room = window.bounds().size.width.as_f32()
+            - self.sidebar_rail_width()
+            - SIDEBAR_DIVIDER_WIDTH
+            - WORK_AREA_FRAME_GUTTER_WIDTH
+            - if self.web_side_panel_open() {
+                workarea_min_width_beside_open_view()
+            } else {
+                WORKSPACE_MIN_WIDTH
+            };
+        SIDEBAR_MAX_WIDTH.min(room)
+    }
+
+    /// Keeps the drawn sidebar inside the window; the width it was left at comes back with the room.
+    pub(crate) fn web_fit_sidebar_width(&mut self, window: &Window) {
+        self.sidebar_width = clamp_sidebar_width(
+            self.web_resize.sidebar_width,
+            self.web_sidebar_max_width(window),
+        );
+    }
+
     fn web_start_resize(
         &mut self,
         rail: WebRail,
@@ -113,7 +138,10 @@ impl GhostexGpuiApp {
         if event.click_count > 1 {
             // A double click puts the desktop's width back.
             match rail {
-                WebRail::Sidebar => self.sidebar_width = DEFAULT_SIDEBAR_WIDTH,
+                WebRail::Sidebar => {
+                    self.sidebar_width = DEFAULT_SIDEBAR_WIDTH;
+                    self.web_resize.sidebar_width = DEFAULT_SIDEBAR_WIDTH;
+                }
                 WebRail::SidePanel => self.web_resize.split_ratio = WORKAREA_SPLIT_DEFAULT_RATIO,
             }
             self.web_end_resize(rail, cx);
@@ -130,7 +158,7 @@ impl GhostexGpuiApp {
     fn web_end_resize(&mut self, rail: WebRail, cx: &mut Context<Self>) {
         self.web_resize.dragging = None;
         match rail {
-            WebRail::Sidebar => save_number(SIDEBAR_WIDTH_KEY, self.sidebar_width),
+            WebRail::Sidebar => save_number(SIDEBAR_WIDTH_KEY, self.web_resize.sidebar_width),
             WebRail::SidePanel => save_number(SPLIT_RATIO_KEY, self.web_resize.split_ratio),
         }
         cx.notify();
@@ -142,17 +170,9 @@ impl GhostexGpuiApp {
         };
         match rail {
             WebRail::Sidebar => {
-                let room = window.bounds().size.width.as_f32()
-                    - self.sidebar_rail_width()
-                    - SIDEBAR_DIVIDER_WIDTH
-                    - WORK_AREA_FRAME_GUTTER_WIDTH
-                    - if self.web_side_panel_open() {
-                        workarea_min_width_beside_open_view()
-                    } else {
-                        WORKSPACE_MIN_WIDTH
-                    };
-                self.sidebar_width =
-                    clamp_sidebar_width(from + x - start, SIDEBAR_MAX_WIDTH.min(room));
+                self.web_resize.sidebar_width =
+                    clamp_sidebar_width(from + x - start, self.web_sidebar_max_width(window));
+                self.sidebar_width = self.web_resize.sidebar_width;
             }
             WebRail::SidePanel => {
                 let width = self.web_workarea_span(window);

@@ -43,6 +43,16 @@ impl GhostexGpuiApp {
         self.web_page_history_sync();
     }
 
+    /// A draft moved to another project on its first send: its entry follows it.
+    pub(crate) fn web_page_history_moved(&mut self, from: &SessionKey, to: &SessionKey) {
+        for entry in &mut self.page_history.entries {
+            if entry == from {
+                *entry = to.clone();
+            }
+        }
+        self.web_page_history_visit(to);
+    }
+
     fn web_page_history_sync(&mut self) {
         let history = &self.page_history;
         self.navigation_history_state = GpuiNavigationHistoryState {
@@ -100,6 +110,26 @@ impl GhostexGpuiApp {
         self.web_open_floating_reveal(cx);
         if let Some(session) = SessionKey::parse_sidebar_session_id(session_id) {
             self.gx_store_unified_reveal_session(&session, cx);
+        }
+        // The Project sidebar's own headings, as `gx_store_apply_sidebar_reveal` opens them.
+        let now_ms = web_time::SystemTime::now()
+            .duration_since(web_time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_millis() as u64)
+            .unwrap_or_default();
+        let plan = {
+            let store = &self.gx_store;
+            ghostex_gx_core::reveal_plan(
+                &store.core,
+                &store.sidebar_list.last_inputs,
+                store.sidebar_list.view(),
+                session_id,
+                now_ms,
+            )
+        };
+        if let Some(plan) = plan {
+            for intent in plan.intents(self.gx_store.sidebar_ui.state()) {
+                self.gx_store_apply_sidebar_ui_intent(intent, cx);
+            }
         }
         cx.notify();
     }
