@@ -138,7 +138,7 @@ impl GpuiOnboardingWindow {
         );
         // The code on a white card: cameras read dark-on-light.
         let code = div()
-            .p(px(4.0))
+            .p(px(6.0))
             .rounded(px(16.0))
             .bg(hsla(gpui::rgb(0xffffff)))
             .child(qr_code(grid.as_ref(), QR_SIZE));
@@ -193,6 +193,9 @@ impl GpuiOnboardingWindow {
         let sheet = div()
             .id("onboarding-phone-sheet")
             .w(px(460.0))
+            // A small screen gives setup a shorter window: the sheet scrolls there.
+            .max_h_full()
+            .overflow_y_scroll()
             .p(px(24.0))
             .flex()
             .flex_col()
