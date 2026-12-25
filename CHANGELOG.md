@@ -4,10 +4,18 @@
 
 - **Ghostex Flow has Classic's sidebar, and every project its own strip.** The lanes are gone. The sidebar is the same in both windows, with your projects, groups, menus and dragging. Click a chat to open it in its project's strip, and click a project to go back to what you had open there. Every chat is still there, with its project. Closing an island never closes its chat.
 - **Files, Changes, the Board and Automate in Ghostex Flow stay with the strip's project.** In a worktree's chat they show the worktree, and what you commit in Changes goes there. Commit, Push and Create PR no longer take you out of Flow.
+- **Your Actions run in Ghostex Flow.** One you start with its hotkey opens as a terminal beside your chat, and starting it again restarts it there.
+- **VS Code and your extensions work in Ghostex Flow.** New pane offers everything Classic does for the project: VS Code, Canvas, Linear, Jira, GitHub and your other extensions, each beside your chats. They keep running while you swipe past them, with what you typed in them. VS Code is open once for a project, so going from Classic to Flow takes it along.
+- **Nothing in Ghostex Flow sends you to Classic any more.** Agents Hub, All Automations, Usage, Storage and Media Gen open in its window, and Claude, Grok, Codex, Hermes, your pinned links and Claude cloud chats open beside your chats.
 - **A chat you move to another project stays open in Ghostex Flow** and goes to that project's strip.
 - **A commit message you typed stays with its project** when Changes turns to another one.
 - **Ghostex Flow's pill names the project.** Above the chat box it shows the computer and the project the chat works in, or its worktree.
 - **Hiding a project or a group closes nothing in Ghostex Flow.** What you have open of it keeps its strip.
+- **Delayed Send works in Ghostex Flow.** Saving it from a chat there closed the window and set nothing. Close After Done from the same window works there too, and the chat box shows the countdown.
+- **Saved Prompts works in Ghostex Flow.** It opened empty from a chat there. It lists that chat's prompts now, and the one you pick goes into the chat box.
+- **Dictation in Ghostex Flow stops when you let go of its shortcut,** and files dropped on a chat in the sidebar land in its chat box.
+- **Settings > Accounts opened from a chat in Ghostex Flow** shows which account that chat uses, and can switch it.
+- **The sidebar marks the right chat after a restart.** With a page or a view in front in Ghostex Flow, it marked a chat of another project.
 - **Submit on a Live page sits with the content.** On the computer it floats in line with the right edge of the cards instead of in the window's corner. It keeps the same spot while you scroll, and the page leaves room for it at the end.
 - **Tips on a Live page's top bar can be read.** The page hid most of them, such as the one on the (i) beside Ask for changes. In the Inbox and Catch up, tips no longer cover the button beside them.
 - **A chat's model no longer changes by accident.** Enter could pick the model the mouse was resting on. Now it picks only one you reached with the arrow keys or by typing. The effort, permission and other lists in the message box work the same way.

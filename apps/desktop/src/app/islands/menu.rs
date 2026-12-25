@@ -11,6 +11,7 @@ use super::page_menu::{page_rows, wish_of_row};
 use super::stage::{
     ChatMenuAsked, CloseAsked, IslandsStage, NewPaneAsked, OtherViewAsked, PopOutAsked,
 };
+use super::view_menu::ViewAsked;
 use crate::GhostexGpuiApp;
 use crate::app::model::TabSound;
 use crate::app::native_sidebar::menus::{SidebarMenuAlign, SidebarMenuOpener};
@@ -84,6 +85,18 @@ impl IslandsStage {
             items.extend(page_rows(page.id, muted, row));
         }
         if let Some(content) = content
+            && let Some(face) = self.face(content.id)
+            && !face.view_rows.is_empty()
+        {
+            if !items.is_empty() {
+                items.push(line());
+            }
+            for view in &face.view_rows {
+                let does = json!({ "do": "view", "view": view.does, "content": content.id.0 });
+                items.push(row(view.label, view.icon, does));
+            }
+        }
+        if let Some(content) = content
             && self.face(content.id).is_some_and(|face| face.both)
         {
             // As today's window calls the two (render/terminal_agent_action_bar.rs).
@@ -132,6 +145,11 @@ impl IslandsStage {
             }
             "otherView" => {
                 cx.emit(OtherViewAsked(ContentId(command["content"].as_u64()?)));
+            }
+            "view" => {
+                let view = ContentId(command["content"].as_u64()?);
+                let does = command["view"].as_str()?.to_string();
+                cx.emit(ViewAsked { view, does });
             }
             "popOut" => {
                 cx.emit(PopOutAsked(ContentId(command["content"].as_u64()?)));

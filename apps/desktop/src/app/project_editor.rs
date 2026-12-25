@@ -82,7 +82,10 @@ impl GhostexGpuiApp {
     /// view does not walk every other one through the sleep path on every click.
     pub(crate) fn release_capped_view_surfaces(&mut self, cx: &mut gpui::Context<Self>) {
         for mode in self.project_editor_shell.lifecycle_modes() {
-            if mode == self.active_mode || self.project_editor_shell.is_mode_awake(mode) {
+            if mode == self.active_mode
+                || self.project_editor_shell.is_mode_awake(mode)
+                || self.flow_keeps_view_awake(mode)
+            {
                 continue;
             }
             let owns_surface = match mode {

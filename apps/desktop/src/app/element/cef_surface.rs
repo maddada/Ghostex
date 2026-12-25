@@ -149,7 +149,7 @@ impl CefSurface {
             page_load_end_handler,
             mobile_user_agent,
             initial_frame,
-            crate::cef::windowless_pages(),
+            crate::cef::new_page_is_drawn(),
         )?);
         Ok(cx.new(|cx| Self::from_browser(id, background, visible, browser, cx)))
     }
@@ -187,7 +187,7 @@ impl CefSurface {
             page_load_end_handler,
             None,
             None,
-            crate::cef::windowless_pages(),
+            crate::cef::new_page_is_drawn(),
         )?);
         Ok(cx.new(|cx| Self::from_browser(id, background, visible, browser, cx)))
     }

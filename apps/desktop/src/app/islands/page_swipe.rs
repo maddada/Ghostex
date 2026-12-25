@@ -6,7 +6,6 @@ use std::time::{Duration, Instant};
 use ghostex_islands_core::{Hit, Phase, Point, Route, Sideways};
 use gpui::App;
 
-use super::body::Body;
 use super::stage::IslandsStage;
 use crate::cef::{CefBrowser, PageSwipe};
 
@@ -63,10 +62,8 @@ impl IslandsStage {
             return None;
         }
         let content = self.scene.lanes.tile(tile)?.content().id;
-        let Some(Body::Page(pane)) = &self.face(content)?.body else {
-            return None;
-        };
-        let page = pane.read(cx).page()?.read(cx).browser().clone();
+        let body = self.face(content)?.body.as_ref()?;
+        let page = body.page(cx)?.read(cx).browser().clone();
         Some(Asked {
             question: page.ask_about_swipe()?,
             page,
