@@ -1811,7 +1811,9 @@ where they are while you open, change and close views.
   slide the full list out. The column shows the Space you are in; with Home picked it keeps the
   projects of the Space you had before. **Hide it fully**, the default, leaves
   only the rail. In a window too narrow for the sidebar, Classic hides the column too, and Flow
-  keeps it. The web app always hides the sidebar fully.
+  keeps it. The web app always hides the sidebar fully. In a narrow browser window
+  it does so by itself: the sidebar button opens it over the chat, and it closes when you
+  pick a chat.
 - Reveal active session: the hollow-circle header button expands its section and scrolls
   the active session into view with 50px of space from the top or bottom edge
   (below any pinned headers, where scrolling allows), then blinks its outline
@@ -9796,7 +9798,8 @@ agents, a connection from either side is enough.
   actions, the Git menu and Quick Access), chat, terminal, Board and Settings
   running in a browser, for this computer only; other computers, the commit
   review and the Files, Browser, Code and Automate views stay in the desktop
-  app. It is built from a Ghostex source checkout
+  app. The side panel stands beside the chat; in a window too narrow for both
+  it covers the chat, and opening a chat closes it. It is built from a Ghostex source checkout
   with `cargo xtask start-web` and is not part of the installed app.
 - **CLI**: `ghostex attach <selector>` attaches to a session from any terminal,
   including over SSH.
