@@ -24,7 +24,7 @@ fn connectors_off_message() -> String {
 }
 
 /// `Ok` while Connectors is on; otherwise how to turn it on.
-pub(super) fn require_connectors() -> CliResult<()> {
+pub fn require_connectors() -> CliResult<()> {
     if connectors_enabled() {
         return Ok(());
     }
@@ -37,7 +37,7 @@ pub(super) fn require_connectors() -> CliResult<()> {
 /// [--no-open] | disconnect <app> | tools | call <tool> [--args <json>] | rules | rule <tool|all> <ask|allow|never|default>
 /// | executor …`, each with `[--workspace name|id]`, and the hidden `mcp` that agent sessions
 /// start.
-pub(super) fn connectors_command(args: &[String]) -> CliResult<()> {
+pub fn connectors_command(args: &[String]) -> CliResult<()> {
     let parsed = parse_args(args);
     let flags = &parsed.flags;
     let subcommand = parsed.rest.first().map(String::as_str).unwrap_or("status");

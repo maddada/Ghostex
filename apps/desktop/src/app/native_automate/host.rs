@@ -60,7 +60,7 @@ impl GhostexGpuiApp {
     /// The Automate scope for the sidebar's active project: no Automate feature, a projectless
     /// context, or missing identity leaves the static placeholder.
     fn native_automate_scope(&self) -> Option<AutomateScope> {
-        let snapshot = self.latest_sidebar_project_snapshot.as_ref()?;
+        let snapshot = self.view_project_snapshot()?;
         native_automate_scope_from_snapshot(
             snapshot,
             self.sidebar_runtime_settings_snapshot
@@ -165,9 +165,7 @@ impl GhostexGpuiApp {
         let mut context = if scope.all_projects {
             None
         } else {
-            project_board_bridge_runtime_context_from_snapshot(
-                self.latest_sidebar_project_snapshot.as_ref(),
-            )
+            project_board_bridge_runtime_context_from_snapshot(self.view_project_snapshot())
         };
         if let Some(context) = context.as_mut()
             && let Some(remote_machine_id) = context.remote_machine_id.as_deref()

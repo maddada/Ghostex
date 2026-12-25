@@ -1,6 +1,7 @@
 //! Moving the chat's open child windows after the pane they cover or anchor to moved.
 
-use super::state::NativeChatView;
+use super::state::{NativeChatEvent, NativeChatView};
+use crate::app::native_sidebar::status::OptimisticSidebarPings;
 use gpui::{Bounds, Context, Pixels};
 
 /// The chat's card when one of its windows (a menu, a preview, a dialog) did not open.
@@ -67,6 +68,22 @@ impl NativeChatView {
         self.pane_hidden = false;
         self.cancel_hidden_image_trim();
         self.sync_pane_modal_windows(cx);
+    }
+
+    /// Stops or restarts this view's document (the runtime's `set_paused`).
+    ///
+    /// CDXC:SessionStatus 2026-12-25 WHY:
+    /// A chat's own count of open questions goes before gxserver's in the sidebar, so an answer sent in it clears the pink dot in the same frame. A paused chat no longer hears of answers given elsewhere: one answered from the Inbox or Catch up kept its dot until the chat was opened, in Flow from the moment it left the screen, in Classic after its 20 seconds. So a paused chat reports no count, and gxserver's holds.
+    pub(crate) fn set_document_paused(&mut self, paused: bool, cx: &mut Context<Self>) {
+        self.document_paused = paused;
+        if let Some(runtime) = &self.runtime {
+            runtime.set_paused(paused);
+        }
+        let view = cx.weak_entity();
+        let session = &self.config.sidebar_session_id;
+        if paused && OptimisticSidebarPings::forget(session, &view, cx) {
+            cx.emit(NativeChatEvent::WorkButton);
+        }
     }
 
     fn sync_pane_modal_windows(&mut self, cx: &mut Context<Self>) {

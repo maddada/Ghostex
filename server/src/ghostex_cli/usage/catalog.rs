@@ -613,6 +613,7 @@ pub fn usage() -> String {
             "Print one chapter of the built-in Ghostex guide; list names the chapters, and with no chapter it says where to search the guide",
         ),
         format_help_command("guide --help", "Show Ghostex Help: the built-in guide's chapters"),
+        format_help_command("version | --version | -v", "Print the Ghostex version"),
         format_help_command(
             "docs [search <words>|read <page>[#section]|export|open [<page>[#section]]]",
             "List, search and read the Ghostex docs (ghostex.dev/docs), print all of them, or open a page in the Docs window",
@@ -959,7 +960,7 @@ pub fn usage() -> String {
         ),
         format_help_command(
             "cloud providers | connect | list | create | resume | stop | delete | spend | cap [--json]",
-            "Run agent sessions on Cloud Boxes: connect Instabox or Boat, start, wake, stop and delete boxes, and see this month's spend (ghostex cloud --help)",
+            "Run agent sessions on Cloud Boxes: connect Instabox, Boat or Agent 37, start, wake, stop and delete boxes, and see this month's spend (ghostex cloud --help)",
         ),
         format_help_command(
             "gbots --help",

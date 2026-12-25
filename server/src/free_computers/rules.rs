@@ -32,7 +32,7 @@ pub(crate) const SETUP_KEYS: [&str; 5] = [
 const GB: u64 = 1024 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Rule {
+pub enum Rule {
     Always,
     WhenAway,
     Never,
@@ -47,7 +47,7 @@ impl Rule {
         }
     }
 
-    pub(crate) fn from_word(word: &str) -> Option<Self> {
+    pub fn from_word(word: &str) -> Option<Self> {
         Some(match word {
             "always" => Rule::Always,
             "away" => Rule::WhenAway,
@@ -56,7 +56,7 @@ impl Rule {
         })
     }
 
-    pub(crate) fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             Rule::Always => "Always",
             Rule::WhenAway => "Only when I'm away",

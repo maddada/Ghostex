@@ -409,14 +409,32 @@ fn session_model_params(request: &BoxPrepareSessionRequest, params: &mut Value) 
     }
 }
 
-pub(crate) fn run_prepare_session(
-    request_path: Option<&str>,
-) -> Result<BoxPrepareSessionResult, String> {
+pub fn run_prepare_session(request_path: Option<&str>) -> Result<BoxPrepareSessionResult, String> {
     let request = read_request(request_path)?;
     let ticket = state::require_ticket()?;
     // Logins are copied into the private folder below.
     state::ensure_private_dir(&ticket.provider)?;
     let mut placed = state::read_placed()?;
+    // Agent 37's base image has Node and Git but no coding agents. Keep existing
+    // installations on snapshots and use the same installer as Settings on a blank box.
+    if ticket.provider == ghostex_gx_protocol::cloud_box::CloudProviderId::Agent37 {
+        let agent = request.agent_id.as_str();
+        if matches!(agent, "codex" | "claude" | "opencode" | "pi")
+            && !std::process::Command::new("sh")
+                .args(["-c", r#"command -v "$1""#, "sh", agent])
+                .output()
+                .is_ok_and(|out| out.status.success())
+        {
+            let output =
+                std::process::Command::new(ghostex_gx_protocol::cloud_box::BOX_GHOSTEX_BIN)
+                    .args(["agent-cli", "install", agent])
+                    .output()
+                    .map_err(|e| e.to_string())?;
+            if !output.status.success() {
+                return Err(format!("Couldn't install {agent} on the Agent 37 box."));
+            }
+        }
+    }
     let checkout = ensure_checkout(&request)?;
     let cwd = prepare_branch(&checkout, &request, &placed)?;
     let secrets = logins::read_secrets(&ticket.provider);

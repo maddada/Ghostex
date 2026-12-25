@@ -17,7 +17,7 @@ impl GhostexGpuiApp {
     /// The project the board shows, from the live sidebar snapshot: the same identity the Kanban
     /// CEF page was given. `None` for Quick/projectless contexts and projects without Kanban.
     pub(crate) fn native_kanban_project(&self) -> Option<KanbanProject> {
-        let snapshot = self.latest_sidebar_project_snapshot.as_ref()?;
+        let snapshot = self.view_project_snapshot()?;
         if !snapshot.feature_availability.kanban || snapshot.is_quick_projectless {
             return None;
         }
@@ -36,9 +36,8 @@ impl GhostexGpuiApp {
     /// The bridge context Beads calls run with, including the remote gxserver target for a remote
     /// project.
     pub(crate) fn native_kanban_bridge_context(&self) -> Option<ProjectBoardBridgeRuntimeContext> {
-        let mut context = project_board_bridge_runtime_context_from_snapshot(
-            self.latest_sidebar_project_snapshot.as_ref(),
-        )?;
+        let mut context =
+            project_board_bridge_runtime_context_from_snapshot(self.view_project_snapshot())?;
         if let Some(remote_machine_id) = context.remote_machine_id.clone() {
             context.remote_target = self.gpui_remote_gxserver_request_target(&remote_machine_id);
         }
@@ -73,8 +72,7 @@ impl GhostexGpuiApp {
 
     /// The Kanban surface's project editor id, which the board's conversation requests carry.
     pub(crate) fn native_kanban_project_editor_id(&self) -> Option<String> {
-        self.latest_sidebar_project_snapshot
-            .as_ref()
+        self.view_project_snapshot()
             .and_then(|snapshot| snapshot.surface_ids.kanban_board_id.clone())
     }
 

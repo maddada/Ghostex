@@ -53,6 +53,9 @@ const MAX_ACTIVE_PER_PAIR: usize = 8;
 const MAX_RELAYS_PER_SOURCE: usize = MAX_ACTIVE_PER_PAIR / 2;
 /// Direct connections of one computer. Its half of the slots stays free for the others.
 const MAX_ACTIVE_PER_SOURCE: usize = MAX_ACTIVE_TOTAL / 2;
+/// Calls still worked on after their caller gave up, per pair and in all (`ActiveCounts::give_back`).
+const MAX_GIVEN_UP_PER_PAIR: usize = 24;
+const MAX_GIVEN_UP_TOTAL: usize = 72;
 const MAX_PREAUTH_PER_IP: usize = 8;
 const MAX_PREAUTH_TOTAL: usize = 64;
 
@@ -555,6 +558,18 @@ struct ActiveCounts {
     by_pair: HashMap<[u8; 32], usize>,
     relays: HashMap<IpAddr, usize>,
     direct: HashMap<IpAddr, usize>,
+    next_call: u64,
+    calls: HashMap<u64, OpenCall>,
+}
+
+/// A call whose request arrived and whose answer is still being made.
+struct OpenCall {
+    id: [u8; 32],
+    source: Source,
+    /// When its caller stops waiting.
+    until: Instant,
+    /// Its slot went back before its work ended.
+    given_up: bool,
 }
 
 /// Where an active connection came from: another endpoint that wants it relayed, or the peer
@@ -570,6 +585,49 @@ impl ActiveCounts {
         match source {
             Source::Relay(ip) => (&mut self.relays, ip, MAX_RELAYS_PER_SOURCE),
             Source::Endpoint(ip) => (&mut self.direct, ip, MAX_ACTIVE_PER_SOURCE),
+        }
+    }
+
+    fn release(&mut self, id: &[u8; 32], source: Source) {
+        self.total -= 1;
+        if let Some(n) = self.by_pair.get_mut(id) {
+            *n -= 1;
+            if *n == 0 {
+                self.by_pair.remove(id);
+            }
+        }
+        let (taken, ip, _) = self.of(source);
+        if let Some(n) = taken.get_mut(&ip) {
+            *n -= 1;
+            if *n == 0 {
+                taken.remove(&ip);
+            }
+        }
+    }
+
+    /**
+    CDXC:ServerLinks 2026-12-24 WHY:
+    The caller stops waiting after `TIMEOUT`, but the work it asked for may go on for a quarter of an hour (a message to a busy agent, a long wait for a chat). Such a call kept its slot until then, so eight of them made the other computer refuse everything else over that link, long after anyone waited for them. Its slot now goes back when its caller gives up. The work is not stopped: a message that is halfway into an agent must still arrive. How many of these may pile up has its own limit; past it a call keeps its slot, as before.
+    */
+    fn give_back(&mut self, now: Instant) {
+        let overdue: Vec<u64> = self
+            .calls
+            .iter()
+            .filter(|(_, call)| !call.given_up && call.until <= now)
+            .map(|(token, _)| *token)
+            .collect();
+        for token in overdue {
+            let (id, source) = (self.calls[&token].id, self.calls[&token].source);
+            let given_up = || self.calls.values().filter(|call| call.given_up);
+            if given_up().count() >= MAX_GIVEN_UP_TOTAL
+                || given_up().filter(|call| call.id == id).count() >= MAX_GIVEN_UP_PER_PAIR
+            {
+                continue;
+            }
+            self.release(&id, source);
+            if let Some(call) = self.calls.get_mut(&token) {
+                call.given_up = true;
+            }
         }
     }
 }
@@ -661,6 +719,7 @@ impl Limiter {
 
     fn acquire_active(self: &Arc<Self>, id: [u8; 32], source: Source) -> Option<ActiveGuard> {
         let mut counts = self.active.lock().unwrap_or_else(|e| e.into_inner());
+        counts.give_back(Instant::now());
         if counts.total >= MAX_ACTIVE_TOTAL
             || counts.by_pair.get(&id).copied().unwrap_or(0) >= MAX_ACTIVE_PER_PAIR
         {
@@ -678,6 +737,7 @@ impl Limiter {
             limiter: self.clone(),
             id,
             source,
+            call: None,
         })
     }
 }
@@ -708,6 +768,30 @@ struct ActiveGuard {
     limiter: Arc<Limiter>,
     id: [u8; 32],
     source: Source,
+    call: Option<u64>,
+}
+
+impl ActiveGuard {
+    /// The whole request is here: its caller waits `TIMEOUT` for the answer from now on.
+    fn request_arrived(&mut self) {
+        let mut counts = self
+            .limiter
+            .active
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        counts.next_call += 1;
+        let token = counts.next_call;
+        counts.calls.insert(
+            token,
+            OpenCall {
+                id: self.id,
+                source: self.source,
+                until: Instant::now() + TIMEOUT,
+                given_up: false,
+            },
+        );
+        self.call = Some(token);
+    }
 }
 
 impl Drop for ActiveGuard {
@@ -717,19 +801,9 @@ impl Drop for ActiveGuard {
             .active
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        counts.total -= 1;
-        if let Some(n) = counts.by_pair.get_mut(&self.id) {
-            *n -= 1;
-            if *n == 0 {
-                counts.by_pair.remove(&self.id);
-            }
-        }
-        let (taken, ip, _) = counts.of(self.source);
-        if let Some(n) = taken.get_mut(&ip) {
-            *n -= 1;
-            if *n == 0 {
-                taken.remove(&ip);
-            }
+        let call = self.call.and_then(|token| counts.calls.remove(&token));
+        if call.is_none_or(|call| !call.given_up) {
+            counts.release(&self.id, self.source);
         }
     }
 }
@@ -945,7 +1019,7 @@ fn serve(
             }
             pin(tls.conn.peer_certificates(), peer)?;
             ensure!(Instant::now() < deadline, "Pair handshake timed out.");
-            let _active = promote(preauth, Source::Endpoint(peer.address.ip()))?;
+            let mut active = promote(preauth, Source::Endpoint(peer.address.ip()))?;
             tls.sock.set_read_timeout(Some(Duration::from_secs(5)))?;
             tls.sock.set_write_timeout(Some(Duration::from_secs(5)))?;
             let mut mode = [0u8; 1];
@@ -997,6 +1071,7 @@ fn serve(
                 return Ok(());
             }
             let request = read_frame(&mut tls)?;
+            active.request_arrived();
             if !matches!(
                 handler.lookup(&id),
                 Some((ref current, Permit::Endpoint { enabled: true, backup, .. }))

@@ -14,10 +14,9 @@ mod store;
 pub(crate) use edit::{read, refuse_while_off, tell_agents, tell_clients, update};
 pub(crate) use feature::{flow_on, flow_on_in};
 pub(crate) use gone_chats::{drop_gone_chats, follow_chat_to_computer, follow_restored_chat};
-pub(crate) use new_lane::{
-    drop_empty_lane_folders, is_users, make_lane_folder, new_lane_chapter, projects_folder,
-};
-pub(crate) use sidebars::{list_from_sidebars, ComputerSidebar};
+pub(crate) use new_lane::{drop_empty_lane_folders, make_lane_folder, new_lane_chapter};
+pub use new_lane::{is_users, projects_folder};
+pub use sidebars::{list_from_sidebars, ComputerSidebar};
 pub(crate) use space::{
     forget_made_in, space_of_new_session, space_of_session, ChatSpace, MADE_IN_KEY, REBUILDS_PARAM,
 };

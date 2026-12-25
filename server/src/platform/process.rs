@@ -6,10 +6,10 @@ pub(crate) use run::*;
 
 /// The child gets a console of its own that is never shown.
 #[cfg(windows)]
-pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// The child leads its own Ctrl+C group, so a console signal to the parent does not reach it.
 #[cfg(windows)]
-pub(crate) const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+pub const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 
 /// CDXC:PlatformSupport 2026-10-09 WHY:
 /// Every console program Ghostex starts for its own work (git, gh, wmx helpers, PowerShell probes, agent CLIs, tailcat) runs in the user's desktop session. A console program whose parent has no console (the desktop app is a GUI program; a daemon started without one) gets a fresh console, and with Windows Terminal as the default terminal that console opens as a Terminal window that flashes on the user's screen; `-WindowStyle Hidden` hides it only after it has appeared, and piping the output does not stop it. So every background start opts out when the process is created, through this one helper. Starts the user asked to see (UAC prompts, installers, an editor or terminal they opened) do not use it.
@@ -65,7 +65,7 @@ pub(crate) fn hidden_console_flags() -> u32 {
 }
 
 /// A `Command` for background work that never shows a console window (`NoConsoleWindow`).
-pub(crate) fn background_command(program: impl AsRef<OsStr>) -> Command {
+pub fn background_command(program: impl AsRef<OsStr>) -> Command {
     let mut command = Command::new(program);
     command.no_console_window();
     command
@@ -146,7 +146,7 @@ pub(crate) fn end_with_server(pid: u32) {
 ///
 /// CDXC:PlatformSupport 2026-10-29 WHY:
 /// Windows does not end a child's children with it, and `taskkill /T` follows parent pids, so a grandchild whose parent had already exited (a `gh` child `git`, a credential helper) survived a timeout and kept the output pipe open. On Windows the command starts suspended, joins a job of its own and only then runs, so nothing it starts can escape before it joins. It is resumed with `NtResumeProcess`, which is undocumented but has been stable since Windows XP: stable `std` does not expose the main thread's handle, and the documented route, a system-wide Toolhelp thread snapshot to find that thread, measured about 7 ms per spawn on a CI runner. The job has no kill-on-close, so a helper a finished command left behind (git's fsmonitor daemon) keeps running as it does on Unix, and breakaway stays allowed so a child that asks to leave the job still starts. On Unix the command leads its own process group.
-pub(crate) struct ProcessTree {
+pub struct ProcessTree {
     child: std::process::Child,
     #[cfg(unix)]
     leads_group: bool,
@@ -180,7 +180,7 @@ impl ProcessTree {
     ///
     /// CDXC:Extensions 2026-12-05 WHY:
     /// Windows keeps a dead parent's pid in its children and reuses pids, so stopping an extension server an earlier gxserver left with `taskkill /T` could end an unrelated process whose dead parent once had that pid, and missed what a shell that had already exited started. The kill-on-close job ends the whole tree with the gxserver that started it, so on Windows nothing is left to find by pid.
-    pub(crate) fn spawn_ending_with_server(command: &mut Command) -> std::io::Result<Self> {
+    pub fn spawn_ending_with_server(command: &mut Command) -> std::io::Result<Self> {
         #[cfg(unix)]
         {
             Self::spawn(command)
@@ -191,12 +191,12 @@ impl ProcessTree {
         }
     }
 
-    pub(crate) fn child(&mut self) -> &mut std::process::Child {
+    pub fn child(&mut self) -> &mut std::process::Child {
         &mut self.child
     }
 
     /// Stops every process still in the tree and reaps the root.
-    pub(crate) fn end(&mut self) {
+    pub fn end(&mut self) {
         #[cfg(unix)]
         if self.leads_group {
             if let Ok(group) = libc::pid_t::try_from(self.child.id()) {
@@ -447,7 +447,7 @@ pub(crate) fn process_creation_filetime(process_id: i64) -> Option<u64> {
 /// Whether `pid` names a process that has not exited: `runtime::is_process_running` on Unix, and
 /// on Windows (where that answers `false` for every pid) the process's exit code still being
 /// STILL_ACTIVE.
-pub(crate) fn process_is_alive(pid: u32) -> bool {
+pub fn process_is_alive(pid: u32) -> bool {
     #[cfg(windows)]
     {
         use windows_sys::Win32::{

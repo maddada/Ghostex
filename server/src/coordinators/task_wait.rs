@@ -13,8 +13,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(crate) const ENDPOINT: &str = "/api/sessionTaskWait";
-pub(crate) const MAX_SECONDS: u64 = 8 * 3600;
+pub const ENDPOINT: &str = "/api/sessionTaskWait";
+pub const MAX_SECONDS: u64 = 8 * 3600;
 const HEARTBEAT: Duration = Duration::from_secs(45);
 
 struct Wait {

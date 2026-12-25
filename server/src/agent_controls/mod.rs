@@ -30,7 +30,7 @@ use target::Target;
 
 pub(crate) use controls::feature_of_switch;
 
-pub(crate) const AGENT_CONTROLS_ENDPOINT: &str = "/api/agentControls";
+pub const AGENT_CONTROLS_ENDPOINT: &str = "/api/agentControls";
 
 type Result<T> = std::result::Result<T, DomainStateError>;
 

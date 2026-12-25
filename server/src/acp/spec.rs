@@ -1478,6 +1478,7 @@ pub(super) fn windows_batch_program(name: &str) -> Option<String> {
 /// reminders reach Native Claude without installing global hooks in `~/.claude/settings.json`.
 pub(crate) fn build_ghostex_claude_settings_json(
     profile: &AcpLaunchProfile,
+    envs: &[(String, String)],
     cwd: Option<&str>,
     effort: Option<&str>,
     skip_dangerous_prompt: bool,
@@ -1506,6 +1507,13 @@ pub(crate) fn build_ghostex_claude_settings_json(
         settings.insert("env".to_string(), serde_json::Value::Object(env_map));
     }
     crate::agents::write_compaction_into_settings(&mut settings);
+    crate::model_switch_question::write_into_settings(
+        &mut settings,
+        profile,
+        envs,
+        cwd,
+        native_stream,
+    );
     if effort
         .map(str::trim)
         .is_some_and(|e| matches!(e, "low" | "medium" | "high" | "xhigh" | "max"))
@@ -1747,6 +1755,7 @@ pub fn build_cli_switch_argv_with_options(
         }
         if let Some(settings_json) = build_ghostex_claude_settings_json(
             profile,
+            &envs,
             cwd,
             effort,
             accept_all && !read_only,

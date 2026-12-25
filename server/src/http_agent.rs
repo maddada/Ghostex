@@ -19,7 +19,7 @@ use ureq::unversioned::transport::{
 use ureq::{Body, Error, Timeout};
 
 /// CDXC:Build 2026-10-26 WHY: gxserver moved from ureq 2 to ureq 3, whose defaults differ: ureq 3 sends requests to the proxy named in `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` (ureq 2 here never read them, and a proxy would swallow the loopback calls to gxserver, OpenCode and Executor), follows 10 redirects instead of 5, and has no connect timeout instead of 30 seconds. Every agent starts from this builder so those stay as they were; the one caller that wants the environment's proxy (agent_cli/latest.rs) sets it back.
-pub(crate) fn config() -> ConfigBuilder<AgentScope> {
+pub fn config() -> ConfigBuilder<AgentScope> {
     ureq::Agent::config_builder()
         .proxy(None)
         .max_redirects(5)
@@ -29,11 +29,11 @@ pub(crate) fn config() -> ConfigBuilder<AgentScope> {
 /// Connector that rejects TCP loopback self-connections (Linux simultaneous open, #1243) while
 /// delegating non-loopback, HTTPS, and proxied connections to `DefaultConnector`.
 #[derive(Debug, Default)]
-pub(crate) struct SafeLoopbackConnector {
+pub struct SafeLoopbackConnector {
     fallback: DefaultConnector,
 }
 
-pub(crate) fn connector() -> SafeLoopbackConnector {
+pub fn connector() -> SafeLoopbackConnector {
     SafeLoopbackConnector::default()
 }
 
@@ -43,26 +43,26 @@ pub(crate) fn build_agent(config: Config) -> ureq::Agent {
 
 /// The shared agent for one-off requests (what `ureq::get` and `ureq::post` were). An error
 /// status comes back as `Error::StatusCode`.
-pub(crate) fn agent() -> &'static ureq::Agent {
+pub fn agent() -> &'static ureq::Agent {
     static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
     AGENT.get_or_init(|| build_agent(config().build()))
 }
 
 /// The shared agent for callers that read an error answer's body or headers themselves: every
 /// status comes back as a response.
-pub(crate) fn answering_agent() -> &'static ureq::Agent {
+pub fn answering_agent() -> &'static ureq::Agent {
     static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
     AGENT.get_or_init(|| build_agent(config().http_status_as_error(false).build()))
 }
 
 /// ureq 2's `into_json`: the whole body, with no size limit. ureq 3's `read_json` stops at 10 MB,
 /// which an OpenCode session or a release catalog can pass.
-pub(crate) fn read_json<T: DeserializeOwned>(response: Response<Body>) -> serde_json::Result<T> {
+pub fn read_json<T: DeserializeOwned>(response: Response<Body>) -> serde_json::Result<T> {
     serde_json::from_reader(response.into_body().into_reader())
 }
 
 /// A response header as text.
-pub(crate) fn header<'a>(response: &'a Response<Body>, name: &str) -> Option<&'a str> {
+pub fn header<'a>(response: &'a Response<Body>, name: &str) -> Option<&'a str> {
     response.headers().get(name)?.to_str().ok()
 }
 
@@ -176,7 +176,7 @@ fn is_retryable_addr_error(error: &io::Error) -> bool {
     )
 }
 
-pub(crate) struct LoopbackTcpTransport {
+pub struct LoopbackTcpTransport {
     stream: Arc<TcpStream>,
     buffers: LazyBuffers,
     timeout_write: Option<Duration>,

@@ -6,7 +6,7 @@
 
 /// A power an app may ask for. Each one is off until the user allows it for that app.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum Power {
+pub enum Power {
     /// Send a message to the chat that made the app (`ghostex.app.send`).
     Send,
     /// System notifications (`ghostex.app.notify`).
@@ -55,7 +55,7 @@ pub(crate) const PERMISSIONS_META_NAME: &str = "ghostex-app-permissions";
 /// The powers an app's HTML declares, in the order written, without repeats. A name Ghostex does
 /// not know is returned in the error, so `ghostex app show` can refuse it with the list of known
 /// ones instead of quietly dropping it.
-pub(crate) fn declared_powers(html: &str) -> Result<Vec<Power>, String> {
+pub fn declared_powers(html: &str) -> Result<Vec<Power>, String> {
     let mut powers = Vec::new();
     for head in start_tags(html, "meta") {
         if attribute(head, "name").as_deref() != Some(PERMISSIONS_META_NAME) {
@@ -81,7 +81,7 @@ pub(crate) fn declared_powers(html: &str) -> Result<Vec<Power>, String> {
 }
 
 /// The `href` of the page's `<link rel="icon">`, when it has one.
-pub(crate) fn icon_href(html: &str) -> Option<String> {
+pub fn icon_href(html: &str) -> Option<String> {
     start_tags(html, "link").into_iter().find_map(|head| {
         let rel = attribute(head, "rel")?;
         rel.split_whitespace()

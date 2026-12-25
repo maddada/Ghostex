@@ -116,7 +116,7 @@ pub(crate) fn new_lane_chapter(
 }
 
 /// Whether a project is one the user works in: none of Ghostex's own, and no worktree.
-pub(crate) fn is_users(project: &Value) -> bool {
+pub fn is_users(project: &Value) -> bool {
     project["visibility"].as_str() != Some("hidden")
         && project["worktree"].is_null()
         && !super::space::is_homeless(project)
@@ -124,7 +124,7 @@ pub(crate) fn is_users(project: &Value) -> bool {
 
 /// Where projects go on this computer: the folder Settings names, else the one that most of
 /// `projects` are in (then `true`).
-pub(crate) fn projects_folder(paths: &GxserverPaths, projects: &[Value]) -> (String, bool) {
+pub fn projects_folder(paths: &GxserverPaths, projects: &[Value]) -> (String, bool) {
     let settings = crate::shared_settings_file::read_shared_settings(paths);
     let named = settings.as_ref().and_then(|settings| {
         let folder = settings.get("defaultProjectsFolder")?.as_str()?.trim();

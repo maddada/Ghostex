@@ -39,13 +39,13 @@ const DERIVED_CHAT_MIRROR_DIRS: &[&str] = &[
     "dsh-session-mirror",
 ];
 
-pub(crate) fn visual_checks_dir() -> PathBuf {
+pub fn visual_checks_dir() -> PathBuf {
     std::env::temp_dir().join("ghostex-visuals")
 }
 
 /// Deletes `ghostex visual check` PNGs in `$TMPDIR/ghostex-visuals` older than
 /// [`VISUAL_CHECK_MAX_AGE`].
-pub(crate) fn prune_visual_checks(now: SystemTime) -> Tally {
+pub fn prune_visual_checks(now: SystemTime) -> Tally {
     prune_files_in(&visual_checks_dir(), VISUAL_CHECK_MAX_AGE, now)
 }
 

@@ -355,6 +355,8 @@ pub(crate) struct NativeChatView {
     pub(super) maximized_opening: bool,
     /// True while this session's pane is off screen: its modal windows stay closed, and the state behind them waits for the pane to come back.
     pub(super) pane_hidden: bool,
+    /// Its document stands still (`set_document_paused`).
+    pub(super) document_paused: bool,
     pub(crate) main_window: Option<gpui::AnyWindowHandle>,
     /// The native view of `main_window`, which the chat's own child windows attach to and are placed in.
     pub(super) drawn_native_view: Option<*mut std::ffi::c_void>,
@@ -524,8 +526,6 @@ pub(crate) struct NativeChatView {
     pub(super) composer_above_top: std::rc::Rc<std::cell::Cell<Option<gpui::Pixels>>>,
     /// The note and text boxes of the open question forms, by `<form id>:<question>`.
     pub(super) form_inputs: std::collections::HashMap<String, super::question_form::FormInput>,
-    /// Open question form currently asking the reader to confirm Skip all (`question_form.rs`).
-    pub(super) confirm_skip_all_form: Option<String>,
     /// Transcript search (Cmd+F): the field, and the navigation it last scrolled to.
     pub(super) search_input: Option<Entity<InputState>>,
     pub(super) search_subscription: Option<Subscription>,
@@ -552,7 +552,7 @@ pub(crate) struct NativeChatView {
     /// not yet been told.
     pub(super) resource_modal_pending: bool,
     pub(super) resource_modal_closing: bool,
-    /// The modal's form the reader sent (Send or Skip all) and whether its call was seen in
+    /// The modal's form the reader sent (Send) and whether its call was seen in
     /// flight: the modal fades out and closes once the send settles OK (`resource_modal.rs`).
     pub(super) resource_modal_sent: Option<(String, bool)>,
     /// The Session details panel: wanted, docked or floating (session_details/).
@@ -1037,6 +1037,7 @@ impl NativeChatView {
             maximized_wanted: false,
             maximized_opening: false,
             pane_hidden: false,
+            document_paused: false,
             main_window: None,
             drawn_native_view: None,
             drawn_window_size: gpui::Size::default(),
@@ -1129,7 +1130,6 @@ impl NativeChatView {
             boost_pill_bounds: Default::default(),
             composer_above_top: Default::default(),
             form_inputs: Default::default(),
-            confirm_skip_all_form: None,
             search_input: None,
             search_subscription: None,
             search_scrolled_revision: -1,
@@ -1742,13 +1742,6 @@ impl NativeChatView {
         {
             return;
         }
-        if action
-            .get("type")
-            .and_then(Value::as_str)
-            .is_some_and(|kind| kind.starts_with("form"))
-        {
-            self.confirm_skip_all_form = None;
-        }
         self.hold_for_answer(&action, cx);
         self.note_resource_modal_send(&action);
         if action.get("type").and_then(Value::as_str) == Some("removeQueue") {
@@ -2006,6 +1999,7 @@ impl NativeChatView {
         if saw_drained
             && (dock_changed || self.snapshot["workDock"].is_object())
             && !self.config.sidebar_session_id.is_empty()
+            && !self.document_paused
         {
             let ping_count = self.snapshot["workDock"]["pingCount"].as_u64().unwrap_or(0);
             let async_q = u64::from(self.snapshot["asyncQuestion"].is_object());
@@ -2181,7 +2175,6 @@ impl NativeChatView {
             self.prune_kept_replies(&before, cx);
             self.sync_dock_ask_modal(cx);
             self.sync_inbox_catch_up(cx);
-            self.flush_catch_up_stop(cx);
             self.sync_inbox_undo_toast(&before, cx);
             self.sync_chat_extension_undo_toast(cx);
             self.sync_announcement();

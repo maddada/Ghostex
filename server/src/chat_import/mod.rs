@@ -138,7 +138,7 @@ impl Candidate {
     }
 }
 
-pub(crate) fn project_key(path: &str) -> String {
+pub fn project_key(path: &str) -> String {
     std::fs::canonicalize(path)
         .map(|path| path.to_string_lossy().into_owned())
         .unwrap_or_else(|_| path.trim_end_matches(['/', '\\']).to_string())

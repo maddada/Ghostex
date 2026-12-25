@@ -31,7 +31,7 @@ use crate::security::Principal;
 
 /// `false` on a create whose session must stay an ordinary one (`--standalone`, or `--lead`,
 /// which links it another way).
-pub(crate) const SUBWORKER_PARAM: &str = "subworker";
+pub const SUBWORKER_PARAM: &str = "subworker";
 
 /// Whether the create may make a subworker: not one that says no, restores a closed session, or
 /// starts something with a place of its own.

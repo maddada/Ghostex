@@ -397,10 +397,6 @@ impl GhostexGpuiApp {
             self.convert_coordinator_to_v2(session_id, cancel, cx);
             return;
         }
-        if action == "inboxCatchUpNext" {
-            self.go_on_inbox_tour(cx);
-            return;
-        }
         if action == "openCoordinatorV2Intro" {
             let busy_note = message
                 .get("busyNote")

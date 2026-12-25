@@ -202,12 +202,17 @@ impl GhostexGpuiApp {
 
     /// Whether `project_id`'s Docs state is kept while another project is on screen: Docs is the
     /// side panel view it was left on, awake (`GpuiProjectViewState::active_view_awake`), or, with
-    /// Keep views loaded on, one of its open views while Docs is awake.
+    /// Keep views loaded on, one of its open views while Docs is awake. Every project's is while
+    /// Flow has a Files pane.
     fn native_docs_parks_project(&self, project_id: &str) -> bool {
         let docs_awake = self
             .project_editor_shell
             .is_mode_awake(TitlebarMode::Manage);
         let keep_views_loaded = self.project_editor_auto_sleep_policy.keep_views_loaded;
+        // Flow's Files pane goes from project to project with the chat the user is in.
+        if self.islands_hold_view(TitlebarMode::Manage) {
+            return true;
+        }
         if self.agents_workspace_project_id.as_deref() == Some(project_id) {
             return docs_awake
                 && (self.active_mode == TitlebarMode::Manage

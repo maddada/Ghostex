@@ -40,7 +40,7 @@ const MAX_HELD: usize = 5;
 /// How much text one session may hold in all: the send that carries them types each one.
 const MAX_HELD_BYTES: usize = 64 * 1024;
 /// `/api/heldWithNext`: lists the held messages, or withdraws some.
-pub(crate) const HELD_WITH_NEXT_ENDPOINT: &str = "/api/heldWithNext";
+pub const HELD_WITH_NEXT_ENDPOINT: &str = "/api/heldWithNext";
 /// The sender card's reason for a held message whose recipient was closed before its next one.
 const CLOSED_WHILE_HELD: &str =
     "Not delivered: the session was closed while this was held for its next message.";

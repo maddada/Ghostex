@@ -49,9 +49,7 @@ impl IslandChat {
         }
         self.shown = shown;
         self.view.update(cx, |view, cx| {
-            if let Some(runtime) = &view.runtime {
-                runtime.set_paused(!shown);
-            }
+            view.set_document_paused(!shown, cx);
             if shown {
                 view.restore_windows_for_shown_pane(cx);
                 cx.notify();
@@ -267,6 +265,7 @@ impl GhostexGpuiApp {
                 self.islands.last_focused = focused.or(self.islands.last_focused);
                 self.islands_focus_moved(cx);
             }
+            self.islands_follow_project(cx);
             self.islands_note_visit(cx);
             self.islands_put_message_box(cx);
             self.flush_asked_of_chats_on_screen(cx);

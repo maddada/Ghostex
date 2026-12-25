@@ -15,6 +15,20 @@ use crate::state::{ChatContext, ChatState};
 /// carry other codes and keep their own cards.
 pub const TRANSIENT_API_ERROR_CODE: &str = "server_error";
 
+/// The code gxserver gives a reply a safety check stopped (server/src/session_chat_decode_claude.rs).
+///
+/// CDXC:SessionChat 2026-12-24 DECISION:
+/// User (Q2705, T3 Code comparison page, "Claude's error shown once, in plain words"): a stopped reply is one card in our words, with the agent's text behind Details. It was the raw text in the chat and once more in a card over the chat box; this card replaces both, and becomes one quiet line once the chat goes on.
+/// SEE-ALSO: questions/gates.rs (hides the `apiRefusal` notice under it).
+pub const REFUSAL_API_ERROR_CODE: &str = "refusal";
+
+const REFUSAL_KIND: &str = "refusal";
+
+/// The card's words, which gxserver also gives a Native chat's notice.
+pub const REFUSAL_TITLE: &str = "A safety check stopped the reply";
+pub const REFUSAL_BODY: &str =
+    "Change your message and send it again. If it is stopped again, start a new chat.";
+
 /// The quick tries gxserver makes before it falls back to its slow schedule; the card counts them.
 const QUICK_TRIES: u64 = 5;
 
@@ -72,6 +86,7 @@ fn kind_body(kind: &str) -> &'static str {
         "lost" => "The connection dropped before the reply finished.",
         "stalled" => "The reply stopped arriving.",
         "overloaded" => "The service is busy right now.",
+        REFUSAL_KIND => REFUSAL_BODY,
         _ => "The service had a problem on its side.",
     }
 }
@@ -82,6 +97,7 @@ fn kind_icon(kind: &str) -> &'static str {
     match kind {
         "offline" | "refused" | "lost" => "wifi-off",
         "stalled" => "clock",
+        REFUSAL_KIND => "shield-alert",
         _ => "server",
     }
 }
@@ -105,14 +121,27 @@ fn is_transient(message: &ChatMessage) -> bool {
         && message.api_error.as_deref() == Some(TRANSIENT_API_ERROR_CODE)
 }
 
+fn is_refusal(message: &ChatMessage) -> bool {
+    message.role == ChatRole::Assistant
+        && message.api_error.as_deref() == Some(REFUSAL_API_ERROR_CODE)
+}
+
+/// A failed row's `(kind, title)`, or `None` for every other row.
+fn failure_of(message: &ChatMessage) -> Option<(&'static str, &'static str)> {
+    if is_refusal(message) {
+        Some((REFUSAL_KIND, REFUSAL_TITLE))
+    } else {
+        is_transient(message).then(|| classify_api_error(&message_text(message)))
+    }
+}
+
 /// The static part of a failed-call row, attached to its projected message as `apiError`, or
 /// `null` for every other row.
 pub fn api_error_presentation(message: &ChatMessage) -> Value {
-    if !is_transient(message) {
+    let Some((kind, title)) = failure_of(message) else {
         return Value::Null;
-    }
+    };
     let detail = message_text(message);
-    let (kind, title) = classify_api_error(&detail);
     json!({ "kind": kind, "title": title, "detail": detail, "icon": kind_icon(kind) })
 }
 
@@ -123,7 +152,7 @@ pub(crate) fn open_failure(messages: &[ChatRow]) -> Option<&ChatMessage> {
         .iter()
         .rev()
         .find(|message| matches!(message.role, ChatRole::User | ChatRole::Assistant))
-        .filter(|message| is_transient(message))
+        .filter(|message| failure_of(message).is_some())
         .map(|message| &**message)
 }
 
@@ -230,26 +259,66 @@ fn retry_status(retry: Option<&Value>, now_ms: i64, context: &ChatContext) -> (V
     }
 }
 
+/// Whether an `agentError` notice tells of the failure the error card already shows: the card
+/// stands for the failure and the notice's raw words are the card's.
+///
+/// CDXC:SessionChat 2026-12-24 WHY: a Native Claude chat that ended on "API Error: Repeated 529 Overloaded errors" drew two cards with opposite advice, "Ghostex keeps retrying" and below it "Try sending again, or pick a different model": the server files a failure that is not a lost connection as `agentError`, which only `streamError` was hidden for. The words are compared because an `agentError` can also be news the failed row does not tell.
+pub fn card_covers_agent_error(state: &ChatState) -> bool {
+    let notice = state.session.terminal_notice.as_ref();
+    let Some(told) = notice
+        .and_then(|notice| notice["details"].as_str())
+        .map(str::trim)
+        .filter(|told| !told.is_empty())
+    else {
+        return false;
+    };
+    let retry = state.session.api_retry.value();
+    let recorded = state
+        .messages
+        .composed
+        .iter()
+        .rev()
+        .find(|message| is_transient(message))
+        .map(|message| message_text(message));
+    let retried = retry
+        .and_then(|retry| retry["errorText"].as_str())
+        .map(|text| text.trim().to_string());
+    card_covers_stream_notice(state)
+        && [recorded, retried]
+            .iter()
+            .flatten()
+            .any(|text| text == told)
+}
+
 /// Whether the error card stands for the session's failure, so the screen's `streamError` notice
 /// about the same failure is not drawn as a second card. That holds from the failure until the
 /// agent really replies: the screen keeps the old error line while a continuation is running, and
 /// gxserver retires the notice itself once a reply arrives.
 pub fn card_covers_stream_notice(state: &ChatState) -> bool {
-    let messages = &state.messages.composed;
-    let unanswered = messages
-        .iter()
-        .rposition(|message| is_transient(message))
-        .is_some_and(|failure| {
-            !messages[failure + 1..]
-                .iter()
-                .any(|message| message.role == ChatRole::Assistant && message.api_error.is_none())
-        });
-    unanswered
+    unanswered(state, is_transient)
         || state.session.api_retry.value().is_some_and(|retry| {
             matches!(retry["status"].as_str(), Some("waiting" | "retrying"))
                 && retry["errorText"]
                     .as_str()
                     .is_some_and(|text| !text.trim().is_empty())
+        })
+}
+
+/// The same for the notice gxserver keeps about a reply a safety check stopped.
+pub fn card_covers_refusal_notice(state: &ChatState) -> bool {
+    unanswered(state, is_refusal)
+}
+
+/// Whether the agent has not replied since the last row `failed` picks.
+fn unanswered(state: &ChatState, failed: impl Fn(&ChatMessage) -> bool) -> bool {
+    let messages = &state.messages.composed;
+    messages
+        .iter()
+        .rposition(|message| failed(message))
+        .is_some_and(|failure| {
+            !messages[failure + 1..]
+                .iter()
+                .any(|message| message.role == ChatRole::Assistant && message.api_error.is_none())
         })
 }
 
@@ -317,7 +386,17 @@ pub fn api_error_card(state: &ChatState, context: &ChatContext) -> Value {
         .value()
         .filter(|retry| retry.is_object());
     let now_ms = context.now_millis();
-    let (message_id, detail) = match open_failure(&state.messages.composed) {
+    let open = open_failure(&state.messages.composed);
+    if let Some(message) = open.filter(|message| is_refusal(message)) {
+        let mut card = api_error_presentation(message);
+        card["messageId"] = json!(message.id);
+        card["tone"] = json!("warning");
+        card["body"] = json!(kind_body(REFUSAL_KIND));
+        card["status"] = Value::Null;
+        card["actions"] = json!([]);
+        return card;
+    }
+    let (message_id, detail) = match open {
         Some(message) => (json!(message.id), message_text(message)),
         None => {
             // Without a row, only a retry gxserver is still running is worth a card.

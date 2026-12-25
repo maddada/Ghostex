@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use crate::protocol::{rpc_error, rpc_success};
 use crate::server::{routed_json, RoutedResponse};
 
-pub(crate) const SECURITY_LOG_ENDPOINT: &str = "/api/securityLog";
+pub const SECURITY_LOG_ENDPOINT: &str = "/api/securityLog";
 const DEFAULT_LIMIT: usize = 100;
 const MAX_LIMIT: usize = 5_000;
 

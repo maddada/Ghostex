@@ -6,7 +6,7 @@
 
 /// The declared purpose of a Live page linked from a Finished card.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum LinkPurpose {
+pub enum LinkPurpose {
     Request,
     ApprovedDesign,
     Preview,
@@ -29,7 +29,7 @@ impl LinkPurpose {
     }
 
     /// The word stored on the page record (`purpose`).
-    pub(crate) fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Request => "request",
             Self::ApprovedDesign => "approved-design",
@@ -61,7 +61,7 @@ impl LinkPurpose {
 
 /// Splits a `--link-purpose "<purpose>=<url>"` value into its purpose and Live page URL, or says
 /// why it cannot be used.
-pub(crate) fn parse_link_purpose_arg(raw: &str) -> Result<(LinkPurpose, String), String> {
+pub fn parse_link_purpose_arg(raw: &str) -> Result<(LinkPurpose, String), String> {
     let Some((word, url)) = raw.split_once('=') else {
         return Err(format!(
             "--link-purpose takes \"<purpose>=<Live page URL>\" (purpose one of: {LINK_PURPOSE_WORDS}); got \"{raw}\"."

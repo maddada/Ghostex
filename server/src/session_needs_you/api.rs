@@ -14,7 +14,7 @@ use crate::domain::{DomainRepository, DomainStateError};
 use crate::security::Principal;
 use crate::server::AppState;
 
-pub(crate) const SESSION_NEEDS_YOU_ENDPOINT: &str = "/api/sessionNeedsYou";
+pub const SESSION_NEEDS_YOU_ENDPOINT: &str = "/api/sessionNeedsYou";
 
 fn text(params: &Map<String, Value>, key: &str) -> String {
     params
@@ -329,6 +329,9 @@ fn item_json(item: &store::NeedsYouItem) -> Value {
     }
     if store::is_reminder(item) {
         value["reminder"] = json!(true);
+    }
+    if item.holds {
+        value["holds"] = json!(true);
     }
     if let Some(window) = item
         .screen_target

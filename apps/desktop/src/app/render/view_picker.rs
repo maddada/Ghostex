@@ -47,6 +47,21 @@ impl ViewPickerGroup {
     }
 }
 
+/// Whether a pane of Flow can show this view.
+///
+/// CDXC:Islands 2026-12-24 WHY:
+/// A view made of a web page is never drawn in a pane: Flow keeps the classic window's pages hidden (`view_page_on_screen`, `browser_awake` in browser_pane.rs), so the pane stayed empty. A website opens in Flow as a page of its own (Cmd+T). The Terminal view draws only its bar there, and its + starts a shell in the classic window's Commands pane; New chat's terminals open in Flow as islands.
+fn draws_in_an_island(mode: TitlebarMode) -> bool {
+    !matches!(
+        mode,
+        TitlebarMode::Source
+            | TitlebarMode::Browser
+            | TitlebarMode::Terminal
+            | TitlebarMode::Work
+            | TitlebarMode::Extension(_)
+    )
+}
+
 /// What a card says under a view's name: the line it shows, and the whole text its hover shows
 /// when that line is only part of it. Built-ins say what the view is for in the product's own
 /// words; a website view shows the first sentence of its catalog description; a custom view says
@@ -129,7 +144,10 @@ impl GhostexGpuiApp {
         scroll: Option<&gpui::ScrollHandle>,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        let modes = self.view_picker_entries();
+        let mut modes = self.view_picker_entries();
+        if island_content.is_some() {
+            modes.retain(|item| draws_in_an_island(item.mode));
+        }
         // CDXC:Workarea 2026-09-22 WHY:
         // The list is sorted by the user's view order, and a built-in that order has never seen
         // (a Terminal view added after the order was saved) sorts to the end, behind the
@@ -298,7 +316,8 @@ impl GhostexGpuiApp {
                 titlebar_svg_icon(mode.tab_icon(), 15.0, titlebar_icon_color()).into_any_element()
             }
         };
-        let shortcut = view_picker_shortcut(mode);
+        // The letters open a view in the classic window's panel only.
+        let shortcut = view_picker_shortcut(mode).filter(|_| island_content.is_none());
         let dashed = mode.is_addon_view();
         let (fill, border, hover) = view_picker_card_colors();
         // A card that can't open says why where its description was, at full strength: only its

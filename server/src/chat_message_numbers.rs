@@ -47,7 +47,7 @@ const SINCE_KEY: &str = "chatMessageNumbersSince";
 const SHOW_PAGES: usize = 400;
 const SHOW_PAGE_ROWS: usize = 200;
 /// `/api/chatMessages`: `ghostex message show` and `list`.
-pub(crate) const CHAT_MESSAGES_ENDPOINT: &str = "/api/chatMessages";
+pub const CHAT_MESSAGES_ENDPOINT: &str = "/api/chatMessages";
 
 static PATHS: OnceLock<GxserverPaths> = OnceLock::new();
 

@@ -752,7 +752,9 @@ pub(super) fn submit_now(
     }
     let interrupt = action.param("interrupt") == Some(&Value::Bool(true));
     let mode = match action.kind {
-        ActionKind::Queue => SubmissionMode::Queue,
+        ActionKind::Queue if !crate::questions::model_switch::is_open(state) => {
+            SubmissionMode::Queue
+        }
         ActionKind::Compact => SubmissionMode::Compact,
         _ if !interrupt
             && action.param("sendNow") != Some(&Value::Bool(true))

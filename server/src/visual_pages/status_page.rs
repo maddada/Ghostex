@@ -11,16 +11,16 @@
 /// What a status page holds. Bullets, "What's left" items and the optional details are Markdown;
 /// the title, eyebrow, lede and chips are plain text.
 #[derive(Debug, Default)]
-pub(crate) struct StatusPage {
-    pub(crate) eyebrow: Option<String>,
-    pub(crate) title: String,
-    pub(crate) lede: Option<String>,
-    pub(crate) chips: Vec<String>,
-    pub(crate) bullets: Vec<String>,
-    pub(crate) left: Vec<String>,
-    pub(crate) details: Option<String>,
+pub struct StatusPage {
+    pub eyebrow: Option<String>,
+    pub title: String,
+    pub lede: Option<String>,
+    pub chips: Vec<String>,
+    pub bullets: Vec<String>,
+    pub left: Vec<String>,
+    pub details: Option<String>,
     /// The `<meta name="generator">` value, when a tool wrote the page.
-    pub(crate) generator: Option<String>,
+    pub generator: Option<String>,
 }
 
 const STATUS_PAGE_STYLE: &str = "  .gx-status-points { margin: 0; padding-left: 20px; }
@@ -35,7 +35,7 @@ const STATUS_PAGE_STYLE: &str = "  .gx-status-points { margin: 0; padding-left: 
 ";
 
 /// The page's HTML: a v2 `<gx-page>` (a status, Mark as read) in the page kit's own classes.
-pub(crate) fn render_status_page(page: &StatusPage) -> String {
+pub fn render_status_page(page: &StatusPage) -> String {
     let mut header = String::from("  <header>\n");
     if let Some(eyebrow) = page.eyebrow.as_deref().filter(|e| !e.trim().is_empty()) {
         header.push_str(&format!(
@@ -127,7 +127,7 @@ fn standalone(line: &str) -> &str {
 
 /// Markdown for one line (a bullet, a lede): links, bold and the like, without the `<p>` around
 /// it. Raw HTML in the text is shown as text.
-pub(crate) fn inline_markdown(text: &str) -> String {
+pub fn inline_markdown(text: &str) -> String {
     let html = block_markdown(text.trim());
     let trimmed = html.trim();
     match trimmed

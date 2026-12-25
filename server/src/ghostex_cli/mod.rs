@@ -1,10 +1,12 @@
-pub(crate) mod account_login;
-mod account_login_codex;
+use gxserver_core::ghostex_cli::*;
+pub use gxserver_core::ghostex_cli::{
+    actions, args, automations, launchers, notify, output, rpc, run_computer_code, selector,
+    sessions, set_exit_code, settings, skills, tailcat_tunnel, usage, web,
+};
 mod accounts;
 mod accounts_hub;
 mod accounts_hub_setup;
 pub mod acp_agents;
-pub mod actions;
 mod agent_cli;
 mod agent_controls;
 mod agent_guide;
@@ -14,30 +16,20 @@ mod agentbox_cli;
 mod agents;
 mod app_restart;
 pub mod app_update;
-pub mod args;
 pub mod attach;
-pub mod automations;
 mod autopilot;
 pub mod board;
 mod box_cli;
 mod broadcast;
 pub mod browser_mcp;
-mod built_in_extensions;
 mod chief;
 mod claude_cloud_cli;
 mod cleanup;
 mod clear_command;
 mod cloud_attach;
 mod cloud_cli;
-mod codex_shell;
 mod compact_command;
-mod computer_code;
-mod computers;
-mod connectors;
-mod connectors_executor;
-mod connectors_mcp;
-mod connectors_servers;
-mod connectors_setup;
+mod computers_command;
 mod coordinator;
 mod debug;
 mod device_checks;
@@ -48,7 +40,6 @@ pub mod extension_panel;
 pub mod extensions;
 mod extensions_builtin;
 mod feedback;
-mod flow_limits;
 pub(crate) mod free_computers;
 mod gbots_api_cli;
 mod gbots_cli;
@@ -73,17 +64,11 @@ mod hookless_activity;
 mod image_peek;
 mod import_chats;
 mod lanes;
-pub mod launchers;
 mod lead;
-mod mcp_stdio;
 mod media;
 mod message;
 mod move_project_folder;
-mod named_files;
 mod needs_you;
-pub mod notify;
-pub mod output;
-mod page;
 pub mod paired_device;
 pub mod picker;
 mod port_web_metadata;
@@ -96,51 +81,26 @@ mod question;
 mod reminders;
 pub mod resources;
 mod role;
-pub mod rpc;
 mod run_in_terminal;
 pub mod saved_prompts;
 mod screen;
 mod secret;
 mod security;
-pub mod selector;
-mod server_links_cli;
-mod session_chat_model;
 mod session_chat_rpc;
-pub(crate) mod session_chat_transcript;
-mod session_groups;
 mod session_links;
-mod session_parking;
-pub mod sessions;
-mod sessions_brief;
-pub mod settings;
-mod settings_hotkeys;
-mod settings_transfer;
-mod show;
 mod shown_command;
 mod side_chats;
-pub mod skills;
-mod spaceo_heal;
 pub mod tailcat;
-pub mod tailcat_tunnel;
 mod task_wait;
 mod team;
 mod team_slack;
 mod theme_cli;
-pub mod usage;
 mod visual;
-#[cfg(unix)]
-pub(crate) use visual::check_output;
-mod visual_choice_mix;
 mod visual_export;
 mod visual_guide;
 mod visual_page_build;
-pub(crate) mod visual_page_check;
-mod visual_page_fill;
-mod visual_page_media;
-pub(crate) use visual_page_media::mp4_needs_conversion;
 mod voice;
 pub mod wait;
-pub mod web;
 mod work;
 mod work_mode;
 mod workspace;
@@ -207,33 +167,6 @@ fn reset_sigpipe() {
 #[cfg(not(unix))]
 fn reset_sigpipe() {}
 
-/// Runs `action` with `SIGPIPE` temporarily ignored on Unix and restores the
-/// previous disposition on drop (including on panic). Use around writes to a
-/// child process's `stdin` pipe that may close early so the caller can handle
-/// `BrokenPipe` and fall through instead of terminating the CLI.
-pub(super) fn with_sigpipe_ignored<T>(action: impl FnOnce() -> T) -> T {
-    #[cfg(unix)]
-    struct Guard(libc::sighandler_t);
-
-    #[cfg(unix)]
-    impl Drop for Guard {
-        fn drop(&mut self) {
-            if self.0 != libc::SIG_ERR {
-                // SAFETY: Restores the signal disposition returned by `libc::signal`.
-                unsafe {
-                    libc::signal(libc::SIGPIPE, self.0);
-                }
-            }
-        }
-    }
-
-    #[cfg(unix)]
-    // SAFETY: Temporarily sets `SIGPIPE` to `SIG_IGN` and saves the prior handler
-    // for `Guard::drop`. Callers run on the CLI's single-threaded paths.
-    let _guard = Guard(unsafe { libc::signal(libc::SIGPIPE, libc::SIG_IGN) });
-    action()
-}
-
 /// CDXC:AgentSandbox 2026-11-18 WHY:
 /// GitHub #669: a Codex whose environment policy hides Ghostex's variables
 /// (`[shell_environment_policy] inherit = "core"`) ran `ghostex needs-you add` and `ghostex secret
@@ -250,107 +183,6 @@ pub(super) fn with_sigpipe_ignored<T>(action: impl FnOnce() -> T) -> T {
 /// SEE-ALSO: server/src/ghostex_cli/rpc.rs `caller_session_from_env`, `read_local_gxserver_auth_token`.
 fn adopt_caller_session_from_process_tree() {
     crate::agent_hooks::adopt_ancestor_session_for_cli();
-}
-
-/// Commands whose own `-h/--help` handling must not be swallowed by the
-/// global help gate.
-const HELP_GATE_EXCLUDED: &[&str] = &[
-    "account-login",
-    "app",
-    "clear-command",
-    "compact-command",
-    "theme",
-    "chief",
-    "cleanup",
-    "role",
-    "security",
-    "agent-guide",
-    "computer-code",
-    "computers",
-    "autopilot",
-    "help",
-    "accounts",
-    "agent-cli",
-    "agent-hooks",
-    "agentbox",
-    "agents",
-    "app-update",
-    "box",
-    "shown-command",
-    "claude-cloud",
-    "gbots",
-    "grokbot",
-    "cloud",
-    "coordinator",
-    "lanes",
-    "lead",
-    "leads",
-    "orchestrator",
-    "automations",
-    "bd",
-    "beads",
-    "board",
-    "browser",
-    "browser-use",
-    "computer-use",
-    "spaceo",
-    "cli",
-    "editor-daemon",
-    "extensions",
-    "feedback",
-    "f",
-    "agents-orchestration",
-    "find",
-    "generate-title",
-    "guide",
-    "manage-beads",
-    "notify",
-    "needs-you",
-    "reminder",
-    "reminders",
-    "messages",
-    "question",
-    "questions",
-    "work",
-    "secret",
-    "secrets",
-    "media",
-    "image",
-    "visual",
-    "h",
-    "history",
-    "move-codex-session",
-    "paired-device-seen",
-    "ports",
-    "resources",
-    "quick-actions",
-    "previous-sessions",
-    "restore-previous-session",
-    "import-chats",
-    "saved-prompts",
-    "acp-agents",
-    "session-chat-rpc",
-    "server",
-    "settings",
-    "tailcat",
-    "tools",
-    "voice",
-    "web",
-];
-
-/// Whether `ghostex <command> [<subcommand>…] --help` only prints help: the gate in [`dispatch`]
-/// does it, or the command was read to look for `--help` before it does anything.
-pub(crate) fn only_prints_help(command: &str) -> bool {
-    const PRINT_THEIR_OWN: &[&str] = &[
-        "agents",
-        "needs-you",
-        "work",
-        "coordinator",
-        "settings",
-        "secret",
-    ];
-    PRINT_THEIR_OWN.contains(&command)
-        || is_known_command(command) && !HELP_GATE_EXCLUDED.contains(&command)
 }
 
 /// The command whose help `-h`/`--help` further along asks for, when that command reads the flag
@@ -388,6 +220,10 @@ fn dispatch(argv: &[String]) -> CliResult<i32> {
     let args: Vec<String> = argv[1..].to_vec();
     if command_name == "-h" || command_name == "--help" {
         println!("{}", usage::usage());
+        return Ok(0);
+    }
+    if matches!(command_name, "version" | "--version" | "-v" | "-V") {
+        println!("ghostex {}", crate::constants::GXSERVER_VERSION);
         return Ok(0);
     }
     // A Linux desktop entry runs this CLI with the link a click opened (CDXC:OsIntegration
@@ -463,286 +299,6 @@ fn dispatch(argv: &[String]) -> CliResult<i32> {
     Ok(exit_code())
 }
 
-/// The Node CLI signals failure by setting process.exitCode inside a few
-/// commands (assert-card, wait-for, failed attach) instead of throwing.
-/// Commands record that here.
-static EXIT_CODE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
-
-/// `gxserver computer-code`, the same command as `ghostex computer-code`.
-pub fn run_computer_code(args: &[String]) -> CliResult<()> {
-    computer_code::run(args)
-}
-
-pub fn set_exit_code(code: i32) {
-    EXIT_CODE.store(code, std::sync::atomic::Ordering::SeqCst);
-}
-
-fn exit_code() -> i32 {
-    EXIT_CODE.load(std::sync::atomic::Ordering::SeqCst)
-}
-
-fn is_known_command(name: &str) -> bool {
-    const NAMES: &[&str] = &[
-        "account-login",
-        "app",
-        "theme",
-        "accounts",
-        "agent-cli",
-        "agent-hooks",
-        "agentbox",
-        "agents",
-        "box",
-        "claude-cloud",
-        "gbots",
-        "grokbot",
-        "cloud",
-        "coordinator",
-        "lanes",
-        "lead",
-        "leads",
-        "orchestrator",
-        "role",
-        "cleanup",
-        "sessions",
-        "s",
-        "list-sessions",
-        "ls",
-        "find",
-        "f",
-        "history",
-        "h",
-        "android-check",
-        "attach",
-        "a",
-        "resume",
-        "r",
-        "kill",
-        "k",
-        "sleep",
-        "hold-sessions-awake",
-        "hold-session-chat-grid",
-        "client-hello",
-        "client-view",
-        "client-error",
-        "wake",
-        "focus",
-        "floating-editor",
-        "fe",
-        "floating-monaco-editor",
-        "fme",
-        "editor-daemon",
-        "extensions",
-        "acp-host",
-        "acp-agents",
-        "acp-child-watch",
-        "prompt-editor",
-        "state",
-        "dump-state",
-        "open",
-        "o",
-        "edit",
-        "e",
-        "terminal",
-        "t",
-        "create-session",
-        "create-agent",
-        "run-agent",
-        "run-command",
-        "run-action",
-        "run-in-terminal",
-        "quick-actions",
-        "click-button",
-        "save-command",
-        "save-agent",
-        "focus-session",
-        "acknowledge-session-attention",
-        "mark-session-unread",
-        "ack-session-attention",
-        "focus-group",
-        "switch-project",
-        "move-project",
-        "add-project",
-        "group-project",
-        "browse-directories",
-        "discover-source-control",
-        "lookup-repository",
-        "clone-repository",
-        "remove-project",
-        "relocate-project",
-        "rename-project",
-        "project-folder",
-        "move-project-folder",
-        "restore-recent-project",
-        "read-sidebar-project-collections",
-        "update-sidebar-project-collections",
-        "read-sidebar-spaces",
-        "update-sidebar-spaces",
-        "read-custom-session-tags",
-        "update-custom-session-tags",
-        "close-session",
-        "restart-session",
-        "fork-session",
-        "bring-back-fork",
-        "reload-session",
-        "rename-session",
-        "request-session-rename",
-        "sleep-session",
-        "tag-session",
-        "session-groups",
-        "create-session-group",
-        "rename-session-group",
-        "delete-session-group",
-        "move-session-to-group",
-        "remove-session-from-group",
-        "session-note",
-        "saved-prompts",
-        "previous-sessions",
-        "restore-previous-session",
-        "import-chats",
-        "paired-device-seen",
-        "pin-session",
-        "park-session",
-        "issues",
-        "work-mode",
-        "workspace",
-        "connectors",
-        "team",
-        "slack",
-        "link-session",
-        "link",
-        "side-chat",
-        "delayed-send",
-        "close-after-done",
-        "send-text",
-        "send-enter",
-        "send-key",
-        "send-message",
-        "message",
-        "msg",
-        "read-text",
-        "read-messages",
-        "read-thread",
-        "search-agent-prompts",
-        "read-agent-prompt-text",
-        "toggle-agent-prompt-favorite",
-        "resolve-agent-prompt-launch",
-        "read-session-chat",
-        "switch-chat-agent",
-        "switch-draft-agent",
-        "move-session-to-project",
-        "send-session-chat-key",
-        "select-session-chat-model",
-        "read-session-chat-skills",
-        "read-session-chat-files",
-        "read-session-files-links",
-        "read-session-details",
-        "send-session-chat-message",
-        "answer-session-chat-prompt",
-        "rewind-session-chat",
-        "interrupt-session-chat",
-        "handoff-session-chat-draft",
-        "read-session-chat-queue",
-        "session-chat-rpc",
-        "queue-session-chat-prompt",
-        "update-session-chat-queued-prompt",
-        "remove-session-chat-queued-prompt",
-        "reorder-session-chat-queue",
-        "send-session-chat-queued-prompt",
-        "set-session-chat-draft",
-        "export-transcript",
-        "count-transcript-turns",
-        "wait-for-text",
-        "rename-command",
-        "clear-command",
-        "compact-command",
-        "set-visible-count",
-        "set-view-mode",
-        "open-browser",
-        "open-browser-pane",
-        "browser",
-        "browser-use",
-        "browser-devtools-mcp",
-        "browser-mcp",
-        "bd",
-        "beads",
-        "board",
-        "server",
-        "tailcat",
-        "app-update",
-        "shown-command",
-        "web",
-        "ports",
-        "resources",
-        "project",
-        "projects",
-        "tools",
-        "computer-code",
-        "changes",
-        "features",
-        "notifications",
-        "open-page",
-        "phones",
-        "spaces",
-        "computers",
-        "chief",
-        "autopilot",
-        "security",
-        "install-browser-skill",
-        "install-browser-mcp-skill",
-        "install-browser-use-skill",
-        "computer-use",
-        "spaceo",
-        "cli",
-        "automations",
-        "install-computer-use-skill",
-        "install-spaceo-skill",
-        "install-cli-skill",
-        "agents-orchestration",
-        "install-agents-orchestration-skill",
-        "manage-beads",
-        "install-manage-beads-skill",
-        "generate-title",
-        "install-generate-title-skill",
-        "move-codex-session",
-        "install-move-codex-session-skill",
-        "docs",
-        "guide",
-        "agent-guide",
-        "agent-sync",
-        "feedback",
-        "notify",
-        "needs-you",
-        "reminder",
-        "reminders",
-        "messages",
-        "question",
-        "questions",
-        "work",
-        "secret",
-        "secrets",
-        "media",
-        "image",
-        "show",
-        "page",
-        "visual",
-        "install-help-skill",
-        "screen",
-        "settings",
-        "broadcast",
-        "toggle-sidebar",
-        "assert-card",
-        "wait-for",
-        "screenshot",
-        "debug",
-        "logs",
-        "hookless-activity",
-        "bundle",
-        "help",
-        "voice",
-    ];
-    NAMES.contains(&name) || automations::is_automation_command(name)
-}
-
 fn run_command(name: &str, args: &[String]) -> CliResult<()> {
     let routed = computers::args_for_session_on_another_computer(name, args);
     let args: &[String] = routed.as_deref().unwrap_or(args);
@@ -781,7 +337,7 @@ fn run_command(name: &str, args: &[String]) -> CliResult<()> {
         "open-page" => agent_controls::open_page(args),
         "phones" => agent_controls::phones(args),
         "spaces" => agent_controls::spaces(args),
-        "computers" => computers::run(args),
+        "computers" => computers_command::run(args),
         "project" => project_status::run(args),
         "projects" => projects::run(args),
         "tools" => ghostex_tools::run(args),

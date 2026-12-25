@@ -53,9 +53,14 @@ pub fn run(args: &[String]) -> Res<i32> {
     }
     let opts = parse_options(args)?;
     let began = Instant::now();
+    let kept_app = kept_app_summary(&opts.start_args);
 
-    // 1. Only committed code, unless asked otherwise.
-    let mut dirty = dirty_build_inputs()?;
+    // 1. Only committed code, unless asked otherwise. A kept app is installed as it is, so this checkout's files don't count.
+    let mut dirty = if kept_app.is_some() {
+        Vec::new()
+    } else {
+        dirty_build_inputs()?
+    };
     if !dirty.is_empty() && !opts.allow_dirty && !opts.dry_run {
         if let Some(wait) = opts.wait {
             println!(
@@ -107,7 +112,11 @@ pub fn run(args: &[String]) -> Res<i32> {
     }
     // Linux: nothing to sign, but the build needs its tools and the app has to open in the desktop session.
     let desktop = if cfg!(target_os = "linux") {
-        let missing = missing_linux_build_tools();
+        let missing = if kept_app.is_some() {
+            Vec::new()
+        } else {
+            missing_linux_build_tools()
+        };
         if !missing.is_empty() {
             println!(
                 "Rebuild refused: the Linux build needs {} on PATH (Arch: `sudo pacman -S {}`; bun from bun.sh, cargo from rustup).",
@@ -168,7 +177,9 @@ pub fn run(args: &[String]) -> Res<i32> {
         start.env("RUSTC_WRAPPER", "");
     }
     let head = git_head_summary();
-    let built = if dirty.is_empty() {
+    let built = if let Some(kept_app) = &kept_app {
+        kept_app.clone()
+    } else if dirty.is_empty() {
         format!("{head} (no uncommitted build inputs)")
     } else {
         format!(
@@ -184,7 +195,14 @@ pub fn run(args: &[String]) -> Res<i32> {
 
     if opts.dry_run {
         println!("Dry run: nothing was built.");
-        println!("Would build: {built}");
+        println!(
+            "Would {}: {built}",
+            if kept_app.is_some() {
+                "install"
+            } else {
+                "build"
+            }
+        );
         if !dirty.is_empty() {
             println!(
                 "Uncommitted build inputs (a real run {}):",
@@ -237,7 +255,15 @@ pub fn run(args: &[String]) -> Res<i32> {
     let app_before = app_pid();
     let head_before = git_head();
     let log_marks = health::LogMarks::now();
-    println!("Rebuilding {built}; log: {}", log_path.display());
+    println!(
+        "{} {built}; log: {}",
+        if kept_app.is_some() {
+            "Installing"
+        } else {
+            "Rebuilding"
+        },
+        log_path.display()
+    );
     let mut code = run_start(&mut start, &log_path, "")?;
     let mut log_text = fs::read_to_string(&log_path).unwrap_or_default();
     let mut retry = None;
@@ -276,7 +302,14 @@ pub fn run(args: &[String]) -> Res<i32> {
             if code == 0 { "; the retry passed" } else { "" }
         );
     }
-    println!("Built: {built}");
+    println!(
+        "{}: {built}",
+        match (&kept_app, code) {
+            (Some(_), 0) => "Installed",
+            (Some(_), _) => "Tried to install",
+            (None, _) => "Built",
+        }
+    );
     if kache.is_none() && cfg!(target_os = "linux") {
         println!("Build cache: {}", describe_build_cache(&kache));
     }
@@ -317,7 +350,11 @@ pub fn run(args: &[String]) -> Res<i32> {
         println!("Health: {}", verdict.line());
         unhealthy = !verdict.healthy();
     }
-    let changed = tree_changed_during_build(&head_before, &dirty);
+    let changed = if kept_app.is_some() {
+        None
+    } else {
+        tree_changed_during_build(&head_before, &dirty)
+    };
     if let Some(changed) = changed {
         println!("Note: {changed}");
     }
@@ -383,6 +420,13 @@ fn parse_options(args: &[String]) -> Res<Options> {
     }
     if !opts.log_dir.is_absolute() {
         opts.log_dir = std::env::current_dir()?.join(&opts.log_dir);
+    }
+    // The start runs from the repository root, so a folder given relative to this shell has to be made absolute here.
+    for arg in &mut opts.start_args {
+        if let Some(folder) = arg.strip_prefix("--install-only=") {
+            let folder = std::env::current_dir()?.join(folder);
+            *arg = format!("--install-only={}", folder.display());
+        }
     }
     Ok(opts)
 }
@@ -736,6 +780,22 @@ fn git_head() -> String {
     )
     .map(|head| head.trim().to_string())
     .unwrap_or_default()
+}
+
+/// The kept app `-- --install-only=<folder>` puts back, named by the commit it was built from instead of this checkout's. Given twice, the last one counts, as in the start.
+fn kept_app_summary(start_args: &[String]) -> Option<String> {
+    let folder = start_args
+        .iter()
+        .rev()
+        .find_map(|arg| arg.strip_prefix("--install-only="))?;
+    let commit = fs::read(Path::new(folder).join("gxserver/build-identity.json"))
+        .ok()
+        .and_then(|text| serde_json::from_slice::<serde_json::Value>(&text).ok())
+        .and_then(|identity| identity["sourceRevision"].as_str().map(str::to_string));
+    Some(match commit {
+        Some(commit) => format!("kept app {commit} from {folder}"),
+        None => format!("kept app from {folder}, which doesn't name its commit"),
+    })
 }
 
 fn git_head_summary() -> String {

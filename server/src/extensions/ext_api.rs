@@ -47,7 +47,7 @@ use crate::server::{routed_json, AppState, RoutedResponse};
 mod coordinator_send;
 
 /// Every route of the scoped extension API starts with this.
-pub(crate) const EXT_API_ROUTE_PREFIX: &str = "/api/ext/v1/";
+pub const EXT_API_ROUTE_PREFIX: &str = "/api/ext/v1/";
 /// A panel document is at most 64 KiB; its envelope fits well within this.
 const BODY_MAX_BYTES: usize = 256 * 1024;
 const KEEPALIVE: Duration = Duration::from_secs(15);

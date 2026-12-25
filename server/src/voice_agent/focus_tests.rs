@@ -771,7 +771,7 @@ fn a_missing_key_on_another_computer_is_said_in_general_words() {
     );
     assert_eq!(
         no_key_message(Provider::Xai, false),
-        "Add your xAI API key in Settings > Voice Agent (Settings > Voice on the phone)."
+        "Add your xAI API key in Settings > Voice Agent."
     );
 }
 

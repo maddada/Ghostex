@@ -19,19 +19,19 @@ mod relay_watch;
 mod scope;
 mod thread_scope;
 
+pub use held_sends::read_known_computers;
 pub(crate) use held_sends::{
-    handle_held_sends_http, read_known_computers, start_held_send_delivery, HELD_SEND_ENDPOINTS,
+    handle_held_sends_http, start_held_send_delivery, HELD_SEND_ENDPOINTS,
 };
-pub(crate) use http::{
-    handle_connected_computers_http, this_computer_name, CONNECTED_COMPUTER_ENDPOINTS,
-};
+pub use http::this_computer_name;
+pub(crate) use http::{handle_connected_computers_http, CONNECTED_COMPUTER_ENDPOINTS};
 pub(crate) use older_link::asks_for_update;
 pub(crate) use peer_listener::set_peer_listener_port;
 #[cfg(test)]
 pub(crate) use registry::issue_grant;
 pub(crate) use registry::{
-    app_connected, authorize_peer_token, find, has_grant, is_platform, is_server_id,
-    issue_server_link_grant, list, owner_issued, register, revoke_grant, unregister,
+    app_connected, authorize_peer_token, find, forget_address, has_grant, is_platform,
+    is_server_id, issue_server_link_grant, list, owner_issued, register, revoke_grant, unregister,
     ConnectedComputer, Direction, PeerAuthorization, Registration, DEFAULT_REGISTRATION_TTL,
 };
 pub(crate) use relay::parse_relay_path;

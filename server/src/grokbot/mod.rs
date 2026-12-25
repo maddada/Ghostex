@@ -21,12 +21,12 @@ mod filter;
 mod store;
 
 pub(crate) use api::{handle, notify_internal, resume_delivery, GROKBOT_ENDPOINT};
-pub(crate) use feature::TURNED_OFF;
+pub use feature::TURNED_OFF;
 
 /// What the user pastes into the Grok Bot bot (`ghostex grokbot instructions`).
-pub(crate) const INSTRUCTIONS: &str = include_str!("instructions.md");
+pub const INSTRUCTIONS: &str = include_str!("instructions.md");
 /// The bot's current command list and rules (`ghostex grokbot brief`).
-pub(crate) const BRIEF: &str = include_str!("brief.md");
+pub const BRIEF: &str = include_str!("brief.md");
 
 /// The line every agent session's launch note gets while Grok Bot is connected (coordinators get
 /// it in their guide too, coordinators/role.rs), for the user's `grokBotSends` choice.

@@ -14,14 +14,14 @@ use ghostex_gx_core::{
 use serde_json::Value;
 
 /// One computer's sidebar and its server id.
-pub(crate) struct ComputerSidebar {
-    pub(crate) server_id: String,
-    pub(crate) snapshot: PresentationSnapshot,
+pub struct ComputerSidebar {
+    pub server_id: String,
+    pub snapshot: PresentationSnapshot,
 }
 
 /// The list of these computers, this one first. `settings` are this computer's, and
 /// `client_storage` is the app's file that says what the user hid in Ghostex Classic.
-pub(crate) fn list_from_sidebars(
+pub fn list_from_sidebars(
     document: &FlowDocument,
     sidebars: Vec<ComputerSidebar>,
     settings: &Value,

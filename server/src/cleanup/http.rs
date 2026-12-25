@@ -14,8 +14,8 @@ use crate::security::{Principal, SessionRole};
 use crate::server::{domain_error_response, routed_json, AppState, RoutedResponse};
 use crate::storage::open_gxserver_database;
 
-pub(crate) const CLEANUP_ENDPOINT: &str = "/api/cleanup";
-pub(crate) const CLEANUP_GRANTS_ENDPOINT: &str = "/api/cleanupGrants";
+pub const CLEANUP_ENDPOINT: &str = "/api/cleanup";
+pub const CLEANUP_GRANTS_ENDPOINT: &str = "/api/cleanupGrants";
 
 pub(crate) async fn handle_cleanup_grants_http(
     state: &Arc<AppState>,

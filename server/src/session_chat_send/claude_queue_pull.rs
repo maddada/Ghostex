@@ -271,23 +271,32 @@ pub(crate) fn remember_claude_sent_pictures(
     }
 }
 
+/// The pictures the newest send of `text` carried beside its words, for a take-back.
+pub(crate) fn sent_pictures(project_id: &str, session_id: &str, text: &str) -> Vec<String> {
+    let key = take_back_key(text);
+    SENT_PICTURES
+        .get()
+        .and_then(|map| {
+            map.lock()
+                .ok()?
+                .get(&format!("{project_id}|{session_id}"))?
+                .iter()
+                .rev()
+                .find(|(sent, _)| *sent == key)
+                .map(|(_, paths)| paths.clone())
+        })
+        .unwrap_or_default()
+}
+
 /// Gives the bare `[Image #N]` markers in a queue row the paths of the pictures that send carried.
 fn restore_sent_pictures(project_id: &str, session_id: &str, message: &str) -> String {
     if strip_bare_image_markers(message).1 == 0 {
         return message.to_string();
     }
-    let key = take_back_key(message);
-    let paths = SENT_PICTURES.get().and_then(|map| {
-        let map = map.lock().ok()?;
-        map.get(&format!("{project_id}|{session_id}"))?
-            .iter()
-            .rev()
-            .find(|(sent, _)| *sent == key)
-            .map(|(_, paths)| paths.clone())
-    });
-    let Some(paths) = paths else {
+    let paths = sent_pictures(project_id, session_id, message);
+    if paths.is_empty() {
         return message.to_string();
-    };
+    }
     let mut paths = paths.into_iter();
     let mut restored = String::with_capacity(message.len());
     let mut rest = message;

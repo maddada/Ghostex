@@ -287,7 +287,9 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 reply,
                 ..
             } => {
-                eprintln!("gxserver rpc: {path} {params}");
+                if path != "/api/cloudBoxes" {
+                    eprintln!("gxserver rpc: {path} {params}");
+                }
                 if settings_machines::forwards_memory(&host_state, &path) {
                     let background = cx.background_executor().clone();
                     cx.spawn(async move |cx| {
@@ -477,7 +479,9 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 reply,
                 ..
             } => {
-                eprintln!("remote gxserver rpc ({machine_id}): {path} {params}");
+                if path != "/api/cloudBoxes" {
+                    eprintln!("remote gxserver rpc ({machine_id}): {path} {params}");
+                }
                 if settings_machines::forwards_memory(&host_state, &path) {
                     let background = cx.background_executor().clone();
                     cx.spawn(async move |cx| {

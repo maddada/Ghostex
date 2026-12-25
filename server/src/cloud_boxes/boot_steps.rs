@@ -538,6 +538,7 @@ pub(super) fn send_images(
 fn box_home(provider: &CloudProviderId) -> &'static str {
     match provider {
         CloudProviderId::Instabox => "/data/home",
+        CloudProviderId::Agent37 => "/home/node",
         CloudProviderId::Local => "/root",
         _ => "/home/user",
     }

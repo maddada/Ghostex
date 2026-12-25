@@ -129,6 +129,20 @@ impl GhostexGpuiApp {
         if !lane.can_start_chat() {
             return;
         }
+        let project = self.gx_store_flow_lane_project(lane);
+        let project = project.or_else(|| self.gx_store_no_project());
+        let chat = FlowNewChat {
+            lane: Some(lane.id.clone()),
+            leads,
+            opens: None,
+        };
+        if let Some(project) = project {
+            self.gx_store_make_flow_chat(project, chat, cx);
+        }
+    }
+
+    /// The project a lane works in.
+    pub(crate) fn gx_store_flow_lane_project(&self, lane: &FlowLane) -> Option<ProjectKey> {
         let projects = flow_lane_projects(self.gx_store.core.presentation(), lane);
         // A lane without a project of its own goes on where its last chat was.
         let last_chat = || {
@@ -143,16 +157,7 @@ impl GhostexGpuiApp {
             Some(lead.row.as_ref()?.key.as_ref()?.project_key())
         };
         let project = projects.into_iter().next();
-        let project = project.or_else(lead).or_else(last_chat);
-        let project = project.or_else(|| self.gx_store_no_project());
-        let chat = FlowNewChat {
-            lane: Some(lane.id.clone()),
-            leads,
-            opens: None,
-        };
-        if let Some(project) = project {
-            self.gx_store_make_flow_chat(project, chat, cx);
-        }
+        project.or_else(lead).or_else(last_chat)
     }
 
     /// New lane: the empty chat of a coordinator in a lane of its own, first in the picked Space, on

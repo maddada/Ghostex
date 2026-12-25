@@ -8,7 +8,7 @@ use super::presence::{now_ms, Use};
 use super::rules::{NewWork, Rule, REASON_MEMORY, REASON_STORAGE};
 
 /// "14:05", with the day when it was not today: "Mon 22:10".
-pub(crate) fn clock(ms: i64) -> String {
+pub fn clock(ms: i64) -> String {
     let Some(at) = Local.timestamp_millis_opt(ms).single() else {
         return "earlier".to_string();
     };
@@ -24,7 +24,7 @@ pub(crate) fn clock(ms: i64) -> String {
 }
 
 /// "44 GB", "2.4 TB", "512 MB".
-pub(crate) fn size(bytes: u64) -> String {
+pub fn size(bytes: u64) -> String {
     let gb = bytes as f64 / (1024.0 * 1024.0 * 1024.0);
     if gb >= 1000.0 {
         format!("{:.1} TB", gb / 1024.0)
@@ -38,7 +38,7 @@ pub(crate) fn size(bytes: u64) -> String {
 }
 
 /// "8 s ago", "now".
-pub(crate) fn age(ms: i64) -> String {
+pub fn age(ms: i64) -> String {
     match ms / 1_000 {
         ..=1 => "now".to_string(),
         seconds @ 2..=89 => format!("{seconds} s ago"),
@@ -120,7 +120,7 @@ pub(super) fn facts(reading: &Value) -> Vec<Value> {
     facts
 }
 
-pub(crate) fn graphics(reading: &Value) -> Vec<(String, Option<u64>, Option<u64>)> {
+pub fn graphics(reading: &Value) -> Vec<(String, Option<u64>, Option<u64>)> {
     reading
         .get("graphics")
         .and_then(Value::as_array)
@@ -136,7 +136,7 @@ pub(crate) fn graphics(reading: &Value) -> Vec<(String, Option<u64>, Option<u64>
         .collect()
 }
 
-pub(crate) fn power(reading: &Value) -> Option<String> {
+pub fn power(reading: &Value) -> Option<String> {
     let battery = reading.get("batteryPercent").and_then(Value::as_u64);
     match (reading.get("pluggedIn").and_then(Value::as_bool), battery) {
         (Some(true), _) => Some("Plugged in".to_string()),

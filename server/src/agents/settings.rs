@@ -14,7 +14,7 @@ pub(crate) const AGENT_SETTINGS_METADATA_KEY: &str = "agents.settings.v1";
 /// moves when only the default agent changes. The desktop app compares it with a level of its own
 /// that it couldn't send (unsent_agent_settings.rs there); a row an older gxserver wrote has none.
 const ACCEPT_ALL_SET_AT_KEY: &str = "agentAcceptAllSetAt";
-pub(crate) const DEFAULT_PROMPT_AGENT_ID: &str = "claude";
+pub const DEFAULT_PROMPT_AGENT_ID: &str = "claude";
 pub(crate) const MAX_DEFAULT_PROMPT_AGENT_ID_LENGTH: usize = 120;
 /*
 CDXC:Drafts 2026-08-20:

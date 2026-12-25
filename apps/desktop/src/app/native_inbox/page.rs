@@ -3,15 +3,19 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use ghostex_gx_core::{InboxList, InboxProject, SessionKey, project_sidebar_icon_data_url};
+use ghostex_gx_core::{
+    InboxList, InboxProject, MachineId, SessionKey, project_sidebar_icon_data_url,
+};
 use gpui::{
     AnyElement, Context, FocusHandle, IntoElement as _, KeyDownEvent, ScrollHandle, Styled as _,
-    WeakEntity, Window, img, px,
+    WeakEntity, Window, img,
 };
 use serde_json::Value;
 use web_time::{Duration, Instant};
 
-use super::parts::letter_tile;
+use super::motion::SplitMotion;
+use super::parts::{at, letter_tile};
+use super::run::RunView;
 use crate::GhostexGpuiApp;
 use crate::app::gx_store::InboxItemRef;
 use crate::app::native_sidebar::images::sidebar_image;
@@ -41,6 +45,11 @@ pub(crate) struct InboxPage {
     /// Where the Projects button and each project's ⋯ were last painted.
     pub(super) projects_button: crate::app::native_sidebar::menus::MenuOwner,
     pub(super) page_bounds: crate::app::native_sidebar::menus::MenuOwner,
+    pub(super) run_view: RunView,
+    pub(super) split: SplitMotion,
+    /// The run's cards and their background (run/deck.rs). Kept between runs, so the next one opens
+    /// on its background at once.
+    pub(super) deck: crate::app::native_chat::card_deck::CatchUpLook,
     /// In Flow, which draws the page's ground itself (islands/inbox.rs).
     pub(crate) in_flow: Option<InFlow>,
 }
@@ -95,6 +104,9 @@ impl InboxPage {
             moved: Instant::now(),
             projects_button: Default::default(),
             page_bounds: Default::default(),
+            run_view: Default::default(),
+            split: Default::default(),
+            deck: Default::default(),
             in_flow: None,
         }
     }
@@ -113,19 +125,24 @@ impl InboxPage {
         p: &ModalPalette,
         cx: &gpui::App,
     ) -> AnyElement {
+        self.tile_of(&project.machine, &project.project_id, &project.name, p, cx)
+    }
+
+    pub(super) fn tile_of(
+        &self,
+        machine: &MachineId,
+        project_id: &str,
+        name: &str,
+        p: &ModalPalette,
+        cx: &gpui::App,
+    ) -> AnyElement {
         let icon = self.app.upgrade().and_then(|app| {
             let presentation = app.read(cx).gx_store.core.presentation();
-            project_sidebar_icon_data_url(
-                presentation.machine(&project.machine)?,
-                &project.project_id,
-            )
+            project_sidebar_icon_data_url(presentation.machine(machine)?, project_id)
         });
         match icon.as_deref().and_then(sidebar_image) {
-            Some(image) => img(image)
-                .size(super::parts::at(16.0))
-                .flex_shrink_0()
-                .into_any_element(),
-            None => letter_tile(&project.name, p).into_any_element(),
+            Some(image) => img(image).size(at(16.0)).flex_shrink_0().into_any_element(),
+            None => letter_tile(name, p).into_any_element(),
         }
     }
 
@@ -204,9 +221,15 @@ impl InboxPage {
     pub(super) fn on_key_down(
         &mut self,
         event: &KeyDownEvent,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(run) = self.run(cx) {
+            if self.on_run_key(&run, event, window, cx) {
+                cx.stop_propagation();
+            }
+            return;
+        }
         if event.keystroke.key != "escape" || event.keystroke.modifiers.modified() {
             return;
         }

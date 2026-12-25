@@ -19,12 +19,12 @@ mod slack_requirements;
 mod work_page;
 
 pub(crate) use cloud_sessions::{record_team_cloud_session, TeamCloudSession};
-pub(crate) use deploy::{deploy_team_functions, DeployOptions};
+pub use deploy::{deploy_team_functions, DeployOptions};
 pub(crate) use flow_steps::*;
-pub(crate) use invite_link::site_url;
+pub use invite_link::site_url;
 pub(crate) use linear_keys::*;
 pub(crate) use operations::*;
 pub(crate) use runtime::{reload_team_sync, spawn_team_sync_task};
-pub(crate) use slack_flow_settings::*;
+pub use slack_flow_settings::*;
 pub(crate) use slack_post::post_slack_working_thread;
 pub(crate) use work_page::*;
