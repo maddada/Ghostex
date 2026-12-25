@@ -1711,6 +1711,16 @@ makes macOS ask once to let "Ghostex Server" read it: that is Ghostex's own
 background service, and Add Project says so before macOS asks. Allow it, or
 your agents can't work in that folder (System Settings > Privacy & Security >
 Files and Folders changes it later).
+To get a project by asking for it, press Ask an agent at the top of Add Project,
+beside Clone a repo, and say which one you want, such as "Get the pricing site".
+The window closes and a chat with your default agent opens on the computer
+picked there. The agent looks at that computer first, then at your other
+connected computers and your GitHub. If the project is only on GitHub, it clones
+it into your projects folder. If it is only on another computer, it asks whether
+to open it there or clone it here. When several fit, or none, it asks you, and it
+never overwrites a folder. Then the project is in the sidebar and the same chat
+goes on inside it, with the work you asked for if you asked for some. For
+agents: `ghostex projects find` and `ghostex projects open`.
 To start a brand-new project, open Add Project and press New project.
 Type the project's name; the rows under it show what happens, and each can be
 changed before you press Enter (or Create): Folder is where the project's

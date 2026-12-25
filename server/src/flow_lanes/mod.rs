@@ -15,6 +15,7 @@ pub(crate) use feature::{flow_on, flow_on_in};
 pub(crate) use gone_chats::{drop_gone_chats, follow_chat_to_computer, follow_restored_chat};
 pub use sidebars::{list_from_sidebars, ComputerSidebar};
 pub(crate) use space::{
-    forget_made_in, space_of_new_session, space_of_session, ChatSpace, MADE_IN_KEY, REBUILDS_PARAM,
+    forget_made_in, is_homeless, space_of_new_session, space_of_session, ChatSpace, MADE_IN_KEY,
+    REBUILDS_PARAM,
 };
 pub(crate) use store::{follow_moved_chats, read_flow_document, write_flow_document};

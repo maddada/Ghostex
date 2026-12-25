@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Ask an agent for a project.** In Add Project, press **Ask an agent** and say which one you want, such as "Get the pricing site". It looks on your computers, then on GitHub, clones it if needed, adds it to the sidebar and goes on with you in it. It asks when it isn't sure and never overwrites a folder.
 - **Tips on a Live page's top bar can be read.** The page hid most of them, such as the one on the (i) beside Ask for changes. In the Inbox and Catch up, tips no longer cover the button beside them.
 - **Files and Changes in Ghostex Flow follow the chat you are in.** They showed the project selected in Ghostex Classic's sidebar. The Project Board and Automate follow it too.
 - **New pane in Ghostex Flow always opens a new pane.** After you quit and opened Ghostex again, it could go to an empty pane you still had, and of two panes with the same view only one came back.

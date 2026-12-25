@@ -368,6 +368,20 @@ pub(super) async fn route_sessions_http(
                 Ok(json!({ "sessions": repository.resource_session_owners(&names)? }))
             },
         ).await,
+        // Ask an agent in Add Project: a chat that gets the project the user describes.
+        crate::project_chat::START_PROJECT_CHAT_ENDPOINT => {
+            let caller = state.clone();
+            handle_domain_http(
+                &state,
+                endpoint.path,
+                request_id,
+                &body_json,
+                move |repository, db, params, _| {
+                    crate::project_chat::start(&caller, db, repository, params)
+                },
+            )
+            .await
+        }
         // Move to project: a chat leaves No project for one of the user's projects.
         "/api/moveSessionToProject" => {
             crate::no_project::handle_move_session_to_project(

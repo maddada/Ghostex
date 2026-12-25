@@ -1,5 +1,7 @@
 //! Move to project: `/api/moveSessionToProject { projectId, sessionId, targetProjectId, stopWorking? }`
-//! takes a chat into another of the user's projects on this computer, as the same chat.
+//! takes a chat into another of the user's projects on this computer, as the same chat. With
+//! `afterTurn: true`, and then `targetServerId?` and `then?`, it goes once its agent is done
+//! (after_turn.rs).
 //!
 //! CDXC:Projects 2026-12-23 DECISION:
 //! User (Q2396 `replace all`, Q2397 `all at once`), of moving a chat to another project: "i want switching between agents or handing over to be in the same chat". The same chat moves, from any project of theirs and with any agent: its row, title, history, draft, queue, notes and side chats go along, with a line where it moved. Supersedes the new chat a drag started with its "Close source session" switch (2026-10-31), and the handover to a second chat for agents that can't resume from another folder (2026-11-27, Q5284). Kept from 2026-11-27 (Q5262): its files stay where they are.
@@ -11,6 +13,7 @@ use std::sync::Arc;
 use axum::http::StatusCode;
 use serde_json::{json, Map, Value};
 
+use super::after_turn;
 use super::upgrade::{rekey_rows, session_id_taken};
 use crate::domain::{read_domain_rpc_params, DomainRepository, DomainStateError};
 use crate::protocol::rpc_success;
@@ -170,6 +173,17 @@ async fn move_session(
     // A client that asks its person first says what they answered. One from before that sends
     // nothing, and the move stops the agent as it always did.
     let ask_first = params.get("stopWorking").and_then(Value::as_bool) == Some(false);
+    let is_set = |key: &str| params.get(key).and_then(Value::as_bool) == Some(true);
+    let (after_turn, take_along) = (is_set("afterTurn"), is_set("takeAlong"));
+    if after_turn || take_along {
+        let worker = state.clone();
+        return tokio::task::spawn_blocking(move || match take_along {
+            true => after_turn::take_along(&worker, &session_of(&worker, &params)?),
+            false => goes_after_turn(&worker, &params),
+        })
+        .await
+        .map_err(internal)?;
+    }
     let worker = state.clone();
     let plan = tokio::task::spawn_blocking(move || plan(&worker, &params))
         .await
@@ -222,6 +236,38 @@ async fn move_session(
         "session": moved,
         "ref": format!("{}:{project_id}:{session_id}", state.metadata.server_id),
     }))
+}
+
+fn session_of(state: &AppState, params: &Map<String, Value>) -> Result<Value, DomainStateError> {
+    let db = open_gxserver_database(&state.paths).map_err(internal)?;
+    DomainRepository::new(&db, &state.metadata.server_id)
+        .get_session(
+            &required(params, "projectId")?,
+            &required(params, "sessionId")?,
+        )?
+        .ok_or_else(|| DomainStateError::not_found("That chat no longer exists."))
+}
+
+fn goes_after_turn(
+    state: &AppState,
+    params: &Map<String, Value>,
+) -> Result<Value, DomainStateError> {
+    let then = params.get("then").and_then(Value::as_str);
+    let own_id = &state.metadata.server_id;
+    let elsewhere = params.get("targetServerId").and_then(Value::as_str);
+    let Some(server_id) = elsewhere.filter(|server_id| server_id != own_id) else {
+        // Everything that could keep the chat here is said now, while its agent can still tell.
+        let plan = plan(state, params)?;
+        let target = text(&plan.target, "projectId");
+        return after_turn::goes_after_turn(state, &plan.session, own_id, &target, then);
+    };
+    let session = session_of(state, params)?;
+    let db = open_gxserver_database(&state.paths).map_err(internal)?;
+    if let Some(reason) = crate::joined_chat::switch::kept_apart(&db, &session) {
+        return Err(DomainStateError::bad_request(reason));
+    }
+    let target = required(params, "targetProjectId")?;
+    after_turn::goes_after_turn(state, &session, server_id, &target, then)
 }
 
 /// The chat goes to the project; whether its agent starts a new conversation there.
@@ -285,6 +331,7 @@ fn move_in_place(state: &AppState, plan: &Plan) -> Result<(Value, bool), DomainS
                 runtime = crate::joined_chat::switch::with_runtime(runtime, placed.runtime.clone());
             }
             runtime.insert(MOVED_FROM_NO_PROJECT_KEY.to_string(), moved_from.clone());
+            runtime.remove(after_turn::GOES_TO_KEY);
             if index > 0 {
                 runtime.insert(
                     crate::side_chats::PARENT_KEY.to_string(),
@@ -310,9 +357,12 @@ fn move_in_place(state: &AppState, plan: &Plan) -> Result<(Value, bool), DomainS
         for id in [&plan.project_id, &target_id] {
             crate::server::queue_project_change(events, &repository, id)?;
         }
-        for (old, new) in &moves {
-            crate::server::queue_session_change(events, &repository, &plan.project_id, old)?;
+        // The new row first: an app that shows this chat looks for it as soon as the old row goes.
+        for (_, new) in &moves {
             crate::server::queue_session_change(events, &repository, &target_id, new)?;
+        }
+        for (old, _) in &moves {
+            crate::server::queue_session_change(events, &repository, &plan.project_id, old)?;
         }
         let moved = repository
             .get_session(&target_id, &new_session_id)?

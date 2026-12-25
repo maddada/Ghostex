@@ -1183,6 +1183,14 @@ pub struct PresentationSuggestedLink {
     pub branch: Option<String>,
 }
 
+/// Where a chat waits to be carried to.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SessionGoesTo {
+    pub server_id: String,
+    pub project_id: String,
+}
+
 /// One session row. Unique only together with `project_id`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1229,6 +1237,10 @@ pub struct PresentationSession {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub moved_from_refs: Vec<String>,
+    /// Another computer's project an app has to carry this chat to (server/src/no_project/
+    /// after_turn.rs). Absent from older gxservers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goes_to: Option<SessionGoesTo>,
 
     // Lifecycle and activity.
     pub lifecycle_state: LifecycleState,

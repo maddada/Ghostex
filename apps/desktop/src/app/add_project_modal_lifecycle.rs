@@ -172,6 +172,9 @@ impl GhostexGpuiApp {
                     (machine_id != GPUI_ADD_PROJECT_DIALOG_LOCAL_MACHINE_ID).then_some(machine_id);
                 self.gx_store_open_shown_command_terminal(machine_id, command_id, None, cx);
             }
+            AddProjectModalCommand::AskAgent { machine_id, text } => {
+                self.ask_agent_for_project(machine_id, text, cx);
+            }
             AddProjectModalCommand::Close => {
                 self.release_native_app_modal_window(kind, cx);
             }

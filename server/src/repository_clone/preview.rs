@@ -12,7 +12,10 @@ and an existing empty directory is cloned into directly. An existing non-empty
 directory (`~/projects/`) is the selected parent, so the repository name is
 appended and Git creates `~/projects/my-app`. The resolved path is then split
 into the parent Git runs in and the leaf folder it creates; missing parent
-chains are created by the job immediately before Git runs.
+chains are created by the job immediately before Git runs. With `newFolder` the
+path is the clone's own folder and never a parent, so one that holds anything
+blocks the clone (an agent told to clone into `~/projects/my-app` must not end
+up in `~/projects/my-app/my-app`).
 
 The older `parentPath` + `destinationFolderName` shape is unchanged, including
 its stricter rule that ANY existing destination blocks the clone; the Clone
@@ -44,7 +47,9 @@ pub(super) fn preview_repository_clone(
             Some(input) => {
                 let requested_path = normalize_absolute_path(Some(input), "destinationPath")?;
                 let requested_destination = read_destination_status(&requested_path)?;
-                let destination_path = if requested_destination.exists
+                let own_folder = params.get("newFolder").and_then(Value::as_bool) == Some(true);
+                let destination_path = if !own_folder
+                    && requested_destination.exists
                     && requested_destination.kind.as_deref() == Some("directory")
                     && requested_destination.is_empty == Some(false)
                 {

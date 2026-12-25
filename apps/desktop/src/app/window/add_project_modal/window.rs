@@ -14,7 +14,7 @@ use gpui::{
     App, AppContext as _, Bounds, Context, Entity, FocusHandle, Pixels, ScrollHandle, Subscription,
     Window,
 };
-use gpui_component::input::{InputEvent, InputState};
+use gpui_component::input::{InputEvent, InputState, TextareaState};
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -54,6 +54,9 @@ pub(crate) enum AddProjectModalCommand {
         machine_id: String,
         command_id: String,
     },
+    /// Ask was pressed in Ask an agent: the app starts the chat on `machine_id`, closes the dialog
+    /// and shows the chat, or says why not ([`GpuiAddProjectModalWindow::ask_failed`]).
+    AskAgent { machine_id: String, text: String },
     /// The dialog removed its own window (Escape, or a project was added).
     Close,
 }
@@ -83,9 +86,10 @@ impl AddProjectModalConfig {
     pub(crate) const SLOW_OPERATION_NOTICE: Duration = Duration::from_millis(8000);
 }
 
-/// The panel over the preview: Clone a repo, New project, or one of the form's lists.
+/// The panel over the preview: Clone a repo, Ask an agent, New project, or one of the form's lists.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Sheet {
+    AskAgent,
     Clone,
     NewProject,
     NewProjectPick(NewProjectField),
@@ -120,6 +124,7 @@ impl CloneOptions {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Busy {
     Add,
+    Ask,
     Clone,
     CreateFolder,
     Lookup,
@@ -130,6 +135,7 @@ pub(super) const ICON_ALERT: &str = "modals/add-project/alert-triangle.svg";
 pub(super) const ICON_ARROW_LEFT: &str = "modals/add-project/arrow-left.svg";
 pub(super) const ICON_ARROW_RIGHT: &str = "titlebar/arrow-right.svg";
 pub(super) const ICON_ARROW_UP: &str = "titlebar/arrow-up.svg";
+pub(super) const ICON_ASK: &str = "titlebar/message-circle.svg";
 pub(super) const ICON_CHECK: &str = "modals/add-project/check.svg";
 pub(super) const ICON_CHEVRON_DOWN: &str = "titlebar/chevron-down.svg";
 pub(super) const ICON_CHEVRON_RIGHT: &str = "titlebar/chevron-right.svg";
@@ -345,6 +351,7 @@ pub(crate) struct GpuiAddProjectModalWindow {
     pub(super) folder_name_input: Entity<InputState>,
     pub(super) repo_input: Entity<InputState>,
     pub(super) project_name_input: Entity<InputState>,
+    pub(super) ask_input: Entity<TextareaState>,
     pub(super) sidebar_scroll: ScrollHandle,
     pub(super) open_column_scroll: ScrollHandle,
     pub(super) sheet_scroll: ScrollHandle,
@@ -416,6 +423,7 @@ impl GpuiAddProjectModalWindow {
         let folder_name_input = text_input(window, cx, "Folder name", muted);
         let repo_input = text_input(window, cx, "Repository, URL, or clone command", muted);
         let project_name_input = text_input(window, cx, "Project name", muted);
+        let ask_input = super::ask_agent::ask_input(window, cx, muted);
         let on_change =
             |input: &Entity<InputState>,
              window: &mut Window,
@@ -557,6 +565,7 @@ impl GpuiAddProjectModalWindow {
             folder_name_input,
             repo_input,
             project_name_input,
+            ask_input,
             sidebar_scroll: ScrollHandle::new(),
             open_column_scroll: ScrollHandle::new(),
             sheet_scroll: ScrollHandle::new(),
