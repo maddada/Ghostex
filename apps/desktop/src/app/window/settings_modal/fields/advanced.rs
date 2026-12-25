@@ -176,15 +176,18 @@ pub(crate) fn settings_fold_row<V: SettingsPage>(
         }
     };
     framed
-        .child(settings_icon(
-            if open {
-                icon::CHEVRON_DOWN
-            } else {
-                icon::CHEVRON_RIGHT
-            },
-            16.0,
-            p.muted,
-        ))
+        .child(
+            settings_icon(
+                if open {
+                    icon::CHEVRON_DOWN
+                } else {
+                    icon::CHEVRON_RIGHT
+                },
+                16.0,
+                p.muted,
+            )
+            .flex_shrink_0(),
+        )
         .child(
             div()
                 .min_w_0()

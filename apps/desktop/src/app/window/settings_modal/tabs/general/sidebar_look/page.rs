@@ -807,6 +807,7 @@ fn preview_column(
     v_flex()
         .flex_shrink_0()
         .w(px(WIDTH))
+        .max_w_full()
         .gap(px(10.0))
         .child(preview(&g.p, &state, height, cx))
         .child(div().px(px(4.0)).child(caption))

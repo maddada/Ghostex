@@ -685,6 +685,7 @@ impl BackgroundModelTab {
                 });
 
                 let control = h_flex()
+                    .max_w_full()
                     .flex_wrap()
                     .justify_end()
                     .items_center()
@@ -720,6 +721,7 @@ impl BackgroundModelTab {
                 }
 
                 let control = h_flex()
+                    .max_w_full()
                     .flex_wrap()
                     .justify_end()
                     .items_center()

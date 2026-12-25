@@ -580,6 +580,7 @@ impl MacPermissionsTab {
         let end = h_flex()
             .flex_shrink_0()
             .items_center()
+            .py(px(8.0))
             .gap(px(14.0))
             .when(walking.is_some(), |end| {
                 end.child(spinner(p, &format!("mac-permission-{}", id.id()), 15.0))
@@ -732,7 +733,7 @@ impl MacPermissionsTab {
                     .into_iter()
                     .map(|list| pair(p, list, id.listed_as(), false)),
             )
-            .children(show.map(|show| div().pt(px(3.0)).flex().child(show)))
+            .children(show.map(|show| div().max_w_full().pt(px(3.0)).flex().child(show)))
             .into_any_element()
     }
 

@@ -209,12 +209,17 @@ impl ExtensionsTab {
             .py(px(12.0))
             .items_center()
             .justify_between()
-            .gap(px(16.0))
+            // A switch keeps its place beside the text; a wider control goes under it.
+            .when(control.toggle.is_none(), |row| row.flex_wrap())
+            .gap_x(px(16.0))
+            .gap_y(px(8.0))
             .when_some(control.toggle, |row, press| {
                 row.switch_row_press(switch_row_wash(p.foreground), false, press)
             })
             .child(
                 h_flex()
+                    .flex_1()
+                    .flex_basis(px(150.0))
                     .min_w_0()
                     .items_start()
                     .gap(px(10.0))

@@ -226,6 +226,7 @@ impl WorkspacesTab {
                 RowSpec::new("GitHub Projects").description(description),
                 None,
                 h_flex()
+                    .max_w_full()
                     .flex_wrap()
                     .gap(px(12.0))
                     .items_center()
