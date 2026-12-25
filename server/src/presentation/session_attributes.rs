@@ -53,6 +53,7 @@ pub(crate) fn project_session_title(session: &Value) -> Map<String, Value> {
     } else {
         session_title_source(session, &title)
     };
+    let is_placeholder = title_source == "placeholder";
     let agent_id = string_field(session, "agentId");
     let mut primary_candidate = session_card_primary_title(&title, agent_id.as_deref());
     if title_source == "placeholder" && crate::agents::provisional_fork_title(session).is_none() {
@@ -101,6 +102,11 @@ pub(crate) fn project_session_title(session: &Value) -> Map<String, Value> {
     output.insert("title".to_string(), Value::String(title));
     output.insert("titleSource".to_string(), Value::String(title_source));
     insert_optional_string(&mut output, "trustedResumeTitle", trusted_resume_title);
+    if is_placeholder {
+        if let Some(words) = crate::agents::first_prompt_display_title(session) {
+            show_message_words_as_title(&mut output, words);
+        }
+    }
     if let Some((failed_title, failed_at)) = failed_session_rename(session) {
         output.insert("renameFailedTitle".to_string(), Value::String(failed_title));
         output.insert("renameFailedAt".to_string(), Value::String(failed_at));

@@ -137,14 +137,18 @@ impl GhostexGpuiApp {
         else {
             return;
         };
+        // CDXC:Languages 2026-12-25 DECISION: User picked "Translate the two messages. In all ten languages. The command line stays English." (fix list, 25 Dec), for this message and the Automations one in gx_store/web_commands.rs.
         if !opens_in_browser(kind) {
             self.dispatch_gpui_workspace_action_toast(
                 "info",
-                &format!(
-                    "{} is not available in the browser",
-                    kind.window_title().trim_start_matches("Ghostex ")
+                &ghostex_i18n::tr_args(
+                    "{name} is not available in the browser",
+                    &[(
+                        "name",
+                        ghostex_i18n::tr(kind.window_title().trim_start_matches("Ghostex ")),
+                    )],
                 ),
-                "Open this from the Ghostex app.",
+                ghostex_i18n::tr("Open this from the Ghostex app."),
                 cx,
             );
             return;

@@ -2221,7 +2221,8 @@ syncs those names without running a first-prompt title job or blocking terminal
 input. If Claude or Codex has not named a session about a minute after a
 prompt, Ghostex names it in the background with the Background model,
 without blocking typing, and the agent's own name replaces it if the agent names
-the session later.
+the session later. Until a made name comes, the session is named after the words you sent.
+`ghostex rename <session> <title>` renames any session, by its alias, id or title.
 Pi uses the Background model for first-prompt names, and so does OMP in Native
 chat. In a terminal, OMP names its own sessions once a prompt says enough to name,
 and Ghostex syncs that name; renaming
@@ -12630,7 +12631,7 @@ for every part (struck through when it is off), and pointing at an area lights
 it in the preview. Custom on an area opens the exact switches its levels set,
 right there; flipping one is tried on the preview too, and an area whose
 switches match no level says Custom. Every switch also stays on its own
-Settings page.
+Settings page. In the browser the page shows only what is set; change it in the Ghostex app.
 On the computer, the level you pick for the whole app is saved (`experienceLevel`).
 Advanced also shows every Settings page's Power User Flags, the rarely needed rows
 each page keeps together in a collapsed section at its bottom. Chill or Regular hide
