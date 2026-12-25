@@ -137,9 +137,10 @@ impl InboxList {
         self.shown().map(|project| project.unread).sum()
     }
 
-    pub fn can_catch_up(&self) -> bool {
-        self.shown()
-            .any(|project| project.rows().any(|row| row["kind"] != "savedAnswer"))
+    /// How much the main Catch up goes through: everything but what is finished, which has one of
+    /// its own.
+    pub fn to_catch_up(&self) -> usize {
+        self.pings() + self.review() + self.suggestions().len()
     }
 
     pub fn pings(&self) -> usize {

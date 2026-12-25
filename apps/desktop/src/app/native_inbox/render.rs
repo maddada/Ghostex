@@ -2,7 +2,7 @@
 //! rows, and the foot with what is snoozed or muted. An answer's Undo sits over the foot of the
 //! page while it can still be taken back.
 
-use ghostex_gx_core::{InboxProject, InboxRunPhase};
+use ghostex_gx_core::{InboxProject, InboxRunKind, InboxRunPhase};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -15,7 +15,8 @@ use super::menus::{PROJECTS_MENU, all_menu, project_menu, projects_menu};
 use super::motion::{Rows, Side, SplitFrame, finished_name, head_name};
 use super::page::{InboxPage, session_of};
 use super::parts::{
-    ROW_TEXT, at, icon_at, icon_button, small_button, suggestions_tile, urgent_tile,
+    LOOK_AT_FINISHED, ROW_TEXT, at, finished_to_see, icon_at, icon_button, small_button,
+    suggestions_tile, urgent_tile,
 };
 use super::rows::text;
 use crate::app::element::count_badge;
@@ -94,7 +95,11 @@ impl InboxPage {
             )
             .when(
                 matches!(run, Some(InboxRunPhase::Start | InboxRunPhase::Item)),
-                |bar| bar.child(div().opacity(shown).child(self.run_stop(p, cx))),
+                |bar| {
+                    let clear = (self.run(cx)).and_then(|run| self.run_clear(&run, p, cx));
+                    bar.children(clear)
+                        .child(div().opacity(shown).child(self.run_stop(p, cx)))
+                },
             )
             .children(
                 Some(all_menu(&list))
@@ -120,7 +125,7 @@ impl InboxPage {
                             ))
                     }),
             )
-            .when(!going && list.can_catch_up(), |bar| {
+            .when(!going && list.to_catch_up() > 0, |bar| {
                 bar.child(
                     small_button(
                         "inbox-catch-up-all",
@@ -131,7 +136,9 @@ impl InboxPage {
                     )
                     .opacity(shown)
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.with_app(cx, |app, cx| app.start_inbox_run(cx));
+                        this.with_app(cx, |app, cx| {
+                            app.start_inbox_run(InboxRunKind::Main, None, cx)
+                        });
                     })),
                 )
             })
@@ -332,6 +339,7 @@ impl InboxPage {
         }
         if !project.finished.is_empty() {
             let name = finished_name(&key);
+            let (within, clear) = (key.clone(), key.clone());
             column = column.child(
                 place.row(
                     name,
@@ -346,6 +354,34 @@ impl InboxPage {
                         None,
                         unfolded,
                     )
+                    .child(div().flex_1())
+                    .child(
+                        icon_button(
+                            SharedString::from(format!("inbox-finished-catch-up-{key}")),
+                            "titlebar/player-play.svg",
+                            "Go through what finished",
+                            p,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            let within = Some(within.clone());
+                            this.with_app(cx, move |app, cx| {
+                                app.start_inbox_run(InboxRunKind::Finished, within, cx)
+                            });
+                        })),
+                    )
+                    .when(can_sweep(project, InboxSweep::ClearFinished), |line| {
+                        let id = SharedString::from(format!("inbox-finished-clear-{key}"));
+                        line.child(small_button(id, None, "Clear all", false, p).on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                let project = Some(clear.clone());
+                                this.with_app(cx, move |app, cx| {
+                                    app.gx_store_sweep_inbox(InboxSweep::ClearFinished, project, cx)
+                                });
+                            }),
+                        ))
+                    })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if !this.finished.remove(&finished_key) {
                             this.finished.insert(finished_key.clone());
@@ -794,6 +830,51 @@ fn render_empty(loaded: bool, p: &ModalPalette) -> AnyElement {
 }
 
 impl InboxPage {
+    fn render_only_finished(
+        &self,
+        count: usize,
+        p: &ModalPalette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        h_flex()
+            .w_full()
+            .py(at(10.0))
+            .px(at(6.0))
+            .gap(at(9.0))
+            .border_b_1()
+            .border_color(hsla(p.hairline))
+            .text_size(at(ROW_TEXT))
+            .child(
+                div()
+                    .text_color(hsla(p.foreground))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child("All caught up"),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(hsla(p.muted))
+                    .child(finished_to_see(count)),
+            )
+            .child(
+                small_button(
+                    "inbox-only-finished",
+                    Some("titlebar/player-play.svg"),
+                    LOOK_AT_FINISHED,
+                    false,
+                    p,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.with_app(cx, |app, cx| {
+                        app.start_inbox_run(InboxRunKind::Finished, None, cx)
+                    });
+                })),
+            )
+            .into_any_element()
+    }
+
     /// The list that has the page to itself, laid out for the whole page also while less of it
     /// shows.
     fn render_alone(
@@ -827,6 +908,10 @@ impl InboxPage {
                     .child(icon_at("titlebar/device-desktop.svg", 15.0, p.muted))
                     .child(div().min_w_0().child(masked_string(line))),
             );
+        }
+        // With nothing else left, the one that goes through what finished is offered on top.
+        if list.to_catch_up() == 0 && list.finished() > 0 {
+            column = column.child(self.render_only_finished(list.finished(), p, cx));
         }
         let foot = (self.render_foot(p, cx)).map(|foot| place.row("foot", (0.0, 0.0), foot));
         let urgent = list.urgent();

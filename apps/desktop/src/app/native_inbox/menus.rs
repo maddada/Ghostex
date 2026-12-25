@@ -433,7 +433,7 @@ impl GhostexGpuiApp {
                     _ => InboxMark::NotNeeded,
                 };
                 self.inbox_run_answer(
-                    &InboxStepId::One(text(command, "key").to_string()),
+                    &InboxStepId(text(command, "key").to_string()),
                     mark,
                     text(command, "words"),
                     command["command"].clone(),

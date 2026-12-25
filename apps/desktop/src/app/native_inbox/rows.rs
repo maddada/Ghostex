@@ -219,7 +219,7 @@ impl InboxPage {
                                 crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)
                             })
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                let id = InboxStepId::One(open_key.clone());
+                                let id = InboxStepId(open_key.clone());
                                 this.with_app(cx, move |app, cx| app.open_in_inbox_run(id, cx));
                             })),
                     )
@@ -498,7 +498,7 @@ impl InboxPage {
             return vec![
                 small_button(id("secret"), None, "Enter secret", false, p)
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        let id = InboxStepId::One(open_key.clone());
+                        let id = InboxStepId(open_key.clone());
                         this.with_app(cx, move |app, cx| app.open_in_inbox_run(id, cx));
                     }))
                     .into_any_element(),

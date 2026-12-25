@@ -158,6 +158,42 @@ impl NativeChatView {
             .into_any_element()
     }
 
+    /// ▶ on the Finished header: the Catch up through what finished alone.
+    pub(super) fn finished_catch_up_button(
+        &self,
+        value: &Value,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let s = p.scale;
+        let command = value["command"].clone();
+        let label = text(value, "label");
+        div()
+            .id("work-dock-catch-up-finished")
+            .role(gpui::Role::Button)
+            .aria_label(label.clone())
+            .flex_shrink_0()
+            .size(px(22.0 * s))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(6.0 * s))
+            .chat_cursor_pointer()
+            .hover(|style| style.bg(p.foreground.opacity(0.08)))
+            .child(
+                svg()
+                    .path(PLAY_ICON)
+                    .size(px(12.0 * s))
+                    .text_color(p.card_muted),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.invoke(command.clone(), cx);
+            }))
+            .with_tip(&label)
+            .into_any_element()
+    }
+
     /// The Live page the run shows now: the status's page, or the ask's when the ask is a page;
     /// empty for anything else.
     fn catch_up_page_url(value: &Value) -> String {
@@ -179,12 +215,11 @@ impl NativeChatView {
             self.hide_catch_up_page(cx);
         }
         // The end closes by itself after a while.
-        let by_itself = (phase == "end").then(|| {
-            (
-                value["end"]["closeAfterMs"].as_u64().unwrap_or(2_000),
-                value["end"]["back"]["command"].clone(),
-            )
-        });
+        // One that offers what finished stays until the reader picks.
+        let by_itself = (phase == "end")
+            .then(|| value["end"]["closeAfterMs"].as_u64())
+            .flatten()
+            .map(|after| (after, value["end"]["back"]["command"].clone()));
         if by_itself.is_none() {
             self.board.catch_up_closing = false;
         }
@@ -354,7 +389,10 @@ impl NativeChatView {
                 return true;
             }
             ("pause", "enter") => value["pause"]["go"]["command"].clone(),
-            ("end", "enter") => value["end"]["back"]["command"].clone(),
+            ("end", "enter") => match &value["end"]["next"] {
+                next if next.is_object() => next["command"].clone(),
+                _ => value["end"]["back"]["command"].clone(),
+            },
             _ => Value::Null,
         };
         if command.is_null() {
@@ -574,6 +612,7 @@ impl NativeChatView {
                 other => other.to_string(),
             },
             !page_url.is_empty(),
+            true,
             cx,
         );
         let mut foot = None;
@@ -891,8 +930,8 @@ impl NativeChatView {
         self.catch_up_page_card(page, live, has_list, p, cx)
     }
 
-    /// Between the statuses and the asks: what was read and kept and how many asks wait; Go to
-    /// the asks and Stop here are in the bar.
+    /// The end of the list with things still waiting above: what was done and what waits. Start from
+    /// the top and Stop here are in the bar.
     fn catch_up_pause(&self, pause: &Value, p: &ChatAppearance) -> AnyElement {
         centered(
             done_column(&text(pause, "title"), &pause["chips"], p)
@@ -965,6 +1004,10 @@ impl NativeChatView {
                 })
                 .when(!note.is_empty(), |column| {
                     column.child(div().text_color(p.prose).child(note))
+                })
+                .when(end["next"].is_object(), |column| {
+                    let line = text(&end["next"], "line");
+                    column.child(div().text_color(p.foreground).child(line))
                 }),
         )
     }

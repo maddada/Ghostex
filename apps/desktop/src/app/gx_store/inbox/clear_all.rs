@@ -3,6 +3,12 @@
 //! for answers to chats that were deleted. Every one takes its rows away behind one Undo
 //! (`take_many.rs`). Which ones a place offers is `offered`, so the whole Inbox and a project read
 //! the same everywhere.
+//!
+//! CDXC:Inbox 2026-12-26 DECISION:
+//! User (W1063), of what a section can do at once and of answers to chats that are gone: the buttons
+//! stay "shown", "the same everywhere", and an answer that was never sent may be "remove"d. The ⋯
+//! rows have icons, and what each does stands in its name alone. Supersedes the 2026-12-25 rule that
+//! such an answer could only be shown and copied.
 //! SEE-ALSO: the phone's src/inbox/clearAll.ts and src/inbox/dismissAll.ts.
 
 use ghostex_gx_chat_core::extras::inbox_dismiss_all::{PressCount, stays};
@@ -115,7 +121,9 @@ impl InboxSweep {
                 "{count} {} {were} not marked as read",
                 of("suggestion", "suggestions")
             ),
-            Self::RemoveAnswers => format!("{count} {} {were} not removed", of("answer", "answers")),
+            Self::RemoveAnswers => {
+                format!("{count} {} {were} not removed", of("answer", "answers"))
+            }
         }
     }
 }

@@ -224,12 +224,15 @@ impl NativeChatView {
         if dock["catchUp"].is_object() {
             return true;
         }
-        let button = &dock["catchUpButton"]["command"];
-        let command = if button.is_object() {
-            button.clone()
-        } else {
-            serde_json::json!({ "type": "inboxCatchUp", "op": "start" })
-        };
+        let parts = &dock["catchUpParts"];
+        // What finished has its own Catch up, which comes once nothing else is left.
+        let command = [&parts["main"], &parts["finished"]]
+            .into_iter()
+            .find(|part| part.is_object())
+            .map_or_else(
+                || serde_json::json!({ "type": "inboxCatchUp", "op": "start", "part": "main" }),
+                |part| part["command"].clone(),
+            );
         // Its keys reach it only while the chat has the keyboard.
         self.focus_composer_from_hotkey(window, cx);
         self.invoke(command, cx);

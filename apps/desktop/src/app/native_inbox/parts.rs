@@ -155,3 +155,10 @@ pub(super) fn age(at: Option<i64>) -> String {
         .map_or(0, |elapsed| elapsed.as_millis() as i64);
     ghostex_gx_chat_core::transcript::message_time::age_label(now, at)
 }
+
+/// What finished waits for a Catch up of its own; these offer it.
+pub(super) const LOOK_AT_FINISHED: &str = "Look at them";
+
+pub(super) fn finished_to_see(count: usize) -> String {
+    format!("{count} finished to look at")
+}
