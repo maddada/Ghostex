@@ -426,6 +426,14 @@ pub(super) fn run(
             }));
         }
         "clearMain" => {
+            let opening = super::session::ChatOpening {
+                opened_by: by,
+                purpose: Some("chat"),
+                title: Some(&bot.name),
+                main: true,
+                ..Default::default()
+            };
+            super::computer::box_may_start(state, db, &bot, &opening)?;
             let chats = super::session::bot_chats(repository, &bot)?;
             if let Some(main) = main_chat(&chats) {
                 super::session::close_chat(
@@ -434,19 +442,8 @@ pub(super) fn run(
                     main["sessionId"].as_str().unwrap_or_default(),
                 )?;
             }
-            let (chat, started) = super::session::create_bot_chat_with(
-                state,
-                db,
-                repository,
-                &bot,
-                &super::session::ChatOpening {
-                    opened_by: by,
-                    purpose: Some("chat"),
-                    title: Some(&bot.name),
-                    main: true,
-                    ..Default::default()
-                },
-            )?;
+            let (chat, started) =
+                super::session::create_bot_chat_with(state, db, repository, &bot, &opening)?;
             return Ok(json!({
                 "chat": super::session::chat_summary(&state.metadata.server_id, &chat),
                 "providerStarted": started,

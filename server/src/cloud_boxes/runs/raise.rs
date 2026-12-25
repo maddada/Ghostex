@@ -288,7 +288,7 @@ pub(crate) fn request(
 /// start as things are.
 pub(super) fn ask_inside(
     state: &AppState,
-    chat: &Principal,
+    caller: &Principal,
     start: Start,
 ) -> Result<(), DomainStateError> {
     let told = |message: String| Err(DomainStateError::bad_request(message));
@@ -299,12 +299,12 @@ pub(super) fn ask_inside(
         Err(error) => return told(error),
     };
     let none = Map::new();
-    if let Some(message) = refusal(&state.paths, &state.security, chat, &ask, &none) {
+    if let Some(message) = refusal(&state.paths, &state.security, caller, &ask, &none) {
         return told(message);
     }
     let card = request(&state.paths, &ask, &none);
     let summary = card.summary.clone();
-    match crate::server::presence_outcome(state, chat, card, &Value::Null) {
+    match crate::server::presence_outcome(state, caller, card, &Value::Null) {
         PresenceOutcome::Refused { message } => told(message),
         _ => told(format!(
             "The user has to allow it first: {summary}. The card is in their Inbox. Start it again once they did."

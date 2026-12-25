@@ -57,18 +57,18 @@ impl Starter {
 }
 
 tokio::task_local! {
-    static STARTER: Starter;
+    static STARTER: (Starter, Principal);
 }
 
-/// Runs `work` on this thread for a request of `starter`.
-pub(crate) fn started_by<T>(starter: Starter, work: impl FnOnce() -> T) -> T {
-    STARTER.sync_scope(starter, work)
+/// Runs `work` on this thread for a request of `starter`, made by `caller`.
+pub(crate) fn started_by<T>(starter: Starter, caller: Principal, work: impl FnOnce() -> T) -> T {
+    STARTER.sync_scope((starter, caller), work)
 }
 
 /// Whose request this thread works on; an agent's when nobody said.
 pub(crate) fn starter() -> Starter {
     STARTER
-        .try_with(|starter| *starter)
+        .try_with(|(starter, _)| *starter)
         .unwrap_or(Starter::Agent)
 }
 
@@ -258,13 +258,12 @@ pub(super) enum Needs {
 }
 
 pub(super) fn needs(paths: &GxserverPaths, start: &Start) -> Answer<Option<Needs>> {
-    match start.usd_per_hour {
-        Some(usd) if usd <= 0.0 => return Ok(None),
-        Some(_) => {}
-        None if !is_allowed(paths, start.key())? => return Ok(Some(Needs::APrice)),
-        None => {}
-    }
-    Ok((!limits::has_room(paths, true)?).then_some(Needs::MoreMoney))
+    Ok(match start.usd_per_hour {
+        Some(usd) if usd <= 0.0 => None,
+        Some(_) => (!limits::has_room(paths, true)?).then_some(Needs::MoreMoney),
+        // It can't count toward the limit, so the owner's yes to the box is all it needs.
+        None => (!is_allowed(paths, start.key())?).then_some(Needs::APrice),
+    })
 }
 
 fn allowed(paths: &GxserverPaths) -> Answer<Map<String, Value>> {
@@ -366,19 +365,20 @@ fn start_of_box(state: &AppState, box_id: &str) -> Option<Start> {
         .then(|| Start::waking(&row))
 }
 
-/// [`begin`]'s check for a start inside gxserver, which no request asks for: past the limit the
-/// user gets the card, from the chat that is to run there, and the start is refused.
+/// [`begin`]'s check for a start inside gxserver, on the thread of the request that led to it: past
+/// the limit the user gets the card, from whoever made that request, and the start is refused.
 pub(in crate::cloud_boxes) fn check_inside(
     state: &AppState,
-    starter: Starter,
     box_id: &str,
-    chat: &Principal,
 ) -> Result<(), DomainStateError> {
+    let (starter, caller) = STARTER
+        .try_with(Clone::clone)
+        .unwrap_or((Starter::Agent, Principal::LocalAgent));
     if starter == Starter::User {
         return Ok(());
     }
     let Some(start) = start_of_box(state, box_id) else {
         return Ok(());
     };
-    raise::ask_inside(state, chat, start)
+    raise::ask_inside(state, &caller, start)
 }

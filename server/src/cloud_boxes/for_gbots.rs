@@ -10,7 +10,6 @@ use ghostex_gx_protocol::cloud_box::{
 
 use super::{create, registry, runs, spend};
 use crate::domain::DomainStateError;
-use crate::security::{Principal, SessionRole};
 use crate::server::AppState;
 
 /// The boxes a GBot may be given: every box not deleted or being deleted.
@@ -26,9 +25,14 @@ pub(crate) fn month_spend(state: &AppState) -> CloudSpend {
     spend::read_spend(state)
 }
 
+/// Whether the request on this thread may wake `box_id`. When an agent made it and the box may not
+/// start by itself, the user gets a card from that agent (`runs/chat_boxes.rs`) and this refuses.
+pub(crate) fn may_wake(state: &AppState, box_id: &str) -> Result<(), DomainStateError> {
+    runs::check_inside(state, box_id)
+}
+
 /// Starts `draft`'s session on `box_id` (waking the box when it is stopped), in its own worktree
-/// of the box's project; returns at once with the box row. When an agent or a routine opened the chat
-/// and the box may not start by itself, the user gets a card from that chat (`runs/chat_boxes.rs`).
+/// of the box's project; returns at once with the box row.
 pub(crate) async fn start_draft_on_box(
     state: Arc<AppState>,
     box_project_id: &str,
@@ -36,12 +40,6 @@ pub(crate) async fn start_draft_on_box(
     box_id: &str,
     starter: runs::Starter,
 ) -> Result<CloudBox, DomainStateError> {
-    let chat = Principal::Session {
-        project_id: draft.project_id.clone(),
-        session_id: draft.session_id.clone(),
-        role: SessionRole::Agent,
-    };
-    runs::check_inside(&state, starter, box_id, &chat)?;
     let request = CreateParams {
         project_id: box_project_id.to_string(),
         provider: None,
