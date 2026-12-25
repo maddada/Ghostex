@@ -19,6 +19,7 @@
 - **A commit message you typed stays with its project** when Changes turns to another one.
 - **Ghostex Flow's pill names the project.** Above the chat box it shows the computer and the project the chat works in, or its worktree.
 - **Hiding a project or a group closes nothing in Ghostex Flow.** What you have open of it keeps its strip.
+- **Project icons look nicer, and you can pick your own.** A project without a logo shows its first letter on clear glass. Ghostex now also finds the icons of Mac, iPhone, Tauri, Electron and Expo apps. **Edit Project** in a project's menu takes the place of Rename Project: change the name, and pick a letter, one of 59 icons or your own picture. It shows on every computer and the phone.
 - **Delayed Send works in Ghostex Flow.** Saving it from a chat there closed the window and set nothing. Close After Done from the same window works there too, and the chat box shows the countdown.
 - **Saved Prompts works in Ghostex Flow.** It opened empty from a chat there. It lists that chat's prompts now, and the one you pick goes into the chat box.
 - **Dictation in Ghostex Flow stops when you let go of its shortcut,** and files dropped on a chat in the sidebar land in its chat box.

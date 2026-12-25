@@ -1331,7 +1331,7 @@ the agent you pick (`newSessionAgentScope`: `project`, `space` or `everywhere`).
 The phone app remembers its own picks for each project's agent button the same
 way and follows this setting of the computer it shows.
 The ⋯ button, or a right-click on the project,
-opens the project menu. Its top row has three buttons: Rename Project, Add
+opens the project menu. Its top row has three buttons: Edit Project, Add
 Worktree and New Terminal (on a sidebar too narrow for them, they show as
 ordinary rows instead). Below them are Copy (Copy Path, Copy Remote
 URL), Folders (extra folders), Organise (Project Group, Spaces, Move to Workspace) and Hide. More holds
@@ -1405,14 +1405,24 @@ the active session, Ghostex stays in the current Space and switches to an awake
 session of the next project in the list. On the phone, long-press a project (in the
 Unified list, hold a project group's header) and choose Close Project, then tap it
 again to confirm. Recent Projects reopens it.
-To change a project's name, choose Rename Project in its right-click menu in the Project sidebar (on the
-phone, long-press the project) and type the new name, or run `ghostex rename-project` with `--project-id`, `--path` or
-`--name` and the new name (`--computer <name>` renames a project on a connected
+To change a project's name or icon, choose Edit Project in its right-click menu (on the
+phone, long-press the project). For the name alone, `ghostex rename-project` with `--project-id`, `--path` or
+`--name` and the new name does the same (`--computer <name>` renames a project on a connected
 computer). Only the name changes: the folder on disk, the project's sessions,
 history, groups, board and settings stay. Each computer keeps its own name for
 a project, and the Unified sidebar shows the repository's name instead. A
 worktree is renamed with Rename Worktree, which also renames its folder and
 branch.
+A project's icon is Automatic until you change it: the logo Ghostex finds in the
+project's folder (a favicon or logo file first, then an app's own icon, such as an
+Xcode, Tauri, Electron or Expo app's), or else the first letter of its name on clear glass.
+In Edit Project, pick Letter, Icon (59 to choose from) or Picture (your own file)
+instead, with a color for a letter or icon. Automatic goes back to the found logo and says which file it is;
+Look again finds one you just added. The icon is the same in every list and on
+the phone, the project's worktrees show it too, and nothing in the project's folder changes. From the CLI:
+`ghostex project-icon --project-id <id>` with `automatic`, `letter`, an icon's name
+such as `rocket`, or `--picture <file>`, and `--color <#rrggbb>`; with nothing it
+looks again and says what it found.
 A project can cover several folders: its main folder, where its chats start,
 and extra folders beside it (another repo the work also touches, a shared
 library). Open the project's right-click menu and choose Folders › Add Folder…

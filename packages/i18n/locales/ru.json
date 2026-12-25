@@ -9181,5 +9181,19 @@
  "{agent}'s service had a problem. Ghostex tried again once.": "В сервисе {agent} произошёл сбой. Ghostex повторил попытку один раз.",
  "{agent}'s service had a problem. Ghostex tried again {count} times.": "В сервисе {agent} произошёл сбой. Повторных попыток Ghostex: {count}.",
  "{agent} couldn't answer. Ghostex tried again once.": "Не удалось получить ответ от {agent}. Ghostex повторил попытку один раз.",
- "{agent} couldn't answer. Ghostex tried again {count} times.": "Не удалось получить ответ от {agent}. Повторных попыток Ghostex: {count}."
+ "{agent} couldn't answer. Ghostex tried again {count} times.": "Не удалось получить ответ от {agent}. Повторных попыток Ghostex: {count}.",
+ "Choose picture": "Выбрать картинку",
+ "Edit Project": "Изменить проект",
+ "Found: {file}": "Найдено: {file}",
+ "Letter": "Буква",
+ "Look again": "Искать снова",
+ "Looking for a logo in the project's folder…": "Поиск логотипа в папке проекта…",
+ "No logo found, so it shows its first letter.": "Логотип не найден, поэтому показана первая буква.",
+ "Replace picture": "Заменить картинку",
+ "Shows the logo in the project's folder, or else its first letter.": "Показывает логотип из папки проекта, а если его нет, первую букву.",
+ "This kind of folder has its own icon.": "У папок этого вида свой значок.",
+ "Could not change the icon": "Не удалось изменить значок",
+ "Could not open the project": "Не удалось открыть проект",
+ "That computer's Ghostex is too old for this. Update it, then try again.": "Ghostex на том компьютере слишком старый для этого. Обновите его и попробуйте снова.",
+ "Choose Edit Project again to retry.": "Чтобы повторить, снова выберите «Изменить проект»."
 }

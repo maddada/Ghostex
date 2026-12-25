@@ -9177,5 +9177,19 @@
  "{agent}'s service had a problem. Ghostex tried again once.": "Layanan {agent} bermasalah. Ghostex mencoba lagi satu kali.",
  "{agent}'s service had a problem. Ghostex tried again {count} times.": "Layanan {agent} bermasalah. Ghostex mencoba lagi {count} kali.",
  "{agent} couldn't answer. Ghostex tried again once.": "{agent} tidak dapat menjawab. Ghostex mencoba lagi satu kali.",
- "{agent} couldn't answer. Ghostex tried again {count} times.": "{agent} tidak dapat menjawab. Ghostex mencoba lagi {count} kali."
+ "{agent} couldn't answer. Ghostex tried again {count} times.": "{agent} tidak dapat menjawab. Ghostex mencoba lagi {count} kali.",
+ "Choose picture": "Pilih gambar",
+ "Edit Project": "Edit Proyek",
+ "Found: {file}": "Ditemukan: {file}",
+ "Letter": "Huruf",
+ "Look again": "Cari lagi",
+ "Looking for a logo in the project's folder…": "Mencari logo di folder proyek…",
+ "No logo found, so it shows its first letter.": "Logo tidak ditemukan, jadi huruf pertamanya yang ditampilkan.",
+ "Replace picture": "Ganti gambar",
+ "Shows the logo in the project's folder, or else its first letter.": "Menampilkan logo di folder proyek, atau huruf pertamanya jika tidak ada.",
+ "This kind of folder has its own icon.": "Jenis folder ini punya ikon sendiri.",
+ "Could not change the icon": "Tidak dapat mengubah ikon",
+ "Could not open the project": "Tidak dapat membuka proyek",
+ "That computer's Ghostex is too old for this. Update it, then try again.": "Ghostex di komputer itu terlalu lama untuk ini. Perbarui, lalu coba lagi.",
+ "Choose Edit Project again to retry.": "Pilih Edit Proyek lagi untuk mencoba ulang."
 }

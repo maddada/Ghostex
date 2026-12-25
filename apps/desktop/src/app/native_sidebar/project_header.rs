@@ -1,5 +1,6 @@
 use super::drag::SidebarDropTarget;
 use super::drag_source::SidebarDragSource;
+use super::project_tile::{ProjectMark, project_icon_element};
 use super::{appearance::SidebarAppearance, drag::SidebarDrag, model::NativeSidebarGroup};
 use crate::{
     GhostexGpuiApp,
@@ -127,18 +128,9 @@ impl GhostexGpuiApp {
                 right: header.right().as_f32(),
             })
             .unwrap_or_else(|| self.native_sidebar_tooltip_span(scale));
-        let icon_image = group
-            .project_context
-            .as_ref()
-            .and_then(|project| {
-                project
-                    .get("iconDataUrl")
-                    .or_else(|| project.get("discoveredIconDataUrl"))
-            })
-            .and_then(Value::as_str)
-            .and_then(super::images::sidebar_image);
+        let icon_mark = ProjectMark::of_context(group.project_context.as_ref());
         // CDXC:MultiRepo 2026-11-27: a project that spans several repos draws stacked folders in
-        // its icon's place (a favicon still wins). Its repo count is on the title's tooltip
+        // its icon's place (a favicon or an icon the user chose still wins). Its repo count is on the title's tooltip
         // (CDXC:MultiRepo 2026-12-05 in gx-core sidebar_view/project_tooltip.rs), not after the name.
         let repo_count = group
             .project_context
@@ -149,7 +141,7 @@ impl GhostexGpuiApp {
         // Set only on a bot's row, which draws a gateway dot instead of git stats and counts.
         let bot_status = group.bot_status();
         // CDXC:Icons 2026-10-24 DECISION:
-        // User chose "Keep the folder": a user-made session group's header draws a folder instead of its title's first letter, which made "Group 6" and a project named "g…" look alike. The letter tile (CDXC:Icons 2026-09-24 below) stays for projects only.
+        // User chose "Keep the folder": a user-made session group's header draws a folder instead of its title's first letter, which made "Group 6" and a project named "g…" look alike. The letter tile (CDXC:Icons 2026-12-25 in project_tile.rs) stays for projects only.
         let folder_icon = group.owner_group_id.is_some();
         // A collapsed project draws as active when the focused session is in it, its session
         // groups included, which fold away with it.
@@ -183,7 +175,11 @@ impl GhostexGpuiApp {
                         tile: lane.view.plan.tile.clone(),
                     },
                     None => super::row_drag::RowDragIdentity::Project {
-                        image: icon_image.clone(),
+                        mark: icon_mark.clone(),
+                        lettered: !(folder_icon
+                            || is_no_project
+                            || is_ghostex_ai
+                            || repo_count > 0),
                         show_icon,
                     },
                 },
@@ -542,7 +538,7 @@ impl GhostexGpuiApp {
                 })
             })
             .when(show_icon, |row| {
-                row.child(match icon_image {
+                row.child(match icon_mark.as_ref() {
                     _ if is_ghostex_ai => gpui::svg()
                         .path(super::chief_row_view::FLOWER_ICON)
                         .size(px(16.0 * scale))
@@ -574,17 +570,8 @@ impl GhostexGpuiApp {
                         rgb(0x111111).into(),
                         scale,
                     ),
-                    Some(image) => img(image)
-                        .size(px(16.0 * scale))
-                        .flex_shrink_0()
-                        .into_any_element(),
-                    // CDXC:Icons 2026-09-24 DECISION: User: when a project has no favicon, show a square with the first letter of its name instead of the folder icon. Projects only: since 2026-10-24 a session group's header keeps the folder (CDXC:Icons 2026-10-24 above).
-                    None => letter_tile(
-                        &group.title,
-                        appearance.muted.opacity(0.12),
-                        appearance.muted,
-                        scale,
-                    ),
+                    // Projects only: since 2026-10-24 a session group's header keeps the folder (CDXC:Icons 2026-10-24 above).
+                    mark => project_icon_element(mark, &group.title, appearance.light, scale),
                 })
             })
             .when(dim_inactive, |row| row.opacity(0.5))
@@ -872,8 +859,8 @@ pub(crate) fn header_new_session_always_shown(hud: &Value) -> bool {
     hud["settings"]["sidebarHeaderNewSessionAlwaysShown"].as_bool() == Some(true)
 }
 
-/// The first letter of a row's name on a colored square, in the project icon's slot and size.
-pub(in crate::app::native_sidebar) fn letter_tile(
+/// The first letter of a bot's name on a colored square, in the project icon's slot and size.
+fn letter_tile(
     title: &str,
     background: gpui::Hsla,
     foreground: gpui::Hsla,
