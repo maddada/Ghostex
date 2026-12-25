@@ -688,7 +688,10 @@ fn project_message_quoting(
                 let first = label(message.timestamp);
                 let time = match last {
                     Some(last) if Some(last) != message.timestamp && label(Some(last)) != first => {
-                        format!("{first} to {}", label(Some(last)))
+                        // "yesterday at 8:25 PM to 8:27 PM": the day once.
+                        let last = label(Some(last));
+                        let day = first.find(" at ").map_or("", |at| &first[..at + 4]);
+                        format!("{first} to {}", last.strip_prefix(day).unwrap_or(&last))
                     }
                     _ => first,
                 };
