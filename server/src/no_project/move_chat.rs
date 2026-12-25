@@ -349,6 +349,11 @@ fn move_in_place(state: &AppState, plan: &Plan) -> Result<(Value, bool), DomainS
     let (moved, moves) = crate::server::presentation_write(state, &db, |events| {
         let mut new_ids: Vec<String> = Vec::new();
         let mut fresh_id = |old: &str| -> String {
+            let earlier = super::moved_refs::earlier_id(&db, (&plan.project_id, old), &target_id);
+            if let Some(id) = earlier.filter(|id| !new_ids.contains(id)) {
+                new_ids.push(id.clone());
+                return id;
+            }
             let mut id = old.to_string();
             while session_id_taken(&db, &target_id, &id) || new_ids.contains(&id) {
                 id = crate::ids::create_session_id();

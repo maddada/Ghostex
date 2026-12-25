@@ -142,7 +142,7 @@ impl crate::GhostexGpuiApp {
     }
 
     /// The notice for a chat that went to another project (move_to_project.rs): `back` is the
-    /// command that takes it back, and `row` its row there.
+    /// message that takes it back, and `row` its row there.
     pub(crate) fn moved_chat_undo_record(
         &mut self,
         back: Value,

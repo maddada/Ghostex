@@ -131,13 +131,16 @@ impl GhostexGpuiApp {
             stop_working: question.stops_work,
             ..go
         };
-        self.gx_store_confirm_in_app(
+        self.gx_store_confirm_with_checkbox(
             CloseConfirmation {
                 title: question.title,
                 message: question.body,
                 confirm_label: question.go,
             },
-            Box::new(move |app, cx| app.run_native_sidebar_project_move(go, cx)),
+            None,
+            // Red only when it stops something.
+            !go.stop_working,
+            Box::new(move |app, _, cx| app.run_native_sidebar_project_move(go, cx)),
             cx,
         );
     }
@@ -159,13 +162,10 @@ impl GhostexGpuiApp {
         }
         let row = moved.to_sidebar_session_id();
         let back = json!({
-            "type": "command",
-            "message": {
-                "type": "moveSessionToProject",
-                "sessionId": row,
-                "targetProjectId": from.project_id,
-                "undo": true,
-            },
+            "type": "moveSessionToProject",
+            "sessionId": row,
+            "targetProjectId": from.project_id,
+            "undo": true,
         });
         let title = ghostex_i18n::tr_args("Moved to {project}", &[("project", project)]);
         self.moved_chat_undo_record(back, title, row, cx);
