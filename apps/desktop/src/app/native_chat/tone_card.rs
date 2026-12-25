@@ -374,8 +374,7 @@ impl NativeChatView {
         self.tone_square_icon_button_with_key(id, label, icon, disabled, None, p)
     }
 
-    /// The same icon button whose tooltip also shows a Settings > Hotkeys key after its name
-    /// (an element takes one tooltip, so the key can't be added afterwards).
+    /// The same icon button whose tooltip also shows a Settings > Hotkeys key after its name.
     pub(super) fn tone_square_icon_button_with_key(
         &self,
         id: impl Into<gpui::ElementId>,
@@ -385,9 +384,26 @@ impl NativeChatView {
         hotkey: Option<&'static str>,
         p: &ChatAppearance,
     ) -> Stateful<Div> {
+        self.tone_square_icon_button_with_tip(id, label, icon, disabled, p, move |tip| {
+            tip.keys(super::composer::hotkey_chord(hotkey))
+        })
+    }
+
+    /// The same icon button with more in its tooltip than its name: `tip` adds it each time the
+    /// tooltip shows. An element takes one tooltip and a second `.tooltip` stops a debug build, so
+    /// callers add to this one.
+    pub(super) fn tone_square_icon_button_with_tip(
+        &self,
+        id: impl Into<gpui::ElementId>,
+        label: &str,
+        icon: &'static str,
+        disabled: bool,
+        p: &ChatAppearance,
+        tip: impl Fn(gpui_component::tooltip::Tooltip) -> gpui_component::tooltip::Tooltip + 'static,
+    ) -> Stateful<Div> {
         let s = p.scale;
         let v = &VISUAL.shell;
-        let tip = label.to_owned();
+        let name = label.to_owned();
         div()
             .id(id)
             .role(gpui::Role::Button)
@@ -404,9 +420,7 @@ impl NativeChatView {
             .when(disabled, |button| button.opacity(0.5))
             .when(!disabled, |button| button.chat_cursor_pointer())
             .tooltip(move |window, cx| {
-                crate::app::screenshot_mode::tooltip(tip.clone())
-                    .keys(super::composer::hotkey_chord(hotkey))
-                    .build(window, cx)
+                tip(crate::app::screenshot_mode::tooltip(name.clone())).build(window, cx)
             })
             .child(
                 gpui::svg()
