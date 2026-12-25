@@ -241,9 +241,6 @@ pub struct BoardRow {
     /// `null` when none. Shown indented inside the expanded parent card.
     #[serde(default, skip_serializing_if = "Value::is_null")]
     pub children: Value,
-    /// Q634 Option A: question tag (`Q379`) whose wait crossed 24h and escalated into Pings.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub escalated_ask: String,
     /// Q637 Option A: true when a Live page was auto-surfaced into Pings without a pasted card.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unpasted_page: bool,

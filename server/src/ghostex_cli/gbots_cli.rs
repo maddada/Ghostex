@@ -20,7 +20,9 @@ USAGE
   ghostex gbots create --name <name> [--title <role>] [--description <text>]
                        [--soul-file <file> | --soul <text>] [--agent <id>] [--model <m>]
                        [--effort <e>] [--icon <icon>] [--color <colour>]
-                       [--department <department> [--lead]] [--json]
+                       [--approval follow|ask] [--department <department> [--lead]] [--json]
+                                                 A new GBot follows this computer's permission
+                                                 level; --approval ask makes it always ask first
   ghostex gbots edit <bot> [any create flag] [--auto-memory on|off]
                                                  Change a GBot (new chats pick it up);
                                                  --auto-memory turns its memory reflection and
@@ -372,7 +374,12 @@ fn print_answer(verb: &str, answer: &Value) {
                 ("Folder", "folder"),
                 ("Created by", "createdBy"),
             ] {
-                let value = if key == "icon" {
+                let value = if key == "approval" && bot["followsLevel"].as_bool() == Some(true) {
+                    format!(
+                        "follows this computer ({} now)",
+                        text(bot, "followedLevelLabel")
+                    )
+                } else if key == "icon" {
                     format!("{} {}", text(bot, "icon"), text(bot, "color"))
                 } else if key == "departmentName" && bot["isLead"].as_bool() == Some(true) {
                     format!("{} (its lead)", text(bot, key))

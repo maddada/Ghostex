@@ -186,6 +186,9 @@ struct CoordinatorNotes {
     /// (`coordinators/digest.rs`): push notes, worker self-updates, and user answers routed
     /// directly to worker threads. Info-only: never wakes an idle agent.
     digest: Option<(Vec<String>, String)>,
+    /// What finished workers left open when they closed (`coordinators/left_over_points.rs`). It
+    /// never goes on its own: a coordinator nobody writes to is woken once for all of it.
+    left_over: Option<(Vec<crate::coordinators::LeftOverPoint>, String)>,
 }
 
 impl CoordinatorNotes {
@@ -225,6 +228,7 @@ impl CoordinatorNotes {
             .chain(self.dismissed.as_ref().map(|(_, note)| note.as_str()))
             .chain(self.withdrawn_pages.as_ref().map(|(_, note)| note.as_str()))
             .chain(self.unlinked_pages.as_deref())
+            .chain(self.left_over.as_ref().map(|(_, note)| note.as_str()))
             .chain(self.digest.as_ref().map(|(_, note)| note.as_str()))
             .collect()
     }
@@ -320,6 +324,7 @@ fn coordinator_playbook_note(
         let lines = crate::coordinators::untold_coordinator_digest(&db, &key);
         crate::coordinators::format_coordinator_digest(&lines).map(|note| (lines, note))
     };
+    let left_over = crate::coordinators::untold_left_over_points(&db, &key);
     (playbook.is_some()
         || drift.is_some()
         || standing_role.is_some()
@@ -327,7 +332,8 @@ fn coordinator_playbook_note(
         || dismissed.is_some()
         || withdrawn_pages.is_some()
         || unlinked_pages.is_some()
-        || digest.is_some())
+        || digest.is_some()
+        || left_over.is_some())
     .then_some(CoordinatorNotes {
         playbook,
         drift,
@@ -337,6 +343,7 @@ fn coordinator_playbook_note(
         withdrawn_pages,
         unlinked_pages,
         digest,
+        left_over,
     })
 }
 
@@ -549,6 +556,9 @@ fn record_coordinator_playbook_note(
         }
         if let Some((lines, _)) = &notes.digest {
             crate::coordinators::forget_coordinator_digest(&db, &key, lines);
+        }
+        if let Some((points, _)) = &notes.left_over {
+            crate::coordinators::forget_left_over_points(&db, &key, points);
         }
     }
 }

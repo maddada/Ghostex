@@ -29,7 +29,7 @@
 //! survives another restart; the thread watch skips a held thread until it works again (the user
 //! opened it and sent something), which ends the hold.
 //! SEE-ALSO: server/src/computer_startup/watch.rs (where cut-off sessions are found),
-//! server/src/server/coordinator_runtime.rs (the skip, Carry on), server/src/presentation/attention_alerts.rs
+//! server/src/server/coordinator_runtime/ (the skip, Carry on), server/src/presentation/attention_alerts.rs
 //! (the red dot), server/src/session_chat_notice/watchdog_store.rs (the card),
 //! packages/gx-chat-core/src/questions/notice_checkboxes.rs, apps/desktop/src/app/native_chat/notice.rs
 //! and apps/mobile/app/src/chat/native/cards/NoticeCard.tsx (the rows).

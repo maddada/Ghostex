@@ -296,17 +296,33 @@ pub fn api_write_raises_level(key: &str, value: &Value, settings: &Map<String, V
             .is_none_or(|next| next > computer_level(settings)),
         PERMISSION_LEVEL_CONFIRMED_SETTING => value.as_str().is_none_or(|at| !at.trim().is_empty()),
         PERMISSION_LEVEL_PROJECTS_SETTING => {
-            let Some(next) = value.as_object() else {
-                return !value.is_null();
+            let none = Map::new();
+            let next = match value {
+                Value::Object(next) => next,
+                Value::Null => &none,
+                _ => return true,
             };
-            next.iter().any(|(project, level)| {
-                let Some(level) = level.as_str().and_then(PermissionLevel::parse) else {
-                    return true;
-                };
-                let now =
-                    project_override(settings, project).unwrap_or_else(|| computer_level(settings));
-                level > now
-            })
+            // A project left out loses its own level and falls back to the computer's (or, for a
+            // worktree, its main project's), which may let its agents do more.
+            let dropped = settings
+                .get(PERMISSION_LEVEL_PROJECTS_SETTING)
+                .and_then(Value::as_object)
+                .is_some_and(|projects| {
+                    projects
+                        .keys()
+                        .filter(|project| !next.contains_key(*project))
+                        .filter_map(|project| project_override(settings, project))
+                        .any(|own| computer_level(settings) > own)
+                });
+            dropped
+                || next.iter().any(|(project, level)| {
+                    let Some(level) = level.as_str().and_then(PermissionLevel::parse) else {
+                        return true;
+                    };
+                    let now = project_override(settings, project)
+                        .unwrap_or_else(|| computer_level(settings));
+                    level > now
+                })
         }
         PLAN_EXIT_SETTING => value != &Value::Bool(false),
         // Turning the delete check off lets more through.

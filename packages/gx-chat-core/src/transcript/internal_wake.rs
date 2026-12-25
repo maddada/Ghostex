@@ -33,6 +33,7 @@ const NOTICES: &[&[&str]] = &[
         "Ghostex active pipeline check: scheduled wait(s) are now due:",
         "Resume, finish, or reschedule each item.",
     ],
+    &["Ghostex active pipeline check: points are open that nobody has asked the user about. They are listed in the note with this message."],
     &[
         "Ghostex active trigger: ",
         " settled (",
@@ -190,7 +191,7 @@ pub(crate) fn has_words(text: &str, words: &[&str]) -> bool {
 ///
 /// CDXC:Coordinators 2026-12-19 DECISION:
 /// User, of a "Ghostex active pipeline check" drawn as his own bubble: "Can we please not show this ghostex system message to the user? other coordinator system messages too please". The coordinator still gets them; its chat draws no row for one ([`is_system_prompt`]). What the user typed always shows, so a notice is matched whole: one with the user's words before or after it, or split by a blank line, is his message. A new plain notice to a coordinator must be added to [`NOTICES`].
-/// SEE-ALSO: the senders in `server/src/server/coordinator_runtime.rs`, `autopilot_runtime.rs`, `server/src/coordinators/{stall,idle_wait,standing_rules}.rs`, `server/src/memory_guard/words.rs`, `server/src/session_self_heal.rs` and `server/src/connected_computers/relay_watch.rs`.
+/// SEE-ALSO: the senders in `server/src/server/coordinator_runtime/`, `autopilot_runtime.rs`, `server/src/coordinators/{stall,idle_wait,standing_rules}.rs`, `server/src/memory_guard/words.rs`, `server/src/session_self_heal.rs` and `server/src/connected_computers/relay_watch.rs`.
 pub(crate) fn is_notice(text: &str) -> bool {
     let whole = |text: &str| NOTICES.iter().any(|words| has_words(text, words));
     let text = text.trim();

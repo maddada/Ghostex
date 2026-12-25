@@ -21,6 +21,7 @@ use crate::agents::{
     infer_agent_id_from_command_executable, quote_shell_arg,
 };
 use crate::paths::{get_gxserver_paths, GxserverPaths};
+use ghostex_settings_catalog::permission_level::PermissionLevel;
 
 /// The MCP server's name in Claude and Codex: its tools read `mcp__ghostex-connectors__<tool>`.
 pub(crate) const CONNECTORS_MCP_SERVER_NAME: &str = "ghostex-connectors";
@@ -30,15 +31,31 @@ pub(crate) const CONNECTORS_MCP_SERVER_NAME: &str = "ghostex-connectors";
 pub(crate) const CODEX_GBOT_CONNECTOR_APPROVAL: &str =
     r#"mcp_servers.ghostex-connectors.default_tools_approval_mode="approve""#;
 
-/// The GBot must itself be set to Full. Neither a computer's default nor a
-/// command containing a bypass flag can opt another chat in.
+/// The GBot must itself be set to Full, or follow a computer or project on Skip permissions
+/// (gbots/level.rs). Neither a computer's default nor a command containing a bypass flag can opt
+/// another chat in.
 pub(crate) fn full_gbot_terminal(
     project: &Value,
     runtime: &Map<String, Value>,
     launch: &Map<String, Value>,
+    agent_config: &Map<String, Value>,
+    level: PermissionLevel,
 ) -> bool {
+    let mode = |settings: &Map<String, Value>| {
+        settings
+            .get("acceptAllMode")
+            .and_then(Value::as_str)
+            .and_then(PermissionLevel::of_accept_all_mode)
+    };
+    let follows = crate::gbots::chat_follows(runtime);
+    let full = if follows {
+        mode(agent_config).or_else(|| mode(launch)).unwrap_or(level)
+            == PermissionLevel::SkipPermissions
+    } else {
+        launch.get("acceptAllMode").and_then(Value::as_str) == Some("enabled")
+    };
     if cfg!(windows)
-        || launch.get("acceptAllMode").and_then(Value::as_str) != Some("enabled")
+        || !full
         || crate::agents::is_gbot_api_chat(Some(runtime))
         || runtime.contains_key(crate::side_chats::PARENT_KEY)
         || crate::coordinators::is_read_only_thread(Some(runtime))
@@ -50,11 +67,12 @@ pub(crate) fn full_gbot_terminal(
             .is_some_and(|id| bot.get("botId").and_then(Value::as_str) == Some(id));
     }
     // A paired computer receives the home computer's approval level with the chat.
-    runtime
-        .get("gbotHome")
-        .and_then(|home| home.get("approval"))
-        .and_then(Value::as_str)
-        == Some("full")
+    follows
+        || runtime
+            .get("gbotHome")
+            .and_then(|home| home.get("approval"))
+            .and_then(Value::as_str)
+            == Some("full")
 }
 
 /// The variables the `ghostex connectors mcp` process reads to learn its session and reach

@@ -15,6 +15,7 @@ use crate::coordinators::now_iso;
 use crate::domain::{DomainRepository, DomainStateError};
 use crate::server::AppState;
 
+use super::super::level::{FOLLOW, FOLLOWS_KEY};
 use super::super::record::Bot;
 use super::super::session::{bot_agent_rows, check_agent, ChatOpening};
 
@@ -180,14 +181,17 @@ pub(crate) fn start_on_computer(
     if let Some(launch) = launch.as_object_mut() {
         // As here (session.rs `apply_approval`): only Full runs without asking, which that
         // computer asks you about first when its own setting for the agent doesn't.
-        launch.insert(
-            "acceptAllMode".into(),
-            json!(if approval == "full" {
-                "enabled"
-            } else {
-                "disabled"
-            }),
-        );
+        // Following names nothing: the chat takes that computer's own level (gbots/level.rs).
+        if approval != FOLLOW {
+            launch.insert(
+                "acceptAllMode".into(),
+                json!(if approval == "full" {
+                    "enabled"
+                } else {
+                    "disabled"
+                }),
+            );
+        }
     }
     let task = opening.task.map(str::trim).filter(|task| !task.is_empty());
     let title = opening
@@ -220,6 +224,12 @@ pub(crate) fn start_on_computer(
             }
         },
     });
+    if approval == FOLLOW {
+        if let Some(home) = create["runtimeSettings"][HOME_KEY].as_object_mut() {
+            home.remove("approval");
+            home.insert(FOLLOWS_KEY.into(), json!(true));
+        }
+    }
     if let Some(model) = &bot.model {
         create["agentModel"] = json!(model);
         // That computer moves it to the newest version of its family it lists.

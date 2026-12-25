@@ -1,6 +1,6 @@
 //! A coordinator's thread that ended its turn and sits idle although something waits for it: task
 //! notifications its agent queued and never took, or a last message saying it waits on a
-//! background job that no longer runs. The supervisor (server/coordinator_runtime.rs) keeps one
+//! background job that no longer runs. The supervisor (server/coordinator_runtime/) keeps one
 //! `IdleWatch` per idle thread: after 10 minutes without a new turn it nudges the thread and
 //! reports to its coordinator, again every 10 minutes until a new turn starts, and 10 minutes after
 //! the nudge the thread counts as stuck (the red dot, a notification and the not-moving sound,
@@ -425,7 +425,7 @@ fn ongoing_sections(message: &str) -> String {
 /// waits on. A message carrying handover markers is a report, so only its 🔄 In progress and
 /// 🛫 Kicked off sections can say it waits on a job (as `says_it_carries_on` already treats a
 /// report as finished); an unmarked message is read as before. A done or closed thread is not
-/// watched at all (`supervise` in server/coordinator_runtime.rs).
+/// watched at all (`supervise` in server/coordinator_runtime/supervise.rs).
 ///
 /// CDXC:Coordinators 2026-12-24 WHY:
 /// A finished thread (G6w60) was reminded three times of jobs that had ended long before: its words "A Flow test copy …, from another thread, is still running there" and then its own answer "Both background jobs had already finished" held the same phrases. Words about a job that ended, or about someone else's, wait on nothing.

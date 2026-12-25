@@ -530,7 +530,7 @@ fn create_chief_session(
     params.insert("surface".into(), json!("workspace"));
     params.insert("requireLaunchCommand".into(), json!(true));
     // CDXC:GBots 2026-11-09 DECISION: Codex's sandbox below Full blocks `ghostex` from reaching
-    // gxserver (server/src/gbots/session.rs `default_approval`), so Chief of Staff on Codex starts
+    // gxserver (server/src/gbots/session.rs `unattended_approval`), so Chief of Staff on Codex starts
     // at Full. At the home folder that becomes "never ask" inside the `ghostex-home` profile, which
     // still denies the secret folders (server/src/agents/home_secret_folders.rs).
     let codex = family == Some("codex");
