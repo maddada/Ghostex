@@ -695,7 +695,7 @@ impl GpuiTitlebarReadingPanel {
         };
         let body = (!item.body.is_empty()).then(|| {
             let body = match item.kind {
-                Kind::Custom | Kind::Finished | Kind::Bell => item.body.clone(),
+                Kind::Custom | Kind::Finished | Kind::NeedsInput | Kind::Bell => item.body.clone(),
                 _ => ghostex_i18n::tr_sent(&item.body),
             };
             crate::app::screenshot_mode::masked_string(body)
