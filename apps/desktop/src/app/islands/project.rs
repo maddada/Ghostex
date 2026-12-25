@@ -5,6 +5,7 @@ use ghostex_gx_core::{ProjectKey, SessionKey, project_context_payload, quick_pro
 use ghostex_islands_core::{ContentId, Lane};
 use gpui::{App, Context};
 
+use super::chats::shell_id;
 use crate::GhostexGpuiApp;
 use crate::app::helpers::{
     gpui_active_project_id_from_snapshot, gpui_project_snapshot_from_sidebar_contract_value,
@@ -109,9 +110,13 @@ impl GhostexGpuiApp {
         let lane = stage.scene.lanes.current();
         if let Some(lane) = lane
             && let Some(focused) = lane.focused().map(|tile| tile.content().id)
-            && self.islands.contents.key(focused).is_some()
+            && let Some(session) = self.islands.contents.key(focused)
         {
+            let project = session.project_key();
             self.islands.last_chats.insert(lane.id, focused);
+            if self.island_agent_icon(shell_id(focused)).is_some() {
+                self.islands.last_agents.insert(project, focused);
+            }
         }
         let project = lane.and_then(|lane| self.islands_lane_project(lane));
         self.islands.chat_in_front = lane

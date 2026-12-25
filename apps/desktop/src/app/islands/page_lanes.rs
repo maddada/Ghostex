@@ -61,7 +61,7 @@ impl GhostexGpuiApp {
         for id in moved {
             let with = self.islands.contents.goes_with(*id);
             if with.is_some_and(|with| lane(with) != lane(*id)) {
-                self.islands.contents.let_go(*id);
+                self.islands.contents.taken_from(*id);
             }
         }
     }

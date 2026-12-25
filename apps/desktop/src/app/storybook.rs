@@ -81,7 +81,8 @@ impl GhostexGpuiApp {
         let Some(mut bridge) = CefSurface::install_page_bridge(surface, "", cx) else {
             return;
         };
-        self.storybook_annotation_bridge = Some(surface.downgrade());
+        let page = surface.downgrade();
+        self.storybook_annotation_bridge = Some(page.clone());
         cx.spawn(async move |this, cx| {
             while let Some(message) = bridge.next().await {
                 let Ok(message) = serde_json::from_str::<serde_json::Value>(&message) else {
@@ -89,7 +90,12 @@ impl GhostexGpuiApp {
                 };
                 if this
                     .update(cx, |this, cx| {
-                        this.receive_page_annotation(&message, cx);
+                        let mode = TitlebarMode::Extension(storybook_view().id);
+                        let slot = ProjectWorkareaCefSurfaceSlotKey::for_titlebar_mode(mode);
+                        let noted = slot
+                            .zip(page.upgrade())
+                            .and_then(|(slot, page)| this.noted_view(slot, &page, cx));
+                        this.receive_page_annotation(&message, noted, cx);
                     })
                     .is_err()
                 {

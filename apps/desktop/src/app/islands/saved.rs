@@ -38,6 +38,9 @@ struct Open {
     /// What the user opened a page from, which it goes along with to another lane: a chat, a
     /// terminal or another page.
     from: Option<ContentId>,
+    /// The session it went along with until the user took it to another strip, for its notes
+    /// (words.rs).
+    left: Option<ContentId>,
     /// The Action that the top row's Start runs in this terminal.
     starts: Option<String>,
 }
@@ -136,6 +139,7 @@ impl Contents {
                     new_since,
                     as_before: false,
                     from: None,
+                    left: None,
                     starts: None,
                 },
             );
@@ -250,6 +254,24 @@ impl Contents {
         }
     }
 
+    /// The user took the page away from the session it belongs with.
+    pub(super) fn taken_from(&mut self, page: ContentId) {
+        let with = self.goes_with(page);
+        self.let_go(page);
+        self.set_left(page, with);
+    }
+
+    fn set_left(&mut self, page: ContentId, session: Option<ContentId>) {
+        if let Some(open) = self.open.get_mut(&page) {
+            open.left = session;
+        }
+    }
+
+    /// The session a page or view was opened from, also when it is in another strip now.
+    pub(super) fn opened_from(&self, page: ContentId) -> Option<ContentId> {
+        self.goes_with(page).or(self.open.get(&page)?.left)
+    }
+
     /// The session a page or view belongs with.
     pub(super) fn goes_with(&self, page: ContentId) -> Option<ContentId> {
         let mut from = self.from(page)?;
@@ -265,6 +287,9 @@ impl Contents {
 const TERMINAL: &str = "terminal";
 const PAGE: &str = "page";
 const PANE: &str = "pane";
+
+/// The session a page was taken away from.
+const LEFT: &str = "takenFrom";
 
 fn mode_from_slug(slug: &str) -> Option<TitlebarMode> {
     TitlebarMode::from_slug(slug).or_else(|| ExtensionId::new(slug).map(TitlebarMode::Extension))
@@ -319,6 +344,10 @@ fn content_to(content: Content, now: &Strip) -> Option<Value> {
     if matches!(content.kind, ContentKind::Page | ContentKind::View) {
         if let Some(from) = now.contents.from(content.id) {
             saved["from"] = name_of(from, now.contents)?;
+        }
+        let left = now.contents.open.get(&content.id)?.left;
+        if let Some(left) = left.and_then(|left| name_of(left, now.contents)) {
+            saved[LEFT] = left;
         }
         return Some(saved);
     }
@@ -468,6 +497,10 @@ fn lane_from(id: LaneId, from: &Value, contents: &mut Contents, open: &mut Vec<C
             if let Some((from, _)) = saved.get("from").and_then(content_from) {
                 let from = contents.give(from, None);
                 contents.came_from(id, from);
+            }
+            if let Some((left, _)) = saved.get(LEFT).and_then(content_from) {
+                let left = contents.give(left, None);
+                contents.set_left(id, Some(left));
             }
             if !open.contains(&id) {
                 open.push(id);

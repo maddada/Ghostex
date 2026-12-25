@@ -313,10 +313,20 @@ impl GhostexGpuiApp {
         slot: ProjectWorkareaCefSurfaceSlotKey,
         loaded: &std::sync::Arc<std::sync::atomic::AtomicBool>,
     ) -> Option<ViewScope> {
+        self.view_scope_where(slot, |page| {
+            std::sync::Arc::ptr_eq(&page.page_loaded, loaded)
+        })
+    }
+
+    pub(super) fn view_scope_where(
+        &self,
+        slot: ProjectWorkareaCefSurfaceSlotKey,
+        is_it: impl Fn(&ProjectWorkareaRuntimeCefSurface) -> bool,
+    ) -> Option<ViewScope> {
         let pages = &self.islands.view_pages.pages;
         let project = pages.iter().find_map(|(project, pages)| {
             let page = pages.get(&slot)?;
-            std::sync::Arc::ptr_eq(&page.page_loaded, loaded).then_some(project)
+            is_it(page).then_some(project)
         })?;
         let mode = slot.titlebar_mode();
         let scopes = self.view_panes().into_iter().map(|(_, scope)| scope);

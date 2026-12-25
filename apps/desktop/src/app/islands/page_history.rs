@@ -42,7 +42,7 @@ impl GhostexGpuiApp {
         }
     }
 
-    fn island_project_name(&self, project: &str) -> String {
+    pub(super) fn island_project_name(&self, project: &str) -> String {
         let remote = gpui_remote_project_reference_from_project_id(project);
         let (machine, project) = match remote {
             Some(remote) => (
