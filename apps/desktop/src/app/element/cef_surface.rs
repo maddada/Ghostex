@@ -1628,6 +1628,7 @@ impl Element for CefElement {
             }
             self.browser.set_bounds(bounds, window.scale_factor());
             self.browser.set_visible(true);
+            super::page_tooltip::prepaint_page_tooltip(&self.frame, window, cx);
             return Some(window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal));
         }
         let parent = self.parent.read(cx);

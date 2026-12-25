@@ -532,6 +532,7 @@ fn main() {
         // (element/page_keys.rs).
         #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
         crate::app::element::page_keys::install(cx);
+        crate::app::element::sign_in_window::install(cx);
         // Docs grammars (`native_docs::grammars::register`, `code_grammars::install`) initialize
         // `LanguageRegistry::singleton()` with 26+ tree-sitter grammars (~6 ms on M5 Pro), so they
         // warm off the main thread right after `firstFrame` (workspace_windows/open.rs) and run

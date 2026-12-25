@@ -57,6 +57,11 @@ impl PageTarget {
         self.view.frame_rate().note_hover(&self.browser);
     }
 
+    /// The page's caret may have moved, for the input method's list (cef/shell/offscreen/page_caret.rs).
+    fn ask_caret(&self) {
+        self.view.ask_caret(&self.browser);
+    }
+
     /// The page paints only when GPUI draws it, so input has to have it drawn.
     pub(crate) fn draws_on_input(&self) -> bool {
         self.view.frame_rate().external_begin_frame()
@@ -144,6 +149,8 @@ pub(crate) struct PageFrame {
     /// Last non-drag `MouseMove` forwarded to CEF as `(x, y, modifiers, leave)`, used to drop
     /// consecutive identical sub-pixel / high-poll-rate moves.
     last_mouse_move: Option<(i32, i32, u32, bool)>,
+    /// The page's own tooltip (page_tooltip.rs).
+    pub(super) tooltip: super::page_tooltip::PageTooltip,
 }
 
 pub(crate) type SharedPageFrame = Rc<RefCell<PageFrame>>;
@@ -172,11 +179,25 @@ impl PageFrame {
         self.file_drag = None;
         self.matched = false;
         self.scroll_gesture_active = false;
+        self.tooltip = Default::default();
         self.reset_mouse_move_dedup();
     }
 
     fn reset_mouse_move_dedup(&mut self) {
         self.last_mouse_move = None;
+    }
+
+    /// The tooltip the page asks for under the pointer; none while the pointer is elsewhere.
+    pub(super) fn page_tooltip_text(&self) -> Option<String> {
+        if !self.hovered || self.held {
+            return None;
+        }
+        self.target.as_ref()?.view.tooltip()
+    }
+
+    /// A button is held on the page.
+    pub(super) fn pressed(&self) -> bool {
+        self.pressed.is_some()
     }
 
     /// True while waiting for the first frame or a matching post-resize frame.
@@ -247,6 +268,9 @@ impl PageFrame {
                 target.ime_finish();
             }
             target.set_focus(focused);
+            if focused {
+                target.ask_caret();
+            }
         }
     }
 
@@ -830,6 +854,7 @@ fn register_pointer(
                     cx.notify(view);
                 }
                 state.pressed = Some(button);
+                state.tooltip.dismiss();
                 state.click_count = event.click_count as i32;
             }
             if let Some(on_press) = hooks.on_press.as_ref() {
@@ -865,6 +890,7 @@ fn register_pointer(
                 return;
             }
             target.mouse_click(x, y, button, true, state.click_count, modifiers);
+            target.ask_caret();
             target.note_interaction();
             if target.draws_on_input() {
                 cx.notify(view);
@@ -878,7 +904,11 @@ fn register_pointer(
             if phase != DispatchPhase::Bubble || !hitbox.should_handle_scroll(window) {
                 return;
             }
-            frame.borrow_mut().reset_mouse_move_dedup();
+            {
+                let mut state = frame.borrow_mut();
+                state.reset_mouse_move_dedup();
+                state.tooltip.dismiss();
+            }
             let (x, y) = page_point_f32(bounds, event.position);
             let (screen_origin_x, screen_origin_y) = target.view.screen_origin();
             let modifiers = cef::offscreen_modifiers(&event.modifiers, None);
@@ -956,6 +986,7 @@ pub(crate) fn page_key_up(frame: &SharedPageFrame, event: &KeyUpEvent) {
         for key in cef::offscreen_key_events(&event.keystroke, false) {
             target.key(&key);
         }
+        target.ask_caret();
     }
 }
 
@@ -1117,6 +1148,7 @@ impl gpui::InputHandler for PageInputHandler {
         state.composing = None;
         if let Some(target) = state.target.as_ref() {
             target.ime_commit(text);
+            target.ask_caret();
         }
     }
 
@@ -1164,6 +1196,7 @@ impl gpui::InputHandler for PageInputHandler {
             .character_bounds
             .get(range_utf16.start)
             .or_else(|| ime.character_bounds.last())
+            .or(ime.caret.as_ref())
             .or(ime.selection_bounds.as_ref())
             .cloned()?;
         let origin = state.bounds.origin;
