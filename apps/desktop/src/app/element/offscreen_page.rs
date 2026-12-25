@@ -143,10 +143,12 @@ fn page_canvas(
     focus: FocusHandle,
     corner_radius: Pixels,
 ) -> impl IntoElement {
+    let tooltip_frame = frame.clone();
     gpui::canvas(
         move |bounds, window, cx| {
             let scale = window.scale_factor();
             state.update(cx, |state, cx| state.place(bounds, scale, window, cx));
+            super::page_tooltip::prepaint_page_tooltip(&tooltip_frame, window, cx);
             window.insert_hitbox(bounds, HitboxBehavior::Normal)
         },
         move |bounds, hitbox, window, cx| {
