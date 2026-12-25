@@ -614,7 +614,10 @@ while any other exit `0` means only that a job changed state.
     `gh workflow run release-mobile-android-play.yml --ref vX.Y.Z -f version=X.Y.Z -f track=production -f release_status=completed`,
     watch the run (its log ends "Committed: X.Y.Z is on the production track"),
     then commit the `production.json` its last step prints (also in the run's
-    summary). Until that is on main, Google Play phones get no updates. Google then
+    summary). Until that is on main, Google Play phones get no updates. It has no
+    `liveVersion` yet: add it with the version once
+    `curl -s 'https://play.google.com/store/apps/details?id=io.ghostex&hl=en' | grep -oE '\[\[\["[0-9.]+"\]\]'`
+    prints it. Play phones offer a newer app only for `liveVersion`. Google then
     reviews it (Play Console > Publishing overview shows "Changes in review";
     managed publishing is off, so it goes live by itself once approved).
   Never send a stable release to the `internal` track only: until 17 Dec 2026
