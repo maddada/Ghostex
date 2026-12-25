@@ -931,6 +931,7 @@ fn pair(p: &SettingsPalette, left: &str, right: &str, left_names_it: bool) -> An
         .gap_y(px(2.0))
         .child(
             div()
+                .min_w_0()
                 .text_color(ink(left_names_it))
                 .child(ghostex_i18n::tr(left).to_string()),
         )

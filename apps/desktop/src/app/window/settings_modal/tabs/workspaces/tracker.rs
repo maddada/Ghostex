@@ -231,7 +231,11 @@ impl WorkspacesTab {
                     .gap(px(12.0))
                     .items_center()
                     .justify_end()
-                    .child(static_note(p, format!("Run {command}"), false))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .child(static_note(p, format!("Run {command}"), false)),
+                    )
                     .child(settings_button(
                         p,
                         SharedString::from(format!(
