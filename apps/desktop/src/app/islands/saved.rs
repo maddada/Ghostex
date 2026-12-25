@@ -115,11 +115,12 @@ impl Contents {
         }
     }
 
-    pub(super) fn set_view_mode(&mut self, id: ContentId, mode: TitlebarMode) {
+    pub(super) fn set_view(&mut self, id: ContentId, mode: TitlebarMode, project: Option<String>) {
         if let Some(open) = self.open.get_mut(&id)
             && let What::View(view) = &mut open.what
         {
             view.mode = Some(mode);
+            view.project = project;
         }
     }
 
@@ -201,6 +202,7 @@ impl Contents {
         let view = ViewKey {
             id: self.view_seq,
             mode,
+            project: None,
         };
         Content {
             id: self.give(What::View(view), None),
@@ -283,7 +285,10 @@ fn content_from(saved: &Value) -> Option<(What, ContentKind)> {
                 .get("mode")
                 .and_then(Value::as_str)
                 .and_then(mode_from_slug);
-            return Some((What::View(ViewKey { id, mode }), ContentKind::View));
+            let project = saved.get("project").and_then(Value::as_str);
+            let project = project.map(str::to_string);
+            let view = ViewKey { id, mode, project };
+            return Some((What::View(view), ContentKind::View));
         }
         Some(TERMINAL) => ContentKind::Terminal,
         _ => ContentKind::Chat,
@@ -300,6 +305,9 @@ fn name_of(id: ContentId, contents: &Contents) -> Option<Value> {
         let mut out = json!({ "view": PANE, "paneId": view.id });
         if let Some(mode) = view.mode {
             out["mode"] = mode.element_slug().into();
+        }
+        if let Some(project) = &view.project {
+            out["project"] = project.as_str().into();
         }
         return Some(out);
     }

@@ -247,11 +247,12 @@ impl GhostexGpuiApp {
             } else {
                 view_limit
             };
-            !(parked.kept_loaded
+            !((parked.kept_loaded || parked.from_flow)
                 && !parked.space_kept
                 && limit.is_some_and(|limit| web_page_is_due(&parked.owned.surface, limit, cx)))
         });
         slept |= self.parked_project_workarea_surfaces.len() != parked_before;
+        slept |= self.sleep_hidden_island_views(view_limit, code_limit, cx);
 
         if slept {
             cx.notify();

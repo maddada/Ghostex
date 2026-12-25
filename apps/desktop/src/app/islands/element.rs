@@ -341,7 +341,7 @@ impl IslandsStage {
             // in the overview it is drawn small enough to fit under the bar. A page stands there
             // too, but keeps the island's width: beside its own colour a strip left over would show.
             if !body.stands_on_its_end() {
-                if scale != 1.0 && !body.is_page() {
+                if scale != 1.0 && !body.is_page(cx) {
                     scale = scale.min((rect.h - bar_height).max(0.0) / h.max(1.0));
                 }
                 place = Rect::new(x, bar_height, w * scale, h * scale);

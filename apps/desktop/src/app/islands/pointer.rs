@@ -96,7 +96,7 @@ impl GhostexGpuiApp {
         self.islands
             .stage
             .clone()
-            .filter(|_| self.islands_on() && self.islands_inbox().is_none())
+            .filter(|_| self.islands_on() && !self.islands_covered())
     }
 
     /// Whether a swipe with the keys for it held (app/swipe_keys.rs) moves the strip from here:

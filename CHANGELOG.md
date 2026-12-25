@@ -4,7 +4,9 @@
 
 - **Ghostex Flow has Classic's sidebar, and every project its own strip.** The lanes are gone. The sidebar is the same in both windows, with your projects, groups, menus and dragging. Click a chat to open it in its project's strip, and click a project to go back to what you had open there. Every chat is still there, with its project. Closing an island never closes its chat.
 - **Start, Open and Commit in Ghostex Flow.** A slim row over each strip names its project, and its computer when that is another one, and has New pane, Start, Open and Commit for it. In a worktree's chat they work in the worktree.
+- **VS Code and your extensions work in Ghostex Flow.** New pane offers everything Classic does for the project: VS Code, Canvas, Linear, Jira, GitHub and your other extensions, each beside your chats. They keep running while you swipe past them, with what you typed in them. VS Code is open once for a project, so going from Classic to Flow takes it along.
 - **Start runs in Ghostex Flow.** The command opens as a terminal beside your chat, and starting it again restarts it there.
+- **Nothing in Ghostex Flow sends you to Classic any more.** Agents Hub, All Automations, Usage, Storage and Media Gen open in its window, and Claude, Grok, Codex, Hermes, your pinned links and Claude cloud chats open beside your chats.
 - **A chat you move to another project stays open in Ghostex Flow** and goes to that project's strip.
 - **A commit message you typed stays with its project** when Changes turns to another one.
 - **Ghostex Flow's pill names the project.** Above the chat box it shows the computer and the project the chat works in.

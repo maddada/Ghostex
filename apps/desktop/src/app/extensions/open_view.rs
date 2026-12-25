@@ -54,7 +54,12 @@ impl GhostexGpuiApp {
                 "{title} is off, or has no side panel view, in the Ghostex app."
             ));
         }
-        let active_project = self.agents_workspace_project_id.clone();
+        // Flow's strips have a project of their own (CDXC:Islands 2026-12-25 in islands/project.rs).
+        let flow = self.wants_strip_project();
+        let active_project = match flow {
+            true => self.view_project_id().map(str::to_string),
+            false => self.agents_workspace_project_id.clone(),
+        };
         let project_id = project_id
             .map(str::to_string)
             .or_else(|| active_project.clone())
@@ -62,7 +67,7 @@ impl GhostexGpuiApp {
         let on_screen = active_project.as_deref() == Some(project_id.as_str());
         let scope_key = extension_view_scope_key(id.as_str());
         let allowed_here = if on_screen {
-            self.titlebar_mode_available(view)
+            self.in_strip_project(None, |this| this.titlebar_mode_available(view))
         } else {
             self.view_scope_allows_in_project(&scope_key, &project_id)
         };
@@ -85,11 +90,21 @@ impl GhostexGpuiApp {
             }
             value
         };
-        if on_screen && self.active_mode == view {
+        let showing = match flow {
+            true => self.islands_view_on_screen(view, &project_id),
+            false => on_screen && self.active_mode == view,
+        };
+        if showing {
             return Ok(answer(true, json!({ "alreadyShowing": true })));
         }
         match mode {
             ExtensionViewOpenMode::Ask => Ok(answer(false, json!({ "needsAsk": true }))),
+            ExtensionViewOpenMode::Background if flow => {
+                if !self.islands_open_view_unshown(view, &project_id, cx) {
+                    return Err("Nothing of that project is open in Ghostex.".to_string());
+                }
+                Ok(answer(false, json!({ "background": true })))
+            }
             ExtensionViewOpenMode::Background => {
                 self.add_extension_view_tab_unshown(view, &project_id, false);
                 self.persist_shell_layout_state();
@@ -106,8 +121,23 @@ impl GhostexGpuiApp {
             ExtensionViewOpenMode::Show => {
                 // The project's saved view becomes this one, so it is in front when the project
                 // comes on screen (now, when asked to switch; else whenever the user goes there).
-                self.add_extension_view_tab_unshown(view, &project_id, true);
-                self.persist_shell_layout_state();
+                if flow {
+                    let key = ghostex_gx_core::ProjectKey::parse_workspace_project_id(&project_id);
+                    if switch_project {
+                        if !key.is_some_and(|key| self.islands_focus_project(&key, cx))
+                            || !self.activate_mode(view, cx)
+                        {
+                            return Err("The project could not be opened.".to_string());
+                        }
+                        return Ok(answer(true, json!({ "switchedProject": true })));
+                    }
+                    if !self.islands_open_view_unshown(view, &project_id, cx) {
+                        return Err("Nothing of that project is open in Ghostex.".to_string());
+                    }
+                } else {
+                    self.add_extension_view_tab_unshown(view, &project_id, true);
+                    self.persist_shell_layout_state();
+                }
                 if switch_project {
                     if !self.dispatch_gpui_menu_bar_project_activation(&project_id, cx) {
                         return Err("The project could not be opened.".to_string());

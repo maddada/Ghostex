@@ -7,7 +7,8 @@ use std::{collections::HashMap, time::Duration};
 #[derive(Default)]
 pub(crate) struct ProjectViews {
     entries: HashMap<String, Entry>,
-    pub(crate) website_editor: Option<super::project_websites::WebsiteHomeEditor>,
+    /// The address cards that are open, one for a website and project.
+    pub(crate) website_editors: Vec<super::project_websites::WebsiteHomeEditor>,
 }
 struct Entry {
     fingerprint: String,
@@ -22,6 +23,16 @@ struct Entry {
 }
 
 impl ProjectViews {
+    pub(crate) fn website_editor(
+        &self,
+        id: ExtensionId,
+        project_id: &str,
+    ) -> Option<&super::project_websites::WebsiteHomeEditor> {
+        self.website_editors
+            .iter()
+            .find(|editor| editor.is_for(id, project_id))
+    }
+
     /// Every parked website or extension page, as its entry key, project, view and page, for the
     /// idle sweep (`web_page_sleep.rs`).
     pub(crate) fn parked_views(
@@ -271,7 +282,7 @@ impl GhostexGpuiApp {
             );
             return;
         }
-        if action.operation == "output" {
+        if action.operation == "output" && self.view_scope().is_none() {
             self.set_active_mode(TitlebarMode::Extension(id), window, cx);
         }
         if let Some(entry) = self
@@ -417,14 +428,16 @@ impl GhostexGpuiApp {
             );
             let target = target.clone();
             let project_id = project_id.clone();
+            let owner_project = project_id.clone();
             let id = view.id;
             let background = cx.background_executor().clone();
             cx.spawn(async move |this, cx| {
                 loop {
                     let request = this
                         .update(cx, |app, _cx| {
-                            let active = app.active_mode == TitlebarMode::Extension(id)
-                                && app.project_view_key(id).as_deref() == Some(key.as_str());
+                            let active = (app.active_mode == TitlebarMode::Extension(id)
+                                && app.project_view_key(id).as_deref() == Some(key.as_str()))
+                                || app.pane_shows_extension(id, &project_id);
                             let enabled = gpui_enabled_custom_view(id).is_some();
                             let request_target =
                                 match gpui_remote_project_reference_from_project_id(&project_id) {
@@ -433,6 +446,7 @@ impl GhostexGpuiApp {
                                     )?),
                                     None => None,
                                 };
+                            let kept = app.pane_is_of_project(&project_id);
                             let entry = app.project_views.entries.get_mut(&key)?;
                             if entry.fingerprint != fingerprint || !enabled {
                                 return None;
@@ -444,6 +458,7 @@ impl GhostexGpuiApp {
                                     .and_then(|s| s.active_project_id.as_ref())
                                     .map(|p| p.0.as_str())
                                     != Some(entry.project_id.as_str())
+                                && !kept
                             {
                                 return None;
                             }
@@ -504,6 +519,7 @@ impl GhostexGpuiApp {
                             });
                             if id.as_str() == "storybook"
                                 && app.active_mode != TitlebarMode::Extension(id)
+                                && !app.pane_shows_extension(id, &owner_project)
                                 && undetected
                             {
                                 15
