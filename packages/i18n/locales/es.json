@@ -9193,5 +9193,9 @@
  "Could not change the icon": "No se pudo cambiar el icono",
  "Could not open the project": "No se pudo abrir el proyecto",
  "That computer's Ghostex is too old for this. Update it, then try again.": "El Ghostex de ese ordenador es demasiado antiguo para esto. Actualízalo e inténtalo de nuevo.",
- "Choose Edit Project again to retry.": "Elige Editar proyecto otra vez para reintentarlo."
+ "Choose Edit Project again to retry.": "Elige Editar proyecto otra vez para reintentarlo.",
+ "Save time": "Ahorrar tiempo",
+ "Risk": "Riesgo",
+ "Save usage": "Ahorrar uso",
+ "Do it": "Hacerlo"
 }

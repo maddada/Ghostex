@@ -20,7 +20,8 @@ USAGE
   ghostex coordinator answer "<subject>: <short answer>" --detail "<markdown>" [--link <url|label=url>]
                               [--details "<markdown>"] [--availability "<pill>"] [--review "<what to check>"]
                               [--coordinator <ref>] [--json]
-  ghostex coordinator suggest "<short idea>" [--detail "<why>"] [--coordinator <ref>] [--json]
+  ghostex coordinator suggest "<short idea>" [--type "<save time|bug|risk|save usage|clean up|idea>"]
+                              [--detail "<why>"] [--coordinator <ref>] [--json]
   ghostex coordinator thread <ref>      Brief state and latest report headline
   ghostex coordinator panel show [--json] [--coordinator <ref>]
   ghostex coordinator panel resolve --rule <number|default> --revision <version> [--computer <id|main|default|auto>]
