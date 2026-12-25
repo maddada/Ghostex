@@ -3235,7 +3235,7 @@ is crowded, the other pills drop their labels first, then this pill shortens its
 texts and then drops the project. A new chat shows its worktree tray instead.
 The phone has the same pill: tap the branch half for the list, and the project
 half (or hold either half) for the details. In Ghostex Flow the pill names the computer and the
-project, without the branch, and its details leave the folder and the branch out. On a phone whose
+project, or its worktree, without the branch, and its details leave the folder and the branch out. On a phone whose
 list is set to Ghostex Flow it names the computer and the chat's lane: tap the computer for the
 details, or the lane for its coordinator, projects, chats, threads and computers, and to move the
 chat to another lane.
@@ -12275,7 +12275,8 @@ Flow a click on a chat or a terminal goes to it, or opens it in the strip of its
 is open there. A click on a project goes to its strip the way you left it; when you are there
 already, or nothing of it is open, the click folds or unfolds the project as in Classic. A new chat or
 terminal opens in the strip of its project. Closing an island never closes its chat, and what you
-closed is one click away in the sidebar.
+closed is one click away in the sidebar. Hiding a project or a group in the sidebar closes nothing
+either: what is open of it keeps its strip.
 
 Chats without a project share one strip, **No project**, and Ghostex AI's chats share another. A chat
 with a line of its own in the sidebar has a strip of its own. With a Space picked, the strips are the

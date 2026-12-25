@@ -26,6 +26,8 @@ mod recent;
 mod scopes;
 pub mod settings;
 
+pub use scopes::active_project_space_refs;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value};
