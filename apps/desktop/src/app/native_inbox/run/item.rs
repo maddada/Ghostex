@@ -20,7 +20,7 @@ use crate::app::native_chat::zoom::chat_scale;
 use crate::app::native_inbox::menus::item_menu;
 use crate::app::native_inbox::page::InboxPage;
 use crate::app::native_inbox::parts::{
-    COMMAND_TEXT, PILL_TEXT, ROW_TEXT, age, at, icon_at, icon_button,
+    COMMAND_TEXT, PILL_TEXT, ROW_TEXT, age, at, icon_at, icon_button, icon_button_with_tip,
 };
 use crate::app::native_inbox::rows::text;
 use crate::app::native_sidebar::menus::{press_position, record_menu_owner};
@@ -199,23 +199,29 @@ impl InboxPage {
             })
             .when_some(menu, |line, items| {
                 line.child(
-                    icon_button("inbox-run-more", "titlebar/dots.svg", "More", p)
-                        .on_prepaint(record_menu_owner(&more))
-                        .on_click(cx.listener(
-                            move |this, event: &gpui::ClickEvent, window, cx| {
-                                let Some(bounds) = this.run_view.more_button.get() else {
-                                    return;
-                                };
-                                this.show_menu(
-                                    "inbox-run-more".to_string(),
-                                    items.clone(),
-                                    bounds,
-                                    press_position(event),
-                                    window,
-                                    cx,
-                                );
-                            },
-                        )),
+                    icon_button_with_tip(
+                        "inbox-run-more",
+                        "titlebar/dots.svg",
+                        "More",
+                        gpui_component::Placement::Top,
+                        p,
+                    )
+                    .on_prepaint(record_menu_owner(&more))
+                    .on_click(cx.listener(
+                        move |this, event: &gpui::ClickEvent, window, cx| {
+                            let Some(bounds) = this.run_view.more_button.get() else {
+                                return;
+                            };
+                            this.show_menu(
+                                "inbox-run-more".to_string(),
+                                items.clone(),
+                                bounds,
+                                press_position(event),
+                                window,
+                                cx,
+                            );
+                        },
+                    )),
                 )
             })
             .into_any_element()
