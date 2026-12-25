@@ -165,6 +165,7 @@ pub(crate) use coordinator_remote_runtime::{
 mod coordinator_report_retry;
 mod coordinator_resolve;
 mod coordinator_runtime;
+mod coordinator_upkeep;
 pub(crate) use coordinator_runtime::send_handover_notice_to_running_source;
 mod empty_session_cleanup_runtime;
 mod flagged_card_gate;

@@ -132,7 +132,20 @@ pub(super) fn clock(at: i64, context: &ChatContext) -> String {
         .to_string()
 }
 
-/// An open ask's buttons: its one-click answers, or Mark done for a task. Each records the answer
+/// Whether an ask with no answers is a question the user answers in words, not a step they do.
+///
+/// CDXC:Coordinators 2026-12-25 DECISION:
+/// User, of Inbox cards that asked something with only a Done button ("again another card that
+/// starts weird.. i dont get this issue"): Done is only for something the user does by hand, never
+/// the only answer to a question. A question with no choices (`--free-text`) has Reply alone.
+pub(crate) fn asks_a_question(title: &str) -> bool {
+    title
+        .trim()
+        .trim_end_matches(['"', '\'', ')', '*', '_', '`', ' '])
+        .ends_with(['?', '\u{ff1f}'])
+}
+
+/// An open ask's buttons: its one-click answers, or Done for a step the user does. Each records the answer
 /// with gxserver once and then tells the coordinator ("W3 Q2: Now"), as a board card's answer
 /// does (`coordinator_board::answer`).
 ///
@@ -167,6 +180,9 @@ fn ask_buttons(item: &Value, ask: &Value, key: &str, picked: Option<&str>) -> Ve
     };
     let answers = ask["answers"].as_array().cloned().unwrap_or_default();
     if answers.is_empty() {
+        if asks_a_question(text(ask, "text")) {
+            return Vec::new();
+        }
         return vec![button("Done", false)];
     }
     answers
@@ -211,8 +227,11 @@ pub(crate) fn done_answer_key(item: &Value) -> Option<String> {
         && text(item, "status") == "needs"
         && !asks_open
         && !thread_waiting
-        && !already_done)
-        .then(|| format!("work-done:{}", text(item, "ref")))
+        && !already_done
+        // An older gxserver's 24 hour reminder of a question: the question's own card reminds
+        // (server/src/coordinators/question_waits.rs).
+        && text(item, "escalatedAsk").is_empty())
+    .then(|| format!("work-done:{}", text(item, "ref")))
 }
 
 /// A Needs you item's Done button (`done_answer_key`), as an ask's answer buttons are built.

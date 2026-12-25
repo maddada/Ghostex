@@ -25,13 +25,16 @@ use super::item::MenuItem;
 pub(crate) fn copy_id_row(row: &SessionRow, group: &MenuGroup<'_>) -> Option<MenuItem> {
     session_mention_text(row, &group.details())
         .filter(|text| !text.trim().is_empty())
-        .map(|text| {
-            MenuItem::row(
-                "Ghostex Session ID",
-                "hash",
-                MenuCommand::command(message::copy_text(&text)),
-            )
-        })
+        .map(|text| named_copy_row("Ghostex Session ID", "hash", &text).with_letter('g'))
+}
+
+/// A row that copies `text`; the copied notice says its label.
+fn named_copy_row(label: &str, icon: &str, text: &str) -> MenuItem {
+    MenuItem::row(
+        label,
+        icon,
+        MenuCommand::command(message::copy_named_text(text, label)),
+    )
 }
 
 /// The agent's own name for its Session ID row: "Claude", "Codex", "Grok", or a custom ACP
@@ -68,11 +71,8 @@ pub(crate) fn copy_agent_session_id_row(row: &SessionRow) -> Option<MenuItem> {
         .map(str::trim)
         .filter(|id| !id.is_empty())?;
     let owner = agent_session_id_owner(row)?;
-    let mut item = MenuItem::row(
-        &format!("{owner} {}", ghostex_i18n::tr("Session ID")),
-        "hash",
-        MenuCommand::command(message::copy_text(id)),
-    );
+    let label = format!("{owner} {}", ghostex_i18n::tr("Session ID"));
+    let mut item = named_copy_row(&label, "hash", id).with_letter('c');
     item.agent_icon = row.agent_icon.clone();
     Some(item)
 }
@@ -83,12 +83,9 @@ pub(crate) fn copy_link_row(row: &SessionRow, group: &MenuGroup<'_>) -> Option<M
     session_link_text(row, &group.details())
         .filter(|text| !text.trim().is_empty())
         .map(|text| {
-            MenuItem::row(
-                "Session Link",
-                "link",
-                MenuCommand::command(message::copy_text(&text)),
-            )
-            .with_hotkey("copyFocusedSessionLink")
+            named_copy_row("Session Link", "link", &text)
+                .with_letter('l')
+                .with_hotkey("copyFocusedSessionLink")
         })
 }
 
@@ -103,30 +100,39 @@ pub(crate) fn copy_link_row(row: &SessionRow, group: &MenuGroup<'_>) -> Option<M
 ///
 /// CDXC:ContextMenus 2026-12-22 DECISION:
 /// User: "make the copy buttons list what we are copying better instead of repeating the word copy on each one. Copy Reference -> Ghostex Session ID. Copy Details -> Ghostex Details. same for other cases". Inside the Copy submenu each row names what it copies: Ghostex Session ID, <Agent> Session ID, Ghostex Details, Session Link, Branch Name, Linear ID(s), Linear Issue Link, PR Link, Issue Link, Linear Project Link, claude.ai Link. The submenu keeps the name Copy. Supersedes the "Copy …" row names of the decisions above; elsewhere (thread and message menus) Copy Reference keeps its name. The phone matches.
+///
+/// CDXC:ContextMenus 2026-12-25 DECISION:
+/// User: "C -> C should copy Claude Session ID here. C -> G should copy Ghostex Session ID". So C is always the agent's own Session ID, whichever agent it is and whether or not its name has a C, and G always the Ghostex Session ID, never Ghostex Details (D). Every row names its letter itself, in every language, and none passes to another row: with no agent id yet, C does nothing. The submenu names C too, so C, C works in a translated menu. This supersedes the letter I that Ghostex Session ID had since 2026-12-24.
 pub(crate) fn copy_submenu(id: &str, row: &SessionRow, group: &MenuGroup<'_>) -> MenuItem {
     let mut children: Vec<MenuItem> = copy_id_row(row, group).into_iter().collect();
     children.extend(copy_agent_session_id_row(row));
-    children.push(MenuItem::row(
-        "Ghostex Details",
-        "copy",
-        MenuCommand::command(message::copy_session_details(
-            id,
-            &session_details_text(row, &group.details()),
-        )),
-    ));
+    let details = "Ghostex Details";
+    children.push(
+        MenuItem::row(
+            details,
+            "copy",
+            MenuCommand::command(message::copy_session_details(
+                id,
+                &session_details_text(row, &group.details()),
+                details,
+            )),
+        )
+        .with_letter('d'),
+    );
     if let Some(link) = copy_link_row(row, group) {
         children.push(link);
     }
-    let mut copy_row = |label: &str, icon: &str, text: Option<String>| {
+    let mut copy_row = |letter: char, label: &str, icon: &str, text: Option<String>| {
         if let Some(text) = text.filter(|text| !text.trim().is_empty()) {
-            children.push(MenuItem::row(
-                label,
-                icon,
-                MenuCommand::command(message::copy_text(&text)),
-            ));
+            children.push(named_copy_row(label, icon, &text).with_letter(letter));
         }
     };
-    copy_row("Branch Name", "git-branch", row.menu_facts.branch.clone());
+    copy_row(
+        'b',
+        "Branch Name",
+        "git-branch",
+        row.menu_facts.branch.clone(),
+    );
     let work = row.work.as_ref();
     let linear_issues = work
         .map(|work| work.linear_issues.as_slice())
@@ -134,6 +140,7 @@ pub(crate) fn copy_submenu(id: &str, row: &SessionRow, group: &MenuGroup<'_>) ->
     // Several issues shipped in one PR copy as one comma-joined line, which is what a PR title or
     // a Linear search takes.
     copy_row(
+        'i',
         if linear_issues.len() > 1 {
             "Linear IDs"
         } else {
@@ -149,6 +156,7 @@ pub(crate) fn copy_submenu(id: &str, row: &SessionRow, group: &MenuGroup<'_>) ->
         }),
     );
     copy_row(
+        'n',
         "Linear Issue Link",
         "link",
         joined_lines(
@@ -158,12 +166,14 @@ pub(crate) fn copy_submenu(id: &str, row: &SessionRow, group: &MenuGroup<'_>) ->
         ),
     );
     copy_row(
+        'p',
         "PR Link",
         "git-pull-request",
         work.and_then(|work| work.pull_request.as_ref())
             .and_then(|pr| pr.url.clone()),
     );
     copy_row(
+        's',
         "Issue Link",
         "circle-dot",
         joined_lines(
@@ -174,6 +184,7 @@ pub(crate) fn copy_submenu(id: &str, row: &SessionRow, group: &MenuGroup<'_>) ->
         ),
     );
     copy_row(
+        'j',
         "Linear Project Link",
         "box",
         work.and_then(|work| work.linear_project.as_ref())
@@ -181,13 +192,14 @@ pub(crate) fn copy_submenu(id: &str, row: &SessionRow, group: &MenuGroup<'_>) ->
     );
     // The claude.ai conversation a Claude cloud session's row is linked to.
     copy_row(
+        'a',
         "claude.ai Link",
         "link",
         row.claude_cloud
             .as_ref()
             .and_then(|cloud| cloud.url.clone()),
     );
-    MenuItem::submenu("Copy", "copy", children)
+    MenuItem::submenu("Copy", "copy", children).with_letter('c')
 }
 
 fn joined_lines<'a>(values: impl Iterator<Item = &'a str>) -> Option<String> {
@@ -253,6 +265,44 @@ mod tests {
                 (child.label.unwrap_or_default(), text)
             })
             .collect()
+    }
+
+    /// What `letter` picks in the submenu, by its label.
+    fn picked(row: &SessionRow, letter: char) -> Option<String> {
+        let rows: Vec<_> = copy_submenu("G7hgi", row, &group(Some("S90")))
+            .children
+            .unwrap_or_default()
+            .iter()
+            .map(MenuItem::to_json)
+            .collect();
+        let letters = crate::menu_letters::MenuRowLetters::new(&rows, str::to_string);
+        let (index, _) = letters.picks(letter)?;
+        rows[index]["label"].as_str().map(str::to_string)
+    }
+
+    #[test]
+    fn c_is_the_agents_id_and_g_the_ghostex_id_for_every_agent() {
+        for (icon, label) in [
+            ("claude", "Claude Session ID"),
+            ("codex", "Codex Session ID"),
+            ("antigravity-cli", "Antigravity Session ID"),
+        ] {
+            let mut row = row();
+            row.agent_icon = Some(icon.to_string());
+            row.menu_facts.agent_session_id = Some("0195-abc".to_string());
+            row.menu_facts.branch = Some("main".to_string());
+            assert_eq!(picked(&row, 'c').as_deref(), Some(label));
+            assert_eq!(picked(&row, 'g').as_deref(), Some("Ghostex Session ID"));
+            assert_eq!(picked(&row, 'd').as_deref(), Some("Ghostex Details"));
+            assert_eq!(picked(&row, 'l').as_deref(), Some("Session Link"));
+            assert_eq!(picked(&row, 'b').as_deref(), Some("Branch Name"));
+        }
+    }
+
+    #[test]
+    fn a_missing_copy_row_leaves_its_letter_dead() {
+        assert_eq!(picked(&row(), 'c'), None);
+        assert_eq!(picked(&row(), 'b'), None);
     }
 
     #[test]

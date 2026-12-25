@@ -3229,7 +3229,10 @@ it back onto one. When the strip
 is crowded, the other pills drop their labels first, then this pill shortens its
 texts and then drops the project. A new chat shows its worktree tray instead.
 The phone has the same pill: tap the branch half for the list, and the project
-half (or hold either half) for the details.
+half (or hold either half) for the details. In Ghostex Flow the pill names the computer and the
+chat's lane instead, without the project and the branch, also on a phone whose list is set to Ghostex Flow.
+On the computer its details leave the folder and the branch out; on the phone tap the computer for the details, or the lane
+for its coordinator, projects, chats, threads and computers, and to move the chat to another lane.
 Claude panels such as `/status` and `/usage` show as clickable tabs, tables and
 usage meters instead of terminal text.
 Claude Code's permission mode (Full permissions, Auto, Manual, Accept edits or
@@ -6032,7 +6035,10 @@ An agent can also read or search any other thread, including a sleeping one:
 conversation, and `--grep "<words>" --context 1` finds where a topic came up.
 `<session>` can be any id from the sidebar's Ghostex Details (right-click a session,
 Copy > Ghostex Details; its Global Ref is the most precise), or the title. Each
-row of a session's Copy menu names what it copies. It starts with Ghostex Session ID
+row of a session's Copy menu names what it copies and has a fixed letter: with the
+session's menu open, C then C copies the agent's own Session ID (Claude, Codex or any
+other agent) and C then G the Ghostex Session ID. D is Ghostex Details, L Session Link,
+B Branch Name and P PR Link. A row that isn't there leaves its letter doing nothing. It starts with Ghostex Session ID
 (named Copy Reference up to 14.0, Copy ID up to 12.1.1), which copies a mention of
 the session, `[<session title>](<Global Ref>)`, to paste into another chat (it
 shows there as the session's underlined name); dragging the session's row from the sidebar
@@ -6305,9 +6311,9 @@ version of the Projects features in Cursor and Claude Code.
   done. A finished thread that is still open (its work item finished, so Ghostex marked it done, for
   example) closes by itself two hours after it was marked done and nothing happened in it since,
   also with the Ghostex window closed. If its last report still needs something from you (a check,
-  a decision, an approval), that goes to the coordinator's Inbox first, and answering it there
-  opens the thread again; something already settled, such as a pull request that merged since, is
-  not asked. It stays open while it is pinned or tagged, has an open question or approval, a
+  a decision, an approval), its coordinator gets it first and asks you in the Inbox what is still
+  open, with choices; something already settled is not asked. While its coordinator is closed, a
+  thread that still needs something stays open. It stays open while it is pinned or tagged, has an open question or approval, a
   message waiting in it, a running job, a merged worktree waiting for Clean up or Keep, or work
   that is not committed and merged, and when it was opened again after it closed. Threads that had
   finished before Ghostex did this close under the same rules, a few at a time after the update,
@@ -6414,9 +6420,9 @@ version of the Projects features in Cursor and Claude Code.
   (recently handled questions, asks, approvals, to-dos, and work finished in the
   latest turn, newest first; it clears itself) drawers at the bottom. A row that
   only reminds you of something you were already asked shows a clock instead of
-  its page or question icon: an ask back from a snooze, a question its
-  coordinator has waited on for over 24 hours, or an older coordinator's open
-  ask moved to its successor. The asks sit under a **Pings** header: click it
+  its page or question icon: an ask back from a snooze, a question that work
+  has waited on for over 24 hours (the question itself, with its answers or its
+  page, near the top again), or an older coordinator's open ask moved to its successor. The asks sit under a **Pings** header: click it
   (tap it on the phone) to fold them away. While they show, the header's **⋯**
   has **Snooze all** and **Mark all as read**. Snooze all offers the same times as a single Snooze (1 hour, 1
   day, Indefinite, Custom…) and moves every ping that can be snoozed to Snoozed,
@@ -6740,8 +6746,9 @@ version of the Projects features in Cursor and Claude Code.
   and `item wait --on Q<n>` refuses questions that were never sent or are already
   settled. Every wait must name a real target (`Q<n>`, `W<n>`, `release`, `ota`,
   `rebuild`, or a due date with `--until YYYY-MM-DD`); plain-text waits such as
-  `"after 12.9.0"` are refused. Question waits unanswered for 24 hours move to
-  Needs you automatically, due dates fire on the day, `--every 7d` repeats
+  `"after 12.9.0"` are refused. A question waited on for 24 hours shows again as a
+  reminder; when it is already answered or gone, the wait ends and the coordinator
+  is told instead. Due dates fire on the day, `--every 7d` repeats
   weekly chores when marked done (`--final` stops the repeat), and dropped items
   clear their waits so they never come back as delivered. Marking an item done
   from the CLI requires a plain user-facing summary and where it landed
@@ -7338,7 +7345,8 @@ page, under **Approvals for this computer** (see Activity log). Under the level
 cards are **Delete commands** (the switch and the supervisor model, changed in
 Settings > Autopilot > Advanced), **Everyday auto-approvals** (Trust project and
 worktree folders, Switch from plan mode to edit mode, Open preview pages in the
-Browser, Let read-only helper threads leave plan mode) and two folds:
+Browser, Let read-only helper threads leave plan mode), **GBots** (the level of
+each GBot, shown when you have GBots) and two folds:
 **Overrides** gives a project its own level (its worktrees follow it; an agent's
 own Permission mode in Settings > Agents wins for that agent) and **Protected
 folders and extra guardrails** links to the folders agents can't read in your
@@ -7945,10 +7953,19 @@ you turn them back on.
   Settings…): Profile (name, role, description, icon, colour and face, the agent and
   model it runs on, how much it may do without asking), Instructions,
   Department, Memory, Routines, Computer and Bot API, each described below. A
-  new GBot starts at Ask first; a Codex GBot starts at Full permissions, because Codex's
-  sandbox below Full permissions can't reach Ghostex. Only Codex at Full permissions is
-  kept out of your secret folders. Only you can let a GBot do more, and moving a GBot to
-  another agent starts it again at that agent's own level, with the agent's default model.
+  new GBot follows this computer's permission level (Settings > Agent Permissions), or
+  its project's own level, as every other chat does: Approval shows Follow this computer
+  and the level it is on now. Pick Ask first, Allow edits, Autopilot or Full permissions
+  to give a GBot its own level instead. Settings > Agent Permissions > GBots lists every
+  GBot's level, with a Follow this computer button beside each one that has its own;
+  GBots made before this keep the level they had (Ask first, or Full permissions on
+  Codex) until you press it. New chats start at the GBot's level; a level you pick in a
+  chat's Mode menu wins for that chat. A GBot whose chats run on another computer follows
+  that computer's level. Messages from apps (the Bot API) always ask, and a Codex GBot
+  below Full or Skip permissions can't reach Ghostex, because Codex's sandbox stops it.
+  Only Codex at Full or Skip permissions is kept out of your secret folders. Only you can
+  let a GBot do more, and an agent that moves a GBot to another agent never raises its
+  level; the move uses the new agent's default model.
   Allow edits edits without asking only on Claude Code and Codex; elsewhere the agent may
   still ask. Full permissions stops an agent asking only where Ghostex has a switch for it;
   an agent whose command in Settings > Agents already runs without asking can only run a
@@ -8149,8 +8166,8 @@ you turn them back on.
   looks like a password or key is replaced with «redacted» (the export says
   how many). Import Team… (or Import Team on the phone) shows what a file adds
   before anything is added: names already taken get " 2", routines arrive
-  paused until you resume them, and imported GBots start at the approval level
-  every new GBot starts at (Ask first; Codex GBots at Full permissions). Importing asks for
+  paused until you resume them, and imported GBots follow this computer's
+  permission level, as every new GBot does. Importing asks for
   your approval, like adding a GBot; afterwards Undo Import removes the whole
   import, unless one of its GBots was changed since. From a terminal: `ghostex
   gbots team export [--department <name> | --preset <bot>] [--notes] [--out
@@ -12260,6 +12277,14 @@ of several, **Delete lane** for one you made (its chats go back to their project
 the sidebar's ☰ menu lists hidden lanes again, faded, and **Unhide** in such a lane's menu
 brings it back. Classic keeps showing its projects. A project you hid in Classic is no lane here;
 Show Hidden lists it too. A chat's menu has **Move to lane**, with **Its own lane** and **New lane**.
+
+On the phone: Settings > Sessions > **Ghostex Flow**, under Layout, lists your chats in the same lanes
+(off by default, and each phone's own choice, whether or not Flow is on in the computer's window). Home comes
+first in the Space row. Tap a lane to open its coordinator, or its crown to fold it, and hold it for
+New chat here, Rename and its coordinator's own menu. Hold a chat for **Move to lane**, which has the lanes, **Its own
+lane** and **New lane**, with **Undo** after a move. The computer needs a Ghostex that can send its lanes; with an
+older one the phone keeps its Classic list. With the switch off the phone lists your projects, and a
+chat you moved in Flow stays with its own project there.
 
 **New lane** is the button beside the ☰ at the top of the sidebar, where Classic has Add project;
 in Flow **Add Project** is in the ☰ menu. It asks what you are working on. As you type it offers the projects and

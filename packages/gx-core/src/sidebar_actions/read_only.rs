@@ -51,11 +51,11 @@ pub fn plan_read_only_action(
         // `copySessionDetails`: the text the menu built, straight to the clipboard. The value is
         // NOT trimmed on the way, because `normalizeNonEmptyString` tests the trim and returns the
         // original string.
-        "copySessionDetails" => Some(copy_text(text_field(message, "detailsText"))),
+        "copySessionDetails" => Some(copy_text(message, "detailsText")),
         // `copyText`: a session menu's Copy row (a branch, a Linear ID, a link).
-        "copyText" => Some(copy_text(text_field(message, "text"))),
+        "copyText" => Some(copy_text(message, "text")),
         // `copyWorkspaceProjectRemoteUrl`: the same call with the menu's URL.
-        "copyWorkspaceProjectRemoteUrl" => Some(copy_text(text_field(message, "remoteUrl"))),
+        "copyWorkspaceProjectRemoteUrl" => Some(copy_text(message, "remoteUrl")),
         "copyWorkspaceProjectPathForGroup" => Some(project_path_action(
             core,
             inputs,
@@ -93,10 +93,11 @@ pub fn plan_read_only_action(
     }
 }
 
-fn copy_text(value: Option<&str>) -> SidebarActionPlan {
-    match non_empty(value) {
+fn copy_text(message: &Value, field: &str) -> SidebarActionPlan {
+    match non_empty(text_field(message, field)) {
         Some(text) => SidebarActionPlan::one(ActionEffect::CopyText {
             text: text.to_string(),
+            name: non_empty(text_field(message, "name")).map(str::to_string),
         }),
         None => SidebarActionPlan::nothing(),
     }

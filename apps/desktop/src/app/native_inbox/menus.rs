@@ -15,7 +15,7 @@ use super::rows::text;
 use crate::GhostexGpuiApp;
 use crate::app::gx_store::{InboxItemRef, InboxWrite};
 use crate::app::native_sidebar::menus::{
-    MenuOwner, SidebarMenuOpener, press_position, record_menu_owner,
+    MenuOwner, SidebarMenuAlign, SidebarMenuOpener, press_position, record_menu_owner,
 };
 use crate::app::window::native_modal_kit::{ModalPalette, hsla, ui_focus_ring_inset};
 
@@ -280,7 +280,7 @@ impl InboxPage {
             .get()
             .unwrap_or_else(|| Bounds::new(point(px(0.0), px(0.0)), window.viewport_size()));
         let mut opener = SidebarMenuOpener::below(owner).toggled_by(name, press);
-        opener.align_right = true;
+        opener.align = SidebarMenuAlign::Right;
         GhostexGpuiApp::show_native_menu_in_region(
             &Value::Array(items),
             opener,

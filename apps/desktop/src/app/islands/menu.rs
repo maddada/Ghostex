@@ -13,7 +13,7 @@ use super::page_menu::{page_rows, wish_of_row};
 use super::stage::{ChatMenuAsked, CloseAsked, IslandsStage, OtherViewAsked, PopOutAsked};
 use crate::GhostexGpuiApp;
 use crate::app::model::TabSound;
-use crate::app::native_sidebar::menus::SidebarMenuOpener;
+use crate::app::native_sidebar::menus::{SidebarMenuAlign, SidebarMenuOpener};
 
 /// What a picked row says it is for (native_sidebar/actions.rs).
 const TYPE: &str = "islandsMenu";
@@ -213,7 +213,7 @@ impl GhostexGpuiApp {
         let mut opener = match asked.button {
             Some(button) => {
                 let mut opener = SidebarMenuOpener::below(button).from_button(button);
-                opener.align_right = true;
+                opener.align = SidebarMenuAlign::Right;
                 opener
             }
             None => SidebarMenuOpener::below(Bounds::new(asked.position, Default::default())),
