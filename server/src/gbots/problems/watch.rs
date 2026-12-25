@@ -5,7 +5,7 @@
 //! approval. It also closes rows on their own once the chat works again or stops waiting.
 //!
 //! CDXC:GBots 2026-11-09 WHY:
-//! A chat handed over with `ghostex gbots ask` is its sender's thread, so the coordinator supervisor already reports its waits, stalls, restarts and closing to that sender (server/coordinator_runtime.rs); this watch covers the chats nobody supervises, with the same signals: Ghostex's own restarts giving up (session_self_heal.rs), the start, sign-in and limit cards the chat shows (session_chat_notice/), the thread stall clock (coordinators/stall.rs) at a 20-minute round, and the thread wait test (coordinators/state.rs). A plain start failure is started once more by Ghostex before Chief of Staff hears of it; a sign-in, a missing agent or every account at its limit goes straight to Chief of Staff marked as the user's to fix.
+//! A chat handed over with `ghostex gbots ask` is its sender's thread, so the coordinator supervisor already reports its waits, stalls, restarts and closing to that sender (server/coordinator_runtime/); this watch covers the chats nobody supervises, with the same signals: Ghostex's own restarts giving up (session_self_heal.rs), the start, sign-in and limit cards the chat shows (session_chat_notice/), the thread stall clock (coordinators/stall.rs) at a 20-minute round, and the thread wait test (coordinators/state.rs). A plain start failure is started once more by Ghostex before Chief of Staff hears of it; a sign-in, a missing agent or every account at its limit goes straight to Chief of Staff marked as the user's to fix.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};

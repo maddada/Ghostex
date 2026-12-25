@@ -127,7 +127,7 @@ pub(crate) async fn handle_resolve_coordinator_thread_http(
         // longer than a client waits for this answer: `ghostex coordinator reopen` gave up after 15
         // seconds and the thread stayed done (GitHub #531). A wake that fails quickly still refuses
         // the reopen; one still going after `REOPEN_WAKE_WAIT` finishes on its own while the thread
-        // is reopened, and the supervisor's grace for a closed session (coordinator_runtime.rs,
+        // is reopened, and the supervisor's grace for a closed session (coordinator_runtime/,
         // `CLOSED_GRACE_MS`) keeps it from being reported closed meanwhile.
         let wake_state = state.clone();
         let wake_body = session_body.clone();

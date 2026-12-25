@@ -17,7 +17,7 @@
 //!   (never "Done: Review PR #..."), say where to see UI changes, refuse bare Q#/W#/R# tags,
 //!   thread refs, and 7+ hex commit hashes in user-facing text (no model fallback).
 //! SEE-ALSO: server/src/coordinators/work.rs (`handle_work_request` "done" arm),
-//! server/src/server/coordinator_runtime.rs (auto Done status builder),
+//! server/src/server/coordinator_runtime/ (auto Done status builder),
 //! server/src/session_needs_you/store.rs (`StatusNote` additive `availability`/`details`/`action`),
 //! packages/gx-chat-core/src/extras/inbox_statuses.rs,
 //! apps/desktop/src/app/native_chat/dock_ask_modal.rs,

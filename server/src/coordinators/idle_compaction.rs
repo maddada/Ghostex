@@ -2,7 +2,7 @@
 //!
 //! CDXC:Coordinators 2026-11-18 WHY:
 //! Claude Code 2.1.326 compacts an idle session by itself shortly before its prompt cache expires (about 55 minutes after the turn ended, for a conversation over about 200k tokens) and writes `compact_boundary`, a compact summary, attachments, a `SessionStart:compact` hook row and the notice "Compacted while idle, before the prompt cache expired". On 2026-11-17 three finished coordinator threads (G9c10, G487s; quiet since the second their idle compaction ended) were read as working again and got "no new output from you for 8 minutes" nudges and heal-it reports, each nudge costing a turn. The compaction's hooks map to no activity (SessionStart source compact and an auto PostCompact stay unmapped in agent_hooks/event_mapping.rs) and its rows open no turn in the transcript, so the session's working came from outside the transcript: most likely the screen-owned compaction marker (`sessionChatCompactingDetectedAt`, session_chat_options/detector.rs), which a capture during the compaction sets and only a later whole capture clears, and nothing captures an idle session nobody watches. The stall watches therefore check the transcript itself: a turn that ended, then only an idle compaction after it, is a finished session, whatever its presented activity says. A compaction in the middle of a turn is not one: the turn's prompt is the newest turn row before its boundary.
-//! SEE-ALSO: server/src/server/coordinator_runtime.rs (thread state), server/src/server/session_stall_runtime.rs (`watched`).
+//! SEE-ALSO: server/src/server/coordinator_runtime/ (thread state), server/src/server/session_stall_runtime.rs (`watched`).
 
 use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};

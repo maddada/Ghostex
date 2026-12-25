@@ -23,6 +23,7 @@ mod limit_carry_on;
 mod limit_hold;
 mod live_page_linked_rows;
 mod live_page_pings;
+mod moved_chat_asks;
 mod notification_failures;
 #[cfg(unix)]
 mod omp_screen_approval;
