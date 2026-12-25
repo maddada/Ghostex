@@ -782,7 +782,7 @@ pub fn value(
         // and the row's own Snooze and Dismiss have nothing left to act on.
         let gone = now.gone;
         // Counted by how many are through, so an ask jumped to reads as the next one.
-        let place = asks_done + 1;
+        let place = run.asks.len() - now.asks_left.len() + 1;
         let answers = answers::of(state, context, row);
         let approval = answers.approval;
         // One whose only answer is Done asks for a step, not a question.

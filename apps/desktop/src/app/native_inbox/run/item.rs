@@ -19,14 +19,14 @@ use crate::app::native_chat::zoom::chat_scale;
 use crate::app::native_inbox::menus::item_menu;
 use crate::app::native_inbox::page::InboxPage;
 use crate::app::native_inbox::parts::{
-    COMMAND_TEXT, PILL_TEXT, ROW_TEXT, age, at, icon_at, icon_button, icon_button_with_tip,
+    COMMAND_TEXT, PILL_TEXT, ROW_TEXT, age, at, icon_button, icon_button_with_tip,
 };
 use crate::app::native_inbox::rows::text;
 use crate::app::native_sidebar::menus::{press_position, record_menu_owner};
 use crate::app::native_sidebar::status::QUESTION_COLOR;
 use crate::app::screenshot_mode::{masked_command, masked_string};
 use crate::app::window::native_modal_kit::{
-    MarkdownBox, ModalPalette, hsla, neutral_button_fills, ui_focus_ring_inset, ui_hover_wash,
+    MarkdownBox, ModalPalette, hsla, neutral_button_fills, ui_focus_ring_inset,
 };
 
 /// The narrowest room beside the list whose card has a line for all of its head.

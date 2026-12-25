@@ -339,7 +339,8 @@ impl InboxPage {
         }
         if !project.finished.is_empty() {
             let name = finished_name(&key);
-            let (within, clear) = (key.clone(), key.clone());
+            let within = key.clone();
+            let clear = (project.machine.clone(), project.project_id.clone());
             column = column.child(
                 place.row(
                     name,

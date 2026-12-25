@@ -7,7 +7,7 @@
 //! CDXC:Inbox 2026-12-26 DECISION:
 //! User (W1063), of what a section can do at once and of answers to chats that are gone: the buttons
 //! stay "shown", "the same everywhere", and an answer that was never sent may be "remove"d. The ⋯
-//! rows have icons, and what each does stands in its name alone. Supersedes the 2026-12-25 rule that
+//! rows have icons, and Mute project has no line under it ("It's clear what it does"). Supersedes the 2026-12-25 rule that
 //! such an answer could only be shown and copied.
 //! SEE-ALSO: the phone's src/inbox/clearAll.ts and src/inbox/dismissAll.ts.
 
