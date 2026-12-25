@@ -76,9 +76,8 @@ impl GhostexGpuiApp {
                 self.begin_native_sidebar_rename("group", id, window, cx);
             }
         } else if action.command["type"] == "renameProject" {
-            // The project header's own name field; saving goes to gxserver (rename.rs).
             if let Some(id) = action.command["groupId"].as_str() {
-                self.begin_native_sidebar_rename("project", id, window, cx);
+                self.open_edit_project_modal(id, cx);
             }
         } else if action.command["type"] == "claudeCloudSessionAction" {
             // A Claude cloud session's Open on claude.ai and Bring to This Computer

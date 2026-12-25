@@ -480,6 +480,10 @@ pub fn usage() -> String {
             "Change a project's name in Ghostex; its id, folder, sessions, history, groups, board and settings stay. The folder on disk keeps its name. A worktree is renamed with Rename Worktree in the sidebar instead",
         ),
         format_help_command(
+            "project-icon (--project-id id|--path path|--name name) [automatic|letter|<icon>] [--color #rrggbb] [--picture file] [--computer name] [--json]",
+            "Change the icon a project shows in Ghostex: the logo found in its folder (automatic), the first letter of its name, one of the icons of Edit Project (`project-icon --help` lists them) or a picture file. With none of these it looks for the logo again and says which file it is. Nothing in the folder changes",
+        ),
+        format_help_command(
             "project-folder <add|remove|main> <folder> (--project-id id|--path path|--name name) [--json]",
             "A project's extra folders beside its main folder: add one (this computer only), remove one (nothing on disk changes) or make one the main folder, where chats start. Claude and Codex get extra folders as --add-dir, Gemini as --include-directories, other agents are told the paths; Changes and Files cover every folder. Running chats keep their folders until they restart",
         ),

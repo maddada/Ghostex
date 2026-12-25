@@ -586,7 +586,7 @@ Ground rules:
 
 Steps:
 1. See what is already done: `ghostex agentbox status --json` and `agentbox --version`. Skip every step that is already done.
-2. If agentbox is missing, install it: `npm install -g @madarco/agentbox`. If npm is missing, install Node.js from Ghostex Settings > Integrations > Tools first, or ask me.
+2. If agentbox is missing, install it with the npm command in the status's `installCommand`, which names the version Ghostex works with (leave out `&& agentbox install`: step 3 does that part). If npm is missing, install Node.js from Ghostex Settings > Integrations > Tools first, or ask me.
 3. Docker on this computer: if Docker is running, run `agentbox install -p docker -y` (it builds the box image once and skips agentbox's interactive wizard). If Docker is missing or stopped, tell me and suggest Docker Desktop, OrbStack or Colima.
 4. Ask me which cloud providers I want, if any. For each one I pick, create an API token in my browser and save it:
    - Hetzner: Cloud Console, open or create a project, Security > API tokens, generate a token with Read & Write. Save it as HCLOUD_TOKEN.

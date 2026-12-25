@@ -1,5 +1,4 @@
 use crate::GhostexGpuiApp;
-use ghostex_gx_core::Intent;
 use gpui::{AppContext, Entity, Focusable, Subscription, Window};
 use gpui_component::input::{InputEvent, InputState};
 use serde_json::json;
@@ -62,12 +61,7 @@ impl GhostexGpuiApp {
                     .map(|item| item.title.clone())
             }
         });
-        // The name a refused rename could not save, for the next try.
-        let refused = self
-            .native_sidebar
-            .refused_project_name
-            .take_if(|(refused, _)| kind == "project" && refused == id);
-        let Some(title) = refused.map(|(_, name)| name).or(title) else {
+        let Some(title) = title else {
             return;
         };
         let input = cx.new(|cx| InputState::new(window, cx).default_value(title.clone()));
@@ -168,8 +162,6 @@ impl GhostexGpuiApp {
                 self.finish_native_panel_item_editor(editor.kind, &editor.id, &title, cx);
             } else if editor.kind == "collection" {
                 self.dispatch_native_sidebar_ui(json!({"type": "collectionAction", "action": "rename", "collectionId": editor.id, "value": title}), cx);
-            } else if editor.kind == "project" {
-                self.rename_native_sidebar_project(&editor.id, title, cx);
             } else {
                 self.dispatch_native_sidebar_command(
                     json!({"type": "renameGroup", "groupId": editor.id, "title": title}),
@@ -178,77 +170,6 @@ impl GhostexGpuiApp {
             }
         }
         cx.notify();
-    }
-
-    /// Saves a project's new name through gxserver (`/api/renameProject`, on the computer the
-    /// project is on), which publishes the renamed project to every client; only the name changes.
-    fn rename_native_sidebar_project(
-        &mut self,
-        group_id: &str,
-        title: String,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        let Ok(scope) = self.git_scope_for_group(group_id) else {
-            return self.gx_store_create_toast(
-                "error",
-                "Could not rename project",
-                Some("Its computer isn't connected right now. Try again once it is."),
-                cx,
-            );
-        };
-        if scope.title == title {
-            return;
-        }
-        let params = json!({ "projectId": scope.project_id(), "newName": title });
-        let remote = scope.remote.clone();
-        // The new name shows at once (CDXC:Projects 2026-12-24 in gx_store/create/projects.rs).
-        let project = scope.key.clone();
-        self.native_sidebar.refused_project_name = None;
-        self.gx_store_run_project_intent(
-            Intent::RenameProject {
-                project: project.clone(),
-                title: title.clone(),
-            },
-            cx,
-        );
-        let group_id = group_id.to_owned();
-        cx.spawn(async move |this, cx| {
-            let result = crate::app::gx_store::git::calls::call(
-                remote,
-                "/api/renameProject",
-                params,
-                None,
-            )
-            .await;
-            let _ = this.update(cx, |this, cx| {
-                if let Err(error) = result {
-                    // An older gxserver there answers "No gxserver endpoint for POST /api/renameProject".
-                    let description = if error.message.contains("/api/renameProject") {
-                        "That computer's Ghostex is too old to rename projects. Update it, then try again.".to_string()
-                    } else {
-                        format!(
-                            "{} Choose Rename Project again to retry with the same name.",
-                            error.message
-                        )
-                    };
-                    this.gx_store_run_project_intent(
-                        Intent::TakeBackProjectRename {
-                            project,
-                            title: title.clone(),
-                        },
-                        cx,
-                    );
-                    this.native_sidebar.refused_project_name = Some((group_id, title));
-                    this.gx_store_create_toast(
-                        "error",
-                        "Could not rename project",
-                        Some(&description),
-                        cx,
-                    );
-                }
-            });
-        })
-        .detach();
     }
 
     pub(crate) fn native_sidebar_input_owns_focus(&self, window: &Window, cx: &gpui::App) -> bool {

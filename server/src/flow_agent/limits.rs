@@ -33,6 +33,7 @@ const REFUSED: &[&str] = &[
     "/api/renameProject",
     "/api/renameRemoteSession",
     "/api/renameWorktreeProject",
+    "/api/setProjectIcon",
     "/api/settleSession",
     "/api/sleepSession",
     "/api/snoozeSession",

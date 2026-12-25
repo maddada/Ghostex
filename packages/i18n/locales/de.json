@@ -9176,5 +9176,19 @@
  "{agent}'s service had a problem. Ghostex tried again once.": "Der Dienst von {agent} hatte ein Problem. Ghostex hat es noch einmal versucht.",
  "{agent}'s service had a problem. Ghostex tried again {count} times.": "Der Dienst von {agent} hatte ein Problem. Ghostex hat es {count}-mal erneut versucht.",
  "{agent} couldn't answer. Ghostex tried again once.": "{agent} konnte nicht antworten. Ghostex hat es noch einmal versucht.",
- "{agent} couldn't answer. Ghostex tried again {count} times.": "{agent} konnte nicht antworten. Ghostex hat es {count}-mal erneut versucht."
+ "{agent} couldn't answer. Ghostex tried again {count} times.": "{agent} konnte nicht antworten. Ghostex hat es {count}-mal erneut versucht.",
+ "Choose picture": "Bild auswählen",
+ "Edit Project": "Projekt bearbeiten",
+ "Found: {file}": "Gefunden: {file}",
+ "Letter": "Buchstabe",
+ "Look again": "Erneut suchen",
+ "Looking for a logo in the project's folder…": "Logo im Projektordner wird gesucht…",
+ "No logo found, so it shows its first letter.": "Kein Logo gefunden, daher wird der erste Buchstabe gezeigt.",
+ "Replace picture": "Bild ersetzen",
+ "Shows the logo in the project's folder, or else its first letter.": "Zeigt das Logo aus dem Projektordner oder sonst den ersten Buchstaben.",
+ "This kind of folder has its own icon.": "Diese Art von Ordner hat ein eigenes Symbol.",
+ "Could not change the icon": "Das Symbol konnte nicht geändert werden",
+ "Could not open the project": "Das Projekt konnte nicht geöffnet werden",
+ "That computer's Ghostex is too old for this. Update it, then try again.": "Ghostex auf diesem Computer ist dafür zu alt. Aktualisiere es und versuche es dann erneut.",
+ "Choose Edit Project again to retry.": "Wähle erneut Projekt bearbeiten, um es noch einmal zu versuchen."
 }

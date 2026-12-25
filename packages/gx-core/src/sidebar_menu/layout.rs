@@ -17,8 +17,8 @@
 //! CDXC:ContextMenus 2026-11-20 DECISION:
 //! User: the project right-click menu is "way too long" (17 rows on main), then picked layout A
 //! (Q4313) on the drawn proposals, with "New Browser Tab" named "New Tab" and "Rename" named
-//! "Rename Project". The project menu follows the session menu's rules from this same list: a tile
-//! row (Rename Project, Add Worktree, New Terminal), Copy ›, Organise › (Project Group, Spaces,
+//! "Edit Project". The project menu follows the session menu's rules from this same list: a tile
+//! row (Edit Project, Add Worktree, New Terminal), Copy ›, Organise › (Project Group, Spaces,
 //! Move to Workspace), Hide, one More › with everything else (Advanced › Autopilot became More ›
 //! Autopilot), then Close Inactive and Close Project. On 2026-11-29 the user took New Tab out of
 //! the project's menus ("take away new tab pls from the options for project, no need for it",
@@ -256,7 +256,7 @@ pub const ENTRIES: &[SessionMenuEntry] = &[
     danger(row("killSession", "Kill Session", "x")),
     // The project menu's (`project_menu_layout`). New Terminal, Copy, More and Full Reload are the
     // session menu's rows above, under the same names.
-    row("renameProject", "Rename Project", "pencil"),
+    row("renameProject", "Edit Project", "pencil"),
     row("addWorktree", "Add Worktree", "git-branch"),
     row("copyPath", "Copy Path", "copy"),
     row("copyRemoteUrl", "Copy Remote URL", "link"),
@@ -559,7 +559,7 @@ pub fn tidy_separators<T>(items: Vec<T>, is_separator: impl Fn(&T) -> bool) -> V
 
 /// The project menu a spot shows (CDXC:ContextMenus 2026-11-20, Q4313 A): its tiles, Copy ›,
 /// Organise ›, Hide, More ›, then the two Close rows. The phone has no Add Worktree or
-/// Hide of its own, has Rename Project as a plain row, and adds its own rows to More. Its Close Project parks the project
+/// Hide of its own, has Edit Project as a plain row, and adds its own rows to More. Its Close Project parks the project
 /// in Recent Projects as the desktop's does, so it takes the same last place.
 ///
 /// CDXC:ContextMenus 2026-12-06 DECISION:
@@ -867,7 +867,7 @@ mod project_layout_tests {
         assert_eq!(
             filled(ProjectMenuSpot::Sidebar, &every),
             [
-                "[Rename Project, Add Worktree, New Terminal]",
+                "[Edit Project, Add Worktree, New Terminal]",
                 "Copy › (Copy Path, Copy Remote URL)",
                 "Folders",
                 "Organise › (Project Group, Spaces, Move to Workspace)",
@@ -915,7 +915,7 @@ mod project_layout_tests {
             filled(ProjectMenuSpot::Phone, &every),
             [
                 "Actions…",
-                "Rename Project",
+                "Edit Project",
                 "Copy Path",
                 "Folders",
                 "Project Group",

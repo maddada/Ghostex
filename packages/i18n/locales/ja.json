@@ -9182,5 +9182,19 @@
  "{agent}'s service had a problem. Ghostex tried again once.": "{agent} のサービスに問題がありました。Ghostex が 1 回再試行しました。",
  "{agent}'s service had a problem. Ghostex tried again {count} times.": "{agent} のサービスに問題がありました。Ghostex が {count} 回再試行しました。",
  "{agent} couldn't answer. Ghostex tried again once.": "{agent} は応答できませんでした。Ghostex が 1 回再試行しました。",
- "{agent} couldn't answer. Ghostex tried again {count} times.": "{agent} は応答できませんでした。Ghostex が {count} 回再試行しました。"
+ "{agent} couldn't answer. Ghostex tried again {count} times.": "{agent} は応答できませんでした。Ghostex が {count} 回再試行しました。",
+ "Choose picture": "画像を選択",
+ "Edit Project": "プロジェクトを編集",
+ "Found: {file}": "見つかりました: {file}",
+ "Letter": "文字",
+ "Look again": "もう一度探す",
+ "Looking for a logo in the project's folder…": "プロジェクトのフォルダでロゴを探しています…",
+ "No logo found, so it shows its first letter.": "ロゴが見つからないため、最初の文字を表示します。",
+ "Replace picture": "画像を置き換え",
+ "Shows the logo in the project's folder, or else its first letter.": "プロジェクトのフォルダにあるロゴを表示し、なければ最初の文字を表示します。",
+ "This kind of folder has its own icon.": "この種類のフォルダには専用のアイコンがあります。",
+ "Could not change the icon": "アイコンを変更できませんでした",
+ "Could not open the project": "プロジェクトを開けませんでした",
+ "That computer's Ghostex is too old for this. Update it, then try again.": "そのコンピュータのGhostexは古すぎて対応していません。更新してからもう一度お試しください。",
+ "Choose Edit Project again to retry.": "もう一度「プロジェクトを編集」を選ぶと再試行できます。"
 }

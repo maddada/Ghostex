@@ -79,6 +79,25 @@ gx-question{padding:12px 12px 12px}
 /// after pictures and fonts load, and whenever the window's width changes, each time from a clean
 /// page: what it changed the last time is put back first.
 pub(super) const FIT_SCRIPT: &str = r##"<script>(function(){
+/* CDXC:SessionChat 2026-12-26 WHY:
+   User: "When I open a live page on the phone app, so the HTML appears and it's like very narrow on the left for a while, for like two seconds and then it like expands to fill the whole width". Until the fit below has run (once the whole page has arrived) one wide table is enough for Android's web view to zoom the page out, unless the page's viewport line forbids it; many pages' own line only says `width=device-width`. So the line is completed as the parser reads it, before anything is laid out. A page that asks for another width keeps it. */
+(function(){
+  function complete(m){
+    var parts=(m.getAttribute("content")||"").split(/[,;]/).map(function(p){return p.trim();}).filter(Boolean);
+    function has(key){return parts.some(function(p){return p.split("=")[0].trim().toLowerCase()===key;});}
+    if(has("width")&&!parts.some(function(p){return /^width\s*=\s*device-width$/i.test(p);}))return;
+    var before=parts.length;
+    if(!has("width"))parts.push("width=device-width");
+    if(!has("initial-scale"))parts.push("initial-scale=1");
+    if(!has("minimum-scale"))parts.push("minimum-scale=1");
+    if(parts.length>before)m.setAttribute("content",parts.join(", "));
+  }
+  function all(){Array.prototype.forEach.call(document.querySelectorAll('meta[name="viewport" i]'),complete);}
+  all();
+  if(document.readyState!=="loading")return;
+  var seen=new MutationObserver(all);seen.observe(document.documentElement,{childList:true,subtree:true});
+  document.addEventListener("DOMContentLoaded",function(){seen.disconnect();all();});
+})();
 var MARK="data-gx-fit",PHONE=640,CHIP_CHARS=24,lastWidth=-1,queued=0,running=false,watched=new WeakSet();
 var report={width:0,autoColumn:false,stacked:[],widened:[],nowrap:[],scroll:[],overflow:[]};
 window.__ghostexFit=report;
