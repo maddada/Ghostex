@@ -9235,6 +9235,12 @@ agents, a connection from either side is enough.
   says where to approve "Let <this computer> manage <that computer>?". A
   computer this one isn't connected to right now is named, to reconnect it
   first.
+  From a phone: Settings > Devices > the computer > Manage > Connect to another
+  computer. You confirm on the phone and nothing has to be clicked on the
+  computers; a computer shows its own question only when the phone hasn't
+  answered within half a minute. Each try ends with what happened and Try
+  again. When only one direction was made, the row says which, and you can let
+  the other one in or undo it there.
   Each computer approves letting the other's agents in, so the other computer
   asks first and then the one you ran it on asks to be linked back; when the
   Ghostex app you approve the first ask in also owns the computer you ran it

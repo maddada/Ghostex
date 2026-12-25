@@ -364,6 +364,25 @@ pub(crate) fn machine_exists_in_settings(paths: &GxserverPaths, machine_id: &str
         })
         .unwrap_or(false)
 }
+/// The server ids of the computers saved and turned on in this computer's settings. `None` when one of them has none
+/// yet (the desktop app records it once it has connected there): any computer asked about could be that one, and a
+/// phone must not say a direction is missing when it is made.
+pub(super) fn saved_server_ids(paths: &GxserverPaths) -> Option<Vec<String>> {
+    crate::shared_settings_file::read_shared_settings(paths)
+        .as_ref()
+        .and_then(|settings| settings["remoteMachines"].as_array())
+        .into_iter()
+        .flatten()
+        .filter(|machine| machine["disabled"].as_bool() != Some(true))
+        .map(|machine| {
+            machine["computerServerId"]
+                .as_str()
+                .filter(|id| !id.is_empty())
+                .map(str::to_string)
+        })
+        .collect()
+}
+
 fn file(paths: &GxserverPaths) -> PathBuf {
     paths.root_dir.join("pairing").join("approved-pairs.json")
 }
