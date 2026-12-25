@@ -10,6 +10,38 @@
 use crate::{language, tr, tr_args, Language};
 
 const SENT: &[&str] = &[
+    // The selection can be a model, an effort level, or both.
+    "The chat option change failed: {message}",
+    "The change to {selection} failed: {message}",
+    // The same failure sentences appear in the chat, sidebar and Notifications.
+    // See gx-chat-core/src/composer/delivery_words.rs.
+    "Something went wrong while sending this. Try again.",
+    "Ghostex couldn't deliver it.",
+    "Ghostex can't tell if this arrived. Check the chat, then send it again if it isn't there.",
+    "Ghostex restarted while this message was being sent. Check the chat, then send it again if it isn't there.",
+    "This chat was closed somewhere else. Pick another one in the sidebar.",
+    "This chat couldn't wake up, so the agent didn't get your message. Try again.",
+    "This chat didn't wake up for a day. Send the message again if you still need it.",
+    "This chat was closed before the agent got your message. Send it again if you still need it.",
+    "The agent isn't running, so it didn't get your message.",
+    "The agent didn't take your message. Try again.",
+    "Your message is typed in the agent's input box but wasn't sent. Send it from Terminal view.",
+    "The agent was busy and couldn't take your message. Try again.",
+    "The agent took too long to start and didn't get your message. Try again.",
+    "The agent's input box already has other text in it. Send or clear it in Terminal view, then try again.",
+    "The agent is waiting for your answer. Answer it, then try again.",
+    "A panel is open over the agent's input box. Close it in Terminal view, then try again.",
+    "This chat is switching views. Try again in a moment.",
+    "Ghostex couldn't see the agent's screen, so nothing was sent. Try again.",
+    "Ghostex couldn't restart the agent, so it didn't get your message.",
+    "The agent couldn't find its earlier chat, so it didn't get your message.",
+    "Sending was stopped. Send the message again if you still need it.",
+    "Ghostex was busy and couldn't send this. Try again in a moment.",
+    "This coordinator is moving to a new chat. Try again in a moment.",
+    "The agent refused your message.",
+    "A picture in this message is gone. Add it again, then send.",
+    "A picture in this message is over 64 MB. Use a smaller one.",
+    "This coordinator moved to a new chat. Send your message there.",
     "Asleep",
     "Closed",
     "Changing model",

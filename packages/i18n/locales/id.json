@@ -9038,5 +9038,7 @@
  "Waiting for Start": "Menunggu Mulai",
  "Waiting for agent…": "Menunggu agen…",
  "Waiting for an account": "Menunggu akun",
- "You stopped this chat at its usage limit. Write to the chat again to send this.": "Anda menghentikan chat saat batas penggunaan tercapai. Tulis lagi untuk mengirim ini."
+ "You stopped this chat at its usage limit. Write to the chat again to send this.": "Anda menghentikan chat saat batas penggunaan tercapai. Tulis lagi untuk mengirim ini.",
+ "The chat option change failed: {message}": "Gagal mengubah opsi chat: {message}",
+ "The change to {selection} failed: {message}": "Gagal beralih ke {selection}: {message}"
 }

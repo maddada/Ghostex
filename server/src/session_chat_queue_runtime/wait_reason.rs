@@ -157,7 +157,7 @@ impl WaitReason {
             Self::AtLimit(RowWaitsFor::Account) => "Waiting for an account",
             Self::AtLimit(RowWaitsFor::Stopped) => "Stopped",
             Self::AtLimit(RowWaitsFor::Continue) => "Waiting for Continue",
-            Self::AtLimit(RowWaitsFor::Retry) => "Waiting for Continue",
+            Self::AtLimit(RowWaitsFor::Retry) => "Waiting for Retry",
             Self::MissingLogin => "Not signed in",
             Self::StartFailed => "Didn’t start",
             Self::AgentExited => "Agent stopped",

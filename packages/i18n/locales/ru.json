@@ -9042,5 +9042,7 @@
  "Waiting for Start": "Ждём запуска",
  "Waiting for agent…": "Ждём агента…",
  "Waiting for an account": "Ждём аккаунт",
- "You stopped this chat at its usage limit. Write to the chat again to send this.": "Вы остановили чат при достижении лимита. Напишите в чат ещё раз для отправки."
+ "You stopped this chat at its usage limit. Write to the chat again to send this.": "Вы остановили чат при достижении лимита. Напишите в чат ещё раз для отправки.",
+ "The chat option change failed: {message}": "Не удалось изменить настройку чата: {message}",
+ "The change to {selection} failed: {message}": "Не удалось переключиться на {selection}: {message}"
 }

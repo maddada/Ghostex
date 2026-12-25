@@ -9043,5 +9043,7 @@
  "Waiting for Start": "開始待ち",
  "Waiting for agent…": "エージェント待ち…",
  "Waiting for an account": "アカウント待ち",
- "You stopped this chat at its usage limit. Write to the chat again to send this.": "使用上限でチャットを停止しました。再度書き込むと送信します。"
+ "You stopped this chat at its usage limit. Write to the chat again to send this.": "使用上限でチャットを停止しました。再度書き込むと送信します。",
+ "The chat option change failed: {message}": "チャットの設定を変更できませんでした：{message}",
+ "The change to {selection} failed: {message}": "{selection} に変更できませんでした：{message}"
 }

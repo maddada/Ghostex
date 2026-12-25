@@ -9040,5 +9040,7 @@
  "Waiting for Start": "Başlat bekleniyor",
  "Waiting for agent…": "Ajan bekleniyor…",
  "Waiting for an account": "Hesap bekleniyor",
- "You stopped this chat at its usage limit. Write to the chat again to send this.": "Kullanım sınırında sohbeti durdurdunuz. Göndermek için sohbete tekrar yazın."
+ "You stopped this chat at its usage limit. Write to the chat again to send this.": "Kullanım sınırında sohbeti durdurdunuz. Göndermek için sohbete tekrar yazın.",
+ "The chat option change failed: {message}": "Sohbet seçeneği değiştirilemedi: {message}",
+ "The change to {selection} failed: {message}": "{selection} seçeneğine geçilemedi: {message}"
 }

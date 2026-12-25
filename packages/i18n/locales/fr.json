@@ -9039,5 +9039,7 @@
  "Waiting for Start": "En attente de Démarrer",
  "Waiting for agent…": "En attente de l’agent…",
  "Waiting for an account": "En attente de compte",
- "You stopped this chat at its usage limit. Write to the chat again to send this.": "Vous avez arrêté ce chat à la limite d’utilisation. Écrivez à nouveau pour envoyer ce message."
+ "You stopped this chat at its usage limit. Write to the chat again to send this.": "Vous avez arrêté ce chat à la limite d’utilisation. Écrivez à nouveau pour envoyer ce message.",
+ "The chat option change failed: {message}": "Impossible de modifier l’option du chat : {message}",
+ "The change to {selection} failed: {message}": "Impossible de passer à {selection} : {message}"
 }

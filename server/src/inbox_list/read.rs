@@ -349,7 +349,12 @@ fn look_over(
     Ok((
         seen,
         projects,
-        saved_answers(&db).map_err(|e| e.to_string())?,
+        // A refresh also acknowledges answers already sent to live chats.
+        // A failed recovery lookup must not make those sends appear to fail.
+        saved_answers(&db).unwrap_or_else(|error| {
+            eprintln!("Inbox could not read saved answers: {error}");
+            HashMap::new()
+        }),
     ))
 }
 

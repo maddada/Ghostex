@@ -998,8 +998,8 @@ for changes…** on a Live page, **Mark answered**, **Snooze**, **Dismiss**, **S
 reference**. On the phone, tap an item to open it, or hold it for its answers and the same menu. A
 coordinator's threads aren't listed on their own: what they need is in their coordinator's Inbox.
 
-If a chat is deleted while an answer is waiting and Ghostex still has the answer, the project’s
-Inbox shows **Answer not sent**. Select **Copy answer** to paste it where you choose. Copying
+If a chat is deleted and Ghostex still has your waiting reply, look for **Answer not sent**
+in the project’s Inbox. This excludes automatic answers and answers from outside Ghostex. Select **Copy answer** to paste it where you choose. Copying
 leaves the saved answer in place. Ghostex never forwards it to a different chat.
 
 On the phone the Inbox is a card above the bottom bar, one item at a time, project by project. Swipe

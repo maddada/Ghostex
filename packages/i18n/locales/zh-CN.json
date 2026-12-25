@@ -9045,5 +9045,7 @@
  "Waiting for Start": "等待开始",
  "Waiting for agent…": "等待智能体…",
  "Waiting for an account": "等待账号",
- "You stopped this chat at its usage limit. Write to the chat again to send this.": "你在达到使用上限时停止了聊天。再次在聊天中输入消息即可发送。"
+ "You stopped this chat at its usage limit. Write to the chat again to send this.": "你在达到使用上限时停止了聊天。再次在聊天中输入消息即可发送。",
+ "The chat option change failed: {message}": "无法更改聊天选项：{message}",
+ "The change to {selection} failed: {message}": "无法切换到 {selection}：{message}"
 }

@@ -653,10 +653,20 @@ impl GpuiTitlebarReadingPanel {
         };
         // Broadcast mode masks what agents wrote in the bell's cards (CDXC:ScreenshotMode
         // 2026-12-16 in app/screenshot_mode.rs).
+        use crate::notification_feed::GpuiNotificationFeedKind as Kind;
         let title = if item.title.is_empty() {
             ghostex_i18n::tr("Chat").to_string()
         } else {
-            crate::app::screenshot_mode::masked_string(ghostex_i18n::tr_sent(&item.title))
+            // A chat title such as "Closed" is not the waiting status of the same name.
+            let title = match item.kind {
+                Kind::Finished
+                | Kind::NeedsInput
+                | Kind::Bell
+                | Kind::Failed
+                | Kind::SendFailed => item.title.clone(),
+                _ => ghostex_i18n::tr_sent(&item.title),
+            };
+            crate::app::screenshot_mode::masked_string(title)
         };
         let security = item.kind == crate::notification_feed::GpuiNotificationFeedKind::Security;
         let computer_load =
