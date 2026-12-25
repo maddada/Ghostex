@@ -16,6 +16,7 @@
 - **Dictation in Ghostex Flow stops when you let go of its shortcut,** and files dropped on a chat in the sidebar land in its chat box.
 - **Settings > Accounts opened from a chat in Ghostex Flow** shows which account that chat uses, and can switch it.
 - **The sidebar marks the right chat after a restart.** With a page or a view in front in Ghostex Flow, it marked a chat of another project.
+- **Notes in Ghostex Flow go to the chat beside them.** Notes on files, changes and web pages, and Reference in Session, went to the chat you last used in Ghostex Classic, also one of another project. With no chat of the project open, Ghostex says so.
 - **Shortcuts pressed in a popup are for its own chat.** Close After Done, Full Reload, Park, Rename, Dictate, Stash Prompt, Attach and the other chat shortcuts went to the chat in the main window.
 - **Ghostex in the browser fits a narrow window.** The sidebar closes by itself there, and the sidebar button opens it over the chat until you pick one. The side panel takes only the room beside the chat. If there isn't enough for both, it covers the chat until you open one.
 - **Submit on a Live page sits with the content.** On the computer it floats in line with the right edge of the cards instead of in the window's corner. It keeps the same spot while you scroll, and the page leaves room for it at the end.
@@ -33,6 +34,7 @@
 - **Changes: files with a space in their name can be left out of a commit.** They had no tick box. If Git isn't installed, Changes now says so.
 - **Change Agent access from your phone.** Under Agent access, flip a computer's switch, or add or remove a computer. The change waits until you press Approve in Ghostex on one of your computers. Switches on the phone also show clearly in light and dark themes.
 - **A Live page's theme is one button.** **More > Light theme** in its three-dot menu turns the page light, and reads Dark theme while it is light. It was a switch.
+- **Text in a chat no longer moves sideways.** The dot before a running reply is gone: every text starts at the left and stays there. A step that ran something has its small arrow behind the words. On the computer, in the browser and on the phone.
 - **Review rows in the Inbox show no labels like Pictures or Page.** The title has that room now. Only **Not merged** is left, because approving there means the work can go in.
 - **A new session in a hidden project brings back only that project.** Every project and group you had hidden came back with it and stayed until you restarted Ghostex. Opening a chat of a hidden project, such as from a notification, did the same.
 - **Ghostex in a browser opens Changes and Beads from the side panel button,** as the app does, with a tab for each. The Beads and shield icons at the top are gone. Beads shows when it is on, and the analytics switch is in Settings > About.

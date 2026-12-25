@@ -592,7 +592,7 @@ impl GhostexGpuiApp {
         let origin = self
             .native_docs
             .active_document()
-            .and_then(|document| document.origin_session);
+            .and_then(|document| document.origin_session.clone());
         self.native_docs_deliver_feedback(
             feedback.text,
             feedback.count,
@@ -609,7 +609,7 @@ impl GhostexGpuiApp {
         count: usize,
         files: usize,
         ids_by_path: Vec<(String, Vec<String>)>,
-        origin: Option<crate::TerminalSessionId>,
+        origin: Option<ghostex_gx_core::SessionKey>,
         cx: &mut Context<Self>,
     ) {
         self.native_docs_set_send_status(DocsSendStatus::Sending, cx);
