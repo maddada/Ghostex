@@ -951,8 +951,10 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         } => {
             eprintln!("run in terminal on {machine_id}: {command_id}");
         }
-        AddProjectModalCommand::AskAnAgent { machine_id } => {
-            println!("ask an agent on {machine_id}");
+        AddProjectModalCommand::AskAgent {
+            machine_id, text, ..
+        } => {
+            eprintln!("ask an agent on {machine_id}: {text}");
         }
         AddProjectModalCommand::Close => {
             eprintln!("close");
@@ -962,6 +964,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
     let config = AddProjectModalConfig {
         machines,
         initial_machine_id: None,
+        ask_agent: false,
         active_project_cwd: None,
         client_platform: "MacIntel".to_string(),
         // GHOSTEX_ADD_PROJECT_DEMO_GLASS=1 previews the frosted palette the app uses under window glass.

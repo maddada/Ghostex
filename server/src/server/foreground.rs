@@ -689,6 +689,8 @@ pub async fn run_gxserver_foreground(
     crate::session_needs_you::resume_approvals(state.clone());
     // The branch chip of every open chat follows its folder's branch (session_branch_change.rs).
     crate::session_branch_change::start_branch_watch(state.clone());
+    // Chats on their way to a project when gxserver stopped (no_project/after_turn.rs).
+    crate::no_project::resume_moves(state.clone());
     /*
     CDXC:SessionChat 2026-08-21:
     The queue scheduler is built HERE rather than beside the other runtimes

@@ -14,7 +14,7 @@ use gpui::{
     App, AppContext as _, Bounds, Context, Entity, FocusHandle, Pixels, ScrollHandle, Subscription,
     Window,
 };
-use gpui_component::input::{InputEvent, InputState};
+use gpui_component::input::{InputEvent, InputState, TextareaState};
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -54,9 +54,14 @@ pub(crate) enum AddProjectModalCommand {
         machine_id: String,
         command_id: String,
     },
-    /// Ask an agent: a chat on `machine_id` that finds or clones the project. The dialog closes
-    /// right after sending this.
-    AskAnAgent { machine_id: String },
+    /// Ask was pressed in Ask an agent: the app starts the chat on `machine_id`, closes the dialog
+    /// and shows the chat, or says why not ([`GpuiAddProjectModalWindow::ask_failed`]).
+    AskAgent {
+        machine_id: String,
+        text: String,
+        /// The same for every try with these words (server/src/project_chat/start.rs).
+        request_id: String,
+    },
     /// The dialog removed its own window (Escape, or a project was added).
     Close,
 }
@@ -67,6 +72,8 @@ pub(crate) struct AddProjectModalConfig {
     pub(crate) machines: Vec<AddProjectMachineOption>,
     /// The computer the picker opens on (the open message's `machineId`); else this computer.
     pub(crate) initial_machine_id: Option<String>,
+    /// It opens on Ask an agent.
+    pub(crate) ask_agent: bool,
     /// Absolute cwd used to resolve `./` and `../`; the app never passes one, like the React host.
     pub(crate) active_project_cwd: Option<String>,
     /// This computer's platform in `navigator.platform` spelling, used before a machine is picked.
@@ -86,9 +93,10 @@ impl AddProjectModalConfig {
     pub(crate) const SLOW_OPERATION_NOTICE: Duration = Duration::from_millis(8000);
 }
 
-/// The panel over the preview: Clone a repo, New project, or one of the form's lists.
+/// The panel over the preview: Clone a repo, Ask an agent, New project, or one of the form's lists.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Sheet {
+    AskAgent,
     Clone,
     NewProject,
     NewProjectPick(NewProjectField),
@@ -123,6 +131,7 @@ impl CloneOptions {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Busy {
     Add,
+    Ask,
     Clone,
     CreateFolder,
     Lookup,
@@ -133,6 +142,7 @@ pub(super) const ICON_ALERT: &str = "modals/add-project/alert-triangle.svg";
 pub(super) const ICON_ARROW_LEFT: &str = "modals/add-project/arrow-left.svg";
 pub(super) const ICON_ARROW_RIGHT: &str = "titlebar/arrow-right.svg";
 pub(super) const ICON_ARROW_UP: &str = "titlebar/arrow-up.svg";
+pub(super) const ICON_ASK: &str = "titlebar/message-circle.svg";
 pub(super) const ICON_CHECK: &str = "modals/add-project/check.svg";
 pub(super) const ICON_CHEVRON_DOWN: &str = "titlebar/chevron-down.svg";
 pub(super) const ICON_CHEVRON_RIGHT: &str = "titlebar/chevron-right.svg";
@@ -348,6 +358,9 @@ pub(crate) struct GpuiAddProjectModalWindow {
     pub(super) folder_name_input: Entity<InputState>,
     pub(super) repo_input: Entity<InputState>,
     pub(super) project_name_input: Entity<InputState>,
+    pub(super) ask_input: Entity<TextareaState>,
+    /// The id of the question in it, until the words change.
+    pub(super) ask_request: Option<String>,
     pub(super) sidebar_scroll: ScrollHandle,
     pub(super) open_column_scroll: ScrollHandle,
     pub(super) sheet_scroll: ScrollHandle,
@@ -419,6 +432,7 @@ impl GpuiAddProjectModalWindow {
         let folder_name_input = text_input(window, cx, "Folder name", muted);
         let repo_input = text_input(window, cx, "Repository, URL, or clone command", muted);
         let project_name_input = text_input(window, cx, "Project name", muted);
+        let ask_input = super::ask_agent::ask_input(window, cx, muted);
         let on_change =
             |input: &Entity<InputState>,
              window: &mut Window,
@@ -560,6 +574,8 @@ impl GpuiAddProjectModalWindow {
             folder_name_input,
             repo_input,
             project_name_input,
+            ask_input,
+            ask_request: None,
             sidebar_scroll: ScrollHandle::new(),
             open_column_scroll: ScrollHandle::new(),
             sheet_scroll: ScrollHandle::new(),
@@ -584,6 +600,9 @@ impl GpuiAddProjectModalWindow {
         this.query = this.start_query();
         this.focus_path_input(window, cx);
         this.settle(window, cx);
+        if config.ask_agent {
+            this.open_ask_sheet(window, cx);
+        }
         this
     }
 

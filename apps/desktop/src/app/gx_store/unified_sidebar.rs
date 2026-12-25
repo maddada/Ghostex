@@ -1753,12 +1753,6 @@ impl GhostexGpuiApp {
                 true
             }
             Some("sidebarAction")
-                if command["action"] == ghostex_gx_core::ASK_FOR_PROJECT_ACTION =>
-            {
-                self.start_project_chat(None, cx);
-                true
-            }
-            Some("sidebarAction")
                 if command["action"] == ghostex_gx_core::UNIFIED_TOGGLE_GROUPS_ACTION =>
             {
                 let keys: Vec<String> = self

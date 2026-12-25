@@ -46,11 +46,8 @@ pub const ADD_PROJECT_ACTION: &str = "addProject";
 
 /// The menu's Coordinator row, which opens a new draft with Coordinator mode enabled.
 pub const NEW_COORDINATOR_ACTION: &str = "newCoordinator";
-/// "Agent Adds a Project": a chat that finds or clones a project and adds it.
+/// "Agent Adds a Project": Add Project, open on Ask an agent.
 pub const ASK_FOR_PROJECT_ACTION: &str = "askForProject";
-/// The first words in that chat's box, which the user finishes.
-pub const ASK_FOR_PROJECT_DRAFT: &str =
-    "Find this project on my computers, or clone it, and add it to Ghostex: ";
 
 /// The message a row for one of the app's panels posts: `{ type, panel }`, `panel` being one of
 /// the `MENU_PANEL_*` ids. Only a host that says it has those panels gets the rows

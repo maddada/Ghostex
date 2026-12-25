@@ -43,6 +43,9 @@ pub(super) fn newcomers(
         let Some(session) = repository.get_session(&project_id, &session_id)? else {
             continue;
         };
+        if crate::project_chat::is_project_chat(&session) {
+            continue;
+        }
         let Some(title) = own_title(&session) else {
             continue;
         };

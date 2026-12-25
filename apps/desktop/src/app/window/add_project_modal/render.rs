@@ -94,8 +94,14 @@ impl GpuiAddProjectModalWindow {
     }
 
     fn on_enter(&mut self, action: &Enter, window: &mut Window, cx: &mut Context<Self>) {
+        let field = self.focused_field(window, cx);
+        // Shift+Enter starts a new line there, as in the chat.
+        if field == Some(Field::Ask) && action.shift {
+            return;
+        }
         cx.stop_propagation();
-        match self.focused_field(window, cx) {
+        match field {
+            Some(Field::Ask) => self.submit_ask(cx),
             Some(Field::FolderName) => self.submit_new_folder(window, cx),
             Some(Field::Repository) => {
                 if !self.press_repo_enter(window, cx) {
@@ -237,7 +243,7 @@ impl GpuiAddProjectModalWindow {
     /// A toolbar command (New folder, New project, Clone a repo): icon and label, a fill while its
     /// panel is open.
     #[allow(clippy::too_many_arguments)]
-    fn command_button(
+    pub(super) fn command_button(
         &self,
         skin: &AddProjectSkin,
         id: &'static str,
@@ -468,24 +474,7 @@ impl GpuiAddProjectModalWindow {
                 }),
                 cx,
             ))
-            // CDXC:Projects 2026-12-25 DECISION:
-            // User, of getting a project by chatting with an agent: "Ask an agent in add project is cool".
-            .child(self.command_button(
-                skin,
-                "add-project-ask-agent",
-                super::new_project::ICON_START_AGENT,
-                "Ask an agent",
-                false,
-                d.machine_id.is_none() || busy,
-                action(|this, window, cx| {
-                    let Some(machine_id) = this.machine_id.clone() else {
-                        return;
-                    };
-                    (this.host)(AddProjectModalCommand::AskAnAgent { machine_id }, cx);
-                    this.close(window, cx);
-                }),
-                cx,
-            ))
+            .child(self.ask_button(skin, d.machine_id.is_none() || busy, cx))
             .into_any_element()
     }
 

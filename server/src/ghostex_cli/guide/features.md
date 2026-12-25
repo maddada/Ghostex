@@ -1678,11 +1678,6 @@ the empty sidebar area) joins the Space that is open at the time and appears at
 the top of it; add a project while Other is selected to leave it out of every
 Space. A project made with New project goes where its form says (see
 below).
-To get a project by chatting, pick **Agent Adds a Project** in the menu of the arrow at the end of
-New session, or press **Ask an agent** in Add Project, which starts the chat on the computer picked there. A chat
-without a project opens with the first words already written: add which project you want, such as its name or its
-GitHub address, and send. The agent looks for it on your computers, clones it when it is on none of them, and adds it to the sidebar. Agents use
-`ghostex projects`, `ghostex lookup-repository`, `ghostex clone-repository` and `ghostex add-project` for it.
 Grouping never moves a project out of its Space: a group made with Organise >
 Project Group > New Group joins the Space its project is in, and a project taken out
 of a group (Remove from Group, Delete Group, or dragging it out) stays in that
@@ -1719,6 +1714,21 @@ makes macOS ask once to let "Ghostex Server" read it: that is Ghostex's own
 background service, and Add Project says so before macOS asks. Allow it, or
 your agents can't work in that folder (System Settings > Privacy & Security >
 Files and Folders changes it later).
+To get a project by asking for it, pick Agent Adds a Project in the menu at the end
+of New session, or press Ask an agent at the top of Add Project,
+beside Clone a repo, and say which one you want, such as "Get the pricing site".
+The window closes and a chat with your default agent opens on the computer
+picked there. The agent looks at that computer first, then at your other
+connected computers and your GitHub. If the project is only on GitHub, it clones
+it into your projects folder. If it is only on another computer, it clones it
+here too and gives you a link that opens it there; it asks first when something
+on that computer isn't pushed yet. When several fit, or none, it asks you, and it
+never overwrites a folder. Then the project is in the sidebar and the same chat
+goes on inside it, with the work you asked for if you asked for some. If the
+chat can't move, for example because a background job still runs, a card says why
+and offers Move anyway or Leave it here. The chat asks for permission as your
+other chats do. For agents: `ghostex projects find`, and `ghostex projects open` in
+such a chat.
 To start a brand-new project, open Add Project and press New project.
 Type the project's name; the rows under it show what happens, and each can be
 changed before you press Enter (or Create): Folder is where the project's
