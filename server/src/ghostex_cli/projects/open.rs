@@ -24,7 +24,7 @@ pub(super) fn run(parsed: &ParsedArgs) -> CliResult<()> {
     }
     let caller = agents::identity::agent_caller()?.ok_or_else(|| {
         CliError::Other(
-            "Run it in the chat that is to go to the project. In a terminal, `ghostex add-project <folder>` adds one."
+            "Ghostex can't tell which chat this comes from, so nothing moved. Run it in the chat that is to go to the project. In a terminal, `ghostex add-project <folder>` adds one."
                 .to_string(),
         )
     })?;

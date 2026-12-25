@@ -175,7 +175,12 @@ fn other_folders(
     let folders = std::fs::read_dir(folder).into_iter().flatten().flatten();
     let folders = folders.map(|entry| entry.path());
     let mut found = Vec::new();
-    for path in folders.filter(|path| path.join(".git").exists() && !known.contains(&real(path))) {
+    for path in folders.filter(|path| path.is_dir() && !known.contains(&real(path))) {
+        // A plain folder is no project to offer, but one of that name is in a clone's way.
+        let repository = path.join(".git").exists();
+        if !repository && words.is_empty() {
+            continue;
+        }
         let origin = origin_of(&path);
         origins.extend(origin.clone());
         let shown = path.to_string_lossy();
@@ -187,9 +192,10 @@ fn other_folders(
             fit,
             says: match &origin {
                 Some(origin) => format!("{shown}  ({origin})"),
-                None => shown.to_string(),
+                None if repository => shown.to_string(),
+                None => format!("{shown}  (not a git repository)"),
             },
-            json: json!({ "name": name, "path": shown, "origin": origin }),
+            json: json!({ "name": name, "path": shown, "origin": origin, "repository": repository }),
             name,
         });
     }
