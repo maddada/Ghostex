@@ -1419,7 +1419,7 @@ pub(super) fn rename_self(parsed: &ParsedArgs) -> CliResult<()> {
 }
 
 /// `note` is a thread sending its coordinator a short push/progress note right after a push
-/// (`server/src/server/coordinator_runtime.rs` `/api/sendCoordinatorThreadNote`).
+/// (`server/src/server/coordinator_runtime/thread_note_http.rs` `/api/sendCoordinatorThreadNote`).
 pub(super) fn send_note(parsed: &ParsedArgs) -> CliResult<()> {
     let note = parsed.rest.join(" ");
     let note = note.trim();

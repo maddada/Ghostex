@@ -71,7 +71,7 @@ fn peer_watches() -> &'static Mutex<HashMap<SessionKey, PeerWatch>> {
 }
 
 /// The threads here another computer's coordinator asked about lately: the screen-wait pass reads
-/// their screens as it reads this computer's own threads (server/coordinator_runtime.rs).
+/// their screens as it reads this computer's own threads (server/coordinator_runtime/).
 pub fn watched_peer_threads() -> Vec<SessionKey> {
     let now = now_ms();
     let mut watches = peer_watches()

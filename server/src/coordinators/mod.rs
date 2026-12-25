@@ -1,5 +1,5 @@
 //! Coordinators: one agent session the user talks to, which starts, briefs and supervises thread
-//! sessions and reports back. The supervisor's clock is `server/coordinator_runtime.rs`.
+//! sessions and reports back. The supervisor's clock is `server/coordinator_runtime/`.
 
 mod active_pipeline;
 mod ask_guard;

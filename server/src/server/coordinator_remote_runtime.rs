@@ -5,7 +5,7 @@
 //!
 //! CDXC:RemoteMachines 2026-11-03 WHY:
 //! The other computer's gxserver cannot reach this one on its own (the desktop app's tunnel only goes out) and may predate threads on another computer, so this side watches: it reads the other computer's presentation snapshot, which every gxserver serves, and that computer's chat for the final message or the question. Nothing is installed or changed there, and a report is marked delivered only after the coordinator took it, as for local threads.
-//! SEE-ALSO: server/src/coordinators/remote_threads.rs (the link and bookkeeping), server/src/server/coordinator_runtime.rs (the same supervisor for local threads), server/src/connected_computers/ (how the other computer is reached).
+//! SEE-ALSO: server/src/coordinators/remote_threads.rs (the link and bookkeeping), server/src/server/coordinator_runtime/ (the same supervisor for local threads), server/src/connected_computers/ (how the other computer is reached).
 
 use super::*;
 use std::collections::BTreeMap;
@@ -130,7 +130,7 @@ fn remote_session_agent(session: &Value) -> Option<&str> {
 /// GitHub #538: a computer on Ghostex 11.2.1 reads OpenCode's working only from its TUI plugin, which reports nothing while the TUI shows another page, so its row said idle and the coordinator here listed the thread as Finished for the 15 minutes it went on working. That computer's own fix (opencode_turn_activity.rs, which reports working from the service) needs it updated; until then this side checks the service's record through the chat before it reports such a thread finished. The check runs only on the pass that would report it, and an unreadable chat leaves the report as it was.
 ///
 /// CDXC:Coordinators 2026-12-24 WHY:
-/// Every agent's transcript is asked now, as the local supervisor asks it (`read_turn` in coordinator_runtime.rs): a Claude thread whose status left "working" in the middle of a long command was reported as finished. A turn that was cut off never ends in its transcript, so for the others this holds a report back for one idle round only.
+/// Every agent's transcript is asked now, as the local supervisor asks it (`read_turn` in coordinator_runtime/turn_reading.rs): a Claude thread whose status left "working" in the middle of a long command was reported as finished. A turn that was cut off never ends in its transcript, so for the others this holds a report back for one idle round only.
 fn remote_turn_running(computer: &ConnectedComputer, thread: &RemoteThreadRecord) -> bool {
     remote_rpc(
         computer,
@@ -982,7 +982,7 @@ fn tick_computer(
         // sign-in its hooks call idle) waits here too, and its card reaches the coordinator's
         // chat. A computer that answers no read keeps today's "answer it there".
         // A working agent that asks only on its screen (and Antigravity) is read too, as the
-        // coordinator's own pass probes such a thread here (coordinator_runtime.rs
+        // coordinator's own pass probes such a thread here (coordinator_runtime/
         // `refresh_thread_screen_waits`).
         let agent = session
             .as_ref()

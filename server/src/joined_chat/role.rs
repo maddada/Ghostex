@@ -352,7 +352,7 @@ impl Role {
 
     /// Tells the coordinator of a thread that changed agents before its last turn was reported:
     /// the new agent's conversation does not hold that turn, so the supervisor could only report
-    /// an empty one (server/coordinator_runtime.rs). `told` when the caller says it itself.
+    /// an empty one (server/coordinator_runtime/). `told` when the caller says it itself.
     pub(crate) fn settle_thread(
         &self,
         db: &Connection,
