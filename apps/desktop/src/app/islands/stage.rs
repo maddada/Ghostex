@@ -13,7 +13,7 @@ use ghostex_islands_core::{
 };
 use gpui::{
     Bounds, Context, EventEmitter, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, Render, SharedString, Styled as _, Task, Window, div,
+    Pixels, Render, SharedString, Styled as _, Task, WeakEntity, Window, div,
 };
 
 use super::body::Body;
@@ -24,6 +24,7 @@ use super::page_swipe::Asked;
 use super::picture::Pictures;
 use super::pointer::Hold;
 use super::view_menu::ViewRow;
+use crate::GhostexGpuiApp;
 use crate::app::element::GroundCards;
 use crate::app::model::{BrowserFaviconFetchSource, BrowserFaviconImage};
 use crate::app::panel_motion::{panel_motion_duration, panel_motion_pace};
@@ -97,6 +98,8 @@ struct Whereabouts {
 }
 
 pub(crate) struct IslandsStage {
+    /// For the buttons of the app's in a bar (`bar_project`).
+    pub(super) app: WeakEntity<GhostexGpuiApp>,
     pub(crate) scene: Scene,
     pub(super) place: Place,
     pub(super) driver: Driver,
@@ -154,8 +157,9 @@ impl EventEmitter<PageAsked> for IslandsStage {}
 impl EventEmitter<AddTabAsked> for IslandsStage {}
 
 impl IslandsStage {
-    pub(super) fn new(lanes: Lanes) -> Self {
+    pub(super) fn new(app: WeakEntity<GhostexGpuiApp>, lanes: Lanes) -> Self {
         Self {
+            app,
             scene: Scene::new(lanes),
             place: Place::default(),
             driver: Driver::new(),
