@@ -343,6 +343,10 @@ fn comes_here(ours: &Value, theirs: Option<&Value>, wish: &Wanted) -> bool {
         }
 }
 
+fn no_answer(name: &str) -> String {
+    ghostex_i18n::tr_args("No answer on {name}. Try again.", &[("name", name)])
+}
+
 pub(super) fn approve_there(name: &str, pin: &str) -> String {
     ghostex_i18n::tr_args(
         "Press Approve on {name}. PIN: {pin}",
@@ -367,8 +371,8 @@ pub(super) async fn call(target: Target, name: &str, mut params: Value) -> Resul
                 too_old_there(name)
             } else if let Some(approve) = crate::app::link_computers::approval_first(&e.message) {
                 waiting(there.as_ref(), name).unwrap_or(approve)
-            } else if e.message.starts_with(ASK_EXPIRED) {
-                ghostex_i18n::tr_args("No answer on {name}. Try again.", &[("name", name)])
+            } else if e.message.starts_with(ASK_EXPIRED) || elsewhere && e.unanswered {
+                no_answer(name)
             } else if elsewhere && e.message.starts_with(NOT_OWNER) {
                 // Nobody owns that computer yet, or this app's ask is only now on its way there.
                 waiting(there.as_ref(), name).unwrap_or_else(|| {
@@ -568,12 +572,24 @@ impl Change {
         let others = self.shown.mesh.iter().flat_map(|mesh| mesh.members());
         let others = others.filter(|m| m.member.end.server_id != new.server);
         let computers = others.count().max(1) + 1;
+        let comes_back = || {
+            ghostex_i18n::tr_args(
+                "{name} didn’t answer. It comes in by itself when it’s back.",
+                &[("name", &new.name)],
+            )
+        };
         let there = async |mut params: Value| {
             params["expected"] = json!(new.server);
             params["background"] = json!(self.background);
             call(new.target.clone(), &new.name, params)
                 .await
-                .map_err(|error| with_count(error, computers))
+                .map_err(|error| {
+                    if error == no_answer(&new.name) {
+                        comes_back()
+                    } else {
+                        with_count(error, computers)
+                    }
+                })
         };
         // Ask the new computer first: nothing here changes when it can't join.
         let mut ready = there(json!({"action":"prepare"})).await?;
@@ -677,10 +693,7 @@ impl Change {
                 log::warn!("a computer that was added didn't join: {error}");
             }
         }
-        Err(ghostex_i18n::tr_args(
-            "{name} didn’t answer. It comes in by itself when it’s back.",
-            &[("name", &new.name)],
-        ))
+        Err(comes_back())
     }
 
     /// Remembers that the user wants `new` in: [`Self::add`] does it now, or when it connects and
