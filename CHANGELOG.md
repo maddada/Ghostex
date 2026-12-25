@@ -6,7 +6,9 @@
 - **Start, Open and Commit in Ghostex Flow.** A slim row over each strip names its project, and its computer when that is another one, and has New pane, Start, Open and Commit for it. In a worktree's chat they work in the worktree. Commands that Start runs still need Classic.
 - **A chat you move to another project stays open in Ghostex Flow** and goes to that project's strip.
 - **A commit message you typed stays with its project** when Changes turns to another one.
-- **Ghostex Flow's pill names the project.** Above the chat box it shows the computer and the project the chat works in.
+- **Ghostex Flow's pill names the project.** Above the chat box it shows the computer and the project the chat works in, or its worktree.
+- **Hiding a project or a group closes nothing in Ghostex Flow.** What you have open of it keeps its strip, with its name, Start, Open and Commit.
+- **Start and Open hidden for a project** are hidden over that project's strip in Ghostex Flow, and no longer over every strip.
 - **Tips on a Live page's top bar can be read.** The page hid most of them, such as the one on the (i) beside Ask for changes. In the Inbox and Catch up, tips no longer cover the button beside them.
 - **A chat's model no longer changes by accident.** Enter could pick the model the mouse was resting on. Now it picks only one you reached with the arrow keys or by typing. The effort, permission and other lists in the message box work the same way.
 - **You see every model change in the chat.** One line says "Model changed from Opus 5.6 to Haiku 5.5", whoever changed it, with a button to go back. In a coordinator's chat it also warns when the new model is too small for the job.

@@ -342,7 +342,8 @@ impl NativeChatView {
         })
     }
 
-    /// `pill` with the computer's name before the project's, and nothing of the folder.
+    /// `pill` with the computer's name before the project's, or the worktree's for a chat in one, and
+    /// nothing else of the folder.
     fn flow_pill(&self, pill: &Value) -> Value {
         let mut pill = pill.clone();
         let machine = &pill["machine"];
@@ -355,7 +356,16 @@ impl NativeChatView {
                 ghostex_gx_core::computer_short_names::computer_short_name(name, picked.as_deref())
             }
         };
-        let project = text(&pill, "project");
+        let mut rows = pill["card"]["rows"].as_array().into_iter().flatten();
+        // The top row over the strip names it too (islands/top_row.rs).
+        let worktree = rows.find(|row| row["id"] == "worktree");
+        let project = match worktree {
+            Some(worktree) => text(worktree, "value"),
+            None => text(&pill, "project"),
+        };
+        if worktree.is_some() {
+            pill["card"]["title"] = json!(project);
+        }
         pill["ariaLabel"] = json!(match project.is_empty() {
             false => format!("{project} on {computer}"),
             true => computer.clone(),

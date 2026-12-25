@@ -44,7 +44,7 @@ impl GhostexGpuiApp {
             .get(settings_key)
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(false)
-            || !self.official_view_scope_allows(official_extension_id)
+            || !self.header_button_scope_allows(official_extension_id)
     }
 
     /// Built-in extension `id` (`ghostex_settings_catalog::built_in_extensions`) is on. Every
@@ -57,7 +57,7 @@ impl GhostexGpuiApp {
     /// A whole-feature extension's header button is hidden: the feature is off, or the button's
     /// view scope hides it in the active project.
     pub(crate) fn built_in_feature_button_hidden(&self, id: &str) -> bool {
-        !built_in_extension_enabled(id) || !self.official_view_scope_allows(id)
+        !built_in_extension_enabled(id) || !self.header_button_scope_allows(id)
     }
 
     pub(crate) fn active_open_target_index(&self, targets: &[GpuiOpenTarget]) -> Option<usize> {

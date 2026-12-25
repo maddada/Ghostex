@@ -112,7 +112,8 @@ impl GhostexGpuiApp {
             let lane = self.gx_store_flow_lane_of_project(project);
             lane.is_none_or(|lane| match lane.as_str() {
                 GHOSTEX_AI_STRIP | NO_PROJECT_STRIP => scope.has_home(),
-                lane => scope.has(&list, lane),
+                // Also one the user hid, as in Classic.
+                lane => scope.holds(&list, lane),
             })
         };
         let last = || {

@@ -1,7 +1,7 @@
 //! The list's input from the per-machine lists the Unified sidebar reads, so Flow shows what
-//! Ghostex Classic shows and nothing it hides.
+//! Ghostex Classic shows. What Classic hides is in it only for who asks ([`FlowView`]), and marked.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::keys::{MachineId, ProjectKey, SessionKey};
 use crate::presentation_store::PresentationStore;
@@ -9,7 +9,8 @@ use crate::sidebar_view::close_successor::close_project_successor_group_order;
 use crate::sidebar_view::ordering::session_is_snoozed;
 use crate::sidebar_view::projects::build_project_meta;
 use crate::sidebar_view::{
-    GroupView, SessionRow, SidebarInputs, SidebarView, SpacesState, OTHER_SPACE_ID,
+    owner_project_group_id, GroupView, SessionRow, SidebarInputs, SidebarView, SpacesState,
+    OTHER_SPACE_ID,
 };
 use crate::unified_sidebar::{
     came_back_ms, unified_machine_spaces, unified_shows_machine, UnifiedMachineInput,
@@ -25,7 +26,29 @@ use super::project_groups::group_lane_id;
 /// One computer's list (`unified_lane_inputs`) and its server id, this computer first.
 pub struct FlowMachineInput<'a> {
     pub list: UnifiedMachineInput<'a>,
+    /// The projects the list leaves out (`SidebarViewModel::left_out`), for who wants the hidden
+    /// ones too. `None` is without them, and without the ones of a hidden Group.
+    pub left_out: Option<&'a [GroupView]>,
     pub server_id: String,
+}
+
+/// One computer's list for [`flow_list`], and [`FlowMachineInput::left_out`].
+pub type FlowView<'a> = (&'a MachineId, &'a SidebarView, Option<&'a [GroupView]>);
+
+impl<'a> FlowMachineInput<'a> {
+    fn left_out(&self) -> &'a [GroupView] {
+        self.left_out.unwrap_or_default()
+    }
+
+    /// The groups the user does not see in the list.
+    fn hidden(&self) -> HashSet<&'a str> {
+        let in_hidden_groups = self.list.view.hidden_collection_group_ids.iter();
+        let left_out = self.left_out().iter().map(|group| &group.core.group_id);
+        in_hidden_groups
+            .chain(left_out)
+            .map(String::as_str)
+            .collect()
+    }
 }
 
 /// The list from the store and each computer's list in it (built with `unified_lane_inputs`), this
@@ -33,7 +56,7 @@ pub struct FlowMachineInput<'a> {
 pub fn flow_list<'a>(
     store: &PresentationStore,
     list_inputs: &SidebarInputs,
-    views: impl IntoIterator<Item = (&'a MachineId, &'a SidebarView)>,
+    views: impl IntoIterator<Item = FlowView<'a>>,
     document: &FlowDocument,
     new_chats: &FlowNewChats,
     copies: FlowCopies,
@@ -41,8 +64,9 @@ pub fn flow_list<'a>(
 ) -> FlowList {
     let machines: Vec<FlowMachineInput<'_>> = views
         .into_iter()
-        .filter_map(|(machine, view)| {
+        .filter_map(|(machine, view, left_out)| {
             Some(FlowMachineInput {
+                left_out,
                 server_id: store.loaded(machine)?.server_id.clone(),
                 list: UnifiedMachineInput {
                     machine: machine.clone(),
@@ -156,7 +180,8 @@ pub fn flow_input(
     let identities: Vec<HashMap<&str, FlowProjectIdentity>> =
         machines.iter().map(identities_of).collect();
     let in_order = machines.iter().zip(&identities).flat_map(|(machine, of)| {
-        let owners = machine.list.view.groups.iter().filter_map(project_of_group);
+        let groups = machine.list.view.groups.iter().chain(machine.left_out());
+        let owners = groups.filter_map(project_of_group);
         owners.filter_map(|owner| of.get(owner))
     });
     let keys = flow_project_keys(in_order, document, copies);
@@ -164,7 +189,7 @@ pub fn flow_input(
     // which project it is in (`SessionRow::is_borrowed_thread`).
     let borrowed: HashMap<&SessionKey, &std::sync::Arc<SessionRow>> = machines
         .iter()
-        .flat_map(|machine| &machine.list.view.groups)
+        .flat_map(|machine| machine.list.view.groups.iter().chain(machine.left_out()))
         .flat_map(|group| &group.core.sessions)
         .filter(|session| session.row.is_borrowed_thread() && !session.row.is_browser)
         .filter_map(|session| Some((session.row.key.as_ref()?, &session.row)))
@@ -192,10 +217,15 @@ pub fn flow_input(
                 });
             }
         }
-        let hidden = &machine.list.view.hidden_collection_group_ids;
-        for group in groups_as_drawn(machine.list.view) {
+        let not_seen = machine.hidden();
+        let groups = groups_as_drawn(machine.list.view).into_iter();
+        for group in groups.chain(machine.left_out()) {
             let context = group.core.project_context.as_ref();
-            if hidden.contains(&group.core.group_id)
+            // A session group goes with its project.
+            let id = &group.core.group_id;
+            let hidden = not_seen.contains(id.as_str())
+                || owner_project_group_id(id).is_some_and(|of| not_seen.contains(of.as_str()));
+            if (hidden && machine.left_out.is_none())
                 || context.is_some_and(|context| context.bot_profile.is_some())
             {
                 continue;
@@ -220,6 +250,7 @@ pub fn flow_input(
                 space: spaces.and_then(|spaces| space_of(spaces, group)),
                 group: group_of(group),
                 out_of_reach: group.core.is_stale,
+                hidden,
             });
             for session in &group.core.sessions {
                 let Some(key) = session.row.key.as_ref() else {
@@ -318,6 +349,7 @@ fn identities_of<'a>(machine: &FlowMachineInput<'a>) -> HashMap<&'a str, FlowPro
             .view
             .groups
             .iter()
+            .chain(machine.left_out())
             .filter_map(|group| Some((group, group.core.project_context.as_ref()?)))
     };
     for (group, context) in contexts().filter(|(_, context)| context.worktree.is_none()) {

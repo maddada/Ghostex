@@ -114,6 +114,9 @@ impl GhostexGpuiApp {
 
     /// The strips of the sidebar with what of each is open here.
     ///
+    /// CDXC:Islands 2026-12-25 WHY:
+    /// Hiding a project or its Group takes it off the sidebar's list only. The strips were made from that list, so a hidden project had none: its open strip lost Start, Open, Commit, Files and Changes, and a chat of it opened later stood in a strip without a name. Classic keeps the tabs of a hidden project, so the strip of one stays too for as long as something in it is open (gx-core `FlowView`).
+    ///
     /// CDXC:Islands 2026-12-24 DECISION: User: "my lanes inside the shortpoint profile" (2026-12-23). The strip has the projects of the picked Space, in the sidebar's order, so up and down, the overview and the lane keys stay in it. Chats without a project are in the strip at Home only, as the page they approved with Home said ("In other Spaces you no longer swipe into loose chats"); until then they were in every Space.
     fn islands_rows(
         &mut self,
@@ -150,7 +153,7 @@ impl GhostexGpuiApp {
             (
                 lane.id.as_str(),
                 lane.name.clone(),
-                scope.has(list, &lane.id),
+                scope.holds(list, &lane.id),
             )
         });
         let strips = home.into_iter().chain(projects);

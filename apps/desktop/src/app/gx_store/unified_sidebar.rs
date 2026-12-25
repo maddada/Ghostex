@@ -45,6 +45,8 @@ struct MachineLane {
     cached_hud: Option<Arc<Value>>,
     cached_menu_host: Option<MenuHost>,
     cached_populated: bool,
+    /// The model's `left_out` as Flow's strips were last made with it.
+    left_out: Vec<ghostex_gx_core::GroupView>,
 }
 
 #[cfg(not(ghostex_web))]
@@ -590,6 +592,11 @@ impl UnifiedSidebarHost {
             let model_changed = lane
                 .model
                 .update(core, &lane.inputs, &machine_changes, now_ms);
+            // What nothing lists still has its strips.
+            if lane.left_out != lane.model.left_out() {
+                lane.left_out = lane.model.left_out().to_vec();
+                moved = true;
+            }
             let carry_same = lane.cached_populated
                 && lane
                     .cached_hud
@@ -642,14 +649,15 @@ impl UnifiedSidebarHost {
         self.moved |= moved;
     }
 
-    /// Every machine's list, for Ghostex Flow's lanes (flow_lanes.rs).
+    /// Every machine's list and what it leaves out, for Ghostex Flow's strips (flow_lanes.rs).
     #[cfg_attr(ghostex_web, allow(dead_code))]
     pub(super) fn lane_views(
         &self,
-    ) -> impl Iterator<Item = (&MachineId, &ghostex_gx_core::SidebarView)> {
-        self.lanes
-            .iter()
-            .map(|(machine, lane)| (machine, lane.model.view()))
+    ) -> impl Iterator<Item = ghostex_gx_core::flow_lanes::FlowView<'_>> {
+        self.lanes.iter().map(|(machine, lane)| {
+            let model = &lane.model;
+            (machine, model.view(), Some(model.left_out()))
+        })
     }
 
     /// Brings every machine's list up to date with `changes` and builds the Unified list.
