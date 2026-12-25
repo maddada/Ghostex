@@ -302,7 +302,12 @@ impl NativeChatView {
     }
 
     /// The row under the text: attach and Dictate, then Send.
-    pub(super) fn page_box_toolbar(&self, p: &ChatAppearance, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn page_box_toolbar(
+        &self,
+        p: &ChatAppearance,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let attach_bounds = self.composer_button_bounds.more_actions.clone();
         div()
             .flex()
@@ -335,7 +340,7 @@ impl NativeChatView {
                 };
                 row.child(self.host_button("dictate", icon, p, cx))
             })
-            .child(self.render_send_control(p, cx))
+            .child(self.render_send_control(p, window, cx))
             .into_any_element()
     }
 
