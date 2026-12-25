@@ -72,6 +72,17 @@ impl PartialEq for Link {
 
 impl Eq for Link {}
 
+impl Link {
+    /// True only while this linked computer has active access, is currently registered, and is
+    /// not in offline polling backoff.
+    pub(super) fn is_healthy(&self) -> bool {
+        self.allowed
+            && self.registered
+            && self.consecutive_failures == 0
+            && self.next_poll_at.is_none()
+    }
+}
+
 fn links(answer: &Value, saved: &Value) -> BTreeMap<String, Link> {
     let mut rows: BTreeMap<_, _> = answer["computers"]
         .as_array()
