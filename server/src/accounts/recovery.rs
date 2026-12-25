@@ -1138,12 +1138,17 @@ pub(crate) fn plan_session(
     {
         let told = notice.details.as_deref().map(str::trim);
         let same = |failure: &super::api_errors::OpenFailure| told == Some(failure.text.as_str());
-        if let Some(failure) = transcript_failure
-            .clone()
-            .filter(same)
-            .or_else(|| super::api_errors::native_open_failure(pid, sid).filter(same))
-        {
+        if let Some(failure) = transcript_failure.as_ref().filter(|failure| same(failure)) {
             notice = failure.notice();
+        } else {
+            match super::api_errors::native_last_call(pid, sid) {
+                Some(super::api_errors::NativeCall::Failed(failure)) if same(&failure) => {
+                    notice = failure.notice();
+                }
+                // The reading is from before the try that is running now: nothing failed since.
+                Some(super::api_errors::NativeCall::NoError) => return Ok(None),
+                _ => {}
+            }
         }
     }
     // A disabled account that disabled.rs did not act on is not retried here: the same login refuses every continuation.
