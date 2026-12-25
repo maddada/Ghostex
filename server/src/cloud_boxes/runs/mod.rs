@@ -22,4 +22,3 @@ pub(super) use endpoint::dispatch;
 pub(crate) use guide::agent_note;
 pub(super) use housekeeping::{resume_after_start, tick};
 pub(crate) use project::approval_for;
-pub(crate) use project::can_run;

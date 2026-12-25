@@ -1686,28 +1686,18 @@ fn preview_art(kind: &str, prompt: &str, p: &ChatAppearance) -> AnyElement {
                 ),
             )
             .into_any_element(),
-        "balance" | "cloud" | "cloud-job" => div()
+        "balance" => div()
             .size_full()
             .flex()
             .gap(px(6.0 * s))
             .p(px(7.0 * s))
             .children(
-                match kind {
-                    "balance" => [
-                        ("Mac Studio", 0.78_f32, false, "Busy"),
-                        ("Linux box", 0.24_f32, true, "Next thread"),
-                    ],
-                    "cloud" => [
-                        ("This computer", 0.12_f32, false, "Your agent"),
-                        ("Cloud box", 0.92_f32, true, "Builds, tests"),
-                    ],
-                    _ => [
-                        ("This computer", 0.0_f32, false, "Asleep"),
-                        ("Cloud box", 0.64_f32, true, "Hour 3 of 5"),
-                    ],
-                }
+                [
+                    ("Mac Studio", 0.78_f32, false),
+                    ("Linux box", 0.24_f32, true),
+                ]
                 .into_iter()
-                .map(|(name, load, pick, state)| {
+                .map(|(name, load, pick)| {
                     tile()
                         .when(pick, |tile| tile.border(px(s)).border_color(tone))
                         .child(small(name, p.foreground))
@@ -1726,7 +1716,10 @@ fn preview_art(kind: &str, prompt: &str, p: &ChatAppearance) -> AnyElement {
                                 ),
                         )
                         .child(div().flex_1())
-                        .child(small(state, if pick { tone } else { p.card_muted }))
+                        .child(small(
+                            if pick { "Next thread" } else { "Busy" },
+                            if pick { tone } else { p.card_muted },
+                        ))
                 }),
             )
             .into_any_element(),
