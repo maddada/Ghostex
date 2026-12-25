@@ -1811,7 +1811,9 @@ where they are while you open, change and close views.
   slide the full list out. The column shows the Space you are in; with Home picked it keeps the
   projects of the Space you had before. **Hide it fully**, the default, leaves
   only the rail. In a window too narrow for the sidebar, Classic hides the column too, and Flow
-  keeps it. The web app always hides the sidebar fully.
+  keeps it. The web app always hides the sidebar fully. In a narrow browser window
+  it does so by itself: the sidebar button opens it over the chat, and it closes when you
+  pick a chat.
 - Reveal active session: the hollow-circle header button expands its section and scrolls
   the active session into view with 50px of space from the top or bottom edge
   (below any pinned headers, where scrolling allows), then blinks its outline
@@ -2305,8 +2307,8 @@ compaction to finish and prints the size the conversation had before; the
 compaction ends quietly, with no finished notice. It has the same refusals and the
 same callers as `clear-command`, and each compaction is in the activity log.
 Fork (More in a session's right-click menu or its chat box's ⋯ menu) opens the new
-session beside the original and switches to it. It starts as
-`Fork: <original name>` and saves that name through the agent's own rename
+session beside the original and switches to it, with everything said so far
+already there. It starts as `Fork: <original name>` and saves that name through the agent's own rename
 command so it survives reopening the conversation.
 Fork works for Claude, Codex, Pi, Empryo, GitHub Copilot, Grok Build and Muse Code sessions,
 and for OpenCode and Antigravity in Native chats. OMP has
@@ -2322,8 +2324,9 @@ last reply of a turn (a long press on the message on the phone), makes the
 same kind of fork, but its conversation ends at that message: everything after
 it is left out, and the original session carries on untouched. It works for
 every agent: Claude Code cuts its own history at that message, and every other
-agent starts a new chat of the same agent in the same folder seeded with the
-recent prompts and replies up to that message, linked in Branches. From a
+agent starts a new chat of the same agent in the same folder that shows
+everything up to that message and is told the recent prompts and replies,
+linked in Branches. From a
 terminal: `ghostex fork-session <selector> --message-id <id>`, with the id
 `ghostex read-session-chat <selector> --json` shows for the message.
 A forked chat shows a "Forked from <chat>" line where the fork happened (at the
@@ -9809,7 +9812,8 @@ agents, a connection from either side is enough.
   actions, the Git menu and Quick Access), chat, terminal, Board and Settings
   running in a browser, for this computer only; other computers, the commit
   review and the Files, Browser, Code and Automate views stay in the desktop
-  app. It is built from a Ghostex source checkout
+  app. The side panel stands beside the chat; in a window too narrow for both
+  it covers the chat, and opening a chat closes it. It is built from a Ghostex source checkout
   with `cargo xtask start-web` and is not part of the installed app.
 - **CLI**: `ghostex attach <selector>` attaches to a session from any terminal,
   including over SSH.
