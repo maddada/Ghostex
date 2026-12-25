@@ -236,7 +236,8 @@ impl GhostexGpuiApp {
                 // The floating list's window shows the glass picture; like the floating sessions
                 // sidebar it lays the sidebar's own tint over it, then the list's wash.
                 (true, true) if tinted => crate::app::helpers::sidebar_glass_tint(),
-                (true, true) => gpui::transparent_black(),
+                // Under the artwork, so the see-through border has the list's colour below it.
+                (true, true) => p.floating.opacity(1.0),
                 (true, false) => p.floating,
                 (false, _) => p.chrome,
             })
