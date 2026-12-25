@@ -1201,7 +1201,7 @@ impl GhostexGpuiApp {
                 self.request_gpui_stash_prompt_for_active_input(session_id, cx);
             }
             TerminalAgentActionRequest::StashedPrompts => {
-                let _ = self.open_gpui_stashed_prompts_modal_for_focused_agents_session(cx);
+                let _ = self.open_gpui_stashed_prompts_modal_for_session(session_id, cx);
             }
             TerminalAgentActionRequest::ToggleChatView => {
                 self.request_terminal_handoff_to_session_chat(session_id, cx);

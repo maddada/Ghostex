@@ -28,6 +28,13 @@ const CARD_TICK: Duration = Duration::from_secs(1);
 /// the thread stayed out of work this long.
 const FINISH_STABILITY_MS: i64 = 4_000;
 const REMOTE_READ_TIMEOUT: Duration = Duration::from_secs(15);
+/// Force a full peer snapshot re-read after this long while any cached remote session is still
+/// `"working"`, so wall-clock title-spinner expiry on the peer cannot stay cached indefinitely.
+const WORKING_SNAPSHOT_CACHE_MAX_AGE_MS: i64 = 10_000;
+/// Bounded safety max-age for all cached peer snapshots (including idle ones), so wall-clock
+/// transitions such as `snoozedUntil` expiry or external DB edits on the peer can never remain
+/// stale indefinitely.
+const IDLE_SNAPSHOT_CACHE_MAX_AGE_MS: i64 = 60_000;
 
 /// What one pass saw of a thread.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -412,6 +419,16 @@ pub(super) struct RemoteIdleWatch {
     pub(super) reported_rounds: u32,
 }
 
+/// Cached response of `/api/readPresentationSnapshot` (`onlySessions` + `sessionsOnly`) for one
+/// connected computer, enabling `ifRevision` gating on unchanged 3s polls.
+#[derive(Clone, Debug)]
+pub(super) struct CachedRemoteSnapshot {
+    keys: Vec<(String, String)>,
+    poll_revision: String,
+    sessions: Vec<Value>,
+    fetched_at_ms: i64,
+}
+
 #[derive(Default)]
 pub(super) struct RemoteSupervisorMemory {
     pub(super) not_working_since: HashMap<RemoteThreadKey, i64>,
@@ -431,6 +448,9 @@ pub(super) struct RemoteSupervisorMemory {
     /// Remote finished turns already read while their coordinator was compacting and found to be
     /// non-urgent, keyed by activity marker so we do not re-fetch their chat on every tick.
     pub(super) held_by_compaction: HashMap<RemoteThreadKey, Option<i64>>,
+    /// Last `sessionsOnly` snapshot fetched from each connected computer, keyed by `server_id`,
+    /// for backward-compatible `ifRevision` poll gating.
+    pub(super) remote_snapshots: HashMap<String, CachedRemoteSnapshot>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -893,23 +913,59 @@ fn tick_computer(
     let computer =
         crate::connected_computers::find(server_id).filter(|computer| computer.agent_access);
     // Only this computer's threads (`onlySessions`, route_http/sessions.rs); an older gxserver
-    // sends its whole snapshot, which is searched the same way.
+    // ignores `onlySessions`, `sessionsOnly`, and `ifRevision` and sends its whole snapshot, which
+    // is searched the same way.
     let only_sessions: Vec<Value> = threads
         .iter()
         .map(|thread| json!({ "projectId": thread.project_id, "sessionId": thread.session_id }))
         .collect();
+    let mut requested_keys: Vec<(String, String)> = threads
+        .iter()
+        .map(|thread| (thread.project_id.clone(), thread.session_id.clone()))
+        .collect();
+    requested_keys.sort_unstable();
+    requested_keys.dedup();
+    let cached_poll = computer.as_ref().and_then(|_| {
+        memory
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .remote_snapshots
+            .get(server_id)
+            .filter(|cached| {
+                let any_working = cached.sessions.iter().any(|session| {
+                    session.get("activity").and_then(Value::as_str) == Some("working")
+                });
+                let max_age_ms = if any_working {
+                    WORKING_SNAPSHOT_CACHE_MAX_AGE_MS
+                } else {
+                    IDLE_SNAPSHOT_CACHE_MAX_AGE_MS
+                };
+                cached.keys == requested_keys
+                    && now >= cached.fetched_at_ms
+                    && now - cached.fetched_at_ms < max_age_ms
+            })
+            .cloned()
+    });
+    let mut snapshot_params = json!({
+        "onlySessions": only_sessions,
+        "sessionsOnly": true,
+    });
+    if let Some(cached) = cached_poll.as_ref() {
+        snapshot_params["ifRevision"] = Value::String(cached.poll_revision.clone());
+    }
     let snapshot = computer.as_ref().and_then(|computer| {
-        remote_rpc(
-            computer,
-            "/api/readPresentationSnapshot",
-            json!({ "onlySessions": only_sessions, "sessionsOnly": true }),
-        )
+        remote_rpc(computer, "/api/readPresentationSnapshot", snapshot_params)
     });
     let Ok(db) = open_gxserver_database(&state.paths) else {
         return Vec::new();
     };
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
     let (Some(computer), Some(snapshot)) = (computer, snapshot) else {
+        memory
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .remote_snapshots
+            .remove(server_id);
         for thread in &threads {
             if record_remote_thread_progress(
                 &db,
@@ -931,11 +987,56 @@ fn tick_computer(
         }
         return Vec::new();
     };
-    let sessions = snapshot
-        .pointer("/snapshot/sessions")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let sessions = if snapshot.get("unchanged").and_then(Value::as_bool) == Some(true) {
+        if let Some(cached) = cached_poll {
+            cached.sessions
+        } else {
+            // Defensive fallback: only happens if a peer answered `unchanged: true` without us
+            // having a cached copy (never occurs under normal operation).
+            memory
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .remote_snapshots
+                .remove(server_id);
+            let Some(fresh) = remote_rpc(
+                &computer,
+                "/api/readPresentationSnapshot",
+                json!({ "onlySessions": only_sessions, "sessionsOnly": true }),
+            ) else {
+                return Vec::new();
+            };
+            fresh
+                .pointer("/snapshot/sessions")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default()
+        }
+    } else {
+        let sessions = snapshot
+            .pointer("/snapshot/sessions")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let poll_revision = snapshot
+            .get("pollRevision")
+            .and_then(Value::as_str)
+            .filter(|rev| !rev.is_empty());
+        let mut guard = memory.lock().unwrap_or_else(|error| error.into_inner());
+        if let Some(poll_revision) = poll_revision {
+            guard.remote_snapshots.insert(
+                server_id.to_string(),
+                CachedRemoteSnapshot {
+                    keys: requested_keys,
+                    poll_revision: poll_revision.to_string(),
+                    sessions: sessions.clone(),
+                    fetched_at_ms: now,
+                },
+            );
+        } else {
+            guard.remote_snapshots.remove(server_id);
+        }
+        sessions
+    };
     let mut reports = Vec::new();
     for thread in threads {
         let key = thread.key();

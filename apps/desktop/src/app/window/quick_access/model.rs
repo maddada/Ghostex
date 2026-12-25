@@ -7,16 +7,21 @@ use serde::Deserialize;
 #[serde(rename_all = "camelCase")]
 pub(crate) enum QuickAccessTabId {
     #[default]
-    Commands,
-    RecentProjects,
+    All,
     RecentSessions,
-    SavedPrompts,
+    RecentProjects,
     Files,
+    Inbox,
+    Commands,
+    Settings,
+    SavedPrompts,
 }
 
 impl QuickAccessTabId {
     pub(crate) fn modal_kind(self) -> crate::GpuiAppModalKind {
         match self {
+            // The kinds without a window kind of their own share the search's.
+            Self::All | Self::Inbox | Self::Settings => crate::GpuiAppModalKind::QuickAccess,
             Self::Commands => crate::GpuiAppModalKind::CommandPalette,
             Self::RecentProjects => crate::GpuiAppModalKind::RecentProjects,
             Self::RecentSessions => crate::GpuiAppModalKind::PreviousSessions,
@@ -27,6 +32,9 @@ impl QuickAccessTabId {
 
     pub(crate) fn wire_name(self) -> &'static str {
         match self {
+            Self::All => "all",
+            Self::Inbox => "inbox",
+            Self::Settings => "settings",
             Self::Commands => "commands",
             Self::RecentProjects => "recentProjects",
             Self::RecentSessions => "recentSessions",
@@ -35,8 +43,24 @@ impl QuickAccessTabId {
         }
     }
 
+    pub(crate) fn from_wire_name(name: &str) -> Option<Self> {
+        [
+            Self::All,
+            Self::RecentSessions,
+            Self::RecentProjects,
+            Self::Files,
+            Self::Inbox,
+            Self::Commands,
+            Self::Settings,
+            Self::SavedPrompts,
+        ]
+        .into_iter()
+        .find(|tab| tab.wire_name() == name)
+    }
+
     pub(crate) fn from_modal_kind(kind: crate::GpuiAppModalKind) -> Option<Self> {
         match kind {
+            crate::GpuiAppModalKind::QuickAccess => Some(Self::All),
             crate::GpuiAppModalKind::CommandPalette => Some(Self::Commands),
             crate::GpuiAppModalKind::RecentProjects => Some(Self::RecentProjects),
             crate::GpuiAppModalKind::PreviousSessions => Some(Self::RecentSessions),
@@ -70,7 +94,7 @@ pub(crate) enum QuickAccessIcon {
     None,
 }
 
-/// A session row's matched chat words: whose, the one-line snippet, and the search words in it.
+/// The message a row was found by: whose, the one-line snippet, and the search words in it.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub(crate) struct QuickAccessChatMatch {
@@ -133,12 +157,6 @@ pub(crate) enum QuickAccessRow {
         sleeping: bool,
         #[serde(default)]
         can_activate: bool,
-        /// Where the search words are in `title` (byte ranges).
-        #[serde(default)]
-        title_highlights: Vec<[usize; 2]>,
-        /// The chat words that matched the search (gx-core quick_access/sessions.rs).
-        #[serde(default)]
-        chat_match: Option<QuickAccessChatMatch>,
     },
     #[serde(rename_all = "camelCase")]
     Prompt {
@@ -170,6 +188,31 @@ pub(crate) enum QuickAccessRow {
         #[serde(default)]
         tooltip: String,
     },
+    /// A search result of any kind (gx-core quick_access/search_rows.rs).
+    #[serde(rename_all = "camelCase")]
+    Found {
+        key: String,
+        title: String,
+        /// Where the search words are in `title` (byte ranges).
+        #[serde(default)]
+        title_highlights: Vec<[usize; 2]>,
+        #[serde(default)]
+        detail: String,
+        #[serde(default)]
+        icon: QuickAccessIcon,
+        /// The time, or a command's hotkey.
+        #[serde(default)]
+        trailing: String,
+        #[serde(default)]
+        trailing_is_key: bool,
+        #[serde(default)]
+        armed: bool,
+        #[serde(default)]
+        can_activate: bool,
+        /// The message that holds the words, on a second line.
+        #[serde(default)]
+        chat_match: Option<QuickAccessChatMatch>,
+    },
 }
 
 impl QuickAccessRow {
@@ -179,14 +222,15 @@ impl QuickAccessRow {
             | Self::Project { key, .. }
             | Self::Session { key, .. }
             | Self::Prompt { key, .. }
-            | Self::File { key, .. } => key,
+            | Self::File { key, .. }
+            | Self::Found { key, .. } => key,
         }
     }
 
     /// Rows that Enter or a click cannot activate keep their hover fill but do nothing.
     pub(crate) fn is_activatable(&self) -> bool {
         match self {
-            Self::Session { can_activate, .. } => *can_activate,
+            Self::Session { can_activate, .. } | Self::Found { can_activate, .. } => *can_activate,
             _ => true,
         }
     }
@@ -207,6 +251,11 @@ pub(crate) struct QuickAccessGroup {
     pub(crate) heading: String,
     #[serde(default)]
     pub(crate) separated: bool,
+    /// How many more there are, and the kind that lists them all.
+    #[serde(default)]
+    pub(crate) more: u64,
+    #[serde(default)]
+    pub(crate) more_tab: String,
     pub(crate) rows: Vec<QuickAccessRow>,
 }
 
@@ -311,6 +360,31 @@ pub(crate) struct QuickAccessTagComposer {
     pub(crate) anchor: String,
 }
 
+/// The messages of the selected chat (gx-core quick_access/preview.rs).
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct QuickAccessPreview {
+    pub(crate) key: String,
+    pub(crate) title: String,
+    pub(crate) detail: String,
+    pub(crate) loading: bool,
+    pub(crate) note: String,
+    pub(crate) earlier: bool,
+    pub(crate) later: bool,
+    pub(crate) messages: Vec<QuickAccessPreviewMessage>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct QuickAccessPreviewMessage {
+    pub(crate) who: String,
+    pub(crate) user: bool,
+    pub(crate) text: String,
+    pub(crate) highlights: Vec<[usize; 2]>,
+    pub(crate) time: String,
+    pub(crate) found: bool,
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct QuickAccessSnapshot {
@@ -343,6 +417,14 @@ pub(crate) struct QuickAccessSnapshot {
     pub(crate) action_hotkeys: Vec<String>,
     #[serde(default)]
     pub(crate) notices: Vec<String>,
+    /// Lines under the results.
+    #[serde(default)]
+    pub(crate) notes: Vec<String>,
+    #[serde(default)]
+    pub(crate) preview: Option<QuickAccessPreview>,
+    /// Space can show the selected row's chat at the right.
+    #[serde(default)]
+    pub(crate) can_preview: bool,
     #[serde(default)]
     pub(crate) editor: Option<QuickAccessPromptEditor>,
     #[serde(default)]

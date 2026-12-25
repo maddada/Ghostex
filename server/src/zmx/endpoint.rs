@@ -379,6 +379,10 @@ pub fn dispatch_zmx_lifecycle_endpoint(
             })
         }
         "/api/attachSessionMetadata" | "/api/wakeSession" => {
+            // Wait for any in-flight background sleep/close teardown for this session before
+            // inspecting or starting its provider so a fast sleep -> wake never races a dying
+            // daemon or loses its socket.
+            wait_for_session_pending_teardown(repository, params);
             // A wake asks for a working session. A daemon that lost its socket reads as alive to
             // the probe but can never be attached, so the wake stops it first and then finds the
             // session missing and starts it fresh (GitHub #786 follow-up). Self-heal's own wake
@@ -503,6 +507,7 @@ pub fn dispatch_zmx_lifecycle_endpoint(
             }
         }
         "/api/startSessionProvider" => {
+            wait_for_session_pending_teardown(repository, params);
             start_session_provider(repository, params, context, agent_settings)?
         }
         "/api/transitionSession" => {
@@ -846,6 +851,9 @@ pub(crate) fn sleeping_row_still_runs(session: &Value) -> bool {
     let Ok(zmx_name) = provider_zmx_session_name(session) else {
         return false;
     };
+    if has_pending_teardown(&zmx_name) {
+        return false;
+    }
     if zmx_session_daemon_socket_present(&zmx_name) == Some(true)
         || matches!(session_daemon_process_id(&zmx_name), Ok(Some(_)))
     {
@@ -870,6 +878,25 @@ fn native_host_process_found(zmx_name: &str) -> bool {
     )
 }
 
+/// Waits for any in-flight background teardown of the target session's provider to finish.
+/// A request it cannot read is left to the endpoint's own validation to refuse.
+fn wait_for_session_pending_teardown(
+    repository: &DomainRepository<'_>,
+    params: &Map<String, Value>,
+) {
+    let Ok(lifecycle) = read_lifecycle_params(params) else {
+        return;
+    };
+    let Ok(Some(session)) = repository.get_session(&lifecycle.project_id, &lifecycle.session_id)
+    else {
+        return;
+    };
+    let Ok(zmx_name) = provider_zmx_session_name(&session) else {
+        return;
+    };
+    wait_for_pending_teardown(&zmx_name);
+}
+
 /// Stops a woken session's daemon that runs without its socket (`stop_orphaned_session_daemons`).
 /// A request it cannot read is left to the wake's own checks to refuse.
 #[cfg(unix)]
@@ -887,6 +914,7 @@ fn stop_orphaned_daemon_before_wake(
     let Ok(zmx_name) = provider_zmx_session_name(&session) else {
         return Ok(());
     };
+    wait_for_pending_teardown(&zmx_name);
     stop_orphaned_session_daemons(&zmx_name)
         .map(|_| ())
         .map_err(ZmxEndpointError::DependencyUnavailable)

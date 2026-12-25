@@ -138,7 +138,7 @@ const NO_TERMINAL_BINDING_HOTKEY_IDS: &[&str] = &[
 ];
 
 /// CDXC:Hotkeys 2026-10-27 WHY:
-/// The Terminal focused defaults on Windows and Linux that differ from the normal ones: Ghostty's Linux keys where Ghostty has the action, and a Ctrl+Shift or Ctrl+Alt chord for Ghostex's own actions, so no plain Ctrl key a terminal program reads is taken (CDXC:Hotkeys 2026-10-27 DECISION in hotkey_definitions.rs). The chat box's and the Files editor's own keys (Ctrl+Shift+K, X, H, Z) were left alone even though those never apply in a terminal, so moving a key between the sections never lands on them.
+/// The Terminal focused defaults on Windows and Linux that differ from the normal ones: Ghostty's Linux keys where Ghostty has the action, and a Ctrl+Shift or Ctrl+Alt chord for Ghostex's own actions, so no plain Ctrl key a terminal program reads is taken (CDXC:Hotkeys 2026-10-27 DECISION in hotkey_definitions.rs). The chat box's and the Files editor's own keys (Ctrl+Shift+K, X, H, Z) were left alone even though those never apply in a terminal, so moving a key between the sections never lands on them; the one exception is Search, whose Ctrl+Shift+K the user picked (CDXC:Hotkeys 2026-12-25 DECISION in hotkey_definitions.rs).
 const WINDOWS_LINUX_TERMINAL_DEFAULTS: &[(&str, &str)] = &[
     // CDXC:Clipboard 2026-11-14 DECISION:
     // User, on Windows and Linux paste (issue #315, 2026-10-27): "only when a terminal is focused please not always and only on windows/linux and allow rebinding it". So there Ctrl+Shift+V is Paste's Terminal focused binding, plain Ctrl+V goes to the program in the terminal, and everywhere else Ctrl+V pastes as usual (Paste's normal binding). Both can be moved or cleared in Settings. macOS keeps Cmd+V in both. On 2026-11-14 the user chose "Apply the fix": on Linux, text fields (the chat box, dialogs) also paste on Ctrl+Shift+V and copy on Ctrl+Shift+C, fixed keys bound in apps/desktop/src/main.rs, because Ghostex's window is tagged `terminal` for Hyprland and Omarchy's Super+V / Super+C and Superwhisper's dictation paste send exactly those chords to it. That supersedes "Ctrl+Shift+V pastes only while a terminal has the keyboard" for Linux text fields; elsewhere it still holds. The 2026-10-27 version superseded the 2026-09-23 decision that bound Ctrl+Shift+V in terminals on top of a separate, app-wide Paste key.
@@ -148,6 +148,7 @@ const WINDOWS_LINUX_TERMINAL_DEFAULTS: &[(&str, &str)] = &[
     ("splitMore", "cmd+shift+o"),
     ("splitMoreDown", "cmd+shift+e"),
     ("createAgentSession", "cmd+shift+d"),
+    ("openSearch", "cmd+shift+k"),
     ("openSessionSearchPalette", "cmd+alt+shift+p"),
     ("openQuickAccessFiles", "cmd+shift+y"),
     ("openHotkeys", "cmd+alt+/"),
@@ -158,6 +159,10 @@ const WINDOWS_LINUX_TERMINAL_DEFAULTS: &[(&str, &str)] = &[
     // Ctrl+Shift+A is the terminal's Select All there, as in Ghostty.
     ("sleepFocusedSession", ""),
 ];
+
+/// The Terminal focused defaults on macOS that differ from the normal ones: Cmd+K in a terminal
+/// clears it (CDXC:Hotkeys 2026-12-25 DECISION in hotkey_definitions.rs).
+const MACOS_TERMINAL_DEFAULTS: &[(&str, &str)] = &[("openSearch", "cmd+shift+k")];
 
 /// Whether the hotkey has a binding in the normal section (it applies outside a terminal).
 pub fn hotkey_has_normal_binding(id: &str) -> bool {
@@ -170,25 +175,24 @@ pub fn hotkey_has_terminal_binding(definition: &HotkeyDefinition) -> bool {
         && !matches!(definition.kind(), "chatAction" | "focusedChatAction")
 }
 
-/// The Terminal focused default on `platform`: the normal default on macOS and wherever Windows
-/// and Linux keep it, otherwise Ghostty's or a Ctrl+Shift / Ctrl+Alt chord.
+/// The Terminal focused default on `platform`: the normal default unless the platform's table
+/// above has its own.
 pub fn terminal_default_key(definition: &HotkeyDefinition, platform: Platform) -> &'static str {
-    if platform != Platform::MacOs {
-        if let Some((_, key)) = WINDOWS_LINUX_TERMINAL_DEFAULTS
-            .iter()
-            .find(|(id, _)| *id == definition.id)
-        {
-            return key;
-        }
-    }
-    definition.platform_default_key(platform)
+    let terminal_defaults = match platform {
+        Platform::MacOs => MACOS_TERMINAL_DEFAULTS,
+        Platform::Windows | Platform::Linux => WINDOWS_LINUX_TERMINAL_DEFAULTS,
+    };
+    terminal_defaults
+        .iter()
+        .find(|(id, _)| *id == definition.id)
+        .map_or_else(|| definition.platform_default_key(platform), |(_, key)| key)
 }
 
-/// The Terminal focused default stored the way `default_key` is: `cmd` spelled for every
-/// platform, with the Windows and Linux key beside it where it differs (Settings, Help).
+/// The Windows and Linux Terminal focused default where it differs from macOS's, stored the way
+/// `default_key` is: `cmd` spelled for every platform (Settings, Help).
 pub fn windows_linux_terminal_default_key(definition: &HotkeyDefinition) -> Option<&'static str> {
     let windows_linux = terminal_default_key(definition, Platform::Linux);
-    (windows_linux != definition.default_key).then_some(windows_linux)
+    (windows_linux != terminal_default_key(definition, Platform::MacOs)).then_some(windows_linux)
 }
 
 pub fn hotkey_definitions() -> &'static [HotkeyDefinition] {

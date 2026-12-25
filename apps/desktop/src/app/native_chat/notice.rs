@@ -347,6 +347,7 @@ impl NativeChatView {
             }
             let more_key = format!("{key}:more");
             let more_open = self.expanded.contains(&more_key);
+            let number_hidden = !self.number_keys_answer(window, cx);
             for (choice, shortcut) in shown.iter().copied().zip(shortcuts.clone()) {
                 if numbered {
                     if choice["folded"] == true && !more_open {
@@ -358,6 +359,7 @@ impl NativeChatView {
                         shortcut,
                         held,
                         rate_limit,
+                        number_hidden,
                         Some(json!({"type":"answer","answer":choice["answer"]})),
                         None,
                         p,
@@ -396,6 +398,7 @@ impl NativeChatView {
                     None,
                     false,
                     rate_limit,
+                    number_hidden,
                     None,
                     Some(Box::new(move |this: &mut Self, cx: &mut Context<Self>| {
                         this.expanded.insert(toggle_key.clone());

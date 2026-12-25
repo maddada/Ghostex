@@ -15,12 +15,20 @@ use crate::state::{ChatContext, ChatState, SearchSeek, SearchState};
 
 /// Pages of older history one search step may ask for before it gives up (one page per settle).
 const SEEK_PAGES: u32 = 10;
+/// The same for a message a search result named, which is known to be there.
+const TARGET_PAGES: u32 = 100;
 
 /// `searchOpen`, optionally seeding a query (when a session search result opens a chat straight to
 /// its matching message). Re-opening with the same query still restarts the cursor and seek so the
 /// chat jumps back to the match.
-pub fn open_with_query(search: &mut SearchState, query: Option<&str>) {
+///
+/// CDXC:SessionChat 2026-12-25 DECISION:
+/// A `message` is the one the user picked in the search over everything ("it even searches in messages so u can jump to thread easily"), so Find starts at that message, not at the newest match (the 2026-11-11 rule in [`set_query`], which stays for words typed in the chat).
+pub fn open_with_query(search: &mut SearchState, query: Option<&str>, message: Option<&str>) {
     search.open = true;
+    search.target = message
+        .filter(|id| !id.is_empty() && query.is_some_and(|query| !js_blank(query)))
+        .map(str::to_string);
     match query {
         Some(next) => {
             if next == search.query {
@@ -40,7 +48,7 @@ pub fn open_with_query(search: &mut SearchState, query: Option<&str>) {
 
 /// `searchOpen`.
 pub fn open(search: &mut SearchState) {
-    open_with_query(search, None);
+    open_with_query(search, None, None);
 }
 
 /// `searchClose`.
@@ -51,6 +59,7 @@ pub fn close(search: &mut SearchState) {
     search.active_key = None;
     search.matches = Vec::new();
     search.seek = None;
+    search.target = None;
 }
 
 /// `searchQuery`: a new query restarts the cursor, the same query does nothing.
@@ -126,6 +135,8 @@ pub fn advance_seek(state: &mut ChatState, context: &ChatContext) -> Vec<Effect>
         search.seek = None;
     };
     match &seek.anchor {
+        // Still looking for the message a search result named.
+        None if search.target.is_some() => {}
         None if !search.matches.is_empty() => {
             // `settle` already chose the newest while nothing was selected.
             search.seek = None;
@@ -145,7 +156,12 @@ pub fn advance_seek(state: &mut ChatState, context: &ChatContext) -> Vec<Effect>
         }
         None => {}
     }
-    if state.messages.has_more && seek.pages < SEEK_PAGES {
+    let pages = if state.extras.search.target.is_some() {
+        TARGET_PAGES
+    } else {
+        SEEK_PAGES
+    };
+    if state.messages.has_more && seek.pages < pages {
         let effects = crate::session::actions::load_earlier(state, context);
         if !effects.is_empty() {
             if let Some(seek) = state.extras.search.seek.as_mut() {
@@ -154,9 +170,15 @@ pub fn advance_seek(state: &mut ChatState, context: &ChatContext) -> Vec<Effect>
             return effects;
         }
     }
-    // The walk is over. Pressing "Previous" past the oldest match wraps to the newest.
+    // The walk is over. Pressing "Previous" past the oldest match wraps to the newest, which is
+    // also where a search for a message that is gone ends.
     let search = &mut state.extras.search;
     search.seek = None;
+    if search.target.take().is_some() && !search.matches.is_empty() {
+        let last = search.matches.len() - 1;
+        select(search, last);
+        return Vec::new();
+    }
     if seek.anchor.is_some() && !search.matches.is_empty() {
         let last = search.matches.len() - 1;
         select(search, last);
@@ -193,6 +215,24 @@ pub fn settle(search: &mut SearchState, items: &[Value]) {
         return;
     }
     search.matches = transcript_matches(items, &search.query, &search.folds);
+    if let Some(target) = &search.target {
+        let found = search
+            .matches
+            .iter()
+            .position(|found| message_of(&items[found.item_index], &found.key) == target);
+        // Until it is loaded nothing is selected, so the chat does not scroll twice.
+        let Some(at) = found else {
+            search.active_index = 0;
+            search.active_key = None;
+            return;
+        };
+        search.target = None;
+        search.seek = None;
+        search.active_index = at;
+        search.active_key = Some(search.matches[at].key.clone());
+        search.revision += 1;
+        return;
+    }
     let fresh = search.active_key.is_none();
     let retained = search
         .active_key
@@ -216,6 +256,14 @@ pub fn settle(search: &mut SearchState, items: &[Value]) {
         // The renderer scrolls once per revision: this is the move to the newest match.
         search.revision += 1;
     }
+}
+
+/// The message a match is in: its row's own, or the row itself.
+fn message_of<'a>(item: &'a Value, key: &'a str) -> &'a str {
+    item["message"]["id"].as_str().unwrap_or_else(|| {
+        let id = key.rsplit_once('#').map_or(key, |(id, _)| id);
+        id.split_once(':').map_or(id, |(_, id)| id)
+    })
 }
 
 /// The `transcriptSearch` document value, or `null` when the field is closed.

@@ -36,9 +36,9 @@ impl GhostexGpuiApp {
         false
     }
 
-    /// The page has one window, which draws the sidebar unless it is hidden.
+    /// The page has one window, which draws the sidebar docked or, in a narrow window, over the chat.
     pub(crate) fn sidebar_keyboard_draws_sidebar_in(&self, _window: gpui::AnyWindowHandle) -> bool {
-        !self.sidebar_collapsed
+        !self.sidebar_layout_collapsed() || self.web_narrow_sidebar_open()
     }
 
     /// Whether `session_id` is the session the work area shows.

@@ -122,6 +122,7 @@ pub(crate) use project::{
     add_create_project_path, gbots_bot_id as gbots_project_bot_id, refuse_bot_project_create,
     BOT_PROJECT_KEY,
 };
+pub(crate) use record::{color_hex as gbot_color_hex, list_bots as all_gbots};
 pub(crate) use record::{find_bot, read_bot, Bot};
 pub(crate) use retire::retire_previous_gbots;
 pub(crate) use routine_runs::{

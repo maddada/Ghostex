@@ -530,6 +530,9 @@ struct RemoteRead {
     server_id: String,
     name: String,
     started_at: i64,
+    /// Recovery epoch captured before the remote RPC (or this attempt's last HTTP reply epoch)
+    /// so external recovery while this failed read was in flight remains visible to the next pass.
+    failure_epoch: u64,
     result: Option<(Vec<Value>, Vec<Value>)>,
 }
 
@@ -540,6 +543,10 @@ struct Remotes {
     in_flight: HashSet<String>,
     /// When to try again a computer that never answered yet.
     retry_at: HashMap<String, i64>,
+    /// Consecutive failed reads per connected computer, for exponential offline backoff.
+    failure_streak: HashMap<String, u32>,
+    /// Last seen reachability recovery epoch per computer so instant reconnect resets backoff.
+    recovery_epoch: HashMap<String, u64>,
 }
 
 /// A connected computer's last good read.
@@ -559,6 +566,7 @@ fn peer_rpc(
     computer: &crate::connected_computers::ConnectedComputer,
     path: &str,
     params: Value,
+    attempt_epoch: &mut u64,
 ) -> Option<Value> {
     // Only a listener of this account gets the token (as coordinator_remote_runtime.rs and relay.rs).
     ghostex_paths::loopback_owner::check_url(&computer.base_url).ok()?;
@@ -566,7 +574,7 @@ fn peer_rpc(
         "params": params,
         "protocolVersion": crate::constants::GXSERVER_PROTOCOL_VERSION,
     });
-    let response = crate::http_agent::answering_agent()
+    let response = match crate::http_agent::answering_agent()
         .post(format!("{}{path}", computer.base_url))
         .header("authorization", format!("Bearer {}", computer.token()))
         .header("content-type", "application/json")
@@ -578,7 +586,25 @@ fn peer_rpc(
         .timeout_global(Some(REMOTE_READ_TIMEOUT))
         .build()
         .send(body.to_string())
-        .ok()?;
+    {
+        Ok(response) => {
+            *attempt_epoch = crate::connected_computers::reachability::record_success(
+                &computer.server_id,
+                crate::connected_computers::reachability::Route::Direct,
+            );
+            response
+        }
+        Err(error) => {
+            if crate::http_agent::never_connected(&error) {
+                crate::connected_computers::reachability::record_transport_failure(
+                    &computer.server_id,
+                    crate::connected_computers::reachability::Route::Direct,
+                    *attempt_epoch,
+                );
+            }
+            return None;
+        }
+    };
     if !response.status().is_success() {
         return None;
     }
@@ -586,24 +612,32 @@ fn peer_rpc(
     envelope.get("result").cloned()
 }
 
-/// A connected computer's rows, read now; None when it does not answer.
+/// A connected computer's rows, read now; None when it does not answer. Returns the rows alongside
+/// the failure epoch to record if the read failed.
 fn read_remote(
     computer: &crate::connected_computers::ConnectedComputer,
     now: i64,
-) -> Option<(Vec<Value>, Vec<Value>)> {
-    let projects = peer_rpc(computer, "/api/listProjects", json!({}))?
-        .get("projects")?
-        .as_array()?
-        .clone();
-    let sessions = peer_rpc(
+    started_epoch: u64,
+) -> (Option<(Vec<Value>, Vec<Value>)>, u64) {
+    let mut attempt_epoch = started_epoch;
+    let Some(projects) = peer_rpc(computer, "/api/listProjects", json!({}), &mut attempt_epoch)
+        .and_then(|value| value.get("projects")?.as_array().cloned())
+    else {
+        return (None, attempt_epoch);
+    };
+    let Some(sessions) = peer_rpc(
         computer,
         "/api/listSessions",
         json!({ "includeStopped": false, "slim": true }),
-    )?
-    .get("sessions")?
-    .as_array()?
-    .clone();
-    Some(rows_of_remote(&projects, &sessions, now))
+        &mut attempt_epoch,
+    )
+    .and_then(|value| value.get("sessions")?.as_array().cloned()) else {
+        return (None, attempt_epoch);
+    };
+    (
+        Some(rows_of_remote(&projects, &sessions, now)),
+        attempt_epoch,
+    )
 }
 
 /// CDXC:Notifications 2026-11-11 DECISION: User, on which computer's banner wins while the phone is locked:
@@ -624,6 +658,13 @@ fn refresh_remotes(shared: &Arc<Shared>, remotes: &mut Remotes, now: i64) -> Opt
         remotes.in_flight.remove(&read.server_id);
         match read.result {
             Some((rows, launchers)) => {
+                let epoch = crate::connected_computers::reachability::route_recovery_epoch(
+                    &read.server_id,
+                    crate::connected_computers::reachability::Route::Direct,
+                );
+                remotes.failure_streak.remove(&read.server_id);
+                remotes.retry_at.remove(&read.server_id);
+                remotes.recovery_epoch.insert(read.server_id.clone(), epoch);
                 remotes.lists.insert(
                     read.server_id,
                     RemoteList {
@@ -637,8 +678,25 @@ fn refresh_remotes(shared: &Arc<Shared>, remotes: &mut Remotes, now: i64) -> Opt
                 );
             }
             None => {
-                let next = now + shared.timings.remote_poll_ms;
+                let streak = remotes
+                    .failure_streak
+                    .entry(read.server_id.clone())
+                    .or_insert(0);
+                *streak = streak.saturating_add(1);
+                let base = shared.timings.remote_poll_ms.max(1);
+                let cap = 120_000_i64.max(base);
+                let factor = 1_i64 << (*streak - 1).min(4);
+                let local_backoff_ms = base.saturating_mul(factor).min(cap);
+                let cooldown_ms = crate::connected_computers::reachability::cooldown_remaining(
+                    &read.server_id,
+                    crate::connected_computers::reachability::Route::Direct,
+                )
+                .map_or(0, |d| d.as_millis() as i64);
+                let next = now + local_backoff_ms.max(cooldown_ms);
                 remotes.retry_at.insert(read.server_id.clone(), next);
+                remotes
+                    .recovery_epoch
+                    .insert(read.server_id.clone(), read.failure_epoch);
                 if let Some(list) = remotes.lists.get_mut(&read.server_id) {
                     list.next_read = next;
                     if !list.unanswered {
@@ -674,18 +732,55 @@ fn refresh_remotes(shared: &Arc<Shared>, remotes: &mut Remotes, now: i64) -> Opt
             .iter()
             .any(|computer| &computer.server_id == server_id)
     });
+    remotes.failure_streak.retain(|server_id, _| {
+        connected
+            .iter()
+            .any(|computer| &computer.server_id == server_id)
+    });
+    remotes.recovery_epoch.retain(|server_id, _| {
+        connected
+            .iter()
+            .any(|computer| &computer.server_id == server_id)
+    });
     let mut next: Option<i64> = None;
     for computer in connected {
         if remotes.in_flight.contains(&computer.server_id) {
             // Its read wakes the worker when it finishes.
             continue;
         }
+        let current_epoch = crate::connected_computers::reachability::route_recovery_epoch(
+            &computer.server_id,
+            crate::connected_computers::reachability::Route::Direct,
+        );
+        if remotes
+            .recovery_epoch
+            .get(&computer.server_id)
+            .is_some_and(|seen| *seen != current_epoch)
+        {
+            let had_streak = remotes.failure_streak.remove(&computer.server_id).is_some();
+            let had_retry = remotes.retry_at.remove(&computer.server_id).is_some();
+            let had_failure = had_streak || had_retry;
+            if let Some(list) = remotes.lists.get_mut(&computer.server_id) {
+                if had_failure || list.unanswered {
+                    list.next_read = 0;
+                }
+            }
+            remotes
+                .recovery_epoch
+                .insert(computer.server_id.clone(), current_epoch);
+        }
+        let cooldown_due = crate::connected_computers::reachability::cooldown_remaining(
+            &computer.server_id,
+            crate::connected_computers::reachability::Route::Direct,
+        )
+        .map_or(0, |remaining| now + remaining.as_millis() as i64);
         let due = remotes
             .lists
             .get(&computer.server_id)
             .map(|list| list.next_read)
             .or_else(|| remotes.retry_at.get(&computer.server_id).copied())
-            .unwrap_or(0);
+            .unwrap_or(0)
+            .max(cooldown_due);
         if now < due {
             next = Some(next.map_or(due, |current: i64| current.min(due)));
             continue;
@@ -693,11 +788,12 @@ fn refresh_remotes(shared: &Arc<Shared>, remotes: &mut Remotes, now: i64) -> Opt
         // A computer that is slow or asleep never holds up this computer's updates: each read runs on its own
         // thread and wakes the worker when it is done.
         remotes.in_flight.insert(computer.server_id.clone());
+        let started_epoch = current_epoch;
         let reader = shared.clone();
         let spawned = std::thread::Builder::new()
             .name("gxserver-live-activity-read".into())
             .spawn(move || {
-                let result = read_remote(&computer, now);
+                let (result, failure_epoch) = read_remote(&computer, now, started_epoch);
                 reader
                     .remote_reads
                     .lock()
@@ -706,6 +802,7 @@ fn refresh_remotes(shared: &Arc<Shared>, remotes: &mut Remotes, now: i64) -> Opt
                         server_id: computer.server_id.clone(),
                         name: computer.name.clone(),
                         started_at: now,
+                        failure_epoch,
                         result,
                     });
                 let mut queue = reader.lock();
@@ -732,6 +829,8 @@ fn pass(
         memory.clear();
         remotes.lists.clear();
         remotes.retry_at.clear();
+        remotes.failure_streak.clear();
+        remotes.recovery_epoch.clear();
         return None;
     }
     let now = shared.clock.now_ms();

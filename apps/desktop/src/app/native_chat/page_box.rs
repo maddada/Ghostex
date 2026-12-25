@@ -230,17 +230,7 @@ impl NativeChatView {
             }
             return self.composer_background_key(key, window, cx);
         }
-        if key.modifiers.control
-            && !key.modifiers.shift
-            && !key.modifiers.alt
-            && !key.modifiers.platform
-            && let Some(command) = match key.key.as_str() {
-                "u" => Some("killLineLeft"),
-                "k" => Some("killLineRight"),
-                "y" => Some("yank"),
-                _ => None,
-            }
-        {
+        if let Some(command) = super::edit_shortcuts::composer_terminal_chord(key) {
             self.composer_terminal_edit(command, cx);
             return true;
         }
@@ -312,7 +302,12 @@ impl NativeChatView {
     }
 
     /// The row under the text: attach and Dictate, then Send.
-    pub(super) fn page_box_toolbar(&self, p: &ChatAppearance, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn page_box_toolbar(
+        &self,
+        p: &ChatAppearance,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let attach_bounds = self.composer_button_bounds.more_actions.clone();
         div()
             .flex()
@@ -345,7 +340,7 @@ impl NativeChatView {
                 };
                 row.child(self.host_button("dictate", icon, p, cx))
             })
-            .child(self.render_send_control(p, cx))
+            .child(self.render_send_control(p, window, cx))
             .into_any_element()
     }
 

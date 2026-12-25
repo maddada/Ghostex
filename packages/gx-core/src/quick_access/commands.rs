@@ -468,7 +468,8 @@ pub(crate) fn populations(data: &QuickAccessData) -> Populations {
     let mut built_in: Vec<PaletteCommand> = hotkey_definitions()
         .iter()
         .filter(|definition| {
-            definition.id != "openCommandPalette"
+            definition.id != "openSearch"
+                && definition.id != "openCommandPalette"
                 && definition.id != "openSessionSearchPalette"
                 && definition.id != "openProjectSearchPalette"
                 && definition.id != "openQuickAccessFiles"
@@ -795,6 +796,8 @@ pub(crate) fn command_groups(
             key: "results".to_string(),
             heading: "Results".to_string(),
             separated: false,
+            more: 0,
+            more_tab: "",
             rows: results
                 .into_iter()
                 .map(|command| command_row(command, data, armed_key))
@@ -835,6 +838,8 @@ pub(crate) fn command_groups(
             key: key.to_string(),
             heading: heading.to_string(),
             separated: !groups.is_empty(),
+            more: 0,
+            more_tab: "",
             rows: commands
                 .iter()
                 .map(|command| command_row(command, data, armed_key))
@@ -842,6 +847,34 @@ pub(crate) fn command_groups(
         });
     }
     groups
+}
+
+/// The commands `score` keeps, each with its score and its row. `score` is given a command's title
+/// and its search words.
+pub(crate) fn found_commands(
+    data: &QuickAccessData,
+    armed_key: Option<&str>,
+    score: impl Fn(&str, &str) -> Option<f64>,
+) -> Vec<(f64, QuickAccessRow)> {
+    populations(data)
+        .all()
+        .filter_map(|command| {
+            let row = command_row(command, data, None);
+            let QuickAccessRow::Command { title, key, .. } = &row else {
+                return None;
+            };
+            let score = score(title, command.search_text())?;
+            let armed = armed_key == Some(key.as_str());
+            Some((
+                score,
+                if armed {
+                    command_row(command, data, armed_key)
+                } else {
+                    row
+                },
+            ))
+        })
+        .collect()
 }
 
 /// What running a Commands row asks the host to do, in order.

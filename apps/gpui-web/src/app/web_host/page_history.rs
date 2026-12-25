@@ -108,6 +108,7 @@ impl GhostexGpuiApp {
     /// Unfolds what hides the open chat's row, floating the sidebar out when it is hidden.
     pub(crate) fn reveal_sidebar_session(&mut self, session_id: &str, cx: &mut Context<Self>) {
         self.web_open_floating_reveal(cx);
+        self.web_hold_narrow_sidebar();
         if let Some(session) = SessionKey::parse_sidebar_session_id(session_id) {
             self.gx_store_unified_reveal_session(&session, cx);
         }
