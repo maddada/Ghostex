@@ -18,7 +18,7 @@ use gpui::{
     AnyElement, InteractiveElement, IntoElement, MouseButton, ParentElement,
     StatefulInteractiveElement, Styled, div, px,
 };
-use gpui_component::h_flex;
+use gpui_component::{ElementExt as _, h_flex};
 use serde_json::{Value, json};
 
 use super::appearance::SidebarAppearance;
