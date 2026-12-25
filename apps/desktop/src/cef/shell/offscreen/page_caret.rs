@@ -24,7 +24,7 @@ const CARET_SCRIPT: &str = r#"(() => {
     pen.font = style.font;
     const room = Math.max(1, el.clientWidth - px(style.paddingLeft) - px(style.paddingRight));
     const left = box.x + el.clientLeft + px(style.paddingLeft) - el.scrollLeft;
-    if (el.tagName === 'INPUT') return [left + pen.measureText(before.slice(-2000)).width, box.y, 1, box.height];
+    if (el.tagName === 'INPUT') return [left + pen.measureText(before).width, box.y, 1, box.height];
     const lines = before.split('\n');
     const last = pen.measureText(lines.pop()).width;
     const wrapped = (width) => Math.floor(width / room);

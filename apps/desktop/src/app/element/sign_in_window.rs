@@ -5,8 +5,8 @@
 //! SEE-ALSO: page_frame.rs (drawing and input), offscreen_page.rs (the same for a chat slot).
 
 use super::page_frame::{
-    PageFrame, PageFrameHooks, PageTarget, SharedPageFrame, page_file_drops, page_key_up,
-    paint_page_frame, retry_while_app_borrowed,
+    PageFrame, PageFrameHooks, PageTarget, SharedPageFrame, host_display, page_file_drops,
+    page_key_up, paint_page_frame, retry_while_app_borrowed,
 };
 use crate::cef::{self, DrawnSignInPopup, DrawnSignInPopupEvent};
 use ::cef::{ImplBrowser as _, ImplBrowserHost as _};
@@ -155,7 +155,7 @@ impl SignInWindow {
     }
 
     /// Layout placed the page: it takes the window's size.
-    fn place(&self, bounds: Bounds<Pixels>, window: &Window) {
+    fn place(&self, bounds: Bounds<Pixels>, window: &Window, cx: &App) {
         let dips = |value: Pixels| (value.as_f32().round() as i32).max(1);
         let origin = window.bounds().origin + bounds.origin;
         let (resized, rescaled) = self.view.set_geometry(
@@ -167,10 +167,12 @@ impl SignInWindow {
                 origin.y.as_f32().round() as i32,
             ),
         );
+        // Without the real monitor a site's human check fails (`screen_info` in render_handler.rs).
+        let moved = host_display(window, cx).is_some_and(|display| self.view.set_display(display));
         let Some(host) = self.browser.host() else {
             return;
         };
-        if rescaled {
+        if rescaled || moved {
             host.notify_screen_info_changed();
         }
         if resized || rescaled {
@@ -204,7 +206,7 @@ impl Render for SignInWindow {
         page_file_drops(element, &self.frame).child(
             gpui::canvas(
                 move |bounds, window, cx| {
-                    page.read(cx).place(bounds, window);
+                    page.read(cx).place(bounds, window, cx);
                     super::page_tooltip::prepaint_page_tooltip(&tooltip_frame, window, cx);
                     window.insert_hitbox(bounds, HitboxBehavior::Normal)
                 },

@@ -980,6 +980,24 @@ fn register_pointer(
     }
 }
 
+/// `window` and the monitor it is on, for its pages' `window.screen`.
+pub(super) fn host_display(window: &Window, cx: &App) -> Option<cef::shell::HostDisplay> {
+    let display = window.display(cx)?;
+    let rect = |b: Bounds<Pixels>| {
+        (
+            b.origin.x.as_f32().round() as i32,
+            b.origin.y.as_f32().round() as i32,
+            b.size.width.as_f32().round() as i32,
+            b.size.height.as_f32().round() as i32,
+        )
+    };
+    Some(cef::shell::HostDisplay {
+        window: rect(window.bounds()),
+        screen: rect(display.bounds()),
+        work_area: rect(display.visible_bounds()),
+    })
+}
+
 pub(crate) fn page_key_up(frame: &SharedPageFrame, event: &KeyUpEvent) {
     let state = frame.borrow();
     if let Some(target) = state.target.as_ref() {
