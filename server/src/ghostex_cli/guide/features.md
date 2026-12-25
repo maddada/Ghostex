@@ -28,11 +28,13 @@ the row asks "Are you sure?", press Enter or click it. The arrow keys, Enter and
 Escape work as before, and menus with a search box still take what you type as a
 search. The letters are fixed and need no setup.
 
-Hotkeys are drawn as small key icons side by side everywhere in the app. On
-Windows and Linux, Ctrl is an outlined key with a C, Alt an outlined key with an A, and
-the Windows or Super key four panes; a spark is Ctrl, Alt, Shift and Super held
-together. On a Mac they are the usual Mac symbols. Escape is the letters ESC on every computer. Settings > Hotkeys writes each
-hotkey in words beside its icons, and searching it for "ctrl" or "alt" works.
+Hotkeys are drawn as small keys side by side everywhere in the app, with no plus
+between them. On Windows and Linux, Ctrl and Alt are the letters CTRL and ALT, and
+Tab, Space, Delete, Caps Lock, Home, End, Page Up, Page Down and Insert are
+words too; the Windows or Super key is four panes, and a spark is Ctrl, Alt, Shift and
+Super held together. On a Mac they are the usual Mac symbols, also in the browser version.
+Escape is the letters ESC on every computer. Settings > Hotkeys writes a hotkey that has
+a symbol in it in words too, and searching it for "ctrl" or "alt" works.
 
 ## Views (tabs in the view panel)
 
@@ -12156,7 +12158,7 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   All time, and Import brings them in from every account signed in on this
   computer, each into its project folder, the same as Import Chats. Ghostex on
   your phone: Get the app… shows a code for the App Store or Google Play, with
-  both links (the code only gets the app); Pair… opens Connect a Phone as soon as setup ends (once an
+  both links (the code only gets the app); Pair opens Connect a Phone as soon as setup ends (once an
   agent first replies, when there is no project yet). You're all set: three
   keys from your own keymap (Quick Access, Recent sessions, New chat), the
   anonymous usage data switch (see "Usage analytics" below), Start chatting

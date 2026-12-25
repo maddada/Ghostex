@@ -167,6 +167,10 @@ pub fn run() -> Result<(), JsValue> {
         cx.set_global(gpui_component::input::MacTextKeys(
             terminal_element::uses_macos_text_editing(),
         ));
+        // And hotkeys drawn with the Mac's signs.
+        if terminal_element::uses_macos_text_editing() {
+            ghostex_settings_catalog::key_icons::use_mac_keyboard();
+        }
         gpui_component::init(cx);
         // A session pill's tooltip is its hover card (native_chat/session_card.rs).
         crate::app::native_chat::session_card::install(cx);

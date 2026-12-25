@@ -243,7 +243,7 @@ impl GhostexGpuiApp {
         // so switching to another session closes them (matching desktop's pane hide/restore).
         let previous = self.open_session.clone();
         if previous.as_ref() != Some(&session) {
-            self.side_chat_open = None;
+            self.web_drop_side_chat();
             if let Some(prev) = &previous
                 && let Some((_, view)) = self.native_chats.get(prev).cloned()
             {
@@ -251,6 +251,7 @@ impl GhostexGpuiApp {
             }
         }
         self.open_session = Some(session.clone());
+        self.web_page_history_visit(&session);
         self.web_report_shown_sessions(cx);
         let chat_view_unavailable =
             ghostex_gx_core::session_chat_view_unavailable(&self.gx_store.core, &session);

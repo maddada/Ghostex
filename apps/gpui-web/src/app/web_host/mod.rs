@@ -12,6 +12,8 @@ mod delayed_send;
 mod extension_buttons;
 mod find_prompts;
 mod git_menu;
+mod header;
+pub(crate) mod header_menu;
 mod host_messages;
 mod inbox;
 pub(crate) mod kanban;
@@ -21,8 +23,10 @@ mod menu_panels;
 mod merged_pr_popup;
 pub(crate) mod modals;
 mod new_thread_picker;
+pub(crate) mod page_history;
 mod path_links;
 mod project_path_actions;
+pub(crate) mod resize;
 mod session_links;
 mod settings;
 mod side_chat;
@@ -33,6 +37,7 @@ mod toasts;
 mod work_view;
 mod workspace;
 
+pub(crate) use header::arrows::GpuiNavigationHistoryState;
 pub(crate) use path_links::{install_path_links, page_app};
 pub(crate) use toasts::WebToasts;
 
