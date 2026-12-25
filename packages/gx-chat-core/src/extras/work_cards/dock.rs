@@ -445,19 +445,13 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             .filter_map(|event| at_ms(text(event, "at")))
             .max()
             .unwrap_or(at);
-        let escalated_tag = text(item, "escalatedAsk");
-        let detail_line = if !escalated_tag.is_empty() {
-            format!("Waiting on your pick on question {escalated_tag} for over 24 hours.")
-        } else {
-            card["line"].as_str().unwrap_or_default().to_string()
-        };
         let mut row = json!({
             "key": key,
             "kind": "item",
             "status": "needs",
             "title": card["title"],
             "age": card["age"],
-            "detail": [detail_line],
+            "detail": [card["line"].as_str().unwrap_or_default()],
             "buttons": [done_button(item, &key)],
             "busy": false,
             "reply": { "item": text(item, "ref"), "key": key, "tag": "", "name": reply_name(text(item, "title")) },
@@ -466,17 +460,6 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             "chips": card["chips"],
             "needs": true,
         });
-        if !escalated_tag.is_empty() {
-            row["escalatedAsk"] = json!(escalated_tag);
-            row["preview"] = json!(format!(
-                "Waiting on your pick on question {escalated_tag} for over 24 hours."
-            ));
-        }
-        // gxserver's 24-hour escalation of a question wait only reminds of a question the user
-        // already has: a clock (`reminder_of`).
-        if item["reminder"] == true {
-            row["reminder"] = json!(true);
-        }
         row["showInChat"] = show_in_chat(&turns, changed_at, &key);
         needs.push((now_ms - at > DAY_MS, at, row));
     }
@@ -634,6 +617,10 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
     let read_statuses = super::inbox_statuses::read_rows(state, context, &opened_statuses);
     answered_rows.extend(opened_statuses);
     answered_rows.extend(read_statuses);
+    // One older than a day sinks under the others, unless it is back as a reminder.
+    for (old, _, row) in &mut needs {
+        *old &= row["reminder"] != true;
+    }
     needs.sort_by(|left, right| left.0.cmp(&right.0).then(right.1.cmp(&left.1)));
     later.sort_by(|left, right| right.0.cmp(&left.0));
     done_entries.sort_by(|left, right| right.0.cmp(&left.0));
@@ -846,8 +833,8 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             }
         } else if row["needsYou"] == true {
             let buttons = row["buttons"].as_array().map_or(&[][..], Vec::as_slice);
-            let only_done =
-                buttons.is_empty() || (buttons.len() == 1 && text(&buttons[0], "label") == "Done");
+            let only_done = (buttons.is_empty() && !asks_a_question(text(row, "title")))
+                || (buttons.len() == 1 && text(&buttons[0], "label") == "Done");
             let tag = text(row, "tag");
             if only_done && !tag.is_empty() {
                 clear_todo_tags.push(tag.to_string());
@@ -1050,7 +1037,6 @@ fn row_dedupe_keys(row: &Value) -> Vec<String> {
         }
     };
     push_tag(text(row, "tag"));
-    push_tag(text(row, "escalatedAsk"));
     for tag in row["tags"]
         .as_array()
         .into_iter()

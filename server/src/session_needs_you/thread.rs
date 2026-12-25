@@ -195,75 +195,6 @@ pub(crate) fn add_for_thread_with(
     }))
 }
 
-/// Files what a finished worker still needs from the user, before the worker closes by itself
-/// (server/finished_worker_runtime.rs). It goes on the worker's latest line of work, even a finished
-/// one, which is finished again once it is answered; else on a line of its own, named after the
-/// worker. An answer goes to the worker and opens it again; for one on another computer it goes to
-/// the coordinator. Returns the ask's tag.
-pub(crate) fn add_left_over_ask(
-    db: &Connection,
-    coordinator: &SessionKey,
-    worker: &WorkThread,
-    worker_title: &str,
-    title: &str,
-    detail: &str,
-) -> Result<String, DomainStateError> {
-    let threads = crate::coordinators::cached_thread_rows(coordinator);
-    let latest = list_work_items(db, coordinator)?
-        .iter()
-        .filter(|item| item.dropped_at.is_none() && item.threads.contains(worker))
-        .max_by(|left, right| left.updated_at.cmp(&right.updated_at))
-        .map(|item| item.number);
-    let number = match latest {
-        Some(number) => number,
-        None => {
-            let mut params = Map::new();
-            params.insert("op".into(), json!("add"));
-            let name = if worker_title.trim().is_empty() {
-                title
-            } else {
-                worker_title.trim()
-            };
-            // An item's title may be 180 long, a session's longer.
-            params.insert(
-                "title".into(),
-                json!(name.chars().take(120).collect::<String>()),
-            );
-            // Its next point finds the same line of work.
-            params.insert("threadServerId".into(), json!(worker.server_id));
-            params.insert("threadProjectId".into(), json!(worker.project_id));
-            params.insert("threadSessionId".into(), json!(worker.session_id));
-            let (added, _) =
-                handle_work_request(db, coordinator, &threads, &params, 0, &Default::default())?;
-            added["number"].as_i64().unwrap_or_default()
-        }
-    };
-    let ask_floor =
-        crate::session_chat_open_questions::highest_question_tag(&coordinator.0, &coordinator.1)
-            .max(super::api::highest_tag(db, coordinator));
-    let mut params = Map::new();
-    params.insert("op".into(), json!("ask"));
-    params.insert("item".into(), json!(format!("W{number}")));
-    params.insert("text".into(), json!(title));
-    params.insert("detail".into(), json!(detail));
-    params.insert("fromNeedsYou".into(), json!(true));
-    if worker.server_id.is_empty() {
-        params.insert("fromThread".into(), json!(worker));
-    }
-    let chat_tags =
-        crate::session_chat_open_questions::asked_question_tags(&coordinator.0, &coordinator.1);
-    let (item, _) = handle_work_request(db, coordinator, &threads, &params, ask_floor, &chat_tags)?;
-    Ok(item["asks"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|ask| ask["open"] == true)
-        .filter_map(|ask| ask["tag"].as_str())
-        .max_by_key(|tag| tag.trim_start_matches('Q').parse::<u64>().unwrap_or(0))
-        .unwrap_or_default()
-        .to_string())
-}
-
 /// The thread's to-dos still open on its coordinator, as `needs-you list` prints them.
 pub(crate) fn list_for_thread(
     db: &Connection,
@@ -483,7 +414,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn answering_what_a_closed_worker_left_opens_and_wakes_it() {
+    fn answering_a_closed_worker_opens_and_wakes_it() {
         let mut db = Connection::open_in_memory().unwrap();
         crate::storage::run_gxserver_migrations(&mut db).unwrap();
         let repository = DomainRepository::new(&db, "S1t");
@@ -520,20 +451,17 @@ mod tests {
             .unwrap();
         crate::coordinators::set_thread_resolved(&db, &project, &worker, true).unwrap();
         let coordinator = (project.clone(), coordinator);
-        let thread = WorkThread {
-            server_id: String::new(),
-            project_id: project.clone(),
-            session_id: worker.clone(),
+        let thread = crate::coordinators::read_thread(&db, &project, &worker)
+            .unwrap()
+            .unwrap();
+        let new = NewItem {
+            title: "Are the three coat photos sharp enough?".to_string(),
+            detail: "The blue one was taken in low light.".to_string(),
+            answers: vec!["Yes, keep them".to_string(), "Take new ones".to_string()],
+            ..NewItem::default()
         };
-        let tag = add_left_over_ask(
-            &db,
-            &coordinator,
-            &thread,
-            "Coat photos",
-            "Are the three coat photos sharp enough?",
-            "The blue one was taken in low light.",
-        )
-        .unwrap();
+        let added = add_for_thread(&db, &repository, &thread, new.checked().unwrap()).unwrap();
+        let tag = added["tag"].as_str().unwrap().to_string();
         db.execute(
             "UPDATE sessions SET lifecycleState = 'stopped' WHERE sessionId = ?1",
             [&worker],

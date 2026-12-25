@@ -159,7 +159,7 @@ impl GhostexGpuiApp {
                             Self::show_native_sidebar_menu_hung(
                                 &menu,
                                 click_owner.get(),
-                                None,
+                                click_owner.get(),
                                 Some((
                                     "workspace-tile".into(),
                                     super::menus::press_position(event),
