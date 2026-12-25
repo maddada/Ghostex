@@ -175,14 +175,11 @@ pub(crate) fn process_started_at(pid: i64) -> anyhow::Result<i64> {
         .and_then(|(_, rest)| rest.split_whitespace().nth(19))
         .and_then(|value| value.parse::<u64>().ok())
         .ok_or_else(|| anyhow::anyhow!("Agent process start is unavailable"))?;
-    let boot_seconds = std::fs::read_to_string("/proc/stat")?
-        .lines()
-        .find_map(|line| line.strip_prefix("btime "))
-        .and_then(|value| value.trim().parse::<u64>().ok())
+    let boot_seconds = crate::proc_snapshot_linux::boot_time_secs()
         .ok_or_else(|| anyhow::anyhow!("Agent process start is unavailable"))?;
-    let hertz = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
-    anyhow::ensure!(hertz > 0, "Agent process start is unavailable");
-    let seconds = boot_seconds.saturating_add(ticks / hertz as u64);
+    let hertz = crate::proc_snapshot_linux::clock_ticks_per_sec()
+        .ok_or_else(|| anyhow::anyhow!("Agent process start is unavailable"))?;
+    let seconds = boot_seconds.saturating_add(ticks / hertz);
     Ok(i64::try_from(seconds)?.saturating_mul(1000))
 }
 

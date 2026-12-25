@@ -16,7 +16,7 @@ use super::*;
 
 use crate::memory_guard::{
     self as guard, alive_members, session_usage, signal_processes, snapshot_user_processes,
-    ChildGroup, PressureLevel, SessionUsage, Step, StopSignal,
+    snapshot_user_processes_fresh, ChildGroup, PressureLevel, SessionUsage, Step, StopSignal,
 };
 use crate::session_chat_notice::{
     set_session_chat_watchdog_notice, SessionChatTerminalNoticeSeverity,
@@ -114,7 +114,9 @@ fn text_field(session: &Value, key: &str) -> Option<String> {
 }
 
 /// Every running agent session in a zmx daemon here, with what it uses, biggest first. BLOCKING.
-fn measure(state: &AppState) -> Vec<Candidate> {
+/// Pass `fresh = true` right before selecting a critical-pressure intervention so newly spawned
+/// memory-heavy children are never omitted by a cached process snapshot.
+fn measure(state: &AppState, fresh: bool) -> Vec<Candidate> {
     let Ok(db) = open_gxserver_database(&state.paths) else {
         return Vec::new();
     };
@@ -147,10 +149,17 @@ fn measure(state: &AppState) -> Vec<Candidate> {
         .iter()
         .map(|(_, name, _)| name.clone())
         .collect::<Vec<_>>();
-    let agents =
+    let agents = if fresh {
+        crate::zmx::read_zmx_session_process_identities(&names, &state.paths.home_dir)
+    } else {
         crate::zmx::read_display_zmx_session_process_identities(&names, &state.paths.home_dir)
-            .unwrap_or_default();
-    let rows = snapshot_user_processes();
+    }
+    .unwrap_or_default();
+    let rows = if fresh {
+        snapshot_user_processes_fresh()
+    } else {
+        snapshot_user_processes()
+    };
     let mut candidates = sessions
         .into_iter()
         .filter_map(|(key, zmx_name, session)| {
@@ -263,7 +272,7 @@ fn plan(state: &AppState) -> Option<Plan> {
         (should_log, hold_over, settled)
     };
     if should_log {
-        let candidates = measure(state);
+        let candidates = measure(state, false);
         log(
             state,
             if level == PressureLevel::Critical {
@@ -278,7 +287,7 @@ fn plan(state: &AppState) -> Option<Plan> {
     if !hold_over || !settled {
         return None;
     }
-    let candidates = measure(state);
+    let candidates = measure(state, true);
     let Some(heaviest) = candidates
         .into_iter()
         .find(|candidate| candidate.usage.total >= guard::min_session_bytes())
