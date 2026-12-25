@@ -1,8 +1,7 @@
 //! Autopilot in the chat (gx-chat-core `extras/autopilot_card.rs`, `transcript/autopilot_runs.rs`):
-//! the line at the bottom of the card it is looking at, with "Leave it", and the
-//! "Autopilot did 3 things" card, one line that opens to a row each (a plane for what it did, a
-//! block for what it declined or left for the user) and "Turn off for this chat" / "Open
-//! Autopilot log". This file owns only their GPUI layout.
+//! the line at the bottom of the card it is looking at, with "Leave it", and the row of what it
+//! did: a title with the time, the reason under it and "Turn off" with its menu; a run of several
+//! opens to a row each. This file owns only their GPUI layout.
 
 use super::cards::{SINGLE_LINE_CARD, card_hover_fill};
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
@@ -12,7 +11,11 @@ use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
+
+const MENU_TRIGGER: &str = "autopilot-row-menu";
+/// The size of the words under a title.
+const SMALL: f32 = 12.5;
 
 /// A row's glyph: the plane for what Autopilot did, the block for what it declined or left.
 fn row_icon(icon: &str) -> &'static str {
@@ -176,8 +179,108 @@ impl NativeChatView {
         )
     }
 
-    /// The "Autopilot did 3 things" card: the one-line card's shape (no chevron, the whole line
-    /// opens it, the time muted on the right), opening to a row each and its two actions.
+    /// The row's menu (`actions`), under `title` where no button names it.
+    fn autopilot_menu_rows(card: &Value, title: Option<String>) -> Vec<Value> {
+        let actions = card["actions"].as_array().into_iter().flatten();
+        title
+            .map(|title| json!({ "heading": true, "label": title }))
+            .into_iter()
+            .chain(actions.map(|action| {
+                if action["separator"] == true {
+                    return action.clone();
+                }
+                json!({
+                    "label": action["label"],
+                    "iconPath": match action["icon"].as_str() {
+                        Some("settings") => "titlebar/settings.svg",
+                        Some("message") => "titlebar/message-circle.svg",
+                        _ => "titlebar/plane.svg",
+                    },
+                    "command": action["command"],
+                })
+            }))
+            .collect()
+    }
+
+    /// "Turn off", which opens the row's menu, or "Turn on". The chat's newest row always shows
+    /// it, an older one while the pointer is on the row or the keyboard is on the button.
+    fn autopilot_switch_button(
+        &self,
+        key: &str,
+        group: SharedString,
+        card: &Value,
+        p: &ChatAppearance,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let button = &card["button"];
+        let label = text(button, "label");
+        if label.is_empty() {
+            return None;
+        }
+        let s = p.scale;
+        let command = button["command"]
+            .is_object()
+            .then(|| button["command"].clone());
+        let opens_menu = command.is_none();
+        let menu = Self::autopilot_menu_rows(card, None);
+        let (fill, ring) = (p.foreground, p.ring);
+        Some(
+            div()
+                .id(SharedString::from(format!("{key}:switch")))
+                .role(gpui::Role::Button)
+                .aria_label(format!("{label} Autopilot"))
+                .tab_index(0)
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .gap(px(3.0 * s))
+                .px(px(6.0 * s))
+                .py(px(1.0 * s))
+                .rounded(px(5.0 * s))
+                .border_1()
+                .border_color(gpui::transparent_black())
+                .text_size(px(SMALL * s))
+                .text_color(p.card_muted)
+                .whitespace_nowrap()
+                .chat_cursor_pointer()
+                .when(card["newest"] != true, |button| {
+                    button
+                        .opacity(0.0)
+                        .group_hover(group, |style| style.opacity(1.0))
+                })
+                .focus_visible(move |style| style.opacity(1.0).border_color(ring))
+                .hover(move |style| style.bg(fill.opacity(0.08)))
+                .child(label)
+                .when(opens_menu, |button| {
+                    button.child(
+                        gpui::svg()
+                            .path("titlebar/chevron-down.svg")
+                            .size(px(12.0 * s))
+                            .text_color(p.muted),
+                    )
+                })
+                .on_click(
+                    cx.listener(move |chat, event: &gpui::ClickEvent, window, cx| {
+                        cx.stop_propagation();
+                        if let Some(command) = &command {
+                            chat.handle_action(
+                                &super::actions::NativeChatAction {
+                                    command: command.clone(),
+                                },
+                                window,
+                                cx,
+                            );
+                        } else if !chat.chat_menu_toggled_shut(MENU_TRIGGER, cx) {
+                            chat.show_page_card_menu(menu.clone(), event.position(), window, cx);
+                        }
+                    }),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// What Autopilot did: the one-line card's shape (no chevron, the time muted on the right)
+    /// with the reason under its title. A run of several opens on a click to a row each.
     pub(super) fn autopilot_run_card(
         &self,
         id: &str,
@@ -188,80 +291,148 @@ impl NativeChatView {
         let s = p.scale;
         let shape = &*SINGLE_LINE_CARD;
         let key = format!("autopilot-run:{id}");
-        let expanded = self.expanded.contains(&key);
-        let motion = self.disclosure_frame(&key, expanded, cx);
+        let group = SharedString::from(format!("{key}:group"));
         let rows: Vec<Value> = card["rows"].as_array().cloned().unwrap_or_default();
+        let opens = rows.len() > 1;
+        let expanded = opens && self.expanded.contains(&key);
+        let motion = self.disclosure_frame(&key, expanded, cx);
         // One action wears its own glyph; a run of them the plane.
-        let glyph = match rows.as_slice() {
-            [one] => row_icon(&text(one, "icon")),
-            _ => "titlebar/plane.svg",
+        let (glyph, full_title) = match rows.as_slice() {
+            [one] => (row_icon(&text(one, "icon")), text(one, "fullTitle")),
+            _ => ("titlebar/plane.svg", String::new()),
         };
-        let time = text(card, "time");
-        let hover = card_hover_fill(p);
-        let toggle = key.clone();
-        let header = div()
-            .id(SharedString::from(format!("{key}:row")))
-            .h(px(shape.header_height(s)))
-            .flex_shrink_0()
-            .px(px(shape.padding_x * s))
+        // Open, the list says it.
+        let under = if expanded {
+            String::new()
+        } else {
+            text(card, "under")
+        };
+        let time = |words: String| {
+            div()
+                .flex_shrink_0()
+                .whitespace_nowrap()
+                .text_size(px(crate::app::window::native_modal_kit::UI_TEXT_TIME * s))
+                .text_color(p.muted)
+                .child(words)
+        };
+        // A command's title may cut it: the whole of it is the title's tooltip.
+        let titled = |title: gpui::Div, id: String, full: String| {
+            if full.is_empty() {
+                return title.into_any_element();
+            }
+            title
+                .id(SharedString::from(id))
+                .tooltip(move |window, cx| {
+                    crate::app::screenshot_mode::tooltip(full.clone()).build(window, cx)
+                })
+                .into_any_element()
+        };
+        let small = |words: String| {
+            div()
+                .min_w_0()
+                .text_size(px(SMALL * s))
+                .text_color(p.muted)
+                .child(words)
+        };
+        // In a narrow chat the button and the time go under the title instead of cutting it.
+        let top = div()
             .flex()
             .items_center()
             .gap(px(10.0 * s))
             .min_w_0()
             .child(shape.tile(glyph, p))
             .child(
-                shape
-                    .title(div().flex_1().min_w_0().truncate(), p)
-                    .text_color(p.foreground)
-                    .child(text(card, "title")),
-            )
-            .when(!time.is_empty(), |row| {
-                row.child(
-                    div()
-                        .flex_shrink_0()
-                        .whitespace_nowrap()
-                        .text_size(px(crate::app::window::native_modal_kit::UI_TEXT_TIME * s))
-                        .text_color(p.muted)
-                        .child(time),
-                )
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_x(px(10.0 * s))
+                    .child(titled(
+                        shape
+                            .title(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(170.0 * s))
+                                    .whitespace_normal()
+                                    .line_clamp(3),
+                                p,
+                            )
+                            .text_color(p.foreground)
+                            .child(text(card, "title")),
+                        format!("{key}:title"),
+                        full_title,
+                    ))
+                    .child(
+                        div()
+                            .ml_auto()
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.0 * s))
+                            .children(self.autopilot_switch_button(
+                                &key,
+                                group.clone(),
+                                card,
+                                p,
+                                cx,
+                            ))
+                            .child(time(text(card, "time"))),
+                    ),
+            );
+        let hover = card_hover_fill(p);
+        let toggle = key.clone();
+        let menu = Self::autopilot_menu_rows(card, Some(text(card, "actionsTitle")));
+        let header = div()
+            .id(SharedString::from(format!("{key}:row")))
+            .group(group)
+            .flex_shrink_0()
+            .px(px(shape.padding_x * s))
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .map(|header| {
+                if under.is_empty() {
+                    return header
+                        .min_h(px(shape.header_height(s)))
+                        .justify_center()
+                        .child(top);
+                }
+                let line = small(under).pl(px((shape.tile_size() + 10.0) * s));
+                header
+                    .py(px(6.0 * s))
+                    .gap(px(1.0 * s))
+                    .child(top)
+                    .child(if opens {
+                        line.truncate()
+                    } else {
+                        line.whitespace_normal()
+                    })
             })
-            .role(gpui::Role::Button)
             .aria_label(text(card, "title"))
-            .aria_expanded(expanded)
-            .chat_cursor_pointer()
             .map(|header| super::cards::header_corners(header, p))
             .hover(move |style| style.bg(hover))
-            .on_click({
+            .when(opens, |header| {
                 let row = self.current_disclosure_row();
-                cx.listener(move |this, _, _, cx| {
-                    this.toggle_marker_disclosure(toggle.clone(), expanded, row, cx)
-                })
-            });
+                header
+                    .role(gpui::Role::Button)
+                    .aria_expanded(expanded)
+                    .chat_cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.toggle_marker_disclosure(toggle.clone(), expanded, row, cx)
+                    }))
+            })
+            .on_mouse_down(
+                gpui::MouseButton::Right,
+                cx.listener(move |chat, event: &gpui::MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    chat.show_page_card_menu(menu.clone(), event.position, window, cx);
+                }),
+            );
         let opened = (expanded || motion.is_some()).then(|| {
-            let detail = |label: &str, words: String| {
-                (!words.is_empty()).then(|| {
-                    div()
-                        .flex()
-                        .gap(px(6.0 * s))
-                        .min_w_0()
-                        .child(
-                            div()
-                                .flex_shrink_0()
-                                .w(px(52.0 * s))
-                                .text_color(p.muted)
-                                .child(label.to_string()),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .whitespace_normal()
-                                .text_color(p.card_muted)
-                                .child(words),
-                        )
-                })
-            };
-            let list = rows.iter().map(|row| {
+            let list = rows.iter().enumerate().map(|(index, row)| {
+                let why = text(row, "why");
                 div()
                     .flex()
                     .items_start()
@@ -270,7 +441,7 @@ impl NativeChatView {
                     .child(
                         gpui::svg()
                             .path(row_icon(&text(row, "icon")))
-                            .size(px(15.0 * s))
+                            .size(px(14.0 * s))
                             .mt(px(2.0 * s))
                             .flex_shrink_0()
                             .text_color(p.card_muted),
@@ -281,64 +452,34 @@ impl NativeChatView {
                             .min_w_0()
                             .flex()
                             .flex_col()
-                            .gap(px(3.0 * s))
-                            .text_size(px(12.5 * s))
-                            .child(
+                            .child(titled(
                                 div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(8.0 * s))
                                     .min_w_0()
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .truncate()
-                                            .text_size(px(13.5 * s))
-                                            .text_color(p.foreground)
-                                            .child(text(row, "title")),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex_shrink_0()
-                                            .text_size(px(
-                                                crate::app::window::native_modal_kit::UI_TEXT_TIME
-                                                    * s,
-                                            ))
-                                            .text_color(p.muted)
-                                            .child(text(row, "time")),
-                                    ),
-                            )
-                            .children(detail("Asked", text(row, "asked")))
-                            .children(detail("Answer", text(row, "answer")))
-                            .children(detail("Why", text(row, "why"))),
+                                    .whitespace_normal()
+                                    .line_clamp(3)
+                                    .text_size(px(13.5 * s))
+                                    .text_color(p.foreground)
+                                    .child(text(row, "title")),
+                                format!("{key}:title:{index}"),
+                                text(row, "fullTitle"),
+                            ))
+                            .when(!why.is_empty(), |words| {
+                                words.child(small(why).whitespace_normal())
+                            }),
                     )
+                    .child(time(text(row, "time")))
             });
-            let actions = card["actions"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|action| {
-                    self.autopilot_quiet_button(
-                        format!("{key}:{}", text(action, "id")),
-                        &text(action, "label"),
-                        action["command"].clone(),
-                        p,
-                        cx,
-                    )
-                })
-                .collect::<Vec<_>>();
+            let shared = text(card, "sharedWhy");
             let body = div()
                 .px(px(12.0 * s))
-                .pt(px(10.0 * s))
-                .pb(px(10.0 * s))
+                .py(px(8.0 * s))
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .gap(px(12.0 * s))
+                .gap(px(8.0 * s))
                 .children(list)
-                .when(!actions.is_empty(), |body| {
-                    body.child(div().flex().flex_wrap().gap(px(6.0 * s)).children(actions))
+                .when(!shared.is_empty(), |body| {
+                    body.child(small(shared).whitespace_normal())
                 })
                 .into_any_element();
             let body = self.card_fold_body(&key, body, p, cx);
