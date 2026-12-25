@@ -32,7 +32,8 @@ pub(crate) use controller::NavigationHistoryHost;
 
 use gpui::{
     AnyElement, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
-    ParentElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
+    ParentElement as _, StatefulInteractiveElement as _, Styled as _, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::h_flex;
 use gpui_component::tooltip::{ManagedTooltipExt as _, ManagedTooltipPlacement};
@@ -189,6 +190,8 @@ impl GhostexGpuiApp {
             } else {
                 "ghostex-gpui-titlebar-navigate-forward"
             })
+            .role(gpui::Role::Button)
+            .aria_label(ghostex_i18n::tr(if back { "Back" } else { "Forward" }))
             .flex()
             /*
             CDXC:Navigation 2026-09-20 DECISION:

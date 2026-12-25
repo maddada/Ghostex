@@ -891,6 +891,7 @@ impl NativeChatView {
                         multiple,
                         // The letter the reader can refer to ("do b"), as a muted keycap at the row's end.
                         key: Some(choice_letter(number)),
+                        key_hidden: false,
                         recommended,
                         enabled,
                         answered,

@@ -270,10 +270,8 @@ impl Render for GhostexGpuiApp {
         CDXC:Sidebar 2026-06-26-23:35:
         Sidebar layout is normal sibling order, never overlays or hit-test rerouting: expanded is sidebar/divider/workspace, and collapsed mode removes sidebar/divider while preserving the saved expanded width.
         */
-        self.sidebar_width = clamp_sidebar_width(
-            self.sidebar_width,
-            current_sidebar_max_width(window, self.active_mode),
-        );
+        self.sidebar_width =
+            clamp_sidebar_width(self.sidebar_chosen_width, self.sidebar_max_width(window));
         // Before anything lays out from the sidebar: a window too narrow for it beside an open view
         // leaves it out of this frame (sidebar_dispatch/sidebar_divider.rs).
         self.sync_sidebar_hidden_for_narrow_window(window, cx);

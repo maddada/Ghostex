@@ -679,6 +679,85 @@ pub fn list_previous_sessions_with_chat_matches(
     Ok(result)
 }
 
+/// Whether a chat from outside Ghostex still has the folder and the transcript it needs to open.
+fn outside_chat_opens(session: &Value) -> bool {
+    let path = |pointer: &str| session.pointer(pointer).and_then(Value::as_str);
+    path("/cwd").is_some_and(|path| std::path::Path::new(path).is_dir())
+        && path("/runtimeSettings/agentSessionPath")
+            .is_some_and(|path| std::path::Path::new(path).is_file())
+}
+
+/// Every closed chat Previous Sessions lists, newest first, as the rows of `/api/readSearchNames`
+/// (search_names.rs).
+pub(crate) fn closed_chat_names(
+    db: &Connection,
+    server_id: &str,
+    outside_chats: bool,
+) -> Result<Vec<Value>, DomainStateError> {
+    let repository = DomainRepository::new(db, server_id);
+    let sessions = repository.list_session_search_rows()?;
+    let families = SessionForkFamilies::build(&sessions);
+    let threads = crate::coordinators::ThreadSessions::read(db);
+    repository.try_with_project_metadata(|projects| {
+        let projects_by_id = search_projects_by_id(projects);
+        let mut named: Vec<(String, Value)> = sessions
+            .iter()
+            .filter(|session| {
+                is_previous_session_history_candidate(session)
+                    && (outside_chats || !crate::agent_data_access::is_imported_session(session))
+                    && !threads.contains(session)
+                    && !crate::flow_agent::is_flow_chat(session)
+            })
+            .filter_map(|session| {
+                let session_id = string_field(session, "sessionId")?;
+                if families.is_superseded(&session_id) {
+                    return None;
+                }
+                let project = projects_by_id
+                    .get(&session.get("projectId").and_then(Value::as_str))
+                    .copied();
+                let titles = project_session_title(session);
+                let title = ["displayTitle", "primaryTitle", "title"]
+                    .into_iter()
+                    .find_map(|key| {
+                        titles
+                            .get(key)
+                            .and_then(Value::as_str)
+                            .filter(|title| !title.trim().is_empty())
+                            .map(str::to_string)
+                    })
+                    .or_else(|| string_field(session, "title"))?;
+                let closed_at = previous_session_closed_at(session);
+                let row = json!([
+                    session["projectId"],
+                    session_id,
+                    title,
+                    closed_at,
+                    session_agent_icon(project, session)
+                        .or_else(|| string_field(session, "agentId"))
+                        .unwrap_or_default(),
+                    project
+                        .and_then(|project| string_field(project, "name"))
+                        .unwrap_or_default(),
+                    match crate::agent_data_access::is_imported_session(session) {
+                        false => 0,
+                        true if outside_chat_opens(session) => 1,
+                        true => 2,
+                    },
+                    session
+                        .get("sessionTag")
+                        .and_then(Value::as_str)
+                        .filter(|tag| !tag.is_empty())
+                        .unwrap_or(if is_favorite(session) { "favorite" } else { "" }),
+                ]);
+                Some((closed_at, row))
+            })
+            .collect();
+        named.sort_by(|a, b| b.0.cmp(&a.0));
+        Ok(named.into_iter().map(|(_, row)| row).collect())
+    })
+}
+
 pub fn build_presentation_project_delta(
     repository: &DomainRepository<'_>,
     project_id: &str,

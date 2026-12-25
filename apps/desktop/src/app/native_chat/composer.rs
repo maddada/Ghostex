@@ -1103,7 +1103,7 @@ impl NativeChatView {
         });
         let options = (!self.collab_guest() && !self.is_page_box())
             .then(|| self.render_option_pills(&model, &effort, p, cx));
-        let toolbar = self.render_toolbar(p, cx);
+        let toolbar = self.render_toolbar(p, window, cx);
         // Quiet lines about the box itself (box_notes.rs), under its text.
         let notes = self
             .render_box_notes(p, cx)

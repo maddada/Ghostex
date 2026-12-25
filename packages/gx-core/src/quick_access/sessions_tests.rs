@@ -213,8 +213,9 @@ fn restoring_closed_rows_keeps_quick_access_open_and_each_row_restores_once() {
         closed("H3", "P3lv0", "Review the palette", 90),
     ]);
 
-    // A click (and Enter, which sends the same command for the selected row).
-    let effects = palette.command(json!({ "type": "activate", "key": "closed:H1" }));
+    // Cmd+Enter, or Cmd+click.
+    let effects =
+        palette.command(json!({ "type": "activate", "key": "closed:H1", "keepOpen": true }));
     assert_eq!(restores(&effects), ["H1"]);
     assert!(!closes(&effects), "restoring must not close Quick Access");
     assert!(palette.controller.is_open());
@@ -226,17 +227,19 @@ fn restoring_closed_rows_keeps_quick_access_open_and_each_row_restores_once() {
     );
     assert_eq!(
         snapshot.selected_key, "closed:H2",
-        "Enter moves on to the next row"
+        "Cmd+Enter moves on to the next row"
     );
 
     // A second click on the restored row (a stale frame) restores nothing.
-    let again = palette.command(json!({ "type": "activate", "key": "closed:H1" }));
+    let again =
+        palette.command(json!({ "type": "activate", "key": "closed:H1", "keepOpen": true }));
     assert!(restores(&again).is_empty());
 
-    // Enter on the highlighted row restores the next one; the last row hands the highlight back.
+    // Cmd+Enter on the highlighted row restores the next one; the last row hands the highlight back.
     let selected = palette.snapshot().selected_key;
-    palette.command(json!({ "type": "activate", "key": selected }));
-    let effects = palette.command(json!({ "type": "activate", "key": "closed:H3" }));
+    palette.command(json!({ "type": "activate", "key": selected, "keepOpen": true }));
+    let effects =
+        palette.command(json!({ "type": "activate", "key": "closed:H3", "keepOpen": true }));
     assert_eq!(restores(&effects), ["H3"]);
     assert!(palette.row_keys().is_empty());
     assert!(palette.controller.is_open());
@@ -255,7 +258,7 @@ fn a_restored_row_takes_its_hidden_older_copies_with_it() {
     ]);
     assert_eq!(palette.row_keys(), ["closed:H1", "closed:H2"]);
 
-    palette.command(json!({ "type": "activate", "key": "closed:H1" }));
+    palette.command(json!({ "type": "activate", "key": "closed:H1", "keepOpen": true }));
 
     assert_eq!(
         palette.row_keys(),
@@ -270,10 +273,10 @@ fn a_restored_row_stays_gone_when_the_next_page_still_lists_it() {
         closed("H1", "P3lv0", "Fix the sidebar", 5),
         closed("H2", "P3lv0", "Coordinator thread", 30),
     ]);
-    palette.command(json!({ "type": "activate", "key": "closed:H1" }));
+    palette.command(json!({ "type": "activate", "key": "closed:H1", "keepOpen": true }));
 
     // A filter change pages again before gxserver has recorded the restore.
-    let effects = palette.command(json!({ "type": "query", "query": "" }));
+    let effects = palette.command(json!({ "type": "scope", "value": "closed" }));
     let token = effects
         .iter()
         .find_map(|effect| match effect {

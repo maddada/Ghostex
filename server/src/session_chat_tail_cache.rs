@@ -36,9 +36,13 @@ const LARGE_PAGE_BYTES: u64 = KEPT_BYTES / 4;
 /// Room for two large pages (an alternating pair of heavy transcripts each evicted the other
 /// within half the cap, review of e31727594); the one just kept is never evicted.
 const LARGE_PAGES_BYTES: u64 = KEPT_BYTES / 4 * 3;
-/// What large pages may hold once the whole cache is over `KEPT_BYTES`, so ordinary pages in
-/// rotation are not evicted in turn with them (review of d53b95d78).
+/// What large live pages may hold once the whole cache is over `KEPT_BYTES`, so ordinary live
+/// pages in rotation are not evicted in turn with them (review of d53b95d78).
 const LARGE_PAGES_WHEN_FULL: u64 = KEPT_BYTES / 2;
+/// Sub-budget for historical (`before_offset: Some(_)`) pages inside `KEPT_BYTES`, so backward
+/// history walks and delivery scans never evict live tails out of the cache.
+const HISTORICAL_PAGES_BYTES: u64 = KEPT_BYTES / 4;
+const HISTORICAL_PAGES_MAX: usize = 64;
 /// The answers kept at most, whatever their size (`KEPT_BYTES` bounds the memory).
 const KEPT_ANSWERS: usize = 256;
 /// Asks for one transcript within `HOT_WINDOW` past which its callers are logged.
@@ -47,12 +51,17 @@ const HOT_WINDOW: Duration = Duration::from_secs(10);
 /// One warning per transcript at most this often.
 const HOT_LOG_EVERY: Duration = Duration::from_secs(60);
 
+/// Keyed without `limit` for most agents so a cached page with `limit >= requested` (or
+/// `!has_more`) serves smaller-limit callers of the same transcript without duplicating entries or
+/// re-reading disk. Codex applies `join_codex_thoughts` after `limit`, so slicing a wider joined
+/// Codex page can drop reasoning text and shift `before_offset`; Codex entries stay keyed by exact
+/// `limit`.
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct Key {
     agent: std::mem::Discriminant<SessionChatTranscriptAgent>,
     path: PathBuf,
-    limit: usize,
     before_offset: Option<u64>,
+    codex_limit: Option<usize>,
 }
 
 struct Kept {
@@ -62,11 +71,94 @@ struct Kept {
     rewinds: u64,
     /// Byte size of any OMP local slash-command sidecar when the page was read (0 for non-Pi/OMP).
     omp_sidecar_len: u64,
-    /// Shared, so a hit copies the rows after letting the cache's lock go.
+    /// The `limit` this cached page was read with.
+    limit: usize,
+    /// Shared, so an exact-limit hit returns the Arc with zero cloning.
     page: std::sync::Arc<SessionChatTailPage>,
     /// The bytes the page was read from, for `KEPT_BYTES`.
     bytes: u64,
     used: Instant,
+}
+
+fn can_satisfy_limit(
+    agent: SessionChatTranscriptAgent,
+    entry: &Kept,
+    requested_limit: usize,
+) -> bool {
+    if agent == SessionChatTranscriptAgent::Codex {
+        return entry.limit == requested_limit;
+    }
+    if entry.limit >= requested_limit {
+        return true;
+    }
+    if requested_limit > 0 && entry.limit > 0 {
+        return matches!(
+            &*entry.page,
+            SessionChatTailPage::NotFound
+                | SessionChatTailPage::Page {
+                    has_more: false,
+                    ..
+                }
+        );
+    }
+    false
+}
+
+fn slice_cached_page(
+    agent: SessionChatTranscriptAgent,
+    page: &std::sync::Arc<SessionChatTailPage>,
+    cached_limit: usize,
+    requested_limit: usize,
+    before_offset: Option<u64>,
+    file_size: u64,
+) -> std::sync::Arc<SessionChatTailPage> {
+    if agent == SessionChatTranscriptAgent::Codex || requested_limit >= cached_limit {
+        return page.clone();
+    }
+    match &**page {
+        SessionChatTailPage::NotFound => page.clone(),
+        SessionChatTailPage::Page {
+            codex_stats,
+            messages,
+            lifecycle,
+            before_offset: cached_before,
+            ..
+        } => {
+            if requested_limit == 0 {
+                return std::sync::Arc::new(SessionChatTailPage::Page {
+                    codex_stats: codex_stats.clone(),
+                    messages: Vec::new(),
+                    lifecycle: lifecycle.clone(),
+                    has_more: false,
+                    before_offset: before_offset.unwrap_or(file_size).min(file_size),
+                });
+            }
+            let mut skip = messages.len().saturating_sub(requested_limit);
+            if matches!(
+                agent,
+                SessionChatTranscriptAgent::Pi | SessionChatTranscriptAgent::CommandCode
+            ) {
+                while skip > 0 && messages[skip - 1].byte_offset == messages[skip].byte_offset {
+                    skip -= 1;
+                }
+            }
+            if skip == 0 {
+                return page.clone();
+            }
+            let sliced = messages[skip..].to_vec();
+            let sliced_before = sliced
+                .first()
+                .and_then(|message| message.byte_offset)
+                .unwrap_or(*cached_before);
+            std::sync::Arc::new(SessionChatTailPage::Page {
+                codex_stats: codex_stats.clone(),
+                messages: sliced,
+                lifecycle: lifecycle.clone(),
+                has_more: true,
+                before_offset: sliced_before,
+            })
+        }
+    }
 }
 
 fn kept() -> &'static Mutex<HashMap<Key, Kept>> {
@@ -74,8 +166,8 @@ fn kept() -> &'static Mutex<HashMap<Key, Kept>> {
     KEPT.get_or_init(Default::default)
 }
 
-/// `read`'s page of `path`, or the shared cached page while the file is unchanged since.
-/// A file that cannot be stat'ed, and a read that fails, are never kept.
+/// `read`'s page of `path`, or the shared (or sliced) cached page while the file is unchanged
+/// since. A file that cannot be stat'ed, and a read that fails, are never kept.
 pub(crate) fn tail_page(
     agent: SessionChatTranscriptAgent,
     path: &Path,
@@ -98,20 +190,29 @@ pub(crate) fn tail_page(
     let key = Key {
         agent: std::mem::discriminant(&agent),
         path: path.to_path_buf(),
-        limit,
         before_offset,
+        codex_limit: (agent == SessionChatTranscriptAgent::Codex).then_some(limit),
     };
     if let Ok(mut kept) = kept().lock() {
         if let Some(entry) = kept.get_mut(&key).filter(|entry| {
             entry.version == version
                 && entry.rewinds == rewinds
                 && entry.omp_sidecar_len == omp_sidecar_len
+                && can_satisfy_limit(agent, entry, limit)
         }) {
             entry.used = Instant::now();
+            let cached_limit = entry.limit;
             let page = entry.page.clone();
             drop(kept);
             note_read(path, caller, false, tail);
-            return Ok(page);
+            return Ok(slice_cached_page(
+                agent,
+                &page,
+                cached_limit,
+                limit,
+                before_offset,
+                version.size,
+            ));
         }
     }
     note_read(path, caller, true, tail);
@@ -140,8 +241,13 @@ pub(crate) fn tail_page(
                 .saturating_sub(*from),
             SessionChatTailPage::NotFound => 0,
         };
-        // A page larger than the whole cache is never kept.
-        if bytes <= KEPT_BYTES {
+        // A page larger than its tier's budget is never kept.
+        let max_entry_bytes = if tail {
+            KEPT_BYTES
+        } else {
+            HISTORICAL_PAGES_BYTES
+        };
+        if bytes <= max_entry_bytes {
             if let Ok(mut kept) = kept().lock() {
                 // Earlier versions of a growing transcript can never hit again; drop them right
                 // away so dead pages do not linger in memory until `KEPT_BYTES` fills.
@@ -150,49 +256,90 @@ pub(crate) fn tail_page(
                         || (existing.version == version
                             && existing.omp_sidecar_len == omp_sidecar_len)
                 });
-                kept.insert(
-                    key.clone(),
-                    Kept {
-                        version,
-                        rewinds,
-                        omp_sidecar_len,
-                        page: shared.clone(),
-                        bytes,
-                        used: Instant::now(),
-                    },
-                );
-                trim(&mut kept, &key);
+                // Never downgrade an already-cached wider page for the exact same file version.
+                let keep_existing = kept.get(&key).is_some_and(|existing| {
+                    existing.version == version
+                        && existing.rewinds == rewinds
+                        && existing.omp_sidecar_len == omp_sidecar_len
+                        && existing.limit >= limit
+                });
+                if !keep_existing {
+                    kept.insert(
+                        key.clone(),
+                        Kept {
+                            version,
+                            rewinds,
+                            omp_sidecar_len,
+                            limit,
+                            page: shared.clone(),
+                            bytes,
+                            used: Instant::now(),
+                        },
+                    );
+                    trim(&mut kept, &key);
+                }
             }
         }
     }
     Ok(shared)
 }
 
-/// Drops answers past the budgets, never `inserted` (the page just kept): the oldest large page
-/// while large pages together pass `LARGE_PAGES_BYTES`, or pass `LARGE_PAGES_WHEN_FULL` while the
-/// whole cache passes `KEPT_BYTES`; then the least recently used while all of them pass
-/// `KEPT_ANSWERS` or `KEPT_BYTES`.
+/// Drops answers past the budgets while ensuring historical (`before_offset: Some(_)`) backward
+/// walks NEVER evict live tails (`before_offset: None`):
+/// - Historical pages are capped at `HISTORICAL_PAGES_BYTES` and `HISTORICAL_PAGES_MAX`.
+/// - When a historical insert would push the whole cache over `KEPT_BYTES` or `KEPT_ANSWERS`, only
+///   other historical pages are evicted; if none remain, the historical insert itself is dropped.
+/// - When a live tail insert pushes the cache over budget, historical pages are evicted first,
+///   then large live pages past `LARGE_PAGES_BYTES` / `LARGE_PAGES_WHEN_FULL`, then LRU live tails
+///   (never `inserted`).
 fn trim(kept: &mut HashMap<Key, Kept>, inserted: &Key) {
+    let inserted_historical = inserted.before_offset.is_some();
     loop {
-        let (bytes, large) = kept.values().fold((0u64, 0u64), |(all, large), entry| {
-            (
-                all.saturating_add(entry.bytes),
-                if entry.bytes > LARGE_PAGE_BYTES {
-                    large.saturating_add(entry.bytes)
-                } else {
-                    large
-                },
-            )
-        });
-        let only_large =
-            large > LARGE_PAGES_BYTES || (bytes > KEPT_BYTES && large > LARGE_PAGES_WHEN_FULL);
-        if !only_large && kept.len() <= KEPT_ANSWERS && bytes <= KEPT_BYTES {
+        let mut total_bytes = 0u64;
+        let mut large_live_bytes = 0u64;
+        let mut historical_bytes = 0u64;
+        let mut historical_count = 0usize;
+        for (key, entry) in kept.iter() {
+            total_bytes = total_bytes.saturating_add(entry.bytes);
+            if key.before_offset.is_some() {
+                historical_bytes = historical_bytes.saturating_add(entry.bytes);
+                historical_count += 1;
+            } else if entry.bytes > LARGE_PAGE_BYTES {
+                large_live_bytes = large_live_bytes.saturating_add(entry.bytes);
+            }
+        }
+        let over_historical =
+            historical_bytes > HISTORICAL_PAGES_BYTES || historical_count > HISTORICAL_PAGES_MAX;
+        let over_total = kept.len() > KEPT_ANSWERS || total_bytes > KEPT_BYTES;
+        let only_large_live = !inserted_historical
+            && (large_live_bytes > LARGE_PAGES_BYTES
+                || (total_bytes > KEPT_BYTES && large_live_bytes > LARGE_PAGES_WHEN_FULL));
+        if !over_historical && !over_total && !only_large_live {
             return;
+        }
+        let evict_historical_first =
+            over_historical || inserted_historical || (over_total && historical_count > 0);
+        if evict_historical_first {
+            if let Some(oldest) = kept
+                .iter()
+                .filter(|(key, _)| *key != inserted && key.before_offset.is_some())
+                .min_by_key(|(_, entry)| entry.used)
+                .map(|(key, _)| key.clone())
+            {
+                kept.remove(&oldest);
+                continue;
+            }
+            if inserted_historical {
+                kept.remove(inserted);
+                return;
+            }
         }
         let Some(oldest) = kept
             .iter()
             .filter(|(key, entry)| {
-                *key != inserted && (!only_large || entry.bytes > LARGE_PAGE_BYTES)
+                *key != inserted
+                    && key.before_offset.is_none()
+                    && (!only_large_live || entry.bytes > LARGE_PAGE_BYTES)
             })
             .min_by_key(|(_, entry)| entry.used)
             .map(|(key, _)| key.clone())

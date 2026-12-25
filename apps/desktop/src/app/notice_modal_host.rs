@@ -540,6 +540,8 @@ impl GhostexGpuiApp {
         Some(
             h_flex()
                 .id("header-approvals-waiting")
+                .role(gpui::Role::Button)
+                .aria_label(label.clone())
                 .flex_none()
                 .h(px(TITLEBAR_CONTROL_HEIGHT))
                 .px(px(8.0))

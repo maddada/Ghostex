@@ -112,6 +112,38 @@ pub(crate) fn relay_base_url(local_base_url: &str, server_id: &str) -> String {
     format!("{local_base_url}{RELAY_ROUTE_PREFIX}{server_id}{RELAY_SEGMENT}")
 }
 
+/// Whether every currently available relay route (`Direct` and/or approved `Pair`/mesh) for
+/// `(server_id, forwarded)` is in offline transport cooldown. Returns `false` if at least one
+/// usable route is not in cooldown, so a direct-only failure never blocks callers that can still
+/// reach the peer over a healthy approved pair/mesh link.
+pub(crate) fn relay_in_cooldown(server_id: &str, forwarded: &str) -> bool {
+    let direct = registry::find(server_id);
+    let direct_ready = direct
+        .as_ref()
+        .is_some_and(|d| d.agent_access && d.waiting.is_none() && !d.base_url.is_empty());
+    let direct_blocks_pair = direct
+        .as_ref()
+        .is_some_and(|d| !d.agent_access || d.waiting.is_some());
+    let pair_ready = !direct_blocks_pair
+        && super::pairs::allowed(forwarded)
+        && registry::approved_links()
+            .into_iter()
+            .any(|p| p.server_id == server_id && p.agent_access);
+    match (direct_ready, pair_ready) {
+        (true, true) => {
+            super::reachability::in_cooldown(server_id, super::reachability::Route::Direct)
+                && super::reachability::in_cooldown(server_id, super::reachability::Route::Pair)
+        }
+        (true, false) => {
+            super::reachability::in_cooldown(server_id, super::reachability::Route::Direct)
+        }
+        (false, true) => {
+            super::reachability::in_cooldown(server_id, super::reachability::Route::Pair)
+        }
+        (false, false) => false,
+    }
+}
+
 /// The two requests about a relayed call rather than for the other computer (relay_watch.rs).
 fn relay_control(path: &str) -> Option<(&str, &str)> {
     let (server_id, control) = path
@@ -152,7 +184,9 @@ impl RelayCall {
         let slow = !self.long_poll && duration_ms >= SLOW_RELAY_CALL_WARN_MS;
         let (level, log_error) = match outcome {
             "ok" | "remoteError" | "refused" if slow => (LogLevel::Warn, None),
-            "ok" | "remoteError" | "refused" | "answeredHere" => (LogLevel::Info, None),
+            "ok" | "remoteError" | "refused" | "answeredHere" | "unreachableCooldown" => {
+                (LogLevel::Info, None)
+            }
             _ => (LogLevel::Error, code),
         };
         let _ = self.state.logger.log_routine(
@@ -334,6 +368,11 @@ pub(crate) async fn relay(
             format!("Agents can't use {forwarded} on another computer."),
         );
     }
+    // Capture the direct route's recovery epoch before looking up its current direct registration
+    // so a late failure against a superseded tunnel cannot reopen direct cooldown after a fresh
+    // registration.
+    let direct_started_epoch =
+        super::reachability::route_recovery_epoch(server_id, super::reachability::Route::Direct);
     let direct = registry::find(server_id);
     let pair = registry::approved_links()
         .into_iter()
@@ -356,11 +395,21 @@ pub(crate) async fn relay(
             "Agents can only list, read, message and start chats on that computer. Do this on it, or connect it in Settings › Devices › Saved computers.".into(),
         );
     }
-    let use_pair = pair.is_some()
+    let pair_allowed =
+        pair.as_ref().is_some_and(|p| p.agent_access) && super::pairs::allowed(forwarded);
+    let direct_ready = direct
+        .as_ref()
+        .is_some_and(|d| d.agent_access && d.waiting.is_none() && !d.base_url.is_empty());
+    // Prefer a live direct SSH keep-alive tunnel over unpooled pair-route (which opens a fresh
+    // TCP + mTLS 1.3 handshake on every call), falling back cleanly to pair-route if direct is
+    // absent or fails to connect. If direct is registered as waiting or access-off, keep direct so
+    // its refusal wording wins.
+    let mut use_pair = !direct_ready
         && direct
             .as_ref()
             .is_none_or(|d| d.agent_access && d.waiting.is_none())
-        && super::pairs::allowed(forwarded);
+        && pair_allowed;
+    let mut fallback_pair = direct_ready && pair_allowed;
     let Some(computer) = (if use_pair { pair } else { direct }) else {
         // Linked, but off just now: nothing for the user to set up.
         if let Some(name) = crate::remote_access::server_link_dialer::linked_name(paths, server_id)
@@ -430,6 +479,59 @@ pub(crate) async fn relay(
     };
     if let Some(message) = refused {
         return call.refuse(StatusCode::FORBIDDEN, "forbidden", message.to_string());
+    }
+    let bypass_cooldown = !super::reachability::is_background_read_route(forwarded)
+        || is_explicit_probe_request(forwarded, &bytes);
+    if !bypass_cooldown {
+        let direct_cooling =
+            super::reachability::in_cooldown(server_id, super::reachability::Route::Direct);
+        let pair_cooling =
+            super::reachability::in_cooldown(server_id, super::reachability::Route::Pair);
+        if use_pair {
+            if pair_cooling {
+                let message = unreachable_message(&computer.name);
+                call.finish(
+                    StatusCode::BAD_GATEWAY.as_u16(),
+                    "unreachableCooldown",
+                    Some("computerUnreachable"),
+                    Some(message.clone()),
+                    None,
+                );
+                return refusal(
+                    StatusCode::BAD_GATEWAY,
+                    "computerUnreachable",
+                    message,
+                    request_id,
+                );
+            }
+        } else if direct_cooling {
+            if fallback_pair && !pair_cooling {
+                // Direct tunnel is in cooldown (e.g. from a direct-only Tray or Live Activity
+                // poll failure), while an approved pair/mesh link is not: try pair directly
+                // instead of fast-failing with 502.
+                use_pair = true;
+                fallback_pair = false;
+            } else {
+                let message = unreachable_message(&computer.name);
+                call.finish(
+                    StatusCode::BAD_GATEWAY.as_u16(),
+                    "unreachableCooldown",
+                    Some("computerUnreachable"),
+                    Some(message.clone()),
+                    None,
+                );
+                return refusal(
+                    StatusCode::BAD_GATEWAY,
+                    "computerUnreachable",
+                    message,
+                    request_id,
+                );
+            }
+        } else if pair_cooling {
+            // Direct is not in cooldown, while pair is: skip falling back to a cooling-down pair
+            // route on a background read.
+            fallback_pair = false;
+        }
     }
     if let Some(message) = crate::free_computers::relay_refusal(
         &state,
@@ -561,15 +663,23 @@ pub(crate) async fn relay(
     // future, which ends when the caller hangs up.
     let outcome = tokio::task::spawn_blocking(move || {
         let call = blocking_call;
-        // The grant goes only to a listener of this account: the tunnel's port, once freed, could
-        // be someone else's (ghostex_paths::loopback_owner).
-        if use_pair {
+        let finish_pair = |call: &RelayCall,
+                           bytes: &[u8],
+                           subworker_opener: Option<&(
+            crate::coordinators::SessionKey,
+            crate::paths::GxserverPaths,
+        )>,
+                           lead_send_note: Option<(
+            (String, String, String),
+            crate::paths::GxserverPaths,
+            Principal,
+        )>| {
             if call.tracked {
                 relay_watch::mark_forwarding(&call.request_id, true);
             }
-            let result = send_over_link(&call.server_id, &call.forwarded, &bytes);
+            let result = send_over_link(&call.server_id, &call.forwarded, bytes);
             if let Ok((status, _, body)) = &result {
-                note_subworker(subworker_opener.as_ref(), &call, *status, body);
+                note_subworker(subworker_opener, call, *status, body);
             }
             match &result {
                 Ok((status, _, body)) => {
@@ -595,9 +705,29 @@ pub(crate) async fn relay(
                     None,
                 ),
             }
-            return Ok(result.map_err(|e| e.to_string()));
+            if let (Ok((status, _, _)), Some(((sid, pid, sess_id), paths, caller))) =
+                (&result, lead_send_note)
+            {
+                if (200..300).contains(status) {
+                    if let Ok(db) = crate::storage::open_gxserver_database(&paths) {
+                        crate::agents::lead_links::note_remote_lead_send(
+                            &db, &caller, &sid, &pid, &sess_id,
+                        );
+                    }
+                }
+            }
+            Ok(result.map_err(|e| e.to_string()))
+        };
+        // The grant goes only to a listener of this account: the tunnel's port, once freed, could
+        // be someone else's (ghostex_paths::loopback_owner).
+        if use_pair {
+            return finish_pair(&call, &bytes, subworker_opener.as_ref(), lead_send_note);
         }
         if let Err(foreign) = computer.check_listener(&url) {
+            if fallback_pair {
+                crate::remote_access::server_link_dialer::renew_early(&call.server_id);
+                return finish_pair(&call, &bytes, subworker_opener.as_ref(), lead_send_note);
+            }
             let message = foreign.to_string();
             call.finish(
                 StatusCode::BAD_GATEWAY.as_u16(),
@@ -611,7 +741,10 @@ pub(crate) async fn relay(
         if call.tracked {
             relay_watch::mark_forwarding(&call.request_id, false);
         }
-        let result = forward(
+        let safe_read = is_safe_idempotent_read(&call.method, &call.forwarded);
+        let timeout_override =
+            direct_timeout_override(&call.forwarded, fallback_pair, safe_read, call.long_poll);
+        let result = forward_with_timeout(
             &call.method,
             &url,
             &token,
@@ -620,28 +753,96 @@ pub(crate) async fn relay(
             &call.request_id,
             user_header,
             bytes.to_vec(),
+            timeout_override,
         );
         // A grant the other computer no longer knows (it restarted) or a tunnel that didn't answer:
         // a server link renews now, not at its next minute.
         if !matches!(&result, Ok((status, _, _)) if *status != 401) {
             crate::remote_access::server_link_dialer::renew_early(&call.server_id);
         }
-        if let Ok((status, _, body)) = &result {
-            note_subworker(subworker_opener.as_ref(), &call, *status, body);
-        }
-        let failure = call.finish_forward(&blocking_name, &result);
-        if let (Ok((status, _, _)), Some(((sid, pid, sess_id), paths, caller))) =
-            (&result, lead_send_note)
-        {
-            if (200..300).contains(status) {
-                if let Ok(db) = crate::storage::open_gxserver_database(&paths) {
-                    crate::agents::lead_links::note_remote_lead_send(
-                        &db, &caller, &sid, &pid, &sess_id,
-                    );
+        match &result {
+            Ok((401, _, _)) if fallback_pair => {
+                // Any HTTP reply proves the peer is reachable, and 401 fails before execution
+                // (e.g. a restarted remote gxserver wiped in-memory grants), so falling back to
+                // pair-route is safe even for writes.
+                super::reachability::record_success(
+                    &call.server_id,
+                    super::reachability::Route::Direct,
+                );
+                return finish_pair(&call, &bytes, subworker_opener.as_ref(), lead_send_note);
+            }
+            Ok(_) => {
+                // Any HTTP reply (including 4xx/5xx) proves the peer is reachable.
+                super::reachability::record_success(
+                    &call.server_id,
+                    super::reachability::Route::Direct,
+                );
+            }
+            Err(error) if crate::http_agent::never_connected(error) => {
+                super::reachability::record_transport_failure(
+                    &call.server_id,
+                    super::reachability::Route::Direct,
+                    direct_started_epoch,
+                );
+                if fallback_pair {
+                    // Direct never connected (nothing was sent), so falling back to pair-route
+                    // cannot double-deliver even a write.
+                    return finish_pair(&call, &bytes, subworker_opener.as_ref(), lead_send_note);
                 }
             }
+            Err(_) if fallback_pair && safe_read => {
+                // Direct accepted TCP but stalled or dropped mid-reply: safe to fall back to
+                // pair-route because this endpoint is a pure, idempotent read (writes stay
+                // strictly limited to `never_connected` + `401` so they never double-deliver).
+                return finish_pair(&call, &bytes, subworker_opener.as_ref(), lead_send_note);
+            }
+            Err(_) => {}
         }
-        Ok(result.map_err(|_| failure.unwrap_or_default()))
+        match result {
+            Ok(reply) => {
+                // Apply the same snapshot privacy stripping (private sessionNote and credentials
+                // in gitRemoteOriginUrl) regardless of whether direct or pair-route carried it.
+                let reply = match super::link_reply::for_the_other_computer(&call.forwarded, reply)
+                {
+                    Ok(cleaned) => cleaned,
+                    Err(error) => {
+                        let message = error.to_string();
+                        call.finish(
+                            StatusCode::BAD_GATEWAY.as_u16(),
+                            "remoteError",
+                            Some("computerUnreachable"),
+                            Some(message.clone()),
+                            None,
+                        );
+                        return Ok(Err(message));
+                    }
+                };
+                let (status, _, body) = &reply;
+                note_subworker(subworker_opener.as_ref(), &call, *status, body);
+                let error = relay_watch::remote_error_message(*status, body);
+                call.finish(
+                    *status,
+                    if error.is_none() { "ok" } else { "remoteError" },
+                    error.as_ref().map(|_| "remoteError"),
+                    error,
+                    relay_watch::created_session(&call.forwarded, &call.server_id, *status, body),
+                );
+                if let Some(((sid, pid, sess_id), paths, caller)) = lead_send_note {
+                    if (200..300).contains(status) {
+                        if let Ok(db) = crate::storage::open_gxserver_database(&paths) {
+                            crate::agents::lead_links::note_remote_lead_send(
+                                &db, &caller, &sid, &pid, &sess_id,
+                            );
+                        }
+                    }
+                }
+                Ok(Ok(reply))
+            }
+            Err(error) => {
+                let failure = call.finish_forward(&blocking_name, &Err(error));
+                Ok(Err(failure.unwrap_or_default()))
+            }
+        }
     })
     .await;
     match outcome {
@@ -796,6 +997,57 @@ fn is_long_poll(forwarded: &str, body: &[u8]) -> bool {
             .is_some_and(|wait_ms| wait_ms > 0)
 }
 
+/// An explicit user- or wake-initiated liveness probe (`checkOnly: true` from chat Retry,
+/// `probe: true` from desktop link selection or wake-check) that bypasses offline cooldown.
+fn is_explicit_probe_request(forwarded: &str, body: &[u8]) -> bool {
+    if body.len() > 64 * 1024 {
+        return false;
+    }
+    let Ok(body) = serde_json::from_slice::<serde_json::Value>(body) else {
+        return false;
+    };
+    match forwarded {
+        "/api/listProjects" => body.pointer("/params/checkOnly") == Some(&json!(true)),
+        "/api/readPresentationSnapshot" | crate::free_computers::READ_ENDPOINT => {
+            body.pointer("/params/probe") == Some(&json!(true))
+        }
+        _ => false,
+    }
+}
+
+/// Whether a relayed request is a pure, side-effect-free read that is safe to retry over an
+/// approved pair/mesh link even after bytes may have been sent on a stalled or dropped direct
+/// tunnel. Non-idempotent writes (`create*`, `send*`, `queue*`, `start*`, `watch*`, etc.) MUST
+/// return `false` so they only fall back when direct never connected or returned HTTP 401.
+fn is_safe_idempotent_read(method: &Method, forwarded: &str) -> bool {
+    *method == Method::GET
+        || forwarded == "/api/health/server"
+        || forwarded == "/api/checkAgentSessionWrite"
+        || super::reachability::is_background_read_route(forwarded)
+}
+
+/// Tighter direct-tunnel timeout used only when an approved pair/mesh fallback is available for a
+/// safe, non-long-poll read, so a direct tunnel that accepts TCP and stalls fails over to
+/// pair-route within callers' 5 s budgets (`free_computers::peers::ANSWER_WITHIN`,
+/// `accounts::reset_asks::peers::ANSWER_WITHIN`, desktop `linked.rs::TIMEOUT`).
+fn direct_timeout_override(
+    forwarded: &str,
+    fallback_pair: bool,
+    safe_read: bool,
+    long_poll: bool,
+) -> Option<Duration> {
+    if !fallback_pair || !safe_read || long_poll {
+        return None;
+    }
+    match forwarded {
+        crate::free_computers::READ_ENDPOINT
+        | crate::accounts::reset_asks::READ_ENDPOINT
+        | "/api/readPresentationSnapshot"
+        | "/api/health/server" => Some(Duration::from_secs(2)),
+        _ => Some(Duration::from_secs(10)),
+    }
+}
+
 /// A chat message, not a raw key (`params.key`, send_http.rs), which never reopens a thread.
 fn is_chat_message(body: &[u8]) -> bool {
     serde_json::from_slice::<serde_json::Value>(body)
@@ -906,6 +1158,7 @@ fn only_message_delivery_gets_the_busy_agent_budget() {
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn forward(
     method: &Method,
     url: &str,
@@ -915,6 +1168,31 @@ pub(super) fn forward(
     request_id: &str,
     user_header: Option<&'static str>,
     body: Vec<u8>,
+) -> Result<(u16, Option<String>, Vec<u8>), ureq::Error> {
+    forward_with_timeout(
+        method,
+        url,
+        token,
+        protocol,
+        content_type,
+        request_id,
+        user_header,
+        body,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn forward_with_timeout(
+    method: &Method,
+    url: &str,
+    token: &str,
+    protocol: Option<&str>,
+    content_type: Option<&str>,
+    request_id: &str,
+    user_header: Option<&'static str>,
+    body: Vec<u8>,
+    timeout_override: Option<Duration>,
 ) -> Result<(u16, Option<String>, Vec<u8>), ureq::Error> {
     let agent = crate::http_agent::answering_agent();
     let authorization = format!("Bearer {token}");
@@ -928,7 +1206,7 @@ pub(super) fn forward(
         }
         request
             .config()
-            .timeout_global(Some(Duration::from_secs(60)))
+            .timeout_global(Some(timeout_override.unwrap_or(Duration::from_secs(60))))
             .build()
             .call()?
     } else {
@@ -947,7 +1225,7 @@ pub(super) fn forward(
         // leaves the time limit to the CLI that asked.
         request
             .config()
-            .timeout_global(Some(post_timeout(url)))
+            .timeout_global(Some(timeout_override.unwrap_or_else(|| post_timeout(url))))
             .build()
             .send(&body[..])?
     };
