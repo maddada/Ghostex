@@ -311,6 +311,8 @@ impl GhostexGpuiApp {
         let panes = self.view_panes();
         self.refresh_view_projects(cx);
         self.let_go_of_view_pages(&panes, cx);
+        // The list of views offers what the strip's project has.
+        self.in_strip_project(None, |app| app.ensure_custom_project_views(cx));
         let mut done = Vec::new();
         for (_, scope) in &panes {
             if done.contains(&scope) {
