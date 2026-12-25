@@ -227,7 +227,7 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
 
 /// The list: `{projects: [{projectId, name, muted, leftOut, unread, pings, finished, snoozed}], count}`.
 pub(crate) async fn list(state: &AppState) -> Result<Value, String> {
-    let (seen, projects) = crate::server::blocking_section(|| look_over(state)).await?;
+    let (seen, projects, saved) = crate::server::blocking_section(|| look_over(state)).await?;
     {
         let mut kept = kept()
             .lock()
@@ -254,12 +254,21 @@ pub(crate) async fn list(state: &AppState) -> Result<Value, String> {
         });
         futures_util::future::join_all(reads).await;
     }
-    Ok(grouped(state, &seen, &projects))
+    Ok(grouped(state, &seen, &projects, saved))
 }
 
 /// Every session that may have something open, and the projects by id.
 #[allow(clippy::type_complexity)]
-fn look_over(state: &AppState) -> Result<(Vec<Seen>, Vec<(String, String)>), String> {
+fn look_over(
+    state: &AppState,
+) -> Result<
+    (
+        Vec<Seen>,
+        Vec<(String, String)>,
+        HashMap<String, Vec<Value>>,
+    ),
+    String,
+> {
     let db = open_gxserver_database(&state.paths).map_err(|error| error.to_string())?;
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
     // CDXC:Inbox 2026-12-24 WHY: a coordinator's questions reach its chat through its panel, which
@@ -337,10 +346,82 @@ fn look_over(state: &AppState) -> Result<(Vec<Seen>, Vec<(String, String)>), Str
             })
         })
         .collect();
-    Ok((seen, projects))
+    Ok((
+        seen,
+        projects,
+        saved_answers(&db).map_err(|e| e.to_string())?,
+    ))
 }
 
-fn grouped(state: &AppState, seen: &[Seen], projects: &[(String, String)]) -> Value {
+// CDXC:Inbox 2026-12-25 DECISION: Q2776, show and copy only. The live chat
+// list omits stopped chats too, so verify absence against storage in the same
+// read as the queue. Never reassign, send or remove a stranded answer.
+fn saved_answers(db: &rusqlite::Connection) -> rusqlite::Result<HashMap<String, Vec<Value>>> {
+    use ghostex_gx_chat_core::transcript::page_answers;
+    let mut statement = db.prepare(
+        "SELECT projectId, sessionId, promptId, text, createdAt
+        FROM session_chat_queued_prompts q
+        WHERE state='queued' AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.projectId=q.projectId AND s.sessionId=q.sessionId)
+        ORDER BY createdAt DESC, promptId",
+    )?;
+    let mut rows = statement.query([])?;
+    let mut saved = HashMap::<String, Vec<Value>>::new();
+    while let Some(row) = rows.next()? {
+        let words: String = row.get(3)?;
+        let (pages, rest) = page_answers::split_all_page_answers(&words);
+        let mut parts = Vec::new();
+        for page in pages {
+            if !page.outside && !page.autopilot {
+                // Card previews clip long replies. Copy the complete answer, without the envelope.
+                parts.push(page.title);
+                if let Some(fields) = page.answers.as_object() {
+                    for (name, value) in fields {
+                        let answer = value
+                            .as_str()
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| value.to_string());
+                        parts.push(format!("{name}: {answer}"));
+                    }
+                } else {
+                    parts.push(
+                        page.answers
+                            .as_str()
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| page.answers.to_string()),
+                    );
+                }
+            }
+        }
+        if crate::coordinators::answers_question(&rest)
+            && crate::session_chat_queue_undelivered::agent_message_reply_to(&rest).is_none()
+        {
+            parts.push(rest);
+        }
+        if parts.is_empty() {
+            continue;
+        }
+        let when: String = row.get(4)?;
+        let at = chrono::DateTime::parse_from_rfc3339(&when)
+            .ok()
+            .map(|t| t.timestamp_millis());
+        let id: String = row.get(2)?;
+        let session: String = row.get(1)?;
+        saved.entry(row.get(0)?).or_default().push(json!({
+            "id": format!("saved-answer:{id}"), "sessionId":session, "kind":"savedAnswer",
+            "title":"Answer not sent", "detail":"This chat was deleted. You can still copy your answer.",
+            "at":at, "unread":false, "command":parts.join("\n\n"),
+            "menu":[{"action":"copyCommand","label":"Copy answer"}]
+        }));
+    }
+    Ok(saved)
+}
+
+fn grouped(
+    state: &AppState,
+    seen: &[Seen],
+    projects: &[(String, String)],
+    mut saved: HashMap<String, Vec<Value>>,
+) -> Value {
     let choice = super::projects::read(&state.paths);
     let Ok(kept) = kept().lock() else {
         return json!({ "projects": [], "count": 0 });
@@ -389,6 +470,7 @@ fn grouped(state: &AppState, seen: &[Seen], projects: &[(String, String)]) -> Va
                 }
             }
         }
+        pings.extend(saved.remove(project_id).unwrap_or_default());
         let known = muted || left_out;
         if pings.is_empty() && finished.is_empty() && snoozed.is_empty() && !known {
             continue;

@@ -97,49 +97,49 @@ impl WaitReason {
     /// The sentence the row shows.
     pub(super) fn text(&self) -> &'static str {
         match self {
-            Self::Asleep => "Waiting for the session to wake up.",
-            Self::Closed => "Waiting for the session to be opened again.",
-            Self::ModelChange => "Sends once the model change is done.",
-            Self::AccountRecovery => "Waiting for the agent's account to be ready again.",
+            Self::Asleep => "Sends when this chat wakes up.",
+            Self::Closed => "Open this chat again to send the message.",
+            Self::ModelChange => "Sends when the model changes.",
+            Self::AccountRecovery => "Sends when the agent’s account is ready.",
             Self::AtLimit(RowWaitsFor::Account) => {
-                "Waiting for an account. This sends once the chat can go on."
+                "Sends when an account is available."
             }
             Self::AtLimit(RowWaitsFor::Stopped) => {
-                "You stopped this chat at its usage limit. This sends once you write to it again."
+                "You stopped this chat at its usage limit. Write to the chat again to send this."
             }
             Self::AtLimit(RowWaitsFor::Retry) => {
-                "Changing the account didn't work. This sends once you retry it or write to the chat again."
+                "The account didn’t change. Try again or write to the chat to send this."
             }
             Self::AtLimit(RowWaitsFor::Continue) => {
-                "Sends after you press Continue on the usage limit card."
+                "Press Continue on the usage limit card to send this."
             }
             // The mockup's words for a message held behind the chat's sign-in card
             // (session_chat_agent_sign_in.rs).
-            Self::MissingLogin => "Sends once you're signed in.",
-            Self::StartFailed => "Waiting: the agent couldn't start. Start it again to send this.",
-            Self::AgentExited => "Waiting: the agent exited. Restart it to send this.",
+            Self::MissingLogin => "Sign in to send this.",
+            Self::StartFailed => "The agent couldn’t start. Start it again to send this.",
+            Self::AgentExited => "Restart the agent to send this.",
             Self::AgentUpdating => {
-                "Waiting for Hermes to finish updating. This sends on its own once the update is done."
+                "Sends when Hermes finishes updating."
             }
-            Self::Starting => "Waiting for the agent to start.",
-            Self::Compacting => "Waiting for the agent to finish compacting the conversation.",
-            Self::Working => "Delivers when the current reply ends.",
-            Self::TerminalDraft => "There is unsent text in Terminal view. This sends once that is sent or cleared.",
-            Self::Answer => "Waiting for you to answer the agent's question.",
-            Self::Settling => "Delivers once the current reply finishes.",
+            Self::Starting => "Sends when the agent starts.",
+            Self::Compacting => "Sends when the agent finishes summarizing this chat.",
+            Self::Working => "Sends when the agent finishes replying.",
+            Self::TerminalDraft => "There’s unsent text in Terminal view. Send or clear it first.",
+            Self::Answer => "Answer the agent’s question first.",
+            Self::Settling => "Sends when the agent finishes replying.",
             Self::InputBox(InputBoxStep::Reading) => {
-                "Waiting: the agent's input box can't be read yet, trying again."
+                "Ghostex can’t see the agent’s input box yet. It’s checking again."
             }
             Self::InputBox(InputBoxStep::Repainting) => {
-                "Getting the agent ready. Your message sends in a moment."
+                "Ghostex is refreshing the screen before sending."
             }
             Self::InputBox(InputBoxStep::SendingAnyway) | Self::Retrying => {
-                "Waiting: the agent's input box can't be read yet, trying to send anyway."
+                "Ghostex can’t see the agent’s input box. It’s trying to send anyway."
             }
             Self::AgentNotRunning => {
-                "Waiting: the agent isn't running in its terminal, or another program is in front of it. This goes out once the agent is back."
+                "The agent may have stopped or another program may be in front. This sends when the agent is back."
             }
-            Self::FirstMessage => "Waiting for you to start the first message.",
+            Self::FirstMessage => "Press Start to send the first message.",
         }
     }
 
@@ -157,13 +157,13 @@ impl WaitReason {
             Self::AtLimit(RowWaitsFor::Account) => "Waiting for an account",
             Self::AtLimit(RowWaitsFor::Stopped) => "Stopped",
             Self::AtLimit(RowWaitsFor::Continue) => "Waiting for Continue",
-            Self::AtLimit(RowWaitsFor::Retry) => "Waiting for Retry",
+            Self::AtLimit(RowWaitsFor::Retry) => "Waiting for Continue",
             Self::MissingLogin => "Not signed in",
-            Self::StartFailed => "Didn't start",
-            Self::AgentExited => "Agent exited",
+            Self::StartFailed => "Didn’t start",
+            Self::AgentExited => "Agent stopped",
             Self::AgentUpdating => "Hermes updating",
             Self::Starting => "Starting",
-            Self::Compacting => "Compacting",
+            Self::Compacting => "Summarizing chat",
             Self::Working => "Agent working",
             Self::TerminalDraft => "Unsent text",
             Self::Answer => "Needs your answer",
@@ -412,19 +412,19 @@ mod tests {
         assert_eq!(HeadWait::observe(&mut wait, "Q1", &working, at(59)), None);
         assert_eq!(
             HeadWait::observe(&mut wait, "Q1", &working, at(60)),
-            Some("Delivers when the current reply ends.")
+            Some("Sends when the agent finishes replying.")
         );
         // The turn ends and the box cannot be read: the words move with the ladder at once.
         let reading = WaitReason::InputBox(InputBoxStep::after(0));
         assert_eq!(
             HeadWait::observe(&mut wait, "Q1", &reading, at(61)),
-            Some("Waiting: the agent's input box can't be read yet, trying again.")
+            Some("Ghostex can’t see the agent’s input box yet. It’s checking again.")
         );
         assert_eq!(wait.as_ref().unwrap().kind_waited_ms(at(61)), 0);
         let anyway = WaitReason::InputBox(InputBoxStep::after(180_000));
         assert_eq!(
             HeadWait::observe(&mut wait, "Q1", &anyway, at(241)),
-            Some("Waiting: the agent's input box can't be read yet, trying to send anyway.")
+            Some("Ghostex can’t see the agent’s input box. It’s trying to send anyway.")
         );
         // The send path's retry spacing is the same kind, so the watchdog clock keeps running.
         HeadWait::observe(&mut wait, "Q1", &WaitReason::Retrying, at(245));
@@ -439,9 +439,7 @@ mod tests {
         let updating = WaitReason::AgentUpdating;
         assert_eq!(
             HeadWait::observe(&mut wait, "Q1", &updating, at(0)),
-            Some(
-                "Waiting for Hermes to finish updating. This sends on its own once the update is done."
-            )
+            Some("Sends when Hermes finishes updating.")
         );
         assert_eq!(updating.label(), "Hermes updating");
         assert!(!updating.escalates());

@@ -654,7 +654,7 @@ impl GpuiTitlebarReadingPanel {
         // Broadcast mode masks what agents wrote in the bell's cards (CDXC:ScreenshotMode
         // 2026-12-16 in app/screenshot_mode.rs).
         let title = if item.title.is_empty() {
-            "Session".to_string()
+            ghostex_i18n::tr("Chat").to_string()
         } else {
             crate::app::screenshot_mode::masked_string(ghostex_i18n::tr_sent(&item.title))
         };

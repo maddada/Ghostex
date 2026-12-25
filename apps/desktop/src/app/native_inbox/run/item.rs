@@ -444,6 +444,7 @@ impl InboxPage {
         }
         // A form of several questions, or one with nothing to press here: its chat has it.
         if lines.is_empty()
+            && row["kind"] != "savedAnswer"
             && row["finished"] != true
             && let Some(session) = self.run(cx).and_then(|run| run.session(entry))
         {

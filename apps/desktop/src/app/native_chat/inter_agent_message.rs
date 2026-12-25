@@ -933,7 +933,7 @@ impl NativeChatView {
                     id: format!("{key}:delivery").into(),
                     role: gpui::Role::Status,
                     lead: None,
-                    status: failure.into(),
+                    status: ghostex_i18n::tr_sent(&failure).into(),
                     color: p.muted,
                     actions,
                     end,
