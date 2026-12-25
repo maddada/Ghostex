@@ -727,6 +727,9 @@ fn pass(
     if changed_shown && !dry_run {
         write_shown(&db, &shown)?;
     }
+    if !dry_run {
+        feed_changed |= super::sign_in_ends::check(state, &db, &registry, &snapshot, now)?;
+    }
     if feed_changed {
         broadcast_notification_feed_changed(state);
     }

@@ -26,7 +26,7 @@ mod watch;
 
 pub(crate) use projects::{set_left_out, set_muted};
 use read::list;
-pub(crate) use read::{chat_of, mark_answered, note_refusal, offer_print, Answering};
+pub(crate) use read::{chat_of, is_answering, mark_answered, note_refusal, offer_print, Answering};
 pub(crate) use watch::{refresh, wanted};
 
 pub(crate) const INBOX_READ_ENDPOINT: &str = "/api/readInbox";

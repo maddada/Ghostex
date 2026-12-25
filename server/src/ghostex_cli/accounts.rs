@@ -248,6 +248,17 @@ fn usage_text(row: &Value) -> String {
         .join(" · ")
 }
 
+/// "Sign-in ends Jan 21 09:00", with what to do in its last week.
+fn sign_in_ends_line(row: &Value) -> Option<String> {
+    let ends = chrono::DateTime::parse_from_rfc3339(row["signInEndsAt"].as_str()?).ok()?;
+    let day = ends.with_timezone(&chrono::Local).format("%b %-d %H:%M");
+    Some(if row["signInEndsSoon"] == true {
+        format!("Sign-in ends {day}: sign in again in Settings > Accounts before then")
+    } else {
+        format!("Sign-in ends {day}")
+    })
+}
+
 fn print_account(row: &Value, all_sessions: bool) {
     let text = |key: &str| row[key].as_str().unwrap_or_default();
     let label = if text("email").is_empty() {
@@ -291,6 +302,9 @@ fn print_account(row: &Value, all_sessions: bool) {
     }
     if let Some(reason) = row["disabledReason"].as_str() {
         println!("        {reason}");
+    }
+    if let Some(line) = sign_in_ends_line(row) {
+        println!("        {line}");
     }
     if let Some(line) = resets_line(row) {
         println!("        {line}");

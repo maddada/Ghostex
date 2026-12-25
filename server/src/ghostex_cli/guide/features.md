@@ -29,11 +29,12 @@ Escape work as before, and menus with a search box still take what you type as a
 search. The letters are fixed and need no setup.
 
 Hotkeys are drawn as small keys side by side everywhere in the app, with no plus
-between them. On Windows and Linux, Ctrl and Alt are the letters CTRL and ALT, and
-Tab, Space, Delete, Caps Lock, Home, End, Page Up, Page Down and Insert are
-words too; the Windows or Super key is four panes, and a spark is Ctrl, Alt, Shift and
-Super held together. On a Mac they are the usual Mac symbols, also in the browser version.
-Escape is the letters ESC on every computer. Settings > Hotkeys writes a hotkey that has
+between them. On Windows and Linux CTRL, ALT, TAB, SPACE,
+DEL, CAPS, HOME, END, PGUP, PGDN and INS are words, Shift, Enter, Backspace and the
+arrows are their signs, the Windows or Super key is four panes, and a spark is Ctrl, Alt,
+Shift and Super held together, all in capitals of one height with a clear space between
+the keys. On a Mac they are the usual Mac symbols, also in the browser version. Escape is
+the letters ESC on every computer. Settings > Hotkeys writes a hotkey that has
 a symbol in it in words too, and searching it for "ctrl" or "alt" works.
 
 ## Views (tabs in the view panel)
@@ -1033,6 +1034,11 @@ also under **Inbox** in the ☰ menu. Nothing shows when nothing waits.
   - The list shows what is done and what is left. Click any row to jump to it, and **Skip** on a
     project leaves it for later. **Stop** (Escape) ends it; the rest stays in your Inbox.
   - On the phone it fills the screen, and the list button at the top right opens the list.
+- **Dismiss all pings**: of one project, in its **⋯** (hold the project on the phone); of every project
+  shown, in the **⋯** at the top of the list (on the phone, at the end of the projects menu). It does what
+  Dismiss does to each ping. Permissions and secrets stay, and the notice says how many. **Undo** brings
+  them all back for five seconds, and nothing is dismissed before that: if you close Ghostex meanwhile,
+  the pings are all still there.
 - **Mute a project**: its **⋯** (or a right-click; hold it on the phone) and **Mute project**. It leaves
   the list and the number until you press **Unmute** under **Muted projects** at the list's end.
 - **Show only some projects**: **All projects** at the top right, then untick the others. Ghostex
@@ -4844,7 +4850,12 @@ Copilot and Antigravity accounts. Its tabs are **Overview**, **Rules** (which
 account new chats start on, and what happens at a limit), **Privacy**, **Tools**
 (Claude Swap, Codex Swap and other sign-ins) and **Hubs** (CLIProxyAPI hubs). The Overview lists each agent's accounts with which one new chats start on,
 and each account shows its 5-hour and weekly usage with reset times, or "Sign in
-needed" with **Reconnect** when its login stopped working; usage-only accounts
+needed" with **Reconnect** when its login stopped working. A Claude sign-in ends
+on a fixed day, about a month after it was made, however much you use it: its row
+says when ("Sign-in ends 21 Jan"), and in the last week it offers **Sign in
+again** and one notification reminds you, so chats don't stop (`ghostex accounts`
+shows the day too; an account signed in with an older Claude Code shows no day
+until its next sign-in). Usage-only accounts
 sit under Usage only. Turned-off accounts (Paused) sit at the bottom.
 **Add account** is a two-step wizard: pick the agent from its tiles (Claude and
 Codex for chats; Cursor, Antigravity, Grok Build and Copilot for usage), press
@@ -6457,14 +6468,18 @@ version of the Projects features in Cursor and Claude Code.
   has waited on for over 24 hours (the question itself, with its answers or its
   page, near the top again), or an older coordinator's open ask moved to its successor. The asks sit under a **Pings** header: click it
   (tap it on the phone) to fold them away. While they show, the header's **⋯**
-  has **Snooze all** and **Mark all as read**. Snooze all offers the same times as a single Snooze (1 hour, 1
+  has **Snooze all**, **Mark all as read** and **Dismiss all**. Snooze all offers the same times as a single Snooze (1 hour, 1
   day, Indefinite, Custom…) and moves every ping that can be snoozed to Snoozed,
   each coming back with its own Unsnooze. **Mark all as read** dims
   every ping's title and clears the pink number and the sidebar's pink dot, as
   in email: nothing is answered or dismissed, the pings stay in the list, a
   ping that arrives later counts again, and the computer and the phone agree on
   what is read. Approvals and other waits that can't be snoozed
-  stay put. A Live page leaves Pings by itself once its question is over: the
+  stay put. **Dismiss all** does what Dismiss does to every ping at once: they leave the
+  list without an answer, and permissions, secrets and anything else without a
+  Dismiss stay (the notice says how many). **Undo** brings all of them back for eight
+  seconds. Nothing is dismissed until then, so closing Ghostex meanwhile leaves
+  every ping where it was. A Live page leaves Pings by itself once its question is over: the
   pull request it asks you to merge was merged, or the release it is about came
   out. It goes to Recent with the reason, still opens and takes answers, and
   **Mark as unread** puts it back for good. A page with answers you picked and
@@ -10199,7 +10214,10 @@ choice in a new chat's setup bar shows once you've connected a provider
 - **Agent logins for boxes**: Settings > Cloud Boxes. Allow on Cloud Boxes for
   a Claude account approves a one-year box token once in your browser, so
   Claude on this computer stays signed in (claude.ai connectors and Remote
-  Control don't work on a box). A Codex account is allowed as it is: each box
+  Control don't work on a box). The row shows the day the token ends, and one
+  notification reminds you a week before. **Remove** makes boxes stop using it,
+  but the token still works at Claude until you delete it there: Remove offers
+  **Open Claude**, where the trash icon beside the token ends it. A Codex account is allowed as it is: each box
   gets a fresh copy of its login and sends refreshed sign-ins back. Logins and
   the secrets you send wait on the box in a private folder that only the box's
   user can read and that no snapshot saves; this works on Instabox too, whose
@@ -12411,14 +12429,14 @@ it again and it starts over in that same terminal; close the terminal and it end
 Action opens comes beside your chats. **Run in terminal**
 in a chat uses a terminal of the strip that is not busy, or opens a new one beside the chat.
 
-**New pane** in the sidebar, or in the right-click menu of an island's bar, opens a view island next to your chats where you can
+**New pane** in the sidebar opens a view island next to your chats where you can
 pick what Classic offers for the project: Files, Changes, Project Board, Automate, VS Code, Canvas,
 Linear, Jira, GitHub and your other extensions with a view. They are about the project of the strip, or the worktree of
 the chat you are in, so a commit made in Changes there goes to that one. Files, Changes, Project Board and Automate turn to another project or worktree with you. VS Code,
 extensions and websites stay with the one you opened them for and there is one of each per project, so
 opening it again goes to it; its bar names the project when it is in another project's strip. Use **+** in the island's bar to add more views as tabs inside that same
 island, drag a tab out to split it into its own island, or drag the island anywhere in the strip or to
-another one. Right-click a view's bar for **Reload** and what else it has, such as **Drawings…** in Canvas.
+another one. The three dots on a view's bar have **Reload** and what else it has, such as **Drawings…** in Canvas.
 
 A view keeps running while it is out of sight, with what you typed in it, and going from Classic to Flow
 moves it: VS Code or an extension is never open twice for a project. One that ran in Classic may load
@@ -12442,7 +12460,7 @@ island, to go on writing.
 Web pages: a link in a chat or a terminal opens its page beside it, and **Browser** in the
 sidebar's ☰ menu opens a new one beside the island you are using. The page's bar has back,
 forward, reload and the address: click it, or press Cmd+L, to type another one. Cmd+F finds
-something in the page, and Cmd and plus, minus or 0 change its size. Right-click the bar for
+something in the page, and Cmd and plus, minus or 0 change its size. The bar's three dots have
 **History** (Cmd+Y), **Copy address**, **Open in default browser** and **Open in Classic**. The
 pages are the tabs of the project's Browser in Classic, with the same sign-ins and the same
 history, so closing one closes it there too. A page that has been out of view for its Browser
@@ -12453,8 +12471,8 @@ strip moves. Flow always draws pages inside its window, whatever Settings > Brow
 web pages in the window says, which is for Classic. A page that can't be drawn says so and offers
 to open in Classic.
 
-An agent opens in the view you chose in Settings > Chat (Default view for compatible agents), and its island's right-click
-menu has **Terminal View** and **Chat View** to change over. A terminal in an island works
+An agent opens in the view you chose in Settings > Chat (Default view for compatible agents), and **Terminal View**
+in the chat box changes over. **Chat View** in the terminal island's three-dot menu goes back. A terminal in an island works
 as it does in Classic: two fingers up or down scroll its history, and sideways they move
 the strip. The same terminal can be open in Classic too; the window you use sets its size.
 
@@ -12462,7 +12480,11 @@ Inside a strip, swipe sideways with two fingers to move along it, one island a s
 slice at the edge to bring that island in. Drag an island by its bar to move it, above or below
 another one too, or onto another one to join them as tabs. Drag the gap between two
 islands to make one wider and the other narrower, or double-click it to even them out. The buttons
-on an island's bar fill the window with it or close it. A terminal without a chat ends with its island, as with a tab in Classic, and
+on an island's bar fill the window with it, open its menu or close it. The menu, three dots between
+the other two or a right-click on the bar, has what belongs to that island: **Move left**, **Move
+right**, **Join as a tab** (with the island above or before it), and what its chat, terminal or page
+adds. An island with nothing to offer has no three dots. The chat's own menu is the chat box's
+three dots. A terminal without a chat ends with its island, as with a tab in Classic, and
 `confirmSessionClose` decides whether Ghostex asks first. When you close a chat itself and take
 that back with **Undo** (Cmd+Z), its island comes back where it was, as a tab again if it was one.
 With Animations (Settings > Window & Layout > Panels) set to Off, islands go straight to their place.
@@ -12478,8 +12500,8 @@ The Inbox works in Flow too: its row under **New session** and **New pane** open
 click on one of its rows opens it beside the list. **Catch up** goes through all of it there too.
 
 **Popout in Flow** moves a chat or a terminal out of its strip into a small window of its own,
-the same one as in Classic, with its tabs, Keep on Top and Bring Back. Right-click an island's
-bar or a session in the sidebar and choose **Popout**, Option-click the session, or use the
+the same one as in Classic, with its tabs, Keep on Top and Bring Back. Choose **Popout** in an
+island's three dots or in a session's right-click menu in the sidebar, Option-click the session, or use the
 Session: Popout hotkey (`popOutPane`) for the island you are in. The window has nothing to do
 with the strips: going to another project or Space, zooming out and closing islands leave it as it is.
 Clicking the session in the sidebar brings its window to the front. **Bring Back** shows it as an

@@ -44,6 +44,9 @@ pub(super) struct CloudState {
     pub(super) boxes_error: Option<String>,
     pub(super) logins: Option<Vec<CloudAgentLogin>>,
     pub(super) logins_error: Option<String>,
+    /// The Claude account whose Remove was pressed once: its row says the token still works at
+    /// Claude and asks again.
+    pub(super) removing_login: Option<String>,
     pub(super) sizes: Vec<CloudBoxSize>,
     pub(super) prices: Vec<CloudPrices>,
     pub(super) limit: Option<super::cloud_limit::DailyLimit>,

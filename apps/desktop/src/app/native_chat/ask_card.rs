@@ -326,6 +326,8 @@ pub(super) fn keycap(label: String, lit: bool, on_primary: bool, p: &ChatAppeara
             .text_size(px(12.5 * s))
             .text_color(if on_primary {
                 p.background.opacity(0.7)
+            } else if lit && crate::hotkey_label::is_spaced_label(&label) {
+                p.foreground
             } else {
                 p.muted
             })

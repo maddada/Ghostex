@@ -162,7 +162,7 @@ fn cloud_boxes(state: &str) -> Value {
 
 fn cloud_logins() -> Value {
     json!({ "logins": [
-        { "accountId": "claude-1", "agent": "claude", "name": "Work", "state": "ready", "allowedAt": "2026-11-02T08:10:00Z" },
+        { "accountId": "claude-1", "agent": "claude", "name": "Work", "state": "ready", "allowedAt": "2026-11-02T08:10:00Z", "endsAt": "2027-11-02T08:10:00Z" },
         { "accountId": "claude-2", "agent": "claude", "name": "Personal", "state": "notAllowed" },
         { "accountId": "codex-1", "agent": "codex", "name": "ChatGPT Pro", "state": "notAllowed" }
     ] })
