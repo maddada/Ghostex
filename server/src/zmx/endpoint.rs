@@ -1001,6 +1001,10 @@ impl ZmxQueuedSessionWrite {
     }
 
     fn write_steps(&self) -> Vec<crate::session_chat_send::SessionChatSendStep> {
+        if self.at_prompt_only {
+            let text = super::prompt_line_clear::interrupted_prompt_text(&self.text);
+            return vec![crate::session_chat_send::SessionChatSendStep::Write(text)];
+        }
         if crate::session_chat_composer::session_chat_composer_agent_id(&self.session).is_none() {
             return vec![super::prompt_line_clear::plain_shell_text_step(&self.text)];
         }

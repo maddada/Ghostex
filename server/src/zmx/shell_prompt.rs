@@ -96,7 +96,7 @@ fn shell_in_front(zmx_name: &str) -> Option<ShellInFront> {
 /// terminal is busy, or when the prompt does not come back in time.
 ///
 /// CDXC:Terminal 2026-12-25 WHY:
-/// Nothing tells whether something is typed at a prompt, and Ctrl-U does not always clear it: bash keeps what is right of the cursor, and after Escape in vi mode or on the second line of an open quote the command joined the old text and ran with it. Ctrl-C clears all of these. As a key it goes to whatever is in front by then, so it could stop a program started since the look, and Linux throws away what is typed right after it. The signal goes to the shell alone. The changed screen says that the shell has dealt with it: until then the prompt still looks free, and the command would be dropped with the old text.
+/// Nothing tells whether something is typed at a prompt, and Ctrl-U does not always clear it: bash keeps what is right of the cursor, and after Escape in vi mode or on the second line of an open quote the command joined the old text and ran with it. Ctrl-C clears all of these. As a key it goes to whatever is in front by then, so it could stop a program started since the look, and Linux throws away what is typed right after it. The signal goes to the shell alone. The changed screen says that the shell has dealt with it: until then the prompt still looks free, and the command would be dropped with the old text. Something else may have changed it, so the command clears the line once more (`interrupted_prompt_text`).
 #[cfg(unix)]
 fn clear_prompt(zmx_name: &str) -> bool {
     let screen = || super::read_zmx_session_grid_capture(zmx_name).map(|screen| screen.text);
