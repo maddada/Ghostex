@@ -1027,6 +1027,11 @@ also under **Inbox** in the ☰ menu. Nothing shows when nothing waits.
   - The list shows what is done and what is left. Click any row to jump to it, and **Skip** on a
     project leaves it for later. **Stop** (Escape) ends it; the rest stays in your Inbox.
   - On the phone it fills the screen, and the list button at the top right opens the list.
+- **Dismiss all pings**: of one project, in its **⋯** (hold the project on the phone); of every project
+  shown, in the **⋯** at the top of the list (on the phone, at the end of the projects menu). It does what
+  Dismiss does to each ping. Permissions and secrets stay, and the notice says how many. **Undo** brings
+  them all back for five seconds, and nothing is dismissed before that: if you close Ghostex meanwhile,
+  the pings are all still there.
 - **Mute a project**: its **⋯** (or a right-click; hold it on the phone) and **Mute project**. It leaves
   the list and the number until you press **Unmute** under **Muted projects** at the list's end.
 - **Show only some projects**: **All projects** at the top right, then untick the others. Ghostex
@@ -6449,14 +6454,18 @@ version of the Projects features in Cursor and Claude Code.
   has waited on for over 24 hours (the question itself, with its answers or its
   page, near the top again), or an older coordinator's open ask moved to its successor. The asks sit under a **Pings** header: click it
   (tap it on the phone) to fold them away. While they show, the header's **⋯**
-  has **Snooze all** and **Mark all as read**. Snooze all offers the same times as a single Snooze (1 hour, 1
+  has **Snooze all**, **Mark all as read** and **Dismiss all**. Snooze all offers the same times as a single Snooze (1 hour, 1
   day, Indefinite, Custom…) and moves every ping that can be snoozed to Snoozed,
   each coming back with its own Unsnooze. **Mark all as read** dims
   every ping's title and clears the pink number and the sidebar's pink dot, as
   in email: nothing is answered or dismissed, the pings stay in the list, a
   ping that arrives later counts again, and the computer and the phone agree on
   what is read. Approvals and other waits that can't be snoozed
-  stay put. A Live page leaves Pings by itself once its question is over: the
+  stay put. **Dismiss all** does what Dismiss does to every ping at once: they leave the
+  list without an answer, and permissions, secrets and anything else without a
+  Dismiss stay (the notice says how many). **Undo** brings all of them back for eight
+  seconds. Nothing is dismissed until then, so closing Ghostex meanwhile leaves
+  every ping where it was. A Live page leaves Pings by itself once its question is over: the
   pull request it asks you to merge was merged, or the release it is about came
   out. It goes to Recent with the reason, still opens and takes answers, and
   **Mark as unread** puts it back for good. A page with answers you picked and

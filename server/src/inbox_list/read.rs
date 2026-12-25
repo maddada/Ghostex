@@ -128,6 +128,12 @@ pub(crate) fn mark_answered(project_id: &str, session_id: &str, item: &str) -> O
     Some(Answering { key, number })
 }
 
+/// Whether an answer to it is on its way, waiting out its Undo or not.
+pub(crate) fn is_answering(project_id: &str, session_id: &str, item: &str) -> bool {
+    (marks().answering.keys())
+        .any(|(project, session, id)| project == project_id && session == session_id && id == item)
+}
+
 pub(crate) fn note_refusal(answering: &Answering, words: &str) {
     marks()
         .refused

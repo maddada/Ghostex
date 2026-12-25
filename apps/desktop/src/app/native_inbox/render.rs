@@ -11,7 +11,7 @@ use gpui::{
 use gpui_component::{ElementExt as _, h_flex, v_flex};
 use serde_json::{Value, json};
 
-use super::menus::{PROJECTS_MENU, project_menu, projects_menu};
+use super::menus::{PROJECTS_MENU, all_menu, project_menu, projects_menu};
 use super::motion::{Rows, Side, SplitFrame, finished_name, head_name};
 use super::page::{InboxPage, session_of};
 use super::parts::{ROW_TEXT, at, icon_at, icon_button, small_button, urgent_tile};
@@ -138,6 +138,30 @@ impl InboxPage {
                     )),
                 )
             })
+            .children(
+                Some(all_menu(&list))
+                    .filter(|items| !going && !items.is_empty())
+                    .map(|items| {
+                        let owner = MenuOwner::default();
+                        let record = record_menu_owner(&owner);
+                        icon_button("inbox-all-more", "titlebar/dots.svg", "More", p)
+                            .opacity(shown)
+                            .on_prepaint(record)
+                            .on_click(cx.listener(
+                                move |this, event: &gpui::ClickEvent, window, cx| {
+                                    let Some(bounds) = owner.get() else { return };
+                                    this.show_menu(
+                                        "inbox-all-more".to_string(),
+                                        items.clone(),
+                                        bounds,
+                                        press_position(event),
+                                        window,
+                                        cx,
+                                    );
+                                },
+                            ))
+                    }),
+            )
             .into_any_element()
     }
 
