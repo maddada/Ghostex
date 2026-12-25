@@ -19,8 +19,8 @@ use super::pages::IslandPage;
 use super::popouts::PoppedOut;
 use super::saved::{self, Contents};
 use super::stage::{
-    AddTabAsked, CameToRest, ChatMenuAsked, CloseAsked, IslandsStage, KeyboardLeft, OtherViewAsked,
-    Place, PopOutAsked, SlideEnded, StageChanged,
+    AddTabAsked, CameToRest, ChatMenuAsked, CloseAsked, IslandsStage, KeyboardLeft, NewPaneAsked,
+    OtherViewAsked, Place, PopOutAsked, SlideEnded, StageChanged,
 };
 use super::terminals::IslandTerminal;
 use super::view_pane::ViewPane;
@@ -315,6 +315,10 @@ impl GhostexGpuiApp {
         .detach();
         cx.subscribe(&stage, |this, _, other: &OtherViewAsked, cx| {
             this.handoff_agents_session_chat_mode(shell_id(other.0), cx);
+        })
+        .detach();
+        cx.subscribe(&stage, |this, _, _: &NewPaneAsked, cx| {
+            this.islands_open_new_pane(cx);
         })
         .detach();
         cx.subscribe(&stage, |this, _, asked: &PopOutAsked, cx| {
