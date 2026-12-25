@@ -27,24 +27,35 @@ struct Contacts {
     heard: BTreeMap<String, i64>,
     /// What the store holds, so a computer that answers every few seconds is written once a minute.
     stored: BTreeMap<String, i64>,
+    /// The store was read. Until then nothing is written, or the times it holds would be lost.
+    loaded: bool,
+}
+
+impl Contacts {
+    fn load(&mut self) {
+        let Ok(raw) = read_preference_value(STORAGE_KEY) else {
+            return;
+        };
+        self.stored = raw
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default();
+        for (machine_id, at) in &self.stored {
+            self.heard.entry(machine_id.clone()).or_insert(*at);
+        }
+        self.loaded = true;
+    }
 }
 
 fn contacts() -> MutexGuard<'static, Contacts> {
     static CONTACTS: OnceLock<Mutex<Contacts>> = OnceLock::new();
-    CONTACTS
-        .get_or_init(|| {
-            let stored: BTreeMap<String, i64> = read_preference_value(STORAGE_KEY)
-                .ok()
-                .flatten()
-                .and_then(|raw| serde_json::from_str(&raw).ok())
-                .unwrap_or_default();
-            Mutex::new(Contacts {
-                heard: stored.clone(),
-                stored,
-            })
-        })
+    let mut contacts = CONTACTS
+        .get_or_init(Default::default)
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if !contacts.loaded {
+        contacts.load();
+    }
+    contacts
 }
 
 /// When this app last heard from the computer, or `None` when it never noted it.
@@ -60,10 +71,11 @@ impl GhostexGpuiApp {
             let mut contacts = contacts();
             contacts.heard.insert(machine_id.to_string(), now);
             // A clock set back makes the stored time a later one: write that too.
-            if contacts
-                .stored
-                .get(machine_id)
-                .is_some_and(|at| (0..WRITE_EVERY_MS).contains(&(now - at)))
+            if !contacts.loaded
+                || contacts
+                    .stored
+                    .get(machine_id)
+                    .is_some_and(|at| (0..WRITE_EVERY_MS).contains(&(now - at)))
             {
                 return;
             }
@@ -83,7 +95,7 @@ impl GhostexGpuiApp {
             let mut contacts = contacts();
             let before = contacts.heard.len();
             contacts.heard.retain(|machine_id, _| known(machine_id));
-            if contacts.heard.len() == before {
+            if !contacts.loaded || contacts.heard.len() == before {
                 return;
             }
             contacts.stored = contacts.heard.clone();
