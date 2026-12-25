@@ -22,7 +22,7 @@ mod store;
 
 pub(super) use boxes::drop_provider;
 pub(super) use chat_boxes::{begin as begin_chat_box, check_inside, note_stopped, Start};
-pub(crate) use chat_boxes::{started_by, starter, Starter};
+pub(crate) use chat_boxes::{starter, Asked, Starter};
 pub(super) use endpoint::dispatch;
 pub(crate) use guide::agent_note;
 pub(super) use housekeeping::{resume_after_start, tick};

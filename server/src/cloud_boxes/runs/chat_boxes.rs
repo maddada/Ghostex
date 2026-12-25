@@ -56,20 +56,46 @@ impl Starter {
     }
 }
 
+/// The request that a start inside gxserver comes from. Take it on the request's own thread
+/// ([`Asked::by`]) and do the work in [`Asked::run`], on any other.
+#[derive(Clone)]
+pub(crate) struct Asked {
+    starter: Starter,
+    caller: Principal,
+    /// Names the Ghostex pane a call with the token file came from.
+    call: Option<(crate::audit::Caller, Option<crate::audit::ApprovalRef>)>,
+}
+
 tokio::task_local! {
-    static STARTER: (Starter, Principal);
+    static ASKED: Asked;
 }
 
-/// Runs `work` on this thread for a request of `starter`, made by `caller`.
-pub(crate) fn started_by<T>(starter: Starter, caller: Principal, work: impl FnOnce() -> T) -> T {
-    STARTER.sync_scope((starter, caller), work)
+impl Asked {
+    pub(crate) fn by(state: &AppState, caller: &Principal) -> Self {
+        Self {
+            starter: Starter::of(state, caller),
+            caller: caller.clone(),
+            call: crate::audit::current_caller(),
+        }
+    }
+
+    pub(crate) fn run<T>(self, work: impl FnOnce() -> T) -> T {
+        ASKED.sync_scope(self, work)
+    }
+
+    /// An agent's when nobody said.
+    fn now() -> Self {
+        ASKED.try_with(Clone::clone).unwrap_or(Self {
+            starter: Starter::Agent,
+            caller: Principal::LocalAgent,
+            call: None,
+        })
+    }
 }
 
-/// Whose request this thread works on; an agent's when nobody said.
+/// Whose request this thread works on.
 pub(crate) fn starter() -> Starter {
-    STARTER
-        .try_with(|(starter, _)| *starter)
-        .unwrap_or(Starter::Agent)
+    Asked::now().starter
 }
 
 /// A box about to start.
@@ -358,10 +384,13 @@ pub(super) fn start_of(state: &AppState, params: &Map<String, Value>) -> Option<
     }
 }
 
+fn wakes(row: &CloudBox) -> bool {
+    row.state.wakes_on_send() || row.state == CloudBoxState::Failed
+}
+
 fn start_of_box(state: &AppState, box_id: &str) -> Option<Start> {
     let row = registry::row(&state.paths, box_id).ok()?;
-    let wakes = row.state.wakes_on_send() || row.state == CloudBoxState::Failed;
-    (wakes && !registry::is_starting(box_id) && row.provider_box_id.is_some())
+    (wakes(&row) && !registry::is_starting(box_id) && row.provider_box_id.is_some())
         .then(|| Start::waking(&row))
 }
 
@@ -371,14 +400,30 @@ pub(in crate::cloud_boxes) fn check_inside(
     state: &AppState,
     box_id: &str,
 ) -> Result<(), DomainStateError> {
-    let (starter, caller) = STARTER
-        .try_with(Clone::clone)
-        .unwrap_or((Starter::Agent, Principal::LocalAgent));
+    let Asked {
+        starter,
+        caller,
+        call,
+    } = Asked::now();
     if starter == Starter::User {
         return Ok(());
     }
-    let Some(start) = start_of_box(state, box_id) else {
+    if let Some(start) = start_of_box(state, box_id) {
+        return crate::audit::within_caller_sync(call, || raise::ask_inside(state, &caller, start));
+    }
+    // Another start of it is under way, which `begin` would refuse to join past the limit.
+    let Ok(row) = registry::row(&state.paths, box_id) else {
         return Ok(());
     };
-    raise::ask_inside(state, &caller, start)
+    if !(wakes(&row) && registry::is_starting(box_id)) {
+        return Ok(());
+    }
+    match needs(&state.paths, &Start::waking(&row)) {
+        Ok(None) => Ok(()),
+        Ok(Some(_)) => Err(DomainStateError::bad_request(format!(
+            "{} is still starting. Try again in a minute.",
+            row.name
+        ))),
+        Err(error) => Err(DomainStateError::bad_request(error)),
+    }
 }
