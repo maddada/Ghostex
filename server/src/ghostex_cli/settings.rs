@@ -103,18 +103,13 @@ pub fn find_entry(key: &str) -> CliResult<&'static CatalogEntry> {
     if let Some(entry) = catalog.settings.iter().find(|entry| entry.key == trimmed) {
         return Ok(entry);
     }
-    let lowered = trimmed.to_ascii_lowercase();
-    let mut suggestions: Vec<&str> = catalog
-        .settings
-        .iter()
-        .filter(|entry| {
-            entry.key.to_ascii_lowercase().contains(&lowered)
-                || entry.title.to_ascii_lowercase().contains(&lowered)
-        })
-        .map(|entry| entry.key.as_str())
-        .take(8)
-        .collect();
-    suggestions.sort_unstable();
+    let suggestions = super::look_alikes::look_alikes(
+        trimmed,
+        catalog
+            .settings
+            .iter()
+            .map(|entry| (entry.key.as_str(), entry.title.as_str())),
+    );
     let hint = if suggestions.is_empty() {
         "Run `ghostex settings list` to see every key.".to_string()
     } else {

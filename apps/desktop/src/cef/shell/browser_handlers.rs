@@ -896,6 +896,20 @@ wrap_display_handler! {
             1
         }
 
+        // A windowed page's view shows its own tooltips; a windowless one's are the element's
+        // (app/element/page_tooltip.rs).
+        fn on_tooltip(
+            &self,
+            _browser: Option<&mut cef::Browser>,
+            text: Option<&mut CefString>,
+        ) -> c_int {
+            let Some(view) = self.view.as_ref() else {
+                return 0;
+            };
+            view.set_tooltip(text.map(|text| text.to_string()));
+            1
+        }
+
         fn on_address_change(
             &self,
             _browser: Option<&mut cef::Browser>,

@@ -497,34 +497,6 @@ pub(crate) fn source_code_server_runtime_storage() -> Result<(PathBuf, PathBuf),
     Ok((user_data_dir, extensions_dir))
 }
 
-pub(crate) fn source_code_server_should_seed_default_theme(
-    settings: &SourceCodeServerRuntimeSettings,
-) -> bool {
-    let Some(linked_dir) = settings.linked_vscode_user_config_dir() else {
-        return true;
-    };
-    !PathBuf::from(linked_dir).join("settings.json").exists()
-}
-
-pub(crate) fn source_code_server_ensure_default_theme(user_data_dir: &Path) -> Result<(), String> {
-    /*
-    CDXC:CodeEditor 2026-06-24-23:17:
-    When GPUI owns the code-server user-data profile, seed the same Dark 2026 default theme as macOS only if the profile has no settings file. Do not overwrite user-edited runtime settings or linked local VS Code settings.
-    */
-    let user_dir = user_data_dir.join("User");
-    let settings_path = user_dir.join("settings.json");
-    fs::create_dir_all(&user_dir)
-        .map_err(|_| "failed to prepare Source runtime settings".to_string())?;
-    if settings_path.exists() {
-        return Ok(());
-    }
-    fs::write(
-        settings_path,
-        "{\n  \"workbench.colorTheme\": \"Dark 2026\"\n}\n",
-    )
-    .map_err(|_| "failed to prepare Source runtime settings".to_string())
-}
-
 pub(crate) fn source_code_server_resolve_node_path(repo_root: &Path) -> Result<PathBuf, String> {
     let required_major = source_code_server_required_node_major(repo_root)
         .unwrap_or(SOURCE_CODE_SERVER_DEFAULT_NODE_MAJOR);

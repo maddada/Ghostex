@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 
 import {
+  appConfigProblem,
   bundledMainChanges,
   fetchServed,
   manifestAssetKey,
@@ -10,6 +11,7 @@ import {
   parseManifestResponse,
   parsePlatforms,
   planOtaRelease,
+  playRefusal,
   unreachableAssetKeys,
   verifyExport,
 } from './ota-release-lib.mjs';
@@ -58,7 +60,7 @@ describe('fetchServed', () => {
       seen = { url, headers: init.headers };
       return new Response(text, { status: 200, headers: { 'content-type': contentType } });
     };
-    const served = await fetchServed({ platform: 'ios', runtime: 'rt-ios', server: 'https://ota.test', fetchImpl });
+    const served = await fetchServed({ target: 'ios', runtime: 'rt-ios', server: 'https://ota.test', fetchImpl });
     expect(served.kind).toBe('update');
     expect(seen.url).toBe('https://ota.test/v1/manifest/production');
     expect(seen.headers).toMatchObject({
@@ -150,6 +152,59 @@ describe('planOtaRelease', () => {
   });
 });
 
+describe('the Google Play app', () => {
+  const direct = '21ab6f6c0371f743';
+  const play = 'cedb9fb7f119f4a1';
+  const production = { version: '14.1.0', playRuntime: play };
+  const input = {
+    platforms: ['android', 'android-play', 'ios'],
+    runtimes: { android: direct, 'android-play': play, ios: 'rt-ios' },
+    served: { android: update, 'android-play': { kind: 'none' }, ios: update },
+    latestRelease: '10.38.1',
+    production,
+  };
+
+  it('gets its first update although the server has none for its runtime yet', () => {
+    const plan = planOtaRelease(input);
+    expect(plan).toMatchObject({ ok: true, platforms: ['android', 'android-play', 'ios'], refusals: [], warnings: [] });
+    expect(plan.runtimes['android-play']).toBe(play);
+  });
+
+  it('is left out with a warning when Google Play has other native code, and the others still go out', () => {
+    const plan = planOtaRelease({ ...input, runtimes: { ...input.runtimes, 'android-play': '0123456789abcdef' } });
+    expect(plan).toMatchObject({ ok: true, platforms: ['android', 'ios'] });
+    expect(plan.runtimes).toEqual({ android: direct, ios: 'rt-ios' });
+    expect(plan.warnings[0]).toMatch(/Google Play phones get NO update.*cedb9fb7f119f4a1.*0123456789abcdef/);
+  });
+
+  it('is refused when it was the only one asked for, even with an update on the server', () => {
+    const runtimes = { 'android-play': '0123456789abcdef' };
+    const plan = planOtaRelease({
+      ...input,
+      platforms: ['android-play'],
+      runtimes,
+      served: { 'android-play': update },
+    });
+    expect(plan.ok).toBe(false);
+  });
+
+  it("takes no runtime but the recorded Play one: not the direct download's, not a missing record", () => {
+    expect(playRefusal(play, production)).toBeNull();
+    expect(playRefusal(play, { version: '14.1.0', playRuntime: direct })).toMatch(/runs runtime 21ab6f6c0371f743/);
+    expect(playRefusal(play, { version: '14.1.0', androidRuntime: direct })).toMatch(/names no playRuntime/);
+    expect(playRefusal(undefined, {})).toMatch(/names no playRuntime/);
+  });
+
+  it('never carries the APK updater, and the direct download always does', () => {
+    const config = (androidSelfUpdate) => ({ extra: { androidSelfUpdate } });
+    expect(appConfigProblem('android-play', config(false))).toBeNull();
+    expect(appConfigProblem('android-play', config(true))).toMatch(/must be false/);
+    expect(appConfigProblem('android-play', {})).toMatch(/must be false/);
+    expect(appConfigProblem('android', config(false))).toMatch(/must be true/);
+    expect(appConfigProblem('ios', config(true))).toBeNull();
+  });
+});
+
 describe('verifyExport', () => {
   const plan = { platforms: ['android', 'ios'], runtimes: { android: 'rt-a', ios: 'rt-i' }, version: '10.38.1' };
   const good = {
@@ -172,10 +227,12 @@ describe('verifyExport', () => {
 
 describe('parsePlatforms and nativeChanges', () => {
   it('maps the workflow choice to platforms', () => {
-    expect(parsePlatforms('both')).toEqual(['android', 'ios']);
-    expect(parsePlatforms(undefined)).toEqual(['android', 'ios']);
+    expect(parsePlatforms('both')).toEqual(['android', 'android-play', 'ios']);
+    expect(parsePlatforms(undefined)).toEqual(['android', 'android-play', 'ios']);
+    expect(parsePlatforms('android')).toEqual(['android', 'android-play']);
+    expect(parsePlatforms('android-play')).toEqual(['android-play']);
     expect(parsePlatforms('ios')).toEqual(['ios']);
-    expect(() => parsePlatforms('web')).toThrow(/both, android or ios/);
+    expect(() => parsePlatforms('web')).toThrow(/both, android, android-play or ios/);
   });
 
   it('keeps only runtime inputs from a changed-file list', () => {

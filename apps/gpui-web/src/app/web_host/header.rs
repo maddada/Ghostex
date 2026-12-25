@@ -213,6 +213,8 @@ impl GhostexGpuiApp {
             )
             .child(
                 header_icon_button("web-header-panel-bottom", false)
+                    .role(gpui::Role::Button)
+                    .aria_label(ghostex_i18n::tr("Bottom panel"))
                     .cursor_not_allowed()
                     .child(header_icon(
                         TITLEBAR_ICON_PANEL_BOTTOM,
@@ -355,6 +357,9 @@ impl GhostexGpuiApp {
         Some(
             div()
                 .id("web-header-session-details")
+                .role(gpui::Role::Button)
+                .aria_label(ghostex_i18n::tr("Session Details"))
+                .aria_expanded(open)
                 .flex()
                 .flex_none()
                 .items_center()
@@ -423,7 +428,7 @@ impl GhostexGpuiApp {
         let main = h_flex()
             .id("web-header-commit")
             .role(gpui::Role::Button)
-            .aria_label("Commit")
+            .aria_label(ghostex_i18n::tr("Commit"))
             .h_full()
             .items_center()
             .gap(px(6.0))
@@ -451,6 +456,9 @@ impl GhostexGpuiApp {
             .on_click(cx.listener(|app, _, window, cx| app.web_toggle_git_menu(window, cx)));
         let caret = h_flex()
             .id("web-header-commit-menu")
+            .role(gpui::Role::Button)
+            .aria_label(ghostex_i18n::tr("Git actions"))
+            .aria_expanded(open)
             .h_full()
             .items_center()
             .pl(px(5.0))

@@ -379,6 +379,8 @@ pub(super) struct AskOption {
     pub multiple: bool,
     /// The keycap at the row's end: a shortcut digit or the option's letter.
     pub key: Option<String>,
+    /// The shortcut does nothing now (`number_keys_answer` in keyboard.rs): its place stays empty.
+    pub key_hidden: bool,
     pub recommended: bool,
     pub enabled: bool,
     /// The question was answered and sent: a pick reads green, like the answers card.
@@ -581,6 +583,7 @@ impl NativeChatView {
             picked,
             multiple,
             key,
+            key_hidden,
             recommended,
             enabled,
             stepped,
@@ -698,7 +701,12 @@ impl NativeChatView {
                     }),
             )
             .when_some(key, |row, key| {
-                row.child(div().mt(px(1.0 * s)).child(keycap(key, picked, false, p)))
+                row.child(
+                    div()
+                        .mt(px(1.0 * s))
+                        .when(key_hidden, |cap| cap.invisible())
+                        .child(keycap(key, picked, false, p)),
+                )
             })
             .when(enabled, |row| {
                 row.on_click(cx.listener(move |this, _, _, cx| this.invoke(action.clone(), cx)))

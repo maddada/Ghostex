@@ -6,11 +6,11 @@ Read this before you change the phone app, before you change a gxserver or deskt
 
 ## Runtimes on main now
 
-| Since | iPhone | Android | Reached by an update from main |
-|---|---|---|---|
-| 14.1.0 (2026-12-23) | `6ae6b90d6a8b9071` | `21ab6f6c0371f743` | apps 14.1.0 and newer |
+| Since | iPhone | Android (direct download) | Android (Google Play) | Reached by an update from main |
+|---|---|---|---|---|
+| 14.1.0 (2026-12-23) | `6ae6b90d6a8b9071` | `21ab6f6c0371f743` | `cedb9fb7f119f4a1` | apps 14.1.0 and newer |
 
-Before landing phone work, `node apps/mobile/app/scripts/ota-runtime-version.js ios` and `… android` must still print these (checked on 2026-12-24 against main and `ota.ghostex.dev`). It counts the files git tracks, so run it in a real checkout of the submodule. The release that ships a new runtime replaces this row. Apps older than the row keep the last update published for them until their owners install the new app.
+Before landing phone work, `node apps/mobile/app/scripts/ota-runtime-version.js ios` and `… android` must still print these (checked on 2026-12-24 against main and `ota.ghostex.dev`); the Google Play one prints with `GHOSTEX_ANDROID_SELF_UPDATE=0` in front and also stands in `tooling/release-mobile/play-store/production.json`. It counts the files git tracks, so run it in a real checkout of the submodule. The release that ships a new runtime replaces this row. Apps older than the row keep the last update published for them until their owners install the new app.
 
 ## The rules in full
 

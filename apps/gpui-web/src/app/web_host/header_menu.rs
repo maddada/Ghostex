@@ -132,6 +132,11 @@ impl GhostexGpuiApp {
                             cx.notify();
                         }
                     }))
+                    .children(floating_glass_backdrop(
+                        gpui::Corners::all(px(10.0)),
+                        titlebar_popup_menu_background(),
+                        chrome_uses_light_appearance(),
+                    ))
                     .children(rows),
             )
             .with_priority(30)

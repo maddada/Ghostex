@@ -61,6 +61,9 @@
 //! CDXC:SessionChat 2026-10-27 DECISION:
 //! User, on a published page whose sections ran from the window's left edge while its title sat in the centred column, with the Pick button at the far right: "why is the stuff u shared here not centered … pls fix and make future generated ones … not have this issue", then picked the Editorial look and 720/1120 widths. `<gx-wide>` used to span the window, and its auto margins centred only children with their own width, so headings, notes and frame wrappers started at the left edge; it is now a bounded centred band whose content is centred as a group.
 //!
+//! CDXC:SessionChat 2026-12-25 DECISION:
+//! User, on a page whose mockups filled only the left half of the wide band after its two columns fell to one: "why is this not centered in this live page fix". A single mockup narrower than its `.gx-frame` is centred in it, and `ghostex visual check` fails a wide block whose mockups sit off centre (`offcentre` in ghostex_cli/visual_page_check.rs).
+//!
 //! CDXC:SessionChat 2026-12-06 DECISION:
 //! User, after a Live page written with `<main>` instead of `<gx-page>` stretched edge-to-edge across the window ("super bad"), picked (Q633): Ghostex fixes pages that skip `<gx-page>` / `<gx-questions>` itself instead of relying on agents. Any Live page (not a Ghostex App, `data-gx-app`) with no `<gx-page>` and no `<gx-questions>` (ignoring the kit's own `gx-questions[data-gx-seen]` footer) gets the same 720px centred column, gutters, typography and header layout on `<body>`, leaving its own markup untouched; a top-level wrapper holding `<gx-wide>` (such as `<main>`) keeps `<gx-wide>` at up to 1120px while its other children stay in the 720px column. Because `builtin.rs` swaps the injected kit on every serve, pages already published and old phones (11.2.1+) get the fix too, and `ghostex visual check` notes in one line when Ghostex gave a page the column.
 //!
@@ -269,6 +272,8 @@ gx-example{display:flex;flex-direction:column;min-width:0;border:1px solid var(-
 .gx-figure>img{display:block;max-width:100%;height:auto;border-radius:12px;border:1px solid var(--gx-line)}
 .gx-figure figcaption{font-size:13px;line-height:1.5;color:var(--gx-muted)}
 .gx-frame{max-width:100%;overflow-x:auto;padding-bottom:4px}
+/* A mockup narrower than its frame sits in the middle; one that is wider starts at the left edge and scrolls. */
+:where(.gx-frame:not([style*=grid],[style*=flex])>:only-child){margin-inline:auto}
 .gx-seg{display:inline-flex;flex:none;gap:2px;padding:2px;border-radius:10px;background:var(--gx-surface);border:1px solid var(--gx-line)}
 .gx-seg>button{font:500 12.5px/1 var(--font-sans);padding:7px 11px;border:0;border-radius:8px;background:transparent;color:var(--gx-muted);cursor:pointer}
 .gx-seg>button:hover{color:var(--gx-fg)}
