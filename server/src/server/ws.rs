@@ -315,6 +315,7 @@ pub(crate) async fn handle_event_socket_scoped(
         list_shape,
         sign_in_link,
     } = options;
+    let guest = only.is_some();
     let (mut socket_sender, mut socket_receiver) = socket.split();
     let (outbound_tx, mut outbound_rx) = state.event_hub.client_channel();
     let mut broadcast_rx = state.event_hub.subscribe();
@@ -490,6 +491,11 @@ pub(crate) async fn handle_event_socket_scoped(
                 event
             } else {
                 crate::session_chat_agent_sign_in::frame_without_link(event)
+            };
+            let event = if guest {
+                crate::secret_requests::frame_for_guest(event)
+            } else {
+                event
             };
             let event = chat_frames.pass(event);
             let sent = match deflater.as_mut() {

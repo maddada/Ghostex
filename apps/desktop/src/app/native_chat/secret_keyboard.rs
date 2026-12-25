@@ -21,7 +21,8 @@ pub(super) struct PrivateFieldKeyboard {
 
 impl NativeChatView {
     /// Whether one of the chat's own cards, menus or previews, or an app dialog, is open. Each opens
-    /// in the turn it was asked for, so before the next key.
+    /// in the turn it was asked for, so before the next key. The maximized chat box draws the
+    /// private field itself, so it is no card over it once it holds the chat's fields.
     fn card_window_open(&self, cx: &gpui::App) -> bool {
         let handles = [
             self.board
@@ -45,10 +46,10 @@ impl NativeChatView {
                 .try_global::<super::frosted_overlay_window::AppModalOverChat>()
                 .is_some_and(|over| over.0)
             || handles.iter().any(Option::is_some)
-                && cx
-                    .windows()
-                    .iter()
-                    .any(|window| handles.contains(&Some(window.window_id())))
+                && cx.windows().iter().any(|window| {
+                    let window = Some(window.window_id());
+                    window != self.input_window && handles.contains(&window)
+                })
     }
 
     /// Takes the keyboard off the private field when a card opened, and gives it back when the last

@@ -469,7 +469,15 @@ impl NativeChatView {
             return false;
         }
         if self.reply_popover.opening {
-            let draft = format!("{}{text}", self.kept_session_reply());
+            let mut draft = format!("{}{text}", self.kept_session_reply());
+            // Kept drafts are saved by gxserver, so a key typed here is never one, as in the box
+            // itself (`holds_key` in reply_popover.rs).
+            if self.secret_request_open()
+                && (ghostex_gx_chat_core::extras::secret_requests::reply_holds_key(&draft)
+                    || self.holds_typed_secret(&draft, cx))
+            {
+                draft.clear();
+            }
             self.keep_session_reply(&draft, cx);
             return true;
         }

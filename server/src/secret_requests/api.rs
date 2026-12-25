@@ -102,7 +102,8 @@ fn status_text(status: SecretRequestStatus) -> Value {
 /// frame or read result. Always present, so an empty list clears a card on every client.
 ///
 /// `owner_view` is false for a reader who cannot answer (a Collab guest): their rows never say
-/// `dismissible`, so no client draws a "Got it" that would be refused.
+/// `dismissible`, so no client draws a "Got it" that would be refused, and never carry what the
+/// owner wrote back, which is between them and the agent.
 pub(crate) fn insert_secret_requests(
     frame: &mut Map<String, Value>,
     project_id: &str,
@@ -115,12 +116,35 @@ pub(crate) fn insert_secret_requests(
         for view in &mut views {
             view.dismissible = false;
             view.can_reply = false;
+            view.last_reply = None;
         }
     }
     frame.insert(
         "secretRequests".to_string(),
         serde_json::to_value(views).unwrap_or_else(|_| json!([])),
     );
+}
+
+/// A live chat frame as a guest of the chat may see it. The hub sends every socket the owner's
+/// frame, so a guest's socket takes out what [`insert_secret_requests`] leaves out of their reads.
+pub(crate) fn frame_for_guest(event: crate::events::EventPayload) -> crate::events::EventPayload {
+    if !event
+        .get("secretRequests")
+        .and_then(Value::as_array)
+        .is_some_and(|rows| !rows.is_empty())
+    {
+        return event;
+    }
+    let mut value = (*event).clone();
+    let rows = value
+        .get_mut("secretRequests")
+        .and_then(Value::as_array_mut);
+    for row in rows.into_iter().flatten().filter_map(Value::as_object_mut) {
+        for field in ["dismissible", "canReply", "lastReply"] {
+            row.remove(field);
+        }
+    }
+    value.into()
 }
 
 /// Ids, states and words only, in memory: wakes an SSH-only long-poller when a card opens or closes.
