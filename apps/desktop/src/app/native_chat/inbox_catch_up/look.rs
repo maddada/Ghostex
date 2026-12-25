@@ -932,9 +932,12 @@ pub(crate) trait CardDeck: Sized + 'static {
                 .h(slot.height)
         };
         let words = ((arrive - 0.4) / 0.6).max(0.0);
-        // A page that takes its time says so.
-        let late = self.look().seen_for() >= CARD_SEEN_FOR;
-        let stand_in = (!made && if at_once { late } else { at_rest })
+        // A page that takes its time says so, under its title. What stands in for a page that never
+        // came may ask for its picture, which makes a browser of its own.
+        let seen = self.look().seen_for();
+        let late = seen >= CARD_SEEN_FOR;
+        let never_came = seen >= PAGE_WAIT;
+        let stand_in = (!made && if at_once { never_came } else { at_rest })
             .then(|| slot_at(div()).child(self.page_stand_in(&page, p, cx)));
         // Its title, where the page's own will be.
         let title = (page_in < 1.0 && stand_in.is_none()).then(|| {
