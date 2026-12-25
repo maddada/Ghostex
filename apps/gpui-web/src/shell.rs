@@ -198,7 +198,7 @@ impl Render for GhostexGpuiApp {
                 view.set_work_header_anchor(Some(work_anchor));
             });
         }
-        let header = self.render_workarea_header(cx);
+        let header = self.render_workarea_header(window, cx);
         let side_panel = self.render_web_side_panel(window, cx);
         let inbox = self.render_web_inbox_page(window, cx);
         let storage = self.render_web_storage_page(window, cx);
@@ -259,13 +259,14 @@ impl Render for GhostexGpuiApp {
             let (strip, panel) = side_panel.unzip();
             let expanded = panel.is_some() && self.web_side_panel_expanded();
             column
-                .child(self.web_workarea_split_row("header", header, strip, false, cx))
+                .child(self.web_workarea_split_row("header", header, strip, false, window, cx))
                 .child(
                     self.web_workarea_split_row(
                         "body",
                         chat.into_any_element(),
                         panel,
                         expanded,
+                        window,
                         cx,
                     )
                     .flex_1()

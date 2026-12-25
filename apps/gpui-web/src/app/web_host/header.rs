@@ -64,7 +64,12 @@ impl GhostexGpuiApp {
         })
     }
 
-    pub(crate) fn render_workarea_header(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_workarea_header(
+        &self,
+        window: &gpui::Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let compact = self.web_header_compact(window);
         h_flex()
             .id("ghostex-gpui-workarea-header")
             .h(px(WORKAREA_HEADER_HEIGHT))
@@ -90,13 +95,13 @@ impl GhostexGpuiApp {
                     bounds.bottom().as_f32(),
                 );
             })
-            .child(self.render_web_breadcrumb(cx))
+            .child(self.render_web_breadcrumb(compact, cx))
             .child(
                 h_flex()
                     .flex_shrink_0()
                     .h(px(TITLEBAR_CONTROL_HEIGHT))
                     .items_center()
-                    .child(self.render_web_git_button(cx))
+                    .child(self.render_web_git_button(compact, cx))
                     .child(
                         h_flex()
                             .flex_shrink_0()
@@ -106,7 +111,7 @@ impl GhostexGpuiApp {
                             .ml(px(6.0))
                             // Approvals put aside with Escape or Close, as on the desktop
                             // (notice_modal_host.rs).
-                            .children(self.render_approvals_waiting_pill(false, cx))
+                            .children(self.render_approvals_waiting_pill(compact, cx))
                             .children(self.render_web_work_button(cx))
                             .children(self.render_web_session_details_button(cx))
                             .child(self.render_web_header_more_button(cx))
@@ -121,7 +126,7 @@ impl GhostexGpuiApp {
 
     /// The arrows and the project / session breadcrumb, at the desktop's sizes and colours
     /// (`render/workarea_header/breadcrumb.rs`).
-    fn render_web_breadcrumb(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_web_breadcrumb(&self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
         let titles = self.open_session_titles();
         // The chat's where pill names the project already.
         let pill_names_project = self.web_visible_session().is_some_and(|session| {
@@ -139,7 +144,7 @@ impl GhostexGpuiApp {
             .items_center()
             .child(self.render_titlebar_navigation_history_buttons(cx))
             .when_some(titles, |row, (project, session)| {
-                let show_project = !project.is_empty() && !pill_names_project;
+                let show_project = !compact && !project.is_empty() && !pill_names_project;
                 row.child(
                     h_flex()
                         .h(px(TITLEBAR_CONTROL_HEIGHT))
@@ -398,7 +403,7 @@ impl GhostexGpuiApp {
     /// action_buttons.rs): both halves open the Git menu (`CDXC:Git 2026-09-20`). It shows the
     /// desktop pill's summary of the active project's Git state (render/workarea_header/git_summary.rs):
     /// the same numbers, arrows and tooltip, the icon left out while an arrow shows, and "Commit" with nothing to show.
-    fn render_web_git_button(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_web_git_button(&self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
         let recorded = self.web_host.git_button_bounds.clone();
         let summary = self.workarea_header_git_summary();
         let open = self.web_host.git_menu_open;
@@ -425,10 +430,10 @@ impl GhostexGpuiApp {
                 half.bg(titlebar_split_button_hover_color())
                     .text_color(titlebar_split_button_hover_text_color())
             })
-            .when(!summary.shows_arrows(), |half| {
+            .when(compact || !summary.shows_arrows(), |half| {
                 half.child(header_icon(TITLEBAR_ICON_GIT_COMMIT, color))
             })
-            .map(|half| match summary.render() {
+            .when(!compact, |half| match summary.render() {
                 Some(rich) => half.child(rich),
                 None => half.child("Commit"),
             })

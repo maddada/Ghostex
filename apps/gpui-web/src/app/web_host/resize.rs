@@ -8,7 +8,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
     relative,
 };
-use gpui_component::{ElementExt as _, h_flex};
+use gpui_component::h_flex;
 
 use crate::GhostexGpuiApp;
 use crate::app::consts::*;
@@ -31,8 +31,6 @@ pub(crate) struct WebResize {
     hovered: Option<WebRail>,
     /// The chat column's share of the work area while the side panel is open.
     split_ratio: f32,
-    /// How wide the split row was last painted.
-    split_width: std::rc::Rc<std::cell::Cell<f32>>,
 }
 
 impl WebResize {
@@ -41,7 +39,6 @@ impl WebResize {
             dragging: None,
             hovered: None,
             split_ratio: saved_number(SPLIT_RATIO_KEY).unwrap_or(WORKAREA_SPLIT_DEFAULT_RATIO),
-            split_width: std::rc::Rc::default(),
         }
     }
 }
@@ -70,16 +67,49 @@ fn save_number(key: &str, value: f32) {
 }
 
 impl GhostexGpuiApp {
-    fn web_split_ratio(&self) -> f32 {
-        match self.web_resize.split_width.get() {
-            width if width > 0.0 => {
-                workarea_split_ratio_for_span(self.web_resize.split_ratio, width)
-            }
-            _ => self.web_resize.split_ratio,
-        }
+    /// The width inside the work area's card, less the side panel's divider while that is open.
+    fn web_workarea_span(&self, window: &Window) -> f32 {
+        let sidebar = if self.sidebar_collapsed {
+            0.0
+        } else {
+            self.sidebar_width + SIDEBAR_DIVIDER_WIDTH
+        };
+        let divider = if self.web_side_panel_open() {
+            WORKSPACE_SPLIT_HANDLE_THICKNESS
+        } else {
+            0.0
+        };
+        (window.bounds().size.width.as_f32()
+            - self.sidebar_rail_width()
+            - sidebar
+            - self.work_area_frame_left_gutter(!self.sidebar_collapsed)
+            - WORK_AREA_FRAME_MARGIN
+            - 2.0 * WORK_AREA_FRAME_BORDER
+            - divider)
+            .max(1.0)
     }
 
-    fn web_start_resize(&mut self, rail: WebRail, event: &MouseDownEvent, cx: &mut Context<Self>) {
+    fn web_split_ratio(&self, window: &Window) -> f32 {
+        workarea_split_ratio_for_span(self.web_resize.split_ratio, self.web_workarea_span(window))
+    }
+
+    /// Whether the header is narrow enough to drop its labels (`workarea_header_compact`).
+    pub(crate) fn web_header_compact(&self, window: &Window) -> bool {
+        let share = if self.web_side_panel_open() {
+            self.web_split_ratio(window)
+        } else {
+            1.0
+        };
+        self.web_workarea_span(window) * share < WORKAREA_HEADER_COMPACT_WIDTH
+    }
+
+    fn web_start_resize(
+        &mut self,
+        rail: WebRail,
+        event: &MouseDownEvent,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         if event.click_count > 1 {
             // A double click puts the desktop's width back.
             match rail {
@@ -91,7 +121,7 @@ impl GhostexGpuiApp {
         }
         let from = match rail {
             WebRail::Sidebar => self.sidebar_width,
-            WebRail::SidePanel => self.web_split_ratio(),
+            WebRail::SidePanel => self.web_split_ratio(window),
         };
         self.web_resize.dragging = Some((rail, event.position.x.as_f32(), from));
         cx.notify();
@@ -125,7 +155,7 @@ impl GhostexGpuiApp {
                     clamp_sidebar_width(from + x - start, SIDEBAR_MAX_WIDTH.min(room));
             }
             WebRail::SidePanel => {
-                let width = self.web_resize.split_width.get().max(1.0);
+                let width = self.web_workarea_span(window);
                 self.web_resize.split_ratio =
                     workarea_split_ratio_for_span(from + (x - start) / width, width);
             }
@@ -193,7 +223,7 @@ impl GhostexGpuiApp {
                 cx.listener(move |app, event: &MouseDownEvent, window, cx| {
                     window.prevent_default();
                     cx.stop_propagation();
-                    app.web_start_resize(rail, event, cx);
+                    app.web_start_resize(rail, event, window, cx);
                 }),
             )
             .when(shown, |strip| {
@@ -240,6 +270,7 @@ impl GhostexGpuiApp {
         leading: AnyElement,
         trailing: Option<AnyElement>,
         expanded: bool,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let row = h_flex().w_full().min_w_0().items_stretch();
@@ -249,8 +280,7 @@ impl GhostexGpuiApp {
         if expanded {
             return row.child(div().flex_1().min_w_0().child(trailing));
         }
-        let ratio = self.web_split_ratio();
-        let painted = self.web_resize.split_width.clone();
+        let ratio = self.web_split_ratio(window);
         row.child(
             div()
                 .flex_grow(ratio)
@@ -283,8 +313,5 @@ impl GhostexGpuiApp {
                 .overflow_hidden()
                 .child(trailing),
         )
-        .on_prepaint(move |bounds, _, _| {
-            painted.set((bounds.size.width.as_f32() - WORKSPACE_SPLIT_HANDLE_THICKNESS).max(0.0));
-        })
     }
 }
