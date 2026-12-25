@@ -9,6 +9,7 @@
 //! sends an incoming pair/mesh message, or answers any forwarded request.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -18,6 +19,9 @@ const COOLDOWN_SECS: &[u64] = &[5, 10, 20, 40, 60, 120];
 const STALE_FAILURE_TTL: Duration = Duration::from_secs(10 * 60);
 /// Keep the recovery-epoch map bounded if many transient server ids are seen.
 const MAX_IDLE_ENTRIES: usize = 256;
+/// Global monotonic recovery epoch so idle-map eviction never resets an epoch back to a value
+/// previously observed by a poller or in-flight attempt.
+static NEXT_RECOVERY_EPOCH: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Default)]
 struct PeerReachability {
@@ -74,10 +78,14 @@ pub(crate) fn recovery_epoch(server_id: &str) -> u64 {
 
 /// Records a transport-level unreachable failure for `server_id` and returns the active cooldown.
 ///
+/// Ignores stale failures whose `started_epoch` has already been superseded by a newer recovery
+/// (`record_success`) so an in-flight failure from an old connection cannot put a freshly
+/// recovered peer back into cooldown.
+///
 /// Concurrent in-flight failures that land while a cooldown is already active do not double-step
 /// the backoff ladder; the next step escalates only after the current cooldown window expires and
 /// a subsequent probe fails again.
-pub(crate) fn record_transport_failure(server_id: &str) -> Duration {
+pub(crate) fn record_transport_failure(server_id: &str, started_epoch: u64) -> Duration {
     if server_id.is_empty() {
         return Duration::ZERO;
     }
@@ -90,6 +98,9 @@ pub(crate) fn record_transport_failure(server_id: &str) -> Duration {
                 entry.cooldown_until = None;
             }
         }
+    }
+    if map.get(server_id).map_or(0, |entry| entry.recovery_epoch) != started_epoch {
+        return Duration::ZERO;
     }
     let entry = map.entry(server_id.to_string()).or_default();
     if let Some(until) = entry.cooldown_until {
@@ -105,19 +116,22 @@ pub(crate) fn record_transport_failure(server_id: &str) -> Duration {
     cooldown
 }
 
-/// Clears any offline cooldown for `server_id` immediately (0 ms recovery).
-pub(crate) fn record_success(server_id: &str) {
+/// Clears any offline cooldown for `server_id` immediately (0 ms recovery) and returns the new
+/// monotonic `recovery_epoch`.
+pub(crate) fn record_success(server_id: &str) -> u64 {
     if server_id.is_empty() {
-        return;
+        return 0;
     }
     let mut map = state();
+    let epoch = NEXT_RECOVERY_EPOCH.fetch_add(1, Ordering::Relaxed);
     let entry = map.entry(server_id.to_string()).or_default();
     entry.consecutive_failures = 0;
     entry.cooldown_until = None;
-    entry.recovery_epoch = entry.recovery_epoch.saturating_add(1);
+    entry.recovery_epoch = epoch;
     if map.len() > MAX_IDLE_ENTRIES {
         map.retain(|id, peer| id == server_id || peer.cooldown_until.is_some());
     }
+    epoch
 }
 
 /// Whether a relayed endpoint is a background read/poll call that should fast-fail with

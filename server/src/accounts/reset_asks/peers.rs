@@ -4,7 +4,7 @@
 //! CDXC:AgentProviders 2026-12-24 WHY:
 //! A computer never uses a reset because another one says the user agreed: it only stays quiet, and leaves the reset alone when the answer there was to let it expire. The computer that got the yes uses the reset, so a Claude grant that holds several is not spent once per computer.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -18,11 +18,11 @@ pub(crate) const READ_ENDPOINT: &str = "/api/readResetAsks";
 /// A computer that does not answer in this long is left out of this pass.
 const ANSWER_WITHIN: Duration = Duration::from_secs(5);
 /// Remember peers running an older Ghostex (404 / unsupported) for this long (or until they
-/// disconnect and reconnect) so periodic polls do not repeat 404s.
+/// disconnect, reconnect, or recover) so periodic polls do not repeat 404s.
 const OLDER_PEER_CACHE_TTL: Duration = Duration::from_secs(30 * 60);
 
-fn older_peers() -> MutexGuard<'static, HashMap<String, Instant>> {
-    static OLDER: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
+fn older_peers() -> MutexGuard<'static, HashMap<String, (Instant, u64)>> {
+    static OLDER: OnceLock<Mutex<HashMap<String, (Instant, u64)>>> = OnceLock::new();
     OLDER
         .get_or_init(Mutex::default)
         .lock()
@@ -80,7 +80,8 @@ async fn read_one(state: Arc<AppState>, server_id: String) -> Vec<PeerAsk> {
             answer
         }
         Ok(Err(error)) if is_older(&error) => {
-            older_peers().insert(server_id, Instant::now());
+            let epoch = crate::connected_computers::reachability::recovery_epoch(&server_id);
+            older_peers().insert(server_id, (Instant::now(), epoch));
             return Vec::new();
         }
         _ => return Vec::new(),
@@ -101,21 +102,31 @@ async fn read_one(state: Arc<AppState>, server_id: String) -> Vec<PeerAsk> {
 /// What every connected computer asked. One that is away, off or older says nothing.
 pub(in crate::accounts) async fn read_peers(state: &Arc<AppState>) -> Vec<PeerAsk> {
     let computers = crate::connected_computers::list();
+    let current_epochs: HashMap<&str, u64> = computers
+        .iter()
+        .map(|computer| {
+            (
+                computer.server_id.as_str(),
+                crate::connected_computers::reachability::recovery_epoch(&computer.server_id),
+            )
+        })
+        .collect();
     let now = Instant::now();
-    {
+    let skip_older: HashSet<String> = {
         let mut older = older_peers();
-        older.retain(|server_id, cached_at| {
+        older.retain(|server_id, (cached_at, cached_epoch)| {
             now.saturating_duration_since(*cached_at) < OLDER_PEER_CACHE_TTL
-                && computers.iter().any(|c| &c.server_id == server_id)
+                && current_epochs.get(server_id.as_str()) == Some(cached_epoch)
         });
-    }
+        older.keys().cloned().collect()
+    };
     let mut reads = tokio::task::JoinSet::new();
     for computer in computers {
         if computer.server_id != state.metadata.server_id
             && computer.agent_access
             && computer.waiting_message().is_none()
             && !crate::connected_computers::reachability::in_cooldown(&computer.server_id)
-            && !older_peers().contains_key(&computer.server_id)
+            && !skip_older.contains(&computer.server_id)
         {
             reads.spawn(read_one(state.clone(), computer.server_id));
         }

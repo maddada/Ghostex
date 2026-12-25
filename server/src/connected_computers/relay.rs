@@ -336,6 +336,9 @@ pub(crate) async fn relay(
             format!("Agents can't use {forwarded} on another computer."),
         );
     }
+    // Capture the peer's recovery epoch before looking up its current direct registration so a
+    // late failure against a superseded tunnel cannot reopen cooldown after a fresh registration.
+    let started_epoch = super::reachability::recovery_epoch(server_id);
     let direct = registry::find(server_id);
     let pair = registry::approved_links()
         .into_iter()
@@ -685,6 +688,13 @@ pub(crate) async fn relay(
             crate::remote_access::server_link_dialer::renew_early(&call.server_id);
         }
         match &result {
+            Ok((401, _, _)) if fallback_pair => {
+                // Any HTTP reply proves the peer is reachable, and 401 fails before execution
+                // (e.g. a restarted remote gxserver wiped in-memory grants), so falling back to
+                // pair-route is safe even for writes.
+                super::reachability::record_success(&call.server_id);
+                return finish_pair(&call, &bytes, subworker_opener.as_ref(), lead_send_note);
+            }
             Ok(_) => {
                 // Any HTTP reply (including 4xx/5xx) proves the peer is reachable.
                 super::reachability::record_success(&call.server_id);
@@ -695,26 +705,55 @@ pub(crate) async fn relay(
                     // cannot double-deliver even a write.
                     return finish_pair(&call, &bytes, subworker_opener.as_ref(), lead_send_note);
                 }
-                super::reachability::record_transport_failure(&call.server_id);
+                super::reachability::record_transport_failure(&call.server_id, started_epoch);
             }
             Err(_) => {}
         }
-        if let Ok((status, _, body)) = &result {
-            note_subworker(subworker_opener.as_ref(), &call, *status, body);
-        }
-        let failure = call.finish_forward(&blocking_name, &result);
-        if let (Ok((status, _, _)), Some(((sid, pid, sess_id), paths, caller))) =
-            (&result, lead_send_note)
-        {
-            if (200..300).contains(status) {
-                if let Ok(db) = crate::storage::open_gxserver_database(&paths) {
-                    crate::agents::lead_links::note_remote_lead_send(
-                        &db, &caller, &sid, &pid, &sess_id,
-                    );
+        match result {
+            Ok(reply) => {
+                // Apply the same snapshot privacy stripping (private sessionNote and credentials
+                // in gitRemoteOriginUrl) regardless of whether direct or pair-route carried it.
+                let reply = match super::link_reply::for_the_other_computer(&call.forwarded, reply)
+                {
+                    Ok(cleaned) => cleaned,
+                    Err(error) => {
+                        let message = error.to_string();
+                        call.finish(
+                            StatusCode::BAD_GATEWAY.as_u16(),
+                            "remoteError",
+                            Some("computerUnreachable"),
+                            Some(message.clone()),
+                            None,
+                        );
+                        return Ok(Err(message));
+                    }
+                };
+                let (status, _, body) = &reply;
+                note_subworker(subworker_opener.as_ref(), &call, *status, body);
+                let error = relay_watch::remote_error_message(*status, body);
+                call.finish(
+                    *status,
+                    if error.is_none() { "ok" } else { "remoteError" },
+                    error.as_ref().map(|_| "remoteError"),
+                    error,
+                    relay_watch::created_session(&call.forwarded, &call.server_id, *status, body),
+                );
+                if let Some(((sid, pid, sess_id), paths, caller)) = lead_send_note {
+                    if (200..300).contains(status) {
+                        if let Ok(db) = crate::storage::open_gxserver_database(&paths) {
+                            crate::agents::lead_links::note_remote_lead_send(
+                                &db, &caller, &sid, &pid, &sess_id,
+                            );
+                        }
+                    }
                 }
+                Ok(Ok(reply))
+            }
+            Err(error) => {
+                let failure = call.finish_forward(&blocking_name, &Err(error));
+                Ok(Err(failure.unwrap_or_default()))
             }
         }
-        Ok(result.map_err(|_| failure.unwrap_or_default()))
     })
     .await;
     match outcome {

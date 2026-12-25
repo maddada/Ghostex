@@ -135,6 +135,7 @@ impl ConnectedComputer {
             "name": self.name,
             "direction": self.direction.as_str(),
             "agentAccess": self.agent_access,
+            "recoveryEpoch": super::reachability::recovery_epoch(&self.server_id),
         });
         if let Some(platform) = &self.platform {
             view["platform"] = json!(platform);

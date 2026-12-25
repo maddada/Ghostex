@@ -990,12 +990,15 @@ pub(super) async fn route_sessions_http(
                         } else {
                             cached.snapshot(false)
                         };
-                        let filtered = filter_cached_snapshot_for_sessions(&base, keys, slim);
-                        let mut result = json!({ "snapshot": filtered });
-                        if slim {
-                            slim_payloads::slim_presentation_snapshot(&mut result, true, false);
+                        if let Some(filtered) =
+                            filter_cached_snapshot_for_sessions(&base, keys, slim)
+                        {
+                            let mut result = json!({ "snapshot": filtered });
+                            if slim {
+                                slim_payloads::slim_presentation_snapshot(&mut result, true, false);
+                            }
+                            return Ok(SnapshotHttpResponse::Owned(result));
                         }
-                        return Ok(SnapshotHttpResponse::Owned(result));
                     }
                 }
                 let if_revision = params
@@ -2120,18 +2123,21 @@ fn caller_session(caller: &crate::security::Principal) -> Option<(&str, &str)> {
 /// Serves an `onlySessions` (`sessionsOnly: false`) request by filtering a warm cached full
 /// presentation snapshot instead of rebuilding every project and base64 icon from SQLite.
 /// Keeps the cached snapshot's session order and filters `groups[*].sessionIds` when `!slim`.
+/// Returns `None` if any requested `(projectId, sessionId)` key is absent from the full cache
+/// (for example, an older stopped session beyond `select_presentation_sessions`'s per-project
+/// cap) so the caller falls back to the keyed SQLite read.
 fn filter_cached_snapshot_for_sessions(
     base: &Value,
     keys: &[(String, String)],
     slim: bool,
-) -> Value {
-    let Some(root) = base.as_object() else {
-        return base.clone();
-    };
+) -> Option<Value> {
+    let root = base.as_object()?;
     let wanted: std::collections::HashSet<(&str, &str)> = keys
         .iter()
         .map(|(project_id, session_id)| (project_id.as_str(), session_id.as_str()))
         .collect();
+    let mut matched: std::collections::HashSet<(&str, &str)> =
+        std::collections::HashSet::with_capacity(wanted.len());
     let mut kept_sessions = Vec::with_capacity(keys.len());
     let mut kept_by_project: std::collections::HashMap<String, std::collections::HashSet<String>> =
         std::collections::HashMap::new();
@@ -2144,6 +2150,7 @@ fn filter_cached_snapshot_for_sessions(
                 continue;
             };
             if wanted.contains(&(project_id, session_id)) {
+                matched.insert((project_id, session_id));
                 if !slim {
                     kept_by_project
                         .entry(project_id.to_string())
@@ -2153,6 +2160,9 @@ fn filter_cached_snapshot_for_sessions(
                 kept_sessions.push(session.clone());
             }
         }
+    }
+    if matched.len() < wanted.len() {
+        return None;
     }
     let mut kept_sessions = Some(kept_sessions);
     let mut out = serde_json::Map::with_capacity(root.len());
@@ -2196,5 +2206,5 @@ fn filter_cached_snapshot_for_sessions(
         }
         out.insert(key.clone(), value.clone());
     }
-    Value::Object(out)
+    Some(Value::Object(out))
 }

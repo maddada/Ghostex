@@ -172,6 +172,7 @@ fn tick_remote(state: &AppState, shared: &Mutex<RemoteLeadMemory>) -> Vec<Remote
         {
             continue;
         }
+        let started_epoch = current_epoch;
         // Only these workers (`onlySessions`); an older gxserver sends its whole snapshot.
         let only_sessions: Vec<Value> = server_links
             .iter()
@@ -195,10 +196,9 @@ fn tick_remote(state: &AppState, shared: &Mutex<RemoteLeadMemory>) -> Vec<Remote
             memory
                 .server_retry_at
                 .insert(server_id.clone(), now_ms() + backoff.as_millis() as i64);
-            memory.server_recovery_epoch.insert(
-                server_id.clone(),
-                crate::connected_computers::reachability::recovery_epoch(&server_id),
-            );
+            memory
+                .server_recovery_epoch
+                .insert(server_id.clone(), started_epoch);
             continue;
         };
         crate::connected_computers::reachability::record_success(&server_id);

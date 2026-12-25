@@ -54,6 +54,7 @@ pub(super) struct Link {
     last_snapshot: Option<std::time::Instant>,
     consecutive_failures: u32,
     next_poll_at: Option<std::time::Instant>,
+    recovery_epoch: Option<u64>,
     was_focused: bool,
     probe_now: bool,
 }
@@ -110,6 +111,7 @@ fn links(answer: &Value, saved: &Value) -> BTreeMap<String, Link> {
                     last_snapshot: None,
                     consecutive_failures: 0,
                     next_poll_at: None,
+                    recovery_epoch: v["recoveryEpoch"].as_u64(),
                     was_focused: false,
                     probe_now: false,
                 },
@@ -268,11 +270,12 @@ impl GhostexGpuiApp {
                     row.revision = old.revision;
                     row.last_snapshot = old.last_snapshot;
                     if old.registered && row.registered && old.direction == row.direction {
-                        // Reset backoff immediately when the user focuses/selects this computer.
-                        if row.was_focused
-                            && !old.was_focused
-                            && (old.consecutive_failures > 0 || old.next_poll_at.is_some())
-                        {
+                        let recovered = row.recovery_epoch.is_some()
+                            && old.recovery_epoch != row.recovery_epoch;
+                        let in_backoff = old.consecutive_failures > 0 || old.next_poll_at.is_some();
+                        // Reset backoff immediately when the user focuses/selects this computer or
+                        // when gxserver reports a peer recovery epoch advance.
+                        if in_backoff && ((row.was_focused && !old.was_focused) || recovered) {
                             row.probe_now = true;
                         } else {
                             row.consecutive_failures = old.consecutive_failures;
@@ -349,6 +352,12 @@ impl GhostexGpuiApp {
             self.gx_store.remote.reading_links.remove(&id);
             return;
         };
+        let started_epoch = self
+            .gx_store
+            .remote
+            .links
+            .get(&id)
+            .and_then(|row| row.recovery_epoch);
         let params = if probe {
             json!({ "probe": true })
         } else {
@@ -368,7 +377,23 @@ impl GhostexGpuiApp {
             });
             let _ = this.update(cx, |app, cx| {
                 app.gx_store.remote.reading_links.remove(&id);
-                app.apply_link(&id, snapshot, cx);
+                let recovered_in_flight = snapshot.is_none()
+                    && app.gx_store.remote.links.get(&id).is_some_and(|row| {
+                        row.allowed
+                            && row.registered
+                            && (row.probe_now
+                                || (row.recovery_epoch.is_some()
+                                    && row.recovery_epoch != started_epoch))
+                    });
+                app.apply_link(&id, snapshot, recovered_in_flight, cx);
+                if recovered_in_flight {
+                    if let Some(row) = app.gx_store.remote.links.get_mut(&id) {
+                        row.probe_now = false;
+                    }
+                    if app.gx_store.remote.reading_links.insert(id.clone()) {
+                        app.spawn_link_poll(id, true, cx);
+                    }
+                }
             });
         })
         .detach();
@@ -419,7 +444,7 @@ impl GhostexGpuiApp {
             .and_then(|row| row.last_snapshot)
             .is_none_or(|at| at < started)
         {
-            self.apply_link(id, None, cx);
+            self.apply_link(id, None, false, cx);
         }
     }
 
@@ -427,6 +452,7 @@ impl GhostexGpuiApp {
         &mut self,
         id: &str,
         snapshot: Option<PresentationSnapshot>,
+        recovered_in_flight: bool,
         cx: &mut gpui::Context<Self>,
     ) {
         let Some(row) = self
@@ -460,6 +486,9 @@ impl GhostexGpuiApp {
                 server_id: server(id).unwrap_or_default().to_owned(),
                 snapshot: Box::new(snapshot),
             });
+        } else if recovered_in_flight {
+            row.consecutive_failures = 0;
+            row.next_poll_at = None;
         } else {
             let now = std::time::Instant::now();
             if row.next_poll_at.is_none_or(|at| now >= at) {

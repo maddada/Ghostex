@@ -458,15 +458,16 @@ impl GhostexGpuiApp {
     ) -> bool {
         // The one-list sidebar has no other machine to switch to (gx-core
         // `sidebar_view/merged.rs`): a reveal, a notification or a link to another machine's
-        // session finds it in this list.
+        // session finds it in this list. Reset any offline link backoff before returning so
+        // reopening a linked session in merged mode still triggers an immediate probe.
         if let SidebarUiIntent::SelectMachine { machine_id } = &intent {
+            let selected = machine_id.clone();
+            self.reset_link_backoff(&selected, cx);
             if machine_id != ghostex_gx_core::LOCAL_MACHINE_ID
                 && self.gx_store.sidebar_list.last_inputs.host.merge_machines
             {
                 return false;
             }
-            let selected = machine_id.clone();
-            self.reset_link_backoff(&selected, cx);
         }
         // A machine switch first remembers the session it leaves (machine_switch.rs).
         self.gx_store_remember_machine_switch_session(&intent, cx);

@@ -121,10 +121,10 @@ async fn ask_all(state: &Arc<AppState>) {
 }
 
 /// Asks one computer unless it said something in the last few seconds.
+///
+/// Called from the pre-start admission gate (`start.rs::relay_refusal`), so it probes even during
+/// background read cooldown to avoid stale or missing readings blocking or bypassing start rules.
 pub(super) async fn ask_if_old(state: &Arc<AppState>, server_id: &str) {
-    if crate::connected_computers::reachability::in_cooldown(server_id) {
-        return;
-    }
     let fresh = heard()
         .get(server_id)
         .is_some_and(|heard| now_ms() - heard.at < ASK_AGAIN_AFTER_MS);
@@ -134,7 +134,7 @@ pub(super) async fn ask_if_old(state: &Arc<AppState>, server_id: &str) {
             state.clone(),
             server_id.to_string(),
             name.unwrap_or_default(),
-            false,
+            true,
         )
         .await;
     }

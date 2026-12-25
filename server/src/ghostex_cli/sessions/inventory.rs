@@ -104,14 +104,13 @@ pub fn fetch_live_gxserver_session_list_with_caller(
     // `slim`: rows without the texts this list never reads (CDXC:StateSync 2026-12-08 in
     // server/route_http/slim_payloads.rs); an older gxserver ignores it.
     let sessions_params = json!({ "includeStopped": include_stopped, "slim": true });
-    // Parallelize the independent metadata reads over reusable HTTP/relay targets so remote
-    // `ghostex sessions --computer` pays 1 RTT instead of 2–3 sequential RTTs. Ephemeral
-    // per-call SSH/tailcat tunnel plans stay sequential so they never race on tunnel startup.
-    let (projects_response, recent_projects_response, sessions_response) = if target
-        .forward_plan
-        .is_none()
-        && target.tailcat_plan.is_none()
-    {
+    // Reuse the resolved target and parallelize independent metadata reads for reusable
+    // HTTP/relay targets so remote `ghostex sessions --computer` pays 1 RTT instead of 2–3
+    // sequential RTTs. Ephemeral per-call SSH/tailcat tunnel plans resolve a fresh target for
+    // each subsequent RPC so a previous `TunnelGuard`'s 500 ms idle-kill timer cannot kill an
+    // active tunnel out from under the next call.
+    let reuse_target = target.forward_plan.is_none() && target.tailcat_plan.is_none();
+    let (projects_response, recent_projects_response, sessions_response) = if reuse_target {
         std::thread::scope(|scope| {
             let projects = scope.spawn(|| {
                 request_gxserver_rpc(&target, "/api/listProjects", &projects_params, flags)
@@ -138,8 +137,7 @@ pub fn fetch_live_gxserver_session_list_with_caller(
     } else {
         let projects = request_gxserver_rpc(&target, "/api/listProjects", &projects_params, flags)?;
         let recent = if need_recent_projects {
-            Some(request_gxserver_rpc(
-                &target,
+            Some(call_gxserver_rpc(
                 "/api/listRecentProjects",
                 &recent_params,
                 flags,
@@ -147,7 +145,7 @@ pub fn fetch_live_gxserver_session_list_with_caller(
         } else {
             None
         };
-        let sessions = request_gxserver_rpc(&target, "/api/listSessions", &sessions_params, flags)?;
+        let sessions = call_gxserver_rpc("/api/listSessions", &sessions_params, flags)?;
         (projects, recent, sessions)
     };
     let caller_session = sessions_response.get("callerSession").and_then(|caller| {
@@ -157,7 +155,7 @@ pub fn fetch_live_gxserver_session_list_with_caller(
             .then(|| (project_id.to_string(), session_id.to_string()))
     });
     let list = cli_session_list_from(
-        &target,
+        reuse_target.then_some(&target),
         flags,
         &projects_response,
         recent_projects_response.as_ref(),
@@ -179,6 +177,7 @@ pub fn fetch_live_gxserver_session_list_with_caller(
 pub fn fetch_selector_candidates(selector: &str, flags: &Flags) -> Option<Vec<Value>> {
     let find_params = json!({ "selector": selector });
     let target = resolve_gxserver_server_target(flags, &find_params).ok()?;
+    let reuse_target = target.forward_plan.is_none() && target.tailcat_plan.is_none();
     let found = request_gxserver_rpc(&target, "/api/findSessions", &find_params, flags).ok()?;
     if found.get("complete") != Some(&Value::Bool(true)) {
         return None;
@@ -187,16 +186,15 @@ pub fn fetch_selector_candidates(selector: &str, flags: &Flags) -> Option<Vec<Va
         .get("sessions")
         .and_then(Value::as_array)
         .filter(|rows| !rows.is_empty())?;
-    let projects_response = request_gxserver_rpc(
-        &target,
-        "/api/listProjects",
-        &json!({ "slim": true }),
-        flags,
-    )
-    .ok()?;
+    let projects_params = json!({ "slim": true });
+    let projects_response = if reuse_target {
+        request_gxserver_rpc(&target, "/api/listProjects", &projects_params, flags).ok()?
+    } else {
+        call_gxserver_rpc("/api/listProjects", &projects_params, flags).ok()?
+    };
     let sessions_response = json!({ "sessions": rows, "requestId": found.get("requestId") });
     let result = cli_session_list_from(
-        &target,
+        reuse_target.then_some(&target),
         flags,
         &projects_response,
         None,
@@ -211,7 +209,7 @@ pub fn fetch_selector_candidates(selector: &str, flags: &Flags) -> Option<Vec<Va
 /// The CLI session list from gxserver's project and session answers: active projects only,
 /// stopped sessions only when the flags ask for them, the presentation snapshot overlaid.
 fn cli_session_list_from(
-    target: &Target,
+    target: Option<&Target>,
     flags: &Flags,
     projects_response: &Value,
     recent_projects_response: Option<&Value>,
@@ -288,12 +286,16 @@ fn cli_session_list_from(
     // `slim` and, for a summary that sends icons by ref anyway, `iconRefs` (CDXC:StateSync
     // 2026-12-08 in server/route_http/slim_payloads.rs); an older gxserver ignores both and the
     // summary swaps the icons itself (icon_refs.rs).
-    let presentation_response = request_gxserver_rpc(
-        target,
-        "/api/readPresentationSnapshot",
-        &parts.snapshot_params(only_sessions, flags.truthy("iconRefs")),
-        flags,
-    )?;
+    let snapshot_params = parts.snapshot_params(only_sessions, flags.truthy("iconRefs"));
+    let presentation_response = match target {
+        Some(target) => request_gxserver_rpc(
+            target,
+            "/api/readPresentationSnapshot",
+            &snapshot_params,
+            flags,
+        )?,
+        None => call_gxserver_rpc("/api/readPresentationSnapshot", &snapshot_params, flags)?,
+    };
     let snapshot = presentation_response.get("snapshot");
     let snapshot_sessions = snapshot.and_then(|snapshot| snapshot.get("sessions"));
     let presentation_by_session_key = presentation_session_map(snapshot_sessions);

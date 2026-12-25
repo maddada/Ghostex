@@ -26,6 +26,12 @@ use std::{
 const FORWARD_HOST: &str = "127.0.0.1";
 /// Maximum wait for the loopback wake-on-stop self-connect that unblocks `accept_loop`.
 const ACCEPT_WAKE_TIMEOUT: Duration = Duration::from_millis(100);
+/// Bounded kernel poll wait inside `accept_loop` so shutdown always completes even if a wake
+/// self-connect cannot reach the listener, while incoming connections still wake in 0 ms.
+const ACCEPT_POLL_TIMEOUT: Duration = Duration::from_millis(250);
+/// Retry window for wake-on-stop attempts inside `stop_and_wait` before relying on `poll` exit.
+const ACCEPT_WAKE_RETRY_WINDOW: Duration = Duration::from_secs(2);
+const ACCEPT_WAKE_RETRY_STEP: Duration = Duration::from_millis(25);
 const PIPE_BUFFER_BYTES: usize = 32 * 1024;
 /// How long an accepted connection waits for the tailcat client to be listening.
 const CLIENT_READY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -184,8 +190,8 @@ impl Health {
 
 struct Shared {
     shutdown: AtomicBool,
-    /// Set once `accept_loop` has exited and is about to drop the listener.
-    accept_exited: AtomicBool,
+    /// Set once `accept_loop` has dropped its listener and exited.
+    accept_exited: (Mutex<bool>, Condvar),
     /// The owner asked for a fresh client.
     refresh: AtomicBool,
     probe: ForwardProbe,
@@ -197,6 +203,41 @@ struct Shared {
 impl Shared {
     fn stopping(&self) -> bool {
         self.shutdown.load(Ordering::SeqCst)
+    }
+
+    fn is_accept_exited(&self) -> bool {
+        *self
+            .accept_exited
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn mark_accept_exited(&self) {
+        let mut exited = self
+            .accept_exited
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *exited = true;
+        self.accept_exited.1.notify_all();
+    }
+
+    fn wait_accept_exited(&self, timeout: Duration) -> bool {
+        let exited = self
+            .accept_exited
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if *exited {
+            return true;
+        }
+        let (exited, _) = self
+            .accept_exited
+            .1
+            .wait_timeout(exited, timeout)
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *exited
     }
 
     fn client_state(&self) -> std::sync::MutexGuard<'_, ClientState> {
@@ -236,12 +277,13 @@ impl TailcatForward {
         events: ForwardEventSink,
     ) -> std::io::Result<Self> {
         let local_addr = listener.local_addr()?;
-        // Blocking `accept()` avoids polling latency on fresh connections; `stop()` wakes it
-        // immediately with a loopback self-connect.
-        listener.set_nonblocking(false)?;
+        // Non-blocking `accept()` backed by `poll`/`WSAPoll` wakes in 0 ms on fresh connections
+        // and guarantees shutdown completes within `ACCEPT_POLL_TIMEOUT` even if a loopback wake
+        // self-connect fails.
+        listener.set_nonblocking(true)?;
         let shared = Arc::new(Shared {
             shutdown: AtomicBool::new(false),
-            accept_exited: AtomicBool::new(false),
+            accept_exited: (Mutex::new(false), Condvar::new()),
             refresh: AtomicBool::new(false),
             probe: spec.probe,
             connections: Mutex::new(HashMap::new()),
@@ -300,10 +342,25 @@ impl TailcatForward {
         refresh_idle_client_shared(&self.shared)
     }
 
+    fn wake_accept_once(&self) {
+        if self.shared.is_accept_exited() {
+            return;
+        }
+        let (addrs, count) = wake_addrs(self.local_addr);
+        for addr in &addrs[..count] {
+            if self.shared.is_accept_exited() {
+                return;
+            }
+            if crate::loopback_connect::connect_timeout(addr, ACCEPT_WAKE_TIMEOUT).is_ok() {
+                return;
+            }
+        }
+    }
+
     /// Ends the link: its tailcat client and every connection it carries. Returns at once; the
-    /// blocking accept loop is woken immediately to release the listener.
+    /// accept loop is woken immediately to release the listener.
     pub fn stop(&self) {
-        let already_stopping = self.shared.shutdown.swap(true, Ordering::SeqCst);
+        self.shared.shutdown.store(true, Ordering::SeqCst);
         /*
         The tailcat client is killed here, synchronously: it does not exit by itself while its
         tunnel link stays up, and when `stop` runs during process exit the supervisor thread never
@@ -320,17 +377,18 @@ impl TailcatForward {
                 let _ = connection.upstream.shutdown(Shutdown::Both);
             }
         }
-        // Wake the blocking `accept()` immediately so the listener closes without polling delay.
-        if !already_stopping && !self.shared.accept_exited.load(Ordering::SeqCst) {
-            let wake = wake_addr(self.local_addr);
-            let _ = crate::loopback_connect::connect_timeout(&wake, ACCEPT_WAKE_TIMEOUT);
-        }
+        // Wake `accept_loop` immediately even on repeated `stop()` calls while it is still alive.
+        self.wake_accept_once();
     }
 
     /// [`TailcatForward::stop`], then waits for the listener to be released and the client reaped,
     /// so an immediate restart can bind the same port.
     pub fn stop_and_wait(mut self) {
         self.stop();
+        let deadline = Instant::now() + ACCEPT_WAKE_RETRY_WINDOW;
+        while !self.shared.wait_accept_exited(ACCEPT_WAKE_RETRY_STEP) && Instant::now() < deadline {
+            self.wake_accept_once();
+        }
         if let Some(thread) = self.accept_thread.take() {
             let _ = thread.join();
         }
@@ -996,19 +1054,86 @@ fn wait_for_client_timeout(shared: &Shared, timeout: Duration) -> Option<u16> {
     }
 }
 
-fn wake_addr(bound: SocketAddr) -> SocketAddr {
+fn wake_addrs(bound: SocketAddr) -> ([SocketAddr; 2], usize) {
     match bound.ip() {
-        IpAddr::V4(ip) if ip.is_unspecified() => {
-            SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), bound.port())
-        }
-        IpAddr::V6(ip) if ip.is_unspecified() => {
-            SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), bound.port())
-        }
-        _ => bound,
+        IpAddr::V4(ip) if ip.is_unspecified() => (
+            [
+                SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), bound.port()),
+                bound,
+            ],
+            1,
+        ),
+        IpAddr::V6(ip) if ip.is_unspecified() => (
+            [
+                SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), bound.port()),
+                SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), bound.port()),
+            ],
+            2,
+        ),
+        _ => ([bound, bound], 1),
     }
 }
 
+#[cfg(unix)]
+fn wait_listener_readable(listener: &TcpListener, timeout: Duration) -> std::io::Result<bool> {
+    use std::os::unix::io::AsRawFd;
+    let timeout_ms = timeout.as_millis().min(libc::c_int::MAX as u128) as libc::c_int;
+    let mut pfd = libc::pollfd {
+        fd: listener.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // SAFETY: `pfd` points to one initialized `pollfd` for `listener`'s live file descriptor.
+    let ready = unsafe { libc::poll(&mut pfd, 1, timeout_ms) };
+    if ready < 0 {
+        let error = std::io::Error::last_os_error();
+        if error.kind() == std::io::ErrorKind::Interrupted {
+            return Ok(false);
+        }
+        return Err(error);
+    }
+    Ok(ready > 0)
+}
+
+#[cfg(windows)]
+fn wait_listener_readable(listener: &TcpListener, timeout: Duration) -> std::io::Result<bool> {
+    use std::os::windows::io::AsRawSocket;
+    use windows_sys::Win32::Networking::WinSock::{
+        WSAGetLastError, WSAPoll, POLLRDNORM, SOCKET, SOCKET_ERROR, WSAPOLLFD,
+    };
+    let timeout_ms = timeout.as_millis().min(i32::MAX as u128) as i32;
+    let mut pfd = WSAPOLLFD {
+        fd: listener.as_raw_socket() as SOCKET,
+        events: POLLRDNORM,
+        revents: 0,
+    };
+    // SAFETY: `pfd` points to one initialized `WSAPOLLFD` for `listener`'s live socket.
+    let ready = unsafe { WSAPoll(&mut pfd, 1, timeout_ms) };
+    if ready == SOCKET_ERROR {
+        return Err(std::io::Error::from_raw_os_error(unsafe {
+            WSAGetLastError()
+        }));
+    }
+    Ok(ready > 0)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn wait_listener_readable(_listener: &TcpListener, timeout: Duration) -> std::io::Result<bool> {
+    thread::sleep(timeout.min(Duration::from_millis(10)));
+    Ok(false)
+}
+
 fn accept_loop(listener: TcpListener, shared: Arc<Shared>, speaks_first: bool) {
+    struct AcceptExitGuard<'a>(&'a Shared);
+    impl Drop for AcceptExitGuard<'_> {
+        fn drop(&mut self) {
+            self.0.mark_accept_exited();
+        }
+    }
+    // Declared before moving `listener` into the local binding so `listener` is always closed
+    // before `mark_accept_exited` signals `stop_and_wait`, even on panic.
+    let _exit_guard = AcceptExitGuard(&shared);
+    let listener = listener;
     let mut next_id: u64 = 0;
     loop {
         if shared.stopping() {
@@ -1027,12 +1152,15 @@ fn accept_loop(listener: TcpListener, shared: Arc<Shared>, speaks_first: bool) {
             }
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                thread::sleep(Duration::from_millis(1));
+                match wait_listener_readable(&listener, ACCEPT_POLL_TIMEOUT) {
+                    Ok(_) => continue,
+                    Err(_) => break,
+                }
             }
             Err(_) => break,
         }
     }
-    shared.accept_exited.store(true, Ordering::SeqCst);
+    drop(listener);
 }
 
 fn serve_connection(id: u64, stream: TcpStream, shared: Arc<Shared>, speaks_first: bool) {

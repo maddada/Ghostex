@@ -35,13 +35,15 @@ pub struct ConnectedComputer {
 /// Every computer the local gxserver can relay to. An older gxserver without the endpoint has none.
 pub fn connected_computers(local: &Target) -> Vec<ConnectedComputer> {
     let key = (local.base_url.clone(), local.token.clone());
-    let mut cache = connected_computers_cache()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let now = Instant::now();
-    if let Some((cached_at, computers)) = cache.get(&key) {
-        if now.saturating_duration_since(*cached_at) < CONNECTED_COMPUTERS_CACHE_TTL {
-            return computers.clone();
+    {
+        let cache = connected_computers_cache()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let now = Instant::now();
+        if let Some((cached_at, computers)) = cache.get(&key) {
+            if now.saturating_duration_since(*cached_at) < CONNECTED_COMPUTERS_CACHE_TTL {
+                return computers.clone();
+            }
         }
     }
     let Ok(answer) = request_gxserver_rpc(
@@ -76,10 +78,14 @@ pub fn connected_computers(local: &Target) -> Vec<ConnectedComputer> {
             })
         })
         .collect();
+    let now = Instant::now();
+    let mut cache = connected_computers_cache()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     cache.retain(|_, (cached_at, _)| {
         now.saturating_duration_since(*cached_at) < CONNECTED_COMPUTERS_CACHE_TTL
     });
-    cache.insert(key, (Instant::now(), computers.clone()));
+    cache.insert(key, (now, computers.clone()));
     computers
 }
 

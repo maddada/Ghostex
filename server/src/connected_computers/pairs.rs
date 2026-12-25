@@ -1582,11 +1582,19 @@ pub(super) fn exchange_call(
         body: body.to_vec(),
         bytes: true,
     })?;
+    // Validate size locally before opening TLS or classifying failures as peer unreachability.
+    ensure!(
+        request.len() <= ghostex_pair_route::MESSAGE_LIMIT,
+        "Pair message too large"
+    );
     let peer_server_id = pair
         .ends
         .iter()
         .find(|end| *end != &me.public)
         .map(|end| end.server_id.clone());
+    let started_epoch = peer_server_id
+        .as_deref()
+        .map_or(0, super::reachability::recovery_epoch);
     let pair = for_tests_block_direct(pair, me)?;
     let (route, reply) = match ghostex_pair_route::exchange(&pair, me, &request, backup) {
         Ok(result) => {
@@ -1603,9 +1611,13 @@ pub(super) fn exchange_call(
             return access_off_reply(access_off);
         }
         Err(e) => {
-            if e.downcast_ref::<NoAnswer>().is_none() {
+            // Only positively identified transport I/O failures (never `NoAnswer` after reach,
+            // nor local validation / certificate mismatch errors) open offline cooldown.
+            if e.downcast_ref::<NoAnswer>().is_none()
+                && e.chain().any(|cause| cause.is::<std::io::Error>())
+            {
                 if let Some(peer) = peer_server_id.as_deref() {
-                    super::reachability::record_transport_failure(peer);
+                    super::reachability::record_transport_failure(peer, started_epoch);
                 }
             }
             let why = no_answer_message(&e, no_answer);
