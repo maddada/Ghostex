@@ -117,6 +117,12 @@ impl GhostexGpuiApp {
         Some(workspace_key(key))
     }
 
+    /// The shell id of a session that is open in the strip, while the window shows Flow.
+    pub(crate) fn island_shell_session(&self, session: &SessionKey) -> Option<TerminalSessionId> {
+        let id = self.islands.contents.id_of(session);
+        id.filter(|_| self.islands_on()).map(shell_id)
+    }
+
     pub(crate) fn island_agent_icon(&self, shell: TerminalSessionId) -> Option<&'static str> {
         let key = self.islands.contents.key(content_id(shell)?)?;
         let row = self.gx_store.core.presentation().session(key)?;
@@ -326,15 +332,29 @@ impl GhostexGpuiApp {
                 self.gx_store_select_opened_session(&key, cx);
                 self.gx_store_persist_remembered_sessions(cx);
             }
-        } else if self.islands.focused.is_some()
-            && let Some(project) = self.islands_project_in_view(cx)
-            && self.gx_store.core.focus().active_project.as_ref() != Some(&project)
-        {
-            // A page or a view is no session, so the sidebar shows whose it is.
-            self.gx_store_focus_intent(Intent::FocusProject { project }, cx);
+        } else {
+            self.islands_sidebar_shows_whose_page(cx);
         }
         self.navigation_history_sidebar_changed(cx);
         self.islands_hand_over_keyboard();
+    }
+
+    /// A page or a view is no session, so while one has the focus the sidebar shows its project.
+    /// At a start the page has the focus before the projects are there, so this is asked again once
+    /// the strip's project is known (`islands_follow_project`).
+    pub(super) fn islands_sidebar_shows_whose_page(&mut self, cx: &mut Context<Self>) {
+        let on_page = |id| self.islands.contents.key(id).is_none();
+        if self.islands.focused.is_some_and(on_page)
+            && let Some(project) = self.islands_project_in_view(cx)
+            && self.gx_store.core.focus().active_project.as_ref() != Some(&project)
+        {
+            let mut sessions = self.gx_store.core.focus().visible_sessions.clone();
+            sessions.retain(|session| session.project_key() == project);
+            self.gx_store_focus_intent(Intent::FocusProject { project }, cx);
+            // That leaves the chats marked as on screen to the host (CDXC:FocusRouting 2026-10-26
+            // in gx_store/local_focus.rs), and those of the project left behind are not.
+            self.gx_store_focus_intent(Intent::SetVisibleSessions { sessions }, cx);
+        }
     }
 
     /// Makes the chats that show and are not there yet. The overview may want many at once, so it
@@ -385,7 +405,12 @@ impl GhostexGpuiApp {
         };
         let shell_session_id = shell_id(id);
         let config = self.island_chat_config(&session, shell_session_id, cx);
-        let view = cx.new(|cx| NativeChatView::new(config, cx));
+        let armed_actions = self.session_chat_armed_actions(shell_session_id);
+        let view = cx.new(|cx| {
+            let mut view = NativeChatView::new(config, cx);
+            view.armed_actions = armed_actions;
+            view
+        });
         // New coordinator asked for this draft.
         let row = self.gx_store.core.presentation().session(&session);
         let coordinates = &self.gx_store.unified_sidebar.carry_coordinator_draft;
@@ -524,7 +549,8 @@ impl GhostexGpuiApp {
     ) {
         match message.get("action").and_then(serde_json::Value::as_str) {
             Some("composerReady") => {
-                self.deliver_held_session_chat_composer_text(shell_session_id, cx)
+                self.deliver_held_session_chat_composer_text(shell_session_id, cx);
+                self.deliver_held_sidebar_file_drop(shell_session_id, cx);
             }
             // Composer readiness and draft handoffs are the Agents tab's bookkeeping, keyed by tab.
             Some(

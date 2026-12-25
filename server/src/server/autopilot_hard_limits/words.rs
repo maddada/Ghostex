@@ -283,7 +283,7 @@ fn ghostex_runs_nothing(after: &[Word]) -> bool {
         .filter(|sub| !sub.text.starts_with('-'))
         .map(|sub| (sub.text.as_str(), sub.expands));
     // Any of a verb's own commands.
-    const ANY: [&str; 46] = [
+    const ANY: [&str; 47] = [
         "--help",
         "-h",
         "--version",
@@ -325,6 +325,7 @@ fn ghostex_runs_nothing(after: &[Word]) -> bool {
         "wake",
         "focus",
         "focus-session",
+        "rename",
         "rename-session",
         "close-session",
         "android-check",

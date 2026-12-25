@@ -162,6 +162,12 @@ pub struct SessionState {
     /// remembers sending this socket even when a read set `coordinator_threads` meanwhile. Shared
     /// with the frame it came in (`document::SharedValue`), so it is no copy of its own.
     pub coordinator_threads_wire: Option<crate::document::SharedValue>,
+    /// True after a `coordinatorThreadsPatch` failed to apply and we already emitted
+    /// `Effect::Reconnect` + `resubscribe` to request a fresh snapshot, so remaining buffered
+    /// patched `sessionChatState` frames already in flight on the socket are ignored instead of
+    /// triggering a reconnect/resubscribe storm. Cleared when a `Snapshot`/`Replaced` frame or a
+    /// full `coordinatorThreads` frame arrives.
+    pub coordinator_threads_resync_in_flight: bool,
     /// This session's side chats (`[{ projectId, sessionId, title, ... }]`); unchanged on omission.
     pub side_chats: Option<Value>,
     /// For a side chat, its main session (`{ sessionId, title }`); unchanged on omission.
@@ -321,6 +327,7 @@ impl Default for SessionState {
             opened_chat: None,
             coordinator_threads: Default::default(),
             coordinator_threads_wire: None,
+            coordinator_threads_resync_in_flight: false,
             side_chats: None,
             side_chat_of: None,
             secret_requests: None,

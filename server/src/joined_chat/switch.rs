@@ -47,6 +47,14 @@ const STOP_WAIT: Duration = Duration::from_secs(15);
 /// How long the new agent has to show it is up, or that it is signed out.
 const START_WAIT: Duration = Duration::from_secs(20);
 
+/// A chat's settings come from its own row and from gxserver (`fresh_row`), not from the request;
+/// no client sends any.
+pub(crate) fn read_request(body: &Value) -> Result<Map<String, Value>, DomainStateError> {
+    let mut params = read_domain_rpc_params(body)?;
+    params.remove("runtimeSettings");
+    Ok(params)
+}
+
 pub(crate) async fn handle_switch_chat_agent(
     state: Arc<AppState>,
     endpoint_path: String,
@@ -54,7 +62,7 @@ pub(crate) async fn handle_switch_chat_agent(
     body: &Value,
     caller: &Principal,
 ) -> RoutedResponse {
-    let params = match read_domain_rpc_params(body) {
+    let params = match read_request(body) {
         Ok(params) => params,
         Err(error) => return domain_error_response(endpoint_path, request_id, error),
     };

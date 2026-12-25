@@ -1,10 +1,11 @@
 //! Fork from a message for every agent other than Claude Code (Q5402):
 //! exports the conversation up to `message_id` using the existing handover selection and limits
 //! (`prompts_and_answers`, last N user messages + agent turn-ending messages), starts a new
-//! session of the same agent in the same folder (and same model where possible) with that
-//! handover draft staged, and links it as a fork of the original session so it appears in the
-//! Branches list and supports Bring back to parent. A chat that changed its agent
-//! (joined_chat/fork_at.rs) shows the conversation up to that message instead of the draft.
+//! session of the same agent in the same folder (and same model where possible), and links it as a
+//! fork of the original session so it appears in the Branches list and supports Bring back to
+//! parent. The new chat shows the conversation up to that message (joined_chat/fork_at.rs), and
+//! its agent gets the export with the user's first message; a Terminal-based fork has it waiting
+//! in its box instead.
 
 use std::path::PathBuf;
 
@@ -20,9 +21,8 @@ use crate::session_transcript_export::{
 };
 use crate::zmx::{dispatch_zmx_lifecycle_endpoint, ZmxServerContext};
 
-/// Runtime key storing how many leading turns a fork started with (0 for a handover-seeded fork,
-/// whose transcript is brand new). Read by `/api/bringBackFork` so only the fork's own turns are
-/// sent back to the parent.
+/// Runtime key storing how many leading turns a fork started with. Read by `/api/bringBackFork` so
+/// only the fork's own turns are sent back to the parent.
 pub(crate) const FORK_BASE_TURN_COUNT_KEY: &str = "forkBaseTurnCount";
 /// Runtime key pointing at the markdown handover file that seeded a handover-based fork.
 pub(crate) const FORK_SEED_EXPORT_PATH_KEY: &str = "forkSeedExportPath";
@@ -68,7 +68,7 @@ pub(crate) fn fork_session_at_message_via_handover(
     let source_title = chat_title(source_session);
     let project_title = read_text_value(project, "name").unwrap_or_default();
 
-    let joined = crate::joined_chat::fork_at::seed(
+    let mut joined = crate::joined_chat::fork_at::seed(
         &paths.app_data_dir,
         source_session,
         message_id,
@@ -111,16 +111,27 @@ pub(crate) fn fork_session_at_message_via_handover(
             })?;
 
             let export_path_str = outcome.path.to_string_lossy().to_string();
-            let draft = ghostex_gx_core::session_handoff::handoff_draft(
-                &export_path_str,
-                &source_title,
-                &project_title,
-            );
+            let in_box = !crate::acp::session_is_acp(source_session);
+            joined = Some(crate::joined_chat::fork_at::seed_from_handover(
+                &paths.app_data_dir,
+                source_session,
+                message_id,
+                &outcome.path,
+                outcome.turns,
+                in_box,
+            )?);
+            let draft = in_box.then(|| {
+                ghostex_gx_core::session_handoff::handoff_draft(
+                    &export_path_str,
+                    &source_title,
+                    &project_title,
+                )
+            });
             Seed {
-                draft: Some(draft),
+                draft,
                 export_path: Some(export_path_str),
                 model: outcome.model,
-                base_turns: 0,
+                base_turns: outcome.turns,
                 turns: outcome.turns,
                 kept_turns: outcome.kept_turns,
             }

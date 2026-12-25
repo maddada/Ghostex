@@ -11369,6 +11369,7 @@
         "createAgentSession": "cmd+n",
         "createSession": "cmd+shift+t",
         "reopenClosedSession": "",
+        "openSearch": "cmd+k",
         "openCommandPalette": "cmd+shift+p",
         "openSessionSearchPalette": "cmd+p",
         "openProjectSearchPalette": "cmd+alt+shift+o",
@@ -14910,7 +14911,7 @@
     {
       "key": "cloudBoxes",
       "title": "Cloud Boxes",
-      "subtitle": "Run agent sessions on a Cloud Box: a Linux machine on your Instabox, Boat or Agent 37 account, started from a new chat, with more providers through agentbox.",
+      "subtitle": "Give a chat's heavy work, like builds and tests, to a Cloud Box: a Linux machine on your Instabox, Boat or Agent 37 account. The agent stays on your computer. More providers through agentbox.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -19303,9 +19304,16 @@
       "terminalDefaultKey": ""
     },
     {
+      "id": "openSearch",
+      "title": "Search",
+      "description": "Search everything in one place: chats, messages, files, projects, settings, commands and more.",
+      "defaultKey": "cmd+k",
+      "terminalDefaultKey": "cmd+shift+k"
+    },
+    {
       "id": "openCommandPalette",
-      "title": "Open Quick Access: Commands",
-      "description": "Open Ghostex Quick Access on Commands.",
+      "title": "Search: Commands",
+      "description": "Open the search on Commands.",
       "defaultKey": "cmd+shift+p",
       "retiredDefaultKeys": [
         "cmd+k"
@@ -19314,23 +19322,23 @@
     },
     {
       "id": "openSessionSearchPalette",
-      "title": "Open Quick Access: Recent Sessions",
-      "description": "Open Ghostex Quick Access on Recent Sessions.",
+      "title": "Search: Chats",
+      "description": "Open the search on Chats, the most recent ones first.",
       "defaultKey": "cmd+p",
       "terminalDefaultKey": "cmd+p",
       "windowsLinuxTerminalDefaultKey": "cmd+alt+shift+p"
     },
     {
       "id": "openProjectSearchPalette",
-      "title": "Open Quick Access: Recent Projects",
-      "description": "Open Ghostex Quick Access on Recent Projects.",
+      "title": "Search: Projects",
+      "description": "Open the search on Projects, the most recent ones first.",
       "defaultKey": "cmd+alt+shift+o",
       "terminalDefaultKey": "cmd+alt+shift+o"
     },
     {
       "id": "openQuickAccessFiles",
-      "title": "Open Quick Access: Files",
-      "description": "Open Ghostex Quick Access on Files to find a file in your projects and open it.",
+      "title": "Search: Files",
+      "description": "Open the search on Files to find a file in your projects and open it.",
       "defaultKey": "cmd+o",
       "terminalDefaultKey": "cmd+o",
       "windowsLinuxTerminalDefaultKey": "cmd+shift+y"
@@ -19664,8 +19672,8 @@
     },
     {
       "id": "stashedPrompts",
-      "title": "Saved Prompts",
-      "description": "Open saved prompts for the focused agent session.",
+      "title": "Search: Prompts",
+      "description": "Open the search on your saved prompts for the focused chat.",
       "defaultKey": "cmd+alt+s",
       "windowsLinuxDefaultKey": "cmd+shift+s",
       "retiredDefaultKeys": [

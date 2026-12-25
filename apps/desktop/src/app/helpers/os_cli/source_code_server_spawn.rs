@@ -9,11 +9,14 @@ use crate::*;
 /// An editor orphaned by an app crash kept port 3777 occupied, so every subsequent Code launch failed.
 /// Keep its stdin pipe owned by the Rust Child and shut down through code-server's SIGTERM handler when that pipe closes, including when a pending launch is dropped or the app exits without running destructors.
 /// The WSL launch needs it as much: ending the Windows `wsl.exe` leaves the Linux code-server running under WSL's init with the port still bound (so every Retry failed, issue #232), but it does close that process's stdin. This extends the 2026-09-15 reason to WSL.
-const SOURCE_CODE_SERVER_OWNED_ENTRY: &str = r#"
+const SOURCE_CODE_SERVER_OWNED_ENTRY: &str = concat!(
+    include_str!("../source_server/source_code_theme.js"),
+    r#"
 process.stdin.on('end', () => process.kill(process.pid, 'SIGTERM'));
 process.stdin.resume();
 require(process.argv[1]);
-"#;
+"#
+);
 
 /// Why a Code editor launch ended before the editor ran.
 pub(crate) enum SourceCodeServerSpawnError {
@@ -81,9 +84,6 @@ fn source_code_server_spawn_host_runtime(
     let entrypoint = repo_root.join("out/node/entry.js");
     let node_path = source_code_server_resolve_node_path(&repo_root)?;
     let (user_data_dir, extensions_dir) = source_code_server_runtime_storage()?;
-    if source_code_server_should_seed_default_theme(settings) {
-        source_code_server_ensure_default_theme(&user_data_dir)?;
-    }
 
     let mut command = gpui_background_command(&node_path);
     command

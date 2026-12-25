@@ -148,6 +148,11 @@ pub trait SessionGitStatusProber {
     fn supports_pull_requests(&self) -> bool;
     /// `None` when the cwd is not inside a git worktree (or git is unusable).
     fn probe_git(&self, cwd: &str) -> Option<SessionGitProbe>;
+    /// Same as [`Self::probe_git`], plus whether the answer reused a short-lived partial-walk
+    /// (`!walked_all`) shared worktree fact whose lifetime must not be extended by outer caches.
+    fn probe_git_with_meta(&self, cwd: &str) -> Option<(SessionGitProbe, bool)> {
+        self.probe_git(cwd).map(|probe| (probe, false))
+    }
     fn probe_pull_request(&self, cwd: &str, branch: &str) -> Option<SessionPullRequest>;
     /// The pull request of each `(cwd, branch)`, in order. The real prober reads a repo's
     /// branches in one call (`pull_request_batch.rs`).

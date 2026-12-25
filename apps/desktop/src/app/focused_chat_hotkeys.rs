@@ -8,8 +8,15 @@ impl GhostexGpuiApp {
     pub(crate) fn focused_native_chat(
         &self,
     ) -> Option<gpui::Entity<crate::app::native_chat::state::NativeChatView>> {
-        let session_id = self.focused_agents_or_companion_shell_session_id()?;
-        if self.islands_on() {
+        self.chat_shown_for(self.focused_agents_or_companion_shell_session_id()?)
+    }
+
+    /// The chat of `session_id` while it shows that and not its terminal.
+    pub(crate) fn chat_shown_for(
+        &self,
+        session_id: TerminalSessionId,
+    ) -> Option<gpui::Entity<crate::app::native_chat::state::NativeChatView>> {
+        if self.is_island_shell_session(session_id) {
             return self.island_chat_view_for_shell_session(session_id);
         }
         self.agents_chat_mode_sessions
@@ -26,10 +33,26 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
+        if self.step_question_in_live_page(action_id, cx) {
+            return true;
+        }
+        let (Some(session_id), Some(view)) = (
+            self.focused_agents_or_companion_shell_session_id(),
+            self.focused_native_chat(),
+        ) else {
+            return false;
+        };
+        self.run_chat_hotkey(session_id, view, action_id, window, cx)
+    }
+
+    pub(crate) fn step_question_in_live_page(
+        &mut self,
+        action_id: &str,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
         // The question keys step the Live page shown in its window, if one is (CDXC:Hotkeys
         // 2026-12-03 DECISION in packages/settings-catalog/src/hotkey_definitions.rs).
-        let question_step = crate::app::hotkeys::gpui_question_step_for_action(action_id);
-        if question_step.is_some()
+        crate::app::hotkeys::gpui_question_step_for_action(action_id).is_some()
             && self
                 .update_native_app_modal(
                     GpuiAppModalKind::VisualPage,
@@ -39,17 +62,19 @@ impl GhostexGpuiApp {
                      cx| modal.run_question_step(action_id, cx),
                 )
                 .unwrap_or(false)
-        {
-            return true;
-        }
-        let (Some(session_id), Some(view)) = (
-            self.focused_agents_or_companion_shell_session_id(),
-            self.focused_native_chat(),
-        ) else {
-            return false;
-        };
-        // Otherwise the chat's own Session Inbox and forms (native_chat/question_steps.rs).
-        if let Some(step) = question_step {
+    }
+
+    /// The same for the chat of `session_id`, which `window` shows.
+    pub(crate) fn run_chat_hotkey(
+        &mut self,
+        session_id: TerminalSessionId,
+        view: gpui::Entity<crate::app::native_chat::state::NativeChatView>,
+        action_id: &str,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        // The chat's own Session Inbox and forms (native_chat/question_steps.rs).
+        if let Some(step) = crate::app::hotkeys::gpui_question_step_for_action(action_id) {
             return view.update(cx, |view, cx| {
                 view.question_step_from_hotkey(step, window, cx)
             });
@@ -101,7 +126,7 @@ impl GhostexGpuiApp {
             // Like Stash prompt in the chat box's More actions menu (native_chat/toolbar.rs).
             "stashPrompt" => view.update(cx, |view, cx| view.stash_prompt_from_hotkey(cx)),
             // Like Stash prompt on an empty chat box: Saved Prompts for this chat's project.
-            "stashedPrompts" => self.open_gpui_stashed_prompts_modal_for_focused_agents_session(cx),
+            "stashedPrompts" => self.open_gpui_stashed_prompts_modal_for_session(session_id, cx),
             // The chat's own Export transcript (session_chat/host_actions.rs), a daemon call that
             // needs no terminal.
             "exportTranscript" => {

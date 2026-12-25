@@ -27,6 +27,7 @@ fn opens_in_browser(kind: GpuiAppModalKind) -> bool {
             | GpuiAppModalKind::RecentProjects
             | GpuiAppModalKind::PreviousSessions
             | GpuiAppModalKind::StashedPrompts
+            | GpuiAppModalKind::QuickAccess
             | GpuiAppModalKind::QuickAccessFiles
             | GpuiAppModalKind::FindPrompts
             | GpuiAppModalKind::NewCoordinator
@@ -87,24 +88,9 @@ pub(crate) fn focus_window_id_keyboard(id: u64) {
 /// element: `border-radius` clips the canvas, and a 1px spread `box-shadow` draws the rim outside
 /// it without changing the size the dialog lays out at. No drop shadow, no page-wide fill.
 fn frame_modal_canvas(border: gpui::Rgba, glass: bool) {
-    use wasm_bindgen::JsCast as _;
-    let Some(canvas) = web_sys::window()
-        .and_then(|window| window.document())
-        .and_then(|document| {
-            document
-                .query_selector("body > canvas:last-of-type")
-                .ok()
-                .flatten()
-        })
-        .and_then(|element| element.dyn_into::<web_sys::HtmlElement>().ok())
-    else {
+    let Some(style) = modal_canvas_style() else {
         return;
     };
-    let style = canvas.style();
-    // Only an overlay window's canvas is fixed; never restyle the page's own.
-    if style.get_property_value("position").ok().as_deref() != Some("fixed") {
-        return;
-    }
     let channel = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
     let rim = format!(
         "rgba({}, {}, {}, {:.3})",
@@ -127,6 +113,36 @@ fn frame_modal_canvas(border: gpui::Rgba, glass: bool) {
     }
 }
 
+/// The style of the open modal's canvas: the last overlay in the page.
+fn modal_canvas_style() -> Option<web_sys::CssStyleDeclaration> {
+    use wasm_bindgen::JsCast as _;
+    let canvas = web_sys::window()?
+        .document()?
+        .query_selector("body > canvas:last-of-type")
+        .ok()
+        .flatten()?
+        .dyn_into::<web_sys::HtmlElement>()
+        .ok()?;
+    let style = canvas.style();
+    // Only an overlay window's canvas is fixed; never restyle the page's own.
+    (style.get_property_value("position").ok().as_deref() == Some("fixed")).then_some(style)
+}
+
+/// Moves the open modal so that at `width` it stands in the middle of the page, and answers the
+/// width the page has room for. The caller resizes the window.
+pub(crate) fn centre_modal_canvas(width: f32) -> f32 {
+    let page = web_sys::window()
+        .and_then(|window| window.inner_width().ok())
+        .and_then(|width| width.as_f64())
+        .map_or(width, |width| width as f32);
+    let room = page - crate::app::window::MODAL_SCROLL_FIT_SCREEN_MARGIN * 2.0;
+    let width = if room > 0.0 { width.min(room) } else { width };
+    if let Some(style) = modal_canvas_style() {
+        let _ = style.set_property("left", &format!("{}px", ((page - width) / 2.0).max(0.0)));
+    }
+    width
+}
+
 impl GhostexGpuiApp {
     /// The desktop's door into every app modal, for the dialogs the page can show.
     pub(crate) fn open_app_modal_from_bridge(&mut self, message: Value, cx: &mut Context<Self>) {
@@ -137,14 +153,18 @@ impl GhostexGpuiApp {
         else {
             return;
         };
+        // CDXC:Languages 2026-12-25 DECISION: User picked "Translate the two messages. In all ten languages. The command line stays English." (fix list, 25 Dec), for this message and the Automations one in gx_store/web_commands.rs.
         if !opens_in_browser(kind) {
             self.dispatch_gpui_workspace_action_toast(
                 "info",
-                &format!(
-                    "{} is not available in the browser",
-                    kind.window_title().trim_start_matches("Ghostex ")
+                &ghostex_i18n::tr_args(
+                    "{name} is not available in the browser",
+                    &[(
+                        "name",
+                        ghostex_i18n::tr(kind.window_title().trim_start_matches("Ghostex ")),
+                    )],
                 ),
-                "Open this from the Ghostex app.",
+                ghostex_i18n::tr("Open this from the Ghostex app."),
                 cx,
             );
             return;
@@ -180,6 +200,7 @@ impl GhostexGpuiApp {
             | GpuiAppModalKind::RecentProjects
             | GpuiAppModalKind::PreviousSessions
             | GpuiAppModalKind::StashedPrompts
+            | GpuiAppModalKind::QuickAccess
             | GpuiAppModalKind::QuickAccessFiles => {
                 self.open_gpui_quick_access_modal(kind, message, cx)
             }

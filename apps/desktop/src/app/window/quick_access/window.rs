@@ -1,12 +1,12 @@
-//! The native Ghostex Quick Access window: one borderless child window whose four tabs
-//! (Commands, Projects, Sessions, Saved Prompts) replace the React pages that used to render in
-//! the CEF modal host.
+//! The native Ghostex Quick Access window, the one search box: a borderless child window that
+//! searches everything at once, or one kind of thing (the footer's kinds). It replaces the React
+//! pages that used to render in the CEF modal host.
 //!
 //! CDXC:AppModal 2026-09-21 DECISION:
 //! User: make the GPUI Quick Access look like Raycast instead of the React one: one large search line with the
-//! tab's filters at its right edge, clean single-line rows, and a footer that holds the four tabs on the left and
-//! the Return action plus the Actions panel (Cmd+K) on the right. Every tab and every filter stays. Row buttons
-//! moved into the row's actions (right-click, Cmd+K, or the action's own hotkey). Supersedes the 2026-09-20
+//! tab's filters at its right edge, clean single-line rows, and a footer that holds the tabs on the left and
+//! the Return action plus the Actions panel on the right. Every tab and every filter stays. Row buttons
+//! moved into the row's actions (right-click, the Actions panel, or the action's own hotkey; the panel moved from Cmd+K to the right arrow on 2026-12-25, when Cmd+K became the search itself). Supersedes the 2026-09-20
 //! instruction to look exactly like the React one; the React twins keep their look on web and mobile.
 //! The controller (gx-core `quick_access`) owns data and commands and publishes one resolved snapshot per frame; this
 //! window paints it, owns the search field, hover, scroll and keyboard, and posts interactions back.
@@ -20,20 +20,26 @@ use super::chrome::{
     quick_access_select_menu, segments_as_select, visible_options,
 };
 use super::editor::{quick_access_prompt_editor, quick_access_tag_composer};
+use super::keys::kind_after;
 use super::model::{QuickAccessSnapshot, QuickAccessTabId, QuickAccessToolbar};
 use super::palette::{
     QUICK_ACCESS_GROUP_HEADING_HEIGHT, QUICK_ACCESS_ITEM_FONT_SIZE, QUICK_ACCESS_LIST_PADDING,
     QUICK_ACCESS_META_FONT_SIZE, QUICK_ACCESS_ROW_PADDING_X, QuickAccessPalette, hsla,
 };
+use super::picker_menus::{QUICK_ACCESS_PICKERS, project_select, tag_select, view_select};
+use super::preview::{preview_width, quick_access_preview, stand_at_found};
 use super::rows::{RowCallbacks, quick_access_row};
 use crate::app::window::native_modal_kit::MODAL_UI_FONT;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable, FontWeight,
     InteractiveElement as _, IntoElement, KeyDownEvent, ListAlignment, ListScrollEvent, ListState,
-    ParentElement as _, Point, Render, SharedString, Styled as _, Subscription, Window, div, list,
-    point, px,
+    ParentElement as _, Point, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Window, div, list, point, px,
 };
-use gpui_component::input::{InputEvent, InputState, TextareaState};
+use gpui_component::input::{
+    Backspace, IndentInline, InputEvent, InputState, MoveLeft, MoveRight, OutdentInline,
+    TextareaState,
+};
 use gpui_component::{h_flex, v_flex};
 use serde_json::json;
 use std::rc::Rc;
@@ -51,15 +57,21 @@ enum QuickAccessListItem {
     },
     Loading,
     Empty,
+    /// A line under the results: a computer that cannot be searched, and the like.
+    Note(usize),
 }
 
 pub(crate) type QuickAccessHost = Rc<dyn Fn(serde_json::Value, &mut App)>;
 
+/// A scroller aims with the place its last frame had, so one that was just added, or that widened,
+/// is aimed once more after it was laid out.
+const PREVIEW_SETTLE_FRAMES: u8 = 2;
+
 pub(crate) struct GpuiQuickAccessWindow {
     host: QuickAccessHost,
     pub(crate) snapshot: Option<Arc<QuickAccessSnapshot>>,
-    search: Entity<InputState>,
-    query: String,
+    pub(super) search: Entity<InputState>,
+    pub(super) query: String,
     applied_query_revision: u64,
     hovered: Option<String>,
     /// Counts the `select` commands this window sent, so a snapshot built before the newest one is recognisable.
@@ -68,11 +80,11 @@ pub(crate) struct GpuiQuickAccessWindow {
     flat_items: Vec<QuickAccessListItem>,
     pending_scroll: Option<usize>,
     /// Saved / Recovered / Sent on Saved Prompts, All / Closed / External on Sessions.
-    view_menu: QuickAccessMenuState,
-    project_menu: QuickAccessMenuState,
-    tag_menu: QuickAccessMenuState,
-    editor_project_menu: QuickAccessMenuState,
-    editor_tag_menu: QuickAccessMenuState,
+    pub(super) view_menu: QuickAccessMenuState,
+    pub(super) project_menu: QuickAccessMenuState,
+    pub(super) tag_menu: QuickAccessMenuState,
+    pub(super) editor_project_menu: QuickAccessMenuState,
+    pub(super) editor_tag_menu: QuickAccessMenuState,
     pub(crate) editor_input: Option<Entity<TextareaState>>,
     /// Where the next menu the controller sends belongs. Kept after a choice because
     /// an item may answer with a submenu (Tag…) that opens in the same place.
@@ -92,12 +104,23 @@ pub(crate) struct GpuiQuickAccessWindow {
     loading_timer: Option<gpui::Task<()>>,
     /// Window glass was on when the window opened, so its window blurs what is behind it
     /// (`open_native_app_modal`) and the palette is frosted to match.
-    glass: bool,
+    pub(super) glass: bool,
     /// Where the open menus' stand-ins sit while the menus draw in their frosted host windows.
-    menu_frames: QuickAccessMenuFrames,
+    pub(super) menu_frames: QuickAccessMenuFrames,
     /// Set once the window has been active, so the inactive report a window gets before it is
     /// first shown never reads as a click away.
     was_active: bool,
+    /// The last thing done was choosing a row, with the arrows or the pointer, not typing: Space
+    /// shows that row's chat instead of typing a space.
+    pub(super) row_chosen: bool,
+    /// Where the pointer was at the last typed letter: rows that move under a pointer at rest are
+    /// not chosen by it.
+    typed_pointer: Point<gpui::Pixels>,
+    preview_scroll: gpui::ScrollHandle,
+    /// The width the preview was last drawn at: its texts wrap anew when the window widens.
+    preview_drawn_width: f32,
+    /// The frames left in which the preview is put at the message that was found.
+    preview_settling: u8,
     focus_handle: FocusHandle,
     subscriptions: Vec<Subscription>,
 }
@@ -108,13 +131,15 @@ impl GpuiQuickAccessWindow {
         let change = cx.subscribe_in(
             &search,
             window,
-            |this: &mut Self, input, event: &InputEvent, _window, cx| {
+            |this: &mut Self, input, event: &InputEvent, window, cx| {
                 if matches!(event, InputEvent::Change) {
                     let value = input.read(cx).value().to_string();
                     if value == this.query {
                         return;
                     }
                     this.query = value.clone();
+                    this.row_chosen = false;
+                    this.typed_pointer = window.mouse_position();
                     this.post(json!({ "type": "query", "query": value }), cx);
                     cx.notify();
                 }
@@ -194,6 +219,11 @@ impl GpuiQuickAccessWindow {
             glass: crate::app::helpers::window_glass_active(),
             menu_frames: QuickAccessMenuFrames::default(),
             was_active: window.is_window_active(),
+            row_chosen: false,
+            typed_pointer: window.mouse_position(),
+            preview_scroll: gpui::ScrollHandle::new(),
+            preview_drawn_width: 0.0,
+            preview_settling: 0,
             focus_handle: cx.focus_handle(),
             subscriptions: vec![change, activation, press, release],
         }
@@ -307,6 +337,18 @@ impl GpuiQuickAccessWindow {
             _ => {}
         }
         self.track_loading(snapshot.loading, cx);
+        if let Some(preview) = snapshot.preview.as_ref() {
+            let shown = self
+                .snapshot
+                .as_ref()
+                .and_then(|previous| previous.preview.as_ref())
+                .is_some_and(|previous| {
+                    previous.key == preview.key && previous.messages.len() == preview.messages.len()
+                });
+            if !shown {
+                self.preview_settling = PREVIEW_SETTLE_FRAMES;
+            }
+        }
         let mut snapshot = snapshot;
         self.keep_newer_local_selection(&mut snapshot);
         let reset_scroll = self.snapshot.as_ref().is_none_or(|previous| {
@@ -358,6 +400,9 @@ impl GpuiQuickAccessWindow {
                 }
             } else if self.flat_items.len() == notices {
                 self.flat_items.push(QuickAccessListItem::Empty);
+            }
+            for note_idx in 0..snapshot.notes.len() {
+                self.flat_items.push(QuickAccessListItem::Note(note_idx));
             }
         }
         let new_len = self.flat_items.len();
@@ -415,7 +460,8 @@ impl GpuiQuickAccessWindow {
             on_activate: Rc::new(|this: &mut Self, key, _window, cx| {
                 this.post(json!({ "type": "activate", "key": key }), cx);
             }),
-            on_hover: Rc::new(|this: &mut Self, key, _window, cx| {
+            on_hover: Rc::new(|this: &mut Self, key, window, cx| {
+                this.row_chosen |= window.mouse_position() != this.typed_pointer;
                 if this.hovered.as_deref() == Some(key.as_str()) {
                     return;
                 }
@@ -464,6 +510,7 @@ impl GpuiQuickAccessWindow {
             None => keys.len() as i32 - 1,
         } as usize;
         self.hovered = None;
+        self.row_chosen = true;
         self.suppress_scroll = false;
         let key = keys[next].clone();
         if let Some(snapshot) = self.snapshot.as_mut() {
@@ -579,7 +626,7 @@ impl GpuiQuickAccessWindow {
         false
     }
 
-    fn choose_menu_value(&mut self, which: &str, value: String, cx: &mut Context<Self>) {
+    pub(super) fn choose_menu_value(&mut self, which: &str, value: String, cx: &mut Context<Self>) {
         match which {
             "view" => {
                 self.view_menu.close();
@@ -630,20 +677,16 @@ impl GpuiQuickAccessWindow {
             cx.stop_propagation();
             return;
         }
-        // `⌘1`..`⌘5` reach every tab from every tab, matching QuickAccessHeader; Cmd+5 is Files only while
-        // Quick Access is open (the user's decision is in packages/gx-core/src/quick_access/files.rs).
-        if modifiers.platform && !modifiers.shift && !modifiers.alt {
-            let tab = match key {
-                "1" => Some(QuickAccessTabId::Commands),
-                "2" => Some(QuickAccessTabId::RecentProjects),
-                "3" => Some(QuickAccessTabId::RecentSessions),
-                "4" => Some(QuickAccessTabId::SavedPrompts),
-                "5" => Some(QuickAccessTabId::Files),
-                _ => None,
-            };
+        // Cmd+1 to Cmd+8 reach every kind from every kind, only while Quick Access is open.
+        if (modifiers.platform || modifiers.secondary(cx)) && !modifiers.shift && !modifiers.alt {
+            let tab = key
+                .parse::<usize>()
+                .ok()
+                .and_then(|number| self.snapshot.as_ref()?.tabs.get(number.checked_sub(1)?))
+                .map(|tab| tab.id);
             if let Some(tab) = tab {
                 cx.stop_propagation();
-                self.post(json!({ "type": "tab", "tab": tab.wire_name() }), cx);
+                self.show_kind(tab, cx);
                 return;
             }
         }
@@ -683,9 +726,8 @@ impl GpuiQuickAccessWindow {
             }
             return;
         }
-        if modifiers.secondary(cx) && !modifiers.shift && !modifiers.alt && key == "k" {
+        if self.search_key(event, window, cx) {
             cx.stop_propagation();
-            self.open_actions_panel(window, cx);
             return;
         }
         if let Some(hotkey) = wire_hotkey(event, cx)
@@ -715,8 +757,8 @@ impl GpuiQuickAccessWindow {
                     cx.notify();
                 }
             }
-            "enter" if !modifiers.alt && !modifiers.control && !modifiers.shift => {
-                if self.activate_selected(cx) {
+            "enter" if !modifiers.modified() => {
+                if self.activate_selected(false, cx) {
                     cx.stop_propagation();
                 }
             }
@@ -749,7 +791,8 @@ impl GpuiQuickAccessWindow {
             .unwrap_or_default()
     }
 
-    fn activate_selected(&mut self, cx: &mut Context<Self>) -> bool {
+    /// `keep_open` leaves Quick Access open behind it, where the row can (a closed chat).
+    pub(super) fn activate_selected(&mut self, keep_open: bool, cx: &mut Context<Self>) -> bool {
         let selected = self
             .snapshot
             .as_ref()
@@ -764,7 +807,10 @@ impl GpuiQuickAccessWindow {
         let Some(key) = selected else {
             return false;
         };
-        self.post(json!({ "type": "activate", "key": key }), cx);
+        self.post(
+            json!({ "type": "activate", "key": key, "keepOpen": keep_open }),
+            cx,
+        );
         true
     }
 
@@ -793,33 +839,6 @@ fn wire_hotkey(event: &KeyDownEvent, cx: &gpui::App) -> Option<String> {
     }
     parts.push(event.keystroke.key.as_str());
     Some(parts.join("+"))
-}
-
-fn view_select(snapshot: &QuickAccessSnapshot) -> Option<super::model::QuickAccessSelect> {
-    match &snapshot.toolbar {
-        QuickAccessToolbar::Sessions { scope, scopes, .. } => {
-            Some(segments_as_select(scopes, scope))
-        }
-        QuickAccessToolbar::Prompts { view, views, .. } => Some(segments_as_select(views, view)),
-        QuickAccessToolbar::None => None,
-    }
-}
-
-fn project_select(snapshot: &QuickAccessSnapshot) -> Option<super::model::QuickAccessSelect> {
-    match &snapshot.toolbar {
-        QuickAccessToolbar::Sessions { projects, .. }
-        | QuickAccessToolbar::Prompts { projects, .. } => Some(projects.clone()),
-        QuickAccessToolbar::None => None,
-    }
-}
-
-fn tag_select(snapshot: &QuickAccessSnapshot) -> Option<super::model::QuickAccessSelect> {
-    match &snapshot.toolbar {
-        QuickAccessToolbar::Sessions { tags, .. } | QuickAccessToolbar::Prompts { tags, .. } => {
-            Some(tags.clone())
-        }
-        QuickAccessToolbar::None => None,
-    }
 }
 
 impl Render for GpuiQuickAccessWindow {
@@ -900,10 +919,17 @@ impl Render for GpuiQuickAccessWindow {
                 this.handle_key(event, window, cx);
             }))
             /* CDXC:AppModal 2026-09-21 DECISION:
-            User: while Quick Access is showing, the hotkeys that open its tabs (Saved Prompts, Commands, Sessions) must switch to those tabs. App hotkeys are answered by the main window's root, which this window is not under, so they are answered here as the same tab switch the rail and Cmd+1..4 make. Re-running the app route instead would leave Saved Prompts unreachable whenever no agent session has focus. */
+            User: while Quick Access is showing, the hotkeys that open its tabs (Saved Prompts, Commands, Sessions) must switch to those tabs. App hotkeys are answered by the main window's root, which this window is not under, so they are answered here as the same tab switch the rail and Cmd+1..8 make. The search's own hotkey widens a narrowed search to everything, and closes the search when it already is. Re-running the app route instead would leave Saved Prompts unreachable whenever no agent session has focus. */
             .on_action(cx.listener(
                 |this, action: &crate::app::hotkeys::RunConfiguredGhostexHotkey, _window, cx| {
                     let tab = match action.action_id.as_str() {
+                        "openSearch" => {
+                            if this.tab() == QuickAccessTabId::All {
+                                this.close(cx);
+                                return;
+                            }
+                            QuickAccessTabId::All
+                        }
                         "openCommandPalette" => QuickAccessTabId::Commands,
                         "openSessionSearchPalette" => QuickAccessTabId::RecentSessions,
                         "openProjectSearchPalette" => QuickAccessTabId::RecentProjects,
@@ -914,9 +940,25 @@ impl Render for GpuiQuickAccessWindow {
                             return;
                         }
                     };
-                    this.post(json!({ "type": "tab", "tab": tab.wire_name() }), cx);
+                    this.show_kind(tab, cx);
                 },
             ))
+            // The search field takes these as its own actions, before any key listener.
+            .capture_action(cx.listener(|this, _: &IndentInline, _window, cx| {
+                this.step_kind(1, cx);
+            }))
+            .capture_action(cx.listener(|this, _: &OutdentInline, _window, cx| {
+                this.step_kind(-1, cx);
+            }))
+            .capture_action(cx.listener(|this, _: &MoveLeft, _window, cx| {
+                this.panel_key("left", cx);
+            }))
+            .capture_action(cx.listener(|this, _: &MoveRight, _window, cx| {
+                this.panel_key("right", cx);
+            }))
+            .capture_action(cx.listener(|this, _: &Backspace, _window, cx| {
+                this.panel_key("backspace", cx);
+            }))
             .child(
                 v_flex()
                     .size_full()
@@ -924,7 +966,7 @@ impl Render for GpuiQuickAccessWindow {
                     .children(
                         snapshot
                             .as_ref()
-                            .map(|snapshot| self.render_body(&p, snapshot, cx)),
+                            .map(|snapshot| self.render_body(&p, snapshot, window, cx)),
                     )
                     .child(quick_access_footer(
                         &p,
@@ -933,11 +975,11 @@ impl Render for GpuiQuickAccessWindow {
                         actions_open,
                         move |this: &mut Self, index, _window, cx| {
                             if let Some(tab) = tab_ids.get(index).copied() {
-                                this.post(json!({ "type": "tab", "tab": tab.wire_name() }), cx);
+                                this.show_kind(tab, cx);
                             }
                         },
                         |this: &mut Self, _window, cx| {
-                            this.activate_selected(cx);
+                            this.activate_selected(false, cx);
                         },
                         |this: &mut Self, window, cx| {
                             this.open_actions_panel(window, cx);
@@ -955,6 +997,7 @@ impl GpuiQuickAccessWindow {
         &mut self,
         p: &QuickAccessPalette,
         snapshot: &QuickAccessSnapshot,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         if let Some(editor) = snapshot.editor.as_ref() {
@@ -966,6 +1009,19 @@ impl GpuiQuickAccessWindow {
                 &self.editor_tag_menu,
                 cx,
             );
+        }
+        if let Some(preview) = snapshot.preview.as_ref() {
+            let width = f32::from(window.viewport_size().width);
+            if std::mem::replace(&mut self.preview_drawn_width, width) != width {
+                self.preview_settling = PREVIEW_SETTLE_FRAMES;
+            }
+            if self.preview_settling > 0 {
+                stand_at_found(preview, &self.preview_scroll);
+                self.preview_settling -= 1;
+                if self.preview_settling > 0 {
+                    window.request_animation_frame();
+                }
+            }
         }
         let has_query = !self.query.is_empty();
         let filters = self.render_filters(p, snapshot, cx);
@@ -990,12 +1046,27 @@ impl GpuiQuickAccessWindow {
                 cx,
             ))
             .child(
-                v_flex()
+                h_flex()
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .relative()
-                    .child(self.render_list(p, snapshot, cx)),
+                    .items_stretch()
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .min_h_0()
+                            .relative()
+                            .child(self.render_list(p, snapshot, cx)),
+                    )
+                    .children(snapshot.preview.as_ref().map(|preview| {
+                        quick_access_preview(
+                            p,
+                            preview,
+                            &self.preview_scroll,
+                            preview_width(f32::from(window.viewport_size().width)),
+                        )
+                    })),
             )
             .into_any_element()
     }
@@ -1122,23 +1193,8 @@ impl GpuiQuickAccessWindow {
             return div().into_any_element();
         };
         match item {
-            QuickAccessListItem::Notice(notice_idx) => {
-                let notice = snapshot
-                    .notices
-                    .get(notice_idx)
-                    .cloned()
-                    .unwrap_or_default();
-                div()
-                    .w_full()
-                    .flex_shrink_0()
-                    .px(px(QUICK_ACCESS_ROW_PADDING_X))
-                    .py(px(5.0))
-                    .text_size(px(QUICK_ACCESS_META_FONT_SIZE))
-                    .line_height(px(16.0))
-                    .text_color(hsla(p.muted))
-                    .child(SharedString::from(notice))
-                    .into_any_element()
-            }
+            QuickAccessListItem::Notice(at) => quick_access_line(p, snapshot.notices.get(at)),
+            QuickAccessListItem::Note(at) => quick_access_line(p, snapshot.notes.get(at)),
             QuickAccessListItem::Separator => div()
                 .my(px(4.0))
                 .mx(px(QUICK_ACCESS_ROW_PADDING_X))
@@ -1146,14 +1202,15 @@ impl GpuiQuickAccessWindow {
                 .bg(hsla(p.separator()))
                 .into_any_element(),
             QuickAccessListItem::Heading(group_idx) => {
-                let heading = snapshot
-                    .groups
-                    .get(group_idx)
-                    .map(|g| g.heading.clone())
-                    .unwrap_or_default();
-                div()
+                let Some(group) = snapshot.groups.get(group_idx) else {
+                    return div().into_any_element();
+                };
+                let more_tab =
+                    QuickAccessTabId::from_wire_name(&group.more_tab).filter(|_| group.more > 0);
+                h_flex()
                     .w_full()
                     .flex_shrink_0()
+                    .justify_between()
                     .min_h(px(QUICK_ACCESS_GROUP_HEADING_HEIGHT))
                     .px(px(QUICK_ACCESS_ROW_PADDING_X))
                     .py(px(5.0))
@@ -1161,7 +1218,23 @@ impl GpuiQuickAccessWindow {
                     .font_weight(FontWeight::MEDIUM)
                     .line_height(px(16.0))
                     .text_color(hsla(p.muted))
-                    .child(SharedString::from(heading))
+                    .child(SharedString::from(group.heading.clone()))
+                    .children(more_tab.map(|tab| {
+                        let with_tab = kind_after(snapshot, snapshot.tab, 1) == Some(tab);
+                        let foreground = hsla(p.foreground);
+                        div()
+                            .id(("quick-access-more", group_idx))
+                            .cursor_pointer()
+                            .hover(move |style| style.text_color(foreground))
+                            .on_click(cx.listener(move |this, _, _window, cx| {
+                                this.show_kind(tab, cx);
+                            }))
+                            .child(SharedString::from(if with_tab {
+                                format!("{} more with Tab", group.more)
+                            } else {
+                                format!("{} more", group.more)
+                            }))
+                    }))
                     .into_any_element()
             }
             QuickAccessListItem::Row {
@@ -1227,6 +1300,20 @@ impl GpuiQuickAccessWindow {
     }
 }
 
+/// A muted line in the list: a notice above the rows, a note under them.
+fn quick_access_line(p: &QuickAccessPalette, text: Option<&String>) -> AnyElement {
+    div()
+        .w_full()
+        .flex_shrink_0()
+        .px(px(QUICK_ACCESS_ROW_PADDING_X))
+        .py(px(5.0))
+        .text_size(px(QUICK_ACCESS_META_FONT_SIZE))
+        .line_height(px(16.0))
+        .text_color(hsla(p.muted))
+        .child(SharedString::from(text.cloned().unwrap_or_default()))
+        .into_any_element()
+}
+
 /// How long a tab may load before its loading state shows (React's `DelayedLoadingIndicator`).
 const QUICK_ACCESS_LOADING_DELAY: std::time::Duration = std::time::Duration::from_millis(500);
 
@@ -1265,164 +1352,6 @@ fn quick_access_loading(p: &QuickAccessPalette, label: &str) -> AnyElement {
         )
         .child(SharedString::from(label.to_string()))
         .into_any_element()
-}
-
-/// The search line's pickers and the editor's, in the order their menus stack.
-const QUICK_ACCESS_PICKERS: [&str; 5] = ["view", "project", "tag", "editorProject", "editorTag"];
-
-/// Menus under window glass: each draws in a frosted host window over this one
-/// (`QuickAccessMenuPaint`).
-impl GpuiQuickAccessWindow {
-    /// Whether the menus draw in frosted host windows (macOS and Windows, window glass on when this opened).
-    fn hosts_menus(&self) -> bool {
-        self.glass && crate::app::window::frosted_host::frosted_hosting_active()
-    }
-
-    fn picker_state(&self, which: &str) -> &QuickAccessMenuState {
-        match which {
-            "view" => &self.view_menu,
-            "project" => &self.project_menu,
-            "tag" => &self.tag_menu,
-            "editorProject" => &self.editor_project_menu,
-            _ => &self.editor_tag_menu,
-        }
-    }
-
-    fn picker_state_mut(&mut self, which: &str) -> &mut QuickAccessMenuState {
-        match which {
-            "view" => &mut self.view_menu,
-            "project" => &mut self.project_menu,
-            "tag" => &mut self.tag_menu,
-            "editorProject" => &mut self.editor_project_menu,
-            _ => &mut self.editor_tag_menu,
-        }
-    }
-
-    fn picker_id(which: &str) -> &'static str {
-        match which {
-            "view" => "quick-access-view-menu",
-            "project" => "quick-access-project-menu",
-            "tag" => "quick-access-tag-menu",
-            "editorProject" => "quick-access-editor-project-menu",
-            _ => "quick-access-editor-tag-menu",
-        }
-    }
-
-    /// One picker's menu, drawn as `paint` asks, while it is open.
-    fn picker_menu(
-        &self,
-        which: &'static str,
-        p: &QuickAccessPalette,
-        paint: &QuickAccessMenuPaint,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let snapshot = self.snapshot.as_ref()?;
-        let (select, min_width) = match which {
-            "view" => (view_select(snapshot).unwrap_or_default(), 160.0),
-            "project" => (project_select(snapshot).unwrap_or_default(), 240.0),
-            "tag" => (tag_select(snapshot).unwrap_or_default(), 224.0),
-            "editorProject" => (snapshot.editor.as_ref()?.projects.clone(), 240.0),
-            _ => (snapshot.editor.as_ref()?.tags.clone(), 224.0),
-        };
-        quick_access_select_menu(
-            p,
-            &select,
-            self.picker_state(which),
-            Self::picker_id(which),
-            min_width,
-            paint,
-            move |this: &mut Self, value, _window, cx| {
-                this.choose_menu_value(which, value, cx);
-                cx.notify();
-            },
-            move |this: &mut Self, _window, cx| {
-                this.picker_state_mut(which).close();
-                cx.notify();
-            },
-            window,
-            cx,
-        )
-    }
-
-    /// Shows the open menu in its frosted host window at the frame its stand-in laid out, and
-    /// hides the host windows no menu needs.
-    fn sync_menu_hosts(&self, window: &mut Window, cx: &mut Context<Self>) {
-        use crate::app::window::frosted_host::{
-            FrostedHostKind, hide_frosted_host, show_frosted_host,
-        };
-        let open_pickers = QUICK_ACCESS_PICKERS
-            .into_iter()
-            .filter(|which| self.hosts_menus() && self.picker_state(which).open)
-            .collect::<Vec<_>>();
-        let actions_open = self.hosts_menus() && self.context_menu.is_some();
-        // The actions menu stacks above the pickers, so it takes the host when both are open.
-        let open = if actions_open {
-            Some((
-                FrostedHostKind::QuickAccessActions,
-                None,
-                "quick-access-context-menu",
-            ))
-        } else {
-            open_pickers.first().map(|which| {
-                (
-                    FrostedHostKind::QuickAccessPicker,
-                    Some(*which),
-                    Self::picker_id(which),
-                )
-            })
-        };
-        // Until the stand-in has laid the menu out there is no frame to show it at.
-        let shown = {
-            let mut frames = self.menu_frames.borrow_mut();
-            frames.retain(|(id, _)| {
-                (actions_open && *id == "quick-access-context-menu")
-                    || open_pickers
-                        .iter()
-                        .any(|which| Self::picker_id(which) == *id)
-            });
-            open.and_then(|(kind, which, id)| {
-                let (_, frame) = frames.iter().find(|(laid_out, _)| *laid_out == id)?;
-                Some((kind, which, *frame))
-            })
-        };
-        for kind in [
-            FrostedHostKind::QuickAccessPicker,
-            FrostedHostKind::QuickAccessActions,
-        ] {
-            if shown.is_none_or(|(shown, _, _)| shown != kind) {
-                hide_frosted_host(kind, cx);
-            }
-        }
-        let Some((kind, which, frame)) = shown else {
-            return;
-        };
-        let view = cx.weak_entity();
-        show_frosted_host(
-            kind,
-            window.window_handle(),
-            frame,
-            None,
-            Rc::new(move |window, cx| {
-                view.update(cx, |this, cx| {
-                    let p = this.palette();
-                    match which {
-                        Some(which) => {
-                            this.picker_menu(which, &p, &QuickAccessMenuPaint::Hosted, window, cx)
-                        }
-                        None => this.context_menu.as_ref().map(|menu| {
-                            this.render_context_menu(&p, menu, &QuickAccessMenuPaint::Hosted, cx)
-                        }),
-                    }
-                })
-                .ok()
-                .flatten()
-                .unwrap_or_else(|| div().into_any_element())
-            }),
-            None,
-            cx,
-        );
-    }
 }
 
 impl Focusable for GpuiQuickAccessWindow {

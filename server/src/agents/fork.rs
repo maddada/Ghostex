@@ -135,10 +135,14 @@ fn fork_session_with(
     // A side chat runs the main session's own fork command and approval level (CDXC:SideChats
     // 2026-12-14 in server/src/side_chats/launch.rs).
     let mut plan = build_agent_fork_plan(&project, &source_session, &settings);
-    let claude_fork_id = match at_message {
-        Some(_) => Some(at_message_plan(&mut plan)?),
-        None => None,
-    };
+    // A side chat keeps Claude Code's own fork: its question goes out as it starts.
+    let copies_claude = at_message.is_some()
+        || (side_chat_question.is_none()
+            && plan.get("agentId").and_then(Value::as_str) == Some("claude")
+            && super::fork_claude_at::saved_conversation(&source_session).is_some());
+    let claude_fork_id = copies_claude
+        .then(|| claude_copy_plan(&mut plan))
+        .transpose()?;
     if plan
         .get("startupText")
         .and_then(Value::as_str)
@@ -212,18 +216,14 @@ fn fork_session_with(
             json!(folder.session_log().to_string_lossy()),
         );
     }
-    // Fork from a message: Claude's conversation copied up to that message under the fork's own
-    // id, recorded on the row at once like Copilot's copy above.
-    let claude_fork = match (claude_fork_id.as_deref(), at_message) {
-        (Some(fork_id), Some(message_id)) => {
-            Some(super::fork_claude_at::fork_claude_conversation_at(
-                &source_session,
-                message_id,
-                fork_id,
-            )?)
-        }
-        _ => None,
-    };
+    // Claude's conversation, all of it or up to the chosen message, copied under the fork's own id
+    // and recorded on the row at once like Copilot's copy above.
+    let claude_fork = claude_fork_id
+        .as_deref()
+        .map(|fork_id| {
+            super::fork_claude_at::fork_claude_conversation(&source_session, at_message, fork_id)
+        })
+        .transpose()?;
     if let (Some(fork_id), Some(copy), Some(runtime)) = (
         claude_fork_id.as_deref(),
         claude_fork.as_ref(),
@@ -236,7 +236,9 @@ fn fork_session_with(
             "agentSessionPath".to_string(),
             json!(copy.session_log().to_string_lossy()),
         );
-        runtime.insert("forkedAtMessageId".to_string(), json!(at_message));
+        if let Some(message_id) = at_message {
+            runtime.insert("forkedAtMessageId".to_string(), json!(message_id));
+        }
     }
     let fork_params = fork_params
         .as_object()
@@ -379,9 +381,9 @@ fn acp_profile_from_plan(plan: &Value, fam: &str) -> crate::acp::spec::AcpLaunch
     }
 }
 
-/// A fork from a message resumes its own copy of the conversation (`fork_claude_at.rs`) instead of
-/// forking the whole one: Claude Code only. Returns the copy's id.
-fn at_message_plan(plan: &mut Value) -> Result<String, DomainStateError> {
+/// A Claude Code fork resumes its own copy of the conversation (`fork_claude_at.rs`). Returns the
+/// copy's id.
+fn claude_copy_plan(plan: &mut Value) -> Result<String, DomainStateError> {
     let (Some("claude"), Some(command)) = (
         plan.get("agentId").and_then(Value::as_str),
         plan.get("runtimeCommand").and_then(Value::as_str),
@@ -419,7 +421,7 @@ fn at_message_plan(plan: &mut Value) -> Result<String, DomainStateError> {
             &[],
             acp_model,
             acp_effort,
-            // `fork_claude_at.rs` already wrote the truncated transcript under `fork_id`.
+            // `fork_claude_at.rs` writes the copy under `fork_id`.
             false,
             read_only,
             &profile,

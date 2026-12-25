@@ -125,6 +125,7 @@ pub const HOTKEY_SETTINGS_SECTIONS: J = J::Arr(&[
                 J::Str("openNewWindow"),
                 J::Str("focusLastTerminal"),
                 J::Str("focusSidebar"),
+                J::Str("openSearch"),
                 J::Str("openCommandPalette"),
                 J::Str("openSessionSearchPalette"),
                 J::Str("openProjectSearchPalette"),

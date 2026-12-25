@@ -26,7 +26,9 @@ pub(crate) fn key_cap_label(key: &str) -> String {
     match key {
         "↵" | "↩" | "Enter" | "Return" => hotkey_icons("enter", mac),
         "⇥" => hotkey_icons("tab", mac),
-        "Esc" | "Escape" | "Tab" | "Space" | "Backspace" | "Delete" => hotkey_icons(key, mac),
+        "Esc" | "Escape" | "Tab" | "Space" | "Backspace" | "Delete" | "Right" => {
+            hotkey_icons(key, mac)
+        }
         key if key.len() > 1 && key.contains('+') => text_with_key_icons(key),
         key => key.to_string(),
     }

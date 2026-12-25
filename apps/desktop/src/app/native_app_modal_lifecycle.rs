@@ -398,6 +398,7 @@ impl GhostexGpuiApp {
             | GpuiAppModalKind::RecentProjects
             | GpuiAppModalKind::PreviousSessions
             | GpuiAppModalKind::StashedPrompts
+            | GpuiAppModalKind::QuickAccess
             | GpuiAppModalKind::QuickAccessFiles => {
                 self.open_gpui_quick_access_modal(kind, open_message, cx);
             }

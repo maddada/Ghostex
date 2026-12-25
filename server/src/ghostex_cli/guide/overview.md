@@ -83,8 +83,10 @@ connectors Connecting Slack, Google, GitHub and other apps
   on the same projects and sessions, for a second monitor or Space; each window
   keeps its own sidebar selection, panes and views, and every open window comes
   back at the next launch.
-- **Quick Access** (Cmd+Shift+P): search every command, pane action, settings
-  shortcut, and recent session. Cmd+P opens it on Recent Sessions.
+- **Search** (Cmd+K, or Ctrl+K on Windows and Linux; also called Quick Access):
+  finds chats and what was said in them, projects, files, Inbox items, commands,
+  settings and saved prompts in one box. Cmd+P opens it on Chats, Cmd+Shift+P on
+  Commands.
 - **Settings** (Cmd+,): a narrow icon rail on the left with a page list beside it for the
   selected group. **Updates** (with how many updates count) and **Experience** sit on the rail by
   themselves at the top, **Accounts** by itself right below Agents, and **About** by itself at the

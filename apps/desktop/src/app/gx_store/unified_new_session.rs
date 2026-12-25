@@ -156,7 +156,7 @@ impl GhostexGpuiApp {
                 ));
             }
         }
-        let hidden = &inputs.ui.hidden_items.group_ids;
+        let hidden = &inputs.ui.hidden_items;
         let machine_inputs: Vec<UnifiedChoiceMachineInput> = machines
             .into_iter()
             .filter_map(|(machine, label, connected)| {
@@ -179,7 +179,7 @@ impl GhostexGpuiApp {
                     .iter()
                     .filter(|project| {
                         inputs.ui.show_hidden
-                            || !hidden.contains(
+                            || !hidden.hides_group(
                                 &ProjectKey {
                                     machine: machine.clone(),
                                     project_id: project.project_id.clone(),

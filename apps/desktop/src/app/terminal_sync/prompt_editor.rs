@@ -94,17 +94,13 @@ impl GhostexGpuiApp {
     /// view is "this project and its worktrees" and a selected prompt can be
     /// inserted back into this exact terminal. Unmapped local placeholder tabs
     /// still open the modal in all-projects browse mode.
-    pub(crate) fn open_gpui_stashed_prompts_modal_for_focused_agents_session(
+    pub(crate) fn open_gpui_stashed_prompts_modal_for_session(
         &mut self,
+        shell_session_id: TerminalSessionId,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
-        let Some(shell_session_id) = self.focused_agents_or_companion_shell_session_id() else {
-            return false;
-        };
-        let key = self
-            .local_workspace_session_mappings
-            .iter()
-            .find_map(|(key, mapped)| (*mapped == shell_session_id).then(|| key.clone()));
+        let key = self.workspace_terminal_key_for_shell_session(shell_session_id);
+        let key = key.as_ref().and_then(|key| key.as_local());
         let modal = GpuiAppModalKind::StashedPrompts;
         let sidebar_state_message = self.gpui_app_modal_sidebar_state_message_for_open(modal, cx);
         let mut open_message = serde_json::json!({
