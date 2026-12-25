@@ -7,6 +7,7 @@ use ghostex_gx_protocol::approval::{ApprovalRequest, SensitiveAction};
 
 use super::Transport;
 use crate::GhostexGpuiApp;
+use crate::app::native_sidebar::device_checks::mesh_asked::ON_THE_CARD;
 use crate::app::window::toast::{GpuiAppToast, GpuiAppToastAction, GpuiAppToastLevel};
 
 // CDXC:Security 2026-12-21 WHY: #2006. A request can arrive before the connection or
@@ -136,7 +137,9 @@ impl GhostexGpuiApp {
                     .as_deref()
                     .and_then(|machine| self.gpui_remote_gxserver_request_target(machine))
                 {
-                    super::note_owner_key_approved(&Transport::Remote(target));
+                    super::note_owner_key_approved(&Transport::Remote(target.clone()));
+                    #[cfg(not(ghostex_web))]
+                    self.finish_joins_once_let_in(target, cx);
                     // Its requests that were notices ("Approve on …") can be approved here now.
                     self.owner_security_show_pending_requests(machine_id.clone(), cx);
                 }
@@ -859,6 +862,8 @@ impl GhostexGpuiApp {
                 } else if let Err(Decided::Gone(why)) = outcome {
                     this.remove_gpui_app_toast(&card, cx);
                     this.dispatch_gpui_workspace_action_toast("info", "No longer waiting", &why, cx);
+                } else if matches!(&outcome, Err(Decided::Failed(error)) if error == ON_THE_CARD) {
+                    this.main_card_due(cx);
                 } else if let Err(Decided::Failed(error)) = outcome {
                     // Another owner there: name both computers and the card that lets this app in.
                     let error = match computer.as_deref() {

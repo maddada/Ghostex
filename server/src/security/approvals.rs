@@ -62,6 +62,8 @@ pub struct ActionRequest {
     pub mesh_change: Option<MeshChange>,
     /// Until when a paired phone answers this itself ([`ActionRequest::phone_answers_until`]).
     pub phone_answers_until_ms: Option<u64>,
+    /// The pairing key a computer asks to connect with ([`ApprovalRequest::asking_key`]).
+    pub asking_key: Option<String>,
 }
 
 impl ActionRequest {
@@ -79,6 +81,7 @@ impl ActionRequest {
             pin: None,
             mesh_change: None,
             phone_answers_until_ms: None,
+            asking_key: None,
         }
     }
 
@@ -399,6 +402,7 @@ impl ApprovalStore {
             pin: action.pin.clone(),
             mesh_change: action.mesh_change.clone(),
             phone_answers_until_ms: action.phone_answers_until_ms,
+            asking_key: action.asking_key.clone(),
         };
         let mut replaced = Vec::new();
         if replace_key.is_some() {

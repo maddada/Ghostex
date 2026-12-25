@@ -977,6 +977,8 @@ pub struct ProjectionScope<'a> {
     pub expanded_quotes: &'a [String],
     pub working: bool,
     pub summary: bool,
+    /// The chat's agent as the user knows it, or "The agent" (`api_error_tries.rs`).
+    pub agent_name: String,
     /// The rows a `loadWork` read brought back, keyed by the turn's user-message id. A child
     /// transcript has none of its own.
     pub deferred: &'a BTreeMap<String, Vec<ChatRow>>,
@@ -1200,6 +1202,7 @@ pub fn scope<'a>(state: &'a ChatState, view: &'a TranscriptViewState) -> Project
         expanded_quotes: &view.expanded_quotes,
         working: is_working(state),
         summary: view.summary_mode,
+        agent_name: crate::announcements::agent_display_name(state),
         deferred: &view.deferred,
         agent_path: &view.agent_path,
         working_directory: view.working_directory.as_deref(),
@@ -1687,6 +1690,7 @@ pub fn build_scope(
     );
 
     drop_hidden_rows(&mut items, &projection);
+    draw_scope_tries(&mut items, &projection, scope, context);
     let text_asks = resolve_recipients(
         &mut items,
         scope.agent_fleet,
@@ -2252,6 +2256,22 @@ fn turn_items(
             })
             .collect()
     }
+}
+
+/// [`crate::transcript::api_error_tries::draw_tries`] for a stretch of `scope`'s list.
+pub(crate) fn draw_scope_tries(
+    items: &mut [TranscriptItem],
+    projection: &TranscriptProjection,
+    scope: &ProjectionScope<'_>,
+    context: &ChatContext,
+) {
+    crate::transcript::api_error_tries::draw_tries(
+        items,
+        &projection.tries,
+        &scope.agent_name,
+        scope.screen_mask.is_some(),
+        context,
+    );
 }
 
 /// Takes the rows that keep their place in the turns but draw nothing out of the list: redone

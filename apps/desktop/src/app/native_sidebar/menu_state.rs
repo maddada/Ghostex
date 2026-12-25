@@ -716,9 +716,11 @@ impl SidebarMenuPanel {
                 if marks {
                     extra += 22.0;
                 }
-                // Its hotkey, an icon or a letter each about 13px wide, or room for its letter.
+                // Its hotkey, or room for its letter.
                 extra += match item["keyLabel"].as_str() {
-                    Some(keys) => 18.0 + keys.chars().count() as f32 * 13.0,
+                    Some(keys) => {
+                        18.0 + ghostex_settings_catalog::key_icons::hotkey_ems(keys) * 13.0
+                    }
                     None => 24.0,
                 };
                 if item.get("secondary").is_some() {
