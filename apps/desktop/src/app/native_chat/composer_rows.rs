@@ -33,8 +33,9 @@ pub(super) const SCROLLBAR_EDGE: f32 = 3.0;
 pub(super) const FIELD_PAD_RIGHT: f32 = PAD + TEXT_INSET - SCROLLBAR_EDGE + 2.0;
 /// The expand button's side.
 pub(super) const EXPAND_SIZE: f32 = 24.0;
-/// What the text gives up for the expand button, which hangs 2px past the text's right edge.
-pub(super) const EXPAND_ROOM: f32 = EXPAND_SIZE - 2.0;
+/// What the text gives up for the expand button, which hangs 2px past the text's right edge, and
+/// the gap before it, which a code panel reaches into.
+pub(super) const EXPAND_ROOM: f32 = EXPAND_SIZE - 2.0 + ROW_GAP;
 /// The text's own size, unscaled.
 const TEXT_SIZE: f32 = 14.0;
 /// Room the field keeps right of its text: the scrollbar's 2px and the caret.
