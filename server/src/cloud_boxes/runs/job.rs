@@ -7,7 +7,8 @@ use std::path::{Component, Path};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-use ghostex_gx_protocol::cloud_box::CloudBoxState;
+use ghostex_gx_cloud::run_files::holds_a_key;
+use ghostex_gx_protocol::cloud_box::{CloudBoxState, CloudProviderId};
 
 use super::remote::{checksum, JobState, Remote};
 use super::source::{self, Repo};
@@ -105,6 +106,16 @@ pub(super) fn begin(state: &AppState, cwd: &str, mut run: Run) -> Answer<Run> {
     if project::is_security_work(&project) {
         return Err(project::SECURITY_WORK.to_string());
     }
+    let look = run
+        .look
+        .iter()
+        .flat_map(|look| look.url.iter().chain(&look.steps));
+    if std::iter::once(&run.command)
+        .chain(look)
+        .any(|text| holds_a_key(text.as_bytes()))
+    {
+        return Err("Nothing was sent: the command holds what looks like a real key, and keys stay on this computer.".to_string());
+    }
     if run.command.len() > MAX_COMMAND_BYTES {
         return Err(
             "The command is too long. Put it in a script in the project and run that.".to_string(),
@@ -132,10 +143,9 @@ pub(super) fn begin(state: &AppState, cwd: &str, mut run: Run) -> Answer<Run> {
     run.worktree = project.worktree.to_string_lossy().into_owned();
     // Until the run is saved: two can't take one box, and no clean-up ends the box under it.
     let _hold = Hold::on(&run.worktree)?;
-    if let Some(busy) = store::open_runs(paths)?
-        .into_iter()
-        .find(|other| other.worktree == run.worktree && other.box_name == run.box_name)
-    {
+    if let Some(busy) = store::open_runs(paths)?.into_iter().find(|other| {
+        other.worktree == run.worktree && other.box_name == run.box_name && !other.early
+    }) {
         return Err(format!(
             "This box is busy with run {} (`{}`). Watch it with `ghostex cloud run --follow {}`, end it with `--stop {}`, or run this on a second box beside it with `--box <name>`.",
             busy.id,
@@ -146,17 +156,7 @@ pub(super) fn begin(state: &AppState, cwd: &str, mut run: Run) -> Answer<Run> {
     }
     super::super::spend::check_cap(state).map_err(|error| error.message)?;
     limits::check(paths, false)?;
-    if store::project(paths, &project.key)?.is_none() {
-        store::save_project(
-            paths,
-            &AllowedProject {
-                key: project.key.clone(),
-                name: project.name.clone(),
-                allowed_at_ms: now_ms(),
-                ..Default::default()
-            },
-        )?;
-    }
+    allow(paths, &project)?;
     run.id = format!("r{}", &uuid::Uuid::new_v4().simple().to_string()[..6]);
     run.project_key = project.key;
     run.project_name = project.name;
@@ -170,6 +170,94 @@ pub(super) fn begin(state: &AppState, cwd: &str, mut run: Run) -> Answer<Run> {
     store::save_run(paths, &run)?;
     spawn(paths, run.clone());
     Ok(run)
+}
+
+fn allow(paths: &GxserverPaths, project: &project::Project) -> Answer<()> {
+    if store::project(paths, &project.key)?.is_some() {
+        return Ok(());
+    }
+    store::save_project(
+        paths,
+        &AllowedProject {
+            key: project.key.clone(),
+            name: project.name.clone(),
+            allowed_at_ms: now_ms(),
+            ..Default::default()
+        },
+    )
+}
+
+/// Makes the folder's box ready, with the project's files on it, before anyone asks for a command:
+/// the user sent a new chat with Cloud Box picked, which is also their yes for the project
+/// (`draft_cloud_box.rs`). A first command that comes meanwhile waits for it (`after_early`).
+pub(crate) fn begin_early(
+    state: &AppState,
+    cwd: &str,
+    provider: Option<CloudProviderId>,
+) -> Answer<()> {
+    let paths = &state.paths;
+    let project = project::of_folder(cwd)?;
+    if project::is_security_work(&project) {
+        return Err(project::SECURITY_WORK.to_string());
+    }
+    if project::connected(paths).is_empty() {
+        return Err(super::guide::NOT_CONNECTED.to_string());
+    }
+    allow(paths, &project)?;
+    super::super::spend::check_cap(state).map_err(|error| error.message)?;
+    limits::check(paths, false)?;
+    let mut run = Run {
+        id: format!("r{}", &uuid::Uuid::new_v4().simple().to_string()[..6]),
+        project_key: project.key,
+        project_name: project.name,
+        worktree: project.worktree.to_string_lossy().into_owned(),
+        folder: project.folder,
+        box_name: "main".to_string(),
+        started_ms: now_ms(),
+        early: true,
+        ..Default::default()
+    };
+    let _hold = Hold::on(&run.worktree)?;
+    let ours = |worktree: &str, name: &str| worktree == run.worktree && name == run.box_name;
+    if store::open_runs(paths)?
+        .iter()
+        .any(|other| ours(&other.worktree, &other.box_name))
+    {
+        return Ok(());
+    }
+    // A folder that has its box keeps it, whichever service it is at.
+    let has_box = store::live_boxes(paths)?
+        .iter()
+        .any(|row| ours(&row.worktree, &row.name));
+    run.provider = provider.filter(|_| !has_box);
+    store::save_run(paths, &run)?;
+    spawn(paths, run);
+    Ok(())
+}
+
+/// Waits while the run's box is being made ready early.
+fn after_early(live: &Live) -> Answer<()> {
+    let run = live.run();
+    let mut said = false;
+    loop {
+        let starting = live_runs()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .values()
+            .map(|other| other.run())
+            .any(|other| {
+                other.early && other.worktree == run.worktree && other.box_name == run.box_name
+            });
+        if !starting {
+            return Ok(());
+        }
+        if !said {
+            live.say("The box is already starting.".to_string());
+            said = true;
+        }
+        live.unless_stopped()?;
+        std::thread::sleep(Duration::from_millis(300));
+    }
 }
 
 /// The first line of a command, for a sentence.
@@ -240,7 +328,11 @@ pub(super) fn resume_open(paths: &GxserverPaths) {
 fn work(live: &Live) -> Answer<()> {
     let paths = &live.paths;
     let run = live.run();
+    if run.early {
+        return fill(live).map(|_| ());
+    }
     let (row, remote) = if run.state == RunState::Preparing {
+        after_early(live)?;
         prepare(live)?
     } else {
         let row = store::live_boxes(paths)?
@@ -266,8 +358,8 @@ fn work(live: &Live) -> Answer<()> {
     Ok(())
 }
 
-/// Gets the box ready and the files on it, and starts the command.
-fn prepare(live: &Live) -> Answer<(RunBox, Remote)> {
+/// Gets the box ready and the project's files on it.
+fn fill(live: &Live) -> Answer<(RunBox, Remote)> {
     let paths = &live.paths;
     let run = live.run();
     let kept = kept_files(paths, &run.worktree);
@@ -309,6 +401,13 @@ fn prepare(live: &Live) -> Answer<(RunBox, Remote)> {
     {
         live.say("Files in Git LFS are only placeholders on the box.".to_string());
     }
+    Ok((row, remote))
+}
+
+/// Gets the box ready and the files on it, and starts the command.
+fn prepare(live: &Live) -> Answer<(RunBox, Remote)> {
+    let (row, remote) = fill(live)?;
+    let run = live.run();
     live.unless_stopped()?;
     live.change(|run| run.launched = true);
     let seconds = run.max_minutes * 60;

@@ -51,7 +51,9 @@ impl GhostexGpuiApp {
         }
 
         if mode != TitlebarMode::Agents {
-            self.leave_islands_for_todays_window(cx);
+            if self.islands_on() {
+                return self.islands_show_view(mode, cx);
+            }
         }
         let previous_mode = self.active_mode;
         /*

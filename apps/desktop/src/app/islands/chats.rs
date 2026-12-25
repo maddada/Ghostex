@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use ghostex_gx_core::{
     Intent, MachineId, SessionKey, session_chat_view_unavailable_showing_cloud_pages,
+    session_claude_cloud_page,
 };
 use ghostex_islands_core::{Content, ContentId, ContentKind};
 use ghostex_settings_catalog::experience::offers_switch_to_terminal_based;
@@ -79,13 +80,19 @@ pub(super) struct News {
     moved: Vec<(ContentId, SessionKey)>,
     /// Those whose session turned out to be of the other kind.
     turned: Vec<Content>,
+    /// Those whose first message started them on claude.ai: their page goes on where the chat was.
+    on_claude_ai: Vec<(ContentId, SessionKey)>,
     /// A popup's session is known now, so it can be shown there.
     pops_out: bool,
 }
 
 impl News {
     pub(super) fn is_empty(&self) -> bool {
-        self.gone.is_empty() && self.moved.is_empty() && self.turned.is_empty() && !self.pops_out
+        self.gone.is_empty()
+            && self.moved.is_empty()
+            && self.turned.is_empty()
+            && self.on_claude_ai.is_empty()
+            && !self.pops_out
     }
 }
 
@@ -108,6 +115,12 @@ impl GhostexGpuiApp {
     ) -> Option<GpuiWorkspaceTerminalSessionKey> {
         let key = self.islands.contents.key(content_id(shell)?)?;
         Some(workspace_key(key))
+    }
+
+    /// The shell id of a session that is open in the strip, while the window shows Flow.
+    pub(crate) fn island_shell_session(&self, session: &SessionKey) -> Option<TerminalSessionId> {
+        let id = self.islands.contents.id_of(session);
+        id.filter(|_| self.islands_on()).map(shell_id)
     }
 
     pub(crate) fn island_agent_icon(&self, shell: TerminalSessionId) -> Option<&'static str> {
@@ -211,9 +224,9 @@ impl GhostexGpuiApp {
             );
             let focused = stage.scene.focused().map(|tile| tile.content().id);
             // Behind the Inbox nothing is on screen, and no island has the keyboard.
-            match self.islands_inbox() {
-                Some(_) => (open, terminals, pages, views, BTreeSet::new(), None),
-                None => (open, terminals, pages, views, stage.on_screen(), focused),
+            match self.islands_covered() {
+                true => (open, terminals, pages, views, BTreeSet::new(), None),
+                false => (open, terminals, pages, views, stage.on_screen(), focused),
             }
         };
         self.islands.unseen.retain(|id| !pages.contains(id));
@@ -260,7 +273,7 @@ impl GhostexGpuiApp {
             }
             self.show_island_terminals(&terminals, cx);
             self.show_island_pages(&pages, focused, zoomed, cx);
-            self.show_island_views(&views, cx);
+            self.show_island_views(&views, focused, zoomed, cx);
             self.run_unseen_island_pages(cx);
             if self.islands.focused != focused {
                 self.islands.focused = focused;
@@ -293,6 +306,7 @@ impl GhostexGpuiApp {
         let popped = self.popped_out_on_screen();
         self.show_popped_out_only(&popped, cx);
         self.rest_island_pages(cx);
+        self.hand_view_pages_to_classic(cx);
     }
 
     fn show_popped_out_only(&mut self, popped: &BTreeSet<ContentId>, cx: &mut Context<Self>) {
@@ -318,15 +332,29 @@ impl GhostexGpuiApp {
                 self.gx_store_select_opened_session(&key, cx);
                 self.gx_store_persist_remembered_sessions(cx);
             }
-        } else if self.islands.focused.is_some()
-            && let Some(project) = self.islands_project_in_view(cx)
-            && self.gx_store.core.focus().active_project.as_ref() != Some(&project)
-        {
-            // A page or a view is no session, so the sidebar shows whose it is.
-            self.gx_store_focus_intent(Intent::FocusProject { project }, cx);
+        } else {
+            self.islands_sidebar_shows_whose_page(cx);
         }
         self.navigation_history_sidebar_changed(cx);
         self.islands_hand_over_keyboard();
+    }
+
+    /// A page or a view is no session, so while one has the focus the sidebar shows its project.
+    /// At a start the page has the focus before the projects are there, so this is asked again once
+    /// the strip's project is known (`islands_follow_project`).
+    pub(super) fn islands_sidebar_shows_whose_page(&mut self, cx: &mut Context<Self>) {
+        let on_page = |id| self.islands.contents.key(id).is_none();
+        if self.islands.focused.is_some_and(on_page)
+            && let Some(project) = self.islands_project_in_view(cx)
+            && self.gx_store.core.focus().active_project.as_ref() != Some(&project)
+        {
+            let mut sessions = self.gx_store.core.focus().visible_sessions.clone();
+            sessions.retain(|session| session.project_key() == project);
+            self.gx_store_focus_intent(Intent::FocusProject { project }, cx);
+            // That leaves the chats marked as on screen to the host (CDXC:FocusRouting 2026-10-26
+            // in gx_store/local_focus.rs), and those of the project left behind are not.
+            self.gx_store_focus_intent(Intent::SetVisibleSessions { sessions }, cx);
+        }
     }
 
     /// Makes the chats that show and are not there yet. The overview may want many at once, so it
@@ -377,7 +405,12 @@ impl GhostexGpuiApp {
         };
         let shell_session_id = shell_id(id);
         let config = self.island_chat_config(&session, shell_session_id, cx);
-        let view = cx.new(|cx| NativeChatView::new(config, cx));
+        let armed_actions = self.session_chat_armed_actions(shell_session_id);
+        let view = cx.new(|cx| {
+            let mut view = NativeChatView::new(config, cx);
+            view.armed_actions = armed_actions;
+            view
+        });
         // New coordinator asked for this draft.
         let row = self.gx_store.core.presentation().session(&session);
         let coordinates = &self.gx_store.unified_sidebar.carry_coordinator_draft;
@@ -516,7 +549,8 @@ impl GhostexGpuiApp {
     ) {
         match message.get("action").and_then(serde_json::Value::as_str) {
             Some("composerReady") => {
-                self.deliver_held_session_chat_composer_text(shell_session_id, cx)
+                self.deliver_held_session_chat_composer_text(shell_session_id, cx);
+                self.deliver_held_sidebar_file_drop(shell_session_id, cx);
             }
             // Composer readiness and draft handoffs are the Agents tab's bookkeeping, keyed by tab.
             Some(
@@ -582,6 +616,12 @@ impl GhostexGpuiApp {
                     continue;
                 }
             }
+            if session_claude_cloud_page(&self.gx_store.core, &key).is_some()
+                && !self.is_popped_out(id)
+            {
+                news.on_claude_ai.push((id, key));
+                continue;
+            }
             let kind = match self.islands.contents.listed(id, listed) {
                 Listing::Gone => {
                     news.gone.push(id);
@@ -607,6 +647,11 @@ impl GhostexGpuiApp {
     pub(super) fn islands_take_news(&mut self, news: News, cx: &mut Context<Self>) {
         for (id, now) in news.moved {
             self.islands_go_on_as(id, now, cx);
+        }
+        for (id, session) in news.on_claude_ai {
+            self.islands_open_cloud_chat(&session, cx);
+            let stage = self.islands_stage(cx);
+            stage.update(cx, |stage, cx| stage.remove_contents(&[id], cx));
         }
         if let Some(stage) = self.islands.stage.clone() {
             self.islands_remember(&news.gone, cx, |_, cx| {
@@ -669,6 +714,7 @@ impl GhostexGpuiApp {
                 title: SharedString::default(),
                 icon: None,
                 view_icon: None,
+                view_rows: Vec::new(),
                 terminal: false,
                 page: None,
                 dot: None,
@@ -695,6 +741,7 @@ impl GhostexGpuiApp {
             title: self.island_title(key).into(),
             icon: gpui_sidebar_agent_icon(row.agent_icon.as_deref().or(row.agent_id.as_deref())),
             view_icon: None,
+            view_rows: Vec::new(),
             terminal: matches!(body, Some(Body::Terminal(_))),
             page: None,
             dot,

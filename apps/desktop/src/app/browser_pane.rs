@@ -790,15 +790,33 @@ impl GhostexGpuiApp {
         let async_cx = cx.to_async();
         let foreground = cx.foreground_executor().clone();
         let runtime_key = self.browser_tabs_runtime_key;
+        let opener = (source_tab.is_none())
+            .then(|| self.agents_workspace_project_id.clone())
+            .flatten()
+            .zip(self.view_scope().map(|scope| scope.mode()));
 
         Rc::new(
             move |requested_url: String, placement: cef::BrowserPopupPlacement| {
+                let opener = opener.clone();
                 let remote_machine_id = remote_machine_id.clone();
                 let app = app.clone();
                 let mut async_cx = async_cx.clone();
                 foreground
                     .spawn(async move {
                         let _ = app.update_in(&mut async_cx, |this, window, cx| {
+                            // The page of a pane in Flow opens it beside its pane.
+                            if let Some((project, mode)) = opener
+                                && this.islands_on()
+                            {
+                                this.island_view_opens_page(
+                                    project,
+                                    mode,
+                                    requested_url,
+                                    placement,
+                                    cx,
+                                );
+                                return;
+                            }
                             match this.browser_runtime_owner_for_key(runtime_key) {
                                 Some(BrowserRuntimeOwner::Live) => {
                                     // CDXC:Browser 2026-11-26 WHY: a page that is not on screen

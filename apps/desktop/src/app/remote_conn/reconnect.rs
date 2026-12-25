@@ -78,6 +78,7 @@ impl GhostexGpuiApp {
                 self.stop_source_code_server_runtime(cx);
             }
         }
+        self.stop_code_runtime_of(&remote_machine_id, automatic && !install_approved, cx);
         let Some(mut config) = config else {
             self.dispatch_gpui_remote_machine_status(remote_machine_id.as_str(), "invalid", cx);
             self.dispatch_gpui_app_modal_toast(

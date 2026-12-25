@@ -41,6 +41,19 @@ impl GhostexGpuiApp {
         startup_text: String,
         cx: &mut gpui::Context<Self>,
     ) {
+        #[cfg(not(ghostex_web))]
+        if self.islands_on() {
+            let Some(project_id) = self.view_project_id().map(str::to_string) else {
+                return;
+            };
+            let run = crate::app::islands::start::Run {
+                title,
+                text: startup_text.trim().to_string(),
+                working_directory,
+            };
+            self.islands_run(&project_id, run, cx);
+            return;
+        }
         self.create_registered_agents_terminal_with_launch(
             requested_pane_id,
             placement,

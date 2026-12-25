@@ -105,7 +105,7 @@ impl GhostexGpuiApp {
             && let Some(surface) = surface
         {
             surface.update(cx, |surface, _| surface.reload());
-        } else {
+        } else if self.view_scope().is_none() {
             self.set_active_mode(mode, window, cx);
         }
         cx.notify();

@@ -4,10 +4,18 @@
 
 - **Ghostex Flow has Classic's sidebar, and every project its own strip.** The lanes are gone. The sidebar is the same in both windows, with your projects, groups, menus and dragging. Click a chat to open it in its project's strip, and click a project to go back to what you had open there. Every chat is still there, with its project. Closing an island never closes its chat.
 - **Files, Changes, the Board and Automate in Ghostex Flow stay with the strip's project.** In a worktree's chat they show the worktree, and what you commit in Changes goes there. Commit, Push and Create PR no longer take you out of Flow.
+- **Your Actions run in Ghostex Flow.** One you start with its hotkey opens as a terminal beside your chat, and starting it again restarts it there.
+- **VS Code and your extensions work in Ghostex Flow.** New pane offers everything Classic does for the project: VS Code, Canvas, Linear, Jira, GitHub and your other extensions, each beside your chats. They keep running while you swipe past them, with what you typed in them. VS Code is open once for a project, so going from Classic to Flow takes it along.
+- **Nothing in Ghostex Flow sends you to Classic any more.** Agents Hub, All Automations, Usage, Storage and Media Gen open in its window, and Claude, Grok, Codex, Hermes, your pinned links and Claude cloud chats open beside your chats.
 - **A chat you move to another project stays open in Ghostex Flow** and goes to that project's strip.
 - **A commit message you typed stays with its project** when Changes turns to another one.
 - **Ghostex Flow's pill names the project.** Above the chat box it shows the computer and the project the chat works in, or its worktree.
 - **Hiding a project or a group closes nothing in Ghostex Flow.** What you have open of it keeps its strip.
+- **Delayed Send works in Ghostex Flow.** Saving it from a chat there closed the window and set nothing. Close After Done from the same window works there too, and the chat box shows the countdown.
+- **Saved Prompts works in Ghostex Flow.** It opened empty from a chat there. It lists that chat's prompts now, and the one you pick goes into the chat box.
+- **Dictation in Ghostex Flow stops when you let go of its shortcut,** and files dropped on a chat in the sidebar land in its chat box.
+- **Settings > Accounts opened from a chat in Ghostex Flow** shows which account that chat uses, and can switch it.
+- **The sidebar marks the right chat after a restart.** With a page or a view in front in Ghostex Flow, it marked a chat of another project.
 - **Submit on a Live page sits with the content.** On the computer it floats in line with the right edge of the cards instead of in the window's corner. It keeps the same spot while you scroll, and the page leaves room for it at the end.
 - **Tips on a Live page's top bar can be read.** The page hid most of them, such as the one on the (i) beside Ask for changes. In the Inbox and Catch up, tips no longer cover the button beside them.
 - **A chat's model no longer changes by accident.** Enter could pick the model the mouse was resting on. Now it picks only one you reached with the arrow keys or by typing. The effort, permission and other lists in the message box work the same way.
@@ -21,8 +29,10 @@
 - **Automations, reminders and Spaces on the phone.** Create, edit and delete automations and Spaces there, and cancel the reminders agents set. Red and grey texts have their colors again, and the Codex logo shows on light themes.
 - **Windows: text files stay as they were.** Files keeps a file's line ends and encoding when it saves, opens files made by PowerShell, and shows the marks beside changed lines. Text you type in PowerShell is readable on light themes, and chats use Ghostex's own font.
 - **Changes: files with a space in their name can be left out of a commit.** They had no tick box. If Git isn't installed, Changes now says so.
+- **Change Agent access from your phone.** Under Agent access, flip a computer's switch, or add or remove a computer. The change waits until you press Approve in Ghostex on one of your computers. Switches on the phone also show clearly in light and dark themes.
 - **A Live page's theme is one button.** **More > Light theme** in its three-dot menu turns the page light, and reads Dark theme while it is light. It was a switch.
 - **Review rows in the Inbox show no labels like Pictures or Page.** The title has that room now. Only **Not merged** is left, because approving there means the work can go in.
+- **A new session in a hidden project brings back only that project.** Every project and group you had hidden came back with it and stayed until you restarted Ghostex. Opening a chat of a hidden project, such as from a notification, did the same.
 - **Ghostex in a browser opens Changes and Beads from the side panel button,** as the app does, with a tab for each. The Beads and shield icons at the top are gone. Beads shows when it is on, and the analytics switch is in Settings > About.
 
 ## 14.2.0 - 2026-12-25

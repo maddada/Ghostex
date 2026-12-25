@@ -19,6 +19,8 @@ mod menu;
 #[cfg(not(ghostex_web))]
 mod mesh;
 #[cfg(not(ghostex_web))]
+mod mesh_asked;
+#[cfg(not(ghostex_web))]
 mod mesh_card;
 #[cfg(not(ghostex_web))]
 mod mesh_dialog;

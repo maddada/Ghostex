@@ -101,10 +101,8 @@ impl GhostexGpuiApp {
         let Some(shell_session_id) = self.focused_agents_or_companion_shell_session_id() else {
             return false;
         };
-        let key = self
-            .local_workspace_session_mappings
-            .iter()
-            .find_map(|(key, mapped)| (*mapped == shell_session_id).then(|| key.clone()));
+        let key = self.workspace_terminal_key_for_shell_session(shell_session_id);
+        let key = key.as_ref().and_then(|key| key.as_local());
         let modal = GpuiAppModalKind::StashedPrompts;
         let sidebar_state_message = self.gpui_app_modal_sidebar_state_message_for_open(modal, cx);
         let mut open_message = serde_json::json!({
@@ -346,6 +344,18 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
+        if self.wants_strip_project() {
+            let project = gpui_remote_scoped_project_id(&key.remote_machine_id, &key.project_id);
+            return self.islands_with_code_of(project, cx, |this, cx| {
+                this.queue_remote_prompt_editor_request(
+                    key,
+                    connection_generation,
+                    delivery_target,
+                    window,
+                    cx,
+                )
+            });
+        }
         let context_is_current = self
             .remote_prompt_editor_context_for_delivery_target(delivery_target)
             .is_some_and(|(current_key, current_generation)| {

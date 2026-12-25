@@ -78,8 +78,10 @@ impl ArtifactKind {
 pub(crate) fn focus_and_select_all(input: &gpui::Entity<InputState>, window: &mut Window) {
     let input = input.clone();
     window.on_next_frame(move |window, cx| {
-        input.update(cx, |input, cx| input.focus(window, cx));
-        window.dispatch_action(Box::new(gpui_component::input::SelectAll), cx);
+        input.update(cx, |input, cx| {
+            input.focus(window, cx);
+            input.select_all(window, cx);
+        });
     });
 }
 

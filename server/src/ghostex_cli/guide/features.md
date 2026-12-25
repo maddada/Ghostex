@@ -1160,7 +1160,9 @@ agents, and Configure). A project's worktrees sit inside its header: right-click
 or right-click a session in a worktree for its own Delete Worktree. Both open the
 same Delete worktree dialog as the Project sidebar.
 A project you hid in the Project sidebar leaves this
-list and its filter too, until you turn on Show Hidden. In the ☰ menu, Sort &
+list and its filter too, until you turn on Show Hidden. In both sidebars, starting or
+opening a chat in a hidden project or project group brings back that one alone, until you hide it
+again or restart Ghostex. In the ☰ menu, Sort &
 Filter offers Show Hidden, Group by Project, Group by tags and Moving
 Section here (Moving Section only while grouping is off), and Collapse All folds
 the project groups while Group by Project is on and Group sessions by tags is off.
@@ -3565,7 +3567,9 @@ with suggested replies and a note box; Image Gen, which tells the agent to gener
 computers, models and parallelism in a form, tracks each item in requirement files and a
 tracker, and runs parallel worktree pull requests while watching machine load; Auto balance,
 which spreads threads across reachable computers by picking the least busy one; Try
-it in a worktree; Ship it, which commits the work on a branch,
+it in a worktree; Heavy work on a box, where the agent stays on your computer and its builds,
+tests and test copies of the app run on your cloud box (it needs a service connected in
+Settings > Cloud Boxes, see "Heavy work on a cloud box" below); Ship it, which commits the work on a branch,
 pushes it and opens a pull request, never merging it; Save to Docs; Steps for me, which lists
 what only you can do under Needs you; Add to Pings, which files a Ping about the
 message with context and a Done button or choices; Inbox it!, where the agent answers on your Needs you
@@ -9246,6 +9250,13 @@ agents, a connection from either side is enough.
   To change the mesh from a computer that was added to it, check the list there
   once and click Yes, use this mesh. The ⓘ beside Agent access says what the
   switch allows and what removing a computer does.
+  From your phone you can ask for such a change: open the computer's page, then
+  Your mesh under More, and turn a computer's Agent access on or off, or add or
+  remove a computer. Nothing changes until you press Approve on the card in
+  Ghostex on one of your computers; a phone can't approve it. The phone's page
+  says that it waits, with Cancel, and then whether it was approved, declined or
+  not answered within ten minutes. The row shows once that computer is in a mesh
+  and its Ghostex is new enough.
   Server links link two computers' Ghostex servers directly, with no app
   holding the link (two headless servers, say): run `ghostex computers add
   <code>` on one with the code `ghostex computer-code` prints on the other.
@@ -10102,12 +10113,12 @@ CLI: `ghostex create-agent claude-cloud --project-id <id> --prompt "<task>"`,
 `ghostex claude-cloud status <session>`, `ghostex claude-cloud send <session>
 <message>`, `ghostex claude-cloud bring-back <session>`.
 
-## Cloud Boxes (sessions on a machine in the cloud)
+## Cloud Boxes (heavy work on a machine in the cloud)
 
 A Cloud Box is a Linux machine on your own Instabox (instabox.sh), Boat
-(boat.dev) or Agent 37 (agent37.com) account that runs a Ghostex session: the agent works there, not on
-this computer, and keeps working when this computer sleeps. Ghostex never
-bills; your provider account does. Cloud Boxes is a built-in extension, off by
+(boat.dev) or Agent 37 (agent37.com) account. Your agent works on this computer
+and sends its heavy work there: builds, test suites, test copies of an app.
+Ghostex never bills; your provider account does. Cloud Boxes is a built-in extension, off by
 default (Settings > Extensions > Staff picks, `cloudBoxesEnabled`); it stays on
 for anyone who had already set up a Cloud Box or provider. Its Settings page is
 in the sidebar only while it is on; turning it off hides it everywhere and keeps
@@ -10119,8 +10130,7 @@ choice in a new chat's setup bar shows once you've connected a provider
   Connect signs in in your browser. Boat's Connect asks for your Boat email,
   opens Boat's page and shows a 6-digit code to type there. Paste Key takes an
   API key instead. For Agent 37, click Paste Key and save the API key from
-  your Agent 37 dashboard. Pick Agent 37 and a size under Cloud Box in a new
-  chat. Running boxes share 32 GB of memory before the first top-up. If you
+  your Agent 37 dashboard. Running boxes share 32 GB of memory before the first top-up. If you
   hit that limit, stop another box or pick a smaller size. Agent 37 charges
   for disk even while stopped. Delete the box to end charges. Spending shows
   the whole workspace for today (UTC) and this month. Compute can take up
@@ -10131,31 +10141,29 @@ choice in a new chat's setup bar shows once you've connected a provider
   says its limit is reached, the message names the sandbox holding the slot:
   delete a Ghostex box in Your boxes, or one made outside Ghostex at
   dashboard.instabox.sh or with `instabox rm <name>`.
-- **Start one**: in a new chat pick Cloud Box in the setup bar's where part
-  (Option+W); the choice is
-  remembered per project. The bar's last part then picks what the box starts from:
-  a snapshot (★ is the project's Default), a Blank box, or a running box to
-  reuse (the chat gets its own worktree there), plus the provider and size
-  with their price per hour. Nothing starts or bills until you send the first
-  message; it waits with a progress card while the box starts, fetches the
-  code and starts the agent, then the chat opens on the box. The box chip in
-  the session's header shows its state, running time and about-$ cost; its
+- **Start a chat with one**: in a new chat pick Cloud Box in the setup bar's
+  where part (Option+W); the choice is remembered per project. The agent runs on
+  this computer, in the project's folder, and does its editing there. Your
+  message carries the Heavy work on a box Boost, so builds, test suites and test
+  copies of an app run on the box, which starts as soon as you send. The bar's
+  last part picks the service it runs at. Nothing starts or bills before you
+  send, and picking Cloud Box is your yes for the project, so no card asks
+  again. Keep this computer on: when it sleeps, the agent stops too.
+- **Set up cloud box**: Settings > Projects > Cloud box opens a new chat with a
+  prompt that installs the project on a box, runs its tests there, writes the
+  steps to `.ghostex/cloud-setup.sh` and saves the box, so new boxes start ready.
+  Check it and press Enter.
+- **Chats that run on a box**: new chats no longer start their agent on the box.
+  The ones you started that way earlier go on working. The box chip in the
+  session's header shows its state, running time and about-$ cost; its
   menu has Open terminal, Save as snapshot, Update snapshot, Pull branch, Open
-  PR, Stop and Delete. Cloud sessions sit in their project in the sidebar with
+  PR, Stop and Delete. They sit in their project in the sidebar with
   a cloud badge whose dot shows the box's state (blue starting, green running,
   amber idle, grey paused or stopped, red failed); the sidebar menu's Sort &
-  Filter > Cloud Box Sessions shows only them. Each box session works on its own new branch, cut from the
-  latest base branch and named from the first message; pictures attached to
-  that message go to the box with it. The agent pushes the branch (a GitHub
-  login saved in the project's snapshot lets it; a private repository needs
-  that login to be fetched at all, and a box without one says so), and Pull branch brings it to
+  Filter > Cloud Box Sessions shows only them. Each works on its own branch,
+  which the agent pushes, and Pull branch brings it to
   this computer as a worktree of the project (an existing worktree of that
   branch is brought up to date).
-- **Set up cloud box**: Settings > Projects > Cloud box opens a new chat on a
-  blank box with a setup prompt (install the project, run its tests, write
-  `.ghostex/cloud-setup.sh`, sign in to GitHub with you). Check it, press
-  Enter, and when it's done use Save as snapshot on the box chip so new boxes
-  start ready.
 - **Snapshots**: a project's snapshot holds its tools and caches, so a box
   starts ready; the code is always fetched fresh. Settings > Projects > Cloud
   box lists them: the Default (★) is what new boxes start from, Update saves a
@@ -10209,8 +10217,9 @@ choice in a new chat's setup bar shows once you've connected a provider
 - **Heavy work on a cloud box**: an agent on this computer can send a build, a
   test suite, a benchmark or a test copy of an app to a box and go on working
   here: the agent and its files stay on your computer. Agents do it when you
-  ask. The box gets the project as it is at that moment, without the files git
-  ignores, `.env` files, keys or databases, and the output comes back into the chat. It
+  ask, or when you add the Heavy work on a box Boost to your message (it is in
+  the Boost menu once a service is connected). The box gets the project as it is at that moment, without the files git ignores,
+  `.env` files, keys or databases, and the output comes back into the chat. It
   can also open the app on the box's own screen, click through it and bring
   back pictures, so nothing opens on yours. The first time an agent wants a box
   in a project, Ghostex asks you once; the answer holds for that project. Boxes
@@ -12335,11 +12344,29 @@ project to project, swipe up or down with two fingers between or around the isla
 press Cmd+Option+1 to 9, which count the projects as the sidebar lists them. With a Space picked,
 all of this stays inside that Space.
 
+Flow has no Start, Open and Commit buttons yet; commit from **Changes**. An Action you start with its
+hotkey opens as a terminal in the strip, beside the island you are in, with the Action's name. Start
+it again and it starts over in that same terminal; close the terminal and it ends. A web page that an
+Action opens comes beside your chats. **Run in terminal**
+in a chat opens a new terminal beside it too.
+
 **New pane** in the sidebar, or in the right-click menu of an island's bar, opens a view island next to your chats where you can
-pick Files, Changes, Project Board or Automate. They show the project of the strip, or the worktree of
-the chat you are in, so a commit made in Changes there goes to that one. Use **+** in the island's bar to add more views as tabs inside that same
+pick what Classic offers for the project: Files, Changes, Project Board, Automate, VS Code, Canvas,
+Linear, Jira, GitHub and your other extensions with a view. They are about the project of the strip, or the worktree of
+the chat you are in, so a commit made in Changes there goes to that one. Files, Changes, Project Board and Automate turn to another project or worktree with you. VS Code,
+extensions and websites stay with the one you opened them for and there is one of each per project, so
+opening it again goes to it; its bar names the project when it is in another project's strip. Use **+** in the island's bar to add more views as tabs inside that same
 island, drag a tab out to split it into its own island, or drag the island anywhere in the strip or to
-another one. The Code view and extensions open in Classic.
+another one. Right-click a view's bar for **Reload** and what else it has, such as **Drawings…** in Canvas.
+
+A view keeps running while it is out of sight, with what you typed in it, and going from Classic to Flow
+moves it: VS Code or an extension is never open twice for a project. One that ran in Classic may load
+again when it moves, with unsaved text kept by VS Code itself.
+
+Claude, Grok, Codex, Hermes and the links you pinned to the rail open as an island too, one of each.
+Agents Hub, All Automations, Usage, Storage and Media Gen open in the strip's place, as the Inbox
+does; Escape or another click on their button brings the strip back. A Claude cloud chat opens as its
+claude.ai page, signed in as its account.
 
 Hold Option and swipe with two fingers to move around Flow from anywhere, over a chat, a
 terminal or a web page too, which then stay where they are: up or down between projects,
@@ -12398,8 +12425,8 @@ Clicking the session in the sidebar brings its window to the front. **Bring Back
 island in its strip again; closing the window puts it back there too, without moving you. Web
 pages stay in the strips.
 
-The views, browser tabs, the Commands pane, Claude cloud sessions and Cloud Boxes still
-open in Classic, and opening a view from the rail or a link switches back to it.
+Still only in Classic: more than one VS Code window for a project. The hotkey for the Commands pane
+goes to a terminal in the strip instead.
 
 Related settings: `islandsEnabled`, `preferredAgentInterface`, `confirmSessionClose`,
 `panelAnimationSpeed`, `flowSwipeKeys`, `flowSidewaysWheelKeys`.
