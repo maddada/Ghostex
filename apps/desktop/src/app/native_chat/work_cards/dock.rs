@@ -125,7 +125,10 @@ impl NativeChatView {
         let stays = rows.iter().any(|row| row["stays"] == true);
         // CDXC:Coordinators 2026-12-22 DECISION:
         // User: "i don't like inbox disappearing when i write a lot of text in the chat box we need to fix this", then on the options page the Inbox "folds to its bar past three lines", its bar and count staying, and opens again when the message is sent. Replaces hiding the whole dock past 280 characters. SEE-ALSO: `INBOX_FOLDS_PAST_LINES` in gx-chat-core composer/layout.rs; the phone's PillsStrip.tsx.
-        let folded_for_room = error_shown || (!stays && self.composer_wants_inbox_room());
+        // A secret request's card is drawn nowhere else, so the Inbox never folds over it.
+        let has_secret = rows.iter().any(|row| row["kind"] == "secret");
+        let folded_for_room =
+            !has_secret && (error_shown || (!stays && self.composer_wants_inbox_room()));
         if !folded_for_room {
             self.board.dock_peeked = false;
         }
@@ -260,7 +263,8 @@ impl NativeChatView {
             // Beside the docked Work panel these leave out the rows it lists (inbox_hold.rs).
             let (rows, waiting_rows) = self.inbox_rows_shown();
             let (statuses, waiting_statuses) = self.inbox_statuses_shown(&statuses);
-            let limit = dock["limit"].as_u64().unwrap_or(4) as usize;
+            let secrets = secret_rows(&rows);
+            let limit = dock_limit(dock, &rows);
             let hidden = rows.len().saturating_sub(limit);
             let all = hidden > 0 && self.expanded.contains(DOCK_ALL_ROWS);
             let mut list = div()
@@ -305,11 +309,20 @@ impl NativeChatView {
             let pings_header = pings
                 .is_object()
                 .then(|| self.work_dock_pings_header(&pings, pings_open, pings_turn, p, cx));
+            // Secret requests are whole cards on top of the pings, also over a folded Pings: an
+            // agent is stopped on each. Catch up draws the one it is on.
+            let on_card = text(&self.inbox_catch_up()["ask"], "key");
+            let mut secret_cards = Vec::new();
+            for row in &rows[..secrets] {
+                if row["key"] != on_card.as_str() {
+                    secret_cards.extend(self.secret_request_row(row, true, p, cx));
+                }
+            }
             let pings_shown = !pings.is_object() || pings_open || pings_motion.is_some();
             let mut pings_body = div().w_full().min_w_0().flex().flex_col();
             // Folded and still, the rows are not built at all.
             let drawn = if pings_shown { limit } else { 0 };
-            for (idx, row) in rows.iter().take(drawn).enumerate() {
+            for (idx, row) in rows.iter().enumerate().take(drawn).skip(secrets) {
                 let focused = self.board.inbox_focus == Some(idx);
                 pings_body = pings_body.child(self.dock_row_at(row, focused, p, cx));
             }
@@ -406,11 +419,11 @@ impl NativeChatView {
             match (pings_header, pings_body) {
                 (Some(header), body) => {
                     let mut parts = vec![header.into_any_element()];
+                    parts.extend(secret_stack(secret_cards, p));
                     parts.extend(body);
                     list = list.child(self.dock_sticky(parts, p));
                 }
-                (None, Some(body)) => list = list.child(body),
-                (None, None) => {}
+                (None, body) => list = list.children(secret_stack(secret_cards, p)).children(body),
             }
             // Nothing left to answer or read: one All caught up line where the pings were
             // (gx-chat-core `inbox_fold::caught_up`, Q1941 A).
@@ -606,4 +619,34 @@ impl NativeChatView {
         }
         out
     }
+}
+
+/// How many secret requests lead `rows` (gx-chat-core `secret_requests::dock_rows`).
+fn secret_rows(rows: &[Value]) -> usize {
+    rows.iter()
+        .take_while(|row| row["kind"] == "secret")
+        .count()
+}
+
+/// How many pings show before "N more": the core's `limit`, over the secret requests, which always
+/// show.
+pub(in crate::app::native_chat) fn dock_limit(dock: &Value, rows: &[Value]) -> usize {
+    dock["limit"].as_u64().unwrap_or(4) as usize + secret_rows(rows)
+}
+
+fn secret_stack(cards: Vec<AnyElement>, p: &ChatAppearance) -> Option<AnyElement> {
+    let s = p.scale;
+    (!cards.is_empty()).then(|| {
+        div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(6.0 * s))
+            .px(px(2.0 * s))
+            .pt(px(2.0 * s))
+            .pb(px(6.0 * s))
+            .children(cards)
+            .into_any_element()
+    })
 }

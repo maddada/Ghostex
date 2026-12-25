@@ -127,7 +127,7 @@ fn dock_is_hidden(
     hidden_keys: Option<&std::collections::BTreeSet<String>>,
 ) -> bool {
     hidden_keys.is_some_and(|keys| rows.iter().all(|row| keys.contains(text(row, "key"))))
-        && !rows.iter().any(|row| text(row, "kind") == "approval")
+        && !rows.iter().any(super::dock::stops_agent)
 }
 
 /// The keys of the rows currently in the dock (`HideWorkDock`), without rebuilding markdown,
@@ -138,6 +138,8 @@ pub fn dock_row_keys(
 ) -> std::collections::BTreeSet<String> {
     let now_ms = context.now_millis();
     let mut keys = std::collections::BTreeSet::new();
+    let secrets = crate::extras::secret_requests::dock_rows(state);
+    keys.extend(secrets.iter().map(|(_, row)| text(row, "key").to_string()));
     for row in crate::extras::dock_approvals::rows(state) {
         let key = text(&row, "key");
         if !key.is_empty() {

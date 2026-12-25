@@ -473,8 +473,8 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         let Some(thread) = waiting_user_thread(item) else {
             continue;
         };
-        // A local worker's secret card is already forwarded straight above the chat box
-        // (extras/secret_requests.rs): skip adding a redundant "Open thread" row in the Inbox dock.
+        // A local worker's secret request is a ping of its own here
+        // (extras/secret_requests.rs): no redundant "Open thread" row beside it.
         if text(thread, "waitKind") == "secret"
             && text(thread, "serverId").is_empty()
             && crate::extras::secret_requests::has_open_forwarded_from(
@@ -624,9 +624,15 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
     needs.sort_by(|left, right| left.0.cmp(&right.0).then(right.1.cmp(&left.1)));
     later.sort_by(|left, right| right.0.cmp(&left.0));
     done_entries.sort_by(|left, right| right.0.cmp(&left.0));
-    // The approval the agent waits on, and the one just answered, lead (`dock_approvals`).
-    let rows: Vec<Value> = crate::extras::dock_approvals::rows(state)
+    // Secret requests lead (`secret_requests::dock_rows`), then the approval the agent waits on and
+    // the one just answered (`dock_approvals`).
+    let rows: Vec<Value> = crate::extras::secret_requests::dock_rows(state)
         .into_iter()
+        .map(|(at, mut row)| {
+            row["age"] = json!(crate::transcript::message_time::age_label(now_ms, at));
+            since(row, at, now_ms)
+        })
+        .chain(crate::extras::dock_approvals::rows(state))
         .chain(needs.into_iter().map(|(_, at, row)| since(row, at, now_ms)))
         .chain(later.into_iter().map(|(at, row)| since(row, at, now_ms)))
         .collect();
@@ -811,7 +817,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         .work_dock_hidden
         .as_ref()
         .is_some_and(|keys| rows.iter().all(|row| keys.contains(text(row, "key"))))
-        && !rows.iter().any(|row| text(row, "kind") == "approval");
+        && !rows.iter().any(stops_agent);
     // Clear Inbox, in the Inbox header's ⋯ menu: every row that asks nothing in the main list
     // (pages that only wait to be seen and plain to-dos with only Done)
     // marked Seen and dismissed at once, with the same Undo toast. Rows with questions stay. The
@@ -944,6 +950,11 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         // was missing); left empty so a day of answers is not carried twice.
         "answered": [],
     })
+}
+
+/// Whether an agent is stopped on this row, so the dock is never hidden over it.
+pub(super) fn stops_agent(row: &Value) -> bool {
+    matches!(text(row, "kind"), "approval" | "secret")
 }
 
 /// The line under Mark everything as read: what it does to which rows, and that nothing is deleted.

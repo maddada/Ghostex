@@ -558,6 +558,10 @@ impl NativeChatView {
     }
 
     pub(super) fn open_dock_ask_modal_cx(&mut self, key: &str, cx: &mut Context<Self>) {
+        // A secret request is answered on its own card (secret_request.rs), which has no panel.
+        if key.starts_with(ghostex_gx_chat_core::extras::secret_requests::ROW_KEY) {
+            return;
+        }
         if self.board.dock_modal.as_deref() != Some(key) {
             self.board.dock_modal_details_open = false;
         }

@@ -350,7 +350,8 @@ impl InboxRun {
             entry.urgent && self.entries.len() > 1 && !self.is_off(&entry.project)
         };
         let mut sections = Vec::new();
-        let stopped: Vec<_> = self.entries.iter().filter(|entry| urgent(entry)).collect();
+        let mut stopped: Vec<_> = self.entries.iter().filter(|entry| urgent(entry)).collect();
+        stopped.sort_by_key(|entry| crate::inbox_list::secrets_first(&entry.row));
         if !stopped.is_empty() {
             sections.push(InboxRunSection {
                 project: None,

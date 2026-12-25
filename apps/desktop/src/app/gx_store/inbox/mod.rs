@@ -9,6 +9,7 @@
 mod asked;
 mod machines;
 mod run;
+mod secret;
 
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -104,6 +105,12 @@ impl InboxHost {
             return;
         }
         *applied = call;
+        // A secret request is never open again once it was answered.
+        self.leaving.retain(|leaving| {
+            leaving.session.machine != *machine
+                || !leaving.item.starts_with("secret:")
+                || list.as_ref().is_some_and(|list| holds(list, leaving))
+        });
         match list {
             Some(list) => {
                 self.lists.insert(machine.clone(), list);
@@ -521,6 +528,17 @@ impl GhostexGpuiApp {
             }
         }
     }
+}
+
+/// Whether `item` is among the pings of `list`.
+fn holds(list: &Value, item: &InboxItemRef) -> bool {
+    list["projects"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|project| project["projectId"] == item.session.project_id.as_str())
+        .flat_map(|project| project["pings"].as_array().into_iter().flatten())
+        .any(|row| row["id"] == item.item.as_str())
 }
 
 /// Sends one change, and gives the list from after it with its number. A list asked for while the

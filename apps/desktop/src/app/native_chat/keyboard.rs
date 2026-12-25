@@ -904,7 +904,7 @@ impl NativeChatView {
             cx.notify();
             return false;
         }
-        let limit = dock["limit"].as_u64().unwrap_or(4) as usize;
+        let limit = super::work_cards::dock_limit(dock, &rows);
         let visible_count = if self.expanded.contains("dock-rows:all") {
             rows.len()
         } else {
@@ -945,7 +945,7 @@ impl NativeChatView {
         // The rows as drawn, held in place while the pointer is over the list (inbox_hold.rs).
         let rows = self.inbox_rows_shown().0;
         let dock = &self.snapshot["workDock"];
-        let limit = dock["limit"].as_u64().unwrap_or(4) as usize;
+        let limit = super::work_cards::dock_limit(dock, &rows);
         let visible_count = if self.expanded.contains("dock-rows:all") {
             rows.len()
         } else {
@@ -967,6 +967,9 @@ impl NativeChatView {
         }
         let row = &rows[index];
         if action_id == "inboxOpenItem" {
+            if self.focus_secret_row(row, window, cx) {
+                return true;
+            }
             let key = row["key"].as_str().unwrap_or_default().to_string();
             if row["open"].is_object() {
                 self.open_work_target(row["open"].clone(), window, cx);

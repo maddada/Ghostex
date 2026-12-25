@@ -158,7 +158,10 @@ fn ping(state: &ChatState, context: &ChatContext, row: &Value) -> Value {
     let is_approval = approval.is_object()
         || text(row, "kind") == "approval"
         || text(row, "waitKind") == "approval";
-    let kind = if is_approval {
+    let secret = secret_of(state, row);
+    let kind = if secret.is_object() {
+        "secret"
+    } else if is_approval {
         "approval"
     } else if page.is_object() {
         "page"
@@ -224,7 +227,12 @@ fn ping(state: &ChatState, context: &ChatContext, row: &Value) -> Value {
         "at": row["since"],
         "unread": row["unread"] == true,
         "reminder": row["reminder"] == true,
-        "detail": if is_approval { String::new() } else { cut(text(row, "preview")) },
+        "detail": if secret.is_object() {
+            // Whole: the reader needs all of it to know what to give, and to whom.
+            text(&secret, "reason").to_string()
+        } else if is_approval {
+            String::new()
+        } else { cut(text(row, "preview")) },
         "allows": allows,
         "busy": row["busy"] == true || approval["busy"] == true,
         "page": page,
@@ -239,13 +247,56 @@ fn ping(state: &ChatState, context: &ChatContext, row: &Value) -> Value {
         "snooze": row_snooze::choices(row),
         "dismiss": dismiss_of(row),
         "markAnswered": row["markAnswered"],
-        "menu": menu_of(row),
         "reference": reference_of(row),
-        "reply": if row["reply"].is_object() {
+        // A secret is answered and written back about straight to its session's gxserver
+        // (`answerSecretRequest`), with nothing of it passing through the Inbox's own answers.
+        "reply": if row["reply"].is_object() && !secret.is_object() {
             reply_of(text(row, "key"), text(&row["reply"], "name"))
         } else {
             Value::Null
         },
+        "menu": if secret.is_object() {
+            without_reply(menu_of(row))
+        } else {
+            menu_of(row)
+        },
+        "secret": secret,
+    })
+}
+
+/// Its Reply is under the item itself: a client from before secret requests would open a box here
+/// whose words go nowhere.
+fn without_reply(mut menu: Value) -> Value {
+    if let Some(rows) = menu.as_array_mut() {
+        rows.retain(|row| row["action"] != "reply");
+    }
+    menu
+}
+
+/// What a client draws and answers a secret request with, `null` for any other row.
+fn secret_of(state: &ChatState, row: &Value) -> Value {
+    let id = text(row, "requestId");
+    if text(row, "kind") != "secret" || id.is_empty() {
+        return Value::Null;
+    }
+    let Some(card) = crate::extras::secret_requests::card_of(state, id) else {
+        return Value::Null;
+    };
+    let keeps = card["keepMenu"].as_array().into_iter().flatten();
+    json!({
+        "requestId": id,
+        // It is a thread's, shown in its coordinator's chat.
+        "forwarded": card["fromThread"].is_object(),
+        "reason": card["reason"],
+        "placeholder": card["placeholder"],
+        "note": card["note"],
+        "keepLabel": card["keepLabel"],
+        "keeps": keeps
+            .map(|keep| json!({ "value": keep["command"]["keep"], "label": keep["label"], "note": keep["note"] }))
+            .collect::<Vec<_>>(),
+        "canReply": card["reply"].is_object(),
+        "replied": card["replied"],
+        "refuseKeys": card["reply"]["refuseKeys"],
     })
 }
 

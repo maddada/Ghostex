@@ -1,5 +1,5 @@
-//! Secret requests (server/src/secret_requests/): the private cards above the composer where the
-//! user answers an agent's `ghostex secret request`, and their Save and Decline.
+//! Secret requests (server/src/secret_requests/): the private cards on top of the Inbox's Pings where the
+//! user answers an agent's `ghostex secret request`, and their Save, Decline and Reply.
 //!
 //! The typed value never lives here: the renderer keeps it in its own masked field and hands it
 //! over once, in the `answerSecretRequest` action, which this module turns straight into the RPC
@@ -105,9 +105,99 @@ pub fn receive(state: &mut ChatState, requests: Value) {
     state.session.secret_requests = Some(requests);
 }
 
+/// What the Keep choice `value` is called.
+pub fn keep_label(value: &str) -> Option<&'static str> {
+    KEEP_CHOICES
+        .iter()
+        .find(|choice| choice.0 == value)
+        .map(|choice| choice.1)
+}
+
+/// How the dock's row of a request is keyed.
+pub const ROW_KEY: &str = "secret:";
+/// Said instead of sending a reply that holds what belongs in the private field.
+const REPLY_HOLDS_KEY: &str = "Looks like the key. Use the private field instead.";
+
+/// The dock's own Reply for an open request, `null` with a gxserver from before it.
+fn reply_of(row: &Value) -> Value {
+    if row.get("canReply") != Some(&Value::Bool(true)) {
+        return Value::Null;
+    }
+    json!({
+        "name": crate::extras::work_cards::reply_name(text(row, "label")),
+        "send": { "type": "answerSecretRequest", "requestId": row["id"] },
+        // Only sent on its own: it goes to the command that waits, not into the chat.
+        "sendOnly": true,
+        "refuseKeys": REPLY_HOLDS_KEY,
+    })
+}
+
+/// The open requests as rows of the Inbox's Pings, oldest first, each with when it was asked. A row
+/// names its card (`requestId`), which the renderers draw in its place from `secretRequests`.
+///
+/// CDXC:Secrets 2026-12-25 DECISION:
+/// User, of the card that stood apart above the chat box: "let's please show these secret requests as a
+/// new type of ping that appears top of "pings" area". An open request is a ping of its own kind,
+/// first of all pings, the oldest first when there are several. It is listed and counted once: in
+/// Pings, in Catch up and in the Inbox of every project, for a worker thread in its coordinator's.
+/// It has no Snooze and no Dismiss (an agent is stopped on it), and an Inbox folded to a line opens
+/// for it.
+/// SEE-ALSO: `work_cards::dock`, `inbox_catch_up::items` (the Inbox of every project),
+/// server/src/inbox_list/read.rs (its order there).
+pub(crate) fn dock_rows(state: &ChatState) -> Vec<(i64, Value)> {
+    let closed = &state.extras.panels.secret_request_optimistic_closed;
+    let mut rows: Vec<(i64, Value)> = state
+        .session
+        .secret_requests
+        .as_ref()
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|row| {
+            let id = text(row, "id");
+            text(row, "status") == "pending"
+                && !id.is_empty()
+                && !text(row, "label").is_empty()
+                && !closed.contains_key(id)
+        })
+        .map(|row| {
+            let id = text(row, "id");
+            let at = row["createdAtMs"].as_f64().unwrap_or_default() as i64;
+            let shown = json!({
+                "key": format!("{ROW_KEY}{id}"),
+                "kind": "secret",
+                "status": "needs",
+                "requestId": id,
+                "title": text(row, "label"),
+                "thread": text(row, "fromThreadTitle").trim(),
+                "detail": [],
+                "buttons": [],
+                "busy": false,
+                "reply": reply_of(row),
+                "mention": "",
+                "needs": true,
+                "holds": true,
+                "stays": true,
+            });
+            (at, shown)
+        })
+        .collect();
+    rows.sort_by_key(|(at, _)| *at);
+    rows
+}
+
+/// The card of the open request `id`, as [`project`] draws it.
+pub(crate) fn card_of(state: &ChatState, id: &str) -> Option<Value> {
+    project(state)
+        .as_array()?
+        .iter()
+        .find(|card| text(card, "id") == id)
+        .cloned()
+}
+
 /// Whether the current chat already carries an open (pending) secret request forwarded from the
 /// local worker thread `(project_id, session_id)`. Used by `work_cards::dock` to avoid drawing a
-/// redundant "Open thread" Inbox row while the live password card is already open above the box.
+/// redundant "Open thread" row beside the request's own ping.
 pub(crate) fn has_open_forwarded_from(
     state: &ChatState,
     project_id: &str,
@@ -219,7 +309,7 @@ pub fn project(state: &ChatState) -> Value {
             let busy = panels
                 .secret_request_calls
                 .values()
-                .any(|pending| pending.id == id);
+                .any(|pending| pending.id == id && pending.kind != "reply");
             let accepts_reference = row.get("acceptsReference") == Some(&Value::Bool(true));
             let placeholder = match text(row, "placeholder") {
                 "" if accepts_reference => REFERENCE_PLACEHOLDER,
@@ -244,17 +334,21 @@ pub fn project(state: &ChatState) -> Value {
             } else {
                 LEGACY_PRIVACY_NOTE
             };
-            let note = if forwarded {
-                raw_note.replace("only this agent's commands", "only that thread's commands")
-            } else {
-                raw_note.to_string()
+            let worded = |note: &str| {
+                if forwarded {
+                    note.replace("only this agent's commands", "only that thread's commands")
+                } else {
+                    note.to_string()
+                }
             };
+            let note = worded(raw_note);
             let keep_menu: Vec<Value> = KEEP_CHOICES
                 .iter()
                 .map(|choice| {
                     json!({
                         "value": choice.0,
                         "label": choice.1,
+                        "note": worded(choice.2),
                         "checked": choice.0 == picked.0,
                         "command": {
                             "type": "answerSecretRequest",
@@ -306,6 +400,12 @@ pub fn project(state: &ChatState) -> Value {
                 "declineLabel": "Decline",
                 "closedLabel": closed_label,
                 "acceptsReference": accepts_reference,
+                "reply": if open { reply_of(row) } else { Value::Null },
+                // What the user wrote back last, so they see it went out with the card still open.
+                "replied": match text(row, "lastReply") {
+                    words if open && !words.is_empty() => format!("You wrote: {words}"),
+                    _ => String::new(),
+                },
             });
             if id == ATTACH {
                 card["attachment"] = json!(true);
@@ -334,6 +434,7 @@ pub fn project(state: &ChatState) -> Value {
 /// Got it (`{ requestId, dismiss: true }`) of one card. An empty Save does nothing; the renderer
 /// keeps its Save button off until the field has text. `{ requestId, keep }` alone picks how long
 /// an open card's answer is kept and sends nothing; Save sends that pick as `answer.keep`.
+/// `{ requestId, text }` writes back to the agent and leaves the card open.
 pub fn answer(state: &mut ChatState, action: &UserAction, request_id: u64) -> Option<Effect> {
     let id = action
         .param("requestId")
@@ -357,6 +458,9 @@ pub fn answer(state: &mut ChatState, action: &UserAction, request_id: u64) -> Op
             .and_then(Value::as_array)
             .and_then(|rows| rows.iter().find(|row| text(row, "id") == id).cloned())
     };
+    if let Some(words) = action.param("text").and_then(Value::as_str) {
+        return reply(state, &id, words.trim(), row_of(state)?, request_id);
+    }
     let keep_offered = attaching
         || row_of(state).is_some_and(|row| {
             text(&row, "status") == "pending" && row.get("keepChoice") == Some(&Value::Bool(true))
@@ -397,7 +501,7 @@ pub fn answer(state: &mut ChatState, action: &UserAction, request_id: u64) -> Op
         || panels
             .secret_request_calls
             .values()
-            .any(|pending| pending.id == id)
+            .any(|pending| pending.id == id && pending.kind != "reply")
         || panels.secret_request_optimistic_closed.contains_key(&id)
     {
         return None;
@@ -469,6 +573,50 @@ pub fn answer(state: &mut ChatState, action: &UserAction, request_id: u64) -> Op
         method: ChatRpcMethod::AnswerSecretRequest,
         params: Box::new(json!({ "requestId": id, "answer": answer })),
     })
+}
+
+/// The user's words back to the agent that asked, with the card still open. Words that hold a key
+/// are not sent: they would be read into the agent's context, which is what the card is for.
+fn reply(
+    state: &mut ChatState,
+    id: &str,
+    words: &str,
+    row: Value,
+    request_id: u64,
+) -> Option<Effect> {
+    if words.is_empty() || text(&row, "status") != "pending" || !reply_of(&row).is_object() {
+        return None;
+    }
+    let panels = &mut state.extras.panels;
+    state.core.request_publish();
+    if reply_holds_key(words) {
+        panels
+            .secret_request_errors
+            .insert(id.to_string(), REPLY_HOLDS_KEY.to_string());
+        return None;
+    }
+    panels.secret_request_errors.remove(id);
+    panels.secret_request_calls.insert(
+        request_id,
+        crate::state::PendingSecretCall {
+            id: id.to_string(),
+            kind: "reply".to_string(),
+        },
+    );
+    Some(Effect::SendRpc {
+        request_id,
+        method: ChatRpcMethod::AnswerSecretRequest,
+        params: Box::new(json!({
+            "requestId": id,
+            "answer": { "type": "reply", "text": words },
+        })),
+    })
+}
+
+/// Whether the words of a reply to a request look like they hold the key it asks for.
+pub fn reply_holds_key(words: &str) -> bool {
+    use crate::composer::secret_like::{looks_like_secret, private_paste};
+    private_paste(words) || looks_like_secret(words)
 }
 
 /// Only the server-chosen path joins the current draft. A distinct lock
@@ -658,6 +806,36 @@ mod tests {
             "Timed out: the agent stopped waiting"
         );
         assert_eq!(project(&state)[0]["placeholder"], REFERENCE_PLACEHOLDER);
+    }
+
+    #[test]
+    fn a_reply_leaves_the_card_open_and_never_carries_a_key() {
+        let mut state = state_with(json!([{
+            "id": "r1", "label": "Example token", "reason": "For the example CLI.",
+            "status": "pending", "canReply": true,
+        }]));
+        let say = |words: &str| action(json!({ "requestId": "r1", "text": words }));
+        let key = format!("ghp_{}{}", "Invented707", "Marker123456789");
+        assert!(answer(&mut state, &say(&format!("use {key}")), 1).is_none());
+        assert_eq!(project(&state)[0]["error"], REPLY_HOLDS_KEY);
+        assert!(!format!("{:?}", state.extras.panels).contains(&key));
+        let Some(Effect::SendRpc { params, .. }) =
+            answer(&mut state, &say("Where do I find it?"), 2)
+        else {
+            panic!("a reply is sent");
+        };
+        assert_eq!(params["answer"]["type"], "reply");
+        assert_eq!(params["answer"]["text"], "Where do I find it?");
+        assert!(settle(&mut state, 2, Ok(&json!({ "ok": true }))));
+        let card = project(&state);
+        assert_eq!(
+            (&card[0]["open"], &card[0]["busy"]),
+            (&json!(true), &json!(false))
+        );
+        // A gxserver from before replies would take one as an answer it does not know.
+        let mut older = state_with(row("pending"));
+        assert_eq!(project(&older)[0]["reply"], Value::Null);
+        assert!(answer(&mut older, &say("Where do I find it?"), 3).is_none());
     }
 
     #[test]

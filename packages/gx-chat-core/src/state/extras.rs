@@ -325,7 +325,7 @@ impl Default for PanelsState {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingSecretCall {
     pub id: String,
-    /// `"dismiss"`, `"decline"`, or `"save"`.
+    /// `"dismiss"`, `"decline"`, `"save"` or `"reply"`.
     pub kind: String,
 }
 

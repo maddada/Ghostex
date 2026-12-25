@@ -163,6 +163,12 @@ pub(in crate::app::native_chat) fn row_mark(
             _ => (icon, color),
         };
     }
+    if kind == "secret" {
+        return (
+            "titlebar/lock.svg",
+            gpui::rgb(crate::app::native_sidebar::status::APPROVAL_COLOR).into(),
+        );
+    }
     if kind == "approval" {
         return (
             "titlebar/shield-alert.svg",

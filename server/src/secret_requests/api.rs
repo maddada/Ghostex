@@ -114,6 +114,7 @@ pub(crate) fn insert_secret_requests(
     if !owner_view {
         for view in &mut views {
             view.dismissible = false;
+            view.can_reply = false;
         }
     }
     frame.insert(
@@ -122,12 +123,13 @@ pub(crate) fn insert_secret_requests(
     );
 }
 
-/// Ids and states only, in memory: wakes an SSH-only long-poller when a card opens or closes.
+/// Ids, states and words only, in memory: wakes an SSH-only long-poller when a card opens or closes.
 pub(crate) fn secret_requests_identity(project_id: &str, session_id: &str) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     for view in store::list_for_session(project_id, session_id) {
         view.id.hash(&mut hasher);
         status_text(view.status).to_string().hash(&mut hasher);
+        (view.reason, view.placeholder, view.last_reply).hash(&mut hasher);
     }
     hasher.finish()
 }
@@ -297,9 +299,11 @@ async fn create(
     // `id` too: the `ghostex` CLI's reply carries the RPC call's own `requestId` in place of ours.
     let mut reply = json!({ "requestId": id, "id": id, "status": "pending" });
     match created.reused {
-        // The card that is already open keeps its watcher; nothing on screen changed.
+        // The card that is already open keeps its watcher; its words changed when the agent is back
+        // after the user's reply.
         Some(reuse @ SecretReuse::Pending) => {
             reply["reused"] = json!(reuse.as_str());
+            republish(state, &project_id, &session_id, forwarded_key.as_ref()).await;
         }
         // Already saved and showing no card: the CLI's first wait collects the file.
         Some(reuse @ SecretReuse::Saved { saved_at_ms }) => {
@@ -338,6 +342,8 @@ async fn wait(
         .map(Duration::from_millis)
         .unwrap_or(MAX_WAIT)
         .min(MAX_WAIT);
+    // A CLI from before replies would read one as an answer it does not know.
+    let takes_reply = params.get("takesReply") == Some(&Value::Bool(true));
     let waiting_id = id.clone();
     // Dropped with this call, also when the HTTP connection goes away mid-wait.
     struct CallerWaiting(Arc<AtomicBool>);
@@ -349,10 +355,12 @@ async fn wait(
     }
     let still_waiting = CallerWaiting(Arc::new(AtomicBool::new(true)));
     let waiting = still_waiting.0.clone();
-    let outcome = tokio::task::spawn_blocking(move || store::wait(&waiting_id, wait_for, &waiting))
-        .await
-        .map_err(|_| DomainStateError::corrupt_state("The secret request stopped unexpectedly."))?
-        .map_err(request_error)?;
+    let outcome = tokio::task::spawn_blocking(move || {
+        store::wait(&waiting_id, wait_for, takes_reply, &waiting)
+    })
+    .await
+    .map_err(|_| DomainStateError::corrupt_state("The secret request stopped unexpectedly."))?
+    .map_err(request_error)?;
     if outcome.status != SecretRequestStatus::Pending {
         let forwarded = store::sessions_of(&id)
             .and_then(|(_, target)| target)
@@ -360,6 +368,9 @@ async fn wait(
         republish(state, &project_id, &session_id, forwarded.as_ref()).await;
     }
     let mut result = json!({ "requestId": id, "status": status_text(outcome.status) });
+    if let Some(reply) = outcome.reply {
+        result["reply"] = json!(reply);
+    }
     if let Some(file) = outcome.file {
         result["file"] = json!(file.to_string_lossy());
     }
@@ -392,6 +403,113 @@ async fn cancel(
     Ok(json!({ "requestId": id, "cancelled": cancelled }))
 }
 
+/// How long a waiting CLI has to take the user's reply before it goes into the agent's chat.
+const REPLY_PICKUP: Duration = Duration::from_secs(5);
+/// How long an agent that is off reading a reply has to come back for the answer that followed it.
+const ANSWER_PICKUP: Duration = Duration::from_secs(30);
+
+/// Sends `text` to the agent that asked, as the user's own message in its chat.
+async fn tell_agent(state: &Arc<AppState>, project_id: &str, session_id: &str, text: &str) {
+    let body = json!({
+        "params": {
+            "projectId": project_id,
+            "sessionId": session_id,
+            "text": text,
+            "sendRequestId": uuid::Uuid::new_v4().to_string(),
+        }
+    });
+    let _ = crate::session_chat_send::handle_send_session_chat_message_http(
+        state,
+        "/api/sendSessionChatMessage".to_string(),
+        uuid::Uuid::new_v4().to_string(),
+        &body,
+    )
+    .await;
+}
+
+/// The user's words back to the agent that asked, with the request still open.
+///
+/// CDXC:Secrets 2026-12-25 DECISION:
+/// User, of the secret card: "please add a button to reply to this". The card takes the Inbox's own
+/// Reply, for "where do I find this key?" or "use the old one": it answers and closes nothing, and the
+/// agent is told so.
+///
+/// CDXC:Secrets 2026-12-25 WHY:
+/// The agent is blocked inside `ghostex secret request`, so a chat message would reach it only after
+/// the request ended. The waiting command returns the words instead, and the agent asks again to
+/// go on waiting on the same card. Without a command to take them they go into the agent's chat.
+async fn reply(
+    state: &Arc<AppState>,
+    params: &Map<String, Value>,
+    words: &str,
+) -> Result<Value, DomainStateError> {
+    use ghostex_gx_chat_core::composer::secret_like;
+    if secret_like::private_paste(words) || secret_like::looks_like_secret(words) {
+        return Err(DomainStateError::bad_request(
+            "This looks like the key itself. Put it in the private field, not in a reply.",
+        ));
+    }
+    let answering = (
+        required(params, "projectId")?,
+        required(params, "sessionId")?,
+    );
+    let id = required(params, "requestId")?;
+    let (paths, asked, words) = (state.paths.clone(), id.clone(), words.to_string());
+    let ((project_id, session_id), forwarded) = tokio::task::spawn_blocking(move || {
+        let sessions = answerable_sessions(&paths, &answering, &asked, false)?;
+        store::reply(&sessions.0 .0, &sessions.0 .1, &asked, &words).map_err(request_error)?;
+        Ok::<_, DomainStateError>(sessions)
+    })
+    .await
+    .map_err(|_| DomainStateError::corrupt_state("The secret request stopped unexpectedly."))??;
+    republish(state, &project_id, &session_id, forwarded.as_ref()).await;
+    let (state, sent) = (state.clone(), id.clone());
+    tokio::spawn(async move {
+        tokio::time::sleep(REPLY_PICKUP).await;
+        if let Some((label, words)) = store::take_unheard_reply(&sent) {
+            let text = format!(
+                "About your secret request \"{label}\": {words}\n\n(The card is still open. Run the same `ghostex secret request` again to wait for the answer.)"
+            );
+            tell_agent(&state, &project_id, &session_id, &text).await;
+        }
+    });
+    Ok(json!({ "requestId": id, "ok": true }))
+}
+
+/// The session a request belongs to and the chat its card is forwarded to, when `answering` is one of
+/// the two; `closing` is a Got it, which works in a coordinator's chat after its thread is done too.
+fn answerable_sessions(
+    paths: &crate::paths::GxserverPaths,
+    answering: &(String, String),
+    id: &str,
+    closing: bool,
+) -> Result<((String, String), Option<(String, String)>), DomainStateError> {
+    let not_found = || request_error(SecretRequestError::NotFound);
+    let (asked_by, forwarded) = store::sessions_of(id).ok_or_else(not_found)?;
+    let allowed = asked_by == *answering
+        || forwarded.as_ref() == Some(answering)
+            && open_gxserver_database(paths).ok().is_some_and(|db| {
+                let (project_id, session_id) = (&asked_by.0, &asked_by.1);
+                let thread = crate::coordinators::read_thread(&db, project_id, session_id)
+                    .ok()
+                    .flatten()
+                    .filter(|thread| thread.coordinator_key() == *answering);
+                match thread {
+                    Some(thread) => closing || !thread.is_resolved(),
+                    // The Lead chat a linked session's card is forwarded to.
+                    None => crate::agents::lead_links::read_lead_link(&db, project_id, session_id)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|link| link.lead_key() == *answering),
+                }
+            });
+    if allowed {
+        Ok((asked_by, forwarded))
+    } else {
+        Err(not_found())
+    }
+}
+
 /// The user's answer. The value is only ever moved: into the private file, or (for a 1Password
 /// reference) into 1Password's read and then the file. Errors never repeat it.
 ///
@@ -414,6 +532,13 @@ async fn answer(
         .get("answer")
         .and_then(Value::as_object)
         .ok_or_else(|| DomainStateError::bad_request("answer is required."))?;
+    if answer.get("type").and_then(Value::as_str) == Some("reply") {
+        let words = answer
+            .get("text")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        return reply(state, &params, words).await;
+    }
     let reply = match answer.get("type").and_then(Value::as_str) {
         Some("decline") => SecretAnswer::Decline,
         Some("dismiss") => SecretAnswer::Dismiss,
@@ -433,7 +558,7 @@ async fn answer(
         ),
         _ => {
             return Err(DomainStateError::bad_request(
-                "answer.type must be save, attach, decline or dismiss.",
+                "answer.type must be save, attach, decline, reply or dismiss.",
             ))
         }
     };
@@ -465,34 +590,12 @@ async fn answer(
         (project_id.clone(), session_id.clone(), id.clone());
     let (republish_owner, republish_forwarded) = tokio::task::spawn_blocking(move || {
         let dismiss = matches!(reply, SecretAnswer::Dismiss);
-        let Some(((req_project, req_session), forwarded)) = store::sessions_of(&answer_id) else {
-            return if dismiss {
-                Ok(((answer_project, answer_session), None))
-            } else {
-                Err(request_error(SecretRequestError::NotFound))
-            };
-        };
-        let direct = req_project == answer_project && req_session == answer_session;
-        let allowed_coordinator = !direct
-            && forwarded
-                .as_ref()
-                .is_some_and(|(coord_project, coord_session)| {
-                    *coord_project == answer_project && *coord_session == answer_session
-                })
-            && open_gxserver_database(&paths)
-                .ok()
-                .and_then(|db| {
-                    crate::coordinators::read_thread(&db, &req_project, &req_session)
-                        .ok()
-                        .flatten()
-                })
-                .is_some_and(|thread| {
-                    thread.coordinator_key() == (answer_project.clone(), answer_session.clone())
-                        && (dismiss || !thread.is_resolved())
-                });
-        if !direct && !allowed_coordinator {
-            return Err(request_error(SecretRequestError::NotFound));
+        let answering = (answer_project, answer_session);
+        if dismiss && store::sessions_of(&answer_id).is_none() {
+            return Ok((answering, None));
         }
+        let ((req_project, req_session), forwarded) =
+            answerable_sessions(&paths, &answering, &answer_id, dismiss)?;
         let reply = match reply {
             SecretAnswer::Save(value, keep) => {
                 match crate::secret_providers::resolve_typed_reference(&paths, &value) {
@@ -521,6 +624,21 @@ async fn answer(
         republish_forwarded.as_ref(),
     )
     .await;
+    if store::unheard_answer(&id).is_some() {
+        let (state, id) = (state.clone(), id.clone());
+        let (project_id, session_id) = republish_owner;
+        tokio::spawn(async move {
+            tokio::time::sleep(ANSWER_PICKUP).await;
+            if let Some((label, status)) = store::unheard_answer(&id) {
+                let text = if status == SecretRequestStatus::Saved {
+                    format!("I saved \"{label}\". Run the same `ghostex secret request` again to get its file.")
+                } else {
+                    format!("I declined \"{label}\". Carry on without it.")
+                };
+                tell_agent(&state, &project_id, &session_id, &text).await;
+            }
+        });
+    }
     Ok(json!({ "requestId": id, "ok": true }))
 }
 

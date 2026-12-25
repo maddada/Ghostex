@@ -110,6 +110,13 @@ pub(super) fn tone_look(tone: &str, p: &ChatAppearance) -> ToneLook {
     }
 }
 
+/// The lock of a secret request, one colour on its card and on its row in the Inbox.
+pub(crate) fn secret_lock_color(light: bool) -> Option<gpui::Hsla> {
+    let entry = &VISUAL.tones["approval"];
+    let hue = if light { &entry.light } else { &entry.dark };
+    hue.as_deref().and_then(hex)
+}
+
 /// How much a footer button stands out. There is no ghost or outlined footer button: every
 /// labelled one is filled (CDXC:AppModal 2026-10-14 on `neutral_button_fills`).
 #[derive(Clone, Copy, PartialEq)]
