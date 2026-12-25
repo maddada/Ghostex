@@ -1,5 +1,6 @@
 use super::composer_rows::{
-    BUTTON_SIZE, COMPOSER_RADIUS, CONTROLS_GAP, PAD, PAD_TOP, ROW_GAP, TEXT_INSET,
+    BUTTON_SIZE, COMPOSER_RADIUS, CONTROLS_GAP, EXPAND_ROOM, EXPAND_SIZE, FIELD_PAD_RIGHT, PAD,
+    PAD_TOP, ROW_GAP, SCROLLBAR_EDGE, TEXT_INSET,
 };
 use super::{
     appearance::{ChatAppearance, ChatFilledButton as _},
@@ -408,7 +409,7 @@ impl NativeChatView {
             .role(gpui::Role::Button)
             .aria_label(LABEL)
             .chat_cursor_pointer()
-            .size(px(24.0 * p.scale))
+            .size(px(EXPAND_SIZE * p.scale))
             .flex()
             .items_center()
             .justify_center()
@@ -651,7 +652,6 @@ impl NativeChatView {
         let s = p.scale;
         self.sync_composer_references(p, cx);
         self.sync_composer_code(p, cx);
-        let code_outset = self.composer_code_outset(s);
         let maximized = self.maximized_window.is_some();
         self.sync_composer_rows(p, window, cx);
         let rows = self.composer_rows;
@@ -966,6 +966,7 @@ impl NativeChatView {
         .flatten()
         .map(|item| inset(item).into_any_element())
         .collect();
+        let expand_shown = self.composer_expand_shown();
         let editor = self.with_catch_up_button(
             div()
                 .id("composer-editor")
@@ -974,10 +975,6 @@ impl NativeChatView {
                 .aria_label("Message composer")
                 .min_w_0()
                 .w_full()
-                // React's floating input thumb stops 2px short of the viewport's right edge
-                // (app-scrollbars.ts places the 5px bar at `right - 7px`). gpui-component pins a
-                // custom-thickness thumb to the track edge, so the field gives back those 2px.
-                .pr(px(2.0 * s))
                 .when(maximized, |this| this.flex_1().h_full().min_h_0())
                 // A click into the box is the user choosing it over an open secret card
                 // (CDXC:Secrets 2026-11-19 in secret_request.rs); seen before the field's
@@ -1026,8 +1023,8 @@ impl NativeChatView {
                         div()
                             .absolute()
                             .top_0()
-                            .left_0()
-                            .right(px(2.0 * s))
+                            .left(px(TEXT_INSET * s))
+                            .right(px(FIELD_PAD_RIGHT * s))
                             .flex()
                             .items_center()
                             .gap(px(8.0 * s))
@@ -1063,11 +1060,13 @@ impl NativeChatView {
                         .scrollbar_show(gpui_component::scroll::ScrollbarMode::Scrolling)
                         .w_full()
                         .p_0()
-                        // A draft with a code panel gives the panel room on both sides
-                        // (`composer_code_outset` in composer_code.rs); the text stays put.
-                        .when(code_outset > px(0.0), |this| {
-                            this.px(code_outset).mx(-code_outset)
-                        })
+                        // The field clips at its own box, so the text's insets are its padding:
+                        // a code panel reaches into them (composer_code.rs), and the scroll bar
+                        // stays at the field's right edge (`SCROLLBAR_EDGE`).
+                        .pl(px(TEXT_INSET * s))
+                        .pr(px((FIELD_PAD_RIGHT
+                            + if expand_shown { EXPAND_ROOM } else { 0.0 })
+                            * s))
                         .text_size(px(14.0 * s))
                         .text_color(p.primary)
                         .line_height(px(editor_line_height))
@@ -1093,12 +1092,13 @@ impl NativeChatView {
             window,
             cx,
         );
-        // The button that fills the chat with the box sits by the first line of a long text.
-        let expand = self.composer_expand_shown().then(|| {
+        // The button that fills the chat with the box sits by the first line of a long text, in the
+        // room the field's padding keeps for it and clear of the scroll bar right of it.
+        let expand = expand_shown.then(|| {
             div()
-                .flex_shrink_0()
-                .mt(px(-2.0 * s))
-                .mr(px(-2.0 * s))
+                .absolute()
+                .top(px(-2.0 * s))
+                .right(px((PAD + TEXT_INSET - SCROLLBAR_EDGE - 2.0) * s))
                 .child(self.expand_button(p, cx))
         });
         let options = (!self.collab_guest() && !self.is_page_box())
@@ -1121,12 +1121,12 @@ impl NativeChatView {
             .map(|this| {
                 this.child(
                     div()
+                        .relative()
                         .flex()
                         .items_start()
-                        .w_full()
+                        // Past the box's padding, so the field's scroll bar is at its edge.
+                        .mr(px((SCROLLBAR_EDGE - PAD) * s))
                         .min_w_0()
-                        .px(px(TEXT_INSET * s))
-                        .gap(px(ROW_GAP * s))
                         .when(maximized, |this| this.flex_1().min_h_0())
                         .child(
                             div()

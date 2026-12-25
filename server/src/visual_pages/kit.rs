@@ -612,14 +612,16 @@ html[data-gx-tight] .gx-change-drawer>.gx-change-input{flex:1 1 24px;min-height:
 .gx-bar-menu button:hover,.gx-bar-menu button:focus-visible{outline:none;background:color-mix(in srgb,var(--gx-fg) 10%,transparent)}
 .gx-bar-menu button:disabled{opacity:.5;cursor:default}
 html[data-gx-bar=bottom] .gx-bar-menu button{padding:12px 14px;font-size:15px}
-/* Submit on a computer: always at the window's bottom right, over the page. The page's last box ends above it. */
-.gx-float{position:fixed;z-index:39;right:max(16px,env(safe-area-inset-right,0px));bottom:max(16px,env(safe-area-inset-bottom,0px));display:flex;max-width:calc(100% - 32px)}
+/* Submit on a computer: over the page, its right edge in line with the cards' (`--gx-float-right`, measured in kit/send_bar.js). The page ends with an empty strip as tall as it, with the same air above and below. */
+html{--gx-float-low:max(24px,env(safe-area-inset-bottom,0px));--gx-float-room:calc(var(--gx-float-tall,34px) + var(--gx-float-low) + 24px)}
+.gx-float{position:fixed;z-index:39;right:var(--gx-float-right,max(var(--gx-gutter),(100% - var(--gx-text-width))/2));bottom:var(--gx-float-low);display:flex;max-width:calc(100% - 32px)}
 .gx-float[hidden]{display:none}
 .gx-float>.gx-send-button{height:34px;margin:0;padding:0 16px;border:0;border-radius:17px;font:500 13.5px/34px var(--font-sans);white-space:nowrap;box-shadow:0 5px 16px rgba(5,5,5,.28)}
 .gx-float>.gx-send-button:hover:not(:disabled){opacity:1;background:color-mix(in srgb,var(--gx-control) 90%,var(--gx-bg))}
 .gx-float>.gx-send-button:disabled{opacity:1;background:color-mix(in srgb,var(--gx-control) 50%,var(--gx-bg))}
-html[data-gx-float]{scroll-padding-bottom:62px}
-html[data-gx-float] body{border-bottom:38px solid transparent}
+html[data-gx-float]{scroll-padding-bottom:calc(var(--gx-float-room) - 12px)}
+html[data-gx-float=""] body{border-bottom:calc(var(--gx-float-room) - 28px) solid transparent}
+html[data-gx-float=inside][data-gx-bar] body gx-questions{padding-bottom:var(--gx-float-room)}
 /* The row stands in for part of the page's own top padding, so the page starts where it did. */
 html[data-gx-bar=top] :is(gx-page,body>gx-questions){padding-top:14px}
 html[data-gx-bar=top]:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen]))){padding-top:14px}
