@@ -773,11 +773,17 @@ impl<'a> SidebarMenus<'a> {
         // Move to project's list stands on its own: a row offers it even where Move to Group has
         // nothing to offer.
         let projects = self.project_moves(row);
+        let from_no_project = row.key.as_ref().is_some_and(|key| {
+            let loaded = self.core.presentation().loaded(&key.machine);
+            let from = loaded.and_then(|loaded| loaded.project(&key.project_id));
+            from.is_some_and(|project| project.is_no_project)
+        });
         let only_projects = |projects: Vec<(String, String)>| {
             (!projects.is_empty()).then(|| session::SessionGroupMoves {
                 project_list_id: current.core.group_id.clone(),
                 groups: Vec::new(),
                 projects,
+                from_no_project,
             })
         };
         let Some(project) = row.key.as_ref().map(|key| key.project_key()) else {
@@ -806,6 +812,7 @@ impl<'a> SidebarMenus<'a> {
             project_list_id,
             groups,
             projects,
+            from_no_project,
         })
     }
 

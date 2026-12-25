@@ -27,6 +27,8 @@ pub(crate) enum Change<'a> {
         from: &'a str,
         to: &'a str,
         folder: bool,
+        /// Takes the last move back.
+        undo: bool,
     },
 }
 
@@ -56,10 +58,12 @@ pub(crate) fn save(
         .as_ref()
         .map(|joined| (PathBuf::from(&joined.history), joined.history_bytes));
     // An agent that never answered loses the line announcing it to the next agent's. A move stays:
-    // the chat was there, whatever was said.
+    // the chat was there, whatever was said, unless its person takes it back.
     let replaces = nothing_said
-        && matches!(change, Change::Agent { .. })
-        && dividers::is_switch(&joined.divider);
+        && match change {
+            Change::Agent { .. } => dividers::is_switch(&joined.divider),
+            Change::Place { undo, .. } => undo && dividers::is_folder_move(&joined.divider),
+        };
     if let Some((path, kept)) = current.as_mut().filter(|_| replaces) {
         *kept = history::read_page(path, *kept, 1).map_err(internal)?.1;
     }
@@ -79,7 +83,9 @@ pub(crate) fn save(
             let unchanged = replaces && joined.last_agent_id.eq_ignore_ascii_case(to_id);
             (!unchanged).then(|| dividers::switched(from, to, to_icon, back, at))
         }
-        Change::Place { from, to, folder } => Some(dividers::moved(from, to, folder, at)),
+        Change::Place {
+            from, to, folder, ..
+        } => (!replaces).then(|| dividers::moved(from, to, folder, at)),
     };
     joined.divider = divider
         .as_ref()

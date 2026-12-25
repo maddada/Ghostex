@@ -485,6 +485,7 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/relocateProject"
         // Move to project takes a chat out of No project (no_project/move_chat.rs): project and session ids and the target project's id.
         | "/api/moveSessionToProject"
+        | "/api/checkProjectMove"
         | "/api/forkSession"
         // Bring back a fork's new turns to its parent conversation (Q5394).
         | "/api/bringBackFork"
