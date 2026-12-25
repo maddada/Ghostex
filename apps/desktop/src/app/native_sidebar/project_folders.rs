@@ -193,6 +193,7 @@ impl GhostexGpuiApp {
                 FOLDER_ICON
             };
             let path = folder.path.clone();
+            let owner = super::menus::MenuOwner::default();
             let note = if folder.main {
                 Some("main")
             } else if folder.missing {
@@ -201,6 +202,7 @@ impl GhostexGpuiApp {
                 None
             };
             h_flex()
+                .on_prepaint(super::menus::record_menu_owner(&owner))
                 .id(format!("native-project-folder-{}-{index}", group.group_id))
                 .w_full()
                 .min_w_0()
@@ -237,7 +239,7 @@ impl GhostexGpuiApp {
                     cx.stop_propagation();
                     Self::show_native_sidebar_context_menu(
                         &menu,
-                        None,
+                        owner.get(),
                         event.position,
                         scale,
                         window,
