@@ -105,6 +105,21 @@ impl SearchState {
             .unwrap_or_default()
     }
 
+    /// The keys of the rows after and before `key` on screen.
+    pub(crate) fn rows_beside(&self, key: &str) -> [Option<&str>; 2] {
+        let keys: Vec<&str> = self
+            .shown
+            .iter()
+            .flat_map(|(_, rows)| rows)
+            .map(String::as_str)
+            .collect();
+        let at = keys.iter().position(|shown| *shown == key);
+        [
+            at.and_then(|at| keys.get(at + 1).copied()),
+            at.and_then(|at| keys.get(at.checked_sub(1)?).copied()),
+        ]
+    }
+
     /// `groups` in the held order, at most `cap` rows each. Rows that arrived since are added
     /// under a heading of their own at the end.
     pub(crate) fn arrange(

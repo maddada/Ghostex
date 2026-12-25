@@ -999,7 +999,7 @@ impl QuickAccessController {
                 }
             }
             "chatPreviewResult" => {
-                if !self.receive_preview(message) {
+                if !self.receive_preview(message, context, &mut effects) {
                     return effects;
                 }
             }

@@ -47,7 +47,11 @@ impl QuickAccessController {
     }
 
     fn preview_target(&self) -> Option<Target> {
-        let (message_id, chat) = Self::chat_of_row(&self.selected_key)?;
+        self.preview_of_row(&self.selected_key)
+    }
+
+    fn preview_of_row(&self, key: &str) -> Option<Target> {
+        let (message_id, chat) = Self::chat_of_row(key)?;
         let session = match chat.split_once(':')? {
             ("open", id) => SessionKey::parse_sidebar_session_id(id)?,
             (_, history_id) => parse_history_id(history_id)?,
@@ -69,7 +73,9 @@ impl QuickAccessController {
     }
 
     /// Asks for the selected chat's messages, one request at a time: the row the selection rests
-    /// on when an answer lands is the next one asked for.
+    /// on when an answer lands is the next one asked for. Then for the rows below and above it, so
+    /// the next arrow key shows its preview in the same frame as the highlight. Only this
+    /// computer's rows are read ahead: a slow one must not hold up the row that is selected.
     pub(crate) fn request_preview(
         &mut self,
         context: &QuickAccessContext<'_>,
@@ -78,18 +84,22 @@ impl QuickAccessController {
         if !self.search.preview.on || self.search.preview.running.is_some() {
             return;
         }
-        let Some(target) = self.preview_target() else {
+        let ahead = self
+            .search
+            .rows_beside(&self.selected_key)
+            .into_iter()
+            .flatten()
+            .filter_map(|key| self.preview_of_row(key))
+            .filter(|target| machine_of(&target.session).is_empty());
+        let answers = &self.search.preview.answers;
+        let Some(target) = self
+            .preview_target()
+            .into_iter()
+            .chain(ahead)
+            .find(|target| !answers.iter().any(|(known, _)| known == target))
+        else {
             return;
         };
-        if self
-            .search
-            .preview
-            .answers
-            .iter()
-            .any(|(known, _)| *known == target)
-        {
-            return;
-        }
         let request_id = self.next_request_id("chat-preview", context.clock);
         let mut message = json!({
             "projectId": target.session.project_id,
@@ -108,8 +118,14 @@ impl QuickAccessController {
         self.search.preview.running = Some((request_id, target));
     }
 
-    /// `chatPreviewResult`.
-    pub(crate) fn receive_preview(&mut self, message: &Value) -> bool {
+    /// `chatPreviewResult`. Whether it changes what is on screen.
+    pub(crate) fn receive_preview(
+        &mut self,
+        message: &Value,
+        context: &QuickAccessContext<'_>,
+        effects: &mut Vec<QuickAccessEffect>,
+    ) -> bool {
+        let selected = self.preview_target();
         let state = &mut self.search.preview;
         let Some((_, target)) = state
             .running
@@ -120,8 +136,12 @@ impl QuickAccessController {
         if state.answers.len() >= KEPT {
             state.answers.remove(0);
         }
+        let shows = selected.as_ref() == Some(&target);
         state.answers.push((target, message.clone()));
-        true
+        if !shows {
+            self.request_preview(context, effects);
+        }
+        shows
     }
 
     /// The preview to paint now.
