@@ -7531,11 +7531,13 @@ all of them every 2 minutes (1 to 10 minutes under **Advanced**). It then:
   this:" and the reason. **Leave it** on that line keeps that one card
   for you; Autopilot still covers the rest of the chat. A thread's card shown
   in its coordinator's chat carries the same line and button. What Autopilot did
-  shows in the chat as one card for each run of actions ("Autopilot did 3
-  things"), which opens to a row each with what was asked, the answer and why:
-  a plane for what it did, a block for what it declined or left for you. The
-  card offers **Turn off for this chat** and **Open Autopilot log** (on the
-  phone, hold the card). When Autopilot moves a chat to another account at a
+  shows in the chat as a row with the reason under it, one row for each run of
+  actions ("Autopilot answered 3 times"), which opens to a line each: a plane
+  for what it did, a block for what it declined or left for you. The row's
+  **Turn off** button (on the phone, hold the row) opens a menu: **This chat**
+  leaves this chat out, **Always** turns Autopilot off for every chat on this
+  computer, and **Configure** opens Settings > Autopilot, where its log is.
+  Once it is off, the same button says **Turn on**. When Autopilot moves a chat to another account at a
   usage limit, the switch card says "Autopilot is switching to Work", then
   "Autopilot switched to Work".
 - **Use a limit reset when an account hits its limit** (off by default): when a

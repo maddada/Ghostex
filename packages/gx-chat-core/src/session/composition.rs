@@ -359,20 +359,24 @@ pub struct TranscriptPartKey {
     pub worktree_ready: Option<crate::transcript::worktree_ready::WorktreeReadyMark>,
 }
 
-/// What Autopilot did in the chat (`transcript/autopilot_runs.rs`), and whether its cards offer
-/// "Turn off for this chat".
+/// What Autopilot did in the chat (`transcript/autopilot_runs.rs`), and the switch on its rows
+/// (`extras/autopilot_switch.rs`).
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct AutopilotRunsKey {
     pub actions: Vec<crate::extras::autopilot_card::AutopilotAction>,
-    pub turn_off: bool,
+    pub switch: crate::extras::autopilot_switch::Switch,
 }
 
 impl AutopilotRunsKey {
     fn of(state: &ChatState) -> Self {
         let actions = crate::extras::autopilot_card::actions(state);
         Self {
-            turn_off: !actions.is_empty()
-                && crate::extras::autopilot_card::can_turn_off_here(state),
+            // Only a chat with rows needs building again when the switch flips.
+            switch: if actions.is_empty() {
+                Default::default()
+            } else {
+                crate::extras::autopilot_switch::Switch::of(state)
+            },
             actions,
         }
     }
@@ -600,7 +604,7 @@ fn compose_after(
                                 &key.secret_lines,
                             ),
                             &key.autopilot.actions,
-                            key.autopilot.turn_off,
+                            key.autopilot.switch,
                         ),
                         &key.published_pages,
                     ),
