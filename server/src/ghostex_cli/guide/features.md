@@ -6506,7 +6506,8 @@ version of the Projects features in Cursor and Claude Code.
   list without an answer, and permissions, secrets and anything else without a
   Dismiss stay (the notice says how many). **Undo** brings all of them back for eight
   seconds. Nothing is dismissed until then, so closing Ghostex meanwhile leaves
-  every ping where it was. A Live page leaves Pings by itself once its question is over: the
+  every ping where it was. Point at any of these, or at the button on Suggestions, Review and
+  Finished, to read what it does. A Live page leaves Pings by itself once its question is over: the
   pull request it asks you to merge was merged, or the release it is about came
   out. It goes to Recent with the reason, still opens and takes answers, and
   **Mark as unread** puts it back for good. A page with answers you picked and
