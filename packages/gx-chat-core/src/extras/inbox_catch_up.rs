@@ -922,14 +922,14 @@ fn read_all(now: &Now, section: &str, items: &[&Value]) -> Value {
     if now.statuses_left.is_empty() || (items.len() == 1 && items[0]["state"] == "current") {
         return Value::Null;
     }
-    let label = if section == super::inbox_review::REVIEW.0 {
-        "Approve all"
+    let (label, hint) = if section == super::inbox_review::REVIEW.0 {
+        ("Approve all", super::inbox_hints::REVIEW_APPROVE)
     } else {
-        "Mark seen"
+        ("Mark seen", super::inbox_hints::FINISHED_CLEAR)
     };
     json!({
         "label": label,
-        "hint": label,
+        "hint": hint,
         "command": { "type": "inboxCatchUp", "op": "readAll", "section": section },
     })
 }

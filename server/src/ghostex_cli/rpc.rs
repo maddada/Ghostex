@@ -567,7 +567,18 @@ pub fn request_gxserver_envelope(
     body: &Value,
     flags: &Flags,
 ) -> CliResult<Value> {
-    let answer = send_gxserver_envelope(target, pathname, body, flags);
+    let mut answer = send_gxserver_envelope(target, pathname, body, flags);
+    // This command outlived a restart of its chat: gxserver refused the call before running it.
+    if matches!(&answer, Err(CliError::Rpc { response, .. }) if response["error"] == "unauthorized")
+    {
+        if let Some(token) = present_session_token(&target.token) {
+            let target = Target {
+                token,
+                ..target.clone()
+            };
+            answer = send_gxserver_envelope(&target, pathname, body, flags);
+        }
+    }
     // Marked once the request is answered, so a summary read that started before it is not reused.
     crate::ghostex_cli::sessions::note_gxserver_request(pathname);
     answer
@@ -1145,7 +1156,7 @@ pub fn read_local_gxserver_auth_token() -> CliResult<String> {
         .map(|token| token.trim().to_string())
         .filter(|token| token.starts_with(crate::security::SESSION_TOKEN_PREFIX))
     {
-        return Ok(token);
+        return Ok(present_session_token(&token).unwrap_or(token));
     }
     let token = std::fs::read_to_string(gxserver_auth_token_path())
         .unwrap_or_default()
@@ -1158,6 +1169,31 @@ pub fn read_local_gxserver_auth_token() -> CliResult<String> {
         )));
     }
     Ok(token)
+}
+
+/// The token this process's session holds now, when `held` is no longer any session's: a script a
+/// chat started before its terminal was started again keeps the ended one in its environment
+/// (CDXC:Security 2026-12-26 in security/session_tokens.rs). Never the token file, which may do
+/// more than the session may.
+fn present_session_token(held: &str) -> Option<String> {
+    if !held.starts_with(crate::security::SESSION_TOKEN_PREFIX) {
+        return None;
+    }
+    let session = std::env::var("GHOSTEX_GLOBAL_SESSION_REF").ok()?;
+    let (Some(project_id), Some(session_id)) =
+        crate::agent_hooks::probing::parse_global_session_ref(&session)
+    else {
+        return None;
+    };
+    let file = crate::security::persist::security_file(gxserver_auth_token_path().parent()?);
+    let saved = crate::security::persist::load(&file).ok()?.session_tokens;
+    if saved.iter().any(|entry| entry.token == held) {
+        return None;
+    }
+    saved
+        .into_iter()
+        .find(|entry| entry.project_id == project_id && entry.session_id == session_id)
+        .map(|entry| entry.token)
 }
 
 /// The target's health, waiting out a gxserver that is still starting within `timeout_ms`, as a

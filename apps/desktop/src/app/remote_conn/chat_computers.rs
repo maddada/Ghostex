@@ -96,7 +96,7 @@ impl GhostexGpuiApp {
             let last_seen_ms = if connected && !check.silent {
                 None
             } else {
-                crate::app::gx_store::remote_last_connected_ms(&machine_id).map(|at| at as f64)
+                crate::app::gx_store::remote_last_contact_ms(&machine_id).map(|at| at as f64)
             };
             computers.insert(
                 machine_id.clone(),
@@ -118,6 +118,11 @@ impl GhostexGpuiApp {
             );
         }
         for (id, name, allowed) in self.linked_computers() {
+            let offline = !allowed
+                || !self
+                    .remote_machine_connect_states
+                    .get(id)
+                    .is_some_and(|s| s == "connected");
             computers.insert(
                 id.into(),
                 SessionComputer {
@@ -126,11 +131,11 @@ impl GhostexGpuiApp {
                     remote: true,
                     machine_id: Some(id.into()),
                     server_id: crate::app::gx_store::linked::server(id).map(str::to_owned),
-                    offline: !allowed
-                        || !self
-                            .remote_machine_connect_states
-                            .get(id)
-                            .is_some_and(|s| s == "connected"),
+                    offline,
+                    last_seen_ms: offline
+                        .then(|| crate::app::gx_store::remote_last_contact_ms(id))
+                        .flatten()
+                        .map(|at| at as f64),
                     answered_at_ms: checks().get(id).and_then(|c| c.answered_at_ms),
                     setup_problem: !allowed,
                     ..Default::default()
@@ -175,6 +180,9 @@ impl GhostexGpuiApp {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                if answered {
+                    this.note_remote_contact(&machine_id, cx);
+                }
                 {
                     let mut checks = checks();
                     let check = checks.entry(machine_id.clone()).or_default();

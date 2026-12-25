@@ -96,6 +96,13 @@ export const storageCatalog = Object.freeze({
     'ghostex.sidebar.agentLauncherChoices.v1',
     objectCodec
   ),
+  remoteLastContact: define(
+    'remoteLastContact',
+    'When each computer last answered',
+    'apps/desktop/src/app/gx_store/remote_last_contact.rs',
+    'ghostex.remoteLastContact.v1',
+    objectCodec
+  ),
   accountOwner: define(
     'accountOwner',
     'Account setup identity',

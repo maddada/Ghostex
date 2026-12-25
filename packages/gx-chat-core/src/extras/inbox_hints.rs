@@ -1,0 +1,27 @@
+//! What the Inbox's section buttons and menu rows do, said on hover: in the Inbox above the chat
+//! box and in the Inbox of every project, so both use the same words.
+//!
+//! CDXC:Inbox 2026-12-26 DECISION:
+//! User, of Mark all as read and Dismiss all in Pings: "I want hovering on them to give me this
+//! explanation, please". Each says what happens when it is picked, never its name again.
+//! SEE-ALSO: the phone has no hover; its menu rows show the same words as a second line
+//! (src/chat/native/cards/InboxPings.tsx, and `InboxCopy.dismissAllNote` in src/copy.ts).
+
+/// Mark all as read on Pings: they are dimmed and leave the count.
+pub const PINGS_READ: &str = "They stay here, but no longer count as new. Answer them later.";
+
+/// Dismiss all on Pings (`inbox_dismiss_all::stays` says which ones stay).
+pub const PINGS_DISMISS: &str =
+    "They go away without an answer, except permissions and secrets. You can undo it.";
+
+/// Approve all on Review (`inbox_review::approve_command`).
+pub const REVIEW_APPROVE: &str =
+    "Tells the agents to go ahead and merge what still waits. You can undo it.";
+
+/// Mark seen, or Clear all, on Finished.
+pub const FINISHED_CLEAR: &str =
+    "They leave this list, but stay in the chat's Recent for a day. You can undo it.";
+
+/// Mark all as read on Suggestions, which unlike Pings' takes them out of the list.
+pub const SUGGESTIONS_READ: &str =
+    "They leave this list without an answer, but stay in the chat's Recent for a day. You can undo it.";
