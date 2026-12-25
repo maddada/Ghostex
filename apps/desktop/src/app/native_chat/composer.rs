@@ -966,7 +966,7 @@ impl NativeChatView {
         .flatten()
         .map(|item| inset(item).into_any_element())
         .collect();
-        let editor = self.with_composer_top_right(
+        let editor = self.with_catch_up_button(
             div()
                 .id("composer-editor")
                 .relative()
