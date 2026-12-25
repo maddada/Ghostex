@@ -110,6 +110,12 @@ impl GhostexGpuiApp {
         Some(workspace_key(key))
     }
 
+    /// The shell id of a session that is open in the strip, while the window shows Flow.
+    pub(crate) fn island_shell_session(&self, session: &SessionKey) -> Option<TerminalSessionId> {
+        let id = self.islands.contents.id_of(session);
+        id.filter(|_| self.islands_on()).map(shell_id)
+    }
+
     pub(crate) fn island_agent_icon(&self, shell: TerminalSessionId) -> Option<&'static str> {
         let key = self.islands.contents.key(content_id(shell)?)?;
         let row = self.gx_store.core.presentation().session(key)?;
@@ -391,7 +397,12 @@ impl GhostexGpuiApp {
         };
         let shell_session_id = shell_id(id);
         let config = self.island_chat_config(&session, shell_session_id, cx);
-        let view = cx.new(|cx| NativeChatView::new(config, cx));
+        let armed_actions = self.session_chat_armed_actions(shell_session_id);
+        let view = cx.new(|cx| {
+            let mut view = NativeChatView::new(config, cx);
+            view.armed_actions = armed_actions;
+            view
+        });
         // New coordinator asked for this draft.
         let row = self.gx_store.core.presentation().session(&session);
         let coordinates = &self.gx_store.unified_sidebar.carry_coordinator_draft;
@@ -530,7 +541,8 @@ impl GhostexGpuiApp {
     ) {
         match message.get("action").and_then(serde_json::Value::as_str) {
             Some("composerReady") => {
-                self.deliver_held_session_chat_composer_text(shell_session_id, cx)
+                self.deliver_held_session_chat_composer_text(shell_session_id, cx);
+                self.deliver_held_sidebar_file_drop(shell_session_id, cx);
             }
             // Composer readiness and draft handoffs are the Agents tab's bookkeeping, keyed by tab.
             Some(
