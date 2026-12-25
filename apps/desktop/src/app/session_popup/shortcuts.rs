@@ -7,8 +7,8 @@ use gpui::{Context, Window};
 
 use super::SessionPopupId;
 use crate::GhostexGpuiApp;
+use crate::app::helpers::GpuiEngineTerminalEventTarget;
 use crate::app::hotkeys::{gpui_focused_chat_hotkey_action_id, gpui_hotkey_feature_enabled};
-use crate::app::model::GpuiEngineTerminalEventTarget;
 
 /// SEE-ALSO: `run_gpui_terminal_toolbar_hotkey_action` (terminal_input/paste_and_shortcuts.rs), which answers these for the main window.
 fn is_about_the_session(action_id: &str) -> bool {
