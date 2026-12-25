@@ -1,4 +1,5 @@
 pub(crate) mod terminal_content_layout;
+pub(crate) mod view_picker;
 pub(crate) mod window_drag_region;
 /// The header Commit pill's summary and where the header's bottom edge is (the desktop's
 /// render/workarea_header/git_summary.rs and anchor.rs); the rest of the desktop's header is

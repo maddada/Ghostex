@@ -1,4 +1,4 @@
-//! `/api/boosts`: the Boost pill's prompt editor and one-time hint, and `ghostex visual boosts`,
+//! `/api/boosts`: the Boost pill's prompt editor, and `ghostex visual boosts`,
 //! read and change the edited Boost prompts here (server/src/boosts.rs).
 
 use super::*;

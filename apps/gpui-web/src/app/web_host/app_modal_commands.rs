@@ -100,6 +100,24 @@ impl GhostexGpuiApp {
                     cx,
                 );
             }
+            // The side panel's hotkeys, for the views a page can draw (`side_panel.rs`).
+            "runGhostexHotkeyAction"
+                if matches!(
+                    text("actionId").as_deref(),
+                    Some("toggleViewPanel" | "switchKanbanView" | "switchChangesView")
+                ) =>
+            {
+                self.close_gpui_quick_access_window(cx);
+                match text("actionId").as_deref() {
+                    Some("switchKanbanView") => {
+                        self.web_open_view(crate::app::model::TitlebarMode::Kanban, cx);
+                    }
+                    Some("switchChangesView") => {
+                        self.web_open_view(crate::app::model::TitlebarMode::Changes, cx);
+                    }
+                    _ => self.toggle_view_panel(cx),
+                }
+            }
             "runGhostexHotkeyAction"
                 if text("actionId").as_deref() == Some("reopenClosedSession") =>
             {

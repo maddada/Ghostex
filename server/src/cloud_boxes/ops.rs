@@ -294,7 +294,11 @@ impl Ops {
         }
     }
 
-    fn wait_operation(&self, key: &str, mut operation: instabox::Operation) -> Result<(), String> {
+    pub(super) fn wait_operation(
+        &self,
+        key: &str,
+        mut operation: instabox::Operation,
+    ) -> Result<(), String> {
         let started = Instant::now();
         while !operation.is_done() {
             if started.elapsed() > MACHINE_WAIT {
@@ -319,7 +323,7 @@ impl Ops {
     }
 
     /// Polls until the box runs (Boat and `local`, whose calls answer before it is up).
-    fn wait_running(&self, target: &Target) -> Result<(), String> {
+    pub(super) fn wait_running(&self, target: &Target) -> Result<(), String> {
         let started = Instant::now();
         loop {
             match self.get(target)? {

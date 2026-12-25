@@ -129,6 +129,22 @@ pub(crate) fn record(
     store(db, all)
 }
 
+/// The id `session` had in project `target` before it moved away from there. Its own ref still
+/// leads to it, so it can have it back. Of several, `last` is the one it had most recently.
+pub(super) fn earlier_id(
+    db: &Connection,
+    session: (&str, &str),
+    target: &str,
+    last: Option<&str>,
+) -> Option<String> {
+    read_stored(db)
+        .into_iter()
+        .filter(|(from, to)| from.0 == target && (to.0.as_str(), to.1.as_str()) == session)
+        .map(|(from, _)| from.1)
+        .filter(|id| !super::upgrade::in_table(db, "sessions", target, id))
+        .max_by_key(|id| Some(id.as_str()) == last)
+}
+
 /// Records that the chat `refs` named on other computers goes on here as `project_id` +
 /// `session_id` (joined_chat/computer.rs, which lists the refs on the row). A pair this gxserver
 /// has a row of its own for keeps naming that row, such as the closed one a chat left behind here

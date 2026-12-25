@@ -41,7 +41,7 @@ Other agents
 - On a connected computer (`ghostex computers`): add `--computer <name>` to `ghostex sessions`, `agents create` and `coordinator start-thread`; session refs work unchanged. `auto` starts on a free one.
 
 Secrets
-- A password, API key or token: `ghostex secret request --label <what> --reason <why>`, never in chat.
+- A password, API key or token: `ghostex secret request --label <what> --reason <why>`, never in chat. Saved ones: `ghostex secret list`.
 
 Steps only the user can do
 - Never ask the user to run or paste a `ghostex` command you can run (setup, connect, sign-in, `settings open`): run it, ask only for their hands (Touch ID, Approve, browser sign-in, QR). Never approve prompts, Keychain, pairing or sign-ins, or type passwords/2FA.
@@ -50,7 +50,7 @@ Steps only the user can do
 - Link a local file in `--detail` as `[Report](</abs/path with spaces/report.html>)`; a bare absolute path also links.
 
 Guides (read the one for the job)
-- `ghostex agents guide` (threads, renaming), `ghostex coordinator guide`, `ghostex help guide` (Ghostex & settings), `ghostex board guide` (Project Board), `ghostex secret guide`, `ghostex media guide` (images/video), `ghostex connectors guide` (connected apps).
+- `ghostex agents guide` (threads, renaming), `ghostex coordinator guide`, `ghostex help guide` (Ghostex & settings), `ghostex board guide` (Project Board), `ghostex secret guide`, `ghostex media guide` (images/video), `ghostex connectors guide` (connected apps), `ghostex cloud guide` (heavy work on a cloud box, when asked).
 - Chrome, Edge, Electron or desktop apps: read the `cua-driver` skill.
 
 Anything else
@@ -115,8 +115,8 @@ mod tests {
 
     #[test]
     fn the_guide_stays_compact() {
-        // About 1,100 tokens (characters / 4) against about 8,000 for `ghostex --help`; raised from 3,750 once reminders, short statuses and screenshot sizes joined the guide, and from 4,500 for `--window`.
+        // About 1,100 tokens (characters / 4) against about 8,000 for `ghostex --help`; raised from 3,750 once reminders, short statuses and screenshot sizes joined the guide, from 4,500 for `--window`, and from 4,700 for the cloud box guide and the list of saved secrets.
         let length = agent_guide_text(PreviewBrowser::Ask).len();
-        assert!(length < 4_700, "{length}");
+        assert!(length < 4_800, "{length}");
     }
 }

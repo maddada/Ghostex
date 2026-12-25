@@ -45,7 +45,7 @@ pub(super) const ACCOUNT_KEYS: [&str; 10] = [
     crate::accounts::hub::launch::RUNTIME_KEY,
 ];
 
-pub(super) fn name_of(project: &Value) -> String {
+pub(crate) fn name_of(project: &Value) -> String {
     read_session_text(project, "name")
         .or_else(|| {
             read_session_text(project, "path").and_then(|path| {
@@ -117,6 +117,7 @@ pub(crate) fn on_project(
     session: &Value,
     from: &Value,
     target: &Value,
+    undo: bool,
 ) -> Result<Option<Placed>, DomainStateError> {
     let transcript = super::current_transcript(session);
     if transcript.is_none() && JoinedChat::of_session(session).is_none() {
@@ -136,6 +137,7 @@ pub(crate) fn on_project(
             from: &from_name,
             to: &to_name,
             folder: true,
+            undo,
         },
     )?;
     // The earlier agents that can't resume from another folder read the whole chat again instead.

@@ -283,6 +283,10 @@ fn parse_move_session_to_project(rest: &[String], flags: &Flags) -> CliResult<Va
         ));
     };
     map.insert("targetProjectId".to_string(), Value::String(target));
+    // Without it a working agent is stopped, which phones from before the question rely on.
+    if flags.truthy("ifIdle") {
+        map.insert("stopWorking".to_string(), Value::Bool(false));
+    }
     Ok(Value::Object(map))
 }
 

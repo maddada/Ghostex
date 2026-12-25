@@ -102,12 +102,44 @@ impl GhostexGpuiApp {
         _row: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        let command = serde_json::json!({ "sidebarUndo": change });
+        self.show_sidebar_undo(
+            command,
+            text,
+            move |app, cx| app.gx_store_undo_chat_place(&change, cx),
+            cx,
+        );
+    }
+
+    /// The notice for a chat that went to another project (native_sidebar/move_to_project.rs).
+    pub(crate) fn moved_chat_undo_record(
+        &mut self,
+        back: serde_json::Value,
+        text: String,
+        _row: String,
+        cx: &mut Context<Self>,
+    ) {
+        let command = back.clone();
+        self.show_sidebar_undo(
+            command,
+            text,
+            move |app, cx| app.dispatch_native_sidebar_command(back.clone(), cx),
+            cx,
+        );
+    }
+
+    fn show_sidebar_undo(
+        &mut self,
+        command: serde_json::Value,
+        text: String,
+        undo: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         const TOAST_ID: &str = "sidebar-undo";
         let app = cx.weak_entity();
-        let command = serde_json::json!({ "sidebarUndo": change });
         let run: std::rc::Rc<dyn Fn(&mut gpui::App)> = std::rc::Rc::new(move |cx| {
             let _ = app.update(cx, |app, cx| {
-                app.gx_store_undo_chat_place(&change, cx);
+                undo(app, cx);
                 app.remove_gpui_app_toast(TOAST_ID, cx);
             });
         });
@@ -208,12 +240,9 @@ impl GhostexGpuiApp {
                 "Accounts are in the Ghostex app's Settings > Accounts.",
                 cx,
             ),
-            GpuiAppToastAction::OpenViewSettings => self.dispatch_gpui_workspace_action_toast(
-                "info",
-                "Not in the browser",
-                "Views are turned on in the Ghostex app's Settings > Extensions.",
-                cx,
-            ),
+            GpuiAppToastAction::OpenViewSettings => {
+                self.open_gpui_settings_extensions_page(None, cx)
+            }
             // Raised only by the app's note after Canvas's boards became drawings
             // (app/canvas/note.rs), which a page does not get.
             GpuiAppToastAction::OpenCanvas => {}

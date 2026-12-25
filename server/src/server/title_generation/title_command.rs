@@ -344,13 +344,21 @@ fn title_generation_error_detail(
     }
 }
 
-pub(crate) async fn run_title_generation_for_job(
+struct PreparedTitleGenerationCommand {
+    label: String,
+    executable: String,
+    shell_args: Vec<String>,
+    stdout_marker: String,
+    stdin: Option<String>,
+    env: Vec<(String, String)>,
+}
+
+fn prepare_title_generation_command_blocking(
     state: &AppState,
-    cwd: Option<&str>,
     generation_prompt: String,
     session: &Value,
     job: &str,
-) -> Result<String, String> {
+) -> Result<PreparedTitleGenerationCommand, String> {
     let settings = crate::session_chat_catch_up::read_settings(&state.paths);
     let resolved = resolve_background_model_for_state(state, &settings, session)?;
     let agent = resolved.agent;
@@ -369,13 +377,63 @@ pub(crate) async fn run_title_generation_for_job(
         };
     let shell = command_shell();
     let (shell_args, stdout_marker) = shell.interactive_command_output_args(&shell_command);
-    let mut child = Command::new(&shell.executable);
+    let env = internal_prompt_generation_environment(&state.paths.home_dir);
+    Ok(PreparedTitleGenerationCommand {
+        label,
+        executable: shell.executable,
+        shell_args,
+        stdout_marker,
+        stdin,
+        env,
+    })
+}
+
+async fn record_background_model_outcome_async(
+    paths: GxserverPaths,
+    job: String,
+    label: String,
+    error: Option<String>,
+) {
+    let _ = tokio::task::spawn_blocking(move || match error {
+        Some(message) => record_background_model_error(&paths, &job, &label, &message),
+        None => record_background_model_success(&paths, &job, &label),
+    })
+    .await;
+}
+
+pub(crate) async fn run_title_generation_for_job(
+    state: &AppState,
+    cwd: Option<&str>,
+    generation_prompt: String,
+    session: &Value,
+    job: &str,
+) -> Result<String, String> {
+    let prep_state = state.clone();
+    let prep_session = session.clone();
+    let prep_job = job.to_string();
+    let prepared = tokio::task::spawn_blocking(move || {
+        prepare_title_generation_command_blocking(
+            &prep_state,
+            generation_prompt,
+            &prep_session,
+            &prep_job,
+        )
+    })
+    .await
+    .map_err(|error| format!("Title generation setup failed: {error}"))??;
+    let PreparedTitleGenerationCommand {
+        label,
+        executable,
+        shell_args,
+        stdout_marker,
+        stdin,
+        env,
+    } = prepared;
+    let mut child = Command::new(&executable);
     crate::platform::process::NoConsoleWindow::no_console_window(&mut child);
     child.args(shell_args);
     child.current_dir(cwd.unwrap_or_else(|| state.paths.home_dir.to_str().unwrap_or(".")));
-    child.envs(internal_prompt_generation_environment(
-        &state.paths.home_dir,
-    ));
+    child.envs(env);
     child.stdin(if stdin.is_some() {
         std::process::Stdio::piped()
     } else {
@@ -384,32 +442,56 @@ pub(crate) async fn run_title_generation_for_job(
     child.stdout(std::process::Stdio::piped());
     child.stderr(std::process::Stdio::piped());
     child.kill_on_drop(true);
-    let mut process = child.spawn().map_err(|error| {
-        let message = format!("{label} could not start: {error}");
-        record_background_model_error(&state.paths, job, &label, &message);
-        message
-    })?;
+    let mut process = match child.spawn() {
+        Ok(process) => process,
+        Err(error) => {
+            let message = format!("{label} could not start: {error}");
+            record_background_model_outcome_async(
+                state.paths.clone(),
+                job.to_string(),
+                label,
+                Some(message.clone()),
+            )
+            .await;
+            return Err(message);
+        }
+    };
     if let (Some(prompt), Some(mut pipe)) = (stdin, process.stdin.take()) {
         use tokio::io::AsyncWriteExt;
         // A CLI that exits before reading its prompt closes the pipe; its exit status says why.
         let _ = pipe.write_all(prompt.as_bytes()).await;
         drop(pipe);
     }
-    let output = tokio::time::timeout(
+    let output = match tokio::time::timeout(
         Duration::from_millis(GXSERVER_FIRST_PROMPT_TITLE_GENERATION_TIMEOUT_MS),
         process.wait_with_output(),
     )
     .await
-    .map_err(|_| {
-        let message = format!("{label} timed out");
-        record_background_model_error(&state.paths, job, &label, &message);
-        message
-    })?
-    .map_err(|error| {
-        let message = format!("{label} failed: {error}");
-        record_background_model_error(&state.paths, job, &label, &message);
-        message
-    })?;
+    {
+        Ok(Ok(output)) => output,
+        Ok(Err(error)) => {
+            let message = format!("{label} failed: {error}");
+            record_background_model_outcome_async(
+                state.paths.clone(),
+                job.to_string(),
+                label,
+                Some(message.clone()),
+            )
+            .await;
+            return Err(message);
+        }
+        Err(_) => {
+            let message = format!("{label} timed out");
+            record_background_model_outcome_async(
+                state.paths.clone(),
+                job.to_string(),
+                label,
+                Some(message.clone()),
+            )
+            .await;
+            return Err(message);
+        }
+    };
     let stdout = crate::platform::shell::extract_interactive_command_stdout(
         &String::from_utf8_lossy(&output.stdout),
         &stdout_marker,
@@ -417,17 +499,35 @@ pub(crate) async fn run_title_generation_for_job(
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let message = title_generation_error_detail(&label, output.status.code(), &stdout, &stderr);
-        record_background_model_error(&state.paths, job, &label, &message);
+        record_background_model_outcome_async(
+            state.paths.clone(),
+            job.to_string(),
+            label,
+            Some(message.clone()),
+        )
+        .await;
         return Err(message);
     }
     // See CDXC:SessionTitles 2026-12-08 on `interactive_command_output_args` and `strip_terminal_escapes`.
     match parse_generated_session_title_text(&stdout) {
         Ok(title) => {
-            record_background_model_success(&state.paths, job, &label);
+            record_background_model_outcome_async(
+                state.paths.clone(),
+                job.to_string(),
+                label,
+                None,
+            )
+            .await;
             Ok(title)
         }
         Err(error) => {
-            record_background_model_error(&state.paths, job, &label, &error);
+            record_background_model_outcome_async(
+                state.paths.clone(),
+                job.to_string(),
+                label,
+                Some(error.clone()),
+            )
+            .await;
             Err(error)
         }
     }
