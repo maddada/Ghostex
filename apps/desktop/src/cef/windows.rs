@@ -1110,9 +1110,6 @@ fn on_schedule_message_pump_work(hwnd: HWND, delay_ms: i64) {
         return;
     }
 
-    if delay_ms < PUMP_PLACEHOLDER_DELAY_MS {
-        super::shell::note_pump_asked();
-    }
     // Unlike dispatch_after on macOS, a pending SetTimer is cancellable, so
     // the generation counter from the AppKit shim is unnecessary here.
     let pending = PUMP_TIMER_DUE.take();
@@ -1175,7 +1172,7 @@ fn perform_message_loop_work() -> bool {
 
     PUMP_REENTRANCY_DETECTED.store(false, Ordering::SeqCst);
     PUMP_WORK_ACTIVE.store(true, Ordering::SeqCst);
-    cef::do_message_loop_work();
+    super::shell::run_pump_step();
     PUMP_WORK_ACTIVE.store(false, Ordering::SeqCst);
 
     PUMP_REENTRANCY_DETECTED.load(Ordering::SeqCst)

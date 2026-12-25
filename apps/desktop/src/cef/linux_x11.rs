@@ -304,9 +304,6 @@ fn on_schedule_message_pump_work(
         return;
     }
 
-    if delay_ms < PUMP_PLACEHOLDER_DELAY_MS {
-        super::shell::note_pump_asked();
-    }
     let now = Instant::now();
     let pending = deadline.take();
     PUMP_WORK_PENDING.store(false, Ordering::SeqCst);
@@ -358,7 +355,7 @@ fn perform_message_loop_work() -> bool {
     PUMP_REENTRANCY_DETECTED.store(false, Ordering::SeqCst);
     PUMP_WORK_ACTIVE.store(true, Ordering::SeqCst);
     dispatch_pending_glib_main_context_sources();
-    cef::do_message_loop_work();
+    super::shell::run_pump_step();
     dispatch_pending_glib_main_context_sources();
     PUMP_WORK_ACTIVE.store(false, Ordering::SeqCst);
 
