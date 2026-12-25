@@ -1037,16 +1037,19 @@ impl GpuiAddProjectModalWindow {
     }
 
     fn repo_list_footer(&self, skin: &AddProjectSkin, status: String) -> AnyElement {
-        let key = |label: &'static str| {
+        let key = |key: &'static str| {
+            let label = crate::hotkey_label::key_cap_label(key);
+            let outlined = crate::hotkey_label::is_outlined_label(&label);
             div()
                 .flex_shrink_0()
-                .px(px(4.0))
-                .rounded(px(4.0))
-                .bg(hsla(skin.p.raised))
+                .when(!outlined, |cap| {
+                    cap.px(px(4.0)).rounded(px(4.0)).bg(hsla(skin.p.raised))
+                })
                 .text_color(hsla(skin.fg()))
-                .text_size(px(11.0))
+                .text_size(px(crate::hotkey_label::key_text_size(11.0)))
                 .line_height(px(16.0))
-                .child(label)
+                // A Mac's Enter stays the word it was here.
+                .child(if outlined { label } else { key.to_string() })
         };
         h_flex()
             .flex_wrap()

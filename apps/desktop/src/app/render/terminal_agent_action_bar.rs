@@ -1272,7 +1272,9 @@ impl GhostexGpuiApp {
                 this.child(
                     div()
                         .flex_shrink_0()
-                        .text_size(px(TERMINAL_AGENT_BAR_MENU_SHORTCUT_SIZE))
+                        .text_size(px(crate::hotkey_label::key_text_size(
+                            TERMINAL_AGENT_BAR_MENU_SHORTCUT_SIZE,
+                        )))
                         .text_color(terminal_agent_bar_session_id_color())
                         .child(shortcut),
                 )

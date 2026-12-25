@@ -19,20 +19,32 @@ pub(crate) fn menu_row_key(
     hotkey
         .filter(|hotkey| !hotkey.is_empty())
         .map(|hotkey| hotkey.to_owned().into())
-        .or_else(|| letter.map(|letter| letter.letter.to_ascii_uppercase().to_string().into()))
+        .or_else(|| letter.map(|letter| menu_letter_label(letter).into()))
+}
+
+/// A row's letter as a capital, in its outline on a Windows or Linux keyboard.
+fn menu_letter_label(letter: MenuLetter) -> String {
+    crate::hotkey_label::key_cap_label(&letter.letter.to_ascii_uppercase().to_string())
 }
 
 /// The size of the text in the key column, before the menu's scale.
-pub(crate) const MENU_KEY_TEXT: f32 = 12.0;
+const MENU_KEY_TEXT: f32 = 12.0;
+/// The same for the outlined keys of a Windows or Linux keyboard, which hold smaller letters.
+const MENU_OUTLINED_KEY_TEXT: f32 = 13.0;
 
 /// The key column's cell, which goes right after the row's label (a `flex_1`) and before the
 /// column of its arrow or tick, so every key of a menu ends at the same place.
 pub(crate) fn menu_key_cell(key: SharedString, foreground: Hsla, scale: f32) -> Div {
+    let size = if crate::hotkey_label::is_outlined_label(&key) {
+        MENU_OUTLINED_KEY_TEXT
+    } else {
+        MENU_KEY_TEXT
+    };
     div()
         .flex_none()
         .pl(px(8.0 * scale))
         .whitespace_nowrap()
-        .text_size(px(MENU_KEY_TEXT * scale))
+        .text_size(px(size * scale))
         .font_weight(FontWeight::NORMAL)
         .text_color(foreground.opacity(0.55))
         .child(key)
@@ -44,7 +56,7 @@ pub(crate) fn menu_tile_letter(letter: MenuLetter, foreground: Hsla, scale: f32)
         .absolute()
         .top(px(3.0 * scale))
         .right(px(5.0 * scale))
-        .text_size(px(11.0 * scale))
+        .text_size(px(crate::hotkey_label::key_text_size(11.0) * scale))
         .line_height(px(12.0 * scale))
         .text_color(foreground.opacity(0.55))
         .children(menu_row_key(Some(letter), None))

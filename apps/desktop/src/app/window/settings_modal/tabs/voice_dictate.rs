@@ -28,6 +28,7 @@ use super::super::model::SettingsTabId;
 use super::super::palette::SettingsPalette;
 use super::super::store::{SettingsStore, post_store_message, store_machine_gxserver_rpc};
 use super::voice_agent::VoiceAgentTab;
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Task, Window, div, px,
@@ -448,12 +449,14 @@ impl VoiceAgentTab {
             .items_center()
             .child(
                 div()
-                    .px(px(10.0))
-                    .py(px(4.0))
-                    .rounded(px(6.0))
-                    .border_1()
-                    .border_color(hsla(p.hairline))
-                    .bg(hsla(p.foreground_alpha(0.05)))
+                    .when(!crate::hotkey_label::is_outlined_label(&label), |cap| {
+                        cap.px(px(10.0))
+                            .py(px(4.0))
+                            .rounded(px(6.0))
+                            .border_1()
+                            .border_color(hsla(p.hairline))
+                            .bg(hsla(p.foreground_alpha(0.05)))
+                    })
                     .text_size(px(13.0))
                     .text_color(hsla(p.foreground))
                     .child(label),

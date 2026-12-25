@@ -85,6 +85,7 @@ impl GhostexGpuiApp {
         let label = ghostex_i18n::tr(LABEL);
         let width = button_width(sidebar_width, insets, scale);
         let configured_key = start_shortcut();
+        let key_size = crate::hotkey_label::key_text_size(11.5) * scale;
         let shortcut = configured_key
             .as_deref()
             .filter(|_| width >= LABEL_WITH_KEY_MIN_WIDTH);
@@ -94,7 +95,7 @@ impl GhostexGpuiApp {
         };
         // At hover the wide button already shows its shortcut. Only supply what didn't fit.
         let key_width = shortcut.map_or(0.0, |key| {
-            super::tooltips::text_width(window, key, 11.5 * scale) / scale + 8.0
+            super::tooltips::text_width(window, key, key_size) / scale + 8.0
         });
         let room = width - 2.0 * LABEL_PADDING - 15.0 - 8.0 - key_width;
         let cut = super::tooltips::text_width(window, label, 13.0 * scale) > room * scale;
@@ -152,7 +153,7 @@ impl GhostexGpuiApp {
                 */
                 div()
                     .flex_shrink_0()
-                    .text_size(px(11.5 * scale))
+                    .text_size(px(key_size))
                     .text_color(appearance.muted)
                     .opacity(if focused { 1.0 } else { 0.0 })
                     .group_hover(START_GROUP, |key| key.opacity(1.0))

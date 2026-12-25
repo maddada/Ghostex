@@ -372,7 +372,13 @@ impl FooterFit {
         let tab_hotkeys: f32 = tabs
             .iter()
             .filter(|(_, hotkey, _)| footer_tab_hotkey_fits(hotkey))
-            .map(|(_, hotkey, _)| FOOTER_TAB_GAP + text(hotkey, FOOTER_TAB_HOTKEY_SIZE))
+            .map(|(_, hotkey, _)| {
+                FOOTER_TAB_GAP
+                    + text(
+                        hotkey,
+                        crate::hotkey_label::key_text_size(FOOTER_TAB_HOTKEY_SIZE),
+                    )
+            })
             .sum();
         let action = |word: &str, keycaps: f32, with_word: bool| {
             FOOTER_ACTION_PAD_LEFT
@@ -484,7 +490,9 @@ pub(crate) fn quick_access_footer<V: 'static>(
                     (show_tab_hotkeys && footer_tab_hotkey_fits(hotkey)).then(|| {
                         div()
                             .flex_shrink_0()
-                            .text_size(px(FOOTER_TAB_HOTKEY_SIZE))
+                            .text_size(px(crate::hotkey_label::key_text_size(
+                                FOOTER_TAB_HOTKEY_SIZE,
+                            )))
                             .text_color(hsla(if active {
                                 p.rail_active_hotkey
                             } else {

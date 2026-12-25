@@ -3,15 +3,18 @@
 
 Run it from the repository root: uvx --from fonttools python tooling/key-font/build.py
 
-The Mac's keys and the named keys are Inter's own drawings (SIL Open Font License, which the result
-stays under). The Windows key and Hyper are drawn here. Escape everywhere, and Ctrl, Alt and the keys with
-no clear sign off a Mac, are their names in capitals. The order below is the order of `KEYS` in packages/settings-catalog/src/key_icons.rs: change both together.
+The Mac's keys are Inter's own drawings (SIL Open Font License, which the result stays under), Escape its
+name in capitals. A Windows or Linux keyboard's keys, letters, digits and signs too, each stand in an
+outlined box of one height: Ctrl, Alt, Escape and the keys with no clear sign as their names, the others as
+Inter's signs, the Windows key and Hyper as drawn here. The order below is the order of `KEYS` in packages/settings-catalog/src/key_icons.rs: change both together.
 """
 
 from fontTools.fontBuilder import FontBuilder
 from fontTools.misc.transform import Transform
 from fontTools.pens.boundsPen import BoundsPen
 from fontTools.pens.cu2quPen import Cu2QuPen
+from fontTools.pens.recordingPen import DecomposingRecordingPen
+from fontTools.pens.reverseContourPen import ReverseContourPen
 from fontTools.pens.transformPen import TransformPen
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.ttLib import TTFont
@@ -22,12 +25,15 @@ OUT = "packages/settings-catalog/fonts/GhostexKeys.ttf"
 regular, medium = (TTFont(f"{INTER}Inter-{weight}.ttf") for weight in ("Regular", "Medium"))
 EM = regular["head"].unitsPerEm
 CAP = regular["OS/2"].sCapHeight
-# A drawn key is this wide and high, centred on the capitals, with this much room on each side.
-SIDE, GAP = 0.92 * EM, 0.065 * EM
+# The room on each side of the Mac's Control.
+GAP = 0.065 * EM
 
 
 def inter(font, character, pen):
-    font.getGlyphSet()[font.getBestCmap()[ord(character)]].draw(pen)
+    glyphs = font.getGlyphSet()
+    drawing = DecomposingRecordingPen(glyphs)
+    glyphs[font.getBestCmap()[ord(character)]].draw(drawing)
+    drawing.replay(pen)
 
 
 def bounds(font, character):
@@ -50,21 +56,17 @@ def rounded(pen, x, y, w, h, r):
     pen.closePath()
 
 
-LEFT, BOTTOM = GAP, CAP / 2 - SIDE / 2
-
-
-def panes(pen):
-    pane, between = SIDE * 0.43, SIDE * 0.08
-    start = (SIDE - 2 * pane - between) / 2
+def panes(pen, left, bottom, side):
+    pane, between = side * 0.46, side * 0.08
     for column in (0, 1):
         for row in (0, 1):
             step = pane + between
-            rounded(pen, LEFT + start + column * step, BOTTOM + start + row * step, pane, pane, pane * 0.17)
+            rounded(pen, left + column * step, bottom + row * step, pane, pane, pane * 0.17)
 
 
-def spark(pen):
-    u = SIDE / 16
-    at = lambda x, y: (LEFT + x * u, BOTTOM + (16 - y) * u)
+def spark(pen, left, bottom, side):
+    u = side / 15.2
+    at = lambda x, y: (left + (x - 0.4) * u, bottom + (15.6 - y) * u)
     pen.moveTo(at(8, 0.4))
     pen.curveTo(at(8.7, 5.5), at(10.5, 7.3), at(15.6, 8))
     pen.curveTo(at(10.5, 8.7), at(8.7, 10.5), at(8, 15.6))
@@ -84,13 +86,12 @@ WORD_SCALE, WORD_SPACE, WORD_SIDE = 0.88, 0.03 * EM, 0.1 * EM
 
 
 class Word:
-    """A key's name in capitals, a little smaller than the text's and centred on them like the other
-    keys. A key that is held has more room after it, so the next key does not read as its last letter."""
+    """A Mac key's name in capitals, a little smaller than the text's and centred on them like the other keys."""
 
-    def __init__(self, letters, after=WORD_SIDE):
+    def __init__(self, letters):
         self.letters = letters
         self.steps = [WORD_SCALE * medium["hmtx"][medium.getBestCmap()[ord(letter)]][0] + WORD_SPACE for letter in letters]
-        self.width = WORD_SIDE + sum(self.steps) + after
+        self.width = WORD_SIDE * 2 + sum(self.steps)
 
     def __call__(self, pen):
         x = WORD_SIDE
@@ -99,12 +100,55 @@ class Word:
             x += step
 
 
-HELD = 0.32 * EM
+# A Windows or Linux key's box: its height, line and corner, the room inside its line and beside it. What it
+# holds is at LETTERS of the text's size, so a hotkey in 12px text still has 11px letters.
+BOX, LINE, CORNER, PAD, BESIDE = 1.32 * EM, 0.07 * EM, 0.27 * EM, 0.2 * EM, 0.12 * EM
+LETTERS, SIGNS, DRAWN = 0.92, 0.88, 0.62 * EM
+
+
+class Boxed:
+    """A key in its box: letters (every capital on one line), one sign centred on the capitals, or a drawing."""
+
+    def __init__(self, content):
+        if callable(content):
+            self.left, self.right = 0, DRAWN
+            self.draw = lambda pen, x: content(pen, x, CAP / 2 - DRAWN / 2, DRAWN)
+        elif content.isascii():
+            # The bar is as high as the box: smaller, it keeps clear of the line.
+            size = LETTERS * (0.72 if content == "|" else 1)
+            steps = [size * medium["hmtx"][medium.getBestCmap()[ord(c)]][0] + WORD_SPACE for c in content]
+            self.left = bounds(medium, content[0])[0] * size
+            self.right = sum(steps[:-1]) + bounds(medium, content[-1])[2] * size
+            y = CAP * (1 - size) / 2
+            if content in "()[]{}<>/\\|@$&~^*+-=#%":
+                _, low, _, high = bounds(medium, content)
+                y = CAP / 2 - size * (low + high) / 2
+
+            def letters(pen, x):
+                for c, step in zip(content, steps):
+                    inter(medium, c, TransformPen(pen, (size, 0, 0, size, x, y)))
+                    x += step
+
+            self.draw = letters
+        else:
+            x0, low, x1, high = bounds(regular, content)
+            self.left, self.right = x0 * SIGNS, x1 * SIGNS
+            self.draw = lambda pen, x: inter(regular, content, TransformPen(pen, (SIGNS, 0, 0, SIGNS, x, CAP / 2 - SIGNS * (low + high) / 2)))
+        self.box = max(BOX, self.right - self.left + 2 * (PAD + LINE))
+        self.width = self.box + 2 * BESIDE
+
+    def __call__(self, pen):
+        bottom = CAP / 2 - BOX / 2
+        rounded(pen, BESIDE, bottom, self.box, BOX, CORNER)
+        rounded(ReverseContourPen(pen), BESIDE + LINE, bottom + LINE, self.box - 2 * LINE, BOX - 2 * LINE, CORNER - LINE)
+        self.draw(pen, BESIDE + self.box / 2 - (self.left + self.right) / 2)
+
+
 KEYS = [
-    ("ctrl", Word("CTRL", HELD)),
-    ("alt", Word("ALT", HELD)),
-    ("super", panes),
-    ("hyper", spark),
+    ("ctrl", Boxed("CTRL")),
+    ("alt", Boxed("ALT")),
+    ("super", Boxed(panes)),
+    ("hyper", Boxed(spark)),
     ("macControl", mac_control),
     *[(name, character) for name, character in [
         ("macOption", "⌥"), ("shift", "⇧"), ("macCommand", "⌘"), ("enter", "↵"), ("escape", Word("ESC")),
@@ -112,7 +156,13 @@ KEYS = [
         ("home", "↖"), ("end", "↘"), ("pageUp", "⇞"), ("pageDown", "⇟"), ("insert", "⎀"),
         ("up", "↑"), ("down", "↓"), ("left", "←"), ("right", "→"),
     ]],
-    *[(f"pc{word.title()}", Word(word)) for word in ["TAB", "SPACE", "DEL", "CAPS", "HOME", "END", "PGUP", "PGDN", "INS"]],
+    *[(f"pc{word.title()}", Boxed(word)) for word in ["TAB", "SPACE", "DEL", "CAPS", "HOME", "END", "PGUP", "PGDN", "INS", "ESC"]],
+    *[(f"pc{name}", Boxed(character)) for name, character in [
+        ("Shift", "⇧"), ("Enter", "↵"), ("Backspace", "⌫"), ("Up", "↑"), ("Down", "↓"), ("Left", "←"), ("Right", "→"),
+    ]],
+    *[(f"pcF{number}", Boxed(f"F{number}")) for number in range(1, 25)],
+    # Every other key that types one ASCII character, in ASCII's order (a letter as its capital).
+    *[(f"pc{ord(c):02X}", Boxed(c)) for c in map(chr, range(0x21, 0x7F)) if not c.islower()],
 ]
 
 glyphs, metrics, characters = {}, {}, {}
@@ -122,11 +172,10 @@ for index, (name, drawing) in enumerate(KEYS):
     target = TTGlyphPen(None)
     if callable(drawing):
         drawing(Cu2QuPen(target, max_err=EM / 1000, reverse_direction=False))
-        width = 2 * GAP + SIDE
         if name == "macControl":
             x0, _, x1, _ = bounds(regular, "⌃")
             width = 2 * GAP + 1.4 * (x1 - x0)
-        elif isinstance(drawing, Word):
+        else:
             width = drawing.width
     else:
         inter(regular, drawing, target)
