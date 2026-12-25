@@ -109,7 +109,7 @@ impl NativeChatView {
                         id: "startup-delivery".into(),
                         role: gpui::Role::Status,
                         lead: None,
-                        status: reason.into(),
+                        status: ghostex_i18n::tr_sent(&reason).into(),
                         color: p.muted,
                         actions: if sending {
                             Vec::new()
@@ -142,7 +142,7 @@ impl NativeChatView {
         // `sendFailureCardPromptId`), so the row only says what happened to it.
         let on_card = failed && self.snapshot["sendFailureCardPromptId"] == delivery["promptId"];
         let status = if on_card {
-            "Not sent".to_string()
+            ghostex_i18n::tr("Not sent").to_string()
         } else if failed {
             let message = text(delivery, "errorMessage");
             if message.is_empty() {
@@ -151,9 +151,9 @@ impl NativeChatView {
                 message
             }
         } else if !reason.is_empty() {
-            reason
+            ghostex_i18n::tr_sent(&reason)
         } else {
-            "Waiting for agent…".to_string()
+            ghostex_i18n::tr_sent("Waiting for agent…")
         };
         let mut actions = Vec::new();
         if failed {
