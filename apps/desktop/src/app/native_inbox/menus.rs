@@ -228,7 +228,12 @@ fn dismiss_all_row(of: Value) -> Value {
     if let (Some(command), Some(of)) = (command.as_object_mut(), of.as_object()) {
         command.extend(of.clone());
     }
-    json!({ "label": "Dismiss all pings", "icon": "x", "command": command })
+    json!({
+        "label": "Dismiss all pings",
+        "icon": "x",
+        "tooltip": ghostex_gx_chat_core::extras::inbox_hints::PINGS_DISMISS,
+        "command": command,
+    })
 }
 
 /// The top bar's ⋯: what goes for every project shown.

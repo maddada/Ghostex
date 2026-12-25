@@ -69,7 +69,13 @@ impl NativeChatView {
                                 .rounded(px(5.0 * s))
                                 .chat_cursor_pointer()
                                 .hover(|style| style.bg(p.foreground.opacity(0.08)))
-                                .with_tip(&text(&section["readAll"], "hint"))
+                                .managed_tooltip_at(
+                                    gpui_component::Placement::Bottom,
+                                    crate::app::native_chat::inbox_pings::section_button_tip(
+                                        &text(&section["readAll"], "label"),
+                                        &text(&section["readAll"], "hint"),
+                                    ),
+                                )
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     cx.stop_propagation();
                                     this.invoke(command.clone(), cx);
