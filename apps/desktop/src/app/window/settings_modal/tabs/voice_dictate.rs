@@ -449,7 +449,7 @@ impl VoiceAgentTab {
             .items_center()
             .child(
                 div()
-                    .when(!crate::hotkey_label::is_outlined_label(&label), |cap| {
+                    .when(!crate::hotkey_label::is_spaced_label(&label), |cap| {
                         cap.px(px(10.0))
                             .py(px(4.0))
                             .rounded(px(6.0))

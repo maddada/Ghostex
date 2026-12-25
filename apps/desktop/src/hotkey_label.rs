@@ -7,7 +7,7 @@
 //! It owns its own module, so every binary includes just this file.
 
 use ghostex_settings_catalog::key_icons::{
-    hotkey_icons, icons_in_text, is_key_icon, keys_are_outlined,
+    hotkey_icons, icons_in_text, is_key_icon, keys_are_spaced,
 };
 
 pub(crate) fn terminal_overlay_hotkey_chord_label(chord: &str) -> String {
@@ -32,13 +32,13 @@ pub(crate) fn key_cap_label(key: &str) -> String {
             hotkey_icons(key, mac)
         }
         key if key.len() > 1 && key.contains('+') => text_with_key_icons(key),
-        key if keys_are_outlined(mac) => outlined_keys(key),
+        key if keys_are_spaced(mac) => spaced_keys(key),
         key => key.to_string(),
     }
 }
 
-/// A lone letter, digit or sign, or arrows side by side (`↑↓`), as outlined keys; anything else as it is.
-fn outlined_keys(keys: &str) -> String {
+/// A lone letter, digit or sign, or arrows side by side (`↑↓`), as keys of the key font; anything else as it is.
+fn spaced_keys(keys: &str) -> String {
     let arrow = |key: char| match key {
         '↑' => Some("up"),
         '↓' => Some("down"),
@@ -60,19 +60,10 @@ fn outlined_keys(keys: &str) -> String {
     }
 }
 
-/// Whether `label` is drawn as outlined keys, which take no cap of their own around them.
-pub(crate) fn is_outlined_label(label: &str) -> bool {
-    keys_are_outlined(cfg!(target_os = "macos")) && label.contains(is_key_icon)
-}
-
-/// The size of a hotkey's text. An outlined key's letters are a little smaller than its text, so
-/// below 12px they would be under the app's smallest text (11px).
-pub(crate) fn key_text_size(size: f32) -> f32 {
-    if keys_are_outlined(cfg!(target_os = "macos")) {
-        size.max(12.0)
-    } else {
-        size
-    }
+/// Whether `label` is keys drawn as bare letters and signs with their own room between them, which
+/// take no cap around them.
+pub(crate) fn is_spaced_label(label: &str) -> bool {
+    keys_are_spaced(cfg!(target_os = "macos")) && label.contains(is_key_icon)
 }
 
 /// A sentence with the hotkeys written in it (`Shift+Enter`) drawn as icons.

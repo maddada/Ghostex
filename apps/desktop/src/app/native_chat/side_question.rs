@@ -514,16 +514,16 @@ pub(super) fn side_button(
         .child(label)
         .when_some(key_hint, |button, key| {
             let key = crate::hotkey_label::key_cap_label(key);
-            let outlined = crate::hotkey_label::is_outlined_label(&key);
+            let spaced = crate::hotkey_label::is_spaced_label(&key);
             button.child(
                 div()
-                    .when(!outlined, |cap| {
+                    .when(!spaced, |cap| {
                         cap.px(px(4.0 * s))
                             .rounded(px(4.0 * s))
                             .border_1()
                             .border_color(p.border)
                     })
-                    .text_size(px(crate::hotkey_label::key_text_size(11.0) * s))
+                    .text_size(px(11.0 * s))
                     .line_height(px(15.0 * s))
                     .text_color(p.muted)
                     .child(key),

@@ -156,7 +156,7 @@ impl GpuiAppToastWindow {
                 button.when_some(primary_hotkey.clone(), |button, hotkey| {
                     button.child(
                         div()
-                            .text_size(px(crate::hotkey_label::key_text_size(11.0)))
+                            .text_size(px(11.0))
                             .text_color(primary_fg.opacity(0.72))
                             .child(hotkey),
                     )
@@ -358,7 +358,7 @@ impl GpuiAppToastWindow {
                     button.when_some(external_hotkey.clone(), |button, hotkey| {
                         button.child(
                             div()
-                                .text_size(px(crate::hotkey_label::key_text_size(11.0)))
+                                .text_size(px(11.0))
                                 .text_color(colors.description)
                                 .child(hotkey),
                         )

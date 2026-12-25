@@ -1136,7 +1136,7 @@ impl ChangesView {
                     .child(
                         div()
                             .flex_1()
-                            .text_size(px(crate::hotkey_label::key_text_size(SMALL_SIZE)))
+                            .text_size(px(SMALL_SIZE))
                             .text_color(hsla(s.faint))
                             .child(format!(
                                 "{} adds it to the chat composer \u{b7} Esc cancels",

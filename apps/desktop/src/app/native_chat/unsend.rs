@@ -315,13 +315,13 @@ impl NativeChatView {
                 .whitespace_nowrap()
                 .child(
                     div()
-                        .when(!crate::hotkey_label::is_outlined_label(&label), |cap| {
+                        .when(!crate::hotkey_label::is_spaced_label(&label), |cap| {
                             cap.px(px(4.0 * s))
                                 .rounded(px(4.0 * s))
                                 .border_1()
                                 .border_color(p.border)
                         })
-                        .text_size(px(crate::hotkey_label::key_text_size(11.0) * s))
+                        .text_size(px(11.0 * s))
                         .line_height(px(15.0 * s))
                         .text_color(p.foreground)
                         .child(label),

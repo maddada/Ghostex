@@ -11,7 +11,7 @@
 //! Asked to do the same for any other Windows or Linux key whose sign is as unclear: Tab, Space, Delete, Caps Lock, Home, End, Page Up, Page Down and Insert are words there too, because those keyboards print the names and the signs (⇥ ␣ ⌦ ⇪ ↖ ↘ ⇞ ⇟ ⎀) are a Mac's. Shift, Enter, Backspace, the arrows and the Windows key keep signs that are printed on the keys or known from phones. A word is one character of the key font, so it keeps its size beside other keys and a screen reader still says "Ctrl" or "Esc".
 //!
 //! CDXC:Hotkeys 2026-12-25 DECISION:
-//! User, of the words beside bare letters: "the ctrl alt are shorter than normal characters and shift doesn't have space between it and the letter this looks ugly … maybe putting outline square around them would look better". Picked on the page with the choices: on a Windows or Linux keyboard every key, letters, digits and signs too, stands in its own outlined box of one height (Q2903), and Shift keeps its arrow (Q2904). Supersedes the bare CTRL, ALT and letters there of the same day; a Mac keeps its signs as they were.
+//! User, of the words beside bare letters: "the ctrl alt are shorter than normal characters and shift doesn't have space between it and the letter this looks ugly", and, after seeing every key in an outlined box: "honestly i hate the outlines, maybe let's keep this font but without the outlines". On a Windows or Linux keyboard every key, letters, digits and signs too, is as high as the text's capitals with the same clear room between any two, with no box, cap or chip around it, and Shift keeps its arrow (Q2904). Supersedes the outlines of the same day (Q2903); a Mac keeps its signs as they were.
 //!
 //! CDXC:Hotkeys 2026-12-24 WHY:
 //! The icons are characters of our own font (`KEY_FONT`), so a hotkey stays a plain string that menus, tooltips and buttons measure and draw like any other text. They sit in a private range no other font uses: gpui draws that range in the key font whatever font the text around it has (`TextSystem::set_symbol_font`), and an agent's own `⌘` is left alone.
@@ -191,9 +191,9 @@ pub fn is_key_icon(character: char) -> bool {
     key_icon_range().contains(&character)
 }
 
-/// Whether hotkeys are drawn as outlined boxes, one per key: on a Windows or Linux keyboard. `mac`
-/// says whose keyboard the app was built for.
-pub fn keys_are_outlined(mac: bool) -> bool {
+/// Whether every key of a hotkey is drawn by the key font, with room of its own between the keys and
+/// no cap around them: on a Windows or Linux keyboard. `mac` says whose keyboard the app was built for.
+pub fn keys_are_spaced(mac: bool) -> bool {
     !(mac || MAC_KEYBOARD.load(Ordering::Relaxed))
 }
 
@@ -203,11 +203,11 @@ pub fn hotkey_ems(label: &str) -> f32 {
     label
         .chars()
         .map(|character| match key_icon_name(character) {
-            Some("ctrl" | "pc-pageup" | "pc-pagedown" | "pc-home" | "pc-capslock") => 3.55,
             Some("pc-space") => 3.9,
-            Some("alt" | "pc-tab" | "pc-delete" | "pc-end" | "pc-insert" | "pc-escape") => 2.65,
-            Some(name) if is_outlined(name) && name.len() > 5 && name.starts_with("pc-f") => 2.45,
-            Some(name) if is_outlined(name) => 1.85,
+            Some("ctrl" | "pc-pageup" | "pc-pagedown" | "pc-home" | "pc-capslock") => 3.4,
+            Some("alt" | "pc-tab" | "pc-delete" | "pc-end" | "pc-insert" | "pc-escape") => 2.5,
+            Some(name) if is_pc_key(name) && name.len() > 5 && name.starts_with("pc-f") => 2.1,
+            Some(name) if is_pc_key(name) => 1.4,
             _ => 1.0,
         })
         .sum()
@@ -218,7 +218,7 @@ fn key_icon_name(character: char) -> Option<&'static str> {
     KEYS.get(index).map(|(name, _)| *name)
 }
 
-fn is_outlined(name: &str) -> bool {
+fn is_pc_key(name: &str) -> bool {
     matches!(name, "ctrl" | "alt" | "super" | "hyper") || name.starts_with("pc-")
 }
 
@@ -260,7 +260,7 @@ pub fn hotkey_icons(hotkey: &str, mac: bool) -> String {
 }
 
 fn chord_icons(chord: &str, mac: bool) -> String {
-    draw_chord(chord, mac, !keys_are_outlined(mac))
+    draw_chord(chord, mac, !keys_are_spaced(mac))
 }
 
 /// `mac` says what the chord's `cmd` and `ctrl` mean, `mac_signs` how its keys are drawn.

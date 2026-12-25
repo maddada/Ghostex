@@ -402,7 +402,7 @@ impl GhostexGpuiApp {
                         .absolute()
                         .top(px(12.0))
                         .right(px(12.0))
-                        .text_size(px(crate::hotkey_label::key_text_size(11.0)))
+                        .text_size(px(11.0))
                         .font_family(ACCOUNT_INDICATOR_FONT_FAMILY)
                         .text_color(titlebar_disabled_text_color())
                         .child(crate::hotkey_label::key_cap_label(&shortcut.to_string())),

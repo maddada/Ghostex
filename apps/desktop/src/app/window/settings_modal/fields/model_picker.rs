@@ -1567,7 +1567,7 @@ impl ModelPickerField {
                     .gap(px(4.0))
                     .child(
                         div()
-                            .text_size(px(crate::hotkey_label::key_text_size(11.0)))
+                            .text_size(px(11.0))
                             .child(crate::hotkey_label::key_cap_label(keys)),
                     )
                     .child(what)

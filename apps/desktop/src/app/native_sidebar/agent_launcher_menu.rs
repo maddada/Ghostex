@@ -354,7 +354,7 @@ impl GhostexGpuiApp {
                 launch.child(
                     div()
                         .flex_shrink_0()
-                        .text_size(scaled(crate::hotkey_label::key_text_size(11.0)))
+                        .text_size(scaled(11.0))
                         .text_color(palette.muted)
                         .child(shortcut),
                 )

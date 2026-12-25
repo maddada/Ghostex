@@ -63,13 +63,7 @@ impl GhostexGpuiApp {
                 let shortcut =
                     crate::terminal_element::terminal_overlay_hotkey_label(state.hotkey_action_id)
                         .map_or(0.0, |shortcut| {
-                            ROW_GAP
-                                + text_width(
-                                    &shortcut,
-                                    crate::hotkey_label::key_text_size(
-                                        TERMINAL_AGENT_BAR_MENU_SHORTCUT_SIZE,
-                                    ),
-                                )
+                            ROW_GAP + text_width(&shortcut, TERMINAL_AGENT_BAR_MENU_SHORTCUT_SIZE)
                         });
                 let chevron = if action.opens_flyout() {
                     ROW_GAP + SUBMENU_CHEVRON_SIZE

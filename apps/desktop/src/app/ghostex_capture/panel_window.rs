@@ -658,9 +658,9 @@ fn action_button(
 ) -> gpui::Stateful<gpui::Div> {
     let palette = *palette;
     let keys = crate::hotkey_label::key_cap_label(key);
-    let outlined = crate::hotkey_label::is_outlined_label(&keys);
+    let spaced = crate::hotkey_label::is_spaced_label(&keys);
     // A Mac's Space stays the word it is here.
-    let key = if outlined { keys } else { key.to_string() };
+    let key = if spaced { keys } else { key.to_string() };
     div()
         .id(id)
         // Equal shares of the row, whatever the label: a long label wraps instead of pushing the
@@ -702,10 +702,10 @@ fn action_button(
         )
         .child(
             div()
-                .text_size(px(crate::hotkey_label::key_text_size(11.0)))
+                .text_size(px(11.0))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(palette.strong)
-                .when(!outlined, |cap| {
+                .when(!spaced, |cap| {
                     cap.px(px(5.0))
                         .rounded(px(4.0))
                         .border_1()

@@ -20,11 +20,11 @@ pub(crate) fn titlebar_tooltip_label(label: &str, action_id: &str) -> gpui::Shar
     }
 }
 
-/// The same for a menu row, which draws its label as text: outlined keys stand after it on their
+/// The same for a menu row, which draws its label as text: keys with room of their own stand after it on their
 /// own, without the brackets a tooltip takes away.
 pub(crate) fn menu_label_with_hotkey(label: &str, action_id: &str) -> gpui::SharedString {
     match gpui_configured_hotkey_label(action_id) {
-        Some(keys) if crate::hotkey_label::is_outlined_label(&keys) => {
+        Some(keys) if crate::hotkey_label::is_spaced_label(&keys) => {
             format!("{}   {keys}", ghostex_i18n::tr(label)).into()
         }
         _ => titlebar_tooltip_label(label, action_id),

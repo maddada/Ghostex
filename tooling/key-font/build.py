@@ -4,9 +4,9 @@
 Run it from the repository root: uvx --from fonttools python tooling/key-font/build.py
 
 The Mac's keys are Inter's own drawings (SIL Open Font License, which the result stays under), Escape its
-name in capitals. A Windows or Linux keyboard's keys, letters, digits and signs too, each stand in an
-outlined box of one height: Ctrl, Alt, Escape and the keys with no clear sign as their names, the others as
-Inter's signs, the Windows key and Hyper as drawn here. The order below is the order of `KEYS` in packages/settings-catalog/src/key_icons.rs: change both together.
+name in capitals. A Windows or Linux keyboard's keys, letters, digits and signs too, are all as high as the
+text's capitals, with the same clear room between any two: Ctrl, Alt, Escape and the keys with no clear sign
+as their names, the others as Inter's signs, the Windows key and Hyper as drawn here. The order below is the order of `KEYS` in packages/settings-catalog/src/key_icons.rs: change both together.
 """
 
 from fontTools.fontBuilder import FontBuilder
@@ -14,7 +14,6 @@ from fontTools.misc.transform import Transform
 from fontTools.pens.boundsPen import BoundsPen
 from fontTools.pens.cu2quPen import Cu2QuPen
 from fontTools.pens.recordingPen import DecomposingRecordingPen
-from fontTools.pens.reverseContourPen import ReverseContourPen
 from fontTools.pens.transformPen import TransformPen
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.ttLib import TTFont
@@ -100,26 +99,25 @@ class Word:
             x += step
 
 
-# A Windows or Linux key's box: its height, line and corner, the room inside its line and beside it. What it
-# holds is at LETTERS of the text's size, so a hotkey in 12px text still has 11px letters.
-BOX, LINE, CORNER, PAD, BESIDE = 1.32 * EM, 0.07 * EM, 0.27 * EM, 0.2 * EM, 0.12 * EM
-LETTERS, SIGNS, DRAWN = 0.92, 0.88, 0.62 * EM
+# The room on each side of a Windows or Linux key, so twice this between two: wide enough that CTRL ALT K
+# reads as three keys and Shift stands clear of the letter after it.
+BESIDE = 0.28 * EM
 
 
-class Boxed:
-    """A key in its box: letters (every capital on one line), one sign centred on the capitals, or a drawing."""
+class Key:
+    """A key as high as the text's capitals: its name or letter, one sign, or a drawing."""
 
     def __init__(self, content):
         if callable(content):
-            self.left, self.right = 0, DRAWN
-            self.draw = lambda pen, x: content(pen, x, CAP / 2 - DRAWN / 2, DRAWN)
+            self.left, self.right = 0, CAP
+            self.draw = lambda pen, x: content(pen, x, 0, CAP)
         elif content.isascii():
-            # The bar is as high as the box: smaller, it keeps clear of the line.
-            size = LETTERS * (0.72 if content == "|" else 1)
+            # The bar is much higher than a capital.
+            size = 0.72 if content == "|" else 1
             steps = [size * medium["hmtx"][medium.getBestCmap()[ord(c)]][0] + WORD_SPACE for c in content]
             self.left = bounds(medium, content[0])[0] * size
             self.right = sum(steps[:-1]) + bounds(medium, content[-1])[2] * size
-            y = CAP * (1 - size) / 2
+            y = 0
             if content in "()[]{}<>/\\|@$&~^*+-=#%":
                 _, low, _, high = bounds(medium, content)
                 y = CAP / 2 - size * (low + high) / 2
@@ -131,24 +129,21 @@ class Boxed:
 
             self.draw = letters
         else:
-            x0, low, x1, high = bounds(regular, content)
-            self.left, self.right = x0 * SIGNS, x1 * SIGNS
-            self.draw = lambda pen, x: inter(regular, content, TransformPen(pen, (SIGNS, 0, 0, SIGNS, x, CAP / 2 - SIGNS * (low + high) / 2)))
-        self.box = max(BOX, self.right - self.left + 2 * (PAD + LINE))
-        self.width = self.box + 2 * BESIDE
+            x0, low, x1, high = bounds(medium, content)
+            size = min(1, CAP / (high - low))
+            self.left, self.right = x0 * size, x1 * size
+            self.draw = lambda pen, x: inter(medium, content, TransformPen(pen, (size, 0, 0, size, x, CAP / 2 - size * (low + high) / 2)))
+        self.width = self.right - self.left + 2 * BESIDE
 
     def __call__(self, pen):
-        bottom = CAP / 2 - BOX / 2
-        rounded(pen, BESIDE, bottom, self.box, BOX, CORNER)
-        rounded(ReverseContourPen(pen), BESIDE + LINE, bottom + LINE, self.box - 2 * LINE, BOX - 2 * LINE, CORNER - LINE)
-        self.draw(pen, BESIDE + self.box / 2 - (self.left + self.right) / 2)
+        self.draw(pen, BESIDE - self.left)
 
 
 KEYS = [
-    ("ctrl", Boxed("CTRL")),
-    ("alt", Boxed("ALT")),
-    ("super", Boxed(panes)),
-    ("hyper", Boxed(spark)),
+    ("ctrl", Key("CTRL")),
+    ("alt", Key("ALT")),
+    ("super", Key(panes)),
+    ("hyper", Key(spark)),
     ("macControl", mac_control),
     *[(name, character) for name, character in [
         ("macOption", "⌥"), ("shift", "⇧"), ("macCommand", "⌘"), ("enter", "↵"), ("escape", Word("ESC")),
@@ -156,13 +151,13 @@ KEYS = [
         ("home", "↖"), ("end", "↘"), ("pageUp", "⇞"), ("pageDown", "⇟"), ("insert", "⎀"),
         ("up", "↑"), ("down", "↓"), ("left", "←"), ("right", "→"),
     ]],
-    *[(f"pc{word.title()}", Boxed(word)) for word in ["TAB", "SPACE", "DEL", "CAPS", "HOME", "END", "PGUP", "PGDN", "INS", "ESC"]],
-    *[(f"pc{name}", Boxed(character)) for name, character in [
+    *[(f"pc{word.title()}", Key(word)) for word in ["TAB", "SPACE", "DEL", "CAPS", "HOME", "END", "PGUP", "PGDN", "INS", "ESC"]],
+    *[(f"pc{name}", Key(character)) for name, character in [
         ("Shift", "⇧"), ("Enter", "↵"), ("Backspace", "⌫"), ("Up", "↑"), ("Down", "↓"), ("Left", "←"), ("Right", "→"),
     ]],
-    *[(f"pcF{number}", Boxed(f"F{number}")) for number in range(1, 25)],
+    *[(f"pcF{number}", Key(f"F{number}")) for number in range(1, 25)],
     # Every other key that types one ASCII character, in ASCII's order (a letter as its capital).
-    *[(f"pc{ord(c):02X}", Boxed(c)) for c in map(chr, range(0x21, 0x7F)) if not c.islower()],
+    *[(f"pc{ord(c):02X}", Key(c)) for c in map(chr, range(0x21, 0x7F)) if not c.islower()],
 ]
 
 glyphs, metrics, characters = {}, {}, {}
