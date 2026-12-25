@@ -53,17 +53,6 @@ pub struct RowFrame {
     pub ungrouped: bool,
     /// It is the one in view, or the one zooming in goes to.
     pub active: bool,
-    /// Nothing is open in it.
-    pub empty: bool,
-}
-
-/// What a dragged thing would make if let go now, other than a place in a lane.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Making {
-    /// A lane of the user's with it in it.
-    Lane,
-    /// Ungrouped chats.
-    Ungrouped,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -72,8 +61,6 @@ pub struct Frame {
     pub overview: f32,
     /// The lanes on screen, top to bottom.
     pub rows: Vec<RowFrame>,
-    /// Where the button for one more lane goes, when zoomed out.
-    pub new_lane: Option<Rect>,
     /// The lane that just came into view, and the opacity of its name.
     pub arrived: Option<(LaneId, f32)>,
 
@@ -85,7 +72,6 @@ pub struct Frame {
     /// The island a dragged thing would join as a tab.
     pub merge: Option<Rect>,
     pub ghost: Option<GhostFrame>,
-    pub making: Option<Making>,
 }
 
 impl Scene {
@@ -127,7 +113,6 @@ impl Scene {
                 }),
                 ungrouped: lane.ungrouped,
                 active,
-                empty: lane.columns.is_empty(),
             });
             for (col, column) in lane.columns.iter().enumerate() {
                 let whole =
@@ -170,9 +155,6 @@ impl Scene {
                 out.closed.push(c.tile.clone());
             }
         }
-        if z > 0.0 {
-            out.new_lane = Some(self.new_lane_button());
-        }
         out.arrived = self
             .arrived
             .as_ref()
@@ -188,14 +170,9 @@ impl Scene {
         out.islands.sort_by(|a, b| order(a).total_cmp(&order(b)));
         if let Some(drag) = self.drag.as_ref().filter(|d| d.active) {
             out.ghost = self.ghost(drag);
-            match drag.drop {
-                Some(DropAt::Lane(_, crate::layout::Drop::Tabs { tile })) => {
-                    let into = out.islands.iter().find(|i| i.tile == tile);
-                    out.merge = into.map(|i| i.visible);
-                }
-                Some(DropAt::NewLane) => out.making = Some(Making::Lane),
-                Some(DropAt::Ungrouped) => out.making = Some(Making::Ungrouped),
-                _ => {}
+            if let Some((_, crate::layout::Drop::Tabs { tile })) = drag.drop {
+                let into = out.islands.iter().find(|i| i.tile == tile);
+                out.merge = into.map(|i| i.visible);
             }
         }
         out

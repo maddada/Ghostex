@@ -16,7 +16,6 @@ mod overview;
 
 pub use back::*;
 pub use drag::*;
-pub use edit::*;
 pub use follow::*;
 pub use frame::*;
 pub use input::*;
@@ -226,9 +225,8 @@ pub struct Scene {
     pub(crate) lane_pos: Spring,
     /// 0 is one lane, 1 all of them.
     pub(crate) overview: Spring,
-    /// How small the lanes are when zoomed out, and where the button for one more goes.
+    /// How small the lanes are when zoomed out.
     far_scale: Spring,
-    far_new: (Spring, Spring),
     jump: Option<Jump>,
     pub(crate) pinching: bool,
     /// Nothing has the keyboard: the ground was clicked, or lanes were swiped through with nothing
@@ -280,7 +278,6 @@ impl Scene {
             lane_pos: Spring::unit(at, TRAVEL),
             overview: Spring::unit(0.0, TRAVEL),
             far_scale: Spring::unit(1.0, GEOM),
-            far_new: (Spring::new(0.0, GEOM), Spring::new(0.0, GEOM)),
             jump: None,
             pinching: false,
             unfocused: false,
@@ -407,7 +404,7 @@ impl Scene {
         for (rank, lane) in self.lanes.list_mut().iter_mut().enumerate() {
             let skip = self.drag.as_ref().and_then(|d| d.lifted_tile());
             let drop = self.drag.as_ref().and_then(|d| match d.drop {
-                Some(DropAt::Lane(id, drop)) if id == lane.id => Some(drop),
+                Some((id, drop)) if id == lane.id => Some(drop),
                 _ => None,
             });
             let layout = lane_layout(lane, self.view.size(), drop, skip);
@@ -565,7 +562,6 @@ impl Scene {
             self.jump = None;
         }
         moving |= self.far_scale.step(dt);
-        moving |= self.far_new.0.step(dt) | self.far_new.1.step(dt);
         for (id, strip) in &mut self.strips {
             moving |= strip.rank.step(dt);
             moving |= strip.far.0.step(dt) | strip.far.1.step(dt);
@@ -628,8 +624,6 @@ impl Scene {
             || (!self.swipe.on_lanes() && !self.lane_pos.settled())
             || (!self.pinching && !self.overview.settled())
             || !self.far_scale.settled()
-            || !self.far_new.0.settled()
-            || !self.far_new.1.settled()
             || self.strips.iter().any(|(id, strip)| {
                 !strip.rank.settled()
                     || !strip.far.0.settled()

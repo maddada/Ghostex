@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use ghostex_gx_core::flow_lanes::{flow_list, FlowDocument, FlowList};
+use ghostex_gx_core::flow_lanes::{flow_list, FlowCopies, FlowDocument, FlowList};
 use ghostex_gx_core::protocol::PresentationSnapshot;
 use ghostex_gx_core::unified_sidebar::unified_lane_inputs;
 use ghostex_gx_core::{
@@ -51,9 +51,13 @@ pub fn list_from_sidebars(
     flow_list(
         core.presentation(),
         &list_inputs,
-        views.iter().map(|(machine, model)| (machine, model.view())),
+        views
+            .iter()
+            .map(|(machine, model)| (machine, model.view(), None)),
         document,
         &Default::default(),
+        // The lanes of 14.2.0 and older hold every copy of a repository.
+        FlowCopies::Together,
         now_ms,
     )
 }

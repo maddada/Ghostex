@@ -37,11 +37,6 @@ impl GhostexGpuiApp {
         if !self.gx_store_sidebar_list_ready() {
             return;
         }
-        // Nor while Ghostex Flow's lanes are not read yet.
-        #[cfg(not(ghostex_web))]
-        if self.islands_on() && self.gx_store_flow_list().is_none() {
-            return;
-        }
         // Nor before Ghostex Classic knows where chats were put: a start would open the Space of the
         // restored chat's own project instead of the one it stands in.
         if !self.gx_store_chat_places_known() {
@@ -67,12 +62,6 @@ impl GhostexGpuiApp {
         let Some(focused) = focused else {
             return;
         };
-        #[cfg(not(ghostex_web))]
-        if let Some(session) = self.gx_store.core.focus().focused_session.clone()
-            && self.gx_store_flow_follow_space(&session, cx)
-        {
-            return;
-        }
         let resolved = {
             let store = &self.gx_store;
             ghostex_gx_core::space_for_focused_row(

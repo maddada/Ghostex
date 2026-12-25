@@ -19,7 +19,6 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         initial_icon: edit.then(|| "rocket".to_string()),
         initial_color: edit.then(|| "#3f8fc7".to_string()),
         initial_logo: None,
-        for_lanes: false,
         initial_icon_source: (demo.state == "first-project").then(|| "firstProject".to_string()),
         palette: demo.palette,
     };

@@ -103,7 +103,7 @@ fn on_page<A: gpui::Action>(root: Div, cx: &mut Context<GhostexGpuiApp>, id: &'s
 }
 
 impl GhostexGpuiApp {
-    fn islands_act(&mut self, action: Action, cx: &mut Context<Self>) {
+    pub(super) fn islands_act(&mut self, action: Action, cx: &mut Context<Self>) {
         // From the Inbox a key that names a place goes there; any other only brings the strip back,
         // for nobody sees what it would do there.
         if self.islands_leave_inbox(cx)
@@ -132,6 +132,10 @@ impl GhostexGpuiApp {
 
     fn islands_say_no_commands(&mut self, cx: &mut Context<Self>) {
         self.islands_send_to_classic("The Commands pane opens in Classic.", cx);
+    }
+
+    pub(crate) fn islands_say_no_actions(&mut self, cx: &mut Context<Self>) {
+        self.islands_send_to_classic("What Start runs opens in Classic.", cx);
     }
 
     pub(crate) fn with_islands_keys(&self, root: Div, cx: &mut Context<Self>) -> Div {
@@ -212,21 +216,17 @@ impl GhostexGpuiApp {
         true
     }
 
-    /// Lane 1 to 9 as the sidebar lists them. One with something open comes into view as it was
-    /// left; any other opens as a click on its row does.
+    /// Project 1 to 9 as the sidebar lists them. One with something open comes into view as it was
+    /// left; any other opens as Classic's key for it does.
     fn islands_go_to_lane(&mut self, number: usize, cx: &mut Context<Self>) {
-        let Some(flow) = self.gx_store_flow_lane_slot(number) else {
+        let groups = &self.gx_store.sidebar_list.view().groups;
+        let group = number.checked_sub(1).and_then(|at| groups.get(at));
+        let group = group.map(|group| group.core.group_id.clone());
+        if group.is_some_and(|group| self.islands_go_to_project(&group, cx)) {
             return;
-        };
-        let lane = self.islands.lanes.lane(&flow);
-        let stage = self.islands_stage(cx);
-        let lanes = &stage.read(cx).scene.lanes;
-        let open = lane.and_then(|id| lanes.list().iter().position(|lane| lane.id == id));
-        match open {
-            Some(at) => self.islands_act(Action::Lane(at), cx),
-            None => {
-                let _ = self.go_to_flow_lane(&flow, cx);
-            }
+        }
+        if let Ok(number) = u8::try_from(number) {
+            self.gx_store_run_project_slot_hotkey(number, cx);
         }
     }
 

@@ -1,5 +1,5 @@
-//! The overview: zoomed out, every lane the user made has a row of its own, then comes the button
-//! for one more, then the ungrouped chats, as many beside each other as fit.
+//! The overview: zoomed out, every lane has a row of its own, then come the ungrouped ones, as many
+//! beside each other as fit.
 
 use super::*;
 
@@ -7,10 +7,10 @@ use super::*;
 /// lane in view.
 const LEAST: f32 = 0.12;
 const MOST: f32 = 0.6;
-/// Between the button for one more lane and the word over the ungrouped chats.
+/// Between the lanes and the word over the ungrouped ones.
 const UNGROUPED_GAP: f32 = 14.0;
-/// Room for that button's words in any language.
-const NEW_LANE_W: f32 = 240.0;
+/// However narrow what is open, a lane's name has this much.
+const LEAST_W: f32 = 120.0;
 
 /// Maps a lane's strip (`LaneLayout`) to the stage.
 #[derive(Clone, Copy, Debug)]
@@ -42,7 +42,6 @@ struct Far {
     scale: f32,
     /// Where each lane's strip starts, in their order.
     lanes: Vec<Point>,
-    new_lane: Point,
 }
 
 impl Scene {
@@ -108,27 +107,6 @@ impl Scene {
         self.lane_pos.value = beside as f32 + off;
     }
 
-    /// The button for one more lane.
-    pub(crate) fn new_lane_button(&self) -> Rect {
-        // Under the last lane all the way out, as if it were part of it.
-        let last = self.lanes.made().checked_sub(1);
-        let last = last.map(|last| self.lanes.list()[last].id);
-        let ahead = last.and_then(|lane| {
-            let (far, now) = (&self.strips.get(&lane)?.far, self.lane_map(lane));
-            let far_bottom = far.1.value + self.view.h * self.far_scale.value;
-            let bottom = now.origin.y + self.view.h * now.scale;
-            Some(pt(now.origin.x - far.0.value, bottom - far_bottom))
-        });
-        let ahead = ahead.unwrap_or_default();
-        // Always in reach, also when the list goes on past the window.
-        let below = (1.0 - self.zoomed()) * self.view.h;
-        let (first, last) = (self.view.y + 6.0, self.view.bottom() - NEW_LANE_H - 6.0);
-        let y = (self.far_new.1.value + ahead.y)
-            .min(last + below)
-            .max(first);
-        Rect::new(self.far_new.0.value + ahead.x, y, NEW_LANE_W, NEW_LANE_H)
-    }
-
     fn zoomed_out(&self) -> Far {
         let view = self.view;
         let room = Size {
@@ -169,7 +147,7 @@ impl Scene {
             } else {
                 0.0
             };
-            made as f32 * (OVERVIEW_LABEL + OVERVIEW_ROW) + NEW_LANE_H + ungrouped
+            made as f32 * (OVERVIEW_LABEL + OVERVIEW_ROW) + ungrouped
         };
         let widest_of_all = loose.iter().copied().fold(widest, f32::max);
         let fits = |scale: f32| {
@@ -197,7 +175,7 @@ impl Scene {
         let ends = places.iter().zip(&loose).map(|(at, w)| at.1 + w * scale);
         let ungrouped = ends.fold(0.0, f32::max);
         let wide = if made > 0 { widest * scale } else { 0.0 };
-        let wide = wide.max(ungrouped).max(NEW_LANE_W * 0.5);
+        let wide = wide.max(ungrouped).max(LEAST_W);
         let left = view.x + ((view.w - wide) * 0.5).max(OVERVIEW_PAD);
         let mut lanes = Vec::with_capacity(made + loose.len());
         let mut y = 0.0;
@@ -205,8 +183,7 @@ impl Scene {
             lanes.push(pt(left, y + OVERVIEW_LABEL));
             y += OVERVIEW_LABEL + h + OVERVIEW_ROW;
         }
-        let mut new_lane = pt(left, y);
-        y += NEW_LANE_H + UNGROUPED_GAP + OVERVIEW_LABEL;
+        y += UNGROUPED_GAP + OVERVIEW_LABEL;
         for (row, x) in &places {
             lanes.push(pt(left + x, y + *row as f32 * (h + OVERVIEW_ROW)));
         }
@@ -218,13 +195,8 @@ impl Scene {
             let at = lanes.get(self.lanes.at()).map_or(0.0, |p| p.y + h * 0.5);
             OVERVIEW_PAD - (at - room.h * 0.5).clamp(0.0, all - room.h)
         };
-        new_lane.y += view.y + top;
         lanes.iter_mut().for_each(|p| p.y += view.y + top);
-        Far {
-            scale,
-            lanes,
-            new_lane,
-        }
+        Far { scale, lanes }
     }
 
     pub(super) fn lay_out_overview(&mut self, how: Motion) {
@@ -245,8 +217,6 @@ impl Scene {
         } else {
             self.far_scale.follow(far.scale);
         }
-        go(&mut self.far_new.0, far.new_lane.x);
-        go(&mut self.far_new.1, far.new_lane.y);
         for (lane, at) in self.lanes.list().iter().zip(far.lanes) {
             if let Some(strip) = self.strips.get_mut(&lane.id) {
                 go(&mut strip.far.0, at.x);

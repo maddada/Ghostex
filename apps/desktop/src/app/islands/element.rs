@@ -183,7 +183,6 @@ impl IslandsStage {
                     .child(self.nothing_open()),
             );
         }
-        strip = strip.children(self.empty_lanes(&frame));
         if let Some((slot, shown)) = frame.slot {
             strip = strip.child(self.slot(slot, shown));
         }
@@ -221,7 +220,7 @@ impl IslandsStage {
                     .border_color(ink.opacity(0.75)),
             );
         }
-        strip = strip.children(self.lane_names(&frame, window, cx));
+        strip = strip.children(self.lane_names(&frame, window));
         if let Some(ghost) = &frame.ghost {
             strip = strip.child(self.ghost(ghost, window));
         }

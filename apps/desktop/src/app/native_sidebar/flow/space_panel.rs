@@ -133,9 +133,9 @@ impl AddedFor {
 }
 
 impl GhostexGpuiApp {
-    pub(super) fn open_flow_space_panel(&mut self, space: &str, cx: &mut gpui::Context<Self>) {
+    pub(crate) fn open_flow_space_panel(&mut self, space: &str, cx: &mut gpui::Context<Self>) {
         let spaces = self.gx_store_flow_spaces().into_iter();
-        // Home is none of the Spaces a lane can move to, which is what the store lists.
+        // Home is none of the Spaces a project can move to, which is what the store lists.
         let mut spaces = std::iter::once(FlowSpaceRef::home()).chain(spaces.map(|tile| tile.space));
         let Some(space) = spaces.find(|known| known.id == space) else {
             return;
@@ -151,7 +151,7 @@ impl GhostexGpuiApp {
             cx.defer(move |cx| {
                 let _ = window.update(cx, |_, window, cx| {
                     let _ = app.update(cx, |app, cx| {
-                        // As the New lane box takes the keyboard.
+                        // It is a field of the sidebar, not of what has the keyboard now.
                         app.drop_pending_browser_keyboard_handoff();
                         app.reclaim_gpui_root_for_native_chat_composer(window);
                         window.focus(&takes, cx);
@@ -159,7 +159,6 @@ impl GhostexGpuiApp {
                 });
             });
         }
-        self.native_sidebar.flow.new_lane = None;
         self.native_sidebar.flow.space_panel = Some(SpacePanel {
             space,
             accounts: None,
@@ -194,7 +193,7 @@ impl GhostexGpuiApp {
         self.islands_on() && space != OTHER_SPACE_ID && self.gx_store_flow_list().is_some()
     }
 
-    /// The saved accounts or the lanes changed: an open panel shows it.
+    /// The saved accounts or what the Spaces hold changed: an open panel shows it.
     pub(crate) fn flow_space_read_accounts(&mut self, cx: &mut gpui::Context<Self>) {
         let Some(panel) = &mut self.native_sidebar.flow.space_panel else {
             return;

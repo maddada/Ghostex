@@ -612,7 +612,7 @@ fn layout_rows(
                 &g.p,
                 "sidebarWhenClosed",
                 RowSpec::new("When the sidebar is closed")
-                    .description("Hide the sidebar fully (the default), or keep a narrow column of your lanes or projects beside the icons.")
+                    .description("Hide the sidebar fully (the default), or keep a narrow column of your projects beside the icons.")
                     .modified(g.values.is_modified("sidebarWhenClosed")),
                 Some(reset_key::<GeneralTab>("sidebarWhenClosed")),
                 &g.options("SIDEBAR_WHEN_CLOSED_OPTIONS"),

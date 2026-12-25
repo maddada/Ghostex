@@ -25,6 +25,8 @@ pub struct FlowProjectInput {
     pub group: Option<String>,
     /// Its computer is not connected, and this is what it said last.
     pub out_of_reach: bool,
+    /// The sidebar does not list it: the user hid it, or it has no chats.
+    pub hidden: bool,
 }
 
 /// A chat Ghostex Classic lists.
@@ -133,8 +135,8 @@ pub struct FlowLane {
     pub last_used_ms: i64,
     /// Someone gave it its place among the lanes of its Space.
     pub placed: bool,
-    /// The user hid it. It stays in the list with its chats, and only what shows the list leaves
-    /// it out ([`super::FlowScope`]).
+    /// The user hid it, or none of its projects is listed. It stays in the list with its chats, and
+    /// only what shows the list leaves it out ([`super::FlowScope`]).
     pub hidden: bool,
 }
 

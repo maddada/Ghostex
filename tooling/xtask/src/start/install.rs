@@ -45,7 +45,6 @@ impl Start {
                 &format!("before installing rebuilt app to {}", installed.display()),
                 true,
             )?;
-            self.stop_gxserver_control_plane()?;
             return self.install_and_open_macos_app();
         }
         let needs_root = self.linux_install_needs_root();
@@ -72,7 +71,6 @@ impl Start {
                 false,
             )?;
         }
-        self.stop_gxserver_control_plane()?;
         self.log.step(&format!(
             "Installing {} to {}...",
             self.app_name,
@@ -83,8 +81,10 @@ impl Start {
         }
         self.sync_installed_bundle(needs_root)?;
         self.write_linux_dev_install_stamp(needs_root);
+        self.stop_gxserver_control_plane()?;
         self.log.step(&format!("Opening {}...", self.app_name));
-        self.launch_linux_app()
+        self.launch_linux_app()?;
+        self.verify_running_gxserver()
     }
 
     /// CDXC:Build 2026-09-23 WHY:
@@ -159,6 +159,7 @@ impl Start {
                 .args(["-a", "B"])
                 .arg(&self.installed_app_path),
         )?;
+        self.stop_gxserver_control_plane()?;
         self.log.step("Preparing LaunchServices environment...");
         let published = if self.isolated.is_some() {
             0
@@ -186,7 +187,81 @@ impl Start {
             "One canonical app process is running from {}.",
             self.installed_app_path.display()
         ));
-        Ok(())
+        self.verify_running_gxserver()
+    }
+
+    /// Fails the start unless the gxserver that answers now is the installed one.
+    fn verify_running_gxserver(&self) -> Res {
+        /// The app replaces a gxserver of another build itself, right after it opens.
+        const OLD_FOR: Duration = Duration::from_secs(45);
+        /// As long as the app waits for a gxserver that is starting (`GPUI_GXSERVER_START_PATIENCE`).
+        const SILENT_FOR: Duration = Duration::from_secs(180);
+        self.log.step("Checking the running gxserver...");
+        let program = gxserver::installed_program(&self.installed_app_path);
+        // Published for the app on macOS (`publish_launch_services_gxserver_environment`), which then starts that one.
+        let other = ["GHOSTEX_GXSERVER_CLI", "GHOSTEX_GXSERVER_BIN"]
+            .into_iter()
+            .filter_map(util::env_trimmed)
+            .find(|named| self.is_darwin && Path::new(named) != program);
+        if let Some(other) = other {
+            self.log
+                .detail(&format!("Not checked: the app was told to use {other}."));
+            return Ok(());
+        }
+        let expected = self.bundled_gxserver_build_identity();
+        let opened = Instant::now();
+        loop {
+            // Read each time: a first start only just wrote it.
+            let health = gxserver::read_token().and_then(|token| {
+                gxserver::health(&self.gxserver_base_url, &token, Duration::from_secs(2))
+            });
+            let mut problem = None;
+            if let Some(health) = &health {
+                let pid = health
+                    .get("pid")
+                    .and_then(|pid| pid.as_u64())
+                    .unwrap_or_default();
+                let running = gxserver::build_identity_of(health);
+                problem = match gxserver::runs_installed_file(pid, &program) {
+                    Some(false) => Some(gxserver::old_program_problem(pid)),
+                    _ if expected
+                        .as_ref()
+                        .is_some_and(|expected| *expected != running) =>
+                    {
+                        Some(format!(
+                            "gxserver pid {pid} runs build {running}, the installed one is {}",
+                            expected.as_deref().unwrap_or_default()
+                        ))
+                    }
+                    Some(true) => {
+                        self.log.detail(&format!(
+                            "gxserver pid {pid} runs the installed program and build."
+                        ));
+                        return Ok(());
+                    }
+                    None => Some(format!(
+                        "could not tell which program gxserver pid {pid} runs"
+                    )),
+                };
+            }
+            let waited = opened.elapsed();
+            match problem {
+                Some(problem) if waited >= OLD_FOR => bail!(
+                    "{} is installed and open, but {problem}.",
+                    self.app_name
+                ),
+                None if waited >= SILENT_FOR => bail!(
+                    "{} is installed and open, but its gxserver did not answer at {} for {} s. See {}.",
+                    self.app_name,
+                    self.gxserver_base_url,
+                    SILENT_FOR.as_secs(),
+                    gxserver::ghostex_state_dir()
+                        .join("logs/gxserver/launch.log")
+                        .display()
+                ),
+                _ => sleep_ms(500),
+            }
+        }
     }
 
     fn verify_canonical_macos_launch(&self) -> Res {
@@ -320,6 +395,8 @@ impl Start {
         })
     }
 
+    /// CDXC:ServerDaemon 2026-12-25 WHY:
+    /// macOS and Linux run this after the new files are in place. It used to run before the copy, and on 2026-12-24 something started gxserver again (launchd runs whatever is at the path) in the two seconds between, so the old program served the new app. From the copy on, whatever starts gxserver starts the new one, and the running one keeps its replaced files until it is stopped. Windows can't replace a running program, so it still stops first.
     pub fn stop_gxserver_control_plane(&self) -> Res {
         self.log.step("Checking gxserver control plane...");
         let expected = self.bundled_gxserver_build_identity();
@@ -445,7 +522,18 @@ impl Start {
         let actual = gxserver::build_identity_of(&health);
         // CDXC:ServerDaemon 2026-09-23 WHY:
         // Every start used to stop the control plane even when the rebuilt app bundles the same gxserver, costing up to 5s plus a daemon cold start on launch. The build identity hashes the whole staged gxserver package, so a match means the running daemon already is the code this start would launch.
-        if expected.is_some_and(|expected| expected == actual) {
+        // Unless it only read the new identity and runs the old program (`runs_installed_file`).
+        let old_program = health
+            .get("pid")
+            .and_then(|pid| pid.as_u64())
+            .and_then(|pid| {
+                gxserver::runs_installed_file(
+                    pid,
+                    &gxserver::installed_program(&self.installed_app_path),
+                )
+            })
+            == Some(false);
+        if !old_program && expected.is_some_and(|expected| expected == actual) {
             self.log
                 .detail("gxserver control plane already runs the bundled build; keeping it.");
             return Ok(());
@@ -467,6 +555,9 @@ impl Start {
                     "it runs from another install, or the bundled build identity is unavailable"
                 }
                 Some(_) if actual.is_empty() => "running daemon did not report a build identity",
+                Some(expected) if expected == actual => {
+                    "it runs the program from before this install"
+                }
                 Some(_) => "bundled daemon changed",
             };
             self.log.detail(&format!(
