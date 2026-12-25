@@ -208,7 +208,7 @@ impl ChatAppearance {
         rgb(if light { 0x059669 } else { 0x34d399 }).into()
     }
 
-    /// The look of the agent's thinking: a thought's prose, its lane marker and a reasoning
+    /// The look of the agent's thinking: a thought's prose, its arrow and a reasoning
     /// headline. Light mode always mutes it; dark mode draws it like the answer unless Grey
     /// thinking is on.
     ///
