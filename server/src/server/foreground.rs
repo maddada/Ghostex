@@ -590,6 +590,30 @@ pub async fn run_gxserver_foreground(
             details: None,
         });
     }
+    // Manual session order starts from the order the list showed, before anything reads the rows
+    // (session_order_start.rs).
+    if let Err(error) = open_gxserver_database(&paths)
+        .map_err(|error| error.to_string())
+        .and_then(|db| {
+            crate::session_order_start::number_sessions_at_startup(
+                &paths,
+                &db,
+                metadata.server_id.as_str(),
+            )
+            .map_err(|error| error.message)
+        })
+    {
+        let _ = logger.log(GxserverLogInput {
+            level: crate::logging::LogLevel::Warn,
+            event: "manualSessionOrderStartFailed".to_string(),
+            server_id: Some(metadata.server_id.clone()),
+            request_id: None,
+            client: None,
+            duration_ms: None,
+            error: Some(error),
+            details: None,
+        });
+    }
     // What the first snapshots show of Issues Workflow, so the first pass sends only real changes.
     super::work_mode_sync::record_work_mode_baseline_at_startup(&state);
     startup_gate.step("starting its background runtimes");
