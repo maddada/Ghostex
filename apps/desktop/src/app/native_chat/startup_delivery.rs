@@ -142,7 +142,7 @@ impl NativeChatView {
         // `sendFailureCardPromptId`), so the row only says what happened to it.
         let on_card = failed && self.snapshot["sendFailureCardPromptId"] == delivery["promptId"];
         let status = if on_card {
-            "Not sent".to_string()
+            ghostex_i18n::tr("Not sent").to_string()
         } else if failed {
             let message = text(delivery, "errorMessage");
             if message.is_empty() {
