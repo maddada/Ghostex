@@ -231,7 +231,27 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or_default()
 }
 
-/// The list: `{projects: [{projectId, name, muted, leftOut, unread, pings, finished, snoozed}], count}`.
+/// The unread pings of a project's chats, by session.
+pub(crate) fn unread_pings(project_id: &str) -> Vec<(String, Vec<String>)> {
+    let Ok(kept) = kept().lock() else {
+        return Vec::new();
+    };
+    kept.iter()
+        .filter(|(key, _)| key.0 == project_id)
+        .filter_map(|(key, kept)| {
+            let ids: Vec<String> = kept.items.as_ref()?["pings"]
+                .as_array()?
+                .iter()
+                .filter(|item| item["unread"] == true)
+                .map(|item| text(item, "id").to_string())
+                .collect();
+            (!ids.is_empty()).then(|| (key.1.clone(), ids))
+        })
+        .collect()
+}
+
+/// The list: `{projects: [{projectId, name, muted, leftOut, unread, pings, finished, snoozed,
+/// suggestions, marksPingsRead}], count}`.
 pub(crate) async fn list(state: &AppState) -> Result<Value, String> {
     let (seen, projects, saved) = crate::server::blocking_section(|| look_over(state)).await?;
     {
@@ -421,7 +441,9 @@ fn saved_answers(db: &rusqlite::Connection) -> rusqlite::Result<HashMap<String, 
             "id": format!("saved-answer:{id}"), "sessionId":session, "kind":"savedAnswer",
             "title":"Answer not sent", "detail":"This chat was deleted. You can still copy your answer.",
             "at":at, "unread":false, "command":parts.join("\n\n"),
-            "menu":[{"action":"copyCommand","label":"Copy answer"}]
+            "menu":[{"action":"copyCommand","label":"Copy answer"}],
+            // `op: "removeAnswers"` takes the row away and brings it back.
+            "removable":true
         }));
     }
     Ok(saved)
@@ -447,6 +469,7 @@ fn grouped(
         let muted = choice.muted.contains(project_id);
         let left_out = choice.left_out.contains(project_id);
         let (mut pings, mut finished, mut snoozed) = (Vec::new(), Vec::new(), Vec::new());
+        let mut suggestions = Vec::new();
         for seen in seen.iter().filter(|seen| seen.key.0 == *project_id) {
             let Some(items) = kept.get(&seen.key).and_then(|kept| kept.items.as_ref()) else {
                 continue;
@@ -455,6 +478,7 @@ fn grouped(
                 ("pings", &mut pings),
                 ("finished", &mut finished),
                 ("snoozed", &mut snoozed),
+                ("suggestions", &mut suggestions),
             ] {
                 for item in items[field].as_array().into_iter().flatten() {
                     let key = (
@@ -481,14 +505,19 @@ fn grouped(
                 }
             }
         }
-        pings.extend(saved.remove(project_id).unwrap_or_default());
+        let mut answers = saved.remove(project_id).unwrap_or_default();
+        answers.retain(|item| !choice.removed_answers.contains(text(item, "id")));
+        pings.extend(answers);
         let known = muted || left_out;
-        if pings.is_empty() && finished.is_empty() && snoozed.is_empty() && !known {
+        let nothing = pings.is_empty() && finished.is_empty() && snoozed.is_empty();
+        if nothing && suggestions.is_empty() && !known {
             continue;
         }
         // What waits now first (an approval names no time), then the newest.
         pings.sort_by_key(|item| std::cmp::Reverse(item["at"].as_i64().unwrap_or(i64::MAX)));
-        finished.sort_by_key(|item| std::cmp::Reverse(item["at"].as_i64().unwrap_or(0)));
+        for rows in [&mut finished, &mut suggestions] {
+            rows.sort_by_key(|item| std::cmp::Reverse(item["at"].as_i64().unwrap_or(0)));
+        }
         let unread = pings.iter().filter(|item| item["unread"] == true).count();
         if !known {
             count += unread;
@@ -502,6 +531,8 @@ fn grouped(
             "pings": pings,
             "finished": finished,
             "snoozed": snoozed,
+            "suggestions": suggestions,
+            "marksPingsRead": true,
         }));
     }
     json!({ "projects": listed, "count": count })
