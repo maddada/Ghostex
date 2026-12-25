@@ -922,7 +922,7 @@ fn newest_reply_from_session(session: &Value) -> Option<(String, String)> {
 /// check the coordinator's published pages matching `fromThread` (as well as any own open Live
 /// page linked in the reply), and `item done` skips posting a duplicate `Done:` card when no code
 /// landed and an open question Live page Ping for the task is already in Needs you
-/// (server/src/server/coordinator_runtime.rs).
+/// (server/src/server/coordinator_runtime/).
 fn turn_publish_floor_ms(session: &Value) -> i64 {
     let now_ms = chrono::Utc::now().timestamp_millis();
     let recent_floor = now_ms.saturating_sub(RECENT_PUBLISH_WINDOW_MS);

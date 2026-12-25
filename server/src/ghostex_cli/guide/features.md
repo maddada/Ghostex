@@ -8780,7 +8780,12 @@ agents, a connection from either side is enough.
   that names the project and branch, then the computer at the top of its card, and
   pick the other one. The same chat goes on there, with its history, title, unsent
   text, pictures and files. The code changes don't travel, so commit and push them
-  (or pull them on the other computer) first. It works from this computer to a
+  (or pull them on the other computer) first. What waits for you goes along: its open
+  Live pages, to-dos and reminders. Answer them there; an answer from a page still open
+  on the first computer reaches the moved chat when the two computers are connected, and
+  otherwise says that nothing was sent. The chat stays closed on the first computer. A
+  secret it asked for has to be answered or dismissed before it moves. When its agent is
+  working, or a background job of it is still running, Ghostex asks before it stops that. It works from this computer to a
   remote one, back, and between two remote ones, when both run this version of
   Ghostex and the other one has the project. Ghostex doesn't move a session by itself when a
   computer runs low on memory or disk; the Memory guard only acts on that

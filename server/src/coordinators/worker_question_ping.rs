@@ -28,7 +28,7 @@
 //! The minute is counted on gxserver from when it first saw the card, kept in
 //! `coordinator-worker-question-pings.json`, so every client, a reconnect and a restart share it.
 //! A card with the same words asked again later is a new card once the first one was seen gone.
-//! SEE-ALSO: server/src/server/coordinator_runtime.rs (`tick` runs [`sweep`]; the board answer
+//! SEE-ALSO: server/src/server/coordinator_runtime/tick.rs (`tick` runs [`sweep`]; the board answer
 //! hook), server/src/session_needs_you/thread.rs (the ask), server/src/coordinators/relay.rs
 //! (`record_inbox_answer_line`), server/src/worker_alerts.rs (the Workers setting).
 

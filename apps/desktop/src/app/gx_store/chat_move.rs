@@ -64,6 +64,22 @@ fn older(error: super::GxRpcError, computer: &str) -> Stopped {
     error.into()
 }
 
+/// Whether something in the chat still waits for its person on the computer it is leaving.
+async fn waits_for_its_person(source: Remote, project_id: &str, session_id: &str) -> bool {
+    let Ok(inbox) = calls::call(source, "/api/readInbox", json!({ "fresh": true }), None).await
+    else {
+        // Not known, so not risked.
+        return true;
+    };
+    inbox["projects"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|project| project["projectId"] == project_id)
+        .flat_map(|project| project["pings"].as_array().into_iter().flatten())
+        .any(|ping| ping["sessionId"] == session_id)
+}
+
 async fn branch_of(remote: Remote, project_id: String) -> Option<String> {
     calls::read_git_state(remote, project_id, false)
         .await
@@ -112,6 +128,8 @@ async fn carry(go: Move, source: Remote, target: Remote) -> Result<SessionKey, S
             });
         }
     }
+    // Read before the chat is packed: its row leaves that computer's Inbox while it moves.
+    let waited = waits_for_its_person(source.clone(), &project_id, &session_id).await;
     let packed = calls::call(
         source.clone(),
         "/api/packChatMove",
@@ -127,6 +145,23 @@ async fn carry(go: Move, source: Remote, target: Remote) -> Result<SessionKey, S
     .await
     .map_err(|error| older(error, &go.from_computer))?;
     let move_id = text(&packed, "moveId");
+    let step = |mut params: Value| {
+        params["projectId"] = json!(project_id);
+        params["sessionId"] = json!(session_id);
+        params["moveId"] = json!(move_id);
+        params
+    };
+    // A gxserver from before open questions went along (14.2.0) leaves them behind without a word.
+    if waited && packed["pack"].get("asks").is_none() {
+        let _ = calls::call(source, "/api/cancelChatMove", step(json!({})), None).await;
+        return Err(Stopped {
+            code: String::new(),
+            message: format!(
+                "Something in this chat still waits for you, and the older Ghostex on {0} would leave it behind. Answer it first, or update Ghostex on {0}.",
+                go.from_computer
+            ),
+        });
+    }
     let params = json!({ "projectId": go.target_project, "pack": packed["pack"] });
     let mut unpacked = calls::call(
         target.clone(),
@@ -139,17 +174,16 @@ async fn carry(go: Move, source: Remote, target: Remote) -> Result<SessionKey, S
     if unpacked.as_ref().is_err_and(|error| error.unanswered) {
         unpacked = calls::call(target, "/api/unpackChatMove", params, Some(STEP_TIMEOUT)).await;
     }
-    let step = |mut params: Value| {
-        params["projectId"] = json!(project_id);
-        params["sessionId"] = json!(session_id);
-        params["moveId"] = json!(move_id);
-        params
-    };
     let unpacked = match unpacked {
         Ok(unpacked) => unpacked,
         Err(error) => {
             let _ = calls::call(source, "/api/cancelChatMove", step(json!({})), None).await;
-            return Err(older(error, &go.computer));
+            let mut stopped = older(error, &go.computer);
+            let why = text(&packed, "whyUpdate");
+            if !why.is_empty() && stopped.message.starts_with("Update Ghostex on ") {
+                stopped.message = format!("{} {why}", stopped.message);
+            }
+            return Err(stopped);
         }
     };
     let to = json!({
