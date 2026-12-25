@@ -115,6 +115,8 @@ struct Pack {
 struct QueuedMessage {
     text: String,
     images: Vec<String>,
+    /// Ghostex's own words, which no chat shows as the user's.
+    from_ghostex: bool,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -342,14 +344,17 @@ fn make_pack(
     let mut rows = history::read_all(&PathBuf::from(&joined.history), joined.history_bytes)
         .map_err(internal)?;
     let queue = crate::session_chat_queue::read_snapshot(&db, &key.0, &key.1)?;
-    let mut queued: Vec<QueuedMessage> = queue
-        .queue
-        .iter()
-        .map(|prompt| QueuedMessage {
-            text: lead_in::without_lead_in(&prompt.text).unwrap_or_else(|| prompt.text.clone()),
-            images: prompt.image_paths.clone(),
-        })
-        .collect();
+    let queue = queue.queue.iter().map(|prompt| QueuedMessage {
+        text: lead_in::without_lead_in(&prompt.text).unwrap_or_else(|| prompt.text.clone()),
+        images: prompt.image_paths.clone(),
+        from_ghostex: false,
+    });
+    let left_to_do = crate::no_project::left_to_do(&session).map(|text| QueuedMessage {
+        text,
+        images: Vec::new(),
+        from_ghostex: true,
+    });
+    let mut queued: Vec<QueuedMessage> = left_to_do.into_iter().chain(queue).collect();
     let mut draft =
         crate::session_chat_queue::read_session_chat_draft_content(&db, &key.0, &key.1)?;
     let files = {
@@ -589,6 +594,16 @@ async fn unpack(
         .await;
     }
     for message in queue {
+        if message.from_ghostex {
+            let _ = crate::server::queue_session_chat_prompt(
+                state,
+                &project_id,
+                &session_id,
+                &message.text,
+                false,
+            );
+            continue;
+        }
         let _ = internal_rpc(
             state,
             "/api/queueSessionChatPrompt",

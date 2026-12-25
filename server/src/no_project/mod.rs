@@ -16,7 +16,7 @@ pub(crate) mod moved_refs;
 mod project;
 mod upgrade;
 
-pub(crate) use after_turn::{observe_turn_end, waits_to_be_carried};
+pub(crate) use after_turn::{left_to_do, observe_turn_end, waits_to_be_carried};
 pub(crate) use move_chat::{handle_move_session_to_project, MOVED_FROM_NO_PROJECT_KEY};
 pub(crate) use moved_refs::follow_moved_refs;
 pub use project::NO_PROJECT_ALIAS;

@@ -12,7 +12,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use ghostex_gx_chat_core::session::appended_notes::with_system_notes;
+use ghostex_gx_chat_core::transcript::internal_wake::GO_ON_IN_PROJECT;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
@@ -28,6 +28,9 @@ pub(crate) const GOES_TO_KEY: &str = "goesTo";
 /// The agent's last words reach its transcript a moment after the turn-end hook.
 const SETTLE_DELAY: Duration = Duration::from_millis(1_500);
 
+/// How long an app may take to carry a chat, its person's answers to what it asks included.
+const CARRY_MS: i64 = 10 * 60_000;
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default)]
 struct GoesTo {
@@ -38,6 +41,9 @@ struct GoesTo {
     then: Option<String>,
     /// The agent is done, so an app may carry the chat to the other computer.
     ready: bool,
+    /// When one took it (epoch ms).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    taken_at: Option<i64>,
 }
 
 fn goes_to(session: &Value) -> Option<GoesTo> {
@@ -51,20 +57,30 @@ pub(crate) fn waits_to_be_carried(session: &Value) -> Option<Value> {
     Some(json!({ "serverId": goes_to.server_id, "projectId": goes_to.project_id }))
 }
 
-fn write(
-    state: &AppState,
-    session: &Value,
-    goes_to: Option<&GoesTo>,
-) -> Result<(), DomainStateError> {
+/// The message that has the agent go on in the project with what the user asked for beyond getting
+/// it. A chat that is carried to another computer takes it along (joined_chat/computer.rs).
+pub(crate) fn left_to_do(session: &Value) -> Option<String> {
+    let goes_to = goes_to(session)?;
+    // One that could not be carried went on where it was, so a later move is not this one.
+    let taken_for = chrono::Utc::now().timestamp_millis() - goes_to.taken_at?;
+    (taken_for < CARRY_MS).then_some(())?;
+    Some(go_on_with(&goes_to.then?))
+}
+
+/// Ghostex's own words and not a note: a chat hides the whole turn a note opens, and the user
+/// waits for this answer.
+fn go_on_with(then: &str) -> String {
+    let then: Vec<&str> = then.split_whitespace().collect();
+    format!("{GO_ON_IN_PROJECT}{}", then.join(" "))
+}
+
+fn write(state: &AppState, session: &Value, goes_to: &GoesTo) -> Result<(), DomainStateError> {
     let internal =
         |error: String| DomainStateError::corrupt_state(format!("The chat was not saved: {error}"));
     let db = open_gxserver_database(&state.paths).map_err(|error| internal(error.to_string()))?;
     let repository = DomainRepository::new(&db, &state.metadata.server_id);
     let mut runtime = crate::agents::object_field(session, "runtimeSettings");
-    match goes_to {
-        Some(goes_to) => runtime.insert(GOES_TO_KEY.to_string(), json!(goes_to)),
-        None => runtime.remove(GOES_TO_KEY),
-    };
+    runtime.insert(GOES_TO_KEY.to_string(), json!(goes_to));
     let mut update = Map::new();
     for key in ["projectId", "sessionId"] {
         update.insert(key.to_string(), session[key].clone());
@@ -91,8 +107,9 @@ pub(super) fn goes_after_turn(
             .filter(|then| !then.is_empty())
             .map(str::to_string),
         ready: false,
+        taken_at: None,
     };
-    write(state, session, Some(&goes_to))?;
+    write(state, session, &goes_to)?;
     Ok(json!({ "moves": "afterTurn", "projectId": target, "serverId": server_id }))
 }
 
@@ -100,8 +117,14 @@ pub(super) fn goes_after_turn(
 /// one that asks.
 pub(super) fn take_along(state: &AppState, session: &Value) -> Result<Value, DomainStateError> {
     let waiting = waits_to_be_carried(session);
-    if waiting.is_some() {
-        write(state, session, None)?;
+    if let (Some(_), Some(goes_to)) = (&waiting, goes_to(session)) {
+        // What is left to do stays with the chat until it is packed ([`left_to_do`]).
+        let taken = GoesTo {
+            ready: false,
+            taken_at: Some(chrono::Utc::now().timestamp_millis()),
+            ..goes_to
+        };
+        write(state, session, &taken)?;
     }
     Ok(json!({ "goesTo": waiting }))
 }
@@ -111,7 +134,8 @@ pub(crate) fn observe_turn_end(state: &AppState, result: &Value) {
     let Some(session) = result.get("session") else {
         return;
     };
-    if goes_to(session).is_none() || !crate::session_status::result_ended_turn(result) {
+    let goes = goes_to(session).is_some_and(|goes_to| goes_to.taken_at.is_none());
+    if !goes || !crate::session_status::result_ended_turn(result) {
         return;
     }
     let Ok(runtime) = tokio::runtime::Handle::try_current() else {
@@ -135,7 +159,7 @@ async fn go(state: &Arc<AppState>, project_id: String, session_id: String) {
         let mut goes_to = goes_to(&session)?;
         if goes_to.server_id != worker.metadata.server_id && !goes_to.ready {
             goes_to.ready = true;
-            write(&worker, &session, Some(&goes_to)).ok()?;
+            write(&worker, &session, &goes_to).ok()?;
         }
         Some(goes_to)
     });
@@ -164,15 +188,11 @@ async fn go(state: &Arc<AppState>, project_id: String, session_id: String) {
         let id = moved.pointer(&format!("/session/{key}"));
         id.and_then(Value::as_str).unwrap_or_default().to_string()
     };
-    let note = format!(
-        "This chat is in the project now, and its folder is your working folder. Go on with what the user asked for: {then}"
-    );
-    let message = with_system_notes("", &[&note]);
     let _ = queue_session_chat_prompt(
         state,
         &id("projectId"),
         &id("sessionId"),
-        message.trim_start(),
+        &go_on_with(&then),
         true,
     );
 }
