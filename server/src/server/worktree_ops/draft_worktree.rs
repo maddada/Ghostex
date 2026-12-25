@@ -236,6 +236,25 @@ impl DraftMoveRequest {
             .ok_or_else(|| {
                 DomainStateError::bad_request("start.mode must be newWorktree or existingWorktree.")
             })?;
+        Self::read_as(params, start, mode)
+    }
+
+    /// A start in the draft's own folder, whatever its mode says (a Cloud Box chat).
+    pub(crate) fn read_in_folder(
+        params: &Map<String, Value>,
+    ) -> std::result::Result<Self, DomainStateError> {
+        let start = params
+            .get("start")
+            .and_then(Value::as_object)
+            .ok_or_else(|| DomainStateError::bad_request("start must be an object."))?;
+        Self::read_as(params, start, DraftWorktreeMode::Folder)
+    }
+
+    fn read_as(
+        params: &Map<String, Value>,
+        start: &Map<String, Value>,
+        mode: DraftWorktreeMode,
+    ) -> std::result::Result<Self, DomainStateError> {
         let text = start
             .get("text")
             .and_then(Value::as_str)
@@ -367,11 +386,13 @@ async fn source_branch(context: &ProjectWorktreeOperationContext) -> Option<Stri
 /// is read against `targetProjectId` so clients can preview another project's branches and
 /// worktrees before moving the draft on Send.
 /// `from_user`: one of the user's own callers asked (`Principal::is_owner_device`), so the
-/// message is recorded as the user's own send (session_chat_send/sender_mark.rs).
+/// message is recorded as the user's own send (session_chat_send/sender_mark.rs). `users_own`: none of
+/// the agents that read the token file (`Principal::is_users_own_caller`).
 pub(crate) async fn draft_worktree(
     state: &AppState,
     params: &Map<String, Value>,
     from_user: bool,
+    users_own: bool,
 ) -> std::result::Result<Value, ProjectWorktreeOperationError> {
     let project_id = read_project_id(params)?;
     let session_id = read_session_id(params)?;
@@ -386,9 +407,6 @@ pub(crate) async fn draft_worktree(
         // no move on this gxserver knows about.
         let moved = params.get("moved").and_then(Value::as_bool) == Some(true);
         let closed = finish_draft_move(state, &project_id, &session_id, moved);
-        if closed {
-            super::draft_cloud_box::forget_cloud_move(&project_id, &session_id);
-        }
         return Ok(json!({ "closed": closed }));
     }
     let starts_cloud_box = params
@@ -397,7 +415,7 @@ pub(crate) async fn draft_worktree(
         .and_then(Value::as_str)
         == Some(super::draft_cloud_box::MODE_CLOUD_BOX);
     if starts_cloud_box {
-        super::draft_cloud_box::start_cloud_box_move(state, params).await?;
+        super::draft_cloud_box::start_cloud_box_move(state, params, from_user, users_own).await?;
         return Ok(json!({ "move": move_value(&project_id, &session_id) }));
     }
     if params.get("start").is_some_and(Value::is_object) {
@@ -461,8 +479,7 @@ pub(crate) async fn draft_worktree(
 fn move_value(project_id: &str, session_id: &str) -> Value {
     read_move(project_id, session_id)
         .map(|status| {
-            let mut value =
-                super::draft_cloud_box::decorate_move(project_id, session_id, status.to_value());
+            let mut value = status.to_value();
             // The setup card's steps (draft_move_steps.rs); a Cloud Box start has none.
             if let (Some(steps), Some(object)) = (
                 super::draft_move_steps::steps_value(project_id, session_id),
@@ -502,7 +519,7 @@ pub(crate) fn end_cloud_box_move(project_id: &str, session_id: &str, status: Dra
     write_move(project_id, session_id, status);
 }
 
-/// Closes a Cloud Box draft whose session started on its box once the grace period passes, in
+/// Closes a Cloud Box draft whose chat started once the grace period passes, in
 /// case no client finishes it.
 pub(crate) async fn close_cloud_box_draft_later(
     state: &AppState,
@@ -516,9 +533,7 @@ pub(crate) async fn close_cloud_box_draft_later(
         session_id.to_string(),
     );
     let _ = tokio::task::spawn_blocking(move || {
-        if finish_draft_move(&state, &project_id, &session_id, false) {
-            super::draft_cloud_box::forget_cloud_move(&project_id, &session_id);
-        }
+        finish_draft_move(&state, &project_id, &session_id, false)
     })
     .await;
 }
@@ -1006,7 +1021,7 @@ async fn open_existing_for_move(
 }
 
 /// The draft's agent started in the worktree project, then the first message sent to it.
-async fn start_moved_session(
+pub(crate) async fn start_moved_session(
     state: &AppState,
     worktree_project: &Value,
     request: &DraftMoveRequest,
@@ -1283,7 +1298,14 @@ pub(crate) async fn handle_draft_worktree_http(
         Ok(params) => params,
         Err(error) => return domain_error_response(endpoint_path, request_id, error),
     };
-    match draft_worktree(state, &params, caller.is_owner_device()).await {
+    match draft_worktree(
+        state,
+        &params,
+        caller.is_owner_device(),
+        caller.is_users_own_caller(),
+    )
+    .await
+    {
         Ok(result) => routed_json(
             Some(endpoint_path),
             StatusCode::OK,
