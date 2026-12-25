@@ -792,11 +792,10 @@ fn collection_menu(
         collection.collection_id.clone(),
         collection.color.clone(),
         collection.group_ids.clone(),
-        cache.key.as_ref().is_some_and(|key| {
-            key.hidden_items
-                .collection_keys
-                .contains(&collection.storage_id)
-        }),
+        cache
+            .key
+            .as_ref()
+            .is_some_and(|key| key.hidden_items.hides_collection(&collection.storage_id)),
     );
     if let Some(cached) = cache.collections.get(&collection.collection_id)
         && cached.identity == identity

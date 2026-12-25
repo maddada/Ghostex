@@ -1160,7 +1160,9 @@ agents, and Configure). A project's worktrees sit inside its header: right-click
 or right-click a session in a worktree for its own Delete Worktree. Both open the
 same Delete worktree dialog as the Project sidebar.
 A project you hid in the Project sidebar leaves this
-list and its filter too, until you turn on Show Hidden. In the ☰ menu, Sort &
+list and its filter too, until you turn on Show Hidden. In both sidebars, starting or
+opening a chat in a hidden project or project group brings back that one alone, until you hide it
+again or restart Ghostex. In the ☰ menu, Sort &
 Filter offers Show Hidden, Group by Project, Group by tags and Moving
 Section here (Moving Section only while grouping is off), and Collapse All folds
 the project groups while Group by Project is on and Group sessions by tags is off.

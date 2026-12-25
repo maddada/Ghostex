@@ -605,9 +605,7 @@ impl<'a> SidebarMenus<'a> {
                 .inputs
                 .ui
                 .hidden_items
-                .group_ids
-                .iter()
-                .any(|group_id| *group_id == group.core.group_id),
+                .hides_group(&group.core.group_id),
             open_targets: &self.host.open_targets,
             clone_on: super::clone_on::clone_on_menu(group, self.inputs),
             workspace: self.workspaces.as_ref().and_then(|workspaces| {
@@ -675,8 +673,7 @@ impl<'a> SidebarMenus<'a> {
                 .inputs
                 .ui
                 .hidden_items
-                .collection_keys
-                .contains(&collection.storage_id),
+                .hides_collection(&collection.storage_id),
             tag_list_items: &self.inputs.settings.tag_list_items,
             session_tags_enabled: self.inputs.settings.session_tags_enabled,
             catalog: &self.catalog,
@@ -862,7 +859,7 @@ impl<'a> SidebarMenus<'a> {
                     && project.worktree.is_none()
                     && project.project_id != key.project_id
                     && workspace.is_none_or(|open| of_workspace.is_none_or(|own| own == open))
-                    && !(self.inputs.ui.hidden_items.group_ids).contains(&own.to_sidebar_group_id())
+                    && !(self.inputs.ui.hidden_items).hides_group(&own.to_sidebar_group_id())
             };
             let projects = loaded.projects().iter().filter(listed);
             Some(
