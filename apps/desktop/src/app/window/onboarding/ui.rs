@@ -3,7 +3,7 @@
 //! screen's icon, the agent logo, the card a choice sits on and the info icon that shows on hover.
 use super::super::native_modal_kit::words::tr_text;
 use super::super::native_modal_kit::{
-    BoundPress, ICON_LOADER, ModalButtonTone, ModalPalette, PressExt as _, css_mix,
+    BoundPress, ICON_LOADER, MODAL_UI_FONT, ModalButtonTone, ModalPalette, PressExt as _, css_mix,
     destructive_button_fills, hsla, modal_icon, neutral_button_fills, rgba_of, ui_focus_ring_inset,
 };
 use super::super::settings_modal::fields::row::wrapped_tooltip_text;
@@ -12,7 +12,7 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::{
     Animation, AnimationExt as _, AnyElement, Div, FontWeight, InteractiveElement as _,
     IntoElement, ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled as _, Transformation, div, px, radians, rgb, svg,
+    Styled as _, TextRun, Transformation, Window, div, font, px, radians, rgb, svg,
 };
 use std::time::Duration;
 
@@ -388,23 +388,52 @@ pub(super) struct SentenceLink {
 /// One centred sentence with links in it, wrapping between words like plain text. `sentence` is the
 /// already translated text with a `{place}` for each link; the only space around a link is the one
 /// written there.
-pub(super) fn link_sentence(p: &ModalPalette, sentence: &str, links: Vec<SentenceLink>) -> Div {
+pub(super) fn link_sentence(
+    p: &ModalPalette,
+    sentence: &str,
+    mut links: Vec<SentenceLink>,
+    window: &Window,
+) -> Div {
+    const SIZE: f32 = 13.0;
     let ring = p.focus_border;
+    // A text item's own width is rounded up, which would widen every word space: each piece gets
+    // its measured width instead.
+    let width = |text: &SharedString| {
+        let run = TextRun {
+            len: text.len(),
+            font: font(MODAL_UI_FONT),
+            color: Default::default(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        window
+            .text_system()
+            .shape_line(text.clone(), px(SIZE), &[run], None)
+            .width()
+    };
+    let piece = |text: &SharedString| {
+        div()
+            .flex_none()
+            .whitespace_nowrap()
+            .w(width(text))
+            .child(text.clone())
+    };
+    // An ordinary space at the end of an item is dropped, so each word keeps a no-break one.
+    let words = |row: Div, text: &str| {
+        row.children(
+            text.split_inclusive(' ')
+                .map(|word| piece(&word.replace(' ', "\u{a0}").into())),
+        )
+    };
     let mut row = div()
+        .w_full()
         .flex()
         .flex_wrap()
         .justify_center()
-        .text_size(px(13.0))
+        .text_size(px(SIZE))
         .line_height(px(19.0))
         .text_color(hsla(p.muted));
-    // A flex item drops the ordinary space at its end, so each word keeps a no-break one.
-    let words = |mut row: Div, text: &str| {
-        for word in text.split_inclusive(' ') {
-            row = row.child(word.replace(' ', "\u{a0}"));
-        }
-        row
-    };
-    let mut links = links;
     let mut rest = sentence;
     while let Some((at, index)) = links
         .iter()
@@ -417,11 +446,10 @@ pub(super) fn link_sentence(p: &ModalPalette, sentence: &str, links: Vec<Sentenc
         rest = &rest[at + link.place.len() + 2..];
         let label = tr_text(link.label);
         row = row.child(
-            div()
+            piece(&label)
                 .id(link.id)
                 .role(gpui::Role::Link)
-                .aria_label(label.clone())
-                .flex_none()
+                .aria_label(label)
                 .rounded(px(3.0))
                 .text_color(hsla(p.foreground))
                 .cursor_pointer()
@@ -429,8 +457,7 @@ pub(super) fn link_sentence(p: &ModalPalette, sentence: &str, links: Vec<Sentenc
                 .focusable()
                 .tab_stop(true)
                 .focus_visible(move |this| this.shadow(ui_focus_ring_inset(ring)))
-                .on_bound_press(link.press)
-                .child(label),
+                .on_bound_press(link.press),
         );
     }
     words(row, rest)

@@ -861,7 +861,7 @@ impl Render for GpuiOnboardingWindow {
             Screen::Integrations if self.integrations.sheet_open => {
                 Some(self.render_permissions_sheet(cx))
             }
-            Screen::Phone if self.phone.sheet_open => Some(self.render_phone_sheet(cx)),
+            Screen::Phone if self.phone.sheet_open => Some(self.render_phone_sheet(window, cx)),
             Screen::Welcome if self.video_open => Some(self.render_video_popup(cx)),
             _ => None,
         };

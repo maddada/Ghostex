@@ -14,7 +14,7 @@ use super::{GpuiOnboardingWindow, OnboardingCommand, Screen, footer_row, ui};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, div, px,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
 /// CDXC:Onboarding 2026-12-25 WHY: nothing is drawn over this code. The Ghostex icon in its middle
@@ -106,7 +106,11 @@ impl GpuiOnboardingWindow {
         (body, footer_row(Some(back), vec![next]))
     }
 
-    pub(super) fn render_phone_sheet(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_phone_sheet(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let p = self.palette;
         let android = self.phone.android;
         let url = if android {
@@ -173,6 +177,7 @@ impl GpuiOnboardingWindow {
                     }),
                 },
             ],
+            window,
         );
         let pair = ui::big_button(
             &p,
@@ -195,6 +200,7 @@ impl GpuiOnboardingWindow {
         let sheet = div()
             .id("onboarding-phone-sheet")
             .w(px(460.0))
+            .max_w_full()
             // A small screen gives setup a shorter window: the sheet scrolls there.
             .max_h_full()
             .overflow_y_scroll()
