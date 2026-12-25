@@ -864,6 +864,11 @@ const FLOW_RUNTIME_KEYS: &[&str] = &[
     crate::flow_agent::FLOW_CHAT_KEY,
 ];
 
+/// The `runtimeSettings` keys only gxserver writes, straight into the row, whoever calls: the
+/// record of a chat's earlier agents (joined_chat/record.rs). An update replaces `runtimeSettings`
+/// whole, so it keeps the stored record, and a create starts without one.
+const GXSERVER_RUNTIME_KEYS: &[&str] = &[crate::joined_chat::record::JOINED_CHAT_KEY];
+
 /// The launch setting that names the Hermes profile a session starts on
 /// (`acp::hermes::resolve_hermes_profile_for_launch`).
 ///
@@ -989,6 +994,9 @@ pub fn guard_create_session_params(
         runtime.remove(SESSION_ACP_APPROVAL_LEVEL_KEY);
         runtime.remove(SESSION_ACP_APPROVAL_LEVEL_PICKED_KEY);
         runtime.remove(SESSION_ACP_APPROVAL_LEVEL_KEPT_KEY);
+        for key in GXSERVER_RUNTIME_KEYS {
+            runtime.remove(*key);
+        }
         if !is_user_device {
             // Non-user-device callers may never spoof GBot chat metadata (`gbot` / `gbotHome`),
             // which Non-CLI `launch_plan.rs` reads to raise starting `acpApprovalLevel`.
@@ -1216,12 +1224,16 @@ pub fn guard_update_session_params(
             keep_stored_session_chat_prompt(stored_runtime, incoming_runtime);
             // Always keep the stored `acpApprovalLevel` (and whether the user picked it or Ghostex
             // must keep it) so `/api/updateSession` cannot diverge from
-            // `acp::channel::set_approval_level`.
+            // `acp::channel::set_approval_level`, and what only gxserver writes.
             for key in [
                 SESSION_ACP_APPROVAL_LEVEL_KEY,
                 SESSION_ACP_APPROVAL_LEVEL_PICKED_KEY,
                 SESSION_ACP_APPROVAL_LEVEL_KEPT_KEY,
-            ] {
+            ]
+            .iter()
+            .chain(GXSERVER_RUNTIME_KEYS)
+            .copied()
+            {
                 match stored_runtime.and_then(|m| m.get(key)) {
                     Some(val) => {
                         incoming_runtime.insert(key.to_string(), val.clone());
