@@ -96,6 +96,9 @@ fn look_at_question_waits(
         .flatten()
         .filter_map(|row| Some((row["tag"].as_str()?.to_string(), row["settled"].as_bool()?)))
         .collect();
+    let is_here = |server_id: &str| {
+        server_id.is_empty() || server_id.eq_ignore_ascii_case(state.metadata.server_id.as_str())
+    };
     coordinators::end_waits_on_past_questions(db, key, |item, tag| {
         chat.get(tag)
             .copied()
@@ -104,7 +107,7 @@ fn look_at_question_waits(
                 // A worker's own page, whose answers go straight to the worker.
                 item.threads
                     .iter()
-                    .filter(|thread| thread.server_id.is_empty())
+                    .filter(|thread| is_here(&thread.server_id))
                     .find_map(|thread| {
                         crate::session_chat_open_questions::published_page_tags(
                             &state.paths.root_dir,
@@ -114,6 +117,13 @@ fn look_at_question_waits(
                         .get(tag)
                         .map(|(settled, _, _)| *settled)
                     })
+            })
+            // A worker on another computer may hold it, which can't be read from here: still open.
+            .or_else(|| {
+                item.threads
+                    .iter()
+                    .any(|thread| !is_here(&thread.server_id))
+                    .then_some(false)
             })
     })
     .unwrap_or(false)
