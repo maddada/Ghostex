@@ -2243,6 +2243,15 @@ pub(crate) fn approve_request(
     transport: &Transport,
     request: &ApprovalRequest,
 ) -> Result<(), String> {
+    sign_approval(transport, request)?;
+    // The computer let in here may connect back in a moment, and then comes in with the others.
+    if matches!(transport, Transport::Local) {
+        crate::app::native_sidebar::device_checks::mesh_join::note_approved(request);
+    }
+    Ok(())
+}
+
+fn sign_approval(transport: &Transport, request: &ApprovalRequest) -> Result<(), String> {
     if request.action.is_executor_setup() {
         return executor_install::approve(transport, request);
     }

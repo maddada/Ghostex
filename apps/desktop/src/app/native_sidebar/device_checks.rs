@@ -15,6 +15,8 @@ mod controls;
 mod evidence;
 mod link_pair;
 mod look;
+#[cfg(not(ghostex_web))]
+pub(crate) mod main_card;
 mod menu;
 #[cfg(not(ghostex_web))]
 mod mesh;
@@ -24,6 +26,8 @@ mod mesh_asked;
 mod mesh_card;
 #[cfg(not(ghostex_web))]
 mod mesh_dialog;
+#[cfg(not(ghostex_web))]
+pub(crate) mod mesh_join;
 mod picker;
 mod removal;
 mod selected;

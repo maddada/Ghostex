@@ -265,17 +265,20 @@ fn sync_with(member: &str) -> Result<()> {
     for _ in 0..3 {
         let (pair, backup, me, ask) = {
             let guard = mesh();
-            let state = guard.as_ref().context("No mesh.")?;
-            let joined = state.saved.joined.as_ref().context("No mesh.")?;
-            joined.mesh.member(member).context("Not in the mesh.")?;
-            let (pair, backup) = state.pair_with(member).context("No mesh.")?;
-            let ask = message(state, with_bundle).context("No mesh.")?;
+            let state = guard.as_ref().context("No other computers.")?;
+            let joined = state.saved.joined.as_ref().context("No other computers.")?;
+            joined
+                .mesh
+                .member(member)
+                .context("Not one of your computers.")?;
+            let (pair, backup) = state.pair_with(member).context("No other computers.")?;
+            let ask = message(state, with_bundle).context("No other computers.")?;
             (pair, backup, joined.me.clone(), ask)
         };
         let pair = super::pairs::for_tests_block_direct(pair, &me)?;
         let (route, reply) =
             ghostex_pair_route::exchange_mesh(&pair, &me, &serde_json::to_vec(&ask)?, backup)?;
-        let reply: Message = serde_json::from_slice(&reply).context("Unreadable mesh reply.")?;
+        let reply: Message = serde_json::from_slice(&reply).context("Unreadable reply.")?;
         if let Some(bundle) = &reply.bundle {
             take_in(member, bundle)?;
         }
@@ -307,8 +310,12 @@ fn sync_with(member: &str) -> Result<()> {
 pub(in crate::connected_computers) fn answer(id: &Id, request: &[u8]) -> Result<Vec<u8>> {
     let sender = {
         let guard = mesh();
-        let state = guard.as_ref().context("No mesh.")?;
-        let (view, mesh) = state.view.as_ref().zip(state.mesh()).context("No mesh.")?;
+        let state = guard.as_ref().context("No other computers.")?;
+        let (view, mesh) = state
+            .view
+            .as_ref()
+            .zip(state.mesh())
+            .context("No other computers.")?;
         // Nothing a removed computer sends is read.
         if let Some(gone) = view.farewells.get(id) {
             let records = mesh.removals_of(gone);
@@ -318,20 +325,20 @@ pub(in crate::connected_computers) fn answer(id: &Id, request: &[u8]) -> Result<
                 bundle: Some(Bundle { records }),
             })?);
         }
-        let (a, b) = view.links.get(id).context("Not in the mesh.")?;
+        let (a, b) = view.links.get(id).context("Not one of your computers.")?;
         state
             .other_end(a, b)
-            .context("Not in the mesh.")?
+            .context("Not one of your computers.")?
             .to_owned()
     };
-    let request: Message = serde_json::from_slice(request).context("Unreadable mesh message.")?;
+    let request: Message = serde_json::from_slice(request).context("Unreadable message.")?;
     if let Some(bundle) = &request.bundle {
         take_in(&sender, bundle)?;
     }
     let mut guard = mesh();
-    let state = guard.as_mut().context("No mesh.")?;
-    let mesh = state.mesh().context("No mesh.")?;
-    mesh.member(&sender).context("Not in the mesh.")?;
+    let state = guard.as_mut().context("No other computers.")?;
+    let mesh = state.mesh().context("No other computers.")?;
+    mesh.member(&sender).context("Not one of your computers.")?;
     let version = mesh.version();
     // Which way it came isn't known here, so keep what this computer's own round found.
     let direct = state.heard.get(&sender).is_none_or(|h| h.direct);
@@ -343,7 +350,7 @@ pub(in crate::connected_computers) fn answer(id: &Id, request: &[u8]) -> Result<
             direct,
         },
     );
-    let reply = message(state, version != request.version).context("No mesh.")?;
+    let reply = message(state, version != request.version).context("No other computers.")?;
     Ok(serde_json::to_vec(&reply)?)
 }
 
@@ -439,8 +446,11 @@ pub(super) fn take_in(from: &str, bundle: &Bundle) -> Result<()> {
     for _ in 0..5 {
         let mut merged = {
             let guard = mesh();
-            let mesh = guard.as_ref().and_then(State::mesh).context("No mesh.")?;
-            mesh.member(from).context("Not in the mesh.")?;
+            let mesh = guard
+                .as_ref()
+                .and_then(State::mesh)
+                .context("No other computers.")?;
+            mesh.member(from).context("Not one of your computers.")?;
             mesh.clone()
         };
         let before = merged.version();
@@ -448,13 +458,16 @@ pub(super) fn take_in(from: &str, bundle: &Bundle) -> Result<()> {
             return Ok(());
         }
         let mut guard = mesh();
-        let state = guard.as_mut().context("No mesh.")?;
+        let state = guard.as_mut().context("No other computers.")?;
         let mut next = state.saved.clone();
-        let joined = next.joined.as_mut().context("No mesh.")?;
+        let joined = next.joined.as_mut().context("No other computers.")?;
         if joined.mesh.id() != merged.id() || joined.mesh.version() != before {
             continue;
         }
-        let sender = joined.mesh.member(from).context("Not in the mesh.")?;
+        let sender = joined
+            .mesh
+            .member(from)
+            .context("Not one of your computers.")?;
         let sender = sender.member.end.name.clone();
         joined.mesh = merged;
         let (after, notes) = follow(state, next);
@@ -474,7 +487,7 @@ pub(super) fn take_in(from: &str, bundle: &Bundle) -> Result<()> {
         after.run(&paths);
         return Ok(());
     }
-    anyhow::bail!("The mesh is changing too fast.")
+    anyhow::bail!("Your computers are changing too fast.")
 }
 
 /// Settles what new records mean here: who is cut off, who is let back, and whether this computer
@@ -511,7 +524,7 @@ pub(super) fn follow(state: &mut State, mut next: Saved) -> (After, Vec<String>)
             {
                 continue;
             }
-            notes.push(format!("{name} was removed from the mesh"));
+            notes.push(format!("{name} was taken out on all your computers"));
             cut_off.push(id.clone());
             if let Some(me) = joined.listed() {
                 last_words.extend(LastWords::new(joined, &me.id, gone));
@@ -549,7 +562,10 @@ pub(super) fn follow(state: &mut State, mut next: Saved) -> (After, Vec<String>)
             });
             for (id, member) in &is_in {
                 if *id != state.server_id && !was_in.contains_key(id) {
-                    notes.push(format!("{} joined the mesh", member.member.end.name));
+                    notes.push(format!(
+                        "{} was connected to all your computers",
+                        member.member.end.name
+                    ));
                 }
             }
         } else if let Some(me) = before.and_then(Joined::listed) {
@@ -563,7 +579,7 @@ pub(super) fn follow(state: &mut State, mut next: Saved) -> (After, Vec<String>)
         // Dropping the key is what makes this final: nobody can use this membership again.
         next.leave();
         next.was_removed = true;
-        notes.push("This computer was removed from the mesh".to_owned());
+        notes.push("This computer was taken out of your computers".to_owned());
     }
     let mut after = state.commit(next);
     after.cut_off = cut_off;

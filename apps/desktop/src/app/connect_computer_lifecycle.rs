@@ -89,6 +89,28 @@ impl GhostexGpuiApp {
         );
     }
 
+    /// `machine_id` was brought in with the others, or not: the window that connected it says so,
+    /// and a notice says what went wrong once it is closed.
+    pub(crate) fn connect_window_joined_others(
+        &mut self,
+        machine_id: &str,
+        done: Result<bool, String>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let mut told = false;
+        self.update_connect_window_in(cx, |modal, _, cx| {
+            told = modal.joined_others(machine_id, done.clone(), cx);
+        });
+        if let (false, true, Err(error)) = (told, self.main_card.is_new(machine_id), done) {
+            self.dispatch_gpui_workspace_action_toast(
+                "warning",
+                "Not connected to the others yet",
+                &error,
+                cx,
+            );
+        }
+    }
+
     pub(crate) fn handle_gpui_connect_computer_command(
         &mut self,
         command: ConnectDeviceCommand,
@@ -186,8 +208,8 @@ impl GhostexGpuiApp {
             ConnectDeviceCommand::Reconnect { remote_machine_id } => {
                 self.reconnect_saved_machine(&remote_machine_id, cx);
             }
-            ConnectDeviceCommand::AddToMesh { remote_machine_id } => {
-                self.join_mesh_after_pairing(&remote_machine_id, cx);
+            ConnectDeviceCommand::BringIn { remote_machine_id } => {
+                self.join_after_connecting(&remote_machine_id, cx);
             }
             ConnectDeviceCommand::AskToManage {
                 remote_machine_id,
@@ -256,6 +278,7 @@ impl GhostexGpuiApp {
             command.insert("password".into(), json!(password));
             self.handle_gpui_save_remote_machine_password_message(&command, cx);
         }
+        self.join_after_connecting(&id, cx);
     }
 
     fn reconnect_saved_machine(&mut self, remote_machine_id: &str, cx: &mut gpui::Context<Self>) {

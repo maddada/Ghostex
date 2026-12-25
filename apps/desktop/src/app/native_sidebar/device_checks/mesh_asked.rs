@@ -16,8 +16,8 @@ use crate::app::{
 };
 use ghostex_gx_protocol::approval::{ApprovalRequest, MeshChange, MeshChangeKind};
 
-const NOT_HERE: &str = "This computer can’t change your mesh. Check Settings › Devices.";
-const MOVED_ON: &str = "Your mesh changed after the phone asked. Ask again from the phone.";
+const NOT_HERE: &str = "This computer can’t change your computers. Check Settings › Devices.";
+const MOVED_ON: &str = "Your computers changed after the phone asked. Ask again from the phone.";
 const SHARED: &str =
     "Someone is using this computer’s screen from another device. Stop sharing it, then approve.";
 
@@ -67,7 +67,8 @@ impl AskedMeshChange {
         if hex::encode(mesh.version()) != asked.version {
             return Err(if self.machine.is_some() {
                 // The two copies may only need a moment to agree.
-                "Your mesh just changed. Try again in a minute, or ask again from the phone.".into()
+                "Your computers just changed. Try again in a minute, or ask again from the phone."
+                    .into()
             } else {
                 MOVED_ON.into()
             });

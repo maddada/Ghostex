@@ -981,6 +981,8 @@ pub struct GhostexGpuiApp {
     /// opened Connect a device over it (easy_connect_helper_notice_lifecycle.rs).
     pub(crate) easy_connect_helper_notice:
         crate::app::easy_connect_helper_notice_lifecycle::HelperNoticeRun,
+    /// The card "Pick your main computer" and what it waits for.
+    pub(crate) main_card: crate::app::native_sidebar::device_checks::main_card::MainCard,
     /// The open security notice's Show code was clicked: its poll asks for the live pairing code.
     pub(crate) security_notice_code_shown: bool,
     /// The open security notice's Easy Connect computer pairings, by Settings > Devices id.

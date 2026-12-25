@@ -77,6 +77,15 @@ impl PlainAsk {
     }
 }
 
+/// The name of the computer that asks in `request` to connect to this one, as its card shows it.
+pub fn connecting_computer(request: &ApprovalRequest) -> Option<String> {
+    let summary = request.summary.trim();
+    (request.action == SensitiveAction::PairingApproveDevice
+        && !summary.starts_with("Pair ")
+        && !summary.ends_with(SERVER_LINK_SUMMARY_TAIL))
+    .then(|| quoted_name(summary))?
+}
+
 /// `request` as one plain question, for the computer it waits on, named `computer` ("this Mac",
 /// "M7-Desktop"). `None` for a request this doesn't know how to word (it then shows as gxserver
 /// wrote it).
@@ -160,7 +169,7 @@ pub fn plain_ask(request: &ApprovalRequest, computer: &str) -> Option<PlainAsk> 
             Some(PlainAsk {
                 question: format!("Let {name} connect to {computer}?"),
                 body: Some(format!(
-                    "It can then open your chats and terminals on {computer}."
+                    "It can then open your chats and terminals on {computer}, and use your other computers."
                 )),
                 pin,
                 check,
@@ -245,14 +254,15 @@ fn mesh_ask(asked: &MeshChange) -> Option<PlainAsk> {
             "Agents there and on your other computers can’t reach each other then.".to_string(),
         ),
         (MeshChangeKind::Remove, None) => (
-            format!("Remove {name} from your mesh?"),
-            "Every computer in your mesh then cuts that computer off.".to_string(),
+            format!("Take {name} out of your computers?"),
+            "All your computers then cut that computer off.".to_string(),
         ),
-        (MeshChangeKind::Add, Some(true)) => {
-            (format!("Add {name} to your mesh?"), reach.to_string())
-        }
+        (MeshChangeKind::Add, Some(true)) => (
+            format!("Connect {name} to all your computers?"),
+            reach.to_string(),
+        ),
         (MeshChangeKind::Add, Some(false)) => (
-            format!("Add {name} to your mesh?"),
+            format!("Connect {name} to all your computers?"),
             "Agent access stays off for that computer.".to_string(),
         ),
         _ => return None,

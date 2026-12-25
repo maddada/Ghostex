@@ -267,7 +267,7 @@ pub const STILL_ASKS: &[(SensitiveAction, AsksWhen, &str)] = &[
     (
         SensitiveAction::MeshChange,
         AsksWhen::Always,
-        "A phone asking to change your mesh or a computer’s Agent access",
+        "A phone asking to change your computers or a computer’s Agent access",
     ),
     /*
     CDXC:CloudBoxes 2026-12-25 DECISION:

@@ -539,7 +539,7 @@ pub trait Handler: Send + Sync + 'static {
         Ok(())
     }
     fn mesh(&self, _id: &[u8; 32], _sender: &str, _message: Vec<u8>) -> Result<Vec<u8>> {
-        bail!("This link isn't part of a mesh.")
+        bail!("This link isn't between your computers.")
     }
     fn accepts_source(&self, _source: IpAddr) -> bool {
         true

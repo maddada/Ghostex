@@ -51,7 +51,7 @@ impl Computer {
             key: self.0.owner_key.clone().unwrap(),
             note: MeshNote {
                 mesh: known.map(|mesh| mesh.id().to_owned()),
-                wanted: vec![],
+                ..Default::default()
             },
         };
         Shown::new(status, Ok(own))
@@ -140,6 +140,7 @@ fn a_wish_counts_only_for_the_mesh_it_was_made_in() {
         on: false,
         removed: 0,
         mesh: mesh.map(|mesh| mesh.id().to_owned()),
+        ..Default::default()
     };
     let mut shown = a.sees(&mine, Some(&mine));
     let own = shown.own.as_mut().unwrap();

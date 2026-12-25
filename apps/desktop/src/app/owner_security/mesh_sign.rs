@@ -14,8 +14,8 @@ use ghostex_pair_route::mesh::{Bundle, Record, Signed};
 use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
 
-/// A computer the user added while it was away. The app finishes that when it connects.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// A computer the user connected or picked. The app finishes that now, or when it connects.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Wanted {
     pub(crate) server: String,
     pub(crate) name: String,
@@ -26,9 +26,26 @@ pub(crate) struct Wanted {
     /// The mesh on the screen at the click, if there was one.
     #[serde(default)]
     pub(crate) mesh: Option<String>,
+    /// The user picked it on a list that says it comes over from its own group.
+    #[serde(default)]
+    pub(crate) moves: bool,
+    /// The connecting was started on that computer, and approved in this app.
+    #[serde(default)]
+    pub(crate) approved: bool,
+    /// How often it was given a place it didn't take.
+    #[serde(default)]
+    pub(crate) tries: u8,
+    /// When it was wished, so a later click isn't taken for this one.
+    #[serde(default)]
+    pub(crate) at: u64,
 }
 
 impl Wanted {
+    /// Whether `other` is the same click, whatever was noted about it since.
+    pub(crate) fn same(&self, other: &Self) -> bool {
+        self.server == other.server && self.at == other.at
+    }
+
     /// Whether it was a click for the mesh shown now. One without a mesh was for the first one.
     pub(crate) fn is_for(&self, mesh: Option<&str>) -> bool {
         self.mesh.is_none() || self.mesh.as_deref() == mesh
@@ -42,6 +59,12 @@ pub(crate) struct MeshNote {
     pub(crate) mesh: Option<String>,
     #[serde(default)]
     pub(crate) wanted: Vec<Wanted>,
+    /// The main computer the user picked, until every record says so.
+    #[serde(default)]
+    pub(crate) main: Option<String>,
+    /// The computers the card that opens by itself has shown (device_checks/main_card.rs).
+    #[serde(default)]
+    pub(crate) asked: Vec<String>,
 }
 
 const NOTE: &str = "mesh";
