@@ -75,7 +75,7 @@ impl GhostexGpuiApp {
         projects.into_iter().next().or_else(lead)
     }
 
-    /// New session, from its button, its key or an empty window: in the project the top row names,
+    /// New session, from its button, its key or an empty window: in the project of the strip in view,
     /// on that computer, else where Classic starts one. When the picked Space has not got that, it is the
     /// project used last in this one, or no project at Home.
     pub(crate) fn gx_store_start_flow_chat(&mut self, cx: &mut gpui::Context<Self>) {

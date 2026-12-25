@@ -20,6 +20,7 @@ use rand::Rng;
 use serde::{Deserialize, Serialize};
 
 use super::lines::ChatSecretLine;
+use super::saved::{About, SavedRecord};
 use crate::paths::GxserverPaths;
 
 /// How long a request waits for the user unless the agent asks for another limit.
@@ -776,7 +777,14 @@ pub(crate) fn answer(
             request.status = SecretRequestStatus::Declined;
         }
         SecretAnswer::Save(value, keep) => {
-            let (file, kept) = save_file(paths, &request.id, &value, keep)?;
+            let about = About {
+                label: request.label.clone(),
+                reason: request.reason.clone(),
+                project_id: request.project_id.clone(),
+                session_id: request.session_id.clone(),
+                saved_at_ms: now,
+            };
+            let (file, kept) = save_file(paths, &request.id, &value, keep, about)?;
             remembered = Some(RecentSave {
                 project_id: request.project_id.clone(),
                 session_id: request.session_id.clone(),
@@ -900,8 +908,27 @@ pub(crate) fn attach(
     paths: &GxserverPaths,
     value: &str,
     keep: SecretKeep,
+    mut about: About,
 ) -> Result<PathBuf, SecretRequestError> {
-    save_file(paths, &random_id(), value, keep).map(|(file, _)| file)
+    about.saved_at_ms = now_ms();
+    about.label = clean_text(&about.label, MAX_LABEL_CHARS);
+    save_file(paths, &random_id(), value, keep, about).map(|(file, _)| file)
+}
+
+/// A label and a reason as a card would keep them.
+pub(super) fn clean_about(label: &str, reason: &str) -> (String, String) {
+    (
+        clean_text(label, MAX_LABEL_CHARS),
+        clean_text(reason, MAX_REASON_CHARS),
+    )
+}
+
+pub(super) fn written_at_ms(file: &Path) -> i64 {
+    fs::metadata(file)
+        .and_then(|metadata| metadata.modified())
+        .ok()
+        .and_then(|modified| modified.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |since| since.as_millis() as i64)
 }
 
 fn save_file(
@@ -909,6 +936,7 @@ fn save_file(
     id: &str,
     value: &str,
     keep: SecretKeep,
+    about: About,
 ) -> Result<(PathBuf, KeepRecord), SecretRequestError> {
     if value.trim().is_empty() {
         return Err(SecretRequestError::Invalid("Enter the secret, or decline."));
@@ -924,20 +952,24 @@ fn save_file(
             .lifetime()
             .map(|lifetime| now_ms() + lifetime.as_millis() as i64),
     };
-    let file = write_private_file(&files_dir(paths), id, value, &kept)
+    let record = SavedRecord {
+        kept,
+        about: Some(about),
+    };
+    let file = write_private_file(&files_dir(paths), id, value, &record)
         .map_err(|_| SecretRequestError::StoreFailed)?;
 
     Ok((file, kept))
 }
 
-/// Writes `value` to `<dir>/<id>` and how long it is kept to `<dir>/<id>.keep`: the folder is 0700,
+/// Writes `value` to `<dir>/<id>` and how long it is kept and what for to `<dir>/<id>.keep`: the folder is 0700,
 /// the files 0600 and created fresh, never through an existing path. Expired files are swept first.
 /// The record goes first, so the sweep never finds the secret without it.
 fn write_private_file(
     dir: &Path,
     id: &str,
     value: &str,
-    kept: &KeepRecord,
+    record: &SavedRecord,
 ) -> std::io::Result<PathBuf> {
     fs::create_dir_all(dir)?;
     #[cfg(unix)]
@@ -947,9 +979,8 @@ fn write_private_file(
     }
     crate::platform::owner_only::restrict_dir_or_fail(dir).map_err(std::io::Error::other)?;
     sweep_expired_files(dir);
-    let record = serde_json::to_vec(kept).map_err(std::io::Error::other)?;
     let record_file = dir.join(format!("{id}{KEEP_RECORD_SUFFIX}"));
-    write_fresh(dir, &format!("{id}{KEEP_RECORD_SUFFIX}"), &record)?;
+    write_saved_record(dir, id, record)?;
     let file = dir.join(id);
     if let Err(error) = write_fresh(dir, id, value.as_bytes()) {
         let _ = fs::remove_file(&record_file);
@@ -958,11 +989,21 @@ fn write_private_file(
     Ok(file)
 }
 
-/// Writes `bytes` to `<dir>/<name>` through a fresh owner-only `<name>.partial`.
+pub(super) fn write_saved_record(
+    dir: &Path,
+    id: &str,
+    record: &SavedRecord,
+) -> std::io::Result<()> {
+    let bytes = serde_json::to_vec(record).map_err(std::io::Error::other)?;
+    write_fresh(dir, &format!("{id}{KEEP_RECORD_SUFFIX}"), &bytes)
+}
+
+/// Writes `bytes` to `<dir>/<name>` through a fresh owner-only `<name>.<random>.partial`: two that name
+/// one secret at the same moment never write into each other's file.
 fn write_fresh(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<()> {
     let file = dir.join(name);
-    let partial = dir.join(format!("{name}.partial"));
-    let _ = fs::remove_file(&partial);
+    let once = uuid::Uuid::new_v4().simple().to_string();
+    let partial = dir.join(format!("{name}.{}.partial", &once[..8]));
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -990,17 +1031,17 @@ enum SweptName<'a> {
     Secret(&'a str),
     /// `<id>.keep`: how long that secret is kept.
     Record(&'a str),
-    /// `<id>.partial` or `<id>.keep.partial`: a write that never finished.
+    /// `<id>….partial`: a write that never finished.
     Partial,
 }
 
-fn is_request_id(id: &str) -> bool {
+pub(super) fn is_request_id(id: &str) -> bool {
     id.len() == 32 && id.chars().all(|ch| ch.is_ascii_hexdigit())
 }
 
 fn swept_name(name: &str) -> Option<SweptName<'_>> {
     if let Some(rest) = name.strip_suffix(".partial") {
-        let id = rest.strip_suffix(KEEP_RECORD_SUFFIX).unwrap_or(rest);
+        let id = rest.split('.').next().unwrap_or(rest);
         return is_request_id(id).then_some(SweptName::Partial);
     }
     if let Some(id) = name.strip_suffix(KEEP_RECORD_SUFFIX) {
@@ -1019,6 +1060,12 @@ fn older_than(path: &Path, age: Duration) -> bool {
 
 /// The keep record of the saved file `<dir>/<id>`, if it has a readable one.
 pub(crate) fn read_keep_record(dir: &Path, id: &str) -> Option<KeepRecord> {
+    let bytes = fs::read(dir.join(format!("{id}{KEEP_RECORD_SUFFIX}"))).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+/// The same record with what the secret is for.
+pub(super) fn read_saved_record(dir: &Path, id: &str) -> Option<SavedRecord> {
     let bytes = fs::read(dir.join(format!("{id}{KEEP_RECORD_SUFFIX}"))).ok()?;
     serde_json::from_slice(&bytes).ok()
 }

@@ -35,6 +35,7 @@ pub fn secret_command(args: &[String]) -> CliResult<()> {
             Ok(())
         }
         "request" | "ask" => request_command(rest),
+        "list" | "ls" | "about" | "describe" => saved_command(subcommand, rest),
         "providers" | "provider" => providers_command(rest),
         "install-skill" => skills::install_secrets_skill_command(rest),
         other => Err(CliError::Other(format!(
@@ -273,6 +274,74 @@ fn describe(outcome: &Value) -> Value {
         }
     }
     result
+}
+
+/// What the saved secrets are for: `list`, `about <file>` and `describe <file> --label …`.
+fn saved_command(subcommand: &str, args: &[String]) -> CliResult<()> {
+    if wants_help(args) {
+        println!("{}", usage::secret_usage());
+        return Ok(());
+    }
+    let parsed = parse_args(args);
+    let mut params = json!({});
+    if !matches!(subcommand, "list" | "ls") {
+        let file = parsed.rest.first().ok_or_else(|| {
+            CliError::Other(format!(
+                "secret {subcommand} needs the file.\n\n{}",
+                usage::secret_usage()
+            ))
+        })?;
+        params["file"] = json!(file);
+    }
+    if subcommand == "describe" {
+        params["label"] = json!(flag_text(&parsed, "label"));
+        params["reason"] = json!(flag_text(&parsed, "reason"));
+        let result = call_gxserver_rpc("/api/describeSavedSecret", &params, &parsed.flags)?;
+        println!("Saved as {}.", result["label"].as_str().unwrap_or_default());
+        return Ok(());
+    }
+    let result = call_gxserver_rpc("/api/listSavedSecrets", &params, &parsed.flags)?;
+    if parsed.flags.contains("json") {
+        print_json(&result);
+        return Ok(());
+    }
+    let secrets = result["secrets"].as_array().cloned().unwrap_or_default();
+    if secrets.is_empty() {
+        println!("No saved secrets.");
+    }
+    let day = |ms: &Value| {
+        ms.as_i64()
+            .and_then(chrono::DateTime::from_timestamp_millis)
+            .map(|at| {
+                at.with_timezone(&chrono::Local)
+                    .format("%Y-%m-%d")
+                    .to_string()
+            })
+    };
+    for secret in &secrets {
+        let text = |key: &str| secret[key].as_str().filter(|text| !text.is_empty());
+        println!("{}", text("label").unwrap_or("(no name)"));
+        if let Some(reason) = text("reason") {
+            println!(
+                "  for:   {}",
+                reason.split_whitespace().collect::<Vec<_>>().join(" ")
+            );
+        }
+        println!(
+            "  saved: {}{}{}",
+            day(&secret["savedAtMs"]).unwrap_or_default(),
+            text("chat")
+                .map(|chat| format!(" in \"{chat}\""))
+                .unwrap_or_default(),
+            day(&secret["expiresAtMs"])
+                .map(|until| format!(", deleted {until}"))
+                .unwrap_or_default(),
+        );
+        if let Some(file) = text("file") {
+            println!("  file:  {file}");
+        }
+    }
+    Ok(())
 }
 
 fn providers_command(args: &[String]) -> CliResult<()> {

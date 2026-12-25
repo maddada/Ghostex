@@ -221,8 +221,10 @@ pub const ENTRIES: &[SessionMenuEntry] = &[
     row("cleanUpWorktree", "Clean Up Worktree", "archive"),
     row("keepWorktree", "Keep Worktree", "x"),
     row("claudeAi", "claude.ai", "external-link"),
-    // A chat in No project (session.rs `move_to_project_item`, Q5262 B).
-    row("moveToProject", "Move to project", "folders"),
+    // A chat in No project (session.rs `move_to_project_item`, Q5262 B); the desktop has it in More
+    // for a chat of a project (`moveToOtherProject`).
+    row("moveToProject", "Move to Project", "folders"),
+    row("moveToOtherProject", "Move to Project", "folders"),
     row(
         "moveToGroup",
         "Move to Group",
@@ -358,6 +360,14 @@ struct SpotRows {
 /// the Clean up / Keep popup, and "the same two entries (Clean up worktree, Keep worktree) are
 /// added to the row's right-click menu while the offer stands". They lead the sidebar's and the
 /// phone row's own rows and are empty while gxserver makes no offer for the row.
+///
+/// CDXC:ContextMenus 2026-12-25 DECISION:
+/// User, of Move to Project, Show under project and Its own line: "i just want to hide it more (move
+/// it somehow to be under more or something)" and "I feel there's too many options now". Picked:
+/// "Only Move to project, inside More" (Q2823) and, for a chat in No project, whose way into a
+/// project it is, "Keep the row in the main menu, but ask once" (Q2824). Showing a chat under
+/// another project or on its own line is left to dragging (sidebar_drag/session_place.rs), and the
+/// row is spelled like the others: "make capitiilization match for all the options pls".
 fn spot_rows(spot: SessionMenuSpot) -> SpotRows {
     match spot {
         SessionMenuSpot::Sidebar => SpotRows {
@@ -372,7 +382,12 @@ fn spot_rows(spot: SessionMenuSpot) -> SpotRows {
                 "box",
                 "claudeAi",
             ],
-            more: &["moveToGroup", "sleepBelow", "closeBelow"],
+            more: &[
+                "moveToGroup",
+                "moveToOtherProject",
+                "sleepBelow",
+                "closeBelow",
+            ],
         },
         SessionMenuSpot::ChatBox => SpotRows {
             tiles: &["filesLinks", "sideChat"],

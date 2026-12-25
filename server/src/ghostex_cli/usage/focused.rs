@@ -1180,6 +1180,9 @@ pub fn secret_usage() -> String {
     r#"Usage:
   ghostex secret guide              How to ask for a secret and use it safely (sudo, 1Password)
   ghostex secret request --label <text> --reason <text> [--placeholder <text>] [--timeout-minutes N] [--ask-again] [--session <alias|id|title>]
+  ghostex secret list               What each saved secret is for (never its value)
+  ghostex secret about <file>       What the secret in this file is for
+  ghostex secret describe <file> --label <text> [--reason <text>]
   ghostex secret providers [list]
   ghostex secret providers add --name <text> --account <1Password account>
   ghostex secret providers remove <id>
@@ -1200,6 +1203,11 @@ For a sudo password: once `sudo -n <command>` fails for lack of a password, run
 (the file replaces the command's stdin, so give the command its input as a file argument).
 Never print, echo, copy or commit the value. The user may answer with a 1Password reference
 (op://vault/item/field) when a 1Password provider is set up; Ghostex reads it for them.
+
+list, about, describe: Ghostex keeps the label and the reason of every secret with its file, and
+the chat that asked. list shows them all, and the file of those you may use: your own and your
+coordinator's in this project. Older files may have no name; describe gives one its name,
+except the oldest, which are deleted soon and have to be asked for again.
 
 providers: the 1Password accounts Ghostex reads saved keys and tokens from (Settings >
 Secrets). They need the 1Password CLI (op) signed in on this computer. check reads one

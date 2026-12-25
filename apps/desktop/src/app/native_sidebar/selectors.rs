@@ -93,6 +93,7 @@ impl GhostexGpuiApp {
                         .child(gap(SIDEBAR_INBOX_ROW_GAP))
                 },
             )
+            .children(self.render_new_pane_row_here(appearance, cx))
             .child(self.render_native_sidebar_inbox_row(appearance, cx))
             .children(
                 switch_row
@@ -103,6 +104,20 @@ impl GhostexGpuiApp {
             .child(gap(SIDEBAR_TOP_LIST_GAP))
             .children(self.render_native_sidebar_chief(snapshot, appearance, false, cx))
             .into_any_element()
+    }
+
+    /// The New pane row and the gap under it, in Ghostex Flow (flow/new_pane_row.rs).
+    pub(super) fn render_new_pane_row_here(
+        &self,
+        _appearance: &SidebarAppearance,
+        _cx: &mut gpui::Context<Self>,
+    ) -> Vec<AnyElement> {
+        #[cfg(not(ghostex_web))]
+        if let Some(row) = self.render_flow_new_pane_row(_appearance, _cx) {
+            let gap = div().h(px(SIDEBAR_INBOX_ROW_GAP * _appearance.scale));
+            return vec![row, gap.flex_shrink_0().into_any_element()];
+        }
+        Vec::new()
     }
 
     /// What the picked Space holds, hanging from the Space row (flow/space_panel_view.rs).

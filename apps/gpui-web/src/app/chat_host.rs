@@ -1200,12 +1200,13 @@ impl GhostexGpuiApp {
             }
             // The where pill's project and computer lists (gx_store/chat_move.rs).
             Some("moveChat") => {
-                let from = session.clone();
+                // Held until the answer: a chat that moved has closed its view by then.
+                let held = self.native_chats.get(session).cloned();
                 self.gx_store_move_chat(
                     session.clone(),
                     message,
-                    move |app, answer, cx| {
-                        if let Some((_, chat)) = app.native_chats.get(&from).cloned() {
+                    move |_, answer, cx| {
+                        if let Some((_, chat)) = held {
                             chat.update(cx, |chat, cx| chat.invoke(answer, cx));
                         }
                     },

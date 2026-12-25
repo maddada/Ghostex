@@ -92,6 +92,9 @@ impl Scene {
         self.jump(from, to);
         self.lanes.go(to);
         self.lane_pos.to(to as f32);
+        if changed && !self.in_overview() {
+            self.arrive();
+        }
         self.relayout(true);
         changed
     }

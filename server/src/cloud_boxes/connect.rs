@@ -94,6 +94,7 @@ pub(super) fn connected_row(
         plan: account.plan.clone(),
         limits: account.limits.clone(),
         connected_at,
+        purpose: None,
         error: None,
         debug_only: false,
     }
@@ -135,7 +136,9 @@ fn save_connected(
     if account.account_email.is_none() {
         account.account_email = email;
     }
-    let row = connected_row(provider, &account, Some(crate::domain::params::now_iso()));
+    let mut row = connected_row(provider, &account, Some(crate::domain::params::now_iso()));
+    // Signing in again or a new key doesn't change what it is for.
+    row.purpose = store::read_provider(&state.paths, provider)?.and_then(|had| had.row.purpose);
     store::save_provider(
         &state.paths,
         &StoredProvider {

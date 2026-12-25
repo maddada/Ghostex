@@ -302,6 +302,25 @@ fn font_substitutions(
     table
 }
 
+/// What the page draws in Inter while no app font is picked: everything the desktop leaves to the
+/// computer's system font.
+///
+/// CDXC:WebGpui 2026-12-25 WHY: a page cannot read the computer's fonts and `gpui_web` names IBM Plex Sans as its system font, so Settings, Quick Access, the dialogs and the header read as another app beside the desktop's. Inter is the bundled face nearest to the system faces the desktop gets. The desktop's chat asks for the system font on Linux and DM Sans elsewhere (`CHAT_BODY_FONT` in native_chat/chat_text_look.rs); the page is one build for every computer, so it follows the browser's here.
+#[cfg(ghostex_web)]
+fn web_system_font_substitutions(theme_family: &SharedString) -> Vec<(SharedString, SharedString)> {
+    let linux = web_sys::window().is_some_and(|window| {
+        let agent = window.navigator().user_agent().unwrap_or_default();
+        agent.contains("Linux") && !agent.contains("Android")
+    });
+    [".SystemUIFont", "IBM Plex Sans"]
+        .into_iter()
+        .chain(linux.then_some("DM Sans"))
+        .map(SharedString::new_static)
+        .chain([theme_family.clone()])
+        .map(|from| (from, SharedString::new_static(UI_FONT)))
+        .collect()
+}
+
 /// Applies the saved app and monospace fonts to the whole process, once for each change.
 pub(crate) fn apply_fonts(settings: &serde_json::Map<String, serde_json::Value>, cx: &mut App) {
     static APPLIED: Mutex<Option<AppliedFonts>> = Mutex::new(None);
@@ -321,23 +340,30 @@ pub(crate) fn apply_fonts(settings: &serde_json::Map<String, serde_json::Value>,
     let theme = gpui_component::Theme::global(cx);
     let (theme_family, theme_mono_family) =
         (theme.font_family.clone(), theme.mono_font_family.clone());
+    // The page has a table to install even with nothing picked (`web_system_font_substitutions`).
+    let first_on_page = cfg!(ghostex_web) && applied.is_none();
     let state = applied.get_or_insert_with(|| AppliedFonts {
         app: None,
         monospace: None,
         theme_family,
         theme_mono_family,
     });
-    if state.app.as_deref() == app && state.monospace == monospace {
+    if !first_on_page && state.app.as_deref() == app && state.monospace == monospace {
         return;
     }
     state.app = app.map(str::to_string);
     state.monospace = monospace;
-    let table = font_substitutions(
+    #[cfg_attr(not(ghostex_web), allow(unused_mut))]
+    let mut table = font_substitutions(
         app,
         state.monospace.as_deref(),
         &state.theme_family,
         &state.theme_mono_family,
     );
+    #[cfg(ghostex_web)]
+    if app.is_none() {
+        table.extend(web_system_font_substitutions(&state.theme_family));
+    }
     let theme_family = state.theme_family.clone();
     drop(applied);
     cx.text_system().set_font_family_substitutions(table);
