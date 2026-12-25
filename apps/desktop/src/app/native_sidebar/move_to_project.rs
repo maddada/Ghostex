@@ -116,7 +116,7 @@ impl GhostexGpuiApp {
                         if error.code.as_deref() == Some("agentWorking")
                             && go.stop_working == Some(false)
                         {
-                            this.ask_before_moving_working_session(go, cx);
+                            this.ask_before_moving_working_session(go, &error.message, cx);
                             return;
                         }
                         this.dispatch_gpui_workspace_action_toast(
@@ -148,7 +148,12 @@ impl GhostexGpuiApp {
     }
 
     /// The chat's agent is working: moving stops it, so that is asked once.
-    fn ask_before_moving_working_session(&mut self, go: ProjectMove, cx: &mut gpui::Context<Self>) {
+    fn ask_before_moving_working_session(
+        &mut self,
+        go: ProjectMove,
+        reason: &str,
+        cx: &mut gpui::Context<Self>,
+    ) {
         let agent_id = self
             .gx_store
             .core
@@ -168,8 +173,7 @@ impl GhostexGpuiApp {
         self.gx_store_confirm_in_app(
             CloseConfirmation {
                 title: format!("{agent} is still working"),
-                message: "Moving stops it. Anything it was in the middle of stays unfinished."
-                    .to_string(),
+                message: ghostex_gx_chat_core::extras::chat_move::working_words(reason),
                 confirm_label: "Stop and move".to_string(),
             },
             Box::new(move |app, cx| {
