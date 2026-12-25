@@ -266,6 +266,9 @@ pub(crate) struct SidebarMenuPanel {
     /// The panel's width (before the zoom) and how many quick-row tiles it fits, from the last
     /// `fit_quick_tiles`; rows swapped in later keep that fit.
     pub(crate) quick_fit: Option<(f32, usize)>,
+    /// The width (before the zoom) that shows every row whole, measured when the menu opened. Set
+    /// for the sidebar's ☰ menu only, which then opens wider than a narrow sidebar.
+    pub(crate) whole_rows_width: Option<f32>,
     /// Snooze's Custom… picker, shown in place of the rows (window/snooze_picker.rs); the rows it
     /// came from are the last of `pages`.
     pub(crate) picker: Option<gpui::Entity<crate::app::window::snooze_picker::SnoozePicker>>,
@@ -321,6 +324,7 @@ impl SidebarMenuPanel {
             armed: None,
             armed_at: None,
             quick_fit: None,
+            whole_rows_width: None,
             picker: None,
             #[cfg(test)]
             back_to_top: 0,
@@ -735,6 +739,38 @@ impl SidebarMenuPanel {
             .ceil()
     }
 
+    /// The width (before the zoom) that shows every row's label and hotkey whole. `measure` gives
+    /// a text's width in the menu's font at 13px.
+    pub(crate) fn whole_rows_width(&self, measure: impl Fn(&str) -> f32) -> f32 {
+        // Panel padding 6+6, border 1+1, row inset 10+10, icon 16, gap 8.
+        const CHROME: f32 = 58.0;
+        let marks = self
+            .items
+            .iter()
+            .any(|item| row_has_arrow(item) || item["checked"] == true);
+        self.items
+            .iter()
+            .filter(|item| item["separator"] != true && item.get("quick").is_none())
+            .map(|item| {
+                let mut width = CHROME + measure(item["label"].as_str().unwrap_or_default());
+                let keys = item["keyLabel"].as_str();
+                // A row without a key gives the arrow's column to its label.
+                if row_has_arrow(item) || marks && keys.is_some() {
+                    width += 22.0;
+                }
+                if let Some(keys) = keys {
+                    width += 18.0 + measure(keys);
+                }
+                // The chip's 5px of padding, its border and the 4px before it.
+                if let Some(tag) = item["tag"].as_str() {
+                    width += 16.0 + measure(tag);
+                }
+                width
+            })
+            .fold(0.0, f32::max)
+            .ceil()
+    }
+
     /// The middle this panel's submenus are centred on, when it is centred on a row itself.
     pub(crate) fn row_center(&self) -> Option<Pixels> {
         match self.placement {
@@ -824,6 +860,10 @@ impl SidebarMenuPanel {
             gap,
         } = self.placement
         {
+            // Still under its button, and past the sidebar's side only by what its rows need.
+            let whole = gpui::px(self.whole_rows_width.unwrap_or(0.0) * scale);
+            let right = sidebar.right().max(sidebar.left() + side + whole);
+            let width = width.max(whole);
             let left = match align {
                 SidebarMenuAlign::Center => {
                     menu_left_centered(from.center().x, sidebar, side, width)
@@ -834,7 +874,7 @@ impl SidebarMenuPanel {
                     from,
                     align == SidebarMenuAlign::Right,
                     sidebar.left(),
-                    sidebar.right(),
+                    right,
                     width,
                 ),
             };

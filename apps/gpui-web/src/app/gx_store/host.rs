@@ -84,6 +84,8 @@ pub(crate) struct GxStoreHost {
     pub(crate) agentbox_locations: Vec<ghostex_gx_core::AgentboxLocation>,
     /// The launcher's pages (accounts, Run in a Box) and a row's Switch Account flyout: the desktop's `sidebar_accounts.rs`.
     pub(crate) sidebar_accounts: super::sidebar_accounts::SidebarAccountsHost,
+    /// Per-coordinator caches, in-flight deduplication and active-modal handle (`coordinator_actions.rs`).
+    pub(crate) coordinator_cache: super::coordinator_actions::CoordinatorModalCache,
     /// Cuts the connect loop's current wait short (`gx_store_retry_now`).
     pub(crate) retry_now: Option<mpsc::UnboundedSender<()>>,
 }

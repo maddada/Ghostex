@@ -153,6 +153,7 @@ pub struct PageFrameRate {
     begin_frames: AtomicU32,
     window_start: Mutex<Option<Instant>>,
     external: Mutex<ExternalBeginFrameState>,
+    gpu_loss: Mutex<super::gpu_loss::GpuLoss>,
 }
 
 impl PageFrameRate {
@@ -166,6 +167,7 @@ impl PageFrameRate {
             begin_frames: AtomicU32::new(0),
             window_start: Mutex::new(None),
             external: Mutex::new(ExternalBeginFrameState::default()),
+            gpu_loss: Mutex::new(super::gpu_loss::GpuLoss::new()),
         }
     }
 }
@@ -205,6 +207,7 @@ impl PageFrameRate {
 
     fn send_begin_frame(&self, browser: &cef::Browser, now: Instant) {
         if let Some(host) = cef::ImplBrowser::host(browser) {
+            super::gpu_loss::check(&self.gpu_loss, browser, &host, now);
             cef::ImplBrowserHost::send_external_begin_frame(&host);
             if trace() {
                 self.begin_frames.fetch_add(1, Ordering::Relaxed);
@@ -357,6 +360,10 @@ impl PageFrameRate {
     /// Counts a frame Chromium painted (`gpu` for a shared texture).
     pub(crate) fn note_cef_paint(&self, gpu: bool) {
         if self.external_begin_frame() {
+            self.gpu_loss
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .note_paint();
             let mut state = self
                 .external
                 .lock()

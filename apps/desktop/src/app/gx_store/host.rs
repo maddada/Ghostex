@@ -246,6 +246,9 @@ pub(crate) struct GxStoreHost {
     pub(crate) create: super::create::CreateHost,
     /// The custom session tag catalog's debounced push to this computer's gxserver.
     pub(crate) custom_tags: super::custom_tags_sync::CustomTagsSyncHost,
+    /// Per-coordinator / per-computer caches, in-flight deduplication and active-modal handle for
+    /// instant Goal & Instructions, Memory, Playbook, and Control panel opens (`coordinator_actions.rs`).
+    pub(crate) coordinator_cache: super::coordinator_actions::CoordinatorModalCache,
     #[cfg(target_os = "windows")]
     pub(crate) terminal_title_settle:
         super::terminal_lifecycle::terminal_events::TerminalTitleSettle,

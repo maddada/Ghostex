@@ -4,8 +4,51 @@
 //!
 //! CDXC:Browser 2026-10-23 WHY:
 //! Every popup used to become a Browser tab (CDXC:Browser 2026-06-22 in browser_handlers.rs), which cancels Chromium's popup: `window.open` returns nothing to the page, so Google Identity Services reported "Failed to open popup window" and claude.ai's Continue with Google failed in the Browser (seen 2026-10-23 in a Claude account's profile). A sign-in popup needs its opener to hand the result back, so a `window.open` that asks for a popup (Chromium's NEW_POPUP disposition, from popup features such as a width) or an OAuth page opened with `display=popup` is let through as its own native window, like the DevTools window. Plain `target=_blank` links and `window.open` without popup features still open as tabs.
+//!
+//! On Linux with pages drawn in the window, the popup's window is Ghostex's own instead
+//! (`draws_sign_in_popups`).
 
 use super::*;
+
+/// A sign-in popup Ghostex draws in a window of its own (app/element/sign_in_window.rs).
+pub(crate) struct DrawnSignInPopup {
+    pub(crate) browser: cef::Browser,
+    pub(crate) view: Arc<OffscreenView>,
+}
+
+/// What happens to a drawn popup, told to the app.
+pub(crate) enum DrawnSignInPopupEvent {
+    Opened(DrawnSignInPopup),
+    /// The page closed (the provider's `window.close()`): by browser id.
+    Closed(c_int),
+}
+
+type DrawnSignInPopupSink = StdRc<dyn Fn(DrawnSignInPopupEvent)>;
+
+thread_local! {
+    static DRAWN_POPUPS: RefCell<Option<DrawnSignInPopupSink>> = const { RefCell::new(None) };
+}
+
+/// Who opens the windows of drawn popups. Once, at start.
+pub(crate) fn set_drawn_sign_in_popup_sink(sink: DrawnSignInPopupSink) {
+    DRAWN_POPUPS.with(|current| *current.borrow_mut() = Some(sink));
+}
+
+fn tell_drawn_popup(event: DrawnSignInPopupEvent) {
+    if let Some(sink) = DRAWN_POPUPS.with(|current| current.borrow().clone()) {
+        sink(event);
+    }
+}
+
+/// Whether Ghostex draws sign-in popups itself instead of giving Chromium a window for them.
+///
+/// CDXC:Browser 2026-12-25 WHY:
+/// On Linux, windowless pages need Chromium on ANGLE's `gl-egl` (offscreen/gpu_frames/linux.rs), and on NVIDIA it finds no EGL config for a real window there ("No suitable EGL configs found"). Its answer is to turn GPU drawing off for the whole browser: after the first sign-in popup every page drew in software until Ghostex restarted, and a page resized in that moment (the popup tiled beside Ghostex) stayed frozen. Undoing the freeze (hiding and showing the page, holding its size or its frames back) left the slow drawing, so Chromium gets no window of its own at all.
+fn draws_sign_in_popups() -> bool {
+    cfg!(target_os = "linux")
+        && crate::cef::windowless_pages()
+        && DRAWN_POPUPS.with(|current| current.borrow().is_some())
+}
 
 /// Whether a popup request is a sign-in style popup the page has to keep talking to.
 pub(crate) fn is_sign_in_popup(
@@ -44,6 +87,16 @@ pub(crate) fn prepare_sign_in_popup(
         None => (500, 650, 160, 120),
     };
     let runtime_style = window_info.runtime_style;
+    if draws_sign_in_popups() {
+        let view = OffscreenView::new(width, height, 1.0, true);
+        // SAFETY: a null parent handle means "no parent window", as for a chat slot
+        // (`OffscreenBrowser::create`).
+        let no_parent: cef::sys::cef_window_handle_t = unsafe { std::mem::zeroed() };
+        *window_info = windowless_window_info(no_parent, &view);
+        window_info.runtime_style = runtime_style;
+        *client = Some(sign_in_popup_client(Some(view)));
+        return;
+    }
     *window_info = WindowInfo {
         window_name: CefString::from("Sign in"),
         bounds: cef::Rect {
@@ -55,10 +108,24 @@ pub(crate) fn prepare_sign_in_popup(
         runtime_style,
         ..Default::default()
     };
-    *client = Some(GhostexGpuiCefClient::new(
-        Some(GhostexSignInPopupLifeSpanHandler::new()),
-        None,
-        None,
+    *client = Some(sign_in_popup_client(None));
+}
+
+/// The popup's client; `view` is where a drawn popup's frames go.
+fn sign_in_popup_client(view: Option<Arc<OffscreenView>>) -> Client {
+    let app_initiated_close = StdRc::new(Cell::new(false));
+    GhostexGpuiCefClient::new(
+        Some(GhostexSignInPopupLifeSpanHandler::new(view.clone())),
+        // Chromium's own menu would be a window of its own.
+        view.is_some().then(offscreen_context_menu_handler),
+        view.clone().map(|view| {
+            GhostexGpuiDisplayHandler::new(
+                None,
+                Cell::new(false),
+                app_initiated_close.clone(),
+                Some(view),
+            )
+        }),
         None,
         None,
         None,
@@ -68,17 +135,22 @@ pub(crate) fn prepare_sign_in_popup(
         None,
         None,
         Some(GhostexGpuiCefFocusHandler::new()),
+        view.is_some()
+            .then(|| surface_keyboard_handler(false, None, true, None, false))
+            .flatten(),
         None,
         None,
+        app_initiated_close,
+        view.map(|view| view.render_handler()),
         None,
-        StdRc::new(Cell::new(false)),
-        None,
-        None,
-    ));
+    )
 }
 
 wrap_life_span_handler! {
-    pub(crate) struct GhostexSignInPopupLifeSpanHandler {}
+    pub(crate) struct GhostexSignInPopupLifeSpanHandler {
+        // A drawn popup's; none when Chromium has its own window for it.
+        view: Option<Arc<OffscreenView>>,
+    }
 
     impl LifeSpanHandler {
         fn on_after_created(&self, browser: Option<&mut cef::Browser>) {
@@ -86,6 +158,18 @@ wrap_life_span_handler! {
             let Some(browser) = browser else {
                 return;
             };
+            if let Some(view) = self.view.as_ref() {
+                if let Some(host) = browser.host() {
+                    host.set_windowless_frame_rate(OFFSCREEN_FRAME_RATE);
+                    register_native_view_browser(host_view_key(&host), browser, false, false);
+                }
+                view.frame_rate().note_load_activity(browser);
+                tell_drawn_popup(DrawnSignInPopupEvent::Opened(DrawnSignInPopup {
+                    browser: browser.clone(),
+                    view: view.clone(),
+                }));
+                return;
+            }
             let mut task = GhostexRegisterDevToolsNativeView::new(browser.clone());
             post_task(ThreadId::UI, Some(&mut task));
         }
@@ -97,13 +181,19 @@ wrap_life_span_handler! {
         }
 
         fn on_before_close(&self, browser: Option<&mut cef::Browser>) {
-            let Some(host) = browser.and_then(|browser| browser.host()) else {
+            let Some(browser) = browser else {
+                return;
+            };
+            if self.view.is_some() {
+                tell_drawn_popup(DrawnSignInPopupEvent::Closed(browser.identifier()));
+            }
+            let Some(host) = browser.host() else {
                 return;
             };
             if let Some(context) = host.request_context() {
                 flush_persistent_cookies(&context);
             }
-            unregister_native_view_browser(platform::native_view_ptr(host.window_handle()));
+            unregister_native_view_browser(host_view_key(&host));
         }
 
         fn on_before_popup(
