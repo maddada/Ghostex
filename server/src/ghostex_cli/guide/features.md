@@ -12375,14 +12375,14 @@ it again and it starts over in that same terminal; close the terminal and it end
 Action opens comes beside your chats. **Run in terminal**
 in a chat uses a terminal of the strip that is not busy, or opens a new one beside the chat.
 
-**New pane** in the sidebar, or in the right-click menu of an island's bar, opens a view island next to your chats where you can
+**New pane** in the sidebar opens a view island next to your chats where you can
 pick what Classic offers for the project: Files, Changes, Project Board, Automate, VS Code, Canvas,
 Linear, Jira, GitHub and your other extensions with a view. They are about the project of the strip, or the worktree of
 the chat you are in, so a commit made in Changes there goes to that one. Files, Changes, Project Board and Automate turn to another project or worktree with you. VS Code,
 extensions and websites stay with the one you opened them for and there is one of each per project, so
 opening it again goes to it; its bar names the project when it is in another project's strip. Use **+** in the island's bar to add more views as tabs inside that same
 island, drag a tab out to split it into its own island, or drag the island anywhere in the strip or to
-another one. Right-click a view's bar for **Reload** and what else it has, such as **Drawings…** in Canvas.
+another one. The three dots on a view's bar have **Reload** and what else it has, such as **Drawings…** in Canvas.
 
 A view keeps running while it is out of sight, with what you typed in it, and going from Classic to Flow
 moves it: VS Code or an extension is never open twice for a project. One that ran in Classic may load
@@ -12406,7 +12406,7 @@ island, to go on writing.
 Web pages: a link in a chat or a terminal opens its page beside it, and **Browser** in the
 sidebar's ☰ menu opens a new one beside the island you are using. The page's bar has back,
 forward, reload and the address: click it, or press Cmd+L, to type another one. Cmd+F finds
-something in the page, and Cmd and plus, minus or 0 change its size. Right-click the bar for
+something in the page, and Cmd and plus, minus or 0 change its size. The bar's three dots have
 **History** (Cmd+Y), **Copy address**, **Open in default browser** and **Open in Classic**. The
 pages are the tabs of the project's Browser in Classic, with the same sign-ins and the same
 history, so closing one closes it there too. A page that has been out of view for its Browser
@@ -12417,8 +12417,8 @@ strip moves. Flow always draws pages inside its window, whatever Settings > Brow
 web pages in the window says, which is for Classic. A page that can't be drawn says so and offers
 to open in Classic.
 
-An agent opens in the view you chose in Settings > Chat (Default view for compatible agents), and its island's right-click
-menu has **Terminal View** and **Chat View** to change over. A terminal in an island works
+An agent opens in the view you chose in Settings > Chat (Default view for compatible agents), and **Terminal View**
+in the chat box changes over. **Chat View** in the terminal island's three-dot menu goes back. A terminal in an island works
 as it does in Classic: two fingers up or down scroll its history, and sideways they move
 the strip. The same terminal can be open in Classic too; the window you use sets its size.
 
@@ -12426,7 +12426,11 @@ Inside a strip, swipe sideways with two fingers to move along it, one island a s
 slice at the edge to bring that island in. Drag an island by its bar to move it, above or below
 another one too, or onto another one to join them as tabs. Drag the gap between two
 islands to make one wider and the other narrower, or double-click it to even them out. The buttons
-on an island's bar fill the window with it or close it. A terminal without a chat ends with its island, as with a tab in Classic, and
+on an island's bar fill the window with it, open its menu or close it. The menu, three dots between
+the other two or a right-click on the bar, has what belongs to that island: **Move left**, **Move
+right**, **Join as a tab** (with the island above or before it), and what its chat, terminal or page
+adds. An island with nothing to offer has no three dots. The chat's own menu is the chat box's
+three dots. A terminal without a chat ends with its island, as with a tab in Classic, and
 `confirmSessionClose` decides whether Ghostex asks first. When you close a chat itself and take
 that back with **Undo** (Cmd+Z), its island comes back where it was, as a tab again if it was one.
 With Animations (Settings > Window & Layout > Panels) set to Off, islands go straight to their place.
@@ -12442,8 +12446,8 @@ The Inbox works in Flow too: its row under **New session** and **New pane** open
 click on one of its rows opens it beside the list. **Catch up** goes through all of it there too.
 
 **Popout in Flow** moves a chat or a terminal out of its strip into a small window of its own,
-the same one as in Classic, with its tabs, Keep on Top and Bring Back. Right-click an island's
-bar or a session in the sidebar and choose **Popout**, Option-click the session, or use the
+the same one as in Classic, with its tabs, Keep on Top and Bring Back. Choose **Popout** in an
+island's three dots or in a session's right-click menu in the sidebar, Option-click the session, or use the
 Session: Popout hotkey (`popOutPane`) for the island you are in. The window has nothing to do
 with the strips: going to another project or Space, zooming out and closing islands leave it as it is.
 Clicking the session in the sidebar brings its window to the front. **Bring Back** shows it as an
