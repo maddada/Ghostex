@@ -10413,14 +10413,19 @@ Older Ghostex apps and phones keep working with a computer on this version: thei
 ## Secrets (passwords, API keys and 1Password)
 
 When an agent needs a password, an API key or a token from you, it asks in a
-private card above the chat box instead of in the chat: the card says what it
-needs and why, and has a hidden field with Save privately and Decline. What you
+private card instead of in the chat: the card says what it needs and why, and
+has a hidden field with Save privately, Decline and Reply. It is the first of
+your Pings, above every other one (the oldest first when several agents ask), in
+the chat's Inbox, in Catch up and in the full Inbox, where Enter secret opens it.
+A thread's card shows in its coordinator's Pings. What you
 type never shows in the chat, the transcript or the agent's context: Ghostex
 writes it to a private file that only that agent's commands can read. The
 card's Keep menu sets how long that file is kept: No expiry (the default), 1
 week or 1 month. This works for every agent Ghostex runs
 (Claude, Codex, OpenCode and the rest), in the chat on the computer and on the
-phone, and covers a sudo password too. The card closes on its own when the
+phone, and covers a sudo password too. Reply writes back to the agent ("where
+do I find this key?") and the card stays open until you save or decline; words
+that look like the key itself are not sent. The card closes on its own when the
 agent stops waiting (10 minutes unless it asked for longer). Once you save or
 decline, the card goes away on all your devices and one line in the chat says
 what happened, such as "Secret saved: SSH password" or "Secret declined: SSH
@@ -10472,6 +10477,7 @@ Guests and agents cannot do either.
 
 Settings page: Secrets (`ghostex settings open --tab secrets`). CLI:
 `ghostex secret request --label text --reason text`,
+`ghostex secret withdraw <id>` (an agent takes back its own request),
 `ghostex secret list`, `ghostex secret about <file>`,
 `ghostex secret describe <file> --label text --reason text`,
 `ghostex secret providers list`,
