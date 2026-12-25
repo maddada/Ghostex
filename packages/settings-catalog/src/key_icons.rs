@@ -4,6 +4,9 @@
 //! CDXC:Hotkeys 2026-12-24 DECISION:
 //! User: "for longer hotkeys evereywhere in the app I don't want to see a single + in the hotkey", "for windows and linux we MUST find icons that we can just place there to show the hotkey instead so all hotkeys are way shorter", "same for macOS never Cmd+Option+Shift+Escape isntead we use the icons!". Picked on the hotkey pages: plain icons from a key font (Q2570), and for Windows and Linux, which "can't be the macos icons", a C key for Ctrl (Q2574), an A key for Alt (Q2575), solid panes for the Windows key (Q2576) and a spark for Hyper, all four held together (Q2577). Of the C and A keys, first drawn solid (Q2657): "make those c and a keys outline around the letter instead of filled please so they kind of fit better with the rest of the hotkey". Supersedes the Windows and Linux names of 2026-09-16 (`Alt+Enter`) and the spelled-out named keys of 2026-09-27 (`Esc`, `Space`).
 //!
+//! CDXC:Hotkeys 2026-12-25 DECISION:
+//! User, on the unsend row under a sent message: "I don't like the escape icon that it has. It should be ESC instead." Escape is the letters ESC everywhere; the other named keys stay icons. Supersedes the escape icon (⎋) of 2026-12-24. ESC is still one character of the key font, so it keeps its size beside other keys and a screen reader still says "Esc".
+//!
 //! CDXC:Hotkeys 2026-12-24 WHY:
 //! The icons are characters of our own font (`KEY_FONT`), so a hotkey stays a plain string that menus, tooltips and buttons measure and draw like any other text. They sit in a private range no other font uses: gpui draws that range in the key font whatever font the text around it has (`TextSystem::set_symbol_font`), and an agent's own `⌘` is left alone.
 //! SEE-ALSO: tooling/key-font/build.py draws the font; its `KEYS` has the order of `KEYS` here.
