@@ -512,7 +512,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
             space_project: space_project_of_group(&plan.group_id),
             holds_active_session_group: false,
         };
-        if !input.ui.show_hidden && input.ui.hidden_items.group_ids.contains(&plan.group_id) {
+        if !input.ui.show_hidden && input.ui.hidden_items.hides_group(&plan.group_id) {
             left_out.push(view());
             continue;
         }
@@ -706,9 +706,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
                     })
                     .collect();
                 let storage_id = format!("{section_key}:{}", collection.collection_id);
-                if !input.ui.show_hidden
-                    && input.ui.hidden_items.collection_keys.contains(&storage_id)
-                {
+                if !input.ui.show_hidden && input.ui.hidden_items.hides_collection(&storage_id) {
                     hidden_collection_group_ids.extend(group_ids);
                     continue;
                 }
@@ -1037,14 +1035,12 @@ pub(crate) fn counts_toward_dots(
     if ui.show_hidden {
         return true;
     }
-    let hidden = &ui.hidden_items.group_ids;
-    let project_hidden = hidden.iter().any(|hidden| hidden == group_id)
-        || owner_project_group_id(group_id).is_some_and(|owner| hidden.contains(&owner));
+    let hidden = &ui.hidden_items;
+    let project_hidden = hidden.hides_group(group_id)
+        || owner_project_group_id(group_id).is_some_and(|owner| hidden.hides_group(&owner));
     !project_hidden
         && collection_id.is_none_or(|collection_id| {
-            !ui.hidden_items
-                .collection_keys
-                .contains(&format!("{section_key}:{collection_id}"))
+            !hidden.hides_collection(&format!("{section_key}:{collection_id}"))
         })
 }
 

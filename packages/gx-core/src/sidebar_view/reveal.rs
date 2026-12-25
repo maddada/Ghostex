@@ -70,8 +70,11 @@ pub struct SidebarRevealPlan {
     pub collapsed_coordinators: Vec<String>,
     /// Main Hub's per-computer fold hiding this row (Ask Ghostex AI or Autopilot supervisor).
     pub collapsed_machine_fold: Option<String>,
-    /// The group, its collection or its Space is hidden and Show Hidden is off.
+    /// The group's Space is hidden and Show Hidden is off.
     pub show_hidden: bool,
+    /// What the user hid that the row is in, its project or its collection, while Show Hidden is
+    /// off (`SidebarHiddenItems::shown_again`).
+    pub show_again: Vec<String>,
     /// The ticked tag filters leave the row out.
     pub clear_tag_filters: bool,
 }
@@ -106,6 +109,9 @@ impl SidebarRevealPlan {
         }
         if self.show_hidden {
             intents.push(SidebarUiIntent::ToggleShowHidden);
+        }
+        for id in &self.show_again {
+            intents.push(SidebarUiIntent::ShowHiddenItem { id: id.clone() });
         }
         if self.clear_tag_filters {
             for tag in &ui.selected_tag_filters {
@@ -209,6 +215,24 @@ pub fn reveal_plan(
         .as_ref()
         .map(|collection_id| format!("{}:{collection_id}", inputs.ui.section_key()));
 
+    let hidden_items = &inputs.ui.hidden_items;
+    // A hidden Space is lifted with Show Hidden: the selection never rests on one while it is off,
+    // so selecting it alone would leave the row out (CDXC:Spaces 2026-11-21 in spaces.rs
+    // `Space::shown`).
+    let show_hidden = !inputs.ui.show_hidden && space.as_ref().is_some_and(|space| space.hidden);
+    let show_again = match inputs.ui.show_hidden || show_hidden {
+        true => Vec::new(),
+        false => {
+            let owner = super::assemble::owner_project_group_id(&found.group_id);
+            let groups = std::iter::once(found.group_id.clone()).chain(owner);
+            let groups = groups.filter(|group_id| hidden_items.hides_group(group_id));
+            let collection = collection_storage_id.clone();
+            groups
+                .chain(collection.filter(|id| hidden_items.hides_collection(id)))
+                .collect()
+        }
+    };
+
     Some(SidebarRevealPlan {
         collapsed_group: inputs
             .ui
@@ -236,15 +260,8 @@ pub fn reveal_plan(
             .unwrap_or_default()
             .get(found.section)
             .then_some(found.section),
-        // A hidden Space is lifted the same way: the selection never rests on one while Show
-        // Hidden is off, so selecting it alone would leave the row out (CDXC:Spaces 2026-11-21 in
-        // spaces.rs `Space::shown`).
-        show_hidden: !inputs.ui.show_hidden
-            && (space.as_ref().is_some_and(|space| space.hidden)
-                || inputs.ui.hidden_items.group_ids.contains(&found.group_id)
-                || collection_storage_id.is_some_and(|storage_id| {
-                    inputs.ui.hidden_items.collection_keys.contains(&storage_id)
-                })),
+        show_hidden,
+        show_again,
         // `applyNativeSidebarReveal` asks the row itself, not why it was missing: a ticked filter
         // the row does not match is lifted whether or not something else also kept it out.
         clear_tag_filters: !inputs.ui.selected_tag_filters.is_empty()
