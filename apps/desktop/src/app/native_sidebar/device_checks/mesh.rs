@@ -1,8 +1,15 @@
-//! The mesh on the Devices page: what this app read and checked itself, and the owner's changes.
+//! The user's computers as one group (the mesh; the word isn't shown anywhere): what this app read
+//! and checked itself, and the owner's changes.
 //!
-//! CDXC:RemotePairing 2026-12-22 DECISION:
-//! User (W769, W731): a computer is added to the mesh, not connected to each other computer: one
-//! approval on one computer, and it reaches every other one. Nothing joins until it is clicked.
+//! CDXC:RemotePairing 2026-12-25 DECISION:
+//! User (W928, page "One main computer, and all the others reach each other", "Build it"): "i want
+//! mesh to be the default. i pick main machine. and all my machines being connected to that main
+//! machine can connect and access each other please." The page: "You pick your main computer once.
+//! Every computer you connect can then use all the others." A computer connected to any of them
+//! comes in too ("Yes"), one in a group of its own comes over, and "Only computers you connected
+//! yourself come in. Connecting is now the click. This replaces your rule from 22 December,
+//! “Nothing joins until it is clicked.”" One that was removed or switched off stays that way. What
+//! stays from that day (W769, W731): one approval on one computer, and it reaches every other one.
 //!
 //! CDXC:RemotePairing 2026-12-22 WHY:
 //! The app opens the records gxserver holds and checks them itself, shows only that, and writes
@@ -11,6 +18,8 @@
 //! that a program that took over gxserver could then get its own computer approved. Which mesh is
 //! the user's is theirs to say too, with its computers in view: the next version took the first
 //! one gxserver showed when a computer was paired, and added that computer to it.
+use super::mesh_answer::{note_main, note_wish};
+use super::mesh_saved::{DIFFERENT, shut_there};
 use super::*;
 use crate::app::{
     gx_store::gx_rpc_with_timeout,
@@ -26,7 +35,7 @@ use std::{
         Arc, LazyLock,
         atomic::{AtomicU64, Ordering},
     },
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 pub(super) type Target = Option<GpuiRemoteGxserverRequestTarget>;
@@ -51,8 +60,11 @@ pub(super) struct Panel {
 /// What the page's dialog asks before anything is signed.
 #[derive(Clone)]
 pub(super) enum Ask {
-    /// Add it to the mesh, with its Agent access switch.
-    Add(Candidate, bool),
+    /// Add it to the mesh, with its Agent access switch, and whom it leaves behind when it has
+    /// others of its own (known once that computer answered).
+    Add(Candidate, bool, Option<Vec<Behind>>),
+    /// Which computer is the main one, with the one picked in the dialog.
+    Main(MemberId),
     Remove(MemberId),
     StartAgain,
 }
@@ -61,13 +73,16 @@ pub(super) enum Ask {
 #[derive(Clone)]
 pub(super) struct Candidate {
     pub(super) server: String,
+    /// Its entry in Settings › Devices.
+    pub(super) machine: String,
     pub(super) name: String,
     pub(super) target: Target,
 }
 
 #[derive(Clone)]
 pub(super) enum Operation {
-    Add(Candidate, bool),
+    /// With its Agent access switch, and the others the user read that it leaves behind.
+    Add(Candidate, bool, Option<Vec<Behind>>),
     /// A computer that was to join when it connects doesn't have to any more.
     Forget(String),
     Remove(MemberId),
@@ -77,6 +92,26 @@ pub(super) enum Operation {
     UseThisMesh(String),
     /// A step only this computer's gxserver takes: nothing is signed.
     Local(Value),
+}
+
+/// A computer that stays in its group when another one leaves it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Behind {
+    pub(super) server: String,
+    pub(super) name: String,
+}
+
+/// What came of bringing a computer in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Came {
+    /// With the names of those whose Agent access is off now, although nobody chose that here.
+    In(Vec<String>),
+    /// It has others and this computer has none: its own app brings this one in.
+    TheyDo,
+    /// Both have others. It comes over only when the user was told so; these stay behind.
+    Asks(Vec<Behind>),
+    /// The wish doesn't count any more.
+    No,
 }
 
 /// This app's own side: its key and what it remembers.
@@ -148,6 +183,45 @@ impl Shown {
         mesh.signer(self.server(), &own.key)
     }
 
+    /// Whether this app may change it, or could once the user says it is theirs.
+    pub(super) fn could_change(&self) -> bool {
+        let Ok(own) = &self.own else {
+            return false;
+        };
+        !self.unreadable
+            && self.status["broken"] != true
+            && self
+                .mesh
+                .as_ref()
+                .is_none_or(|mesh| mesh.signer(self.server(), &own.key).is_some())
+    }
+
+    /// The card that opens by itself has shown it (main_card.rs).
+    pub(super) fn asked_about(&self, server: &str) -> bool {
+        self.own
+            .as_ref()
+            .is_ok_and(|own| own.note.asked.iter().any(|asked| asked == server))
+    }
+
+    /// The user took it out, here or from here.
+    pub(super) fn took_out(&self, server: &str) -> bool {
+        times_removed(self.mesh.as_deref(), server) > 0
+            || self.block(server).is_some_and(|b| b["why"] == "removed")
+    }
+
+    fn block(&self, server: &str) -> Option<&Value> {
+        self.status["blocked"]
+            .as_array()?
+            .iter()
+            .find(|block| block["serverId"] == server)
+    }
+
+    /// Whether Agent access starts on for `server`: one that was removed or switched off comes
+    /// back with it off.
+    pub(super) fn starts_on(&self, server: &str) -> bool {
+        NEW_MEMBER_ACCESS_ON && !self.took_out(server) && self.block(server).is_none()
+    }
+
     pub(super) fn may_change(&self) -> bool {
         !self.unreadable
             && match self.mesh {
@@ -167,6 +241,24 @@ impl Shown {
             .flat_map(|own| &own.note.wanted)
             .filter(|want| want.is_for(now))
             .collect()
+    }
+
+    /// Whether the user already said yes to the computer saved as `machine`, so it comes in without
+    /// another click.
+    pub(super) fn waits_for(&self, server: &str, machine: &str) -> bool {
+        self.wanted().into_iter().any(|want| {
+            want.server == server
+                && want.machine.as_deref().is_none_or(|saved| saved == machine)
+                && times_removed(self.mesh.as_deref(), server) <= want.removed
+        })
+    }
+
+    /// The main computer the user picked before that one was in.
+    pub(super) fn picked_main(&self) -> Option<&String> {
+        let note = &self.own.as_ref().ok()?.note;
+        let now = self.mesh.as_ref().map(|mesh| mesh.id());
+        let here = note.main_in.as_deref().is_none_or(|mesh| now == Some(mesh));
+        note.main.as_ref().filter(|_| here)
     }
 
     /// What gxserver knows about how a computer is doing.
@@ -196,16 +288,19 @@ fn with_count(error: String, computers: usize) -> String {
     }
 }
 
-const CHANGED: &str = "Your mesh just changed. Try again.";
-const UNCONFIRMED: &str = "Answer “Are these all your computers?” in Settings › Devices first.";
+const CHANGED: &str = "Your computers just changed. Try again.";
+pub(super) const UNCONFIRMED: &str =
+    "Answer “Are these all your computers?” in Settings › Devices first.";
 /// How gxserver's refusal starts (server/src/connected_computers/mesh/manage.rs).
-const NOT_OWNER: &str = "Only a signed-in owner";
+pub(super) const NOT_OWNER: &str = "Only a signed-in owner";
 /// `owner_security::owner_refusal`, whose next sentence speaks of pairing codes.
 const ASK_EXPIRED: &str = "The approval request expired.";
 const NOT_FROM_HERE: &str =
-    "This computer can’t change the mesh. Use Settings › Devices on another computer in it.";
+    "This can’t be changed on this computer. Use Settings › Devices on another one.";
+/// How often a computer gets a place it never takes, before a click has to ask again.
+const MAX_TRIES: u8 = 4;
 
-fn now_ms() -> u64 {
+pub(super) fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_millis() as u64)
@@ -259,21 +354,137 @@ fn too_old(code: Option<&str>, message: &str) -> bool {
     code == Some("notFound") || crate::app::link_computers::is_unknown_route(message)
 }
 
-async fn call(target: Target, name: &str, mut params: Value) -> Result<Value, String> {
+/// What `name` is asked to do first when its gxserver is from before the mesh.
+pub(super) fn too_old_there(name: &str) -> String {
+    ghostex_i18n::tr_args("Update Ghostex on {name} first.", &[("name", name)])
+}
+
+/// Whether a computer's answer to "status" says it really has others in its group: one whose
+/// connecting broke off lists computers it never heard from.
+pub(super) fn has_others(status: &Value) -> bool {
+    status["mesh"]["members"].as_object().is_some_and(|all| {
+        all.values()
+            .any(|about| about["online"] == true || about["lastHeardMs"].is_i64())
+    })
+}
+
+/// The group a computer's answer to "status" lists, if its records check out.
+pub(super) fn group_of(status: &Value) -> Option<Mesh> {
+    let records = status["mesh"].get("records")?.clone();
+    Mesh::open(&serde_json::from_value(records).ok()?).ok()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Way {
+    Here,
+    There,
+    Asks,
+}
+
+/// Whether `wish` brings a computer in here now, or that computer's own app brings this one in.
+/// Both apps decide it the same way, so they never pull at once: whoever has others stays, and
+/// with none on either side it is the one the connecting was started on. Between two that have
+/// others nobody moves before the user was told what is left behind; that one asks too.
+fn way(ours: &Value, theirs: &Value, wish: &Wanted) -> Way {
+    match (has_others(ours), has_others(theirs)) {
+        _ if wish.moves => Way::Here,
+        (true, true) if wish.approved => Way::There,
+        (true, true) => Way::Asks,
+        (true, false) => Way::Here,
+        (false, true) => Way::There,
+        (false, false) if wish.approved => Way::There,
+        (false, false) => Way::Here,
+    }
+}
+
+/// The computers in the group of `status`'s computer that stay behind when only that one comes
+/// into the group of `ours`.
+pub(super) fn left_behind(status: &Value, ours: &Shown) -> Vec<Behind> {
+    let here = |server: &str| {
+        let mut members = ours.mesh.iter().flat_map(|mesh| mesh.members());
+        members.any(|m| m.member.end.server_id == server)
+    };
+    let group = group_of(status);
+    let ends = group.iter().flat_map(|mesh| mesh.members());
+    let ends = ends.map(|m| &m.member.end);
+    ends.filter(|end| {
+        end.server_id != text(status, "serverId")
+            && end.server_id != ours.server()
+            && !here(&end.server_id)
+    })
+    .map(|end| Behind {
+        server: end.server_id.clone(),
+        name: end.name.clone(),
+    })
+    .collect()
+}
+
+/// Whether one of `left` came into that group after the user said it can be left.
+fn unseen(left: &[Behind], wish: &Wanted) -> bool {
+    left.iter().any(|one| !wish.saw.contains(&one.server))
+}
+
+/// What to say of computers whose Agent access went off, if there are any.
+pub(super) fn access_off(names: &[String]) -> Option<String> {
+    (!names.is_empty()).then(|| {
+        ghostex_i18n::tr_args(
+            "Agent access is off for {names}. You can turn it on in Settings › Devices.",
+            &[("names", &super::mesh_card::names(names))],
+        )
+    })
+}
+
+/// The records that keep the computers `status`'s computer took out or switched off that way in
+/// `mesh`, which drops what it knew when it joins.
+fn keep_shut(mesh: &Mesh, me: &str, status: &Value) -> Result<Vec<Record>, String> {
+    let on = mesh.members().iter().filter(|m| m.access == Access::On);
+    on.filter(|m| shut_there(status, &m.member.end.server_id))
+        .map(|m| mesh.switch(me, &m.id, false, now_ms()))
+        .collect::<Result<_, _>>()
+        .map_err(|error| error.to_string())
+}
+
+fn no_answer(name: &str) -> String {
+    ghostex_i18n::tr_args("No answer on {name}. Try again.", &[("name", name)])
+}
+
+pub(super) fn approve_there(name: &str, pin: &str) -> String {
+    ghostex_i18n::tr_args(
+        "Press Approve on {name}. PIN: {pin}",
+        &[("pin", pin), ("name", name)],
+    )
+}
+
+/// What to do while this app's ask waits on `target`'s computer, with the PIN its card shows.
+pub(super) fn waiting(
+    target: Option<&GpuiRemoteGxserverRequestTarget>,
+    name: &str,
+) -> Option<String> {
+    let pin = crate::app::owner_security::own_ask_words(target?)?;
+    Some(approve_there(name, &pin))
+}
+
+pub(super) async fn call(target: Target, name: &str, mut params: Value) -> Result<Value, String> {
     params["version"] = json!(1);
+    let there = target.clone();
     let elsewhere = target.is_some();
     gx_rpc_with_timeout(target, "/api/computerMesh", params, Duration::from_secs(20))
         .await
         .map_err(|e| {
             if too_old(e.code.as_deref(), &e.message) {
-                format!("Update Ghostex on {name} to add it to your mesh.")
+                too_old_there(name)
             } else if let Some(approve) = crate::app::link_computers::approval_first(&e.message) {
-                approve
-            } else if e.message.starts_with(ASK_EXPIRED) {
-                format!("No answer on {name}. Try again.")
+                waiting(there.as_ref(), name).unwrap_or(approve)
+            } else if e.message.starts_with(ASK_EXPIRED) || elsewhere && e.unanswered {
+                no_answer(name)
             } else if elsewhere && e.message.starts_with(NOT_OWNER) {
                 // Nobody owns that computer yet, or this app's ask is only now on its way there.
-                format!("Open Ghostex on {name} and allow this computer.")
+                waiting(there.as_ref(), name).unwrap_or_else(|| {
+                    ghostex_i18n::tr_args(
+                        "Open Ghostex on {name} and allow this computer.",
+                        &[("name", name)],
+                    )
+                })
             } else {
                 e.message
             }
@@ -423,38 +634,87 @@ impl Change {
         Ok((Arc::new(mesh), me))
     }
 
-    /// `wish` is the earlier click this finishes, when it isn't a click now.
-    async fn add(
+    /// Whether the user still wants it, or chose anew meanwhile.
+    async fn still(&self, wish: &Wanted) -> Result<bool, String> {
+        // A phone's ask counts as long as its card does.
+        if self.card.is_some() {
+            return Ok(true);
+        }
+        let note = self.note(|_| {}).await?;
+        Ok(note.wanted.iter().any(|w| w.same(wish)))
+    }
+
+    /// Whether an earlier click still counts for the mesh as it is now.
+    pub(super) async fn is_wanted(&self, wish: &Wanted) -> Result<bool, String> {
+        if !wish.is_for(self.shown.mesh.as_ref().map(|mesh| mesh.id())) {
+            return Ok(false);
+        }
+        // Removed since: the later click counts.
+        if times_removed(self.shown.mesh.as_deref(), &wish.server) > wish.removed {
+            self.keep(wish, |_| false).await?;
+            return Ok(false);
+        }
+        self.still(wish).await
+    }
+
+    /// Forgets `wish`: something else has to be asked first.
+    pub(super) async fn forget(&self, wish: &Wanted) -> Result<(), String> {
+        self.keep(wish, |_| false).await
+    }
+
+    /// Changes what is remembered of `wish`, or drops it.
+    async fn keep(
         &self,
-        new: &Candidate,
-        on: bool,
-        wish: Option<&Wanted>,
-    ) -> Result<String, String> {
+        wish: &Wanted,
+        change: impl Fn(&mut Wanted) -> bool + Send + 'static,
+    ) -> Result<(), String> {
+        let wish = wish.clone();
+        self.note(move |note| {
+            note.wanted
+                .retain_mut(|w| if w.same(&wish) { change(w) } else { true })
+        })
+        .await
+        .map(drop)
+    }
+
+    /// Brings `new` in, as `wish` says. It is remembered, so what breaks off here is finished the
+    /// next time that computer connects. A computer with others of its own may be the one that
+    /// brings this one in instead ([`way`]).
+    pub(super) async fn add(&self, new: &Candidate, wish: &Wanted) -> Result<Came, String> {
         // The new one with those already in the mesh, or with this one in a new mesh.
         let others = self.shown.mesh.iter().flat_map(|mesh| mesh.members());
         let others = others.filter(|m| m.member.end.server_id != new.server);
         let computers = others.count().max(1) + 1;
+        let comes_back = || {
+            ghostex_i18n::tr_args(
+                "{name} didn’t answer. It comes in by itself when it’s back.",
+                &[("name", &new.name)],
+            )
+        };
         let there = async |mut params: Value| {
             params["expected"] = json!(new.server);
             params["background"] = json!(self.background);
             call(new.target.clone(), &new.name, params)
                 .await
-                .map_err(|error| with_count(error, computers))
+                .map_err(|error| {
+                    if error == no_answer(&new.name) {
+                        comes_back()
+                    } else {
+                        with_count(error, computers)
+                    }
+                })
         };
-        let (server, done) = (new.server.clone(), wish.cloned());
-        let settled = async || {
-            self.note(move |note| {
-                note.wanted.retain(|w| match &done {
-                    Some(done) => w != done,
-                    None => w.server != server,
-                });
-            })
-            .await
-            .map(drop)
-        };
+        // A saved connection that leads somewhere else now isn't the computer that was chosen.
+        let (target, server) = (new.target.clone(), new.server.clone());
+        let same = self.executor.spawn(async move {
+            target.is_none_or(|t| crate::app::owner_security::is_same_computer(&t, &server))
+        });
+        if !same.await {
+            return Err(DIFFERENT.into());
+        }
         // Ask the new computer first: nothing here changes when it can't join.
-        let ready = there(json!({"action":"prepare"})).await?;
-        let member = member_from(&ready, &new.server)?;
+        let mut ready = there(json!({"action":"prepare"})).await?;
+        member_from(&ready, &new.server)?;
         let known: Vec<&Listed> = self
             .shown
             .mesh
@@ -463,30 +723,50 @@ impl Change {
             .filter(|m| m.member.end.server_id == new.server)
             .collect();
         // It says so itself; believing it signs nothing.
-        if let Some(theirs) = ready["mesh"].as_str() {
-            if self.shown.mesh.as_ref().is_none_or(|m| m.id() != theirs) {
-                return Err(format!(
-                    "{} is already in a mesh. Open Settings › Devices on it and add this computer there, or remove it from that mesh first.",
-                    new.name
-                ));
-            }
-            if !known.is_empty() {
-                settled().await?;
-                return Ok(String::new());
+        let theirs = ready["mesh"].as_str().map(str::to_owned);
+        let here =
+            theirs.is_some() && self.shown.mesh.as_ref().map(|m| m.id()) == theirs.as_deref();
+        if here && !known.is_empty() {
+            self.keep(wish, |_| false).await?;
+            return Ok(Came::In(vec![]));
+        }
+        let old = there(json!({"action":"status"})).await?;
+        let leaves = theirs.is_some() && !here;
+        if !here {
+            match way(&self.shown.status, &old, wish) {
+                Way::Here => {
+                    let left = left_behind(&old, &self.shown);
+                    if wish.moves && unseen(&left, wish) {
+                        return Ok(Came::Asks(left));
+                    }
+                }
+                Way::There => return Ok(Came::TheyDo),
+                Way::Asks => return Ok(Came::Asks(left_behind(&old, &self.shown))),
             }
         }
-        // One that lost its place (a reset) gets a new one and keeps its switch.
-        let on = if known.is_empty() {
-            on
-        } else {
-            known.iter().all(|m| m.access == Access::On)
+        // One that lost its place (a reset, a connecting that broke off) gets a new one and keeps
+        // its switch, and one that was switched off in its own group stays off.
+        let off_there = leaves
+            && group_of(&old).is_some_and(|mesh| {
+                let mut places = mesh.members().iter();
+                places.any(|m| m.member.end.server_id == new.server && m.access == Access::Off)
+            });
+        let on = match known.as_slice() {
+            [] => wish.on && !off_there,
+            places => places.iter().all(|m| m.access == Access::On) && !off_there,
         };
         let adding = ADDING.lock().await;
         // Cancelled, or chosen anew, while the other computer was being asked.
-        if let Some(wish) = wish
-            && !self.note(|_| {}).await?.wanted.contains(wish)
-        {
-            return Ok(String::new());
+        if !self.still(wish).await? {
+            return Ok(Came::No);
+        }
+        // Each place it never took stays in the records, and they have an end.
+        if wish.tries >= MAX_TRIES {
+            self.keep(wish, |_| false).await?;
+            return Err(ghostex_i18n::tr_args(
+                "{name} didn’t answer {count} times. Connect it again in Settings › Devices.",
+                &[("count", &MAX_TRIES.to_string()), ("name", &new.name)],
+            ));
         }
         let (mesh, me) = match self.shown.mesh {
             Some(_) => self.mine().await?,
@@ -495,50 +775,204 @@ impl Change {
                 .await
                 .map_err(|error| with_count(error, computers))?,
         };
-        let records = mesh
-            .add(&me, member, on, now_ms())
-            .map_err(|error| error.to_string())?;
+        let place_for = |ready: &Value| {
+            let member = member_from(ready, &new.server)?;
+            let place = member.id();
+            let mut records = mesh
+                .add(&me, member, on, now_ms())
+                .map_err(|error| error.to_string())?;
+            let mut after = Mesh::clone(&mesh);
+            after.preview(&records).map_err(|error| error.to_string())?;
+            let shut = keep_shut(&after, &me, &old)?;
+            let went_off = shut.iter().filter_map(|record| match record {
+                Record::Switch { who, .. } => Some(after.member(who)?.member.end.name.clone()),
+                _ => None,
+            });
+            let went_off: Vec<String> = went_off.collect();
+            records.extend(shut);
+            Ok::<_, String>((place, records, went_off))
+        };
+        // There is room for it here before it leaves the others.
+        let (mut place, mut records, mut off) = place_for(&ready)?;
+        // An approved ask does what its card said and no more.
+        if !off.is_empty() && self.card.is_some() {
+            return Ok(Came::Asks(left_behind(&old, &self.shown)));
+        }
+        if leaves {
+            // Only its own app can sign for the group it is in, so it leaves like a computer that
+            // was reset; whoever stays there sees it as offline. Its switch is noted first: that
+            // group is gone from it once this worked.
+            self.keep(wish, move |w| {
+                w.on = on;
+                true
+            })
+            .await?;
+            there(json!({"action":"forget"})).await?;
+            ready = there(json!({"action":"prepare"})).await?;
+            if ready["mesh"].is_string() {
+                return Err(CHANGED.into());
+            }
+            (place, records, off) = place_for(&ready)?;
+        }
+        // The dialog with its switch said that already.
+        if !on && !(wish.picked && !wish.on) {
+            off.insert(0, new.name.clone());
+        }
         let after = self.apply(&mesh, &records).await?;
+        if self.card.is_some() {
+            // Approved and signed now, so it is finished like any other that breaks off.
+            let wish = Wanted {
+                mesh: Some(after.id().to_owned()),
+                ..wish.clone()
+            };
+            self.note(move |note| {
+                note.wanted.retain(|w| w.server != wish.server);
+                note.wanted.push(wish);
+            })
+            .await?;
+        }
+        self.keep(wish, |w| {
+            w.tries += 1;
+            true
+        })
+        .await?;
         drop(adding);
-        there(json!({"action":"join","bundle":after.bundle(),"nonce":ready["nonce"]}))
-            .await
-            .map_err(|error| {
-                log::warn!("a computer added to the mesh didn't join: {error}");
-                format!("{} didn’t join. Remove it, then add it again.", new.name)
-            })?;
-        settled().await?;
-        Ok(String::new())
+        let join = json!({"action":"join","bundle":after.bundle(),"nonce":ready["nonce"]});
+        for pause in [0, 2, 5] {
+            self.executor.timer(Duration::from_secs(pause)).await;
+            let answer = there(join.clone()).await;
+            // It may be in although its answer got lost, and then takes this place only once.
+            if answer.is_ok()
+                || there(json!({"action":"status"}))
+                    .await
+                    .is_ok_and(|now| now["mesh"]["me"] == place)
+            {
+                self.keep(wish, |_| false).await?;
+                return Ok(Came::In(off));
+            }
+            if let Err(error) = answer {
+                log::warn!("a computer that was added didn't join: {error}");
+            }
+        }
+        Err(comes_back())
     }
 
-    /// Remembers to add `new` when it connects, and once the user says the mesh is theirs.
-    async fn want(&self, new: &Candidate, on: bool) -> Result<String, String> {
+    fn wish(&self, new: &Candidate, like: Wanted) -> Wanted {
+        Wanted {
+            server: new.server.clone(),
+            machine: Some(new.machine.clone()),
+            name: new.name.chars().take(80).collect(),
+            removed: times_removed(self.shown.mesh.as_deref(), &new.server),
+            mesh: self.shown.mesh.as_ref().map(|mesh| mesh.id().to_owned()),
+            at: now_ms(),
+            tries: 0,
+            ..like
+        }
+    }
+
+    /// Remembers that the user wants `new` in: [`Self::add`] does it now, or when it connects and
+    /// once the user says the mesh is theirs. `like` carries how it was chosen, and a no said
+    /// after `asked` wins.
+    pub(super) async fn want(
+        &self,
+        new: &Candidate,
+        like: Wanted,
+        asked: Instant,
+    ) -> Result<Wanted, String> {
         let unconfirmed = self.shown.unconfirmed();
         if self.shown.mesh.is_some() && !unconfirmed {
             self.mine().await?;
         }
-        let want = Wanted {
-            server: new.server.clone(),
-            name: new.name.chars().take(80).collect(),
-            on,
-            removed: times_removed(self.shown.mesh.as_deref(), &new.server),
-            mesh: self.shown.mesh.as_ref().map(|mesh| mesh.id().to_owned()),
-        };
-        self.note(move |note| {
-            note.wanted.retain(|w| w.server != want.server);
-            note.wanted.push(want);
-        })
-        .await?;
+        let want = self.wish(new, like);
+        let wish = want.clone();
+        self.note(move |note| note_wish(note, want, asked)).await?;
         if unconfirmed {
             return Err(UNCONFIRMED.into());
         }
-        Ok(String::new())
+        Ok(wish)
     }
 
-    pub(super) async fn run(&self, op: Operation) -> Result<String, String> {
+    /// Remembers the main computer the user picked at `asked`.
+    pub(super) async fn want_main(
+        &self,
+        server: Option<String>,
+        asked: Instant,
+    ) -> Result<(), String> {
+        let mesh = self.shown.mesh.as_ref().map(|mesh| mesh.id().to_owned());
+        match server {
+            Some(server) => self
+                .note(move |note| note_main(note, server, mesh, asked))
+                .await
+                .map(drop),
+            None => Ok(()),
+        }
+    }
+
+    /// Makes the computer the user picked the main one, once it is in.
+    pub(super) async fn settle_main(&self) -> Result<(), String> {
+        let note = self.note(|_| {}).await?;
+        let (Some(main), Some(mesh)) = (note.main, &self.shown.mesh) else {
+            return Ok(());
+        };
+        if note
+            .main_in
+            .is_some_and(|picked_for| picked_for != mesh.id())
+        {
+            return self.note(|note| note.set_main(None, None)).await.map(drop);
+        }
+        let mut members = mesh.members().iter();
+        let Some(who) = members.find(|m| m.member.end.server_id == main) else {
+            return Ok(());
+        };
+        if !mesh.hub_chosen() || mesh.hub() != who.id {
+            let (mesh, me) = self.mine().await?;
+            let op = Operation::Hub(who.id.clone());
+            self.apply(&mesh, &records_for(&mesh, &me, &op)?).await?;
+        }
+        self.note(move |note| {
+            if note.main.as_ref() == Some(&main) {
+                note.set_main(None, None);
+            }
+        })
+        .await
+        .map(drop)
+    }
+
+    pub(super) async fn run(&self, op: Operation) -> Result<Done, String> {
         match &op {
             Operation::Local(_) => return Err(CHANGED.into()),
-            Operation::Add(new, on) if new.target.is_none() => return self.want(new, *on).await,
-            Operation::Add(new, on) => return self.add(new, *on, None).await,
+            Operation::Add(new, on, leaves) => {
+                let saw = leaves.iter().flatten().map(|one| one.server.clone());
+                let like = Wanted {
+                    on: *on,
+                    moves: leaves.is_some(),
+                    saw: saw.collect(),
+                    picked: true,
+                    ..Default::default()
+                };
+                // An approved ask that fails here changed nothing, so nothing is left to finish.
+                let wish = match &self.card {
+                    Some(_) => self.wish(new, like),
+                    None => self.want(new, like, Instant::now()).await?,
+                };
+                if new.target.is_some() {
+                    match self.add(new, &wish).await? {
+                        Came::In(off) => {
+                            return Ok(Done::Said(access_off(&off).unwrap_or_default()));
+                        }
+                        Came::No => return Err(CHANGED.into()),
+                        // Nobody may be connecting this one there, so the click decides it.
+                        Came::TheyDo => {
+                            self.forget(&wish).await?;
+                            return Ok(Done::Asks(vec![]));
+                        }
+                        Came::Asks(left) => {
+                            self.forget(&wish).await?;
+                            return Ok(Done::Asks(left));
+                        }
+                    }
+                }
+            }
             Operation::Forget(server) => {
                 let _adding = ADDING.lock().await;
                 let gone = server.clone();
@@ -549,10 +983,10 @@ impl Change {
                 )?;
                 let mut members = now.mesh.iter().flat_map(|mesh| mesh.members());
                 if let Some(m) = members.find(|m| m.member.end.server_id == *server) {
-                    return Ok(format!(
-                        "{} was already added. To take it out, choose Remove from mesh… in its ⋯ menu.",
+                    return Ok(Done::Said(format!(
+                        "{} is already connected. To take it out, choose Remove… in its ⋯ menu.",
                         m.member.end.name
-                    ));
+                    )));
                 }
             }
             // The one whose computers were on the screen, whatever gxserver shows since.
@@ -562,6 +996,9 @@ impl Change {
                     // What was wished for another mesh isn't wished for this one.
                     note.wanted
                         .retain(|w| w.mesh.as_ref().is_none_or(|mesh| *mesh == id));
+                    if note.main_in.as_ref() != Some(&id) {
+                        note.set_main(None, None);
+                    }
                     note.mesh = Some(id);
                 })
                 .await?;
@@ -585,6 +1022,9 @@ impl Change {
                         *note = MeshNote::default();
                     } else {
                         note.wanted.retain(|w| w.server != server);
+                        if note.main.as_ref() == Some(&server) {
+                            note.set_main(None, None);
+                        }
                     }
                 })
                 .await?;
@@ -592,10 +1032,21 @@ impl Change {
             Operation::Access(..) | Operation::Hub(_) => {
                 let (mesh, me) = self.mine().await?;
                 self.apply(&mesh, &records_for(&mesh, &me, &op)?).await?;
+                if matches!(op, Operation::Hub(_)) {
+                    self.note(|note| note.set_main(None, None)).await?;
+                }
             }
         }
-        Ok(String::new())
+        Ok(Done::Said(String::new()))
     }
+}
+
+/// How a change from Settings › Devices went.
+pub(super) enum Done {
+    /// It is done, with what to say about it.
+    Said(String),
+    /// That computer has others of its own, and the user wasn't told: these stay behind.
+    Asks(Vec<Behind>),
 }
 
 /// A computer's answer to "prepare", as the member it becomes.
@@ -605,7 +1056,7 @@ fn member_from(ready: &Value, server: &str) -> Result<Member, String> {
         owner_key: ready["ownerKey"].as_str().map(str::to_owned),
     };
     if member.end.server_id != server {
-        return Err("That computer answered as a different one. Check it in Devices.".into());
+        return Err(DIFFERENT.into());
     }
     Ok(member)
 }
@@ -698,7 +1149,7 @@ impl GhostexGpuiApp {
                     params["expected"] = json!(shown.server());
                     return call(None, "this computer", params)
                         .await
-                        .map(|_| String::new());
+                        .map(|_| Done::Said(String::new()));
                 }
                 Change::new(shown, &executor, false).await?.run(op).await
             }
@@ -708,9 +1159,15 @@ impl GhostexGpuiApp {
                 let panel = &mut app.native_sidebar.checks.mesh;
                 panel.busy = false;
                 match result {
-                    Ok(done) => {
+                    Ok(Done::Said(done)) => {
                         panel.notice = done;
                         panel.ask = None;
+                    }
+                    // The dialog says so now, and its button does it.
+                    Ok(Done::Asks(left)) => {
+                        if let Some(Ask::Add(_, _, leaves)) = &mut panel.ask {
+                            *leaves = Some(left);
+                        }
                     }
                     Err(error) => panel.notice = error,
                 }
@@ -719,128 +1176,10 @@ impl GhostexGpuiApp {
                 }
                 if confirmed {
                     let targets = app.collect_pair_remote_targets();
-                    Self::finish_wanted_joins(targets, cx);
+                    Self::finish_joins(targets, false, cx);
                 }
                 cx.notify();
             });
-        })
-        .detach();
-    }
-
-    /// Adds the computers the owner chose while they were away, now that some connected.
-    pub(super) fn finish_wanted_joins(
-        targets: Vec<(String, GpuiRemoteGxserverRequestTarget)>,
-        cx: &mut Context<Self>,
-    ) {
-        static ONE_AT_A_TIME: LazyLock<futures::lock::Mutex<()>> = LazyLock::new(Default::default);
-        let executor = cx.background_executor().clone();
-        cx.spawn(async move |this, cx| {
-            let _one = ONE_AT_A_TIME.lock().await;
-            let note = executor.spawn(async { mesh_note() }).await;
-            let mut touched = false;
-            for want in note.map(|note| note.wanted).unwrap_or_default() {
-                let Some((server, target)) =
-                    targets.iter().find(|(id, _)| *id == want.server).cloned()
-                else {
-                    continue;
-                };
-                let new = Candidate {
-                    server,
-                    name: want.name.clone(),
-                    target: Some(target),
-                };
-                touched = true;
-                let done: Result<(), String> = async {
-                    let shown = look(&executor, true).await?;
-                    let change = Change::new(shown, &executor, true).await?;
-                    if !want.is_for(change.shown.mesh.as_ref().map(|mesh| mesh.id())) {
-                        return Ok(());
-                    }
-                    // Removed since: the later click counts.
-                    if times_removed(change.shown.mesh.as_deref(), &want.server) > want.removed {
-                        return change
-                            .note(move |note| note.wanted.retain(|w| w != &want))
-                            .await
-                            .map(drop);
-                    }
-                    change.add(&new, want.on, Some(&want)).await.map(drop)
-                }
-                .await;
-                // It stays wanted when it fails, and the page says why.
-                if let Err(error) = done {
-                    log::warn!("could not finish adding a computer to the mesh: {error}");
-                    let _ = this.update(cx, |app, _| {
-                        app.native_sidebar.checks.mesh.notice = error;
-                    });
-                }
-            }
-            if !touched {
-                return;
-            }
-            let answer = look(&executor, true).await;
-            let _ = this.update(cx, |app, cx| {
-                if let Ok(answer) = answer {
-                    app.native_sidebar.checks.mesh.shown = Some(answer);
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-    }
-
-    /// The computer `machine_id` was just paired with "Add it to your mesh" on.
-    pub(crate) fn join_mesh_after_pairing(&mut self, machine_id: &str, cx: &mut Context<Self>) {
-        let machine_id = machine_id.to_owned();
-        let name = crate::app::connect_computer_lifecycle::saved_machine_name(&machine_id);
-        cx.spawn(async move |this, cx| {
-            // Its server id comes with its first registration, moments after it connects.
-            for _ in 0..60 {
-                let found = this
-                    .update(cx, |app, _| {
-                        app.collect_pair_remote_targets()
-                            .into_iter()
-                            .find(|(server, target)| {
-                                target.machine_id == machine_id && !server.is_empty()
-                            })
-                    })
-                    .ok()
-                    .flatten();
-                if let Some((server, target)) = found {
-                    let executor = cx.background_executor().clone();
-                    let new = Candidate {
-                        server: server.clone(),
-                        name,
-                        target: None,
-                    };
-                    let wanted: Result<String, String> = async {
-                        let shown = look(&executor, false).await?;
-                        // Nobody was shown its switch here, so one that was removed or shut off
-                        // comes back with it off. A computer that is still in keeps its switch.
-                        let shut = times_removed(shown.mesh.as_deref(), &server) > 0
-                            || shown.status["blocked"]
-                                .as_array()
-                                .is_some_and(|all| all.iter().any(|b| b["serverId"] == *server));
-                        let change = Change::new(shown, &executor, false).await?;
-                        change.want(&new, NEW_MEMBER_ACCESS_ON && !shut).await
-                    }
-                    .await;
-                    let _ = this.update(cx, |app, cx| match wanted {
-                        Ok(_) => Self::finish_wanted_joins(vec![(server, target)], cx),
-                        // The pairing window is closed by now.
-                        Err(error) => {
-                            app.dispatch_gpui_workspace_action_toast(
-                                "warning",
-                                "Not in your mesh yet",
-                                &error,
-                                cx,
-                            );
-                            app.native_sidebar.checks.mesh.notice = error;
-                        }
-                    });
-                    return;
-                }
-                cx.background_executor().timer(Duration::from_secs(1)).await;
-            }
         })
         .detach();
     }

@@ -186,6 +186,14 @@ impl GhostexGpuiApp {
                 (false, false) => return,
             };
             finish(&this, run, saved_message, false, cx);
+            // Both come in with the others, as computers connected to this one do.
+            let _ = this.update(cx, |app, cx| {
+                for end in [a, b] {
+                    if let Some(target) = end.target {
+                        app.join_after_connecting(&target.machine_id, cx);
+                    }
+                }
+            });
         })
         .detach();
         #[cfg(ghostex_web)]
