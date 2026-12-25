@@ -218,6 +218,10 @@ pub(crate) struct FastGitProbeOutcome {
     pub(crate) probe: SessionGitProbe,
     #[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
     pub(crate) dirty_paths: Vec<String>,
+    /// Original observation time when this answer came from reusing a partial-walk (`!walked_all`)
+    /// shared worktree fact, so outer caches preserve its 10s expiry instead of re-stamping now.
+    #[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
+    pub(crate) reused_partial_observed_at: Option<Instant>,
 }
 
 /// Fast path for `probe_git_status_with`: reads `HEAD` and the default branch directly from
@@ -237,6 +241,7 @@ pub(crate) fn probe_git_status_fast_with(
         return probe_git_status_with(run).map(|probe| FastGitProbeOutcome {
             probe,
             dirty_paths: Vec::new(),
+            reused_partial_observed_at: None,
         });
     };
     let default_branch = match git_stamp::read_default_branch_fast(layout) {
@@ -245,6 +250,7 @@ pub(crate) fn probe_git_status_fast_with(
             return probe_git_status_with(run).map(|probe| FastGitProbeOutcome {
                 probe,
                 dirty_paths: Vec::new(),
+                reused_partial_observed_at: None,
             });
         }
     };
@@ -262,6 +268,7 @@ pub(crate) fn probe_git_status_fast_with(
                 deletions: 0,
             },
             dirty_paths: Vec::new(),
+            reused_partial_observed_at: None,
         });
     };
 
@@ -330,6 +337,7 @@ pub(crate) fn probe_git_status_fast_with(
                             deletions,
                         },
                         dirty_paths: fact.dirty_paths.clone(),
+                        reused_partial_observed_at: (!fact.walked_all).then_some(fact.observed_at),
                     });
                 }
             } else if fact.tracked_clean && fact.walked_all {
@@ -344,6 +352,7 @@ pub(crate) fn probe_git_status_fast_with(
                                 deletions,
                             },
                             dirty_paths: fact.dirty_paths.clone(),
+                            reused_partial_observed_at: None,
                         });
                     }
                     // Populate the commit-pair cache strictly from a commit-to-commit diff
@@ -371,6 +380,7 @@ pub(crate) fn probe_git_status_fast_with(
                             deletions: parsed.deletions,
                         },
                         dirty_paths: fact.dirty_paths.clone(),
+                        reused_partial_observed_at: None,
                     });
                 }
             }
@@ -409,6 +419,7 @@ pub(crate) fn probe_git_status_fast_with(
             deletions: parsed.deletions,
         },
         dirty_paths: parsed.paths,
+        reused_partial_observed_at: None,
     })
 }
 

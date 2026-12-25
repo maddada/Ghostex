@@ -10,11 +10,18 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::io::Read as _;
 use std::os::unix::fs::MetadataExt;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 /// How long a shared `/proc` process-table snapshot is reused across periodic callers.
 const SNAPSHOT_TTL: Duration = Duration::from_millis(1_750);
+/// How long `/proc/stat` `btime` is cached before refreshing (also refreshed immediately on any
+/// wall-clock drift exceeding `BOOT_TIME_CLOCK_DRIFT_TOLERANCE`).
+const BOOT_TIME_CACHE_TTL: Duration = Duration::from_secs(30);
+/// Maximum tolerated difference between `SystemTime` and monotonic `Instant` elapsed time before
+/// refreshing `btime` immediately (catches NTP steps, VM clock syncs, and suspend/resume).
+const BOOT_TIME_CLOCK_DRIFT_TOLERANCE: Duration = Duration::from_secs(1);
 
 /// Parsed fields from `/proc/<pid>/stat`.
 #[derive(Clone, Debug)]
@@ -99,21 +106,60 @@ fn join_cmdline_bytes(bytes: &[u8], sanitize_whitespace: bool) -> Option<String>
     }
 }
 
-/// Kernel boot time (`btime` in `/proc/stat`, seconds since UNIX epoch), cached once for the life
-/// of the OS. Never caches a transient read failure.
-pub(crate) fn boot_time_secs() -> Option<u64> {
-    static BOOT_TIME_SECS: OnceLock<u64> = OnceLock::new();
-    if let Some(&btime) = BOOT_TIME_SECS.get() {
-        return Some(btime);
+struct CachedBootTime {
+    btime: u64,
+    cached_at_mono: Instant,
+    cached_at_wall: SystemTime,
+}
+
+static BOOT_TIME_CACHE: Mutex<Option<CachedBootTime>> = Mutex::new(None);
+
+fn boot_time_cache_valid(cached: &CachedBootTime, now_mono: Instant, now_wall: SystemTime) -> bool {
+    let mono_elapsed = now_mono.saturating_duration_since(cached.cached_at_mono);
+    if mono_elapsed >= BOOT_TIME_CACHE_TTL {
+        return false;
     }
-    let btime = std::fs::read_to_string("/proc/stat")
-        .ok()?
-        .lines()
-        .find_map(|line| {
+    let Some(expected_wall) = cached.cached_at_wall.checked_add(mono_elapsed) else {
+        return false;
+    };
+    let drift = match now_wall.duration_since(expected_wall) {
+        Ok(ahead) => ahead,
+        Err(err) => err.duration(),
+    };
+    drift <= BOOT_TIME_CLOCK_DRIFT_TOLERANCE
+}
+
+/// Kernel boot time (`btime` in `/proc/stat`, seconds since UNIX epoch), cached briefly with
+/// wall-clock drift detection because Linux adjusts `btime` whenever `CLOCK_REALTIME` steps
+/// (NTP, VM sync, or suspend/resume). Never caches a transient read failure.
+pub(crate) fn boot_time_secs() -> Option<u64> {
+    let now_mono = Instant::now();
+    let now_wall = SystemTime::now();
+    let mut guard = BOOT_TIME_CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(cached) = guard
+        .as_ref()
+        .filter(|cached| boot_time_cache_valid(cached, now_mono, now_wall))
+    {
+        return Some(cached.btime);
+    }
+    let read_mono = Instant::now();
+    let read_wall = SystemTime::now();
+    let Some(btime) = std::fs::read_to_string("/proc/stat").ok().and_then(|text| {
+        text.lines().find_map(|line| {
             line.strip_prefix("btime ")
                 .and_then(|value| value.trim().parse::<u64>().ok())
-        })?;
-    let _ = BOOT_TIME_SECS.set(btime);
+        })
+    }) else {
+        *guard = None;
+        return None;
+    };
+    *guard = Some(CachedBootTime {
+        btime,
+        cached_at_mono: read_mono,
+        cached_at_wall: read_wall,
+    });
     Some(btime)
 }
 
@@ -182,6 +228,7 @@ struct CachedSnapshot {
 
 static SNAPSHOT_CACHE: OnceLock<Mutex<Option<CachedSnapshot>>> = OnceLock::new();
 static SNAPSHOT_REFRESH_LOCK: Mutex<()> = Mutex::new(());
+static INVALIDATION_GEN: AtomicU64 = AtomicU64::new(0);
 
 fn cache() -> &'static Mutex<Option<CachedSnapshot>> {
     SNAPSHOT_CACHE.get_or_init(|| Mutex::new(None))
@@ -189,6 +236,22 @@ fn cache() -> &'static Mutex<Option<CachedSnapshot>> {
 
 fn fresh_enough(captured_at: Instant, asked_at: Instant) -> bool {
     asked_at.saturating_duration_since(captured_at) < SNAPSHOT_TTL
+}
+
+fn capture_and_publish() -> Option<Arc<ProcSnapshot>> {
+    let generation = INVALIDATION_GEN.load(Ordering::Acquire);
+    let captured_at = Instant::now();
+    let snapshot = Arc::new(capture()?);
+    let mut guard = cache()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if INVALIDATION_GEN.load(Ordering::Acquire) == generation {
+        *guard = Some(CachedSnapshot {
+            captured_at,
+            snapshot: Arc::clone(&snapshot),
+        });
+    }
+    Some(snapshot)
 }
 
 fn capture() -> Option<ProcSnapshot> {
@@ -251,38 +314,25 @@ pub(crate) fn snapshot_cached() -> Option<Arc<ProcSnapshot>> {
         return Some(snapshot);
     }
 
-    let captured_at = Instant::now();
-    let snapshot = Arc::new(capture()?);
-    *cache()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(CachedSnapshot {
-        captured_at,
-        snapshot: Arc::clone(&snapshot),
-    });
-    Some(snapshot)
+    capture_and_publish()
 }
 
 /// Captures a guaranteed-fresh `/proc` snapshot (for liveness/exit-wait loops that must observe a
 /// just-exited process immediately) and updates the shared cache so concurrent periodic readers
-/// can reuse it.
+/// can reuse it (unless `invalidate()` ran concurrently while `capture()` was in flight).
 pub(crate) fn snapshot_fresh() -> Option<Arc<ProcSnapshot>> {
     let _refresh = SNAPSHOT_REFRESH_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let captured_at = Instant::now();
-    let snapshot = Arc::new(capture()?);
-    *cache()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(CachedSnapshot {
-        captured_at,
-        snapshot: Arc::clone(&snapshot),
-    });
-    Some(snapshot)
+    capture_and_publish()
 }
 
-/// Drops the shared `/proc` snapshot so the next periodic reader captures a fresh `/proc` scan.
+/// Drops the shared `/proc` snapshot and bumps `INVALIDATION_GEN` under the cache lock so any
+/// in-flight `capture()` cannot republish a pre-invalidation snapshot.
 pub(crate) fn invalidate() {
-    *cache()
+    let mut guard = cache()
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    INVALIDATION_GEN.fetch_add(1, Ordering::AcqRel);
+    *guard = None;
 }

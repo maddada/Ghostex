@@ -7,6 +7,23 @@ pub(super) fn user_processes() -> Vec<ProcessRow> {
     let Some(snapshot) = crate::proc_snapshot_linux::snapshot_cached() else {
         return Vec::new();
     };
+    collect_user_processes(&snapshot, uid)
+}
+
+/// Fresh `/proc` process walk bypassing the short-TTL cache, used before selecting a session for
+/// critical-pressure intervention so a newly spawned memory-heavy child cannot be omitted.
+pub(super) fn user_processes_fresh() -> Vec<ProcessRow> {
+    let uid = crate::proc_snapshot_linux::current_uid();
+    let Some(snapshot) = crate::proc_snapshot_linux::snapshot_fresh() else {
+        return Vec::new();
+    };
+    collect_user_processes(&snapshot, uid)
+}
+
+fn collect_user_processes(
+    snapshot: &crate::proc_snapshot_linux::ProcSnapshot,
+    uid: u32,
+) -> Vec<ProcessRow> {
     snapshot
         .entries()
         .values()

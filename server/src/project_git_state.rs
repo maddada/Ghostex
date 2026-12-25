@@ -45,6 +45,13 @@ const MULTI_REPO_READS_AT_ONCE: usize = 4;
 pub(super) enum CacheWatchPlan {
     WorktreeDefault,
     ExactPaths(Vec<String>),
+    /// Reused a partial-walk (`!walked_all`) shared worktree fact: preserve its original
+    /// `observed_at` and tight `PARTIAL_WORKTREE_FACT_MAX_AGE` expiry in the outer cache instead
+    /// of extending it to a 60–240s TTL.
+    ReusedPartialFact {
+        paths: Vec<String>,
+        observed_at: std::time::Instant,
+    },
     DoNotCache,
 }
 
@@ -1012,7 +1019,11 @@ async fn read_diff_stats(
                                 inv_gen,
                                 std::time::Duration::from_secs(60),
                             )
-                            .and_then(|fact| fact.head_diff_numstat)
+                            .and_then(|fact| {
+                                fact.head_diff_numstat.map(|stats| {
+                                    (stats, fact.walked_all, fact.dirty_paths, fact.observed_at)
+                                })
+                            })
                         } else {
                             None
                         };
@@ -1031,7 +1042,22 @@ async fn read_diff_stats(
     let Ok(precheck) = precheck else {
         return Ok((not_a_repo_diff_stats(), CacheWatchPlan::WorktreeDefault));
     };
-    if let Some((_, _, _, Some((additions, deletions, file_count)), _)) = &precheck {
+    if let Some((
+        _,
+        _,
+        _,
+        Some(((additions, deletions, file_count), walked_all, dirty_paths, observed_at)),
+        _,
+    )) = &precheck
+    {
+        let watch_plan = if *walked_all {
+            CacheWatchPlan::ExactPaths(dirty_paths.clone())
+        } else {
+            CacheWatchPlan::ReusedPartialFact {
+                paths: dirty_paths.clone(),
+                observed_at: *observed_at,
+            }
+        };
         return Ok((
             json!({
                 "diffStats": {
@@ -1042,7 +1068,7 @@ async fn read_diff_stats(
                 },
                 "isRepo": true,
             }),
-            CacheWatchPlan::WorktreeDefault,
+            watch_plan,
         ));
     }
 

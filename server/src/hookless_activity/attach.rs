@@ -17,8 +17,10 @@ use super::claude::{session_dirs, text, LiveRecord};
 const SCAN_EVERY: Duration = Duration::from_secs(2);
 /// Adaptive backoff intervals (in seconds) when the daemon hosts a job and an eligible
 /// non-channel terminal pane exists, but no `claude attach` client is found. Resets immediately
-/// when the hosted job set changes or a client appears.
-const EMPTY_SCAN_BACKOFF_SECS: &[u64] = &[2, 4, 8, 15, 30];
+/// when the hosted job set changes or a client appears. Capped well below `claude::FRESH_START`
+/// (20s) so newly launched `claude attach` clients are always discovered as fresh starts rather
+/// than baselines.
+const EMPTY_SCAN_BACKOFF_SECS: &[u64] = &[2, 4, 8, 10];
 /// Minimum interval between cached zmx/channel terminal-pane eligibility checks.
 const ELIGIBILITY_CHECK_EVERY: Duration = Duration::from_secs(5);
 /// Marks a record made up for an attach client, which is no new process on its conversation.

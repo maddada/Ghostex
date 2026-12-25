@@ -45,6 +45,10 @@ const OVERFLOW_WORKTREE_RECHECK_TTL: Duration = Duration::from_secs(5 * 60);
 /// the Git read). Covers 1-second filesystem timestamp granularity with margin.
 const NEW_PATH_QUIESCENCE_MARGIN: Duration = Duration::from_secs(2);
 
+/// Maximum lifetime of a shared partial-walk (`!walked_all`) worktree fact, enforced both on
+/// lookup and when outer stat-stamp caches store a reused partial answer.
+pub(crate) const PARTIAL_WORKTREE_FACT_MAX_AGE: Duration = Duration::from_secs(10);
+
 /// Standard build/dependency/cache directory names skipped during the bounded worktree walk so
 /// compiler/package-manager writes do not churn stamps on untouched source trees.
 const SKIPPED_WALK_DIRS: &[&str] = &[
@@ -149,6 +153,9 @@ pub(crate) struct WorktreeTrackedFact {
     pub walked_all: bool,
     pub paths_complete: bool,
     pub invalidation_gen: u64,
+    /// Monotonic pre-read sequence number preventing a delayed older read from replacing a newer
+    /// recorded fact.
+    pub read_seq: u64,
     pub head_oid: Option<String>,
     pub tracked_clean: bool,
     /// Exact `(additions, deletions, file_count)` from
@@ -164,6 +171,9 @@ pub(crate) struct WorktreeTrackedFact {
 pub(crate) struct PreReadStamp {
     pub stamp: RepoStamp,
     pub invalidation_gen: u64,
+    /// Monotonic sequence assigned when the pre-read stamp is captured so delayed older reads
+    /// cannot overwrite newer tracked facts.
+    pub read_seq: u64,
     pub watched_paths: Vec<String>,
     /// Wall-clock time captured immediately before the Git read, used to verify newly-discovered
     /// paths on partial-walk worktrees were quiescent before the read started.
@@ -873,6 +883,11 @@ pub(crate) fn capture_pre_read_stamp(layout: &RepoLayout) -> PreReadStamp {
     capture_pre_read_stamp_with_paths(layout, watched_paths)
 }
 
+fn next_read_seq() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
 /// Captures a pre-read stamp and invalidation generation using an explicit set of watched paths.
 pub(crate) fn capture_pre_read_stamp_with_paths(
     layout: &RepoLayout,
@@ -881,15 +896,21 @@ pub(crate) fn capture_pre_read_stamp_with_paths(
     // Preserve caller/MRU priority before truncating to `MAX_TRACKED_DIRTY_PATHS` so live dirty
     // paths ahead of older hints are never evicted by lexicographical sorting.
     let watched_paths = dedup_preserve_order(watched_paths, MAX_TRACKED_DIRTY_PATHS);
+    let read_seq = next_read_seq();
     let started_at = SystemTime::now();
     let invalidation_gen = invalidation_generation(layout);
     let stamp = compute_repo_stamp(layout, &watched_paths);
     PreReadStamp {
         stamp,
         invalidation_gen,
+        read_seq,
         watched_paths,
         started_at,
     }
+}
+
+fn path_is_directory(layout: &RepoLayout, rel: &str) -> bool {
+    std::fs::symlink_metadata(layout.worktree_root.join(rel)).is_ok_and(|meta| meta.is_dir())
 }
 
 fn metadata_quiescent_before(meta: &std::fs::Metadata, cutoff: SystemTime) -> bool {
@@ -966,9 +987,32 @@ pub(crate) fn validate_post_read_stamp(
         return None;
     }
     let Some(next_paths) = new_dirty_paths else {
+        if !pre.stamp.walked_all
+            && pre
+                .watched_paths
+                .iter()
+                .any(|path| path_is_directory(layout, path))
+        {
+            return None;
+        }
         return Some((pre.stamp, pre.watched_paths.clone()));
     };
     let next_paths = dedup_preserve_order(next_paths, MAX_TRACKED_DIRTY_PATHS);
+    // On partial-walk worktrees, statting a directory entry (such as a submodule gitlink) cannot
+    // detect submodule HEAD or nested file changes, so reject directory paths even when already
+    // present in `pre.watched_paths` or remembered hints.
+    if !pre.stamp.walked_all
+        && next_paths
+            .iter()
+            .any(|path| path_is_directory(layout, path))
+    {
+        let non_dir_paths: Vec<String> = next_paths
+            .into_iter()
+            .filter(|path| !path_is_directory(layout, path))
+            .collect();
+        remember_dirty_path_hints(&layout.worktree_root, non_dir_paths);
+        return None;
+    }
     let pre_set: HashSet<&str> = pre.watched_paths.iter().map(String::as_str).collect();
     if next_paths.len() == pre.watched_paths.len()
         && next_paths
@@ -1153,7 +1197,14 @@ fn dirty_path_hints() -> &'static Mutex<HashMap<PathBuf, Vec<String>>> {
 /// `session_git_status` (`diff <merge-base>`) watches the branch's committed files, so clearing on
 /// empty would thrash both caches on every poll.
 pub(crate) fn remember_dirty_path_hints(worktree_root: &Path, paths: Vec<String>) {
-    let fresh = dedup_preserve_order(paths, MAX_TRACKED_DIRTY_PATHS);
+    // Never remember directory entries (submodule gitlinks) as watched dirty-path hints: statting
+    // a submodule directory inode does not observe submodule HEAD or nested file changes.
+    let fresh: Vec<String> = dedup_preserve_order(paths, MAX_TRACKED_DIRTY_PATHS)
+        .into_iter()
+        .filter(|rel| {
+            !std::fs::symlink_metadata(worktree_root.join(rel)).is_ok_and(|meta| meta.is_dir())
+        })
+        .collect();
     if fresh.is_empty() {
         return;
     }
@@ -1202,27 +1253,46 @@ pub(crate) fn record_worktree_tracked_fact(
     head_diff_numstat: Option<(i64, i64, i64)>,
     dirty_paths: Vec<String>,
 ) {
+    let evict_if_not_newer = || {
+        if let Ok(mut cache) = worktree_facts().lock() {
+            if cache
+                .get(&layout.worktree_root)
+                .is_some_and(|existing| existing.read_seq <= pre.read_seq)
+            {
+                cache.remove(&layout.worktree_root);
+            }
+        }
+    };
     let Some((validated_stamp, validated_paths)) =
         validate_post_read_stamp(layout, pre, Some(dirty_paths))
     else {
-        if let Ok(mut cache) = worktree_facts().lock() {
-            cache.remove(&layout.worktree_root);
-        }
+        evict_if_not_newer();
         return;
     };
+    // Reject submodule gitlink / directory paths for all watched paths (including remembered hints)
+    // before sharing a fact because statting the gitlink directory misses submodule HEAD moves.
+    let has_dir_path = validated_paths
+        .iter()
+        .any(|path| path_is_directory(layout, path));
     #[cfg(any(windows, target_os = "macos"))]
-    let can_share = validated_stamp.walked_all && paths_complete;
+    let can_share = validated_stamp.walked_all && paths_complete && !has_dir_path;
     #[cfg(not(any(windows, target_os = "macos")))]
-    let can_share = paths_complete;
+    let can_share = paths_complete && !has_dir_path;
     if !can_share {
-        if let Ok(mut cache) = worktree_facts().lock() {
-            cache.remove(&layout.worktree_root);
-        }
+        evict_if_not_newer();
         return;
     }
     let Ok(mut cache) = worktree_facts().lock() else {
         return;
     };
+    // Enforce monotonic read ordering under the lock so a delayed older read can never replace a
+    // newer tracked fact.
+    if cache
+        .get(&layout.worktree_root)
+        .is_some_and(|existing| existing.read_seq >= pre.read_seq)
+    {
+        return;
+    }
     if cache.len() >= MAX_FACT_CACHE_ENTRIES && !cache.contains_key(&layout.worktree_root) {
         let cutoff = Duration::from_secs(10 * 60);
         cache.retain(|_, fact| fact.observed_at.elapsed() < cutoff);
@@ -1237,6 +1307,7 @@ pub(crate) fn record_worktree_tracked_fact(
             walked_all: validated_stamp.walked_all,
             paths_complete: true,
             invalidation_gen: pre.invalidation_gen,
+            read_seq: pre.read_seq,
             head_oid,
             tracked_clean,
             head_diff_numstat,
@@ -1248,9 +1319,9 @@ pub(crate) fn record_worktree_tracked_fact(
 
 /// Looks up a previously recorded tracked fact for `layout`, verifying `invalidation_gen`,
 /// freshness (`max_age`), and that the current worktree stamp matches. On macOS/Windows requires
-/// `walked_all`; on Linux allows verified partial-walk facts capped tightly at 10s (even on idle
-/// worktrees) so concurrent polls share `diff --numstat` results without waking from long backoff
-/// onto a stale clean fact.
+/// `walked_all`; on Linux allows verified partial-walk facts capped tightly at
+/// `PARTIAL_WORKTREE_FACT_MAX_AGE` (10s, even on idle worktrees) so concurrent polls share
+/// `diff --numstat` results without waking from long backoff onto a stale clean fact.
 pub(crate) fn lookup_worktree_tracked_fact(
     layout: &RepoLayout,
     invalidation_gen: u64,
@@ -1272,7 +1343,7 @@ pub(crate) fn lookup_worktree_tracked_fact(
         return None;
     }
     let effective_max_age = if !fact.walked_all {
-        max_age.min(Duration::from_secs(10))
+        max_age.min(PARTIAL_WORKTREE_FACT_MAX_AGE)
     } else {
         max_age
     };
