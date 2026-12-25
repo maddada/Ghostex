@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **Files and Changes in Ghostex Flow follow the chat you are in.** They showed the project selected in Ghostex Classic's sidebar. The Project Board and Automate follow it too.
+- **New pane in Ghostex Flow always opens a new pane.** After you quit and opened Ghostex again, it could go to an empty pane you still had, and of two panes with the same view only one came back.
 - **The pink dot goes when you answer from the Inbox or Catch up.** On a chat you had open before, it stayed until you opened that chat again.
 - **"After your approval" work starts only on a clear yes.** After No, Skip, "Not yet" or a yes with a condition, a coordinator's work now waits on one quiet Inbox card, **Work waits for your yes**. Press **Start** there when you want it. Other answers, like picking a colour or pressing Done, start nothing.
 - **When Claude is busy, Ghostex tries again within seconds.** Native chats often waited 5 or 10 minutes and showed no countdown. The card now always says when the next try comes.
