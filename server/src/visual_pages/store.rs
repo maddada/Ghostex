@@ -241,21 +241,35 @@ pub(super) fn write_moved_page(
     mut record: serde_json::Value,
     html: &str,
 ) -> std::io::Result<()> {
-    let _guard = RECORD_WRITE_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let dir = visual_pages_dir(gxserver_state_dir);
-    fs::create_dir_all(&dir)?;
-    let html_path = dir.join(format!("{id}.html"));
-    fs::write(&html_path, html)?;
-    if let Some((len, secs, nanos)) = html_fingerprint(&html_path) {
-        let parsed_questions = super::questions::parse_questions(html);
-        record["indexedQuestionTags"] = json!(super::questions::tags_of(&parsed_questions));
-        record["indexedHtmlLen"] = json!(len);
-        record["indexedHtmlMtimeSecs"] = json!(secs);
-        record["indexedHtmlMtimeNanos"] = json!(nanos);
+    let change_request_ms = record
+        .get("changeRequest")
+        .and_then(serde_json::Value::as_object)
+        .map(|cr| {
+            cr.get("requestedAtMs")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(0)
+        });
+    {
+        let _guard = RECORD_WRITE_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let dir = visual_pages_dir(gxserver_state_dir);
+        fs::create_dir_all(&dir)?;
+        let html_path = dir.join(format!("{id}.html"));
+        fs::write(&html_path, html)?;
+        if let Some((len, secs, nanos)) = html_fingerprint(&html_path) {
+            let parsed_questions = super::questions::parse_questions(html);
+            record["indexedQuestionTags"] = json!(super::questions::tags_of(&parsed_questions));
+            record["indexedHtmlLen"] = json!(len);
+            record["indexedHtmlMtimeSecs"] = json!(secs);
+            record["indexedHtmlMtimeNanos"] = json!(nanos);
+        }
+        write_record(gxserver_state_dir, id, &record)?;
     }
-    write_record(gxserver_state_dir, id, &record)
+    if let Some(req_ms) = change_request_ms {
+        super::user_actions::note_active_change_request(gxserver_state_dir, id, req_ms);
+    }
+    Ok(())
 }
 
 /// Exact file fingerprint (`len`, modification time seconds + subsec nanos) tying
@@ -565,6 +579,17 @@ pub(super) fn read_record_shared(
         RecordRead::Found(record) => Some(record),
         RecordRead::Missing | RecordRead::ReadFailed => None,
     }
+}
+
+/// A record read without the shared cache, for a pass over every page: the cache holds fewer
+/// records than there are pages, so such a pass would push out the ones chats are showing.
+pub(super) fn read_record_uncached(
+    gxserver_state_dir: &Path,
+    id: &str,
+) -> Option<Arc<serde_json::Value>> {
+    let bytes = fs::read(record_path(gxserver_state_dir, id)).ok()?;
+    let record = serde_json::from_slice(&bytes).ok()?;
+    Some(with_moved_owner(Arc::new(record)))
 }
 
 pub(super) fn read_record(gxserver_state_dir: &Path, id: &str) -> Option<serde_json::Value> {

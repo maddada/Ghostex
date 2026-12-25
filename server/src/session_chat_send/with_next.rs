@@ -421,7 +421,22 @@ pub(crate) fn take_held_with_next(
     };
     let _lock = lock();
     let held = read_held(&db, project_id, session_id);
-    if held.is_empty() || write_held(&db, project_id, session_id, &[]).is_err() {
+    if held.is_empty() {
+        return Vec::new();
+    }
+    let request_ids: Vec<&str> = held
+        .iter()
+        .filter_map(|note| note["sendRequestId"].as_str())
+        .collect();
+    if !request_ids.is_empty() {
+        crate::agent_message_deliveries::note_released_with_next(
+            &db,
+            project_id,
+            session_id,
+            &request_ids,
+        );
+    }
+    if write_held(&db, project_id, session_id, &[]).is_err() {
         return Vec::new();
     }
     held.into_iter()
@@ -804,6 +819,7 @@ fn settle_card(
             recipient: recipient.clone(),
             needles: Vec::new(),
             sent_at_ms: 0,
+            updated_at_ms: 0,
         },
         crate::agent_message_deliveries::DELIVERY_FAILED,
         Some(failure),

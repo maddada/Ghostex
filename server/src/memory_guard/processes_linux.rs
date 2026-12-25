@@ -1,35 +1,45 @@
-//! This user's processes on Linux, read from `/proc`.
+//! This user's processes on Linux, read from `/proc` via the shared short-TTL process snapshot.
 
 use super::processes::ProcessRow;
 
 pub(super) fn user_processes() -> Vec<ProcessRow> {
-    let uid = unsafe { libc::getuid() };
-    let Ok(entries) = std::fs::read_dir("/proc") else {
+    let uid = crate::proc_snapshot_linux::current_uid();
+    let Some(snapshot) = crate::proc_snapshot_linux::snapshot_cached() else {
         return Vec::new();
     };
-    entries
+    collect_user_processes(&snapshot, uid)
+}
+
+/// Fresh `/proc` process walk bypassing the short-TTL cache, used before selecting a session for
+/// critical-pressure intervention so a newly spawned memory-heavy child cannot be omitted.
+pub(super) fn user_processes_fresh() -> Vec<ProcessRow> {
+    let uid = crate::proc_snapshot_linux::current_uid();
+    let Some(snapshot) = crate::proc_snapshot_linux::snapshot_fresh() else {
+        return Vec::new();
+    };
+    collect_user_processes(&snapshot, uid)
+}
+
+fn collect_user_processes(
+    snapshot: &crate::proc_snapshot_linux::ProcSnapshot,
+    uid: u32,
+) -> Vec<ProcessRow> {
+    snapshot
+        .entries()
+        .values()
         .filter_map(|entry| {
-            let pid: u32 = entry.ok()?.file_name().to_str()?.parse().ok()?;
-            if pid <= 1 || owner(pid)? != uid {
+            if entry.pid <= 1 || entry.uid != Some(uid) {
                 return None;
             }
-            let (ppid, start) = stat_fields(pid)?;
-            let command = std::fs::read(format!("/proc/{pid}/cmdline"))
-                .map(|bytes| {
-                    bytes
-                        .split(|byte| *byte == 0)
-                        .filter(|part| !part.is_empty())
-                        .map(|part| String::from_utf8_lossy(part).into_owned())
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                })
-                .unwrap_or_default();
+            let ppid = u32::try_from(entry.stat.ppid).ok()?;
+            let start = entry.stat.start_ticks?;
+            let command = snapshot.command_line_joined(entry.pid).unwrap_or_default();
             // Only a process init (or a subreaper) adopted can have left its session's tree.
             let session_tag = (ppid == 1)
-                .then(|| environment_value(pid, "ZMX_SESSION"))
+                .then(|| environment_value(entry.pid, "ZMX_SESSION"))
                 .flatten();
             Some(ProcessRow {
-                pid,
+                pid: entry.pid,
                 ppid,
                 start,
                 command,
@@ -87,30 +97,10 @@ pub(super) fn resident_bytes(pid: u32) -> Option<u64> {
     Some(pages * u64::try_from(page).ok()?)
 }
 
-/// When `pid` started, in clock ticks since boot (field 22 of `/proc/<pid>/stat`).
+/// When `pid` started, in clock ticks since boot (field 22 of `/proc/<pid>/stat`), always read
+/// live from `/proc` so PID-reuse checks before signalling never trust a cached snapshot.
 pub(super) fn start_time(pid: u32) -> Option<u64> {
-    stat_fields(pid).map(|(_, start)| start)
-}
-
-fn owner(pid: u32) -> Option<u32> {
-    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
-    status
-        .lines()
-        .find_map(|line| line.strip_prefix("Uid:"))?
-        .split_whitespace()
-        .next()?
-        .parse()
-        .ok()
-}
-
-/// (ppid, start time) from `/proc/<pid>/stat`, read after the command name, which may hold spaces
-/// and parentheses.
-fn stat_fields(pid: u32) -> Option<(u32, u64)> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    let rest = &stat[stat.rfind(')')? + 2..];
-    let fields = rest.split_whitespace().collect::<Vec<_>>();
-    // `rest` starts at field 3 (state): ppid is field 4, starttime field 22.
-    Some((fields.get(1)?.parse().ok()?, fields.get(19)?.parse().ok()?))
+    crate::proc_snapshot_linux::read_proc_stat(pid)?.start_ticks
 }
 
 fn environment_value(pid: u32, name: &str) -> Option<String> {

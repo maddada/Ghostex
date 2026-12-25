@@ -709,6 +709,13 @@ pub fn handle_session_chat_queue_endpoint(
                     draft_before_queue.as_ref(),
                 )?;
             }
+            // The words have left the chat box, so the draft's row takes its name from here.
+            crate::agents::note_first_message_words(
+                &DomainRepository::new(&transaction, server_id),
+                &project_id,
+                &session_id,
+                &text,
+            )?;
             let snapshot = read_snapshot(&transaction, &project_id, &session_id)?;
             let mut value = snapshot_value(&snapshot);
             let enriched = snapshot
@@ -1024,6 +1031,7 @@ impl ClaimedDelivery {
             self.session_id.as_str(),
             self.prompt_id.as_str(),
         );
+        let normalized_text = crate::coordinators::normalize_delivery_text(&text);
         let outcome = deliver_once(
             paths,
             server_id,
@@ -1092,6 +1100,12 @@ impl ClaimedDelivery {
                             params![prompt_id, project_id, session_id],
                         )
                         .map_err(sql_error)?;
+                        crate::agent_message_deliveries::note_released_queued_prompt(
+                            db,
+                            project_id,
+                            session_id,
+                            &normalized_text,
+                        );
                         None
                     }
                     Err(error) => {

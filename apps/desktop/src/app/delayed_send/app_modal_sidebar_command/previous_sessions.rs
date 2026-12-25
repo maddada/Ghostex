@@ -56,12 +56,8 @@ impl GhostexGpuiApp {
                     .and_then(serde_json::Value::as_str)
                     .map(str::to_string)
                 {
-                    let chat_search_query = command
-                        .get("chatSearchQuery")
-                        .and_then(serde_json::Value::as_str)
-                        .map(str::trim)
-                        .filter(|query| !query.is_empty())
-                        .map(str::to_string);
+                    let chat_search_query =
+                        crate::app::session_chat_surfaces::ChatSearchJump::from_command(command);
                     let text = |key: &str| {
                         let text = command.get(key)?.as_str()?.trim();
                         (!text.is_empty()).then(|| text.to_string())
@@ -130,7 +126,7 @@ impl GhostexGpuiApp {
         &mut self,
         history_id: String,
         named: Option<(String, Option<String>)>,
-        chat_search_query: Option<String>,
+        chat_search_query: Option<crate::app::session_chat_surfaces::ChatSearchJump>,
         undone: bool,
         cx: &mut gpui::Context<Self>,
     ) {

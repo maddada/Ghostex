@@ -148,6 +148,8 @@ pub(crate) fn project_groups(
             key: heading.clone(),
             heading,
             separated: false,
+            more: 0,
+            more_tab: "",
             rows: projects
                 .into_iter()
                 .map(|project| {

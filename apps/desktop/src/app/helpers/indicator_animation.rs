@@ -79,6 +79,9 @@ enum FrameSchedule {
 }
 
 fn request_indicator_frame_mode(schedule: FrameSchedule, window: &mut Window, cx: &mut App) {
+    if !window.is_window_active() {
+        return;
+    }
     let view = window.current_view();
     if ANIMATION_ONLY_VIEWS.with_borrow(|views| views.contains(&view)) {
         request_animation_only_frame(view, schedule, window, cx);
@@ -144,7 +147,15 @@ fn request_animation_only_frame(
             // A sooner frame took this one's place.
             return;
         }
-        let scheduled = handle.update(cx, |_, window, _| draw_view_next_frame(view, due, window));
+        let scheduled = handle.update(cx, |_, window, _| {
+            if window.is_window_active() {
+                draw_view_next_frame(view, due, window);
+            } else {
+                FRAME_TICKS_PENDING.with_borrow_mut(|pending| {
+                    pending.remove(&view);
+                });
+            }
+        });
         if scheduled.is_err() {
             FRAME_TICKS_PENDING.with_borrow_mut(|pending| {
                 pending.remove(&view);
@@ -162,6 +173,9 @@ fn draw_view_next_frame(view: EntityId, due: Instant, window: &mut Window) {
         FRAME_TICKS_PENDING.with_borrow_mut(|pending| {
             pending.remove(&view);
         });
+        if !window.is_window_active() {
+            return;
+        }
         LAST_VIEW_FRAMES.with_borrow_mut(|last| {
             last.insert(view, due);
         });
@@ -219,7 +233,10 @@ fn request_timer_frame(view: EntityId, schedule: FrameSchedule, window: &mut Win
         LAST_WINDOW_FRAMES.with_borrow_mut(|last| {
             last.insert(window_id, due);
         });
-        let _ = handle.update(cx, |_, _, cx| {
+        let _ = handle.update(cx, |_, window, cx| {
+            if !window.is_window_active() {
+                return;
+            }
             for view in views {
                 cx.notify(view);
             }
@@ -234,8 +251,12 @@ pub(crate) struct ThrottledAnimation<E> {
     period: Duration,
     frame_interval: Duration,
     keep_phase: bool,
+    start_override: Option<Instant>,
+    max_cycles: Option<u32>,
+    pause_before: Option<f32>,
     pause_after: Option<f32>,
     last_progress: f32,
+    finished: bool,
     element: Option<E>,
     animator: Box<dyn Fn(E, f32) -> E + 'static>,
 }
@@ -257,8 +278,12 @@ pub(crate) trait ThrottledAnimationExt: Sized {
             period,
             frame_interval: INDICATOR_FRAME_INTERVAL,
             keep_phase: false,
+            start_override: None,
+            max_cycles: None,
+            pause_before: None,
             pause_after: None,
             last_progress: 0.0,
+            finished: false,
             element: Some(self),
             animator: Box::new(animator),
         }
@@ -281,6 +306,28 @@ impl<E> ThrottledAnimation<E> {
     /// the chat and back (native_chat/indicator_overlay.rs), and each move is a new element.
     pub(crate) fn keep_phase(mut self) -> Self {
         self.keep_phase = true;
+        self
+    }
+
+    /// Anchors this animation's start time to `start` instead of mounting time, so finite
+    /// animations keep their elapsed progress across unmounts or overlay lifts.
+    pub(crate) fn start_at(mut self, start: Instant) -> Self {
+        self.start_override = Some(start);
+        self
+    }
+
+    /// Caps this animation to `cycles` repetitions, after which it renders at progress `1.0` and
+    /// stops scheduling frames.
+    pub(crate) fn max_cycles(mut self, cycles: u32) -> Self {
+        self.max_cycles = Some(cycles);
+        self
+    }
+
+    /// Progress threshold in `0.0..1.0` before which the animation holds a still frame, so
+    /// `prepaint` schedules the next frame at `threshold` instead of ticking through identical
+    /// frames.
+    pub(crate) fn pause_before(mut self, threshold: f32) -> Self {
+        self.pause_before = Some(threshold);
         self
     }
 
@@ -342,24 +389,53 @@ impl<E: IntoElement + 'static> Element for ThrottledAnimation<E> {
             |state: Option<ThrottledAnimationState>, window| {
                 let state = match state {
                     Some(state) => state,
-                    None if self.keep_phase => ThrottledAnimationState {
-                        start: kept_phase_start(&self.id),
-                    },
                     None => ThrottledAnimationState {
-                        start: Instant::now(),
+                        start: self.start_override.unwrap_or_else(|| {
+                            if self.keep_phase {
+                                kept_phase_start(&self.id)
+                            } else {
+                                Instant::now()
+                            }
+                        }),
                     },
                 };
                 if self.keep_phase {
                     // For the element that takes this one's place.
                     note_kept_phase(&self.id, state.start);
                 }
-                let reduce_motion = cx.reduce_motion();
-                let progress = if reduce_motion {
-                    0.0
+                let paused = cx.reduce_motion() || !window.is_window_active();
+                let period_secs = self.period.as_secs_f32();
+                let (progress, finished) = if let Some(max_cycles) = self.max_cycles {
+                    let elapsed_cycles = if period_secs > 0.0 {
+                        state.start.elapsed().as_secs_f32() / period_secs
+                    } else {
+                        max_cycles as f32
+                    };
+                    if elapsed_cycles >= max_cycles as f32 {
+                        (1.0, true)
+                    } else if paused {
+                        (0.0, false)
+                    } else {
+                        let cycle_ix = elapsed_cycles.floor() as u32;
+                        let progress = elapsed_cycles.fract();
+                        let done_in_tail = cycle_ix + 1 >= max_cycles
+                            && self
+                                .pause_after
+                                .is_some_and(|threshold| progress >= threshold);
+                        (progress, done_in_tail)
+                    }
+                } else if paused {
+                    (0.0, false)
+                } else if period_secs > 0.0 {
+                    (
+                        (state.start.elapsed().as_secs_f32() / period_secs).fract(),
+                        false,
+                    )
                 } else {
-                    (state.start.elapsed().as_secs_f32() / self.period.as_secs_f32()).fract()
+                    (0.0, false)
                 };
                 self.last_progress = progress;
+                self.finished = finished;
                 let element = self
                     .element
                     .take()
@@ -388,7 +464,24 @@ impl<E: IntoElement + 'static> Element for ThrottledAnimation<E> {
         cx: &mut App,
     ) -> Self::PrepaintState {
         element.prepaint(window, cx);
-        if !cx.reduce_motion() && bounds.intersects(&window.content_mask().bounds) {
+        if !self.finished
+            && !cx.reduce_motion()
+            && window.is_window_active()
+            && bounds.intersects(&window.content_mask().bounds)
+        {
+            if let Some(threshold) = self.pause_before
+                && self.last_progress < threshold
+            {
+                let remaining =
+                    (threshold - self.last_progress).max(0.0) * self.period.as_secs_f32();
+                // Add 2ms so timer jitter lands cleanly past the pause instead of re-entering it
+                // for one extra frame.
+                let wait = Duration::from_secs_f32(remaining) + Duration::from_millis(2);
+                if wait > self.frame_interval {
+                    request_indicator_frame_after(wait, window, cx);
+                    return;
+                }
+            }
             if let Some(threshold) = self.pause_after
                 && self.last_progress >= threshold
             {
