@@ -4841,7 +4841,12 @@ Copilot and Antigravity accounts. Its tabs are **Overview**, **Rules** (which
 account new chats start on, and what happens at a limit), **Privacy**, **Tools**
 (Claude Swap, Codex Swap and other sign-ins) and **Hubs** (CLIProxyAPI hubs). The Overview lists each agent's accounts with which one new chats start on,
 and each account shows its 5-hour and weekly usage with reset times, or "Sign in
-needed" with **Reconnect** when its login stopped working; usage-only accounts
+needed" with **Reconnect** when its login stopped working. A Claude sign-in ends
+on a fixed day, about a month after it was made, however much you use it: its row
+says when ("Sign-in ends 21 Jan"), and in the last week it offers **Sign in
+again** and one notification reminds you, so chats don't stop (`ghostex accounts`
+shows the day too; an account signed in with an older Claude Code shows no day
+until its next sign-in). Usage-only accounts
 sit under Usage only. Turned-off accounts (Paused) sit at the bottom.
 **Add account** is a two-step wizard: pick the agent from its tiles (Claude and
 Codex for chats; Cursor, Antigravity, Grok Build and Copilot for usage), press
@@ -10186,7 +10191,10 @@ choice in a new chat's setup bar shows once you've connected a provider
 - **Agent logins for boxes**: Settings > Cloud Boxes. Allow on Cloud Boxes for
   a Claude account approves a one-year box token once in your browser, so
   Claude on this computer stays signed in (claude.ai connectors and Remote
-  Control don't work on a box). A Codex account is allowed as it is: each box
+  Control don't work on a box). The row shows the day the token ends, and one
+  notification reminds you a week before. **Remove** makes boxes stop using it,
+  but the token still works at Claude until you delete it there: Remove offers
+  **Open Claude**, where the trash icon beside the token ends it. A Codex account is allowed as it is: each box
   gets a fresh copy of its login and sends refreshed sign-ins back. Logins and
   the secrets you send wait on the box in a private folder that only the box's
   user can read and that no snapshot saves; this works on Instabox too, whose
