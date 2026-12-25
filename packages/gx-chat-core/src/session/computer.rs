@@ -206,7 +206,7 @@ pub fn held_as_pending(state: &ChatState) -> Vec<PendingSend> {
                 wait_reason: Some(if held.sending {
                     format!("Sending to {name}\u{2026}")
                 } else {
-                    format!("Will send when {name} is back")
+                    format!("Sends when {name} is back.")
                 }),
             }),
             text: held.text.clone(),

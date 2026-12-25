@@ -153,7 +153,7 @@ impl SessionChatQueueRuntime {
                 &stuck.text,
                 &stuck.screen,
             );
-            (self.stuck_notifier)(&project_id, &session_id, &stuck.body);
+            (self.stuck_notifier)(&project_id, &session_id, &stuck.body, &stuck.visible);
         }
         for (project_id, session_id, prompt_id, reason) in blocked {
             if let Ok(snapshot) = fail_session_chat_queued_prompt(
@@ -472,13 +472,27 @@ impl SessionChatQueueRuntime {
         noted.changed |= crate::session_chat_queue::set_queue_wait_reason(
             prompt_id,
             Some(crate::session_chat_queue::QueueWait {
-                text: text.clone(),
+                text: if not_running {
+                    format!("The agent has been stopped for {minutes} minutes. Use Full Reload or Sleep and Wake to send this.")
+                } else {
+                    format!("The agent’s input box has been hidden for {minutes} minutes. Clear what’s in the way in Terminal view so Ghostex can send this.")
+                },
                 label: label.to_string(),
                 send_now: false,
             }),
         );
         if report {
-            noted.stuck = Some(StuckReport { body, text, screen });
+            let visible = if not_running {
+                format!("A message has waited {minutes} minutes for the agent to restart. Use Full Reload or Sleep and Wake.")
+            } else {
+                format!("A message has waited {minutes} minutes for the agent’s input box. Clear what’s in the way in Terminal view.")
+            };
+            noted.stuck = Some(StuckReport {
+                body,
+                visible,
+                text,
+                screen,
+            });
         }
         noted
     }

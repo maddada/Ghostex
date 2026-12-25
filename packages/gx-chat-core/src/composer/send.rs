@@ -1020,7 +1020,7 @@ pub fn held_echo(state: &ChatState) -> Option<(String, String)> {
     }
     let pending_id = submission.pending_id.clone()?;
     let words = crate::composer::document::send_hold(state)
-        .unwrap_or_else(|| "Waiting for the agent to take messages again.".to_string());
+        .unwrap_or_else(|| "Sends when the agent is ready.".to_string());
     Some((pending_id, words))
 }
 
@@ -1221,7 +1221,7 @@ pub fn settle_request(
             // A failure time can fix goes again by itself, and one it cannot fix leaves the
             // message in the chat saying so (`composer/delivery.rs`). Only what neither covers (a
             // compact, a handoff, a Side chat) still gives its text back to the chat box.
-            if crate::composer::delivery::retry_later(state, context, message, code.as_deref()) {
+            if crate::composer::delivery::retry_later(state, context, code.as_deref()) {
                 // Nothing to do until its timer fires.
             } else if crate::composer::delivery::keep_unsent(
                 state,
