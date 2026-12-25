@@ -3,15 +3,17 @@
 //! isn't in with the others, once for each computer, and never brings one in without its click
 //! (CDXC:RemotePairing 2026-12-25 DECISION in mesh.rs).
 use super::mesh::{
-    Candidate, Change, Operation, Shown, Target, approve_there, call, group_of, has_others, look,
+    Came, Candidate, Change, Operation, Shown, approve_there, call, group_of, has_others, look,
     too_old_there,
 };
 use super::mesh_card::names;
 use super::mesh_join::Joined;
+use super::mesh_saved::{DIFFERENT, Others, Saved, TOOK_OUT, connected_here, each_once, remember};
 use super::*;
 use crate::app::model::GpuiAppModalKind;
 use crate::app::owner_security::OwnAsk;
-use crate::app::owner_security::mesh_sign::Wanted;
+use crate::app::owner_security::mesh_sign::{Wanted, change_mesh_note};
+use crate::app::owner_security::re_added;
 use crate::app::window::{
     GpuiMainComputerModalWindow, MAIN_COMPUTER_MODAL_INITIAL_HEIGHT, MAIN_COMPUTER_MODAL_WIDTH,
     MainComputerCommand, MainComputerRow, MainComputerState,
@@ -24,11 +26,20 @@ use std::{
 /// Computers connect one after the other when Ghostex starts: the card waits for the last one.
 const SETTLES_IN: Duration = Duration::from_secs(12);
 /// A computer that was connected just now is still being brought in.
-const BRINGS_IN_WITHIN: Duration = Duration::from_secs(90);
-/// How often the card looks again while another dialog is up or another app is in front.
+pub(super) const BRINGS_IN_WITHIN: Duration = Duration::from_secs(90);
+/// How often the card looks again whether a computer that was just connected is in.
 const WAITS: Duration = Duration::from_secs(15);
+/// How often it looks again while another dialog is up, another app is in front or somebody types.
+const WAITS_FOR_QUIET: Duration = Duration::from_secs(3);
+/// How long nobody pressed a key before the card opens by itself: it takes the keyboard.
+const QUIET_FOR: Duration = Duration::from_secs(30);
 /// How often the open card looks whether another computer's Approve was pressed.
 const LOOKS_FOR_APPROVE: Duration = Duration::from_secs(2);
+
+const VIEWED: &str =
+    "Someone is using this computer’s screen from another device. Stop sharing it, then connect.";
+const NOT_IN: &str = "Not connected. Try again.";
+const ALL_YOURS: &str = "Connect only if all of these are yours.";
 
 /// The card's state for this run of the app.
 #[derive(Default)]
@@ -39,6 +50,8 @@ pub(crate) struct MainCard {
     connecting: HashMap<String, Instant>,
     /// Connected computers the last look had nothing to ask about, so a renewal reads nothing.
     looked: Vec<String>,
+    /// Something the user started has to be asked, so the card opens whatever it showed before.
+    due: bool,
     /// What the open card shows, and its computers to bring in.
     open: Option<Found>,
 }
@@ -50,28 +63,35 @@ impl MainCard {
         self.looked.clear();
     }
 
+    /// How long ago this run connected `machine`, if it did.
+    pub(super) fn connected_for(&self, machine: &str) -> Option<Duration> {
+        self.connecting.get(machine).map(Instant::elapsed)
+    }
+
     pub(crate) fn is_new(&self, machine: &str) -> bool {
-        self.connecting
-            .get(machine)
-            .is_some_and(|at| at.elapsed() < Duration::from_secs(10 * 60))
+        self.connected_for(machine)
+            .is_some_and(|since| since < Duration::from_secs(10 * 60))
     }
 }
 
-/// A computer saved in this app.
+/// A computer on the card that isn't in yet.
 #[derive(Clone)]
-struct Saved {
-    server: String,
-    name: String,
-    laptop: Option<bool>,
-    target: Target,
-    fresh: bool,
+struct Join {
+    new: Candidate,
+    /// Its row says that it comes over from a group of its own.
+    moves: bool,
+    /// Whether its Agent access starts on.
+    on: bool,
 }
 
 #[derive(Clone)]
 struct Found {
     state: MainComputerState,
-    /// Those the button brings in.
-    joins: Vec<Candidate>,
+    joins: Vec<Join>,
+    /// The ones ticked at the last click, by server id.
+    ticked: Vec<String>,
+    /// The group as the card shows it, until a click signed something.
+    version: Option<Option<[u8; 32]>>,
     /// Some of them were never on the card, and this computer is the one to bring them in.
     news: bool,
     /// One was connected a moment ago, so it may be on its way in.
@@ -84,7 +104,28 @@ struct Found {
     clicks: u32,
 }
 
-fn is_laptop(machine: &str) -> Option<bool> {
+impl Found {
+    /// Those the last click brings in.
+    fn coming(&self) -> impl Iterator<Item = &Join> {
+        let ticked = |join: &&Join| self.ticked.contains(&join.new.server);
+        self.joins.iter().filter(ticked)
+    }
+}
+
+fn version(shown: &Shown) -> Option<[u8; 32]> {
+    shown.mesh.as_ref().map(|mesh| mesh.version())
+}
+
+/// What a row says of a computer with others of its own, whom it leaves behind.
+fn comes_over(left: &[String]) -> String {
+    if left.is_empty() {
+        "Comes over from its own group".to_owned()
+    } else {
+        ghostex_i18n::tr_args("Comes over without {names}", &[("names", &names(left))])
+    }
+}
+
+pub(super) fn is_laptop(machine: &str) -> Option<bool> {
     let facts = crate::app::gx_store::computer_icon_facts(machine)?;
     facts.kind.map(|kind| kind == "laptop")
 }
@@ -98,7 +139,10 @@ fn suggest(shown: &Shown, rows: &[(MainComputerRow, Option<bool>)]) -> Option<St
     if let Some((server, true)) = &hub {
         return Some(server.clone());
     }
-    let can = || rows.iter().filter(|(row, _)| row.can_be_main);
+    let can = || {
+        let rows = rows.iter();
+        rows.filter(|(row, _)| row.can_be_main && row.tick != Some(false))
+    };
     let first = can().next()?;
     can()
         .find(|(_, laptop)| *laptop == Some(false))
@@ -113,18 +157,39 @@ async fn find(
     executor: &gpui::BackgroundExecutor,
     me: (String, Option<bool>),
     saved: Vec<Saved>,
+    by_itself: bool,
 ) -> Option<Found> {
     let shown = look(executor, true).await.ok()?;
     if !shown.could_change() {
         return None;
     }
+    let (saved, uninvited, firsts) = executor
+        .spawn(async move {
+            let saved = each_once(saved);
+            let firsts = saved
+                .iter()
+                .map(|one| re_added::first_server_id(&one.machine));
+            let firsts: Vec<Option<String>> = firsts.collect();
+            (saved, remember(), firsts)
+        })
+        .await;
     let asks = saved.iter().map(async |one| {
         let target = one.target.clone()?;
         let params = json!({"action":"status","background":true});
         Some(call(Some(target), &one.name, params).await)
     });
     let answers = futures::future::join_all(asks).await;
+    let answered = saved.iter().zip(&answers);
+    let others = Others::new(answered.filter_map(|(one, answer)| match answer {
+        Some(Ok(status)) => Some((one.server.as_str(), status)),
+        _ => None,
+    }));
+    // One that was taken out doesn't collect the others by itself.
+    if by_itself && (shown.status["wasRemoved"] == true || others.took_out(shown.server())) {
+        return None;
+    }
     let mesh = shown.mesh.clone();
+    let unconfirmed = shown.unconfirmed();
     let place = |server: &str| {
         let mut members = mesh.iter().flat_map(|mesh| mesh.members());
         members.find(|m| m.member.end.server_id == server)
@@ -134,14 +199,20 @@ async fn find(
         name: name.to_owned(),
         line,
         can_be_main,
+        tick: None,
         failed: false,
     };
     let mine = row(shown.server(), &me.0, "This computer".into(), true);
     let mut rows = vec![(mine, me.1)];
     let (mut joins, mut news, mut fresh) = (vec![], false, false);
     let listed = |server: &str| saved.iter().any(|one| one.server == server);
-    for (one, answer) in saved.iter().zip(&answers) {
-        let mut comes = true;
+    for ((one, answer), first) in saved.iter().zip(&answers).zip(&firsts) {
+        let (mut comes, mut moves) = (true, false);
+        // The records say who is in the group; the name saved here is only this app's.
+        let name = match place(&one.server) {
+            Some(listed) if unconfirmed => &listed.member.end.name,
+            _ => &one.name,
+        };
         let line = match answer {
             // It may be on the list although its connecting broke off, so its own word counts.
             Some(Ok(status)) => match (group_of(status), &mesh) {
@@ -160,14 +231,8 @@ async fn find(
                         .filter(|end| !listed(&end.server_id) && place(&end.server_id).is_none())
                         .map(|end| end.name.clone())
                         .collect();
-                    if left.is_empty() {
-                        "Comes over from its own group".to_owned()
-                    } else {
-                        ghostex_i18n::tr_args(
-                            "Comes over without {names}",
-                            &[("names", &names(&left))],
-                        )
-                    }
+                    moves = true;
+                    comes_over(&left)
                 }
                 (None, _) => "Not connected to the others yet".to_owned(),
             },
@@ -180,37 +245,71 @@ async fn find(
             }
             // The app that brings it in remembers one that broke off (mesh_join.rs), so a place on the
             // list is enough here, and nobody is asked for a PIN for it.
-            Some(Err(_)) if place(&one.server).is_some() => {
+            Some(Err(_)) if let Some(listed) = place(&one.server) => {
                 comes = false;
-                "Connected".to_owned()
+                let heard = shown.about(&listed.id)["online"] == true;
+                if heard { "Connected" } else { "No answer yet" }.to_owned()
             }
-            Some(Err(_)) => "It may ask for a PIN once".to_owned(),
+            // Nobody knows yet whether these two have a group, so their rows say both.
+            Some(Err(_)) => {
+                moves = true;
+                "It may ask for a PIN once, then comes over, even from a group of its own"
+                    .to_owned()
+            }
             None if place(&one.server).is_some() => {
                 comes = false;
                 "Off".to_owned()
             }
-            None => "Off. It comes in when it’s back".to_owned(),
+            None => {
+                moves = true;
+                "Off. It comes over when it’s back, even from a group of its own".to_owned()
+            }
         };
-        if comes && shown.took_out(&one.server) {
-            let line = "You took it out. Add it back in Settings › Devices.";
-            rows.push((row(&one.server, &one.name, line.into(), false), one.laptop));
+        // The computer this entry was made for counts too, whatever it calls itself now.
+        let first = first.as_ref().unwrap_or(&one.server);
+        let out = |server: &str| shown.took_out(server) || others.took_out(server);
+        let stays = if !comes {
+            None
+        } else if out(&one.server) || out(first) {
+            Some(TOOK_OUT)
+        } else {
+            (*first != one.server).then_some(DIFFERENT)
+        };
+        if let Some(line) = stays {
+            rows.push((row(&one.server, name, line.into(), false), one.laptop));
             continue;
         }
-        rows.push((row(&one.server, &one.name, line, true), one.laptop));
+        let asked_itself = comes && uninvited.contains(&one.machine);
+        let line = match asked_itself {
+            true if moves => ghostex_i18n::tr_args(
+                "It asked to connect to this computer. {line}.",
+                &[("line", ghostex_i18n::tr(&line))],
+            ),
+            true => "It asked to connect to this computer".to_owned(),
+            false => line,
+        };
+        let mut row = row(&one.server, name, line, true);
+        row.tick = comes.then_some(!asked_itself);
+        rows.push((row, one.laptop));
         if !comes {
             continue;
         }
-        joins.push(Candidate {
-            server: one.server.clone(),
-            name: one.name.clone(),
-            target: one.target.clone(),
+        joins.push(Join {
+            new: Candidate {
+                server: one.server.clone(),
+                machine: one.machine.clone(),
+                name: one.name.clone(),
+                target: one.target.clone(),
+            },
+            moves,
+            on: others.starts_on(&shown, &one.server),
         });
         // With others there and none here, its own app shows the card for this computer.
         let theirs = matches!(answer, Some(Ok(status)) if has_others(status));
         fresh |= one.fresh;
         news |= one.target.is_some()
             && !shown.asked_about(&one.server)
-            && (has_others(&shown.status) || !theirs);
+            && (one.here || has_others(&shown.status) || !theirs);
     }
     // Computers of the group that aren't saved here.
     for member in mesh.iter().flat_map(|mesh| mesh.members()) {
@@ -224,38 +323,40 @@ async fn find(
     if joins.is_empty() {
         return None;
     }
+    // Two of the same name are told apart by where they are.
+    let called: Vec<String> = rows
+        .iter()
+        .map(|(row, _)| row.name.to_lowercase())
+        .collect();
+    for (row, _) in &mut rows {
+        let name = row.name.to_lowercase();
+        let twice = called.iter().filter(|other| **other == name).count() > 1;
+        if let Some(one) = saved.iter().find(|one| twice && one.server == row.server) {
+            row.line = format!("{} · {}", one.address, ghostex_i18n::tr(&row.line));
+        }
+    }
     let asks_main = mesh.as_ref().is_none_or(|mesh| !mesh.hub_chosen());
     let suggested = asks_main.then(|| suggest(&shown, &rows)).flatten();
-    let all: Vec<String> = joins.iter().map(|new| new.name.clone()).collect();
-    let (title, go) = if asks_main {
-        let count = rows.iter().filter(|(row, _)| row.can_be_main).count();
-        (
-            "Pick your main computer".to_owned(),
-            match count {
-                2 => "Connect both".to_owned(),
-                count => {
-                    ghostex_i18n::tr_args("Connect all {count}", &[("count", &count.to_string())])
-                }
-            },
-        )
+    let all: Vec<String> = joins.iter().map(|join| join.new.name.clone()).collect();
+    let title = if asks_main {
+        "Pick your main computer".to_owned()
     } else {
-        (
-            ghostex_i18n::tr_args("Connect {name} to your others?", &[("name", &names(&all))]),
-            "Connect".to_owned(),
-        )
+        ghostex_i18n::tr_args("Connect {name} to your others?", &[("name", &names(&all))])
     };
     Some(Found {
         state: MainComputerState {
             title,
             rows: rows.into_iter().map(|(row, _)| row).collect(),
             suggested,
-            go,
+            note: unconfirmed.then_some(ALL_YOURS),
+            again: false,
         },
         joins,
+        ticked: vec![],
+        version: Some(version(&shown)),
         news,
         fresh,
-        unconfirmed: shown
-            .unconfirmed()
+        unconfirmed: unconfirmed
             .then(|| shown.mesh.as_ref().map(|mesh| mesh.id().to_owned()))
             .flatten(),
         waiting: vec![],
@@ -264,43 +365,34 @@ async fn find(
 }
 
 impl GhostexGpuiApp {
-    /// The computers saved here that have said who they are, each once.
-    fn saved_for_card(&self) -> Vec<Saved> {
-        let targets = self.collect_pair_remote_targets();
-        let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
-        let saved = settings.object().get("remoteMachines");
-        let mut out: Vec<Saved> = vec![];
-        for machine in saved.and_then(Value::as_array).into_iter().flatten() {
-            let id = machine["id"].as_str().unwrap_or_default();
-            if id.is_empty() || machine["disabled"] == true || self.is_this_computer(id) {
-                continue;
-            }
-            let server =
-                crate::app::remote_conn::connected_computers::gpui_remote_machine_server_id(id)
-                    .or_else(|| crate::app::owner_security::re_added::first_server_id(id));
-            let Some(server) = server
-                .filter(|server| !server.is_empty() && out.iter().all(|one| one.server != *server))
-            else {
-                continue;
-            };
-            let target = targets.iter().find(|(known, _)| *known == server);
-            let fresh = self.main_card.connecting.get(id);
-            out.push(Saved {
-                name: device_name(machine).to_owned(),
-                laptop: is_laptop(id),
-                target: target.map(|(_, target)| target.clone()),
-                fresh: fresh.is_some_and(|at| at.elapsed() < BRINGS_IN_WITHIN),
-                server,
-            });
-        }
-        out
-    }
-
     fn this_for_card() -> (String, Option<bool>) {
         (
             crate::host_name::local_computer_name(),
             is_laptop(ghostex_gx_core::LOCAL_MACHINE_ID),
         )
+    }
+
+    /// Whether the open card has a row that brings `server` in.
+    pub(super) fn main_card_brings(&self, server: &str) -> bool {
+        let open = self.main_card.open.as_ref();
+        self.native_app_modal_kind() == Some(GpuiAppModalKind::MainComputer)
+            && open.is_some_and(|open| open.joins.iter().any(|join| join.new.server == server))
+    }
+
+    /// Whether the card may open by itself now: it takes the keyboard, and its button must not be
+    /// in reach of whoever looks at this screen from another device.
+    fn main_card_may_open(&self, cx: &mut Context<Self>) -> bool {
+        self.native_app_modal_kind().is_none()
+            && !self.has_open_app_modal()
+            && crate::app::window_activation::may_take_keyboard(cx)
+            && !crate::app::gx_store::client_presence::typed_within(QUIET_FOR)
+            && !crate::app::remote_screen_state::this_screen_is_viewed()
+    }
+
+    /// Something the user started has to be asked on the card.
+    pub(crate) fn main_card_due(&mut self, cx: &mut Context<Self>) {
+        self.main_card.due = true;
+        self.schedule_main_card(cx);
     }
 
     /// A computer connected: looks whether the card is due, once they all had time to.
@@ -309,21 +401,24 @@ impl GhostexGpuiApp {
         let round = self.main_card.round;
         cx.spawn(async move |this, cx| {
             let executor = cx.background_executor().clone();
-            let mut wait = SETTLES_IN;
+            let due = this.update(cx, |app, _| app.main_card.due);
+            let mut wait = match due {
+                Ok(true) => Duration::ZERO,
+                _ => SETTLES_IN,
+            };
             loop {
                 executor.timer(wait).await;
-                wait = WAITS;
+                wait = WAITS_FOR_QUIET;
                 let ready = this.update(cx, |app, cx| {
                     if app.main_card.round != round {
                         return None;
                     }
-                    let free = app.native_app_modal_kind().is_none()
-                        && !app.has_open_app_modal()
-                        && crate::app::window_activation::may_take_keyboard(cx);
-                    Some(free.then(|| app.saved_for_card()))
+                    let due = app.main_card.due;
+                    let free = app.main_card_may_open(cx);
+                    Some(free.then(|| (app.saved_for_card(), due)))
                 });
-                let saved = match ready {
-                    Ok(Some(Some(saved))) => saved,
+                let (saved, due) = match ready {
+                    Ok(Some(Some(ready))) => ready,
                     Ok(Some(None)) => continue,
                     _ => return,
                 };
@@ -331,49 +426,111 @@ impl GhostexGpuiApp {
                 let mut here: Vec<String> = here.map(|one| one.server.clone()).collect();
                 here.sort();
                 let same = this.update(cx, |app, _| app.main_card.looked == here);
-                if here.is_empty() || !matches!(same, Ok(false)) {
+                if !due && (here.is_empty() || !matches!(same, Ok(false))) {
                     return;
                 }
-                let found = match find(&executor, Self::this_for_card(), saved).await {
-                    Some(found) if found.fresh => continue,
+                let found = match find(&executor, Self::this_for_card(), saved, !due).await {
+                    Some(found) if due => found,
+                    Some(found) if found.fresh => {
+                        wait = WAITS;
+                        continue;
+                    }
                     Some(found) if found.news => found,
                     _ => {
-                        let _ = this.update(cx, |app, _| app.main_card.looked = here);
+                        let _ = this.update(cx, |app, _| {
+                            app.main_card.looked = here;
+                            app.main_card.due = false;
+                        });
                         return;
                     }
                 };
-                let _ = this.update(cx, |app, cx| {
-                    if app.main_card.round == round
-                        && app.native_app_modal_kind().is_none()
-                        && !app.has_open_app_modal()
-                    {
+                let opened = this.update(cx, |app, cx| {
+                    if app.main_card.round != round {
+                        return true;
+                    }
+                    // Somebody may have started to type while the others were asked.
+                    let free = app.main_card_may_open(cx);
+                    if free {
+                        app.main_card.due = false;
                         app.show_main_card(found, cx);
                     }
+                    free
                 });
-                return;
+                if !matches!(opened, Ok(false)) {
+                    return;
+                }
             }
         })
         .detach();
     }
 
-    /// The card, asked for: a computer connected here waits for it.
-    pub(super) fn open_main_card(&mut self, cx: &mut Context<Self>) {
+    /// The group isn't the one on the card any more: draws it as it is now, and asks again.
+    fn redraw_main_card(&mut self, cx: &mut Context<Self>) {
         let saved = self.saved_for_card();
         let executor = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
-            if let Some(found) = find(&executor, Self::this_for_card(), saved).await {
-                let _ = this.update(cx, |app, cx| app.show_main_card(found, cx));
-            }
+            let found = find(&executor, Self::this_for_card(), saved, false).await;
+            let _ = this.update(cx, |app, cx| {
+                let Some(clicks) = app.main_card.open.as_ref().map(|open| open.clicks) else {
+                    return;
+                };
+                let Some(found) = found else {
+                    app.main_card.open = None;
+                    if app.native_app_modal_kind() == Some(GpuiAppModalKind::MainComputer) {
+                        app.close_native_app_modal_from_bridge(cx);
+                    }
+                    return;
+                };
+                let state = found.state.clone();
+                app.main_card.open = Some(Found {
+                    clicks: clicks + 1,
+                    ..found
+                });
+                app.draw_main_card(state, false, cx);
+            });
         })
         .detach();
+    }
+
+    fn draw_main_card(&mut self, state: MainComputerState, busy: bool, cx: &mut Context<Self>) {
+        self.update_native_app_modal(
+            GpuiAppModalKind::MainComputer,
+            cx,
+            |modal: &mut GpuiMainComputerModalWindow, _, cx| modal.set_state(state, busy, cx),
+        );
+    }
+
+    /// "Not now" also ends what an earlier click on this card still waits for.
+    fn main_card_not_now(&mut self, cx: &mut Context<Self>) {
+        let open = self.main_card.open.take();
+        self.release_native_app_modal_window(GpuiAppModalKind::MainComputer, cx);
+        let Some(found) = open.filter(|found| found.clicks > 0) else {
+            return;
+        };
+        let ended: Vec<String> = found.coming().map(|join| join.new.server.clone()).collect();
+        cx.background_executor()
+            .spawn(async move {
+                let noted = change_mesh_note(|note| {
+                    note.wanted.retain(|want| !ended.contains(&want.server));
+                    note.set_main(None, None);
+                });
+                if let Err(error) = noted {
+                    log::warn!("could not end bringing computers in: {error}");
+                }
+            })
+            .detach();
     }
 
     fn show_main_card(&mut self, found: Found, cx: &mut Context<Self>) {
         // Each computer opens it once, whatever the answer.
-        let shown: Vec<String> = found.joins.iter().map(|new| new.server.clone()).collect();
+        let shown: Vec<String> = found
+            .joins
+            .iter()
+            .map(|join| join.new.server.clone())
+            .collect();
         cx.background_executor()
             .spawn(async move {
-                let noted = crate::app::owner_security::mesh_sign::change_mesh_note(|note| {
+                let noted = change_mesh_note(|note| {
                     note.asked.retain(|server| !shown.contains(server));
                     note.asked.extend(shown);
                     let extra = note.asked.len().saturating_sub(32);
@@ -386,11 +543,10 @@ impl GhostexGpuiApp {
             .detach();
         let palette = self.gpui_native_dialog_palette();
         let host = self.native_app_modal_host(cx, |app, command, cx| match command {
-            MainComputerCommand::Connect { main } => app.connect_from_main_card(main, cx),
-            MainComputerCommand::NotNow => {
-                app.main_card.open = None;
-                app.release_native_app_modal_window(GpuiAppModalKind::MainComputer, cx);
+            MainComputerCommand::Connect { main, ticked } => {
+                app.connect_from_main_card(main, ticked, cx)
             }
+            MainComputerCommand::NotNow => app.main_card_not_now(cx),
         });
         let state = found.state.clone();
         self.main_card.open = Some(found);
@@ -405,39 +561,63 @@ impl GhostexGpuiApp {
         );
     }
 
-    /// The card's one click: these computers are the user's, all of them come in, and this one is
-    /// the main one.
-    fn connect_from_main_card(&mut self, main: Option<String>, cx: &mut Context<Self>) {
+    /// The card's one click: these computers are the user's, the ticked ones come in, and this one
+    /// is the main one.
+    fn connect_from_main_card(
+        &mut self,
+        main: Option<String>,
+        ticked: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(found) = self.main_card.open.as_mut() else {
             return;
         };
         found.clicks += 1;
         found.waiting.clear();
+        found.ticked = ticked;
         let found = found.clone();
+        if crate::app::remote_screen_state::this_screen_is_viewed() {
+            return self.main_card_joined(&[], Some(VIEWED.into()), false, cx);
+        }
+        for join in found.coming() {
+            connected_here(&join.new.machine);
+        }
         self.watch_approvals(found.clicks, cx);
         let executor = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
-            let wished: Result<(), String> = async {
+            let wished: Result<bool, String> = async {
                 let mut shown = look(&executor, false).await?;
-                if let Some(id) = found.unconfirmed {
+                if found.version.is_some_and(|seen| seen != version(&shown)) {
+                    return Ok(false);
+                }
+                if let Some(id) = found.unconfirmed.clone() {
                     let change = Change::new(shown, &executor, false).await?;
                     change.run(Operation::UseThisMesh(id)).await?;
                     shown = look(&executor, false).await?;
                 }
-                let change = Change::new(shown.clone(), &executor, false).await?;
-                for new in &found.joins {
+                let change = Change::new(shown, &executor, false).await?;
+                for join in found.coming() {
                     let like = Wanted {
-                        on: shown.starts_on(&new.server),
-                        moves: true,
+                        on: join.on,
+                        moves: join.moves,
                         ..Default::default()
                     };
-                    change.want(new, like).await?;
+                    change.want(&join.new, like).await?;
                 }
-                change.want_main(main).await
+                change.want_main(main).await?;
+                Ok(true)
             }
             .await;
             let _ = this.update(cx, |app, cx| match wished {
-                Ok(()) => Self::finish_joins(app.collect_pair_remote_targets(), false, cx),
+                Ok(true) => {
+                    if let Some(open) = &mut app.main_card.open {
+                        // What changes from here on is this click.
+                        (open.version, open.unconfirmed) = (None, None);
+                        open.state.note = None;
+                    }
+                    Self::finish_joins(app.collect_pair_remote_targets(), false, cx)
+                }
+                Ok(false) => app.redraw_main_card(cx),
                 Err(error) => app.main_card_joined(&[], Some(error), false, cx),
             });
         })
@@ -453,7 +633,7 @@ impl GhostexGpuiApp {
                 let joins = this.update(cx, |app, _| {
                     let open = app.main_card.open.as_ref();
                     let open = open.filter(|found| found.clicks == click)?;
-                    let joins = open.joins.iter();
+                    let joins = open.coming().map(|join| &join.new);
                     let joins = joins.filter_map(|new| Some((new.clone(), new.target.clone()?)));
                     Some(joins.collect::<Vec<_>>())
                 });
@@ -511,11 +691,7 @@ impl GhostexGpuiApp {
         }
         if changed {
             let state = found.state.clone();
-            self.update_native_app_modal(
-                GpuiAppModalKind::MainComputer,
-                cx,
-                |modal: &mut GpuiMainComputerModalWindow, _, cx| modal.set_state(state, true, cx),
-            );
+            self.draw_main_card(state, true, cx);
         }
         if answered {
             Self::finish_joins(self.collect_pair_remote_targets(), false, cx);
@@ -535,36 +711,51 @@ impl GhostexGpuiApp {
         let Some(found) = self.main_card.open.as_mut() else {
             return;
         };
-        let mut failed = false;
+        let (mut failed, mut asks) = (false, false);
         for row in &mut found.state.rows {
             let Some(one) = joined.iter().find(|one| one.server == row.server) else {
                 continue;
             };
-            let new = found.joins.iter().position(|new| new.server == row.server);
-            match (&one.done, new) {
-                (Ok(_), Some(at)) => {
-                    found.joins.remove(at);
+            let at = (found.joins.iter()).position(|join| join.new.server == row.server);
+            row.failed = false;
+            match (&one.done, at) {
+                (Ok(Came::In), at) => {
+                    if let Some(at) = at {
+                        found.joins.remove(at);
+                    }
+                    row.tick = None;
+                    row.line = "Connected".into();
                 }
-                (Err(_), Some(at)) => {
-                    let new = &found.joins[at];
+                // It has others after all, so its row says so before it comes over.
+                (Ok(Came::Asks(left)), Some(at)) => {
+                    found.joins[at].moves = true;
+                    row.line = comes_over(left);
+                    asks = true;
+                }
+                (Ok(_), None) => {}
+                (Ok(_), Some(_)) => {
+                    row.line = NOT_IN.into();
+                    row.failed = true;
+                }
+                (Err(error), Some(at)) => {
+                    let new = &found.joins[at].new;
                     let target = new.target.as_ref();
                     if let Some(pin) = target.and_then(crate::app::owner_security::own_ask_words) {
                         row.line = approve_there(&new.name, &pin);
-                        row.failed = false;
                         if !found.waiting.contains(&new.server) {
                             found.waiting.push(new.server.clone());
                         }
                         continue;
                     }
+                    row.line = error.clone();
+                    row.failed = true;
                 }
-                _ => {}
+                (Err(error), None) => {
+                    row.line = error.clone();
+                    row.failed = true;
+                }
             }
-            row.failed = one.done.is_err();
             failed |= row.failed;
-            row.line = match &one.done {
-                Ok(_) => "Connected".into(),
-                Err(error) => error.clone(),
-            };
         }
         if let Some(error) = error.filter(|_| !failed) {
             failed = true;
@@ -574,27 +765,20 @@ impl GhostexGpuiApp {
             }
         }
         // What other rounds brought in is only shown; the card's own click ends it.
-        let waits = !found.waiting.is_empty() || background && !found.joins.is_empty();
-        if waits && !failed {
-            let (state, busy) = (found.state.clone(), found.clicks > 0);
-            self.update_native_app_modal(
-                GpuiAppModalKind::MainComputer,
-                cx,
-                |modal: &mut GpuiMainComputerModalWindow, _, cx| modal.set_state(state, busy, cx),
-            );
-            return;
-        }
-        if failed {
-            found.state.go = "Try again".into();
+        let more = if found.clicks > 0 {
+            found.coming().next().is_some()
+        } else {
+            !found.joins.is_empty()
+        };
+        let waits = !found.waiting.is_empty() || background && more;
+        if failed || asks || waits {
+            let busy = !failed && !asks && found.clicks > 0;
+            found.state.again = failed;
             let state = found.state.clone();
-            self.update_native_app_modal(
-                GpuiAppModalKind::MainComputer,
-                cx,
-                |modal: &mut GpuiMainComputerModalWindow, _, cx| modal.set_state(state, false, cx),
-            );
+            self.draw_main_card(state, busy, cx);
             return;
         }
-        let away: Vec<String> = found.joins.iter().map(|new| new.name.clone()).collect();
+        let away: Vec<String> = found.coming().map(|join| join.new.name.clone()).collect();
         self.main_card.open = None;
         if self.native_app_modal_kind() == Some(GpuiAppModalKind::MainComputer) {
             self.close_native_app_modal_from_bridge(cx);

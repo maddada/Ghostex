@@ -167,6 +167,8 @@ pub enum RendererVerb {
         easy_connect_address: String,
         ssh_user: String,
         ssh_port: u16,
+        /// The id of the pairing key that computer asked with.
+        asking_key: Option<String>,
     },
     /// `ghostex settings open`.
     OpenSettings {
@@ -392,6 +394,7 @@ pub fn plan_renderer_command(
                         easy_connect_address,
                         ssh_user,
                         ssh_port: port,
+                        asking_key: trimmed(payload, "askingKey"),
                     })
                 }
                 _ => Err(RendererCommandError::Unsupported),

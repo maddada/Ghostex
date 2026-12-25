@@ -1,6 +1,8 @@
 //! The small dialog over the Devices page: connecting a computer to the others, picking the main
 //! one, taking one out, starting again (CDXC:RemoteMachines 2026-12-22 DECISION in mesh_card.rs).
-use super::mesh::{Ask, Operation, Shown, removal_effects};
+use super::mesh::{
+    Ask, Candidate, Operation, Shown, call, has_others, left_behind, removal_effects,
+};
 use super::mesh_card::names;
 use super::*;
 use crate::app::window::settings_modal::{fields::settings_dialog_sheet, palette::SettingsPalette};
@@ -22,9 +24,9 @@ fn words(ask: &Ask, shown: Option<&Shown>, busy: bool) -> Option<Words> {
             .flat_map(|m| m.members())
     };
     Some(match ask {
-        Ask::Add(new, _) => {
+        Ask::Add(new, _, leaves) => {
             let others: Vec<String> = members().map(|m| m.member.end.name.clone()).collect();
-            let line = if new.target.is_none() {
+            let mut line = if new.target.is_none() {
                 "It’s offline. It comes in when it’s back.".to_owned()
             } else {
                 match others.as_slice() {
@@ -39,6 +41,17 @@ fn words(ask: &Ask, shown: Option<&Shown>, busy: bool) -> Option<Words> {
                     ),
                 }
             };
+            if let Some(left) = leaves {
+                line += " ";
+                line += &if left.is_empty() {
+                    "It leaves its own group for that.".to_owned()
+                } else {
+                    ghostex_i18n::tr_args(
+                        "It leaves {names} behind for that.",
+                        &[("names", &names(left))],
+                    )
+                };
+            }
             Words {
                 title: ghostex_i18n::tr_args(
                     "Connect {name} to your others?",
@@ -123,11 +136,46 @@ impl GhostexGpuiApp {
         if panel.busy {
             return;
         }
+        let leaves = match &ask {
+            Ask::Add(new, _, None) if new.target.is_some() => Some(new.clone()),
+            _ => None,
+        };
         panel.ask = Some(ask);
         panel.notice.clear();
         let focus = panel.focus.get_or_insert_with(|| cx.focus_handle());
         window.focus(focus, cx);
         cx.notify();
+        if let Some(new) = leaves {
+            self.read_whom_it_leaves(new, cx);
+        }
+    }
+
+    /// Says in the open dialog whom `new` leaves behind, when it has others of its own.
+    fn read_whom_it_leaves(&mut self, new: Candidate, cx: &mut Context<Self>) {
+        let Some(shown) = self.native_sidebar.checks.mesh.shown.clone() else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let params = json!({"action":"status","background":true});
+            let Ok(status) = call(new.target, &new.name, params).await else {
+                return;
+            };
+            if !has_others(&status) {
+                return;
+            }
+            let left = left_behind(&status, &shown);
+            let _ = this.update(cx, |app, cx| {
+                let panel = &mut app.native_sidebar.checks.mesh;
+                if let Some(Ask::Add(asked, _, leaves)) = &mut panel.ask
+                    && asked.server == new.server
+                    && !panel.busy
+                {
+                    *leaves = Some(left);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// While it works the answer can't be taken back, so the dialog stays until it is done.
@@ -221,13 +269,13 @@ impl GhostexGpuiApp {
         let focus = panel.focus.as_ref()?;
         let busy = panel.busy;
         let op = match ask {
-            Ask::Add(new, on) => Operation::Add(new.clone(), *on),
+            Ask::Add(new, on, leaves) => Operation::Add(new.clone(), *on, leaves.is_some()),
             Ask::Main(id) => Operation::Hub(id.clone()),
             Ask::Remove(id) => Operation::Remove(id.clone()),
             Ask::StartAgain => Operation::Local(json!({"action":"forget"})),
         };
         let mut body = vec![];
-        if let Ask::Add(_, on) = ask {
+        if let Ask::Add(_, on, _) = ask {
             let on = *on;
             let row = h_flex()
                 .id("mesh-add-access")
@@ -245,7 +293,7 @@ impl GhostexGpuiApp {
                     "Agent access".into(),
                     on,
                     |app, cx| {
-                        if let Some(Ask::Add(_, on)) = &mut app.native_sidebar.checks.mesh.ask {
+                        if let Some(Ask::Add(_, on, _)) = &mut app.native_sidebar.checks.mesh.ask {
                             *on = !*on;
                         }
                         cx.notify();

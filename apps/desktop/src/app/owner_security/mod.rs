@@ -1546,6 +1546,13 @@ fn check_server_id(transport: &Transport, server_id: &str, pin: bool) -> Result<
     Ok(())
 }
 
+/// Whether the saved computer behind `target` is still the one it was: it answers with the server id
+/// it first registered with, and [`check_server_id`] would let this app sign for that. Reads files.
+pub(crate) fn is_same_computer(target: &GpuiRemoteGxserverRequestTarget, server_id: &str) -> bool {
+    re_added::first_server_id(&target.machine_id).is_none_or(|first| first == server_id)
+        && check_server_id(&Transport::Remote(target.clone()), server_id, false).is_ok()
+}
+
 /*
 CDXC:Security 2026-11-08 WHY:
 When another owner key is already enrolled on a computer (a second computer connecting to it), enrolling this app's owner key there asks for that owner's approval. The owner session is retried every minute, and each request lapsed after ten minutes, so the Mac's log gained a new "Let M7-DESKTOP (Ghostex app) (windows) act as the owner of Ghostex on this computer" request every ten minutes all day (30 on 8 Nov). The app now asks once: it waits on that request, sends its key again with the approval once it is approved, and stops asking there until it restarts when it is denied or lapses.

@@ -9236,11 +9236,16 @@ agents, a connection from either side is enough.
   then use all the others: their agents work with each other, with no approval
   for each pair. When a connected computer isn't in with the others yet, Ghostex
   opens Pick your main computer once by itself. Choose the one that is usually on
-  and click Connect. A computer that had its own group comes over with that
-  click, and one that is off comes in when it's back. From then on every
+  and click Connect (or press Ctrl+Enter, Cmd+Enter on Mac; Enter alone does
+  nothing). A computer that had its own group comes over with that
+  click, and one that is off comes in when it's back, within 30 days. Untick a
+  computer to leave it out; one that asked to connect by itself starts
+  unticked. From then on every
   computer you connect (with its code, over SSH, or one you approve here that
   connects back) comes in by itself, whichever of your computers you connect it
-  to. Not now keeps things as they are; Settings > Devices > Your computers has
+  to. When both computers already have others, Ghostex asks first and says which
+  ones are left behind. Not now keeps things as they are; Settings > Devices >
+  Your computers has
   Change main computer and a Connect button beside each one that isn't in.
   Every computer needs Tailscale and Ghostex 14.1.0 or later.
   Computers connect directly when they can; when two can't, the main computer

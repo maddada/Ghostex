@@ -777,6 +777,12 @@ impl GpuiConnectDeviceWindow {
         }))
     }
 
+    /// What connecting a computer gives it, said before the click.
+    pub(super) fn agents_line(&self) -> Div {
+        self.muted("Agents on it can then use all your computers.")
+            .text_size(px(12.0))
+    }
+
     fn both_ways_control(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let on = self.both_ways;
@@ -1177,6 +1183,7 @@ impl GpuiConnectDeviceWindow {
             .child(self.or_divider())
             .child(paste)
             .child(self.both_ways_control(cx))
+            .child(self.agents_line())
             .child(
                 self.muted(
                     "Copy one code to the other computer, or paste its code here. Either way works.",
@@ -1287,6 +1294,7 @@ impl GpuiConnectDeviceWindow {
             .child(self.numbered_step(3, "Paste the code it prints:"))
             .child(paste)
             .child(self.both_ways_control(cx))
+            .child(self.agents_line())
             .child(self.numbered_step(
                 4,
                 "Compare the 4-character PIN on both screens, then approve: type y in its terminal while it has no owner yet; once it has one, approve in Ghostex on a computer or phone that owns it (its terminal names them).",
@@ -1471,7 +1479,7 @@ impl GpuiConnectDeviceWindow {
                         Some(true),
                     ),
                 ]))
-                .child(self.muted(format!("Connect both ways lets {name} open this computer’s chats and terminals. Approvals still apply. It won’t change existing Agent access settings.")).text_size(px(12.5)))
+                .child(self.muted(format!("Connect both ways lets {name} open this computer’s chats and terminals. Approvals still apply.")).text_size(px(12.5)))
                 .when(self.code.is_none() && !self.own_code_needs_ssh(), |v| v.child(self.muted("This computer needs its own pairing code to connect back. Check owner permissions if it doesn’t appear.")))
                 .children(self.others_line(&name))
                 // The one ask to manage that computer, where its terminal let this one in

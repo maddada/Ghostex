@@ -553,6 +553,7 @@ impl GhostexGpuiApp {
             let old = report(c, &computer.id).is_some_and(|r| r["meshVersion"] != 1);
             let new = server.as_ref().filter(|_| !this).map(|server| Candidate {
                 server: server.clone(),
+                machine: computer.id.clone(),
                 name: computer.name.clone(),
                 target: self.link_pair_target(&computer.id).flatten(),
             });
@@ -569,7 +570,11 @@ impl GhostexGpuiApp {
                 rows = vec![];
                 if let Some(new) = new.filter(|_| may_add && !old) {
                     rows.push(item("Add back…", move |app, window, cx| {
-                        app.ask_about_mesh(Ask::Add(new.clone(), NEW_MEMBER_ACCESS_ON), window, cx)
+                        app.ask_about_mesh(
+                            Ask::Add(new.clone(), NEW_MEMBER_ACCESS_ON, None),
+                            window,
+                            cx,
+                        )
                     }));
                 }
                 rows.push(allow_again(server.as_deref().unwrap_or_default()));
@@ -595,7 +600,11 @@ impl GhostexGpuiApp {
             let right = match add {
                 Some(new) => button("Connect", 9700 + seen.len(), Look::Primary, None)
                     .on_click(cx.listener(move |app, _, window, cx| {
-                        app.ask_about_mesh(Ask::Add(new.clone(), NEW_MEMBER_ACCESS_ON), window, cx)
+                        app.ask_about_mesh(
+                            Ask::Add(new.clone(), NEW_MEMBER_ACCESS_ON, None),
+                            window,
+                            cx,
+                        )
                     }))
                     .into_any_element(),
                 None => self.dots_menu(

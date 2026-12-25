@@ -77,15 +77,6 @@ impl PlainAsk {
     }
 }
 
-/// The name of the computer that asks in `request` to connect to this one, as its card shows it.
-pub fn connecting_computer(request: &ApprovalRequest) -> Option<String> {
-    let summary = request.summary.trim();
-    (request.action == SensitiveAction::PairingApproveDevice
-        && !summary.starts_with("Pair ")
-        && !summary.ends_with(SERVER_LINK_SUMMARY_TAIL))
-    .then(|| quoted_name(summary))?
-}
-
 /// `request` as one plain question, for the computer it waits on, named `computer` ("this Mac",
 /// "M7-Desktop"). `None` for a request this doesn't know how to word (it then shows as gxserver
 /// wrote it).

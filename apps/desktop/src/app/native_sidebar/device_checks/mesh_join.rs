@@ -7,12 +7,17 @@
 //! or the card that names it (main_card.rs). gxserver also adds saved computers on its own word
 //! (`addRemoteMachine`), and a program that took it over could add its own that way, so those alone
 //! never count: they are on the card, or wait in Settings › Devices.
-use super::mesh::{Candidate, Change, NOT_OWNER, Target, UNCONFIRMED, look};
+use super::mesh::{Came, Candidate, Change, NOT_OWNER, Target, UNCONFIRMED, look};
+use super::mesh_saved::{DIFFERENT, Others, TOOK_OUT, came_by_itself, connected_here};
 use super::*;
 use crate::app::{
     model::GpuiRemoteGxserverRequestTarget,
-    owner_security::mesh_sign::{Wanted, mesh_note},
+    owner_security::{
+        mesh_sign::{Wanted, change_mesh_note},
+        re_added,
+    },
 };
+use ghostex_gx_protocol::approval::ApprovalRequest;
 use std::{
     sync::{LazyLock, Mutex},
     time::{Duration, Instant},
@@ -20,26 +25,28 @@ use std::{
 
 /// How long a computer has to connect back after its Approve here, and to sign in after its code.
 const CONNECTS_WITHIN: Duration = Duration::from_secs(10 * 60);
+const TRY_AGAIN: &str = "Your computers just changed. Try again.";
+const HAS_OTHERS: &str = "It has others of its own. Ghostex asks about them next.";
 
-/// Computers the user let in with an Approve in this app, by the name on that card.
+/// Computers the user let in with an Approve in this app, by the pairing key each asked with.
 static APPROVED: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
 
 /// The user approved `request` on this computer, in this app.
-pub(crate) fn note_approved(request: &ghostex_gx_protocol::approval::ApprovalRequest) {
-    let Some(name) = ghostex_gx_protocol::plain_ask::connecting_computer(request) else {
+pub(crate) fn note_approved(request: &ApprovalRequest) {
+    let Some(key) = request.asking_key.clone() else {
         return;
     };
     let mut approved = APPROVED.lock().unwrap_or_else(|e| e.into_inner());
     approved.retain(|(_, at)| at.elapsed() < CONNECTS_WITHIN);
-    approved.push((name.to_lowercase(), Instant::now()));
+    approved.push((key, Instant::now()));
 }
 
-/// Whether the user approved a computer called `name` here just now. Each Approve counts once.
-fn take_approved(name: &str) -> bool {
+/// Whether the user approved the computer with pairing key `key` here just now. Each Approve
+/// counts once.
+fn take_approved(key: &str) -> bool {
     let mut approved = APPROVED.lock().unwrap_or_else(|e| e.into_inner());
     approved.retain(|(_, at)| at.elapsed() < CONNECTS_WITHIN);
-    let name = name.trim().to_lowercase();
-    let Some(found) = approved.iter().position(|(known, _)| *known == name) else {
+    let Some(found) = approved.iter().position(|(known, _)| known == key) else {
         return false;
     };
     approved.remove(found);
@@ -50,8 +57,9 @@ fn take_approved(name: &str) -> bool {
 #[derive(Clone)]
 pub(super) struct Joined {
     pub(super) server: String,
-    /// Whether it is in. `false` when its own app brings this computer in instead.
-    pub(super) done: Result<bool, String>,
+    /// Its entry in Settings › Devices.
+    pub(super) machine: String,
+    pub(super) done: Result<Came, String>,
 }
 
 impl GhostexGpuiApp {
@@ -95,33 +103,66 @@ impl GhostexGpuiApp {
         let executor = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
             let _one = ONE_AT_A_TIME.lock().await;
-            let note = executor.spawn(async { mesh_note() }).await;
-            let note = note.unwrap_or_default();
+            let note = executor.spawn(async {
+                let saved = re_added::configured_machine_ids();
+                change_mesh_note(|note| note.drop_old(super::mesh::now_ms(), saved.as_ref()))
+            });
+            let note = note.await.unwrap_or_default();
             let mut joined: Vec<Joined> = vec![];
-            for want in note.wanted {
-                let Some((server, target)) =
-                    targets.iter().find(|(id, _)| *id == want.server).cloned()
-                else {
+            let mut others: Option<Others> = None;
+            for mut want in note.wanted {
+                // Only the connection it was chosen for counts, not whoever says to be it.
+                let its_own =
+                    |(id, target): &&(String, GpuiRemoteGxserverRequestTarget)| match &want.machine
+                    {
+                        Some(machine) => target.machine_id == *machine,
+                        None => *id == want.server,
+                    };
+                let Some((server, target)) = targets.iter().find(its_own).cloned() else {
                     continue;
                 };
                 let new = Candidate {
-                    server: server.clone(),
+                    server: want.server.clone(),
+                    machine: target.machine_id.clone(),
                     name: want.name.clone(),
                     target: Some(target),
                 };
                 let done = async {
-                    let shown = look(&executor, background).await?;
-                    let change = Change::new(shown, &executor, background).await?;
-                    if !change.is_wanted(&want).await? {
-                        return Ok(false);
+                    if server != want.server {
+                        return Err(DIFFERENT.to_owned());
                     }
-                    change.add(&new, &want).await
+                    let shown = look(&executor, background).await?;
+                    let change = Change::new(shown.clone(), &executor, background).await?;
+                    if !change.is_wanted(&want).await? {
+                        return Ok(Came::No);
+                    }
+                    if want.on && !want.picked {
+                        if others.is_none() {
+                            others = Some(Others::ask(&executor, &targets).await);
+                        }
+                        let others = others.as_ref().expect("asked above");
+                        // Taken out elsewhere, or since the click.
+                        if others.took_out(&server) {
+                            change.forget(&want).await?;
+                            return Err(TOOK_OUT.to_owned());
+                        }
+                        want.on = others.starts_on(&shown, &server);
+                    }
+                    let came = change.add(&new, &want).await?;
+                    if matches!(came, Came::Asks(_)) {
+                        change.forget(&want).await?;
+                    }
+                    Ok(came)
                 }
                 .await;
                 if let Err(error) = &done {
                     log::warn!("could not finish bringing a computer in: {error}");
                 }
-                joined.push(Joined { server, done });
+                joined.push(Joined {
+                    server: new.server,
+                    machine: new.machine,
+                    done,
+                });
             }
             if background && joined.is_empty() && note.main.is_none() {
                 return;
@@ -153,6 +194,12 @@ impl GhostexGpuiApp {
                     None => {}
                 }
                 app.connect_window_joined(&joined, cx);
+                let mut asks = joined
+                    .iter()
+                    .filter(|j| matches!(j.done, Ok(Came::Asks(_))));
+                if asks.any(|one| !app.main_card_brings(&one.server)) {
+                    app.main_card_due(cx);
+                }
                 // The card's own round says what went wrong; this one only adds what worked.
                 if background {
                     joined.retain(|one| one.done.is_ok());
@@ -169,20 +216,24 @@ impl GhostexGpuiApp {
 
     /// The user connected `machine_id` with its code or its SSH details here.
     pub(crate) fn join_after_connecting(&mut self, machine_id: &str, cx: &mut Context<Self>) {
+        connected_here(machine_id);
         self.join_once_registered(machine_id, false, cx);
     }
 
-    /// gxserver saved `machine_id`, a computer called `name` that this one was asked to connect
-    /// back to.
+    /// gxserver saved `machine_id`, a computer that this one was asked to connect back to, with
+    /// pairing key `asking_key`.
     pub(crate) fn join_after_connecting_back(
         &mut self,
         machine_id: &str,
-        name: &str,
+        asking_key: Option<&str>,
         cx: &mut Context<Self>,
     ) {
         self.main_card.connecting(machine_id);
-        if take_approved(name) {
+        if asking_key.is_some_and(take_approved) {
+            connected_here(machine_id);
             self.join_once_registered(machine_id, true, cx);
+        } else {
+            came_by_itself(machine_id);
         }
     }
 
@@ -210,15 +261,18 @@ impl GhostexGpuiApp {
             let executor = cx.background_executor().clone();
             let new = Candidate {
                 server: server.clone(),
+                machine: target.machine_id.clone(),
                 name,
                 target: None as Target,
             };
+            let all = this.update(cx, |app, _| app.collect_pair_remote_targets());
             let wanted = async {
                 let shown = look(&executor, false).await?;
+                let others = Others::ask(&executor, &all.unwrap_or_default()).await;
                 // Nobody was shown its switch here, so one that was removed or shut off comes
                 // back with it off. A computer that is still in keeps its switch.
                 let like = Wanted {
-                    on: shown.starts_on(&server),
+                    on: others.starts_on(&shown, &server),
                     approved,
                     ..Default::default()
                 };
@@ -229,10 +283,11 @@ impl GhostexGpuiApp {
             let _ = this.update(cx, |app, cx| match wanted {
                 Ok(_) => Self::finish_joins(vec![(server, target)], false, cx),
                 // The card lists the computers, so its button answers that question too.
-                Err(error) if error == UNCONFIRMED => app.open_main_card(cx),
+                Err(error) if error == UNCONFIRMED => app.main_card_due(cx),
                 Err(error) => app.connect_window_joined(
                     &[Joined {
                         server,
+                        machine: target.machine_id,
                         done: Err(error),
                     }],
                     cx,
@@ -245,14 +300,16 @@ impl GhostexGpuiApp {
     /// Tells the pairing window how it went, or shows it when that window is closed by now.
     fn connect_window_joined(&mut self, joined: &[Joined], cx: &mut Context<Self>) {
         for one in joined {
-            let machine = self
-                .collect_pair_remote_targets()
-                .into_iter()
-                .find(|(server, _)| *server == one.server)
-                .map(|(_, target)| target.machine_id);
-            if let Some(machine) = machine {
-                self.connect_window_joined_others(&machine, one.done.clone(), cx);
-            }
+            let done = match &one.done {
+                Ok(Came::In) => Ok(true),
+                Ok(Came::TheyDo) => Ok(false),
+                Ok(Came::Asks(_)) => Err(HAS_OTHERS.to_owned()),
+                Ok(Came::No) => Err(TRY_AGAIN.to_owned()),
+                Err(error) => Err(error.clone()),
+            };
+            // The card that comes next says it better than a notice would.
+            let quiet = matches!(one.done, Ok(Came::Asks(_) | Came::No));
+            self.connect_window_joined_others(&one.machine, done, quiet, cx);
         }
     }
 }

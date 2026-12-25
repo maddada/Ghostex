@@ -2,7 +2,12 @@
 //! The view only draws the rows it is given and reports the click; the app decides which computers
 //! are on it and brings them in (native_sidebar/device_checks/main_card.rs, with the DECISION in
 //! device_checks/mesh.rs). It holds no app types.
-use super::native_modal_kit::*;
+//!
+//! CDXC:AppModal 2026-12-25 WHY:
+//! The card can open by itself, so its keys are an approval's (CDXC:AppModal 2026-12-06 DECISION in
+//! notice_modal.rs: "Approve only with Ctrl+Enter (Cmd+Enter on Mac)"): it opens on "Not now", and
+//! Enter or Space alone presses nothing.
+use super::{import_chats_modal::checkbox, native_modal_kit::*};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, Context, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
@@ -10,7 +15,7 @@ use gpui::{
     Styled as _, Window, div, px,
 };
 use gpui_component::{h_flex, v_flex};
-use std::rc::Rc;
+use std::{collections::HashMap, rc::Rc};
 
 pub(crate) const MAIN_COMPUTER_MODAL_WIDTH: f32 = 440.0;
 /// First-frame height only; the window is resized to the measured layout on the first prepaint.
@@ -25,6 +30,8 @@ pub(crate) struct MainComputerRow {
     pub(crate) line: String,
     /// It can be the main one: one that stays out can't.
     pub(crate) can_be_main: bool,
+    /// Whether it starts ticked; none for one that is in already or stays out.
+    pub(crate) tick: Option<bool>,
     /// The line says what went wrong there.
     pub(crate) failed: bool,
 }
@@ -35,12 +42,18 @@ pub(crate) struct MainComputerState {
     pub(crate) rows: Vec<MainComputerRow>,
     /// The computer picked for the user, when the card asks for the main one.
     pub(crate) suggested: Option<String>,
-    pub(crate) go: String,
+    /// One line under the list.
+    pub(crate) note: Option<&'static str>,
+    /// The last click didn't work everywhere.
+    pub(crate) again: bool,
 }
 
 pub(crate) enum MainComputerCommand {
-    /// The button, with the main computer when the card asks for it.
-    Connect { main: Option<String> },
+    /// The button, with the main computer when the card asks for it and the ticked ones.
+    Connect {
+        main: Option<String>,
+        ticked: Vec<String>,
+    },
     /// "Not now", Escape or the corner close.
     NotNow,
 }
@@ -52,9 +65,13 @@ pub(crate) struct GpuiMainComputerModalWindow {
     host: MainComputerHost,
     state: MainComputerState,
     picked: Option<String>,
+    /// The ticks the user changed.
+    ticks: HashMap<String, bool>,
     busy: bool,
     fit: ModalFit,
     focus_handle: FocusHandle,
+    stay_focus: FocusHandle,
+    go_focus: FocusHandle,
 }
 
 impl GpuiMainComputerModalWindow {
@@ -65,16 +82,68 @@ impl GpuiMainComputerModalWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let focus_handle = cx.focus_handle();
-        focus_handle.focus(window, cx);
+        let stay_focus = cx.focus_handle().tab_stop(true);
+        stay_focus.focus(window, cx);
         Self {
             palette,
             host,
             picked: state.suggested.clone(),
             state,
+            ticks: HashMap::new(),
             busy: false,
             fit: ModalFit::new(),
-            focus_handle,
+            focus_handle: cx.focus_handle(),
+            stay_focus,
+            go_focus: cx.focus_handle().tab_stop(true),
+        }
+    }
+
+    /// `row`'s tick, if it has one.
+    fn tick(&self, row: &MainComputerRow) -> Option<bool> {
+        let start = row.tick?;
+        Some(self.ticks.get(&row.server).copied().unwrap_or(start))
+    }
+
+    fn comes(&self, row: &MainComputerRow) -> bool {
+        row.can_be_main && self.tick(row) != Some(false)
+    }
+
+    /// The main computer as the card shows it: the pick, or another one while that isn't ticked.
+    fn main(&self) -> Option<String> {
+        let suggested = self.state.suggested.as_ref()?;
+        let rows = || self.state.rows.iter().filter(|row| self.comes(row));
+        let of = |server: &String| rows().find(|row| row.server == *server);
+        self.picked
+            .as_ref()
+            .and_then(of)
+            .or_else(|| of(suggested))
+            .or_else(|| rows().next())
+            .map(|row| row.server.clone())
+    }
+
+    fn ticked(&self) -> Vec<String> {
+        let rows = self.state.rows.iter();
+        rows.filter(|row| self.tick(row) == Some(true))
+            .map(|row| row.server.clone())
+            .collect()
+    }
+
+    fn go(&self) -> String {
+        if self.busy {
+            return "Connecting…".to_owned();
+        }
+        if self.state.again {
+            return "Try again".to_owned();
+        }
+        let rows = self.state.rows.iter();
+        let count = rows.filter(|row| self.comes(row)).count();
+        let all = (self.state.rows.iter()).all(|row| self.tick(row) != Some(false));
+        let count = count.to_string();
+        match count.as_str() {
+            _ if self.state.suggested.is_none() || self.ticked().is_empty() => "Connect".to_owned(),
+            "2" if all => "Connect both".to_owned(),
+            _ if all => ghostex_i18n::tr_args("Connect all {count}", &[("count", &count)]),
+            _ => ghostex_i18n::tr_args("Connect {count}", &[("count", &count)]),
         }
     }
 
@@ -103,9 +172,9 @@ impl GpuiMainComputerModalWindow {
     }
 
     fn connect(&mut self, cx: &mut Context<Self>) {
-        if !std::mem::replace(&mut self.busy, true) {
-            let main = self.picked.clone();
-            (self.host)(MainComputerCommand::Connect { main }, cx);
+        let (main, ticked) = (self.main(), self.ticked());
+        if !ticked.is_empty() && !std::mem::replace(&mut self.busy, true) {
+            (self.host)(MainComputerCommand::Connect { main, ticked }, cx);
             cx.notify();
         }
     }
@@ -116,8 +185,10 @@ impl GpuiMainComputerModalWindow {
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let modifiers = &event.keystroke.modifiers;
+        let chord = modifiers.secondary(cx) && modifiers.number_of_modifiers() == 1;
         match event.keystroke.key.as_str() {
-            "enter" => self.connect(cx),
+            "enter" if chord && !event.is_held => self.connect(cx),
             "escape" => self.not_now(window, cx),
             _ => return,
         }
@@ -127,9 +198,10 @@ impl GpuiMainComputerModalWindow {
     fn row(&self, index: usize, row: &MainComputerRow, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let asks = self.state.suggested.is_some();
-        let picked = asks && self.picked.as_ref() == Some(&row.server);
+        let picked = asks && self.main().as_ref() == Some(&row.server);
+        let tick = self.tick(row);
         let suggested = asks && self.state.suggested.as_ref() == Some(&row.server);
-        let may_pick = asks && row.can_be_main && !self.busy;
+        let may_pick = asks && self.comes(row) && !self.busy;
         let ink = |weight: f32| css_mix(p.foreground, weight, p.surface);
         let server = row.server.clone();
         h_flex()
@@ -154,13 +226,23 @@ impl GpuiMainComputerModalWindow {
                         cx.notify();
                     }))
             })
+            // Without a main computer to pick the whole row is its tick.
+            .when_some(tick.filter(|_| !asks && !self.busy), |v, on| {
+                let server = row.server.clone();
+                v.cursor_pointer()
+                    .hover(|v| v.bg(hsla(p.raised)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.ticks.insert(server.clone(), !on);
+                        cx.notify();
+                    }))
+            })
             .when(asks, |v| {
                 v.child(
                     div()
                         .flex_none()
                         .size(px(16.0))
                         .rounded_full()
-                        .when(!row.can_be_main, |dot| dot.invisible())
+                        .when(!self.comes(row), |dot| dot.invisible())
                         .when(picked, |dot| {
                             dot.border_4().border_color(hsla(p.foreground))
                         })
@@ -185,7 +267,7 @@ impl GpuiMainComputerModalWindow {
                             .child(crate::app::screenshot_mode::masked_string(row.line.clone())),
                     ),
             )
-            .when(suggested, |v| {
+            .when(suggested && self.comes(row), |v| {
                 v.child(
                     div()
                         .flex_none()
@@ -199,6 +281,30 @@ impl GpuiMainComputerModalWindow {
                         .child("Suggested"),
                 )
             })
+            .children(tick.map(|on| {
+                let server = row.server.clone();
+                div()
+                    .id(("main-computer-tick", index))
+                    .role(gpui::Role::CheckBox)
+                    .aria_label(ghostex_i18n::tr_args(
+                        "Connect {name}",
+                        &[("name", &row.name)],
+                    ))
+                    .aria_toggled(a11y_toggled(on))
+                    .flex_none()
+                    .p(px(6.0))
+                    .mr(px(-6.0))
+                    .child(checkbox(&p, on))
+                    .when(self.busy, |v| v.opacity(0.5))
+                    .when(!self.busy, |v| {
+                        v.cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.ticks.insert(server.clone(), !on);
+                                cx.stop_propagation();
+                                cx.notify();
+                            }))
+                    })
+            }))
             .into_any_element()
     }
 }
@@ -234,32 +340,52 @@ impl Render for GpuiMainComputerModalWindow {
                 "All your computers can then use each other.",
             )),
         );
-        let go = if self.busy {
-            "Connecting…".to_string()
-        } else {
-            self.state.go.clone()
-        };
+        let note = self.state.note.map(|note| {
+            div()
+                .text_size(px(13.0))
+                .line_height(px(18.0))
+                .text_color(hsla(p.muted))
+                .child(note)
+                .into_any_element()
+        });
+        let go = self.go();
+        let rests = self.busy || self.ticked().is_empty();
         let footer = modal_footer(vec![
-            modal_action_button(
+            modal_focusable_action_button(
                 &p,
                 "main-computer-not-now",
                 "Not now",
-                None,
                 ModalButtonTone::Neutral,
+                &self.stay_focus,
+                false,
                 false,
                 |this: &mut Self, window, cx| this.not_now(window, cx),
                 cx,
             ),
-            modal_action_button(
-                &p,
-                "main-computer-connect",
-                go,
-                None,
-                ModalButtonTone::Primary,
-                self.busy,
-                |this: &mut Self, _, cx| this.connect(cx),
-                cx,
-            ),
+            if rests {
+                modal_action_button(
+                    &p,
+                    "main-computer-connect",
+                    go,
+                    None,
+                    ModalButtonTone::Primary,
+                    true,
+                    |_: &mut Self, _, _| {},
+                    cx,
+                )
+            } else {
+                modal_focusable_action_button(
+                    &p,
+                    "main-computer-connect",
+                    go,
+                    ModalButtonTone::Primary,
+                    &self.go_focus,
+                    false,
+                    false,
+                    |this: &mut Self, _, cx| this.connect(cx),
+                    cx,
+                )
+            },
         ]);
         modal_shell(
             &p,
@@ -267,7 +393,10 @@ impl Render for GpuiMainComputerModalWindow {
             &self.focus_handle,
             &self.fit,
             Self::on_key_down,
-            vec![header, list],
+            [Some(header), Some(list), note]
+                .into_iter()
+                .flatten()
+                .collect(),
             footer,
             None,
             cx,

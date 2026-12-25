@@ -148,3 +148,93 @@ fn a_wish_counts_only_for_the_mesh_it_was_made_in() {
     assert_eq!(shown.wanted(), [&wish(Some(&mine)), &wish(None)]);
     assert!(!wish(Some(&mine)).is_for(None));
 }
+
+/// A computer's answer to "status", with whom its group lists and whether it heard from them.
+fn answer(of: &Computer, mesh: &Mesh, blocked: Value) -> Value {
+    json!({"serverId":of.0.end.server_id,"blocked":blocked,"mesh":{
+        "me":of.0.id(),"records":mesh.bundle(),"members":{"x":{"online":true}}}})
+}
+
+#[test]
+fn a_computer_with_others_only_comes_over_when_that_was_said() {
+    let alone = json!({});
+    let group = json!({"mesh":{"members":{"x":{"online":true}}}});
+    let connected = Wanted::default();
+    let asked = Wanted {
+        approved: true,
+        ..Default::default()
+    };
+    let told = Wanted {
+        moves: true,
+        ..Default::default()
+    };
+    assert_eq!(way(&group, &group, &connected), Way::Asks);
+    assert_eq!(way(&group, &group, &told), Way::Here);
+    assert_eq!(way(&group, &alone, &connected), Way::Here);
+    // Both apps answer the same for one connecting, seen from their own side.
+    for (ours, theirs) in [(&group, &alone), (&alone, &group), (&alone, &alone)] {
+        let sides = (way(ours, theirs, &connected), way(theirs, ours, &asked));
+        assert!(matches!(
+            sides,
+            (Way::Here, Way::There) | (Way::There, Way::Here)
+        ));
+    }
+}
+
+#[test]
+fn what_a_computer_took_out_or_switched_off_stays_shut_for_it() {
+    let (a, b, c, d) = (
+        Computer::new(1),
+        Computer::new(2),
+        Computer::new(3),
+        Computer::new(4),
+    );
+    let mut mesh = a.mesh();
+    a.add(&mut mesh, &b);
+    a.add(&mut mesh, &c);
+    a.add(&mut mesh, &d);
+    // S9 comes over: it took S2 out of its own group, and keeps S3 off.
+    let new = Computer::new(9);
+    let mut theirs = new.mesh();
+    new.add(&mut theirs, &b);
+    let out = theirs.remove(&new.0.id(), &b.0.id(), 0).unwrap();
+    theirs.merge(&new.sign(&out));
+    let status = answer(&new, &theirs, json!([{"serverId":"S3","why":"off"}]));
+    let mut shut: Vec<_> = keep_shut(&mesh, &a.0.id(), &status)
+        .unwrap()
+        .into_iter()
+        .map(|record| match record {
+            Record::Switch { who, on: false, .. } => who,
+            _ => panic!("not a switch that goes off"),
+        })
+        .collect();
+    let mut expected = vec![b.0.id(), c.0.id()];
+    (shut.sort(), expected.sort());
+    assert_eq!(shut, expected);
+}
+
+#[test]
+fn a_wish_ends_after_a_month_or_with_its_connection() {
+    let day = 24 * 60 * 60 * 1000;
+    let now = 100 * day;
+    let wish = |machine: &str, at: u64| Wanted {
+        machine: Some(machine.into()),
+        at,
+        ..Default::default()
+    };
+    let mut note = MeshNote {
+        wanted: vec![
+            wish("kept", now - 29 * day),
+            wish("old", now - 31 * day),
+            wish("gone", now),
+            wish("undated", 0),
+        ],
+        ..Default::default()
+    };
+    let saved = ["kept", "old", "undated"].map(String::from).into();
+    note.drop_old(now, Some(&saved));
+    assert_eq!(
+        note.wanted,
+        [wish("kept", now - 29 * day), wish("undated", now)]
+    );
+}

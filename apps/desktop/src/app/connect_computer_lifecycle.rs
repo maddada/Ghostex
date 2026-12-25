@@ -90,16 +90,17 @@ impl GhostexGpuiApp {
     }
 
     /// `machine_id` was brought in with the others, or not: the window that connected it says so,
-    /// and a notice says what went wrong once it is closed.
+    /// and a notice says what went wrong once it is closed, unless `quiet`.
     pub(crate) fn connect_window_joined_others(
         &mut self,
         machine_id: &str,
         done: Result<bool, String>,
+        quiet: bool,
         cx: &mut gpui::Context<Self>,
     ) {
-        let mut told = false;
+        let mut told = quiet;
         self.update_connect_window_in(cx, |modal, _, cx| {
-            told = modal.joined_others(machine_id, done.clone(), cx);
+            told |= modal.joined_others(machine_id, done.clone(), cx);
         });
         if let (false, true, Err(error)) = (told, self.main_card.is_new(machine_id), done) {
             self.dispatch_gpui_workspace_action_toast(
