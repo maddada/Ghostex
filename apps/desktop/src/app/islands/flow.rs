@@ -91,6 +91,7 @@ impl GhostexGpuiApp {
 
     /// The lanes of the sidebar changed, or the picked Space did: the strip follows.
     pub(crate) fn islands_follow_lanes(&mut self, cx: &mut Context<Self>) {
+        self.islands_name_lanes(cx);
         let Some((stage, list)) = self.islands.stage.clone().zip(self.gx_store_flow_list()) else {
             return;
         };

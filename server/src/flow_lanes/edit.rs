@@ -68,6 +68,8 @@ pub(crate) fn read(
     let document = read_flow_document(db)?;
     let mut answer = json!({
         "flowLanes": document.to_wire(),
+        // Chats are named by it in there.
+        "serverId": state.metadata.server_id,
         "signIns": super::space::browser_sign_ins(db),
     });
     if let Some(space) = params.get("space") {

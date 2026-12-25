@@ -3228,7 +3228,10 @@ it back onto one. When the strip
 is crowded, the other pills drop their labels first, then this pill shortens its
 texts and then drops the project. A new chat shows its worktree tray instead.
 The phone has the same pill: tap the branch half for the list, and the project
-half (or hold either half) for the details.
+half (or hold either half) for the details. In Ghostex Flow the pill names the computer and the
+chat's lane instead, without the project and the branch, also on a phone whose list is set to Ghostex Flow.
+On the computer its details leave the folder and the branch out; on the phone tap the computer for the details, or the lane
+for its coordinator, projects, chats, threads and computers, and to move the chat to another lane.
 Claude panels such as `/status` and `/usage` show as clickable tabs, tables and
 usage meters instead of terminal text.
 Claude Code's permission mode (Full permissions, Auto, Manual, Accept edits or
@@ -12259,6 +12262,14 @@ of several, **Delete lane** for one you made (its chats go back to their project
 the sidebar's ☰ menu lists hidden lanes again, faded, and **Unhide** in such a lane's menu
 brings it back. Classic keeps showing its projects. A project you hid in Classic is no lane here;
 Show Hidden lists it too. A chat's menu has **Move to lane**, with **Its own lane** and **New lane**.
+
+On the phone: Settings > Sessions > **Ghostex Flow**, under Layout, lists your chats in the same lanes
+(off by default, and each phone's own choice, whether or not Flow is on in the computer's window). Home comes
+first in the Space row. Tap a lane to open its coordinator, or its crown to fold it, and hold it for
+New chat here, Rename and its coordinator's own menu. Hold a chat for **Move to lane**, which has the lanes, **Its own
+lane** and **New lane**, with **Undo** after a move. The computer needs a Ghostex that can send its lanes; with an
+older one the phone keeps its Classic list. With the switch off the phone lists your projects, and a
+chat you moved in Flow stays with its own project there.
 
 **New lane** is the button beside the ☰ at the top of the sidebar, where Classic has Add project;
 in Flow **Add Project** is in the ☰ menu. It asks what you are working on. As you type it offers the projects and
