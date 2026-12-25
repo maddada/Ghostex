@@ -89,7 +89,7 @@ pub(crate) struct NeedsYouItem {
 /// page/question icon please". gxserver marks a reminder where it makes the ping; no client
 /// guesses from the words. A real page or question keeps its mark.
 /// SEE-ALSO: server/src/coordinators/work.rs (`ask_value`), packages/gx-chat-core/src/extras/work_cards/actions.rs
-/// (`reminder_of`), apps/desktop/src/app/native_chat/work_cards.rs (`row_mark`),
+/// (`reminder_of`), apps/desktop/src/app/native_chat/work_cards/look.rs (`row_mark`),
 /// apps/mobile/app/src/chat/native/cards/WorkCards.tsx (the row's mark).
 pub(crate) const REMINDER_KIND: &str = "reminder";
 

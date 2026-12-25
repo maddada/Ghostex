@@ -687,7 +687,7 @@ impl NativeChatView {
             _ => row,
         };
         // A coordinator's work item cards sit under the reply of the turn that changed them
-        // (work_cards.rs); a summary-mode turn draws them under the whole turn instead.
+        // (work_cards/); a summary-mode turn draws them under the whole turn instead.
         if self.in_summary_turn || self.in_subagent || message["role"] != "assistant" {
             return row;
         }

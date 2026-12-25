@@ -9,7 +9,7 @@ use ghostex_gx_chat_core::composer::layout::{
 };
 use gpui::{Context, Window, px};
 
-/// The box's corners, the same as the Inbox card's above it (work_cards.rs).
+/// The box's corners, the same as the Inbox card's above it (work_cards/).
 pub(super) const COMPOSER_RADIUS: f32 = 12.0;
 /// The round buttons of the box's row.
 pub(super) const BUTTON_SIZE: f32 = 30.0;

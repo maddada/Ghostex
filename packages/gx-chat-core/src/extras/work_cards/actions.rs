@@ -498,7 +498,7 @@ pub(crate) fn snoozed(ask: &Value, key: &str, state: &ChatState, now_ms: i64) ->
 /// Whether an open work ask or to-do is only a reminder: gxserver marked it `reminder: true`
 /// (Ghostex re-filed it, or its snooze ended), or a snooze on it ended by the clock before
 /// gxserver's next frame. Its row carries `reminder: true` and every Inbox draws a clock in place
-/// of its question or page mark (desktop work_cards.rs `row_mark`, phone WorkCards.tsx).
+/// of its question or page mark (desktop work_cards/look.rs `row_mark`, phone WorkCards.tsx).
 /// An Unsnooze sent from here brings a row back as it was, not as a reminder.
 ///
 /// CDXC:Coordinators 2026-12-07 DECISION:

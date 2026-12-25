@@ -13,7 +13,7 @@
 //! A command shows as a chip the user clicks to copy. Q65 "no list across sessions for now" ended
 //! on 2026-12-23 with the Inbox of every project (server/src/inbox_list).
 //! SEE-ALSO: packages/gx-chat-core/src/extras/needs_you.rs (the dock rows),
-//! apps/desktop/src/app/native_chat/work_cards.rs and apps/mobile/app/src/chat/native/cards/WorkCards.tsx
+//! apps/desktop/src/app/native_chat/work_cards/ and apps/mobile/app/src/chat/native/cards/WorkCards.tsx
 //! (the rows' command chip), server/src/ghostex_cli/needs_you.rs (the verbs),
 //! server/src/agents/ghostex_note.rs (`NEEDS_YOU_NOTE`).
 

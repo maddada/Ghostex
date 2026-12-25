@@ -154,7 +154,7 @@ impl GhostexGpuiApp {
         would vanish instead of appearing in the workspace toast window.
         */
         if message.get("type").and_then(serde_json::Value::as_str) == Some("toast") {
-            // A chat's Undo toast (native_chat/work_cards.rs `sync_inbox_undo_toast`): its Undo
+            // A chat's Undo toast (native_chat/work_cards/header.rs `sync_inbox_undo_toast`): its Undo
             // runs in this session's chat view.
             if message
                 .get("chatUndo")
