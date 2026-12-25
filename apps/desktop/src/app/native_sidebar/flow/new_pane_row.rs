@@ -3,6 +3,7 @@
 //! CDXC:Islands 2026-12-25 WHY:
 //! The sidebar is Classic's in both windows (mod.rs), but New pane is Flow's only way to Files, Changes, the Board and Automate, also in a project with nothing open. So its row stays where it was until the user has picked where it goes with Start, Open and Commit: "i dont like that we're bringing back the strip at the top", about a row over the panes that held them.
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, ClickEvent, FontWeight, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, div, px,

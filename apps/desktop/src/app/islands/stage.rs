@@ -80,6 +80,9 @@ pub(crate) struct OtherViewAsked(pub(super) ContentId);
 /// A menu row wants the session in a window of its own.
 pub(crate) struct PopOutAsked(pub(super) ContentId);
 
+/// A menu row wants a new view island beside this one.
+pub(crate) struct NewPaneAsked;
+
 /// The three-dot menu button on a chat island's bar was pressed.
 #[derive(Clone)]
 pub(crate) struct ChatMenuAsked {
@@ -159,6 +162,7 @@ impl EventEmitter<KeyboardLeft> for IslandsStage {}
 impl EventEmitter<CloseAsked> for IslandsStage {}
 impl EventEmitter<OtherViewAsked> for IslandsStage {}
 impl EventEmitter<PopOutAsked> for IslandsStage {}
+impl EventEmitter<NewPaneAsked> for IslandsStage {}
 impl EventEmitter<ChatMenuAsked> for IslandsStage {}
 impl EventEmitter<PageAsked> for IslandsStage {}
 impl EventEmitter<AddTabAsked> for IslandsStage {}

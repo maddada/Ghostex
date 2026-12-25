@@ -8,7 +8,9 @@ use serde_json::{Value, json};
 use super::bar::chat_menu_trigger;
 use super::page_bar::PageAsked;
 use super::page_menu::{page_rows, wish_of_row};
-use super::stage::{ChatMenuAsked, CloseAsked, IslandsStage, OtherViewAsked, PopOutAsked};
+use super::stage::{
+    ChatMenuAsked, CloseAsked, IslandsStage, NewPaneAsked, OtherViewAsked, PopOutAsked,
+};
 use crate::GhostexGpuiApp;
 use crate::app::model::TabSound;
 use crate::app::native_sidebar::menus::{SidebarMenuAlign, SidebarMenuOpener};
@@ -54,7 +56,11 @@ impl IslandsStage {
         };
         let line = || json!({ "separator": true });
 
-        let mut items = Vec::new();
+        let mut items = vec![row(
+            "New pane",
+            "layout-board-split",
+            json!({ "do": "newPane" }),
+        )];
         if tab.is_none() && lane.columns.len() > 1 {
             let column = lane.find(tile).and_then(|at| lane.columns.get(at.col));
             let filled = column.is_some_and(|column| column.width == Width::Fill);
@@ -72,9 +78,7 @@ impl IslandsStage {
         });
         let content = content.map(|tab| tab.content);
         if let Some(page) = content.filter(|content| content.kind == ContentKind::Page) {
-            if !items.is_empty() {
-                items.push(line());
-            }
+            items.push(line());
             let face = self.face(page.id).and_then(|face| face.page.as_ref());
             let muted = face.is_some_and(|page| page.sound == Some(TabSound::Muted));
             items.extend(page_rows(page.id, muted, row));
@@ -100,9 +104,7 @@ impl IslandsStage {
             row["hotkey"] = json!(popout.hotkey);
             items.push(row);
         }
-        if !items.is_empty() {
-            items.push(line());
-        }
+        items.push(line());
         let close = if tab.is_some() { "Close tab" } else { "Close" };
         items.push(row(close, "x", json!({ "do": "close" })));
         Some(json!(items))
@@ -123,6 +125,10 @@ impl IslandsStage {
             "close" => {
                 let close = tab.map_or(Action::CloseTile(id), |tab| Action::CloseTab(id, tab));
                 cx.emit(CloseAsked(close));
+            }
+            "newPane" => {
+                self.act(Action::FocusTile(id), cx);
+                cx.emit(NewPaneAsked);
             }
             "otherView" => {
                 cx.emit(OtherViewAsked(ContentId(command["content"].as_u64()?)));

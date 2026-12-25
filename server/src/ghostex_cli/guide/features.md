@@ -12326,7 +12326,7 @@ hotkey opens as a terminal in the strip, beside the island you are in, with the 
 it again and it starts over in that same terminal; close the terminal and it ends. A web page that an
 Action opens comes beside your chats.
 
-**New pane** in the sidebar opens a view island next to your chats where you can
+**New pane** in the sidebar, or in the right-click menu of an island's bar, opens a view island next to your chats where you can
 pick Files, Changes, Project Board or Automate. They show the project of the strip, or the worktree of
 the chat you are in, so a commit made in Changes there goes to that one. Use **+** in the island's bar to add more views as tabs inside that same
 island, drag a tab out to split it into its own island, or drag the island anywhere in the strip or to
@@ -12377,7 +12377,7 @@ island as a tab with the one above or before it, and Close Tab closes it. Back a
 (Cmd+[ and Cmd+]) go through the chats and terminals you were in, in Flow and in Classic each on
 their own; in a web page they go through that page's own history.
 
-The Inbox works in Flow too: its row under **New chat** opens it in the strip's place, and a
+The Inbox works in Flow too: its row under **New session** and **New pane** opens it in the strip's place, and a
 click on one of its rows opens it beside the list. **Catch up** goes through all of it there too.
 
 **Popout in Flow** moves a chat or a terminal out of its strip into a small window of its own,
