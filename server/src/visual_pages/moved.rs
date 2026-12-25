@@ -148,10 +148,11 @@ pub(crate) async fn pass_on(
     else {
         return Err(body);
     };
-    let refused = |error: String| {
+    // The page keeps trying while it is open and says `waitsFor` meanwhile (theme.rs `again`).
+    let refused = |waits_for: String, then: &str| {
         Ok(reply(
             StatusCode::SERVICE_UNAVAILABLE,
-            json!({ "ok": false, "error": error }),
+            json!({ "ok": false, "error": format!("{waits_for} {then}"), "waitsFor": waits_for }),
         ))
     };
     let owner = record["sessionRef"].as_str().unwrap_or_default();
@@ -160,7 +161,8 @@ pub(crate) async fn pass_on(
     {
         if crate::joined_chat::computer::is_moving(&project, &session) {
             return refused(
-                "This chat is moving to another computer. Send again in a moment.".to_string(),
+                "This chat is moving to another computer.".to_string(),
+                "Send again in a moment.",
             );
         }
     }
@@ -206,8 +208,11 @@ pub(crate) async fn pass_on(
     .flatten();
     match answered {
         Some((status, answer)) => Ok(reply(status, answer)),
-        None => refused(format!(
-            "This chat is on {computer} now, and {computer} can't be reached from here. Nothing was sent. Answer it on {computer}, or send again when both are connected."
-        )),
+        None => refused(
+            format!("This chat is on {computer} now, and {computer} can't be reached from here."),
+            &format!(
+                "Nothing was sent. Answer it on {computer}, or send again when both are connected."
+            ),
+        ),
     }
 }
