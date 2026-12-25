@@ -162,10 +162,7 @@ fn a_message_sent_during_an_omp_tool_approval_waits_for_the_answer() {
         // The row says the agent waits for the user, not that its input box is unreadable,
         // and the input-box ladder (redraws, "send anyway", the five-minute "box gone"
         // words and the watchdog) leaves it alone.
-        assert_eq!(
-            reason.text(),
-            "Answer the agent’s question first."
-        );
+        assert_eq!(reason.text(), "Answer the agent’s question first.");
         assert!(!reason.is_input_box());
         assert!(!reason.escalates());
     }
