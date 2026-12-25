@@ -385,7 +385,7 @@ impl GhostexGpuiApp {
                         app.dispatch_gpui_workspace_action_toast(
                             "warning",
                             "Command may not have arrived",
-                            "Ghostex couldn't confirm that this terminal got it. Look there before you try again.",
+                            "Check this terminal before you run it again.",
                             cx,
                         );
                     }
