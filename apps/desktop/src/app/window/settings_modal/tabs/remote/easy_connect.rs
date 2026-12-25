@@ -121,6 +121,7 @@ pub(super) fn qr_block(t: &RemoteTokens, left: AnyElement, meta: AnyElement) -> 
     h_flex()
         .w_full()
         .min_w_0()
+        .flex_wrap()
         .items_start()
         .gap(px(14.0))
         .p(px(12.0))
@@ -137,6 +138,7 @@ pub(super) fn qr_block(t: &RemoteTokens, left: AnyElement, meta: AnyElement) -> 
 pub(super) fn qr_meta(t: &RemoteTokens) -> gpui::Div {
     v_flex()
         .flex_1()
+        .flex_basis(px(120.0))
         .min_w_0()
         .gap(px(6.0))
         .text_size(px(13.0))
