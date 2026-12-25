@@ -315,7 +315,7 @@ pub(crate) fn mention_choices(paths: &GxserverPaths) -> Vec<Value> {
 }
 
 /// The Boosts that need a cloud box service (gx-chat-core's `boosts.rs`).
-const CLOUD_BOX_BOOSTS: [&str; 2] = ["cloud-box", "cloud-agent"];
+const CLOUD_BOX_BOOSTS: [&str; 1] = ["cloud-box"];
 
 /// Whether a Boost can't do anything here now, so no menu shows it.
 fn hidden(boost: &Boost, boxes: bool) -> bool {
