@@ -48,7 +48,7 @@ fn off_message(id: &str) -> String {
 }
 
 /// The refusal of a new delayed send while Delayed Send is off.
-pub(crate) fn delayed_send_off_message() -> String {
+pub fn delayed_send_off_message() -> String {
     off_message(DELAYED_SEND)
 }
 

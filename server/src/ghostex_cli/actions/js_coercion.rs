@@ -160,12 +160,7 @@ pub(super) fn node_path_resolve(input: &str) -> String {
 /// the computer that runs the session. A relative folder is read from this shell's folder, so it is
 /// resolved only when gxserver is this computer's; for another computer it is refused rather than
 /// sent as a path of this one. `~` is left for gxserver to expand with its own home.
-pub(crate) fn resolve_cli_cwd(
-    cwd: &str,
-    flags: &Flags,
-    params: &Value,
-    verb: &str,
-) -> CliResult<String> {
+pub fn resolve_cli_cwd(cwd: &str, flags: &Flags, params: &Value, verb: &str) -> CliResult<String> {
     let cwd = cwd.trim();
     if cwd.starts_with('~') || Path::new(cwd).is_absolute() {
         return Ok(cwd.to_string());

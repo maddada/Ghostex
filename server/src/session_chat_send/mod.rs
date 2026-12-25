@@ -115,5 +115,5 @@ pub(crate) use send_http::*;
 pub(crate) use send_reopen::*;
 pub(crate) use single_paste::*;
 pub use steps::*;
-pub(crate) use with_next::*;
+pub use with_next::*;
 use worker::*;

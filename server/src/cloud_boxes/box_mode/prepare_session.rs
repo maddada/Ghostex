@@ -409,9 +409,7 @@ fn session_model_params(request: &BoxPrepareSessionRequest, params: &mut Value) 
     }
 }
 
-pub(crate) fn run_prepare_session(
-    request_path: Option<&str>,
-) -> Result<BoxPrepareSessionResult, String> {
+pub fn run_prepare_session(request_path: Option<&str>) -> Result<BoxPrepareSessionResult, String> {
     let request = read_request(request_path)?;
     let ticket = state::require_ticket()?;
     // Logins are copied into the private folder below.

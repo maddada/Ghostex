@@ -356,10 +356,7 @@ pub(super) fn with_resolved_session_params(payload: &Value, flags: &Flags) -> Va
     Value::Object(object)
 }
 
-pub(crate) fn with_resolved_gxserver_session_params(
-    payload: &Value,
-    flags: &Flags,
-) -> CliResult<Value> {
+pub fn with_resolved_gxserver_session_params(payload: &Value, flags: &Flags) -> CliResult<Value> {
     let params = with_resolved_session_params(payload, flags);
     if js_truthy(params.get("projectId")) || !js_truthy(params.get("sessionId")) {
         return Ok(params);

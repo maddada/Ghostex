@@ -17,7 +17,7 @@ use crate::platform::kept_file::read_json_to_change;
 /// One saved local ACP command.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct LocalAcpCommand {
+pub struct LocalAcpCommand {
     pub id: String,
     pub name: String,
     pub command: String,
@@ -32,7 +32,7 @@ struct StoreFile {
 }
 
 /// The agent id (and Native family) of saved command `id`.
-pub(crate) fn family_for_id(id: &str) -> String {
+pub fn family_for_id(id: &str) -> String {
     format!("acp-{id}")
 }
 
@@ -70,7 +70,7 @@ fn store_path() -> PathBuf {
 }
 
 /// Every saved command, in the order they were added.
-pub(crate) fn list() -> Vec<LocalAcpCommand> {
+pub fn list() -> Vec<LocalAcpCommand> {
     std::fs::read(store_path())
         .ok()
         .and_then(|raw| serde_json::from_slice::<StoreFile>(&raw).ok())

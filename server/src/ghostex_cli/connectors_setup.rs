@@ -17,7 +17,7 @@ use super::connectors::slow;
 use super::rpc::{self, CliError, CliResult};
 
 /// The Connectors chapter of the guide (`ghostex connectors guide`, `ghostex guide connectors`).
-pub(crate) const CONNECTORS_GUIDE_MD: &str = include_str!("guide/connectors.md");
+pub const CONNECTORS_GUIDE_MD: &str = include_str!("guide/connectors.md");
 
 /// How long `--wait` waits for a sign-in when it names no minutes.
 const DEFAULT_WAIT_MINUTES: u64 = 10;

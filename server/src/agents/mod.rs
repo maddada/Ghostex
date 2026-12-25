@@ -8,7 +8,7 @@ pub(crate) mod claude_prompt_suggestions;
 pub(crate) mod claude_rows_shown;
 pub(crate) mod cli_missing;
 mod codex_daemon;
-pub(crate) mod codex_lean;
+pub mod codex_lean;
 mod codex_profile_roots;
 pub(crate) mod command_turns;
 mod draft_run_location;
@@ -43,13 +43,13 @@ mod session_command;
 pub mod session_state_ingest;
 pub mod settings;
 pub mod standing_role;
-pub(crate) mod subworker_links;
+pub mod subworker_links;
 pub mod switch_account;
 pub mod terminal_title;
 #[cfg(test)]
 mod tests;
 pub mod title_reconcile;
-pub(crate) mod turn_create_cap;
+pub mod turn_create_cap;
 pub mod zcode_titles;
 
 pub(crate) use accept_all::*;
@@ -75,9 +75,9 @@ pub(crate) use gbot_computer_use::{
     claude_screen_deny_rules, codex_disabled_screen_servers, gbot_computer_use,
     with_gbot_computer_use,
 };
-pub(crate) use ghostex_note::*;
+pub use ghostex_note::*;
 pub(crate) use gone_activity::*;
-pub(crate) use helpers::*;
+pub use helpers::*;
 pub(crate) use home_secret_folders::*;
 pub(crate) use identity::*;
 pub(crate) use kept_out_files::KeptOut;
@@ -88,7 +88,7 @@ pub(crate) use no_conversation::*;
 pub(crate) use resume_plan::*;
 pub(crate) use session_command::*;
 pub(crate) use session_state_ingest::*;
-pub(crate) use settings::*;
+pub use settings::*;
 pub(crate) use switch_account::*;
 pub(crate) use terminal_title::*;
 pub(crate) use title_reconcile::*;

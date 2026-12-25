@@ -43,7 +43,8 @@ pub(crate) use caller::{
     token_file_names_session, with_caller, within as within_caller, Caller,
 };
 pub use chain::{AuditLog, ChainCheck, ChainProblem, StoredEntry};
-pub(crate) use http::{handle_security_log_http, SECURITY_LOG_ENDPOINT};
+pub(crate) use http::handle_security_log_http;
+pub use http::SECURITY_LOG_ENDPOINT;
 pub(crate) use notify::install_notifier;
 #[cfg(test)]
 pub(crate) use notify::{is_quiet_agent_action, notifies};

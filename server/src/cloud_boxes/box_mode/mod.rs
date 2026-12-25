@@ -4,15 +4,15 @@
 //! `snapshot` (prepare/finish), `idle` (countdown, self-stop), `work` (D13), `logins` (injected
 //! accounts, ticked secrets, write-back), `state` (what box mode keeps on the box).
 
-pub(crate) mod boot;
+pub mod boot;
 mod git;
-pub(crate) mod idle;
-pub(crate) mod logins;
-pub(crate) mod prepare_session;
-pub(crate) mod relay;
-pub(crate) mod snapshot;
+pub mod idle;
+pub mod logins;
+pub mod prepare_session;
+pub mod relay;
+pub mod snapshot;
 mod state;
-pub(crate) mod work;
+pub mod work;
 
 use crate::domain::DomainStateError;
 

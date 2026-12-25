@@ -268,7 +268,7 @@ pub(crate) fn handle_connected_computers_http(
 
 /// The name this computer goes by everywhere (its chosen name, else its host name), the one
 /// pairing hands phones and other computers (`read_computer_name` in remote_access/identity.rs).
-pub(crate) fn this_computer_name() -> String {
+pub fn this_computer_name() -> String {
     static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     NAME.get_or_init(|| {
         crate::remote_access::cached_remote_access_identity()

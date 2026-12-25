@@ -150,7 +150,7 @@ fn now_ms() -> i64 {
 /// Read from the file, so the CLI on this computer can list the ones that are offline now
 /// (`ghostex project status`) without a newer gxserver; gxserver writes it at least every
 /// `KNOWN_WRITE_EVERY_MS` while a computer stays connected.
-pub(crate) fn read_known_computers(state_dir: &Path) -> Vec<(String, String, i64)> {
+pub fn read_known_computers(state_dir: &Path) -> Vec<(String, String, i64)> {
     std::fs::read_to_string(state_dir.join(FILE_NAME))
         .ok()
         .and_then(|text| serde_json::from_str::<HeldFile>(&text).ok())

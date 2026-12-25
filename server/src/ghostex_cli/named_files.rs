@@ -7,7 +7,7 @@ use std::path::Path;
 
 use crate::agents::KeptOut;
 
-pub(super) fn open(path: &Path) -> io::Result<File> {
+pub fn open(path: &Path) -> io::Result<File> {
     KeptOut::now().open(path)
 }
 

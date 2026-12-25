@@ -72,7 +72,7 @@ fn now_ms() -> i64 {
 }
 
 /// The agent's `--review` words, checked: `None` when it did not tag the item.
-pub(crate) fn what_to_check(raw: Option<&Value>) -> Result<Option<String>, DomainStateError> {
+pub fn what_to_check(raw: Option<&Value>) -> Result<Option<String>, DomainStateError> {
     let Some(raw) = raw else { return Ok(None) };
     let words = raw
         .as_str()

@@ -209,7 +209,7 @@ pub(crate) fn is_worker_session(db: &Connection, session: &Value) -> bool {
 
 /// Marks a Ghostex Help session started by `ghostex help ask` (another agent asking for help), so
 /// its finished turns stay quiet like other Ghostex background sessions.
-pub(crate) const HELP_ASK_SESSION_KEY: &str = "ghostexHelpAsk";
+pub const HELP_ASK_SESSION_KEY: &str = "ghostexHelpAsk";
 
 fn is_help_ask_session(session: &Value) -> bool {
     session

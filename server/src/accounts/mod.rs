@@ -43,7 +43,7 @@ mod history_opencode;
 mod history_parser;
 mod history_pi;
 mod history_zcode;
-pub(crate) mod hub;
+pub mod hub;
 pub(crate) mod launch;
 pub(crate) mod limit_hold;
 pub(crate) mod limit_wait;

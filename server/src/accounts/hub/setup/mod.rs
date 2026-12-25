@@ -31,7 +31,7 @@ use crate::server::AppState;
 use config::{Listen, DEFAULT_PORT};
 use ghostex_settings_catalog::built_in_extensions::CLI_PROXY_API;
 
-pub(crate) const ENDPOINT: &str = "/api/cliproxyHubSetup";
+pub const ENDPOINT: &str = "/api/cliproxyHubSetup";
 
 const REFUSAL: &str = "Only you can set up a CLIProxyAPI hub: run ghostex accounts hub setup from a terminal outside Ghostex or over SSH, or from a computer connected to this one with --computer. Agent sessions and Ghostex terminal panes can't.";
 

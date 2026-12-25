@@ -120,7 +120,7 @@ fn display_overrides(
 }
 
 /// `systemctl --user show-environment`, parsed; `None` when there is no user manager.
-pub(crate) fn systemd_user_environment() -> Option<Vec<(String, String)>> {
+pub fn systemd_user_environment() -> Option<Vec<(String, String)>> {
     Command::new("systemctl")
         .args(["--user", "show-environment"])
         .stdin(Stdio::null())
@@ -131,14 +131,14 @@ pub(crate) fn systemd_user_environment() -> Option<Vec<(String, String)>> {
         .map(|output| parse_show_environment(&String::from_utf8_lossy(&output.stdout)))
 }
 
-pub(crate) fn get<'a>(env: &'a [(String, String)], name: &str) -> Option<&'a str> {
+pub fn get<'a>(env: &'a [(String, String)], name: &str) -> Option<&'a str> {
     env.iter()
         .find(|(key, value)| key == name && !value.is_empty())
         .map(|(_, value)| value.as_str())
 }
 
 /// The display the environment points at when its socket exists, e.g. `WAYLAND_DISPLAY=wayland-1`.
-pub(crate) fn live_display(env: &[(String, String)]) -> Option<String> {
+pub fn live_display(env: &[(String, String)]) -> Option<String> {
     if let Some(wayland) = get(env, "WAYLAND_DISPLAY") {
         let socket = if wayland.starts_with('/') {
             PathBuf::from(wayland)

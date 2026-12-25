@@ -58,7 +58,7 @@ use super::{
 };
 
 pub(crate) const VISUAL_PAGE_CARD_SUFFIX: &str = "/card";
-pub(crate) const REPORT_VISUAL_PAGE_CARD_ENDPOINT: &str = "/api/reportVisualPageCard";
+pub const REPORT_VISUAL_PAGE_CARD_ENDPOINT: &str = "/api/reportVisualPageCard";
 
 /// The fewest questions a page asks for its cards to get "Send this one" (kit/send_one.js has the
 /// same number).

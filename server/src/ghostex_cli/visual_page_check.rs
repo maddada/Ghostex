@@ -76,7 +76,7 @@ const OWNER_PID_FILE: &str = "owner.pid";
 const STALE_SCRATCH_AGE: Duration = Duration::from_secs(10 * 60);
 
 /// Whether `ghostex visual check` was given a page rather than a block's JSON.
-pub(crate) fn is_page_file(file: &str) -> bool {
+pub fn is_page_file(file: &str) -> bool {
     let lower = file.to_ascii_lowercase();
     lower.ends_with(".html") || lower.ends_with(".htm")
 }
@@ -127,7 +127,7 @@ fn is_large_text(text_scale: f64) -> bool {
 
 /// `ghostex visual check <page.html> [--width N] [--text-scale P] [--light] [--screens] [--out file.png]`.
 /// Ends with an error when anything overflows or overlaps, so a script can rely on it.
-pub(crate) fn check_page_command(
+pub fn check_page_command(
     file: &str,
     width: Option<u32>,
     text_scale: Option<f64>,

@@ -57,7 +57,7 @@ fn card_command(args: &[String]) -> CliResult<()> {
 }
 
 /// The page id and card a `start-thread --card <page>#<Q12>` names.
-pub(crate) fn card_ref(raw: &str) -> CliResult<(String, String)> {
+pub fn card_ref(raw: &str) -> CliResult<(String, String)> {
     raw.rsplit_once('#')
         .and_then(|(page, card)| Some((page_id_of(page)?, card.trim().to_string())))
         .filter(|(_, card)| !card.is_empty())
@@ -69,7 +69,7 @@ pub(crate) fn card_ref(raw: &str) -> CliResult<(String, String)> {
         })
 }
 
-pub(crate) fn looks_like_page_ref(raw: &str) -> bool {
+pub fn looks_like_page_ref(raw: &str) -> bool {
     if page_id_of(raw).is_some() {
         return true;
     }
@@ -107,7 +107,7 @@ pub(crate) fn retire_command(args: &[String]) -> CliResult<()> {
     retire_pages_with_flags(&pages, &parsed.flags)
 }
 
-pub(crate) fn retire_pages_with_flags(
+pub fn retire_pages_with_flags(
     pages: &[String],
     flags: &crate::ghostex_cli::args::Flags,
 ) -> CliResult<()> {

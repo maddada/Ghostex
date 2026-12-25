@@ -12,7 +12,7 @@ use crate::server::AppState;
 
 /// What a start says about itself: `{ light, releaseInstall }`. A client from before this has
 /// none.
-pub(crate) const START_CHECK_PARAM: &str = "startCheck";
+pub const START_CHECK_PARAM: &str = "startCheck";
 
 /// The error code of a refused start.
 pub(crate) const NOT_FREE_CODE: &str = "computerNotFree";

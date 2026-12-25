@@ -97,7 +97,7 @@ pub(crate) fn catalog() -> CliResult<&'static SettingsCatalog> {
         .map_err(|message| CliError::Other(message.clone()))
 }
 
-pub(crate) fn find_entry(key: &str) -> CliResult<&'static CatalogEntry> {
+pub fn find_entry(key: &str) -> CliResult<&'static CatalogEntry> {
     let catalog = catalog()?;
     let trimmed = key.trim();
     if let Some(entry) = catalog.settings.iter().find(|entry| entry.key == trimmed) {
@@ -129,7 +129,7 @@ fn settings_file_path() -> PathBuf {
     rpc::ghostex_config_home().join(SETTINGS_FILE_NAME)
 }
 
-pub(super) fn read_settings_file() -> CliResult<Map<String, Value>> {
+pub fn read_settings_file() -> CliResult<Map<String, Value>> {
     let path = settings_file_path();
     let read = ghostex_paths::settings_file::read(&path).map_err(|error| {
         CliError::Other(format!(
@@ -717,7 +717,7 @@ fn app_not_running_error(error: CliError, entry: &CatalogEntry) -> CliError {
 /// CDXC:Settings 2026-09-09 DECISION:
 /// User: agent settings writes go through the running desktop app (renderer command -> the Settings modal's own save path), not a direct file write, so every save gets the same normalization and fan-out; when the app is not running the command fails instead of writing the file.
 /// SEE-ALSO: packages/gx-core/src/renderer_commands/verbs.rs (`updateSettingsPatch`), apps/desktop/src/app/gx_store/renderer_commands/perform.rs, packages/settings-catalog/src/help/ (the catalog this validates against), server/src/headless_settings.rs (a computer without the desktop app, where gxserver saves the write itself, issue #475).
-pub(super) fn apply_setting(
+pub fn apply_setting(
     entry: &CatalogEntry,
     value: Value,
     flags: &Flags,

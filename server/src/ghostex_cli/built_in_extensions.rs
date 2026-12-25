@@ -16,7 +16,7 @@ fn saved_settings() -> Map<String, Value> {
 }
 
 /// Whether built-in extension `id` is on for this machine.
-pub(super) fn built_in_extension_enabled(id: &str) -> bool {
+pub fn built_in_extension_enabled(id: &str) -> bool {
     built_in_extensions::enabled(&saved_settings(), id)
 }
 
@@ -33,7 +33,7 @@ pub(super) fn disabled_built_in_features() -> Vec<&'static str> {
 }
 
 /// `Ok` while `id` is on; otherwise the "turned off" error naming the switch to flip.
-pub(super) fn require_built_in_extension(id: &str) -> CliResult<()> {
+pub fn require_built_in_extension(id: &str) -> CliResult<()> {
     if built_in_extension_enabled(id) {
         return Ok(());
     }
