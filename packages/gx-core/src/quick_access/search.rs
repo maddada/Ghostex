@@ -19,7 +19,7 @@ use super::names::{parse_history_id, ComputerNames};
 use super::preview::PreviewState;
 use super::wire::QuickAccessGroup;
 use crate::sidebar_view::text::js_trim;
-use crate::SessionKey;
+use crate::{is_pending_session_id, SessionKey};
 
 /// Chats with matching messages asked of each computer, the most gxserver answers.
 const MESSAGE_HITS: u64 = 50;
@@ -142,12 +142,17 @@ impl SearchState {
                     continue;
                 }
                 match next.iter_mut().find(|(shown, _)| shown == group) {
-                    Some((_, rows))
-                        if !rows.iter().any(|row| reopened_as(row, history_id, &held)) =>
-                    {
-                        rows.insert(at.min(rows.len()), key.clone());
+                    Some((_, rows)) => {
+                        match rows
+                            .iter_mut()
+                            .find(|row| reopened_as(row, history_id, &held))
+                        {
+                            // The sidebar's stand-in while the chat reopens keeps the place for it.
+                            Some(row) if is_stand_in(row) => *row = key.clone(),
+                            Some(_) => {}
+                            None => rows.insert(at.min(rows.len()), key.clone()),
+                        }
                     }
-                    Some(_) => {}
                     None => next.insert(place.min(next.len()), (group.clone(), vec![key.clone()])),
                 }
             }
@@ -189,6 +194,13 @@ fn reopened_as(row: &str, history_id: &str, held: &[(String, Vec<String>)]) -> b
         && !held
             .iter()
             .any(|(_, keys)| keys.iter().any(|key| key == row))
+}
+
+fn is_stand_in(row: &str) -> bool {
+    chat_row(row)
+        .and_then(|chat| chat.strip_prefix("open:"))
+        .and_then(SessionKey::parse_sidebar_session_id)
+        .is_some_and(|session| is_pending_session_id(&session.session_id))
 }
 
 fn arrange_held(
