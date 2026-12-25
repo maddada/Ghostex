@@ -184,6 +184,21 @@ impl GhostexGpuiApp {
         self.in_view_scope(Some(&scope), run)
     }
 
+    /// Has the project at hand for a scope (`in_view_scope`). Returns false for one that is not there.
+    fn know_project_of_view(&mut self, project: &str) -> bool {
+        let store = self.gx_store.core.presentation();
+        let key = ProjectKey::parse_workspace_project_id(project);
+        let payload = key.and_then(|key| project_context_payload(store, &key));
+        let snapshot = payload
+            .and_then(|payload| gpui_project_snapshot_from_sidebar_contract_value(&payload).ok());
+        // Its computer may be away for a moment; the project is still what it was.
+        let projects = &mut self.islands.view_pages.projects;
+        if let Some(snapshot) = snapshot {
+            projects.insert(project.to_string(), snapshot);
+        }
+        projects.contains_key(project)
+    }
+
     /// The same for a project that something names. One that is not there is refused: in the strip's
     /// project instead, a file or a command would end up in the wrong one.
     pub(crate) fn in_project_of_strip(
@@ -195,14 +210,7 @@ impl GhostexGpuiApp {
         if !self.wants_strip_project() {
             return run(self, cx);
         }
-        let store = self.gx_store.core.presentation();
-        let key = ProjectKey::parse_workspace_project_id(&project);
-        let payload = key.and_then(|key| project_context_payload(store, &key));
-        let snapshot = payload
-            .and_then(|payload| gpui_project_snapshot_from_sidebar_contract_value(&payload).ok());
-        // Its computer may be away for a moment; the project is still what it was.
-        let known = snapshot.or_else(|| self.islands.view_pages.projects.get(&project).cloned());
-        let Some(known) = known else {
+        if !self.know_project_of_view(&project) {
             self.dispatch_gpui_workspace_action_toast(
                 "warning",
                 "Project not available",
@@ -211,8 +219,6 @@ impl GhostexGpuiApp {
             );
             return;
         };
-        let projects = &mut self.islands.view_pages.projects;
-        projects.insert(project.clone(), known);
         let scope = ViewScope {
             project: Some(project),
             mode: TitlebarMode::Agents,
@@ -233,6 +239,71 @@ impl GhostexGpuiApp {
                 this.island_view_pages_due(cx);
             }
         })
+    }
+
+    /// The page of an extension that asks for something, and the project it is of, as a scope: its
+    /// pane's in Flow, and its own while it waits in Classic for that pane. Without a scope it is the
+    /// one Classic has open. `None` for a page that is gone.
+    pub(crate) fn extension_page(
+        &self,
+        slot: ProjectWorkareaCefSurfaceSlotKey,
+        loaded: &std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> Option<(Option<ViewScope>, Entity<CefSurface>)> {
+        let asks = |page: &&ProjectWorkareaRuntimeCefSurface| {
+            std::sync::Arc::ptr_eq(&page.page_loaded, loaded)
+        };
+        let live = self.project_workarea_runtime_cef_surfaces.get(&slot);
+        if let Some(page) = live.filter(asks) {
+            return Some((None, page.surface.clone()));
+        }
+        let parked = self.parked_project_workarea_surfaces.iter();
+        let parked = parked.filter(|parked| parked.slot_key == slot);
+        let parked = parked.map(|parked| (parked.project_id.clone(), &parked.owned));
+        let panes = self.islands.view_pages.pages.iter();
+        let panes =
+            panes.filter_map(|(project, pages)| Some((Some(project.clone()), pages.get(&slot)?)));
+        let (project, page) = panes.chain(parked).find(|(_, page)| asks(page))?;
+        let scope = ViewScope {
+            project: project.filter(|project| !project.is_empty()),
+            mode: slot.titlebar_mode(),
+        };
+        let pane = self.view_scope_of_page(slot, loaded);
+        Some((Some(pane.unwrap_or(scope)), page.surface.clone()))
+    }
+
+    /// Runs `run` for the page of an extension that asks for something. One that is gone gets nothing.
+    pub(crate) fn for_extension_page(
+        &mut self,
+        slot: ProjectWorkareaCefSurfaceSlotKey,
+        loaded: &std::sync::Arc<std::sync::atomic::AtomicBool>,
+        run: impl FnOnce(&mut Self),
+    ) {
+        let Some((scope, _)) = self.extension_page(slot, loaded) else {
+            return;
+        };
+        if let Some(project) = scope.as_ref().and_then(|scope| scope.project.clone()) {
+            self.know_project_of_view(&project);
+        }
+        self.in_view_scope(scope.as_ref(), run);
+    }
+
+    /// An extension's page asks to be closed: with its pane, or alone while it waits for that one in
+    /// Classic. Returns false for the page Classic has open.
+    pub(crate) fn close_extension_page(
+        &mut self,
+        slot: ProjectWorkareaCefSurfaceSlotKey,
+        loaded: &std::sync::Arc<std::sync::atomic::AtomicBool>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some((Some(scope), _)) = self.extension_page(slot, loaded) else {
+            return false;
+        };
+        if self.islands_on() {
+            self.close_view_pane(&scope, cx);
+        } else {
+            self.release_parked_project_pages(scope.project.as_deref(), Some(scope.mode));
+        }
+        true
     }
 
     /// The pane of the strip that shows this page, known by its own load mark. A page can go from
@@ -498,6 +569,7 @@ impl GhostexGpuiApp {
         for view in self.islands.views.values() {
             view.update(cx, |view, cx| view.set_page(None, cx));
         }
+        self.send_context_to_extension_views(cx);
     }
 
     pub(super) fn view_page(&self, scope: &ViewScope) -> Option<&ProjectWorkareaRuntimeCefSurface> {
