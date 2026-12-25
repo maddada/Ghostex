@@ -318,15 +318,29 @@ impl GhostexGpuiApp {
                 self.gx_store_select_opened_session(&key, cx);
                 self.gx_store_persist_remembered_sessions(cx);
             }
-        } else if self.islands.focused.is_some()
-            && let Some(project) = self.islands_project_in_view(cx)
-            && self.gx_store.core.focus().active_project.as_ref() != Some(&project)
-        {
-            // A page or a view is no session, so the sidebar shows whose it is.
-            self.gx_store_focus_intent(Intent::FocusProject { project }, cx);
+        } else {
+            self.islands_sidebar_shows_whose_page(cx);
         }
         self.navigation_history_sidebar_changed(cx);
         self.islands_hand_over_keyboard();
+    }
+
+    /// A page or a view is no session, so while one has the focus the sidebar shows its project.
+    /// At a start the page has the focus before the projects are there, so this is asked again once
+    /// the strip's project is known (`islands_follow_project`).
+    pub(super) fn islands_sidebar_shows_whose_page(&mut self, cx: &mut Context<Self>) {
+        let on_page = |id| self.islands.contents.key(id).is_none();
+        if self.islands.focused.is_some_and(on_page)
+            && let Some(project) = self.islands_project_in_view(cx)
+            && self.gx_store.core.focus().active_project.as_ref() != Some(&project)
+        {
+            let mut sessions = self.gx_store.core.focus().visible_sessions.clone();
+            sessions.retain(|session| session.project_key() == project);
+            self.gx_store_focus_intent(Intent::FocusProject { project }, cx);
+            // That leaves the chats marked as on screen to the host (CDXC:FocusRouting 2026-10-26
+            // in gx_store/local_focus.rs), and those of the project left behind are not.
+            self.gx_store_focus_intent(Intent::SetVisibleSessions { sessions }, cx);
+        }
     }
 
     /// Makes the chats that show and are not there yet. The overview may want many at once, so it
