@@ -9,6 +9,8 @@ use std::sync::OnceLock;
 
 /// The largest picture taken to be shrunk to an icon, in characters of its data URL (8 MB of file).
 const MAX_PICTURE_CHARS: usize = 11 * 1024 * 1024;
+/// A PNG this small is stored as it came; a larger one is shrunk.
+const SMALL_PICTURE_CHARS: usize = 32 * 1024;
 /// The side the stored picture of a letter or an icon is drawn at.
 const TILE_SIDE: u32 = 64;
 /// A letter or an icon without a colour of its own, readable on a light and on a dark row.
@@ -102,7 +104,7 @@ fn draw_into(next: &mut Map<String, Value>, icon: Value, name: &str) {
 
 /// A user's picture as the small PNG that is stored.
 fn picture(url: &str) -> Result<String, DomainStateError> {
-    if ghostex_gx_protocol::is_space_logo(url) {
+    if url.len() <= SMALL_PICTURE_CHARS && ghostex_gx_protocol::is_space_logo(url) {
         return Ok(url.to_string());
     }
     let unusable = || {

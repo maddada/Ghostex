@@ -4,6 +4,9 @@ use std::io::Cursor;
 
 /// The side of the PNG, the one a Space's uploaded logo is stored at.
 const SIDE: u32 = 128;
+/// The side of a photo, which as a PNG of [`SIDE`] would weigh on every list it travels with.
+const PHOTO_SIDE: u32 = 72;
+const LARGE_PNG_BYTES: usize = 24 * 1024;
 /// What a decoded picture may measure and take, so a hostile file cannot exhaust memory.
 const MAX_DECODE_SIDE: u32 = 4096;
 const MAX_DECODE_ALLOC: u64 = 96 * 1024 * 1024;
@@ -11,21 +14,28 @@ const MAX_DECODE_ALLOC: u64 = 96 * 1024 * 1024;
 /// `bytes` (PNG, JPEG, WebP or GIF) fitted inside a transparent square, as PNG bytes.
 pub(super) fn small_png(bytes: &[u8]) -> Option<Vec<u8>> {
     let picture = reader(bytes)?.decode().ok()?.into_rgba8();
+    let png = square_png(&picture, SIDE)?;
+    match png.len() > LARGE_PNG_BYTES {
+        true => square_png(&picture, PHOTO_SIDE),
+        false => Some(png),
+    }
+}
+
+fn square_png(picture: &image::RgbaImage, side: u32) -> Option<Vec<u8>> {
     let (width, height) = picture.dimensions();
     if width == 0 || height == 0 {
         return None;
     }
-    let scale = SIDE as f32 / width.max(height) as f32;
-    let fit = |length: u32| ((length as f32 * scale).round() as u32).clamp(1, SIDE);
+    let scale = side as f32 / width.max(height) as f32;
+    let fit = |length: u32| ((length as f32 * scale).round() as u32).clamp(1, side);
     let (wide, high) = (fit(width), fit(height));
-    let small =
-        image::imageops::resize(&picture, wide, high, image::imageops::FilterType::Lanczos3);
-    let mut square = image::RgbaImage::new(SIDE, SIDE);
+    let small = image::imageops::resize(picture, wide, high, image::imageops::FilterType::Lanczos3);
+    let mut square = image::RgbaImage::new(side, side);
     image::imageops::overlay(
         &mut square,
         &small,
-        i64::from((SIDE - wide) / 2),
-        i64::from((SIDE - high) / 2),
+        i64::from((side - wide) / 2),
+        i64::from((side - high) / 2),
     );
     let mut png = Vec::new();
     square
