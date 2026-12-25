@@ -209,7 +209,7 @@ impl GhostexGpuiApp {
         }
     }
 
-    pub(super) fn island_shows_terminal(&self, shell: TerminalSessionId) -> bool {
+    pub(crate) fn island_shows_terminal(&self, shell: TerminalSessionId) -> bool {
         self.island_terminal(shell).is_some()
     }
 
