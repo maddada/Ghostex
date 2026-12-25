@@ -105,6 +105,11 @@ impl Engine {
         self.ssh.as_deref()
     }
 
+    /// Whether there is an `agentbox` command, without starting it: for a caller that can't wait.
+    pub(crate) fn is_here(&self) -> bool {
+        self.binary().is_ok()
+    }
+
     /// Whether AgentBox itself is here and new enough.
     pub(crate) fn installed(&self) -> Answer<()> {
         let binary = self.binary()?;

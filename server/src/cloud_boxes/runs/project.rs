@@ -12,6 +12,7 @@ use crate::agentbox::run_boxes::Engine;
 use crate::paths::GxserverPaths;
 use crate::platform::git_program::own_git_command;
 use crate::security::ActionRequest;
+use crate::server::AppState;
 
 /// The folder a command was asked for in.
 #[derive(Clone, Debug)]
@@ -128,6 +129,43 @@ pub(super) fn connected(paths: &GxserverPaths) -> Vec<super::super::store::Store
     .collect()
 }
 
+/// The user's yes that came with a request.
+///
+/// CDXC:CloudBoxes 2026-12-25 WHY: `approval_for` runs before the call, and asks nothing when it can't
+/// read the folder or AgentBox doesn't answer at that moment. The run finds both out anew, so a gate
+/// that asked nothing let a run through that then allowed the project for good. It takes the yes itself.
+pub(super) enum Yes {
+    /// The user's own app, phone or terminal.
+    Own,
+    /// The project a card was approved for, if one was.
+    Card(Option<String>),
+}
+
+impl Yes {
+    /// Read on the request's own task: a blocking thread knows no caller.
+    pub(super) fn of_request(state: &AppState) -> Self {
+        use crate::audit::Actor;
+        match Actor::current() {
+            Actor::Owner { .. }
+            | Actor::PairedDevice { .. }
+            | Actor::SharedToken {
+                claimed_session: None,
+            } => Self::Own,
+            _ => Self::Card(
+                crate::audit::request_approval()
+                    .and_then(|approval| state.security.approvals.consumed_target(&approval.id)),
+            ),
+        }
+    }
+
+    pub(super) fn covers(&self, project: &Project) -> bool {
+        match self {
+            Self::Own => true,
+            Self::Card(approved) => approved.as_ref() == Some(&project.key),
+        }
+    }
+}
+
 fn agentbox_engine(
     paths: &GxserverPaths,
     provider: Option<&CloudProviderId>,
@@ -210,7 +248,7 @@ pub(crate) fn approval_for(
                     .key;
                 if is_security_work(&project)
                     || store::project(paths, &key).ok()?.is_some()
-                    || engine.installed().is_err()
+                    || !engine.is_here()
                 {
                     return None;
                 }

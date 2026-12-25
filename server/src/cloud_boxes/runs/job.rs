@@ -100,7 +100,7 @@ pub(super) fn read(paths: &GxserverPaths, run_id: &str) -> Answer<Run> {
 
 /// Checks everything that can refuse a run, records the project as allowed (its card was answered
 /// before the call came here, `project::approval_for`) and starts it.
-pub(super) fn begin(state: &AppState, cwd: &str, mut run: Run) -> Answer<Run> {
+pub(super) fn begin(state: &AppState, cwd: &str, mut run: Run, yes: &project::Yes) -> Answer<Run> {
     let paths = &state.paths;
     let with_agentbox = run.provider.as_ref().is_some_and(agentbox::is);
     if with_agentbox {
@@ -168,6 +168,11 @@ pub(super) fn begin(state: &AppState, cwd: &str, mut run: Run) -> Answer<Run> {
     } else {
         super::super::spend::check_cap(state).map_err(|error| error.message)?;
         limits::check(paths, false)?;
+    }
+    if store::project(paths, &project.key)?.is_none() && !yes.covers(&project) {
+        return Err(
+            "The user wasn't asked about this project yet. Run the command again: Ghostex asks them once.".to_string(),
+        );
     }
     allow(paths, &project)?;
     run.id = format!("r{}", &uuid::Uuid::new_v4().simple().to_string()[..6]);

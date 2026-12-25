@@ -771,6 +771,15 @@ impl ApprovalStore {
         Ok(consumed)
     }
 
+    /// What a spent approval was for, so the work it let in can check that it is still that.
+    pub fn consumed_target(&self, id: &str) -> Option<String> {
+        let requests = self.lock();
+        let request = &requests.get(id)?.request;
+        (request.status == ApprovalStatus::Consumed)
+            .then(|| request.target.clone())
+            .flatten()
+    }
+
     /// Marks lapsed requests expired and returns them (for [`super::SecurityEvent::ApprovalExpired`]).
     pub fn expire(&self, now_ms: u64) -> Vec<ApprovalRequest> {
         let mut requests = self.lock();
