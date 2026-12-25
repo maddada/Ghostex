@@ -902,6 +902,9 @@ pub(in crate::app::native_sidebar) fn letter_tile(
         .into_any_element()
 }
 
+/// A computer's icon after a project's name, as large as the row's other buttons draw theirs.
+const COMPUTER_ICON_SIZE: f32 = 14.0;
+
 impl GhostexGpuiApp {
     /// One computer's icon after a project's name, as a button that hides or shows that
     /// computer's sessions in this project (CDXC:RemoteMachines 2026-11-15 in gx-core
@@ -967,7 +970,9 @@ impl GhostexGpuiApp {
                 .items_center()
                 .justify_center()
                 .h(px(16.0 * scale))
-                .w(px(icon.width(12.0 * scale, scale) + 4.0 * scale))
+                .w(px(
+                    icon.width(COMPUTER_ICON_SIZE * scale, scale) + 4.0 * scale
+                ))
                 .rounded(px(3.0 * scale))
                 .aria_label(tooltip.clone())
                 .when(toggles, |icon| {
@@ -981,7 +986,7 @@ impl GhostexGpuiApp {
                         // The computer you're on has its dot (computer_mark.rs `with_here_dot`).
                         .child(super::computer_mark::computer_icon(
                             icon,
-                            12.0 * scale,
+                            COMPUTER_ICON_SIZE * scale,
                             scale,
                             appearance.muted,
                             chip.machine_id == ghostex_gx_core::LOCAL_MACHINE_ID

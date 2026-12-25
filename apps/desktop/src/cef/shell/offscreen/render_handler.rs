@@ -30,6 +30,8 @@ pub struct OffscreenImeState {
     pub character_bounds: Vec<Rect>,
     /// The caret or selection box when nothing is being composed, in DIPs inside the page.
     pub selection_bounds: Option<Rect>,
+    /// The caret as the page itself says (page_caret.rs, Linux only), in DIPs inside the page.
+    pub caret: Option<Rect>,
 }
 
 /// A drag the page started (`start_dragging`), which the element runs over the page itself.
@@ -47,7 +49,10 @@ pub struct OffscreenView {
     geometry: Mutex<ViewGeometry>,
     frames: Arc<FrameSlot>,
     cursor: Mutex<gpui::CursorStyle>,
+    /// The text of the page's own tooltip under the pointer (`title="…"`).
+    tooltip: Mutex<Option<String>>,
     ime: Mutex<OffscreenImeState>,
+    caret: PageCaret,
     drag: Mutex<Option<OffscreenDrag>>,
     rate: PageFrameRate,
     display: Mutex<Option<HostDisplay>>,
@@ -85,7 +90,9 @@ impl OffscreenView {
             }),
             frames: Arc::default(),
             cursor: Mutex::new(gpui::CursorStyle::Arrow),
+            tooltip: Mutex::new(None),
             ime: Mutex::default(),
+            caret: PageCaret::default(),
             drag: Mutex::new(None),
             rate: PageFrameRate::new(driven),
             display: Mutex::new(None),
@@ -189,11 +196,48 @@ impl OffscreenView {
         }
     }
 
+    /// The page's own tooltip under the pointer, if it has one.
+    pub fn tooltip(&self) -> Option<String> {
+        self.tooltip
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .clone()
+    }
+
+    /// The page wants `text` as the tooltip under the pointer (`on_tooltip`); empty for none.
+    pub fn set_tooltip(&self, text: Option<String>) {
+        let text = text.filter(|text| !text.trim().is_empty());
+        let changed = {
+            let mut current = self
+                .tooltip
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            let changed = *current != text;
+            *current = text;
+            changed
+        };
+        if changed {
+            self.frames.wake();
+        }
+    }
+
     pub fn ime(&self) -> OffscreenImeState {
         self.ime
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .clone()
+    }
+
+    /// The page's caret may have moved: asks the page where it is (page_caret.rs).
+    pub fn ask_caret(self: &Arc<Self>, browser: &cef::Browser) {
+        self.caret.ask(browser, self);
+    }
+
+    pub(super) fn set_caret(&self, caret: Option<Rect>) {
+        self.ime
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .caret = caret;
     }
 
     /// The drag the page is running, if any (the element moves and drops it).
