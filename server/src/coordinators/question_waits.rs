@@ -136,7 +136,7 @@ pub(crate) fn end_waits_on_past_questions(
 mod tests {
     use serde_json::{json, Value};
 
-    use super::super::work::{derive, WorkAsk, WorkContext};
+    use super::super::work::{item_value, WorkAsk, WorkContext};
     use super::*;
 
     fn db() -> Connection {
@@ -171,7 +171,7 @@ mod tests {
 
     fn shown(db: &Connection) -> Value {
         let items = list_work_items(db, &key()).unwrap();
-        derive(&items[0], &WorkContext::new(&[], &items))
+        item_value(&items[0], &WorkContext::new(&[], &items), 0)
     }
 
     fn question() -> WorkAsk {

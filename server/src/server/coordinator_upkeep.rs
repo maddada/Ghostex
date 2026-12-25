@@ -78,9 +78,11 @@ fn look_at_question_waits(
     repository: &DomainRepository<'_>,
     key: &SessionKey,
 ) -> bool {
-    if coordinators::questions_waited_a_day_on(db, key).is_empty() {
+    let waited_on = coordinators::questions_waited_a_day_on(db, key);
+    if waited_on.is_empty() {
         return false;
     }
+    let _ = crate::session_needs_you::remind_of(state, db, repository, key, &waited_on);
     // Marks a waited-on form or page as a reminder, and reads the chat's tags.
     crate::session_chat_open_questions::refresh(state, &key.0, &key.1, None);
     let Ok(tags) = crate::session_chat_open_questions::read_question_tags(

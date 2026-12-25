@@ -65,8 +65,8 @@ pub(crate) struct NeedsYouItem {
     /// RFC3339 timestamp until which this to-do is snoozed (Q4686 A). Additive: older clients ignore it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) snoozed_until: Option<String>,
-    /// [`REMINDER_KIND`] for a to-do Ghostex itself filed to bring back an ask the user already
-    /// had (an old coordinator's open asks moved to its successor), "" for everything else.
+    /// [`REMINDER_KIND`] for a to-do the user already had for a day while work waits on it, or one an
+    /// earlier Ghostex filed to bring back an old ask; "" for everything else.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub(crate) kind: String,
     /// The agent stops until it is answered (`--holds`). Additive: older clients ignore it.
@@ -77,9 +77,8 @@ pub(crate) struct NeedsYouItem {
     pub(crate) screen_target: Option<crate::notification_feed::screen_target::ScreenTarget>,
 }
 
-/// The stored `kind` of a to-do Ghostex filed only to remind the user of something they were
-/// already asked. On the wire, a to-do, work ask or work item that is only a reminder (this kind,
-/// a snooze the user set that has ended, a question wait escalated after 24 hours) carries
+/// The stored `kind` of a to-do that only reminds the user of something they were already asked. On the wire, a to-do or work ask that is only a reminder (this kind,
+/// a snooze the user set that has ended, work waiting a day on it, coordinators/question_waits.rs) carries
 /// `reminder: true`, and every Inbox draws it with a clock in place of its page or question mark
 /// (gx-chat-core `work_cards::reminder_of`). Optional and additive: an older client ignores it and
 /// keeps its usual mark.

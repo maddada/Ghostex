@@ -1364,11 +1364,34 @@ mod tests {
         let key = ("P1".to_string(), "Gcoord".to_string());
         let request =
             |params: Value| handle_board_request(&db, &key, &[], params.as_object().unwrap());
-        request(json!({"op": "add", "title": "Q12: Reformat My Passport to a journaled filesystem?", "group": "needs-you"})).unwrap();
-        request(json!({"op": "add", "title": "Collect 20 real audios", "group": "needs-you", "note": "Answer Q13 and Q14 in chat"})).unwrap();
-        request(json!({"op": "add", "title": "Export your 7 custom preset prompts", "group": "needs-you", "note": "Copy each prompt from its gear icon"})).unwrap();
-        request(json!({"op": "add", "title": "Q99 names a tag never asked", "group": "needs-you"}))
-            .unwrap();
+        // As an older Ghostex filed them: `board add` refuses such cards now (card_words.rs).
+        for (number, title, note) in [
+            (
+                1,
+                "Q12: Reformat My Passport to a journaled filesystem?",
+                "",
+            ),
+            (2, "Collect 20 real audios", "Answer Q13 and Q14 in chat"),
+            (
+                3,
+                "Export your 7 custom preset prompts",
+                "Copy each prompt from its gear icon",
+            ),
+            (4, "Q99 names a tag never asked", ""),
+        ] {
+            assert!(request(
+                json!({"op": "add", "title": title, "group": "needs-you", "note": note})
+            )
+            .is_err());
+            request(json!({"op": "add", "title": title, "note": note})).unwrap();
+            let mut item = list_work_items(&db, &key)
+                .unwrap()
+                .into_iter()
+                .find(|item| item.number == number)
+                .unwrap();
+            item.status = "needs".to_string();
+            write_work_item(&db, &key, &item).unwrap();
+        }
         let needs = |db: &Connection| {
             let board = board_value(&[], &list_work_items(db, &key).unwrap(), None, now());
             group_of(&board, "needs")["rows"]
