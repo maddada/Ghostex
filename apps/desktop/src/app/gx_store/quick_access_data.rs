@@ -1,5 +1,5 @@
 //! What Quick Access reads from the store: every machine's groups and sessions, the HUD, the Action
-//! run states, the custom tag catalogs, the connected computers, the Inbox and the lanes.
+//! run states, the custom tag catalogs, the connected computers and the Inbox.
 //!
 //! CDXC:AppModal 2026-09-25 WHY:
 //! The runtime's Quick Access read the zustand `sidebarStore`, which the runtime's publish filled
@@ -18,8 +18,6 @@ use serde_json::Value;
 use crate::GhostexGpuiApp;
 use crate::app::helpers::gpui_visible_open_targets_from_current_settings;
 use crate::app::model::GpuiSidebarCommandRunState;
-#[cfg(not(ghostex_web))]
-use ghostex_gx_core::QuickAccessLane;
 
 impl GhostexGpuiApp {
     /// The store as Quick Access reads it, at `now_ms`.
@@ -166,10 +164,6 @@ impl GhostexGpuiApp {
             built_in_browser_missing: false,
             machines: self.quick_access_machines(),
             inbox: self.quick_access_inbox(),
-            #[cfg(not(ghostex_web))]
-            lanes: self.quick_access_lanes(),
-            #[cfg(ghostex_web)]
-            lanes: Vec::new(),
         }
     }
 
@@ -222,27 +216,5 @@ impl GhostexGpuiApp {
             }
         }
         items
-    }
-
-    /// The lanes the sidebar shows. None in Ghostex Classic.
-    #[cfg(not(ghostex_web))]
-    fn quick_access_lanes(&self) -> Vec<QuickAccessLane> {
-        let Some(list) = self.gx_store_flow_list().filter(|_| self.islands_on()) else {
-            return Vec::new();
-        };
-        list.lanes()
-            .filter(|lane| !lane.hidden)
-            .map(|lane| QuickAccessLane {
-                id: lane.id.clone(),
-                name: lane.name.clone(),
-                detail: lane
-                    .projects
-                    .iter()
-                    .map(|project| project.label.as_str())
-                    .filter(|label| *label != lane.name)
-                    .collect::<Vec<_>>()
-                    .join(", "),
-            })
-            .collect()
     }
 }

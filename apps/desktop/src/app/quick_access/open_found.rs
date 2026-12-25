@@ -1,5 +1,5 @@
-//! Opening what the search found that no other list opens: a Live page, an Inbox item, a GBot, an
-//! automation or a lane. Chats, projects, files, commands, settings and prompts go the way their
+//! Opening what the search found that no other list opens: a Live page, an Inbox item, a GBot or an
+//! automation. Chats, projects, files, commands, settings and prompts go the way their
 //! own rows always went. The GPUI web build compiles this file too.
 
 #[cfg(not(ghostex_web))]
@@ -12,12 +12,11 @@ use serde_json::{Map, Value};
 use crate::GhostexGpuiApp;
 
 /// The `sidebarCommand` types this file answers.
-pub(crate) const QUICK_ACCESS_FOUND_TYPES: [&str; 5] = [
+pub(crate) const QUICK_ACCESS_FOUND_TYPES: [&str; 4] = [
     "openSearchPage",
     "openSearchInboxItem",
     "openSearchBot",
     "openSearchAutomation",
-    "openSearchLane",
 ];
 
 /// How long an automation waits for its project to become the active one.
@@ -61,10 +60,6 @@ impl GhostexGpuiApp {
                 window,
                 cx,
             ),
-            #[cfg(not(ghostex_web))]
-            "openSearchLane" => {
-                let _ = self.go_to_flow_lane(&text("laneId"), cx);
-            }
             _ => {}
         }
     }

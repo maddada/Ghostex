@@ -112,15 +112,6 @@ pub struct QuickAccessInboxItem {
     pub page_id: String,
 }
 
-/// One lane of the sidebar's Flow view.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct QuickAccessLane {
-    pub id: String,
-    pub name: String,
-    pub detail: String,
-}
-
 /// Everything the model reads that the host owns, read at the moment the model asks.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -154,7 +145,6 @@ pub struct QuickAccessData {
     /// The connected computers, in the sidebar's order.
     pub machines: Vec<QuickAccessMachine>,
     pub inbox: Vec<QuickAccessInboxItem>,
-    pub lanes: Vec<QuickAccessLane>,
 }
 
 /// [`HotkeyPlatform`] as the replay files spell it.

@@ -163,9 +163,9 @@ pub use crate::quick_access::{
     quick_access_store_groups, FixedClock, HotkeyPlatform, HotkeyPlatformWire, QuickAccessClock,
     QuickAccessCollection, QuickAccessContext, QuickAccessController, QuickAccessData,
     QuickAccessEffect, QuickAccessExtension, QuickAccessHiddenItems, QuickAccessInboxItem,
-    QuickAccessLane, QuickAccessMachine, QuickAccessOpenTarget, QuickAccessRecoveredDraft,
-    QuickAccessRemoteScreen, QuickAccessRunState, QuickAccessSession, QuickAccessStorage,
-    QuickAccessStoreGroup, QuickAccessTab, QuickAccessUpdate,
+    QuickAccessMachine, QuickAccessOpenTarget, QuickAccessRecoveredDraft, QuickAccessRemoteScreen,
+    QuickAccessRunState, QuickAccessSession, QuickAccessStorage, QuickAccessStoreGroup,
+    QuickAccessTab, QuickAccessUpdate,
 };
 pub use crate::renderer_commands::*;
 pub use crate::row_work::RowWork;

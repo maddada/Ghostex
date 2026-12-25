@@ -2401,8 +2401,8 @@ first, and repeats send only turns added since the last Bring back:
   line where they will land, after an open project's whole list of sessions.
 - **Search** (Cmd+K, Ctrl+K on Windows and Linux; the Search button on the rail
   opens it too) finds everything in one box, also called Quick Access: chats by
-  their name or by what was said in them, open or closed however old, projects
-  and lanes, Inbox items and Live pages, commands, settings, files, GBots,
+  their name or by what was said in them, open or closed however old, projects,
+  Inbox items and Live pages, commands, settings, files, GBots,
   automations and saved prompts. Before you type it lists the commands.
   Results come in groups, names first and messages in a group of their own; a
   heading's "12 more" shows the rest. While a terminal has the keyboard, Cmd+K

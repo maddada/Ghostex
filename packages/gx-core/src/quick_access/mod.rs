@@ -36,9 +36,9 @@ pub use controller::{
 };
 pub use data::{
     HotkeyPlatformWire, QuickAccessCollection, QuickAccessData, QuickAccessExtension,
-    QuickAccessHiddenItems, QuickAccessInboxItem, QuickAccessLane, QuickAccessMachine,
-    QuickAccessOpenTarget, QuickAccessRecoveredDraft, QuickAccessRemoteScreen, QuickAccessRunState,
-    QuickAccessSession, QuickAccessStorage, QuickAccessStoreGroup,
+    QuickAccessHiddenItems, QuickAccessInboxItem, QuickAccessMachine, QuickAccessOpenTarget,
+    QuickAccessRecoveredDraft, QuickAccessRemoteScreen, QuickAccessRunState, QuickAccessSession,
+    QuickAccessStorage, QuickAccessStoreGroup,
 };
 pub use store_groups::quick_access_store_groups;
 pub use text::{FixedClock, HotkeyPlatform, QuickAccessClock};

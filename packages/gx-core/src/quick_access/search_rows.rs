@@ -2,7 +2,7 @@
 //! each, best match first within its group.
 //!
 //! CDXC:QuickAccess 2026-12-25 DECISION:
-//! User picked "groups" for the results: one list with a heading per kind, names first and messages in a group of their own, so late results from a slower computer never push a row away. The order: a best match when it is no chat, Chats, In messages, Projects and lanes, Inbox and Live pages, Commands, Settings, Files, GBots and automations, Saved prompts; four chats, five messages and three of the rest, each heading saying how many more there are. For a search this replaces the 2026-11-27 choice of one list, best match first, on the Sessions tab.
+//! User picked "groups" for the results: one list with a heading per kind, names first and messages in a group of their own, so late results from a slower computer never push a row away. The order: a best match when it is no chat, Chats, In messages, Projects, Inbox and Live pages, Commands, Settings, Files, GBots and automations, Saved prompts; four chats, five messages and three of the rest, each heading saying how many more there are. For a search this replaces the 2026-11-27 choice of one list, best match first, on the Sessions tab.
 
 use serde_json::Value;
 
@@ -665,28 +665,9 @@ impl QuickAccessController {
                 });
             }
         }
-        for lane in &data.lanes {
-            if let Some(score) = matcher.score_text(&lane.name, "lane") {
-                found.push(Ranked {
-                    score,
-                    at: 0,
-                    item: found_row(
-                        format!("lane:{}", lane.id),
-                        &lane.name,
-                        ["Lane", lane.detail.as_str()]
-                            .into_iter()
-                            .filter(|part| !part.is_empty())
-                            .collect::<Vec<_>>()
-                            .join(" · "),
-                        QuickAccessIcon::asset("route", None),
-                        matcher,
-                    ),
-                });
-            }
-        }
         Block::new(
             "projects",
-            "Projects and lanes",
+            "Projects",
             QuickAccessTab::RecentProjects,
             3,
             found,

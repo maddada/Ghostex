@@ -156,7 +156,7 @@ impl QuickAccessController {
         })));
     }
 
-    /// Enter on a lane, page, Inbox item, GBot, automation or setting.
+    /// Enter on a page, Inbox item, GBot, automation or setting.
     pub(crate) fn activate_other(
         &mut self,
         found: &str,
@@ -170,7 +170,6 @@ impl QuickAccessController {
         let first = parts.next().unwrap_or("");
         let second = parts.next().unwrap_or("");
         let effect = match kind {
-            "lane" => QuickAccessEffect::Post(json!({ "laneId": id, "type": "openSearchLane" })),
             "inbox" => {
                 QuickAccessEffect::Post(json!({ "itemId": id, "type": "openSearchInboxItem" }))
             }
@@ -297,7 +296,6 @@ impl QuickAccessController {
         context: &QuickAccessContext<'_>,
     ) -> Vec<QuickAccessMenuItem> {
         let (label, icon) = match found.split_once(':').map_or("", |(kind, _)| kind) {
-            "lane" => ("Go to Lane", "route"),
             "page" => ("Open Page", "file-type-html"),
             "inbox" => ("Open", "inbox"),
             "bot" => ("Open GBot", "robot"),
