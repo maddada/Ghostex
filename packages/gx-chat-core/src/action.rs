@@ -305,6 +305,8 @@ action_kinds! {
     SwitchToTerminal => "switchToTerminal",
     SelectForkBranch => "selectForkBranch",
     BringBackFork => "bringBackFork",
+    // The way back on a model change's row (`transcript/model_change.rs`).
+    GoBackToModel => "goBackToModel",
 
     // Context.
     ContextEdit => "contextEdit",

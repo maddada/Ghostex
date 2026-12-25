@@ -78,6 +78,9 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
         ActionKind::RestartInMode => crate::menus::mode_restart::toggle(state, action),
         ActionKind::SetClaudeChrome => crate::menus::chrome_switch::toggle(state, action),
         ActionKind::SetAutomaticCompaction => crate::transcript::compaction::set(state, action),
+        ActionKind::GoBackToModel => {
+            crate::transcript::model_change::go_back_to_model(state, action, context)
+        }
         ActionKind::RestartWaitingNow => crate::menus::mode_restart::restart_now(state, action),
 
         _ => Vec::new(),

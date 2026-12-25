@@ -298,7 +298,15 @@ pub struct RemotePairingRuntime {
     /// hash -> (that device public key, expiry ms). Kept apart from the code Connect a Computer
     /// shows, which they never replace.
     bound_secrets: Arc<Mutex<HashMap<String, (String, u64)>>>,
+    /// The codes a paired phone took to connect another computer to this one: secret hash -> when
+    /// (ms). See [`RemotePairingRuntime::note_phone_linking`].
+    phone_linking: Arc<Mutex<HashMap<String, u64>>>,
 }
+
+/// How long the desktop holds its card back while the phone answers.
+pub const PHONE_ANSWERS_MS: u64 = 30_000;
+/// How long after the phone took the code the other computer's ask still counts as the phone's.
+const PHONE_LINKING_MS: u64 = 2 * 60 * 1000;
 
 /// What [`RemotePairingRuntime::take_bound_secret`] found for a secret.
 #[derive(Debug, PartialEq, Eq)]
@@ -718,6 +726,33 @@ impl RemotePairingRuntime {
             }
             Some(_) => BoundSecret::OtherKey,
         }
+    }
+
+    /*
+    CDXC:RemotePairing 2026-12-25 DECISION:
+    User (connecting two Macs from the phone): "I put in my fingerprint on the phone. I didn't see approval on the PC. Maybe it appeared on the PC and then went away right away because I approved on my phone". It did: the card was up for a second and a half. A paired phone that connects two computers says so when it takes this computer's code (`linking`), and the request that code makes carries `phoneAnswersUntilMs`: the desktop shows its card only once that time has passed with no answer, and then keeps it until it is answered or expires. The request itself, its bell row, its push, who may approve it and what it allows are unchanged.
+    SEE-ALSO: apps/desktop/src/app/owner_security/ui.rs (the card), apps/mobile/app/src/machines/linkComputers.ts.
+    */
+    /// A paired phone took the code `secret_hash` to connect another computer to this one.
+    pub fn note_phone_linking(&self, secret_hash: &str, now_ms: u64) {
+        let mut linking = self
+            .phone_linking
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        linking.retain(|_, at| at.saturating_add(PHONE_LINKING_MS) > now_ms);
+        linking.insert(secret_hash.to_string(), now_ms);
+    }
+
+    /// Until when the phone answers the request made with `secret_hash`; `None` for a code no
+    /// phone took to connect computers. Read once: the code is spent with it.
+    pub fn take_phone_linking(&self, secret_hash: &str, now_ms: u64) -> Option<u64> {
+        let at = self
+            .phone_linking
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(secret_hash)?;
+        (at.saturating_add(PHONE_LINKING_MS) > now_ms)
+            .then(|| now_ms.saturating_add(PHONE_ANSWERS_MS))
     }
 
     /// The approval ids of the waiting cards marked as `server_id`'s link back

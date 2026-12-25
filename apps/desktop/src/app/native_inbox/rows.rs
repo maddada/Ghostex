@@ -29,7 +29,12 @@ const SHORT_CHARS: usize = 240;
 const AGE_WIDTH: f32 = 40.0;
 
 pub(super) fn text<'a>(value: &'a Value, key: &str) -> &'a str {
-    value[key].as_str().unwrap_or_default()
+    let words = value[key].as_str().unwrap_or_default();
+    if value["kind"] == "savedAnswer" && matches!(key, "title" | "detail") {
+        ghostex_i18n::tr(words)
+    } else {
+        words
+    }
 }
 
 pub(super) fn mark(row: &Value, p: &ModalPalette) -> (&'static str, Rgba) {
@@ -81,7 +86,8 @@ impl InboxPage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let key = row_key(project, row);
-        let extra = row["allows"].is_object() || !text(row, "refused").is_empty();
+        let saved = row["kind"] == "savedAnswer";
+        let extra = saved || row["allows"].is_object() || !text(row, "refused").is_empty();
         let height = (!extra).then_some(36.0);
         if let Some(space) = rows.space(row_name(&key), TITLE_AT, height) {
             return space;
@@ -93,7 +99,12 @@ impl InboxPage {
         let review = &row["review"];
         // For review reads like a ping until it was opened; the rest of what is finished is quiet.
         let quiet = finished && (!review.is_object() || review["opened"] == true);
-        let pill = text(review, "pill").to_string();
+        // The computer that holds the chat names the row, and one from before 2026-12-25 still names
+        // every row (Pictures, Page, To check; gx-chat-core `extras/inbox_review.rs`).
+        let pill = match text(review, "icon") {
+            "git-pull-request" => text(review, "pill").to_string(),
+            _ => String::new(),
+        };
         let from = masked_string(text(row, "from"));
         let detail = match text(review, "what") {
             "" => text(row, "detail"),
@@ -221,6 +232,18 @@ impl InboxPage {
                     ),
             )
             .children(self.allows(row, &key, false, p, cx))
+            .when(saved, |line| {
+                let preview = short(text(row, "command")).0;
+                line.child(
+                    div()
+                        .pl(at(55.0))
+                        .pr(at(8.0))
+                        .pb(at(8.0))
+                        .text_size(at(COMMAND_TEXT))
+                        .text_color(hsla(p.muted))
+                        .child(masked_string(format!("{detail}\n{preview}"))),
+                )
+            })
             .when(!refused.is_empty(), |row| {
                 row.child(
                     div()
@@ -325,6 +348,22 @@ impl InboxPage {
         let id = |name: &str| SharedString::from(format!("inbox-{name}-{key}"));
         let title = text(row, "title").to_string();
         let mut buttons = Vec::new();
+        if row["kind"] == "savedAnswer" {
+            let answer = text(row, "command").to_string();
+            return vec![
+                small_button(
+                    id("copy-answer"),
+                    None,
+                    ghostex_i18n::tr("Copy answer").to_owned(),
+                    false,
+                    p,
+                )
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(answer.clone()))
+                }))
+                .into_any_element(),
+            ];
+        }
         if row["busy"] == true {
             buttons.push(
                 div()

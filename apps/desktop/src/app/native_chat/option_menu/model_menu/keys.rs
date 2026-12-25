@@ -124,10 +124,34 @@ impl ChatOptionMenuPanel {
         }
     }
 
+    /// A character no key of the picker claims. While the user is still writing their message
+    /// (`typing_belongs_to_message`) it goes there and the picker closes.
+    pub(super) fn model_menu_typed(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(state) = self.model_menu.as_ref() else {
+            return;
+        };
+        let search = state.view["searchEnabled"] == true;
+        if state.cursor.reached || !self.menu.read(cx).typing_belongs_to_message(search) {
+            return;
+        }
+        let Some(text) = super::super::window::typed_text(&event.keystroke) else {
+            return;
+        };
+        self.menu
+            .update(cx, |menu, cx| menu.close_and_type(text, cx));
+        cx.stop_propagation();
+        window.prevent_default();
+    }
+
     /// True when the picker used the key.
     ///
     /// CDXC:SessionChat 2026-09-24 DECISION:
-    /// User: the model pop-up is the one model picker and is driven from the keyboard (docs/2026-09-24/model-popup-keyboard/): Up and Down move through the models and then the footer buttons and stop at the top and bottom instead of wrapping round ("make it not loop to the top when I press down while I'm at the bottom", 2026-09-24, superseding the wrap); Left and Right move the highlighted model's reasoning a level (a shake at either end or on a model without levels) and move along the footer; Enter saves the highlighted model and level as the agent's default and Option+Enter uses them in this session only, and either one closes the pop-up ("I want holding option and hitting enter to do 'this session only' but otherwise we always don't do 'this session only'", 2026-09-29, superseding the 2026-09-24 Enter for this session and Shift+Enter for the default); Option+Enter on a footer button or a side-list choice likewise applies it to this session only; Option+1 to Option+9 only highlight that row and never apply it ("I should press enter to apply the model change", 2026-09-24; the modifier is Option, not Cmd, "since we use option + p for showing this modal", 2026-09-26); the footer buttons answer to their letters (see `BUTTON_LETTERS`); Tab and Shift+Tab switch agent tabs; Escape or the picker hotkey close without saving. The mouse keeps its old meaning: a click saves the default, a right-click this session only. Since 2026-12-12 Enter and a click do what Settings > Chat > Picking a model says and Option+Enter and a right-click do the other (CDXC:SessionChat 2026-12-12 on `model_pick_scope` in gx-chat-core), and the key reminder no longer lists Enter or Option+Enter (`render_key_hints`).
+    /// User: the model pop-up is the one model picker and is driven from the keyboard (docs/2026-09-24/model-popup-keyboard/): Up and Down move through the models and then the footer buttons and stop at the top and bottom instead of wrapping round ("make it not loop to the top when I press down while I'm at the bottom", 2026-09-24, superseding the wrap); Left and Right move the highlighted model's reasoning a level (a shake at either end or on a model without levels) and move along the footer; Enter saves the highlighted model and level as the agent's default and Option+Enter uses them in this session only, and either one closes the pop-up ("I want holding option and hitting enter to do 'this session only' but otherwise we always don't do 'this session only'", 2026-09-29, superseding the 2026-09-24 Enter for this session and Shift+Enter for the default); Option+Enter on a footer button or a side-list choice likewise applies it to this session only; Option+1 to Option+9 only highlight that row and never apply it ("I should press enter to apply the model change", 2026-09-24; the modifier is Option, not Cmd, "since we use option + p for showing this modal", 2026-09-26); the footer buttons answer to their letters (see `BUTTON_LETTERS`); Tab and Shift+Tab switch agent tabs; Escape or the picker hotkey close without saving. The mouse keeps its old meaning: a click saves the default, a right-click this session only. Since 2026-12-12 Enter and a click do what Settings > Chat > Picking a model says and Option+Enter and a right-click do the other (CDXC:SessionChat 2026-12-12 on `model_pick_scope` in gx-chat-core), and the key reminder no longer lists Enter or Option+Enter (`render_key_hints`). Since 2026-12-25 Enter acts only on a stop the keys reached, never on a row the mouse is over (`ListCursor::reached`), and after a click on the pill while a message is half written, letters go on into the message instead of pressing the buttons (`typing_belongs_to_message`).
     fn model_menu_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(state) = self.model_menu.as_mut() else {
             return false;
@@ -146,7 +170,8 @@ impl ChatOptionMenuPanel {
                 state
                     .search
                     .update(cx, |input, cx| input.set_value("", window, cx));
-                state.active = 0;
+                state.cursor.active = 0;
+                state.cursor.reached = false;
                 state.scroll_to_stop(0, ScrollStrategy::Top);
                 self.model_menu_send(json!({"type":"modelMenuView","query":""}), cx);
             }
@@ -166,6 +191,7 @@ impl ChatOptionMenuPanel {
                     (current + tabs.len() - 1) % tabs.len()
                 };
                 let tab = tabs[next]["id"].clone();
+                state.cursor.reached = false;
                 if search_enabled {
                     state
                         .search
@@ -175,34 +201,44 @@ impl ChatOptionMenuPanel {
             }
             "up" | "ctrl-p" | "down" | "ctrl-n" if count > 0 => {
                 let up = key == "up" || key == "ctrl-p";
+                state.cursor.reached = true;
+                state.cursor.pointed = None;
                 // Up and Down walk the stops in the order they are drawn: the current models, the
                 // Legacy models row, its models once it is open, Mode, then the footer (Left and Right
                 // move along its buttons); the first model and the footer are the ends.
                 let stops = state.drawn_stops();
-                state.active = if state.active >= footer {
+                state.cursor.active = if state.cursor.active >= footer {
                     if up {
-                        stops.last().copied().unwrap_or(state.active)
+                        stops.last().copied().unwrap_or(state.cursor.active)
                     } else {
-                        state.active
+                        state.cursor.active
                     }
                 } else {
-                    let at = stops.iter().position(|stop| *stop == state.active);
+                    let at = stops.iter().position(|stop| *stop == state.cursor.active);
                     match at {
                         Some(at) if up => stops[at.saturating_sub(1)],
                         Some(at) if at + 1 < stops.len() => stops[at + 1],
                         Some(_) if count > footer => footer,
-                        _ => state.active,
+                        _ => state.cursor.active,
                     }
                 };
-                if state.active < rows {
-                    state.last_row = state.rows()[state.active]["key"]
+                if state.cursor.active < rows {
+                    state.last_row = state.rows()[state.cursor.active]["key"]
                         .as_str()
                         .map(str::to_owned);
                 }
-                state.scroll_to_stop(state.active, ScrollStrategy::Nearest);
+                state.scroll_to_stop(state.cursor.active, ScrollStrategy::Nearest);
             }
+            // The rows are still those of an earlier search, or the search found none.
+            "enter" | "alt-enter"
+                if !state.search_settled(cx)
+                    || (rows == 0 && !state.search.read(cx).value().is_empty()) => {}
+            // Enter before any key reached a row was meant for something else (`reached`).
             "enter" | "alt-enter" => {
-                let active = state.active;
+                let Some(active) = state.cursor.enter_stop() else {
+                    self.menu.update(cx, |menu, cx| menu.close(None, cx));
+                    return true;
+                };
                 // Option+Enter takes the other scope from Enter's (`pick_is_secondary` in gx-chat-core).
                 let session_only = key == "alt-enter";
                 if active < rows && state.rows()[active]["sideList"].is_object() {
@@ -221,27 +257,28 @@ impl ChatOptionMenuPanel {
                 }
             }
             // Right opens the Legacy models list and Left shuts it, as on any disclosure row.
-            "left" | "right" if fold == Some(state.active) => {
+            "left" | "right" if fold == Some(state.cursor.active) => {
                 let open = state.fold_open();
                 if open == (key == "left") {
                     self.model_menu_send(json!({"type":"modelMenuView","legacyOpen":!open}), cx);
                 }
             }
-            "left" | "right" if mode == Some(state.active) => {
+            "left" | "right" if mode == Some(state.cursor.active) => {
                 self.open_model_mode_list(window, cx);
             }
             // Left or Right opens a backend's side list (fx), whichever side it goes to; the arrow
             // back to the picker shuts it (`model_flyout_key`).
             "left" | "right"
-                if state.active < rows && state.rows()[state.active]["sideList"].is_object() =>
+                if state.cursor.active < rows
+                    && state.rows()[state.cursor.active]["sideList"].is_object() =>
             {
-                let active = state.active;
+                let active = state.cursor.active;
                 self.open_model_side_list(active, window, cx);
             }
-            "left" | "right" if state.active >= footer => {
+            "left" | "right" if state.cursor.active >= footer => {
                 let buttons = count - footer;
-                let index = state.active - footer;
-                state.active = footer
+                let index = state.cursor.active - footer;
+                state.cursor.active = footer
                     + if key == "left" {
                         (index + buttons - 1) % buttons
                     } else {
@@ -249,7 +286,9 @@ impl ChatOptionMenuPanel {
                     };
             }
             "left" | "right" => {
-                let row = state.rows()[state.active].clone();
+                state.cursor.reached = true;
+                state.cursor.pointed = None;
+                let row = state.rows()[state.cursor.active].clone();
                 let current = state.effort_for(&row, self.menu.read(cx).model_effort.as_deref());
                 match super::state::step_effort(&row, &current, key == "right") {
                     Some(next) => {
@@ -264,6 +303,12 @@ impl ChatOptionMenuPanel {
                 if search_enabled {
                     return false;
                 }
+                if !state.cursor.reached && self.menu.read(cx).typing_belongs_to_message(false) {
+                    let text = key.to_owned();
+                    self.menu
+                        .update(cx, |menu, cx| menu.close_and_type(text, cx));
+                    return true;
+                }
                 let letter = key.to_uppercase();
                 if mode.is_some() && button_letter("mode") == Some(letter.as_str()) {
                     self.open_model_mode_list(window, cx);
@@ -277,7 +322,7 @@ impl ChatOptionMenuPanel {
                 }) else {
                     return false;
                 };
-                state.active = footer + index;
+                state.cursor.active = footer + index;
                 self.activate_model_button(index, false, window, cx);
             }
             _ => {
@@ -289,7 +334,9 @@ impl ChatOptionMenuPanel {
                     .iter()
                     .position(|row| row["shortcut"].as_u64() == Some(slot))
                 {
-                    state.active = index;
+                    state.cursor.active = index;
+                    state.cursor.reached = true;
+                    state.cursor.pointed = None;
                     state.last_row = state.rows()[index]["key"].as_str().map(str::to_owned);
                     state.scroll_to_stop(index, ScrollStrategy::Nearest);
                 }

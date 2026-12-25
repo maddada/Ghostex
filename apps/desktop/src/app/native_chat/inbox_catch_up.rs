@@ -31,6 +31,7 @@ use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, StyledImage as _, div, img, px, svg,
 };
+use gpui_component::tooltip::ManagedTooltipExt as _;
 use serde_json::{Value, json};
 
 mod answers;
@@ -1432,6 +1433,8 @@ fn round_control(
 /// button says on hover what it does, in one short line; the phone has no hover, so none there.
 trait CatchUpTip {
     fn with_tip(self, tip: &str) -> Self;
+    /// The line above the button, for one with a page's own buttons right under it.
+    fn with_tip_above(self, tip: &str) -> Self;
     /// The line, then the key Settings > Hotkeys gives `hotkey` (CDXC:Hotkeys 2026-12-18 in the
     /// hotkey catalog: the bar shows no new key caps, only the tooltips).
     fn with_tip_key(self, tip: &str, hotkey: &'static str) -> Self;
@@ -1440,14 +1443,21 @@ trait CatchUpTip {
 impl CatchUpTip for gpui::Stateful<gpui::Div> {
     fn with_tip(self, tip: &str) -> Self {
         let tip = tip.to_string();
-        self.tooltip(move |window, cx| {
+        self.managed_tooltip_at(gpui_component::Placement::Bottom, move |window, cx| {
+            crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)
+        })
+    }
+
+    fn with_tip_above(self, tip: &str) -> Self {
+        let tip = tip.to_string();
+        self.managed_tooltip_at(gpui_component::Placement::Top, move |window, cx| {
             crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)
         })
     }
 
     fn with_tip_key(self, tip: &str, hotkey: &'static str) -> Self {
         let tip = tip.to_string();
-        self.tooltip(move |window, cx| {
+        self.managed_tooltip_at(gpui_component::Placement::Bottom, move |window, cx| {
             crate::app::screenshot_mode::tooltip(tip.clone())
                 .keys(super::composer::hotkey_chord(Some(hotkey)))
                 .build(window, cx)

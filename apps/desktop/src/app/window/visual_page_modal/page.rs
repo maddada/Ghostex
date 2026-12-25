@@ -51,7 +51,7 @@ const THEME_MENU_QUERY: &str = "gx-theme-menu=1";
 const ASSETS_QUERY: &str = "gx-assets=1";
 
 /// Reads the page's theme for the ⋯ menu: `{"theme":"dark"|"light","switchable":bool}`, or `null`
-/// when the page's kit is older than the menu's theme rows or not loaded.
+/// when the page's kit is older than the menu's theme row or not loaded.
 pub(crate) const READ_PAGE_THEME: &str = "(()=>{try{var t=window.__ghostexTheme;return JSON.stringify(t&&typeof t.state===\"function\"?t.state():null);}catch(e){return \"null\";}})()";
 
 /// Sets the page's theme from the ⋯ menu (`window.__ghostexTheme`, kit.rs).

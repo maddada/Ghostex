@@ -340,7 +340,7 @@ fn delivery_card(
         }
         crate::session::constants::DELIVERY_UNCONFIRMED => {
             let sentence = if reason.is_empty() {
-                "This left the queue, but the conversation doesn't show it."
+                "This message left the queue but hasn’t appeared in the chat. Check Terminal view before sending it again."
             } else {
                 reason
             };

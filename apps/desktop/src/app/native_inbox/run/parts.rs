@@ -6,6 +6,7 @@ use gpui::{
     ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, div,
 };
 use gpui_component::h_flex;
+use gpui_component::tooltip::ManagedTooltipExt as _;
 
 use crate::app::native_inbox::parts::{ROW_TEXT, at, icon_at};
 use crate::app::window::native_modal_kit::{
@@ -149,7 +150,7 @@ impl RunButton {
                 button.child(icon_at("titlebar/chevron-down.svg", 13.0, p.muted))
             })
             .when(!tip.is_empty(), |button| {
-                button.tooltip(move |window, cx| {
+                button.managed_tooltip_at(gpui_component::Placement::Bottom, move |window, cx| {
                     crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)
                 })
             })

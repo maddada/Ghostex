@@ -529,7 +529,7 @@ pub(super) fn session_row_heading(
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|value| !value.is_empty())
-        .unwrap_or("Session")
+        .unwrap_or("Chat")
         .to_string();
     Ok((title, subtitle))
 }

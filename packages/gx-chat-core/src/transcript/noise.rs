@@ -1235,6 +1235,11 @@ fn command_setting_label(text: &str) -> Option<String> {
     fast_mode_set_by_command_output(text).map(|fast_mode| format!("Fast mode {fast_mode}"))
 }
 
+/// The model a "Set model to …" output names, or `None` for any other output.
+pub(crate) fn model_named_by_output(text: &str) -> Option<String> {
+    model_set_by_command_output(text).map(|output| shown_model_name(&output.model))
+}
+
 /// The model a "Set model to …" line names, as the chat box's model pill names it
 /// (`chat_model_name`).
 ///
