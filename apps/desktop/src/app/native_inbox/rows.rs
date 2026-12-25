@@ -27,6 +27,8 @@ const SHORT_LINES: usize = 3;
 const SHORT_CHARS: usize = 240;
 /// The width the ages take, so every row's buttons end on one line.
 const AGE_WIDTH: f32 = 40.0;
+/// The least room a title keeps beside the buttons; with less they take a line of their own.
+const TITLE_ROOM: f32 = 180.0;
 
 pub(super) fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     let words = value[key].as_str().unwrap_or_default();
@@ -141,10 +143,12 @@ impl InboxPage {
             .child(
                 h_flex()
                     .w_full()
+                    // The rows of one line keep their height (`height` above).
+                    .when(extra, |line| line.flex_wrap())
                     .min_h(at(36.0))
                     .pl(at(30.0))
                     .pr(at(8.0))
-                    .gap(at(10.0))
+                    .gap_x(at(10.0))
                     .child(
                         h_flex()
                             .id(SharedString::from(format!("inbox-open-{key}")))
@@ -152,6 +156,7 @@ impl InboxPage {
                             .aria_label(title.clone())
                             .tab_index(0)
                             .flex_1()
+                            .when(extra, |title| title.flex_basis(at(TITLE_ROOM)))
                             .min_w_0()
                             .h(at(36.0))
                             .gap(at(10.0))
@@ -184,53 +189,66 @@ impl InboxPage {
                                 this.with_app(cx, move |app, cx| app.open_in_inbox_run(id, cx));
                             })),
                     )
-                    .when(!pill.is_empty(), |line| {
-                        line.child(
-                            div()
-                                .flex_shrink_0()
-                                .px(at(8.0))
-                                .rounded_full()
-                                .bg(hsla(p.raised))
-                                .text_size(at(PILL_TEXT))
-                                .line_height(at(20.0))
-                                .text_color(hsla(p.muted))
-                                .child(pill),
-                        )
-                    })
-                    .when(urgent, |line| {
-                        line.child(
-                            div()
-                                .flex_shrink_0()
-                                .max_w(at(180.0))
-                                .truncate()
-                                .text_size(at(ROW_TEXT))
-                                .text_color(hsla(p.muted))
-                                .child(masked_string(project.name.clone())),
-                        )
-                    })
-                    .children(self.row_buttons(project, row, &key, p, cx))
                     .child(
-                        // ⋯ takes the place of the age while the pointer is on the row.
                         h_flex()
-                            .relative()
                             .flex_shrink_0()
-                            .w(at(AGE_WIDTH))
-                            .h(at(26.0))
+                            .max_w_full()
+                            .when(extra, |line| line.flex_wrap())
                             .justify_end()
-                            .text_size(at(ROW_TEXT))
-                            .text_color(hsla(p.muted))
+                            .ml_auto()
+                            .min_h(at(36.0))
+                            .gap_x(at(10.0))
+                            .gap_y(at(4.0))
+                            .when(!pill.is_empty(), |line| {
+                                line.child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .px(at(8.0))
+                                        .rounded_full()
+                                        .bg(hsla(p.raised))
+                                        .text_size(at(PILL_TEXT))
+                                        .line_height(at(20.0))
+                                        .text_color(hsla(p.muted))
+                                        .child(pill),
+                                )
+                            })
+                            .when(urgent, |line| {
+                                line.child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .max_w(at(180.0))
+                                        .truncate()
+                                        .text_size(at(ROW_TEXT))
+                                        .text_color(hsla(p.muted))
+                                        .child(masked_string(project.name.clone())),
+                                )
+                            })
+                            .children(self.row_buttons(project, row, &key, p, cx))
                             .child(
-                                div()
-                                    .group_hover(group.clone(), |age| age.invisible())
-                                    .child(age(row["at"].as_i64())),
-                            )
-                            .child(div().absolute().top_0().right_0().child(self.more_button(
-                                SharedString::from(format!("inbox-more-{key}")),
-                                group,
-                                more,
-                                p,
-                                cx,
-                            ))),
+                                // ⋯ takes the place of the age while the pointer is on the row.
+                                h_flex()
+                                    .relative()
+                                    .flex_shrink_0()
+                                    .w(at(AGE_WIDTH))
+                                    .h(at(26.0))
+                                    .justify_end()
+                                    .text_size(at(ROW_TEXT))
+                                    .text_color(hsla(p.muted))
+                                    .child(
+                                        div()
+                                            .group_hover(group.clone(), |age| age.invisible())
+                                            .child(age(row["at"].as_i64())),
+                                    )
+                                    .child(div().absolute().top_0().right_0().child(
+                                        self.more_button(
+                                            SharedString::from(format!("inbox-more-{key}")),
+                                            group,
+                                            more,
+                                            p,
+                                            cx,
+                                        ),
+                                    )),
+                            ),
                     ),
             )
             .children(self.allows(row, &key, false, p, cx))
