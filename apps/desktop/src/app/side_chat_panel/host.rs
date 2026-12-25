@@ -243,9 +243,7 @@ impl GhostexGpuiApp {
             }
             chat.shown = shown;
             chat.view.update(cx, |view, cx| {
-                if let Some(runtime) = &view.runtime {
-                    runtime.set_paused(!shown);
-                }
+                view.set_document_paused(!shown, cx);
                 if shown {
                     view.restore_windows_for_shown_pane(cx);
                     cx.notify();

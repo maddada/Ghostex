@@ -20,7 +20,7 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
         done: impl FnOnce(&mut Self, serde_json::Value, &mut gpui::Context<Self>) + 'static,
     ) {
-        let snapshot = self.latest_sidebar_project_snapshot.clone();
+        let snapshot = self.view_project_snapshot().cloned();
         let additional_docs_folders_text =
             gpui_manage_additional_docs_folders_text(&self.sidebar_runtime_settings_snapshot);
         let global_docs_directory_text =

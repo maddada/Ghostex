@@ -179,6 +179,35 @@ pub(crate) fn claude_open_failure(session: &Value) -> Option<OpenFailure> {
     })
 }
 
+/// What a Native chat's host says about its last call: here before Claude has written the failure to
+/// the transcript, and gone as soon as the next turn starts, when a screen reading may still show it.
+pub(crate) enum NativeCall {
+    Failed(OpenFailure),
+    /// Ended on something another try is not known to get past.
+    OtherError,
+    NoError,
+}
+
+/// BLOCKING (one request to the chat's host). `None` for a chat without a Native host.
+pub(crate) fn native_last_call(project: &str, session: &str) -> Option<NativeCall> {
+    let state = crate::acp::channel::channel_state(project, session)?;
+    let error = &state["lastError"];
+    if error.is_null() && state["fatalError"].is_null() {
+        return Some(NativeCall::NoError);
+    }
+    if error["code"].as_str() != Some(CLAUDE_TRANSIENT_ERROR_CODE) {
+        return Some(NativeCall::OtherError);
+    }
+    Some(NativeCall::Failed(OpenFailure {
+        text: error["message"]
+            .as_str()
+            .unwrap_or_default()
+            .trim()
+            .to_string(),
+        replied_at_ms: None,
+    }))
+}
+
 /// What on the agent's screen keeps a try from reaching it, in the words the chat already shows
 /// for it (the notice's title, the input box's reason), or `None` when the input is free. A screen
 /// nothing can be concluded about counts as free, the way the send path fails open; a Claude panel
