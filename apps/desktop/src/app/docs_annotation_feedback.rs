@@ -18,6 +18,9 @@ use crate::*;
 const DOCS_ANNOTATION_FEEDBACK_COPIED_TOAST_ID: &str = "gpui-docs-annotation-feedback-copied";
 const DOCS_ANNOTATION_FEEDBACK_READINESS_TIMEOUT: Duration = Duration::from_secs(4);
 
+/// Said in Ghostex Flow when no chat can take what was written.
+pub(crate) const NO_CHAT_IN_FRONT: &str = "No chat of this project is open beside it.";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DocsAnnotationFeedbackSurface {
     Chat,
@@ -72,8 +75,12 @@ fn docs_annotation_feedback_agent_label(agent_icon: &str) -> String {
 impl GhostexGpuiApp {
     /// The session the user last clicked in the sidebar for the active project,
     /// when it is a running agent session. Nothing else is considered: the user
-    /// changes the target by clicking another session.
+    /// changes the target by clicking another session. In Ghostex Flow, the chat in front in the
+    /// strip (islands/words.rs).
     pub(crate) fn docs_annotation_feedback_target(&self) -> Option<DocsAnnotationFeedbackTarget> {
+        if self.islands_on() {
+            return self.docs_annotation_feedback_target_for_session(self.islands_chat_in_front()?);
+        }
         let active_project_id = self.view_project_id()?;
         let latest_key = self.local_workspace_latest_focus_key.as_ref()?;
         if latest_key.project_id != active_project_id {
@@ -88,6 +95,19 @@ impl GhostexGpuiApp {
         &self,
         shell_session_id: TerminalSessionId,
     ) -> Option<DocsAnnotationFeedbackTarget> {
+        let shell_session_id = self.session_on_show(shell_session_id)?;
+        if self.is_island_shell_session(shell_session_id) {
+            let agent_icon = self.island_agent_icon(shell_session_id)?;
+            return Some(DocsAnnotationFeedbackTarget {
+                shell_session_id,
+                agent_label: docs_annotation_feedback_agent_label(agent_icon),
+                session_title: self.agents_workspace_tab_display_title(shell_session_id),
+                surface: match self.island_shows_terminal(shell_session_id) {
+                    true => DocsAnnotationFeedbackSurface::Terminal,
+                    false => DocsAnnotationFeedbackSurface::Chat,
+                },
+            });
+        }
         let session = self.agents_workspace.session(shell_session_id)?;
         if session.presentation_state != TerminalSessionPresentationState::Running {
             return None;
@@ -226,10 +246,11 @@ impl GhostexGpuiApp {
         let Some(target) = self.docs_annotation_feedback_target_or_origin(origin) else {
             self.copy_docs_annotation_feedback_to_clipboard(
                 &content,
-                if origin.is_some() {
-                    "The agent session this came from is not running."
-                } else {
-                    "No running agent session is selected in the sidebar."
+                match (self.islands_on(), origin.is_some()) {
+                    (true, true) => "The chat this came from isn't open.",
+                    (true, false) => NO_CHAT_IN_FRONT,
+                    (false, true) => "The agent session this came from is not running.",
+                    (false, false) => "No running agent session is selected in the sidebar.",
                 },
                 cx,
             );
@@ -322,6 +343,9 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) -> bool {
         let session_id = target.shell_session_id;
+        if self.is_island_shell_session(session_id) {
+            return self.add_words_to_island(session_id, content, false, cx);
+        }
         if !self.agents_chat_mode_sessions.contains(&session_id) {
             return false;
         }

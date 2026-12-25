@@ -209,6 +209,10 @@ impl GhostexGpuiApp {
         }
     }
 
+    pub(super) fn island_shows_terminal(&self, shell: TerminalSessionId) -> bool {
+        self.island_terminal(shell).is_some()
+    }
+
     /// The focused island's session while it shows its terminal.
     pub(crate) fn focused_island_terminal(&self) -> Option<TerminalSessionId> {
         let shell = self.islands_focused_shell_session()?;

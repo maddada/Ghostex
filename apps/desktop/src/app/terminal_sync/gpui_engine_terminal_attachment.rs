@@ -391,21 +391,28 @@ impl GhostexGpuiApp {
                 self.open_docs_file_in_code_view(path, cx)
             }
             ManageFilesBridgeSideEffect::AddToSessionContext(prompt) => {
+                let none = match self.islands_on() {
+                    true => crate::app::docs_annotation_feedback::NO_CHAT_IN_FRONT,
+                    false => "No active agent session is available.",
+                };
                 let session_id = self
                     .manage_session_context_target_session_id()
-                    .ok_or_else(|| "No active agent session is available.".to_string())?;
+                    .ok_or_else(|| none.to_string())?;
                 if self
                     .insert_manage_file_context_into_agents_session(session_id, &prompt, true, cx)
                 {
                     Ok(())
                 } else {
-                    Err("No active agent session is available.".to_string())
+                    Err(none.to_string())
                 }
             }
         }
     }
 
     pub(crate) fn manage_session_context_target_session_id(&self) -> Option<TerminalSessionId> {
+        if self.islands_on() {
+            return self.islands_chat_in_front();
+        }
         let mut candidates = Vec::new();
         if let Some(session_id) = self.focused_agents_or_companion_shell_session_id() {
             candidates.push(session_id);
@@ -448,6 +455,10 @@ impl GhostexGpuiApp {
         reveal: bool,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
+        if self.is_island_shell_session(shell_session_id) {
+            return !prompt.is_empty()
+                && self.add_words_to_island(shell_session_id, prompt, reveal, cx);
+        }
         if prompt.is_empty()
             || !self
                 .agents_workspace

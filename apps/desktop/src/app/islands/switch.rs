@@ -73,6 +73,8 @@ pub(crate) struct Islands {
     pub(super) last_focused: Option<ContentId>,
     /// The chat or terminal each lane had the focus on last.
     pub(super) last_chats: HashMap<LaneId, ContentId>,
+    /// Where words from the strip on screen go (words.rs).
+    pub(super) chat_in_front: Option<ContentId>,
     /// What the views show (`view_project_snapshot`); `None` while Classic shows.
     pub(super) project: Option<GpuiProjectSnapshot>,
     /// Classic came back and the keyboard is still with what the strip last drew.
@@ -113,6 +115,7 @@ impl Islands {
             focused: None,
             last_focused: None,
             last_chats: HashMap::new(),
+            chat_in_front: None,
             project: None,
             keyboard_left_behind: false,
         }

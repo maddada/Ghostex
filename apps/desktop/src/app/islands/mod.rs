@@ -74,6 +74,7 @@ mod terminal_pane;
 mod terminals;
 mod view_pane;
 mod views;
+mod words;
 
 pub(crate) use page_history::ISLAND_PAGE_PANE;
 pub(crate) use switch::Islands;
