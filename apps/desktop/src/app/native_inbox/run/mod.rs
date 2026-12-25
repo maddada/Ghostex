@@ -194,7 +194,7 @@ impl InboxPage {
             (_, None) => "none".to_string(),
         };
         let has_list = self.has_run_list();
-        self.note_catch_up_card(card, shows_page && has_list, cx);
+        self.note_catch_up_card(card, shows_page, has_list, cx);
         let pane = match run.phase {
             InboxRunPhase::Start => self.render_run_start(run, p, cx),
             InboxRunPhase::Item => self.render_run_item(run, p, window, cx),

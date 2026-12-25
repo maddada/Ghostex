@@ -1026,13 +1026,14 @@ also under **Inbox** in the ☰ menu. Nothing shows when nothing waits.
   projects you want to leave out, then press **Start** (Enter), or pick just a part, such as **Quick
   answers** or **Finished** (keys 1 to 4). With one thing to go through, it opens right away.
   - Items come one by one as cards, **Urgent** first, then project by project. A question shows its
-    answers under its card, with keys 1 to 9. A Live page opens out of its card to read and answer
-    right there; **Hide the list** at its top right gives it the list's room too, and **Show the
+    answers under its card, with keys 1 to 9. A Live page opens at its full size to read and answer
+    right there, and grows out of its card when it comes after another kind of item; **Hide the list** at its top right gives it the list's room too, and **Show the
     list** brings the list back. What a project finished comes as one card with **Mark all seen**.
   - The bar under each item is always in the same place: **Later** (←), **Snooze**, **Reply** (R) and
     **Approve** or **Seen** (→). **Undo** (Z) takes the last step back for five seconds.
-  - The list shows what is done and what is left. Click any row to jump to it, and **Skip** on a
-    project leaves it for later. **Stop** (Escape) ends it; the rest stays in your Inbox.
+  - The list shows what is done and what is left. Click any row to jump to it: Catch up goes on with
+    the one below it, and never goes back up by itself. At the end of the list it says how many wait
+    above, with **Start from the top**. **Skip** on a project leaves it for later. **Stop** (Escape) ends it; the rest stays in your Inbox.
   - On the phone it fills the screen, and the list button at the top right opens the list.
 - **Dismiss all pings**: of one project, in its **⋯** (hold the project on the phone); of every project
   shown, in the **⋯** at the top of the list (on the phone, at the end of the projects menu). It does what
@@ -6591,9 +6592,11 @@ version of the Projects features in Cursor and Claude Code.
   shows as **Image #1**: hover it to see the picture, click it (tap it on the
   phone) to open it. On a wide screen
   the list beside the card highlights the current item. Click another item to jump
-  to it, or expand **Done** to see what you handled. Each item is a card, and a Live
-  page opens out of its card to read, scroll and answer right there, on the phone
-  too. On a wide screen the page stands beside the list; **Fill the window** at the
+  to it: Catch up then goes on with the one below it, and what is above stays in the
+  list. Expand **Done** to see what you handled. Each item is a card, and a Live
+  page opens to read, scroll and answer right there, on the phone too. On the
+  computer it has its full size at once, and grows out of its card when it comes
+  after another kind of item. On a wide screen the page stands beside the list; **Fill the window** at the
   page's top right gives it the whole window, and **Show the list** brings the list
   back. Cmd+F (Ctrl+F on Windows and Linux) finds text in
   it. On a status, the bar's Reply and Seen stand in for the page's own; a page with
@@ -6612,8 +6615,8 @@ version of the Projects features in Cursor and Claude Code.
   Inbox's Snooze row; Enter and Escape stay fixed.
   With the Inbox focused (Cmd+Shift+I, Ctrl+Shift+I on Windows and Linux), R
   replies to the highlighted item, O opens its link and → marks it seen, next
-  to ↑ ↓, Enter and S. If you jump ahead to Finished with pings still waiting,
-  the last status leads to **Go to the pings** or **Stop here**. Every ask shows
+  to ↑ ↓, Enter and S. If something still waits above when the list ends, Catch up says
+  so, with **Start from the top** and **Stop here**. Every ask shows
   inside the same card: a Live page to answer there, any other ask with its
   description and its answers right above the bar, a thread's approval with
   what it wants to run and **Allow** and **Deny**. Keys 1 to 4 pick an answer by its

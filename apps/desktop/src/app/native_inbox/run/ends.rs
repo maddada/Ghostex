@@ -218,15 +218,19 @@ impl InboxPage {
                         )
                     })
                     .child(
-                        RunButton::new(if more { "Go on" } else { "Back to the Inbox" })
-                            .key("\u{21b5}")
-                            .look(Look::Primary)
-                            .draw("inbox-run-end", p)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if let Some(run) = this.run(cx) {
-                                    this.leave_run_end(&run, cx);
-                                }
-                            })),
+                        RunButton::new(match (more, run.passed_over()) {
+                            (_, true) => "Start from the top",
+                            (true, _) => "Go on",
+                            _ => "Back to the Inbox",
+                        })
+                        .key("\u{21b5}")
+                        .look(Look::Primary)
+                        .draw("inbox-run-end", p)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(run) = this.run(cx) {
+                                this.leave_run_end(&run, cx);
+                            }
+                        })),
                     ),
             );
         v_flex()
