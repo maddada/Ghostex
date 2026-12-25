@@ -138,7 +138,7 @@ impl NativeChatView {
 /// read), as a button with its words, running `command` (which keeps an Undo toast); it stops the
 /// header's own click.
 pub(super) fn dock_header_all_button(
-    id: &'static str,
+    id: impl Into<gpui::SharedString>,
     label: String,
     command: Value,
     p: &ChatAppearance,
@@ -147,7 +147,7 @@ pub(super) fn dock_header_all_button(
     let s = p.scale;
     let fills = p.neutral_button_fills();
     div()
-        .id(id)
+        .id(id.into())
         .role(gpui::Role::Button)
         .aria_label(label.clone())
         .flex_shrink_0()

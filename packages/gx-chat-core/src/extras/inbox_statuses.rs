@@ -83,10 +83,11 @@ impl StatusesState {
     }
 }
 
-/// The kinds Statuses is split into, in the order the Inbox shows them: the coordinator's
-/// suggestions (the only rows that want an answer), what is for the user to review
-/// (`inbox_review`), then everything else finished: one row per finished
-/// piece of work, its report page when it has one, else its `Done:` card, and every other status.
+/// The kinds Statuses is split into, in the order the Inbox shows them: what is for the user to
+/// review (`inbox_review`), then everything else finished: one row per finished
+/// piece of work, its report page when it has one, else its `Done:` card, and every other status;
+/// then the coordinator's suggestions, last as in every list and Catch up (the user's order of
+/// 2026-12-26 in `inbox_catch_up`).
 ///
 /// CDXC:Coordinators 2026-12-10 DECISION:
 /// User, on the Statuses page (W243): "right now im seeing a LOT show up there i think we can do
@@ -96,9 +97,9 @@ impl StatusesState {
 /// item that opens its page when it has one; progress updates never go in it. Supersedes the Done
 /// and Reports sections of Q1199.
 pub const KINDS: [(&str, &str); 3] = [
-    ("suggestions", "Suggestions"),
     super::inbox_review::REVIEW,
     FINISHED,
+    ("suggestions", "Suggestions"),
 ];
 pub const FINISHED: (&str, &str) = ("finished", "Finished");
 
