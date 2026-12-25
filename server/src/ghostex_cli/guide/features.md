@@ -440,6 +440,9 @@ view from the strip.
   switch says so instead. No sign-in is needed: it reads
   this computer's VS Code files, and the code view has Settings Sync off.
   Extensions don't come over.
+  It is light or dark like Ghostex, also while it is open. A theme already picked in VS
+  Code stays, and so do linked VS Code settings: turn on Auto Detect Color Scheme there
+  to follow Ghostex.
   VS Code shows one window per project;
   turn on Open VS Code windows as tabs (Settings > Files & Links >
   Power User Flags) and a window VS Code opens (File > New Window, a folder or workspace
