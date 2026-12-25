@@ -481,7 +481,7 @@ fn print_costs(costs: &Value) {
     for other in costs["others"].as_array().into_iter().flatten() {
         if other["weekUsd"].as_f64().unwrap_or(0.0) >= 0.005 {
             println!(
-                "Not made by Ghostex ({}): {} today · {} in the last 7 days",
+                "Not made by Ghostex ({}): {} today (UTC) · {} in the last 7 days",
                 text(other, "provider"),
                 usd(&other["todayUsd"], false),
                 usd(&other["weekUsd"], false)
@@ -493,9 +493,11 @@ fn print_costs(costs: &Value) {
     }
     println!("\nBOX\tPROVIDER\tSIZE\tPROJECT\tTODAY\t7 DAYS\tHOURS\tMADE");
     let mut about = false;
+    let mut utc = false;
     for one in &boxes {
         let own = matches!(one["from"].as_str(), Some("hours" | "ghostex"));
         about |= own;
+        utc |= one["provider"] == "agent37" && one["from"] == "service";
         let made = one["createdMs"]
             .as_i64()
             .and_then(chrono::DateTime::from_timestamp_millis)
@@ -525,6 +527,9 @@ fn print_costs(costs: &Value) {
     }
     if about {
         println!("\n≈ is the hours a box was awake at the list price: Instabox gives hours per box, not dollars, and other services can be a few hours behind.");
+    }
+    if utc {
+        println!("\nAgent 37 counts its days in UTC.");
     }
 }
 

@@ -103,6 +103,7 @@ fn notice_item(toast: &GpuiAppToast) -> NoticeModalItem {
             copy_text: None,
             hint: None,
             middle_label: None,
+            middle_lasts: false,
             pairing: None,
         };
     }
@@ -125,6 +126,7 @@ fn notice_item(toast: &GpuiAppToast) -> NoticeModalItem {
             copy_text: None,
             hint: None,
             middle_label: None,
+            middle_lasts: false,
             pairing: None,
         };
     }
@@ -142,6 +144,7 @@ fn notice_item(toast: &GpuiAppToast) -> NoticeModalItem {
             copy_text: None,
             hint: None,
             middle_label: Some("Pick another agent".to_string()),
+            middle_lasts: false,
             pairing: None,
         };
     }
@@ -159,6 +162,7 @@ fn notice_item(toast: &GpuiAppToast) -> NoticeModalItem {
             copy_text: None,
             hint: None,
             middle_label: Some("Allow once".to_string()),
+            middle_lasts: false,
             pairing: None,
         };
     }
@@ -187,6 +191,7 @@ fn notice_item(toast: &GpuiAppToast) -> NoticeModalItem {
                 copy_text: None,
                 hint: Some("Approve only if that is the computer you expect.".to_string()),
                 middle_label: None,
+                middle_lasts: false,
                 pairing: None,
             };
         }
@@ -204,6 +209,7 @@ fn notice_item(toast: &GpuiAppToast) -> NoticeModalItem {
                 copy_text: None,
                 hint: None,
                 middle_label: None,
+                middle_lasts: false,
                 pairing: (ask.pin.is_some() || !ask.words.is_empty()).then(|| NoticeModalPairing {
                     name: String::new(),
                     kind_label: String::new(),
@@ -250,6 +256,7 @@ fn notice_item(toast: &GpuiAppToast) -> NoticeModalItem {
             copy_text: None,
             hint,
             middle_label: request.choices.first().map(|choice| choice.label.clone()),
+            middle_lasts: true,
             pairing: None,
         };
     }
@@ -272,6 +279,7 @@ fn notice_item(toast: &GpuiAppToast) -> NoticeModalItem {
         copy_text: toast.copy_text.clone(),
         hint: None,
         middle_label: None,
+        middle_lasts: false,
         pairing: None,
     }
 }

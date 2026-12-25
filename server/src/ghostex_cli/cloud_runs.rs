@@ -419,8 +419,8 @@ fn replace(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 /// `runLimit`. A higher limit waits for the user's card, and gxserver raises it as they click, also
-/// when this command has ended by then.
-fn ask_for_limit(params: Value, no_wait: bool) -> CliResult<Value> {
+/// when this command has ended by then. The second part of the answer: whether they just allowed it.
+fn ask_for_limit(params: Value, no_wait: bool) -> CliResult<(Value, bool)> {
     let mut flags = Flags::default();
     flags.insert_text("timeout", "120000");
     flags.insert_text("no-wait", "true");
@@ -437,9 +437,9 @@ fn ask_for_limit(params: Value, no_wait: bool) -> CliResult<Value> {
                 ));
             }
             rpc::wait_for_approval(&target, &message, &response, &flags)?;
-            call("runLimit", json!({}))
+            Ok((call("runLimit", json!({}))?, true))
         }
-        other => other,
+        other => Ok((other?, false)),
     }
 }
 
@@ -478,11 +478,12 @@ fn other(verb: &str, args: &[String]) -> CliResult<()> {
                 params["raise"] = json!(now.is_some_and(|now| usd > now));
                 params["why"] = json!(parsed.flags.string_value("why"));
             }
-            let result = ask_for_limit(params, parsed.flags.contains("noWait"))?;
+            let (result, allowed) = ask_for_limit(params, parsed.flags.contains("noWait"))?;
             if !json_output {
                 let usd = |key: &str| result[key].as_f64().unwrap_or(0.0);
                 println!(
-                    "Cloud runs cost ${:.2} today, of ${:.2} {}.",
+                    "{}Cloud runs cost ${:.2} today, of ${:.2} {}.",
+                    if allowed { "The user allowed it. " } else { "" },
                     usd("todayUsd"),
                     usd("limitUsd"),
                     if result["keptUsd"] != result["limitUsd"] {

@@ -79,7 +79,7 @@ fn session_boxes(state: &AppState, week: i64) -> Vec<Known> {
         .collect()
 }
 
-/// What the service says one box used since then. Agent 37 says it for all at once ([`agent37_since`]).
+/// What the service says one box used since then. Agent 37 says it for all at once ([`agent37_days`]).
 fn asked(key: &str, known: &Known, since: i64) -> Option<(Used, From)> {
     let (id, since) = (&known.provider_box_id, iso_from_millis(since));
     match known.provider {
@@ -104,14 +104,11 @@ fn asked(key: &str, known: &Known, since: i64) -> Option<(Used, From)> {
     }
 }
 
-/// The whole account's dollars since the UTC day of `since`, and each box's.
-fn agent37_since(key: &str, since: i64) -> Option<(f64, BTreeMap<String, Used>)> {
-    let day = |iso: String| iso[..10].to_string();
-    let request = agent37::usage_between(
-        key,
-        &day(iso_from_millis(since)),
-        &day(super::time::now_iso()),
-    );
+/// The whole account's dollars of the last `days`, and each box's. This service counts in UTC days.
+fn agent37_days(key: &str, days: i64) -> Option<(f64, BTreeMap<String, Used>)> {
+    let now = chrono::Utc::now().date_naive();
+    let from = now - chrono::Duration::days(days - 1);
+    let request = agent37::usage_between(key, &from.to_string(), &now.to_string());
     let (total, boxes) = call(request, agent37::parse_usage_by_box).ok()?;
     let boxes = boxes
         .into_iter()
@@ -128,7 +125,7 @@ pub(super) fn read(state: &AppState) -> Value {
     let key = |provider| connect::provider_key(&state.paths, provider).ok();
     let keys: Vec<Option<String>> = known.iter().map(|known| key(&known.provider)).collect();
     let agent37 = key(&CloudProviderId::Agent37)
-        .and_then(|key| Some([agent37_since(&key, today)?, agent37_since(&key, week)?]));
+        .and_then(|key| Some([agent37_days(&key, 1)?, agent37_days(&key, 7)?]));
 
     let one = |known: &Known, key: &Option<String>| -> Option<([Used; 2], From)> {
         if known.provider == CloudProviderId::Agent37 {

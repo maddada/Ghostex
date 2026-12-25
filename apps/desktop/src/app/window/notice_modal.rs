@@ -70,6 +70,8 @@ pub(crate) struct NoticeModalItem {
     /// ask, app/remote_screen_state.rs), or a notice's second answer in place of Close ("Pick
     /// another agent"); it sends [`NoticeModalCommand::Middle`].
     pub(crate) middle_label: Option<String>,
+    /// The third button is the lasting yes ("Keep from now on"), so the approve chord isn't its.
+    pub(crate) middle_lasts: bool,
     /// The raw error behind Copy details.
     pub(crate) copy_text: Option<String>,
     /// A small line under the rest: what Approve does next (the system prompt).
@@ -166,6 +168,7 @@ pub(crate) fn notice_key(
         "enter"
             if approval
                 && item.middle_label.is_some()
+                && !item.middle_lasts
                 && mods == NoticeKeyMods::ApproveChord
                 && !held =>
         {
@@ -614,12 +617,13 @@ impl GpuiNoticeModalWindow {
                 .w_full()
                 .items_center()
                 .gap(px(8.0))
-                // A middle button takes the chord and the hint's room (`notice_key`).
-                .child(if item.middle_label.is_some() {
-                    h_flex().flex_1().min_w_0().into_any_element()
-                } else {
-                    self.approve_shortcut_hint(&approve_label, cx)
-                })
+                .justify_end()
+                // A middle button takes the hint's room (`notice_key`).
+                .children(
+                    item.middle_label
+                        .is_none()
+                        .then(|| self.approve_shortcut_hint(&approve_label, cx)),
+                )
                 .child(modal_focusable_action_button(
                     &p,
                     "notice-modal-deny",
@@ -810,6 +814,7 @@ mod tests {
             copy_text: None,
             hint: None,
             middle_label: None,
+            middle_lasts: false,
             pairing: words.then(|| NoticeModalPairing {
                 name: String::new(),
                 kind_label: String::new(),
@@ -833,6 +838,7 @@ mod tests {
             copy_text: None,
             hint: None,
             middle_label: None,
+            middle_lasts: false,
             pairing: None,
         }
     }
