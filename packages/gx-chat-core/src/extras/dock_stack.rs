@@ -305,7 +305,7 @@ pub fn add(state: &ChatState, document: &mut Document) {
     let existing: Vec<Value> = dock["rows"].as_array().cloned().unwrap_or_default();
     let lead = existing
         .iter()
-        .take_while(|row| matches!(text(row, "kind"), "approval" | "approvalSettled"))
+        .take_while(|row| matches!(text(row, "kind"), "secret" | "approval" | "approvalSettled"))
         .count();
     let mut merged: Vec<Value> = existing[..lead].to_vec();
     merged.extend(rows);

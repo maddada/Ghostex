@@ -1164,7 +1164,8 @@ fn relayed_approval_secret_card_and_ping_mark_read_optimistic_and_rollback() {
     host.clear_rpcs();
     assert_eq!(host.relayed_approvals().as_array().map(Vec::len), Some(1));
     assert_eq!(host.secret_requests().as_array().map(Vec::len), Some(1));
-    assert_eq!(host.ping_count(), 1);
+    // The question and the secret request.
+    assert_eq!(host.ping_count(), 2);
 
     // Relayed approval choice -> settled optimistically, survives stale frame, rolls back on error.
     host.action(json!({ "type": "answerRelayedApproval", "key": "appr-1", "choice": 0 }));
@@ -1183,13 +1184,16 @@ fn relayed_approval_secret_card_and_ping_mark_read_optimistic_and_rollback() {
     host.action(json!({ "type": "answerSecretRequest", "requestId": "sec-1", "decline": true }));
     assert_eq!(host.secret_requests()[0]["status"], "declined");
     assert_eq!(host.secret_requests()[0]["open"], false);
+    assert_eq!(host.ping_count(), 1);
     stale["inboxVersion"] = json!(3);
     host.send_state_frame(stale.clone());
     assert_eq!(host.secret_requests()[0]["status"], "declined");
+    assert_eq!(host.ping_count(), 1);
     let sec_req = host.pending_rpcs.remove(0).0;
     host.settle_rpc_err(sec_req, Some("error"), "Secret store locked");
     assert_eq!(host.secret_requests()[0]["status"], "pending");
     assert_eq!(host.secret_requests()[0]["open"], true);
+    assert_eq!(host.ping_count(), 2);
 
     // Pings Mark all as read -> pingCount drops by 1 in same frame, survives stale frame, rolls back on error.
     let before_mark = host.ping_count();

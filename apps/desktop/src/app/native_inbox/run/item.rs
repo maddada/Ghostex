@@ -70,6 +70,9 @@ impl InboxPage {
                     .child(words);
                 let card = self.catch_up_deck_card(card.into_any_element(), &deck_colors(p), cx);
                 let answers = match entries {
+                    [entry] if !gone && entry.row["secret"].is_object() => {
+                        self.run_secret(&entry.row, p, window, cx)
+                    }
                     [entry] if !gone && entry.row["busy"] != true => {
                         Some(self.run_answers(entry, p, cx))
                     }

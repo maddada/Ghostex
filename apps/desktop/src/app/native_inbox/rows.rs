@@ -68,6 +68,11 @@ pub(super) fn mark(row: &Value, p: &ModalPalette) -> (&'static str, Rgba) {
         );
     }
     match text(row, "kind") {
+        "secret" => (
+            "titlebar/lock.svg",
+            crate::app::native_chat::secret_lock_color(p.light)
+                .map_or(gpui::rgb(APPROVAL_COLOR), gpui::Rgba::from),
+        ),
         "approval" => ("titlebar/shield-alert.svg", gpui::rgb(APPROVAL_COLOR)),
         "page" => ("titlebar/file-text.svg", pink),
         "todo" => ("titlebar/checkbox.svg", pink),
@@ -465,6 +470,17 @@ impl InboxPage {
                 );
             }
             return buttons;
+        }
+        if row["kind"] == "secret" {
+            let open_key = key.to_string();
+            return vec![
+                small_button(id("secret"), None, "Enter secret", false, p)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let id = InboxStepId::One(open_key.clone());
+                        this.with_app(cx, move |app, cx| app.open_in_inbox_run(id, cx));
+                    }))
+                    .into_any_element(),
+            ];
         }
         let answers = row["answers"]
             .as_array()
