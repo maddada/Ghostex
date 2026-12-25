@@ -95,7 +95,7 @@ impl Card<'_> {
             });
         let title = masked_string(target.title.clone());
         self.pressable(("hey-ghostex-chat", index), move |app, cx| {
-            app.choose_hey_ghostex_target(to.clone(), cx)
+            app.choose_hey_ghostex_target(to.clone(), false, cx)
         })
         .aria_label(title.clone())
         .justify_start()

@@ -4,13 +4,12 @@
 //!
 //! CDXC:HeyGhostex 2026-12-24 DECISION: User (Q2767): the last one comes back by voice ("Hey Ghostex, bring back the last one", or "undo"), and Settings › Dictation › Past recordings shows the circled parts and has a Send to button.
 //!
-//! CDXC:HeyGhostex 2026-12-24 DECISION: User (Q2768, "Move it"): when the wrong chat has read it, one button moves it: the other chat gets it all, and the wrong one is told to drop it.
+//! CDXC:HeyGhostex 2026-12-24 DECISION: User (Q2768, "Move it"): when the wrong chat has read it, one button moves it: the other chat gets it all, and the wrong one is told to drop it. Since 2026-12-26 the card is gone once a message is sent (`fade_hey_ghostex_card`), so it is said ("Hey Ghostex, move it to …"), and a message sent early has the button on Ghostex's own toast.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ghostex_gx_core::SessionKey;
 use ghostex_hey_ghostex::words;
 use gpui::{AppContext as _, Context, RenderImage, Task};
 use serde_json::{Value, json};
@@ -30,7 +29,7 @@ pub(super) struct Shown {
     pub(super) pictures: Vec<(u32, Arc<RenderImage>)>,
 }
 
-/// A message whose ten seconds go on while the user is saying the next thing, which may be "undo".
+/// A message whose time to undo goes on while the user is saying the next thing, which may be "undo".
 pub(super) struct Held {
     message: Outgoing,
     _timer: Task<()>,
@@ -86,8 +85,8 @@ impl GhostexGpuiApp {
             .detach();
     }
 
-    /// Something else is about to take the card: a message that can still be undone keeps its ten
-    /// seconds and then goes out by itself.
+    /// Something else is about to take the card: a message that can still be undone keeps the
+    /// time it has left and then goes out by itself.
     pub(super) fn hold_hey_ghostex_message(&mut self, cx: &mut Context<Self>) {
         let Some(Stage::Going { message, at }) = self.hey_ghostex.talk.as_ref().map(|t| &t.stage)
         else {
@@ -109,7 +108,7 @@ impl GhostexGpuiApp {
 
     pub(super) fn send_held_hey_ghostex(&mut self, cx: &mut Context<Self>) {
         if let Some(held) = self.hey_ghostex.held.take() {
-            self.hand_over_hey_ghostex(held.message, None, cx);
+            self.hand_over_hey_ghostex(held.message, None, false, cx);
         }
     }
 
@@ -136,14 +135,10 @@ impl GhostexGpuiApp {
         self.ask_where_hey_ghostex_goes(message, why, cx);
     }
 
-    /// "Move to another chat" on the card of a message that arrived.
-    pub(super) fn move_hey_ghostex(&mut self, cx: &mut Context<Self>) {
-        if let Some(Stage::Arrived { message, .. }) =
-            self.hey_ghostex.talk.as_ref().map(|talk| &talk.stage)
-        {
-            let message = message.clone();
-            self.ask_where_hey_ghostex_goes(message.clone(), Why::Moving(message), cx);
-        }
+    /// Move on the toast of a message that was sent early.
+    pub(super) fn move_hey_ghostex(&mut self, message: Outgoing, cx: &mut Context<Self>) {
+        self.hold_hey_ghostex_message(cx);
+        self.ask_where_hey_ghostex_goes(message.clone(), Why::Moving(message), cx);
     }
 
     /// What "bring back the last one" is about: the message that can still be undone, else the last
@@ -188,7 +183,7 @@ impl GhostexGpuiApp {
         self.hey_ghostex.saved.save();
         self.ask_where_hey_ghostex_goes(message, why, cx);
         if let Some(to) = to {
-            self.choose_hey_ghostex_target(to, cx);
+            self.choose_hey_ghostex_target(to, true, cx);
         }
     }
 
@@ -334,17 +329,5 @@ impl GhostexGpuiApp {
             request_id: format!("{}-drop", message.request_id),
             ..Default::default()
         })
-    }
-
-    /// Open, on the card of a message that arrived.
-    pub(super) fn open_hey_ghostex_chat(&mut self, cx: &mut Context<Self>) {
-        let target = match self.hey_ghostex.talk.as_ref().map(|talk| &talk.stage) {
-            Some(Stage::Arrived { message, .. }) => message.target.clone(),
-            _ => return,
-        };
-        self.end_hey_ghostex_talk(cx);
-        if let Some(session) = SessionKey::parse_sidebar_session_id(&target) {
-            self.open_ghostex_capture_session(&session, cx);
-        }
     }
 }

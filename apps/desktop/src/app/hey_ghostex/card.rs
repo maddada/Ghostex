@@ -11,10 +11,8 @@ use gpui::{
     Pixels, RenderImage, SharedString, Stateful, WeakEntity, canvas, div, img, point, px, rgb,
 };
 
-use super::flow::OVER_PAUSE;
 use super::picture::INK;
-use super::send::UNDO_FOR;
-use super::state::{Moved, Outgoing, Picked, Stage, Talk};
+use super::state::{Outgoing, Picked, Stage, Talk};
 use crate::GhostexGpuiApp;
 use crate::app::ghostex_capture::app_icon_image;
 use crate::app::ghostex_capture::glass::SolidPalette;
@@ -22,6 +20,8 @@ use crate::app::screenshot_mode::masked_string;
 
 /// A circled part on the card, in points.
 pub(super) const PREVIEW: (f32, f32) = (70.0, 44.0);
+/// A card whose message is on its way is gone after this.
+pub(super) const FADE: Duration = Duration::from_millis(160);
 /// The card's gap to the bottom of the screen.
 pub(super) const FROM_BOTTOM: f32 = 28.0;
 const WIDE: f32 = 620.0;
@@ -33,7 +33,8 @@ const PREVIEWS_SHOWN: usize = 4;
 const PEN_ICON: &str = "titlebar/pencil.svg";
 const MOUSE_ICON: &str = "titlebar/pointer.svg";
 const CLOSE_ICON: &str = "titlebar/x.svg";
-const CHECK_ICON: &str = "titlebar/check.svg";
+const SEND_ICON: &str = "titlebar/arrow-up.svg";
+const COUNTDOWN: &str = "hey-ghostex-countdown";
 
 type Act = fn(&mut GhostexGpuiApp, &mut Context<GhostexGpuiApp>);
 
@@ -42,12 +43,12 @@ pub(super) fn width(stage: &Stage) -> f32 {
         Stage::Talking | Stage::Finishing { .. } | Stage::Choosing { .. } => WIDE,
         // Room for a long name.
         Stage::Going { message, .. }
-        | Stage::Sending { message, .. }
-        | Stage::Arrived { message, .. }
+        | Stage::Moving { message, .. }
         | Stage::Failed { message, .. } => {
             (300.0 + 7.5 * message.title.chars().count() as f32).clamp(SLIM, WIDE)
         }
-        _ => SLIM,
+        Stage::Leaving { was, .. } => width(was),
+        Stage::Note { .. } => SLIM,
     }
 }
 
@@ -257,27 +258,9 @@ impl Card<'_> {
 
     fn talking(&self, talk: &Talk) -> Div {
         let over = matches!(words::ending(&talk.words), Ending::Over(_)) && talk.stroke.is_none();
-        let left = OVER_PAUSE.saturating_sub(talk.quiet(Instant::now()));
-        let foot = self.foot();
         let foot = if over {
-            let picked = talk.pick.as_ref().and_then(|pick| pick.answer.as_ref());
-            let sending = match picked {
-                Some(Picked::One(target)) => {
-                    self.title("Sending to", &masked_string(target.title.clone()))
-                }
-                // The list comes next.
-                Some(Picked::Ask) => self.title("Then you pick a chat", ""),
-                _ => self.title("Sending", ""),
-            };
-            foot.child(ring(left, OVER_PAUSE, self.c.strong, self.c.hairline))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(sending)
-                        .child(self.detail("Keep talking to add more")),
-                )
-                .child(self.cancel())
+            let left = talk.wait.saturating_sub(talk.quiet(Instant::now()));
+            self.done(talk, left, "Keep talking to add more")
         } else {
             let hint = if talk.no_pen {
                 "Say \u{201c}over\u{201d} when you're done. Drawing doesn't work on this screen"
@@ -285,10 +268,11 @@ impl Card<'_> {
                 "Say \u{201c}over\u{201d} when you're done"
             };
             let pen = !talk.screens.is_empty() || talk.opening_pen;
-            foot.child(self.level(talk))
+            self.foot()
+                .child(self.level(talk))
                 .child(self.detail(hint).flex_1().min_w_0().truncate())
                 .child(self.button("hey-ghostex-send", "Send", false, |app, cx| {
-                    app.finish_hey_ghostex_talk(cx)
+                    app.finish_hey_ghostex_talk(Instant::now(), cx)
                 }))
                 .when(!talk.no_pen, |foot| {
                     foot.child(
@@ -307,6 +291,63 @@ impl Card<'_> {
                 .child(self.cancel())
         };
         div().child(self.said(talk)).child(foot)
+    }
+
+    /// The user is done talking: which chat it goes to, and in how long.
+    fn done(&self, talk: &Talk, left: Duration, detail: &str) -> Div {
+        let picked = talk.pick.as_ref().and_then(|pick| pick.answer.as_ref());
+        let sending = match picked {
+            Some(Picked::One(target)) => {
+                self.title("Sending to", &masked_string(target.title.clone()))
+            }
+            // The list comes next.
+            Some(Picked::Ask) => self.title("Then you pick a chat", ""),
+            None => self.title("Sending", ""),
+        };
+        self.foot()
+            .child(self.countdown(left, talk.wait))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(sending)
+                    .child(self.detail(detail)),
+            )
+            .child(self.cancel())
+    }
+
+    /// The seconds until the message goes out, in a ring that empties. A click sends it now, as on
+    /// the chat's Unsend: under the pointer the number turns into Send's arrow.
+    fn countdown(&self, left: Duration, whole: Duration) -> Stateful<Div> {
+        self.pressable(COUNTDOWN, |app, cx| app.skip_hey_ghostex_wait(cx))
+            .group(COUNTDOWN)
+            .relative()
+            .w(px(30.0))
+            .rounded_full()
+            .aria_label("Send now")
+            .text_size(px(12.0))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(self.c.strong)
+            .child(
+                ring(left, whole, self.c.strong, self.c.hairline)
+                    .absolute()
+                    .inset_0(),
+            )
+            .child(
+                div()
+                    .group_hover(COUNTDOWN, |style| style.opacity(0.0))
+                    .child(left.as_secs_f32().ceil().to_string()),
+            )
+            .child(
+                gpui::svg()
+                    .path(SEND_ICON)
+                    .absolute()
+                    .inset(px(7.0))
+                    .size(px(16.0))
+                    .text_color(self.c.strong)
+                    .opacity(0.0)
+                    .group_hover(COUNTDOWN, |style| style.opacity(1.0)),
+            )
     }
 
     /// The row under the words, below a hairline.
@@ -343,18 +384,10 @@ impl Card<'_> {
             })
     }
 
-    /// The chat a message goes to, or went to, behind `mark`.
-    fn chat(
-        &self,
-        talk: &Talk,
-        mark: impl IntoElement,
-        before: &str,
-        message: &Outgoing,
-        after: &str,
-        detail: Option<String>,
-    ) -> Div {
+    /// The chat a message goes to, behind `mark`.
+    fn chat(&self, talk: &Talk, mark: impl IntoElement, before: &str, message: &Outgoing) -> Div {
         let look = talk.looks.get(&message.target);
-        let detail = detail.or_else(|| look.map(|look| look.place.clone()));
+        let place = look.map(|look| look.place.clone());
         let title = masked_string(message.title.clone());
         self.row()
             .child(mark)
@@ -362,89 +395,32 @@ impl Card<'_> {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(self.title(before, &title).when(!after.is_empty(), |title| {
-                        title.child(div().flex_none().child(after.to_string()))
-                    }))
-                    .children(detail.map(|detail| self.detail(&masked_string(detail)).truncate())),
+                    .child(self.title(before, &title))
+                    .children(place.map(|place| self.detail(&masked_string(place)).truncate())),
             )
             .children(look.and_then(|look| self.computer(look)))
-    }
-
-    fn arrived(&self, talk: &Talk, message: &Outgoing, moved: Option<&Moved>) -> Div {
-        let check = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size(px(30.0))
-            .rounded_full()
-            .bg(self.c.control)
-            .child(
-                gpui::svg()
-                    .path(CHECK_ICON)
-                    .size(px(16.0))
-                    .text_color(self.c.strong),
-            );
-        let chat = match moved {
-            Some(moved) => {
-                let told = if moved.told {
-                    format!("{} was told to drop it", moved.from)
-                } else {
-                    format!("Couldn't tell {} to drop it", moved.from)
-                };
-                self.chat(talk, check, "Moved to", message, "", Some(told))
-            }
-            None => self.chat(talk, check, "", message, "has it", None),
-        };
-        div().child(chat).child(
-            self.foot()
-                .gap(px(8.0))
-                .justify_end()
-                .child(self.button(
-                    "hey-ghostex-move",
-                    "Move to another chat",
-                    false,
-                    |app, cx| app.move_hey_ghostex(cx),
-                ))
-                .child(self.button("hey-ghostex-open", "Open", true, |app, cx| {
-                    app.open_hey_ghostex_chat(cx)
-                })),
-        )
     }
 
     pub(super) fn row(&self) -> Div {
         div().flex().items_center().gap(px(12.0))
     }
 
-    fn body(&self, talk: &Talk) -> Div {
-        match &talk.stage {
+    fn body(&self, talk: &Talk, stage: &Stage) -> Div {
+        match stage {
             Stage::Talking => self.talking(talk),
-            Stage::Finishing { .. } => div().child(self.said(talk)).child(
-                self.foot()
-                    .child(self.detail("Writing it down").flex_1())
-                    .child(self.cancel()),
-            ),
+            Stage::Finishing { .. } => {
+                let due = talk.due.unwrap_or_else(Instant::now);
+                let left = due.saturating_duration_since(Instant::now());
+                div()
+                    .child(self.said(talk))
+                    .child(self.done(talk, left, "Writing it down"))
+            }
             Stage::Choosing { targets, why, .. } => self.choosing(talk, targets, why),
             Stage::Going { message, at } => {
                 let left = at.saturating_duration_since(Instant::now());
-                let ring = div()
-                    .relative()
-                    .flex_none()
-                    .child(ring(left, UNDO_FOR, self.c.strong, self.c.hairline))
-                    .child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_size(px(12.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(self.c.strong)
-                            .child(left.as_secs_f32().ceil().to_string()),
-                    );
+                let countdown = self.countdown(left, talk.wait);
                 div()
-                    .child(self.chat(talk, ring, "Going to", message, "", None))
+                    .child(self.chat(talk, countdown, "Going to", message))
                     .child(
                         self.foot()
                             .gap(px(8.0))
@@ -453,19 +429,12 @@ impl Card<'_> {
                                 app.undo_hey_ghostex(cx)
                             }))
                             .child(self.button("hey-ghostex-now", "Send now", true, |app, cx| {
-                                app.send_hey_ghostex_now(cx)
+                                app.send_hey_ghostex_now(true, cx)
                             })),
                     )
             }
-            Stage::Sending { message, from } => {
-                let before = if from.is_some() {
-                    "Moving to"
-                } else {
-                    "Going to"
-                };
-                self.chat(talk, app_icon(30.0), before, message, "", None)
-            }
-            Stage::Arrived { message, moved, .. } => self.arrived(talk, message, moved.as_ref()),
+            Stage::Moving { message, .. } => self.chat(talk, app_icon(30.0), "Moving to", message),
+            Stage::Leaving { was, .. } => self.body(talk, was),
             Stage::Failed {
                 message, problem, ..
             } => div()
@@ -496,7 +465,7 @@ impl Card<'_> {
                         ))
                         .child(
                             self.button("hey-ghostex-again", "Try again", true, |app, cx| {
-                                app.send_hey_ghostex_now(cx)
+                                app.send_hey_ghostex_now(false, cx)
                             }),
                         ),
                 ),
@@ -523,7 +492,7 @@ pub(super) fn app_icon(extent: f32) -> Div {
 }
 
 /// The time that is left, as a ring that empties.
-fn ring(left: Duration, whole: Duration, ink: Hsla, track: Hsla) -> impl IntoElement {
+fn ring(left: Duration, whole: Duration, ink: Hsla, track: Hsla) -> gpui::Canvas<()> {
     let share = (left.as_secs_f32() / whole.as_secs_f32()).clamp(0.0, 1.0);
     canvas(
         |_, _, _| (),
@@ -566,6 +535,12 @@ pub(super) fn card(
         c: SolidPalette::resolve(),
         owner,
     };
+    let shown = match &talk.stage {
+        Stage::Leaving { since, .. } => {
+            1.0 - (since.elapsed().as_secs_f32() / FADE.as_secs_f32()).min(1.0)
+        }
+        _ => 1.0,
+    };
     Some(
         div()
             .id("hey-ghostex-card")
@@ -580,7 +555,8 @@ pub(super) fn card(
             .bg(card.c.surface)
             .border_1()
             .border_color(card.c.edge)
-            .child(card.body(talk))
+            .opacity(shown)
+            .child(card.body(talk, &talk.stage))
             .into_any_element(),
     )
 }

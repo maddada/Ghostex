@@ -10,11 +10,11 @@
 //! - `card.rs`: the card with the words, drawn on the screen being drawn on or in a window of its own
 //!   (`card_window.rs`) while the mouse is free; `card_list.rs` draws the chats to pick from.
 //! - `tab.rs`: the tab at the screen's edge that shows it is listening.
-//! - `send.rs`: which chat (gxserver's `/api/heyGhostexPick`), the ten seconds to undo, and the
+//! - `send.rs`: which chat (gxserver's `/api/heyGhostexPick`), the time to undo it, and the
 //!   message; `chats.rs` has every chat there is, and `back.rs` undoes, brings back and moves.
 //! - `setup.rs`: hearing the user say the name three times.
 //!
-//! CDXC:HeyGhostex 2026-12-24 DECISION: User: "When I say "Hey Ghostex" and then speak, I should see a thing where I can annotate on the screen so I can circle certain things ... when I finish speaking and say "over" at the end, if "over" is the last word and then I pause for 3 seconds or a few seconds, we send it directly to Ghostex", with "screenshots of every part that I circled on the screen". Picked on the Live page: the pen is on right away (Q2473) and the sign that it listens is a tab at the screen's edge (Q2474).
+//! CDXC:HeyGhostex 2026-12-24 DECISION: User: "When I say "Hey Ghostex" and then speak, I should see a thing where I can annotate on the screen so I can circle certain things ... when I finish speaking and say "over" at the end, if "over" is the last word and then I pause for 3 seconds or a few seconds, we send it directly to Ghostex", with "screenshots of every part that I circled on the screen". The pause is two seconds since 2026-12-26 (`state::OVER_PAUSE`). Picked on the Live page: the pen is on right away (Q2473) and the sign that it listens is a tab at the screen's edge (Q2474).
 //!
 //! CDXC:HeyGhostex 2026-12-24 WHY: it is off until the user turns it on, and nothing is kept, sent or written down before the name was heard: a microphone that is always open has to be something the user chose and can see.
 //!
