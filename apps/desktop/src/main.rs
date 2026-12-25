@@ -719,6 +719,8 @@ fn main() {
             }
         })
         .detach();
+        #[cfg(target_os = "linux")]
+        install_linux_sigterm_handler(cx);
     });
     cef::shutdown();
 }
@@ -1038,4 +1040,109 @@ impl GpuiWindowCaptionControl {
             Self::Close => WindowControlArea::Close,
         }
     }
+}
+
+/// CDXC:CefRuntime 2026-12-25 WHY:
+/// On Linux, `cargo xtask start`, `ghostex app-update restart`, and test-copy scripts terminate
+/// Ghostex with `SIGTERM`. With the default disposition the process exited immediately without
+/// running `cef::shutdown()`, leaking a `/tmp/org.chromium.Chromium.*` singleton socket directory
+/// on every restart. Turning the first `SIGTERM` into a clean `cx.quit()` runs GPUI's quit hooks
+/// and `cef::shutdown()`; a second `SIGTERM` or a 5-second hang falls back to `_exit(143)`.
+#[cfg(target_os = "linux")]
+static LINUX_SIGTERM_PIPE_WRITE: std::sync::atomic::AtomicI32 =
+    std::sync::atomic::AtomicI32::new(-1);
+#[cfg(target_os = "linux")]
+static LINUX_SIGTERM_COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(target_os = "linux")]
+extern "C" fn on_linux_sigterm(_signal: libc::c_int) {
+    let count = LINUX_SIGTERM_COUNT.fetch_add(1, Ordering::SeqCst) + 1;
+    if count >= 2 {
+        // SAFETY: `_exit` is async-signal-safe; exit immediately on a second SIGTERM.
+        unsafe { libc::_exit(128 + libc::SIGTERM) };
+    }
+    let write_fd = LINUX_SIGTERM_PIPE_WRITE.load(Ordering::Acquire);
+    if write_fd >= 0 {
+        let byte: u8 = 1;
+        // SAFETY: `write` on a non-blocking pipe fd is async-signal-safe.
+        unsafe {
+            let _ = libc::write(write_fd, (&byte as *const u8).cast(), 1);
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn install_linux_sigterm_handler(cx: &App) {
+    let mut fds = [-1 as libc::c_int; 2];
+    // SAFETY: `fds` is a valid 2-element buffer for `pipe2`.
+    if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
+        return;
+    }
+    let (read_fd, write_fd) = (fds[0], fds[1]);
+    // SAFETY: `write_fd` is a valid open descriptor returned by `pipe2`.
+    unsafe {
+        let flags = libc::fcntl(write_fd, libc::F_GETFL);
+        if flags >= 0 {
+            let _ = libc::fcntl(write_fd, libc::F_SETFL, flags | libc::O_NONBLOCK);
+        }
+    }
+    LINUX_SIGTERM_PIPE_WRITE.store(write_fd, Ordering::Release);
+
+    // SAFETY: `on_linux_sigterm` uses only async-signal-safe operations (atomics, write, _exit).
+    unsafe {
+        let mut action: libc::sigaction = std::mem::zeroed();
+        action.sa_sigaction = on_linux_sigterm as extern "C" fn(libc::c_int) as usize;
+        action.sa_flags = libc::SA_RESTART;
+        libc::sigemptyset(&mut action.sa_mask);
+        if libc::sigaction(libc::SIGTERM, &action, std::ptr::null_mut()) != 0 {
+            LINUX_SIGTERM_PIPE_WRITE.store(-1, Ordering::Release);
+            libc::close(read_fd);
+            libc::close(write_fd);
+            return;
+        }
+    }
+
+    let (tx, rx) = futures::channel::oneshot::channel::<()>();
+    cx.spawn(async move |cx| {
+        if rx.await.is_ok() {
+            GPUI_APP_QUIT_IN_PROGRESS.store(true, Ordering::Release);
+            cx.update(|cx| cx.quit());
+        }
+    })
+    .detach();
+
+    spawn_startup_thread("ghostex-sigterm", move || {
+        let mut pollfd = libc::pollfd {
+            fd: read_fd,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        loop {
+            // SAFETY: `pollfd` points to a valid single-element `pollfd`.
+            let rc = unsafe { libc::poll(&mut pollfd, 1, -1) };
+            if rc > 0 {
+                let mut byte = 0u8;
+                // SAFETY: draining the 1-byte wakeup marker from our own pipe.
+                unsafe {
+                    let _ = libc::read(read_fd, (&mut byte as *mut u8).cast(), 1);
+                    libc::close(read_fd);
+                }
+                break;
+            }
+            if rc < 0 {
+                let error = std::io::Error::last_os_error();
+                if error.raw_os_error() == Some(libc::EINTR) {
+                    continue;
+                }
+                // SAFETY: closing our own descriptor on unexpected `poll` error.
+                unsafe { libc::close(read_fd) };
+                return;
+            }
+        }
+        let _ = tx.send(());
+        // Fall back to immediate exit if GPUI or `cef::shutdown()` hangs past 5 seconds.
+        thread::sleep(Duration::from_secs(5));
+        // SAFETY: `_exit` terminates immediately after graceful shutdown timed out.
+        unsafe { libc::_exit(128 + libc::SIGTERM) };
+    });
 }
