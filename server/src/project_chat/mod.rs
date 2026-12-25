@@ -10,11 +10,19 @@
 //!
 //! CDXC:AddProject 2026-12-25 DECISION:
 //! User (Q136 A, "Ask an agent in add project is cool", and "build ittt"): a button "Ask an agent" in Add Project, beside Clone a repo, in Classic and Flow. The user picks the computer and says what they want; the agent looks on their computers first, clones the project if it is not there, adds it to the sidebar and takes them to it. It asks only when it is unsure and never overwrites a folder.
+//!
+//! CDXC:AddProject 2026-12-25 WHY:
+//! A chat stays on the computer the user picked, also when its project turns out to be on another one: the agent says so and links the project there (`project:` in gx-chat-core's item_references.rs). A first version had an app carry the chat over by itself; an answer that got lost halfway left the chat on both computers, each doing the work.
+//!
+//! CDXC:AddProject 2026-12-25 WHY:
+//! These chats run at the level the user set, like any chat, although the search asks more often then. Starting Codex at Full, as Ghostex AI does, took Full along into the project.
 
 mod folder;
 mod start;
 
 pub use folder::{is_users, projects_folder};
+#[cfg(test)]
+pub(crate) use start::launch_settings;
 pub(crate) use start::{
-    is_project_chat, start, PROJECT_CHAT_CAPABILITY, START_PROJECT_CHAT_ENDPOINT,
+    is_project_chat, owner_only, start, PROJECT_CHAT_CAPABILITY, START_PROJECT_CHAT_ENDPOINT,
 };

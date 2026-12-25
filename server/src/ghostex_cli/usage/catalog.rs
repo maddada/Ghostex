@@ -441,10 +441,10 @@ pub fn usage() -> String {
         ),
         format_help_command(
             "projects find [words] [--json]",
-            "Where a project could be: this computer's projects, other folders in the projects folder, your other computers (with what isn't pushed there) and your GitHub; read-only",
+            "Where a project could be: this computer's projects, other folders in the projects folder, your other computers (with what isn't pushed there and a link that opens it there) and your GitHub; read-only",
         ),
         format_help_command(
-            "projects open <project id|name|folder> [--computer name] [--then text]",
+            "projects open <project id|name|folder> [--then text]",
             "For an agent in a chat: adds that project to the sidebar if needed and brings this chat into it when the reply is finished; --then is what the chat goes on with there",
         ),
         format_help_command(

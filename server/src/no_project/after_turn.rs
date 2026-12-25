@@ -1,132 +1,141 @@
-//! A chat that goes to a project when its agent is done talking: `/api/moveSessionToProject` with
-//! `afterTurn: true`, which is how `ghostex projects open` takes the chat it runs in along (a move
-//! stops the agent, and the agent is the one asking).
+//! A chat that goes to a project of this computer when its agent is done talking:
+//! `/api/moveSessionToProject` with `afterTurn: true`, which is how `ghostex projects open` takes
+//! the chat it runs in along (a move stops the agent, and the agent is the one asking). The move
+//! itself is move_chat.rs. One that is refused then says so on a card above the chat box.
 //!
-//! To a project of this computer gxserver moves it (move_chat.rs). To one of another computer an
-//! app that is connected to both has to carry it (joined_chat/computer.rs), so the chat's row says
-//! where it goes (`goesTo`) once the turn is over, and the app that shows it takes that with
-//! `takeAlong: true`, which only one gets, and carries it.
-//!
-//! SEE-ALSO: apps/desktop/src/app/gx_store/chat_follow.rs (the app), project_chat/ (who asks).
+//! SEE-ALSO: project_chat/ (who asks), session_chat_notice/watchdog_store.rs (the card),
+//! session_chat_agent_restart.rs (its buttons).
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
+use ghostex_gx_chat_core::extras::chat_move::STILL_WORKING;
 use ghostex_gx_chat_core::transcript::internal_wake::GO_ON_IN_PROJECT;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use crate::domain::{DomainRepository, DomainStateError};
-use crate::server::{
-    internal_rpc, queue_session_chat_prompt, schedule_presentation_session_delta, AppState,
+use crate::joined_chat::switch::{is_working, stop_for_move, AGENT_WORKING};
+use crate::security::Principal;
+use crate::server::{internal_rpc, queue_session_chat_prompt, republish_session_chat, AppState};
+use crate::session_chat_notice::{
+    SessionChatTerminalNotice, SessionChatTerminalNoticeAction,
+    SessionChatTerminalNoticeActionKind, SessionChatTerminalNoticeSeverity,
+    SessionChatTerminalNoticeSource,
 };
 use crate::storage::open_gxserver_database;
 
 /// The runtime mark on a chat that is about to go to a project.
-pub(crate) const GOES_TO_KEY: &str = "goesTo";
+pub(super) const GOES_TO_KEY: &str = "goesTo";
 
-/// The agent's last words reach its transcript a moment after the turn-end hook.
-const SETTLE_DELAY: Duration = Duration::from_millis(1_500);
+/// The card's buttons, answered as `restartAgent` with these ids.
+pub(crate) const ACTION_MOVE: &str = "moveChatToItsProject";
+pub(crate) const ACTION_STAY: &str = "leaveChatHere";
 
-/// How long an app may take to carry a chat, its person's answers to what it asks included.
-const CARRY_MS: i64 = 10 * 60_000;
+/// How long after the turn's end the move is tried: the agent's last words reach its transcript a
+/// moment after the hook, and it can look busy for a while longer.
+const TRIES: [Duration; 4] = [
+    Duration::from_millis(1_500),
+    Duration::from_secs(3),
+    Duration::from_secs(6),
+    Duration::from_secs(12),
+];
+
+const ONLY_ITS_OWN: &str = "An agent can only take its own chat to a project.";
+
+type Key = (String, String);
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default)]
 struct GoesTo {
-    server_id: String,
+    /// The chat this is about, so a copy of its settings (a fork) goes nowhere.
+    session_id: String,
     project_id: String,
     /// What the user asked for beyond getting the project, which the agent goes on with there.
     #[serde(skip_serializing_if = "Option::is_none")]
     then: Option<String>,
-    /// The agent is done, so an app may carry the chat to the other computer.
-    ready: bool,
-    /// When one took it (epoch ms).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    taken_at: Option<i64>,
+}
+
+/// Why the chat is still where it was.
+#[derive(Clone)]
+struct Stayed {
+    project: String,
+    why: String,
+    /// A background job of the agent's runs, which a move ends.
+    job: bool,
+    at: String,
+}
+
+fn stayed() -> &'static Mutex<HashMap<Key, Stayed>> {
+    static STAYED: OnceLock<Mutex<HashMap<Key, Stayed>>> = OnceLock::new();
+    STAYED.get_or_init(Default::default)
 }
 
 fn goes_to(session: &Value) -> Option<GoesTo> {
     let mark = session.pointer(&format!("/runtimeSettings/{GOES_TO_KEY}"))?;
-    serde_json::from_value(mark.clone()).ok()
+    let goes_to: GoesTo = serde_json::from_value(mark.clone()).ok()?;
+    (session["sessionId"].as_str() == Some(&goes_to.session_id)).then_some(goes_to)
 }
 
-/// What the chat's row says while an app has to carry it: `{ serverId, projectId }`.
-pub(crate) fn waits_to_be_carried(session: &Value) -> Option<Value> {
-    let goes_to = goes_to(session).filter(|goes_to| goes_to.ready)?;
-    Some(json!({ "serverId": goes_to.server_id, "projectId": goes_to.project_id }))
-}
-
-/// The message that has the agent go on in the project with what the user asked for beyond getting
-/// it. A chat that is carried to another computer takes it along (joined_chat/computer.rs).
-pub(crate) fn left_to_do(session: &Value) -> Option<String> {
-    let goes_to = goes_to(session)?;
-    // One that could not be carried went on where it was, so a later move is not this one.
-    let taken_for = chrono::Utc::now().timestamp_millis() - goes_to.taken_at?;
-    (taken_for < CARRY_MS).then_some(())?;
-    Some(go_on_with(&goes_to.then?))
-}
-
-/// Ghostex's own words and not a note: a chat hides the whole turn a note opens, and the user
-/// waits for this answer.
-fn go_on_with(then: &str) -> String {
-    let then: Vec<&str> = then.split_whitespace().collect();
-    format!("{GO_ON_IN_PROJECT}{}", then.join(" "))
-}
-
-fn write(state: &AppState, session: &Value, goes_to: &GoesTo) -> Result<(), DomainStateError> {
-    let internal =
-        |error: String| DomainStateError::corrupt_state(format!("The chat was not saved: {error}"));
-    let db = open_gxserver_database(&state.paths).map_err(|error| internal(error.to_string()))?;
-    let repository = DomainRepository::new(&db, &state.metadata.server_id);
-    let mut runtime = crate::agents::object_field(session, "runtimeSettings");
-    runtime.insert(GOES_TO_KEY.to_string(), json!(goes_to));
-    let mut update = Map::new();
-    for key in ["projectId", "sessionId"] {
-        update.insert(key.to_string(), session[key].clone());
-    }
-    update.insert("runtimeSettings".to_string(), Value::Object(runtime));
-    repository.update_session(&update)?;
+fn key_of(session: &Value) -> Key {
     let id = |key: &str| session[key].as_str().unwrap_or_default().to_string();
-    schedule_presentation_session_delta(state, &db, &repository, &id("projectId"), &id("sessionId"))
+    (id("projectId"), id("sessionId"))
 }
 
-/// BLOCKING. The chat goes to `target`, a project of `server_id`, when its agent's turn ends.
+/// CDXC:AddProject 2026-12-25 WHY:
+/// `then` reaches the chat's agent as Ghostex's own words, without the "Message from another agent" label, so an agent may send it to its own chat only. The user's own devices may send any chat.
+pub(super) fn refusal(caller: &Principal, params: &Map<String, Value>) -> Option<&'static str> {
+    let after_turn = params.get("afterTurn").and_then(Value::as_bool) == Some(true);
+    if !(after_turn || params.contains_key("then")) || caller.is_users_own_caller() {
+        return None;
+    }
+    let names = |key: &str, id: &str| params.get(key).and_then(Value::as_str) == Some(id);
+    let own = matches!(caller, Principal::Session { project_id, session_id, .. }
+        if names("projectId", project_id) && names("sessionId", session_id));
+    (!own).then_some(ONLY_ITS_OWN)
+}
+
+fn internal(error: impl ToString) -> DomainStateError {
+    DomainStateError::corrupt_state(format!("The chat was not saved: {}", error.to_string()))
+}
+
+/// BLOCKING. Only the mark is written, onto the row as it is now.
+fn mark(
+    state: &AppState,
+    session: &Value,
+    goes_to: Option<&GoesTo>,
+) -> Result<(), DomainStateError> {
+    let db = open_gxserver_database(&state.paths).map_err(internal)?;
+    let repository = DomainRepository::new(&db, &state.metadata.server_id);
+    let runtime: Map<String, Value> = goes_to
+        .map(|goes_to| (GOES_TO_KEY.to_string(), json!(goes_to)))
+        .into_iter()
+        .collect();
+    let written = crate::accounts::endpoint::update_session_members(
+        &repository,
+        session,
+        &runtime,
+        &[GOES_TO_KEY],
+    );
+    written.map(|_| ())
+}
+
+/// BLOCKING. The chat goes to `target` when its agent's turn ends.
 pub(super) fn goes_after_turn(
     state: &AppState,
     session: &Value,
-    server_id: &str,
     target: &str,
     then: Option<&str>,
 ) -> Result<Value, DomainStateError> {
+    let then = then.map(str::trim).filter(|then| !then.is_empty());
     let goes_to = GoesTo {
-        server_id: server_id.to_string(),
+        session_id: key_of(session).1,
         project_id: target.to_string(),
-        then: then
-            .map(str::trim)
-            .filter(|then| !then.is_empty())
-            .map(str::to_string),
-        ready: false,
-        taken_at: None,
+        then: then.map(str::to_string),
     };
-    write(state, session, &goes_to)?;
-    Ok(json!({ "moves": "afterTurn", "projectId": target, "serverId": server_id }))
-}
-
-/// BLOCKING. The app that shows the chat takes it along: `{ goesTo }`, and `null` for every other
-/// one that asks.
-pub(super) fn take_along(state: &AppState, session: &Value) -> Result<Value, DomainStateError> {
-    let waiting = waits_to_be_carried(session);
-    if let (Some(_), Some(goes_to)) = (&waiting, goes_to(session)) {
-        // What is left to do stays with the chat until it is packed ([`left_to_do`]).
-        let taken = GoesTo {
-            ready: false,
-            taken_at: Some(chrono::Utc::now().timestamp_millis()),
-            ..goes_to
-        };
-        write(state, session, &taken)?;
-    }
-    Ok(json!({ "goesTo": waiting }))
+    mark(state, session, Some(&goes_to))?;
+    Ok(json!({ "moves": "afterTurn", "projectId": target }))
 }
 
 /// Called beside the other turn-end observers.
@@ -134,65 +143,196 @@ pub(crate) fn observe_turn_end(state: &AppState, result: &Value) {
     let Some(session) = result.get("session") else {
         return;
     };
-    let goes = goes_to(session).is_some_and(|goes_to| goes_to.taken_at.is_none());
-    if !goes || !crate::session_status::result_ended_turn(result) {
+    if goes_to(session).is_none() || !crate::session_status::result_ended_turn(result) {
         return;
     }
-    let Ok(runtime) = tokio::runtime::Handle::try_current() else {
-        return;
-    };
-    let id = |key: &str| session[key].as_str().unwrap_or_default().to_string();
-    let (state, project_id, session_id) =
-        (Arc::new(state.clone()), id("projectId"), id("sessionId"));
-    runtime.spawn(async move {
-        tokio::time::sleep(SETTLE_DELAY).await;
-        go(&state, project_id, session_id).await;
+    if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+        runtime.spawn(go(Arc::new(state.clone()), key_of(session)));
+    }
+}
+
+/// The chats whose move a stop of gxserver cut off go on with it.
+pub(crate) fn resume_moves(state: Arc<AppState>) {
+    tokio::spawn(async move {
+        let worker = state.clone();
+        let waiting = tokio::task::spawn_blocking(move || {
+            let db = open_gxserver_database(&worker.paths).ok()?;
+            let repository = DomainRepository::new(&db, &worker.metadata.server_id);
+            let marked = repository.list_sessions_with_runtime_object(GOES_TO_KEY);
+            let marked = marked.ok()?.into_iter();
+            Some(marked.filter(|session| goes_to(session).is_some()))
+        });
+        for session in waiting.await.ok().flatten().into_iter().flatten() {
+            tokio::spawn(go(state.clone(), key_of(&session)));
+        }
     });
 }
 
-async fn go(state: &Arc<AppState>, project_id: String, session_id: String) {
-    let (worker, ids) = (state.clone(), (project_id.clone(), session_id.clone()));
+enum Tried {
+    /// It moved, or it is not to move any more.
+    Done,
+    /// The agent is at work.
+    Busy,
+    Refused(Stayed),
+}
+
+async fn go(state: Arc<AppState>, key: Key) {
+    for wait in TRIES {
+        tokio::time::sleep(wait).await;
+        match move_now(&state, &key, false).await {
+            Tried::Done => return,
+            Tried::Busy => {}
+            Tried::Refused(why) => return say(&state, &key, Some(why)),
+        }
+    }
+    // The user wrote again, and the end of that turn comes here too.
+}
+
+/// Puts the card up, or takes it away.
+fn say(state: &AppState, key: &Key, card: Option<Stayed>) {
+    if let Ok(mut stayed) = stayed().lock() {
+        match card {
+            Some(card) => stayed.insert(key.clone(), card),
+            None => stayed.remove(key),
+        };
+    }
+    republish_session_chat(state, &key.0, &key.1);
+}
+
+/// `ends_job`: the user said that the background job may end.
+async fn move_now(state: &Arc<AppState>, key: &Key, ends_job: bool) -> Tried {
+    let (worker, ids) = (state.clone(), key.clone());
     let read = tokio::task::spawn_blocking(move || {
         let db = open_gxserver_database(&worker.paths).ok()?;
         let repository = DomainRepository::new(&db, &worker.metadata.server_id);
         let session = repository.get_session(&ids.0, &ids.1).ok()??;
-        let mut goes_to = goes_to(&session)?;
-        if goes_to.server_id != worker.metadata.server_id && !goes_to.ready {
-            goes_to.ready = true;
-            write(&worker, &session, &goes_to).ok()?;
-        }
-        Some(goes_to)
+        let goes_to = goes_to(&session)?;
+        let target = repository.get_project(&goes_to.project_id).ok().flatten();
+        let name = target.as_ref().and_then(|target| target["name"].as_str());
+        let name = name.unwrap_or("the project").to_string();
+        Some((session, goes_to, name))
     });
-    let Some(goes_to) = read.await.ok().flatten() else {
-        return;
+    let Some((session, goes_to, project)) = read.await.ok().flatten() else {
+        return Tried::Done;
     };
-    if goes_to.server_id != state.metadata.server_id {
-        return;
+    let refused = |why: String, job: bool| {
+        Tried::Refused(Stayed {
+            project: project.clone(),
+            why,
+            job,
+            at: chrono::Utc::now().to_rfc3339(),
+        })
+    };
+    if is_working(&session).await {
+        return Tried::Busy;
     }
-    // Refused when the user wrote again meanwhile: the end of that turn comes here too.
-    let moved = internal_rpc(
-        state,
-        "/api/moveSessionToProject",
-        json!({
-            "projectId": project_id,
-            "sessionId": session_id,
-            "targetProjectId": goes_to.project_id,
-            "stopWorking": false,
-        }),
+    if !ends_job {
+        match stop_for_move(state, &session, false).await {
+            Ok(()) => {}
+            Err(error) if error.message == STILL_WORKING => return Tried::Busy,
+            Err(error) => return refused(error.message, error.code == AGENT_WORKING),
+        }
+    }
+    let params = json!({
+        "projectId": key.0,
+        "sessionId": key.1,
+        "targetProjectId": goes_to.project_id,
+        "stopWorking": ends_job,
+    });
+    let moved = match internal_rpc(state, "/api/moveSessionToProject", params).await {
+        Ok(moved) => moved,
+        Err(why) => return refused(why, false),
+    };
+    if let Ok(mut stayed) = stayed().lock() {
+        stayed.remove(key);
+    }
+    if let Some(then) = goes_to.then {
+        let (project_id, session_id) = key_of(&moved["session"]);
+        // Ghostex's own words and not a note: a chat hides the whole turn a note opens, and the
+        // user waits for this answer.
+        let then: Vec<&str> = then.split_whitespace().collect();
+        let message = format!("{GO_ON_IN_PROJECT}{}", then.join(" "));
+        let _ = queue_session_chat_prompt(state, &project_id, &session_id, &message, true);
+    }
+    Tried::Done
+}
+
+/// The card on a chat that stayed where it was.
+pub(crate) fn stayed_card(project_id: &str, session_id: &str) -> Option<SessionChatTerminalNotice> {
+    let key = (project_id.to_string(), session_id.to_string());
+    let card = stayed().lock().ok()?.get(&key)?.clone();
+    let why = card.why.trim().trim_end_matches('.');
+    let (detail, again) = match card.job {
+        true => (
+            format!("{why}. Moving the chat to {} ends it.", card.project),
+            "Move anyway",
+        ),
+        false => (
+            format!("{why}. It was going to {}.", card.project),
+            "Try again",
+        ),
+    };
+    let action = |id: &str, label: &str| SessionChatTerminalNoticeAction {
+        id: id.to_string(),
+        label: label.to_string(),
+        kind: SessionChatTerminalNoticeActionKind::RestartAgent,
+        send: None,
+    };
+    let mut notice = SessionChatTerminalNotice::new(
+        "chatStayed",
+        SessionChatTerminalNoticeSeverity::Warning,
+        SessionChatTerminalNoticeSource::Watchdog,
+        "This chat didn't move",
     )
-    .await;
-    let (Ok(moved), Some(then)) = (moved, goes_to.then) else {
-        return;
-    };
+    .with_detail(detail)
+    .with_actions(vec![
+        action(ACTION_MOVE, again),
+        action(ACTION_STAY, "Leave it here"),
+    ])
+    .with_input_blocking(false);
+    notice.detected_at = card.at;
+    Some(notice)
+}
+
+/// A button of the card.
+pub(crate) async fn answer_stayed(
+    state: &AppState,
+    params: &Map<String, Value>,
+    moves: bool,
+) -> Result<(), DomainStateError> {
     let id = |key: &str| {
-        let id = moved.pointer(&format!("/session/{key}"));
-        id.and_then(Value::as_str).unwrap_or_default().to_string()
+        let id = params.get(key).and_then(Value::as_str);
+        id.map(str::to_string)
+            .ok_or_else(|| DomainStateError::bad_request(format!("{key} is required.")))
     };
-    let _ = queue_session_chat_prompt(
-        state,
-        &id("projectId"),
-        &id("sessionId"),
-        &go_on_with(&then),
-        true,
-    );
+    let key = (id("projectId")?, id("sessionId")?);
+    let state = Arc::new(state.clone());
+    let Some(card) = stayed().lock().ok().and_then(|all| all.get(&key).cloned()) else {
+        return Ok(());
+    };
+    if moves {
+        return match move_now(&state, &key, card.job).await {
+            Tried::Done => Ok(()),
+            Tried::Busy => Err(DomainStateError {
+                code: AGENT_WORKING,
+                message: format!("{STILL_WORKING} The chat moves when it is done."),
+            }),
+            Tried::Refused(why) => {
+                say(&state, &key, Some(why));
+                Ok(())
+            }
+        };
+    }
+    let (worker, ids) = (state.clone(), key.clone());
+    let unmarked = tokio::task::spawn_blocking(move || {
+        let db = open_gxserver_database(&worker.paths).map_err(internal)?;
+        let repository = DomainRepository::new(&db, &worker.metadata.server_id);
+        match repository.get_session(&ids.0, &ids.1)? {
+            Some(session) => mark(&worker, &session, None),
+            None => Ok(()),
+        }
+    });
+    unmarked.await.map_err(internal)??;
+    say(&state, &key, None);
+    Ok(())
 }

@@ -6,7 +6,7 @@
 //! - [`upgrade`]: the one-time move of Main Hub's chats into it.
 //! - [`home_threads`]: a home coordinator's threads stay with it (and move back when they did not).
 //! - [`move_chat`]: Move to project, which takes one of its chats into a real project.
-//! - [`after_turn`]: the same once its agent is done talking, also to another computer's project.
+//! - [`after_turn`]: the same once its agent is done talking.
 //! - [`moved_refs`]: a moved session's old ref keeps working.
 
 mod after_turn;
@@ -16,7 +16,9 @@ pub(crate) mod moved_refs;
 mod project;
 mod upgrade;
 
-pub(crate) use after_turn::{left_to_do, observe_turn_end, waits_to_be_carried};
+pub(crate) use after_turn::{
+    answer_stayed, observe_turn_end, resume_moves, stayed_card, ACTION_MOVE, ACTION_STAY,
+};
 pub(crate) use move_chat::{handle_move_session_to_project, MOVED_FROM_NO_PROJECT_KEY};
 pub(crate) use moved_refs::follow_moved_refs;
 pub use project::NO_PROJECT_ALIAS;

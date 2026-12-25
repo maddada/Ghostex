@@ -56,7 +56,12 @@ pub(crate) enum AddProjectModalCommand {
     },
     /// Ask was pressed in Ask an agent: the app starts the chat on `machine_id`, closes the dialog
     /// and shows the chat, or says why not ([`GpuiAddProjectModalWindow::ask_failed`]).
-    AskAgent { machine_id: String, text: String },
+    AskAgent {
+        machine_id: String,
+        text: String,
+        /// The same for every try with these words (server/src/project_chat/start.rs).
+        request_id: String,
+    },
     /// The dialog removed its own window (Escape, or a project was added).
     Close,
 }
@@ -352,6 +357,8 @@ pub(crate) struct GpuiAddProjectModalWindow {
     pub(super) repo_input: Entity<InputState>,
     pub(super) project_name_input: Entity<InputState>,
     pub(super) ask_input: Entity<TextareaState>,
+    /// The id of the question in it, until the words change.
+    pub(super) ask_request: Option<String>,
     pub(super) sidebar_scroll: ScrollHandle,
     pub(super) open_column_scroll: ScrollHandle,
     pub(super) sheet_scroll: ScrollHandle,
@@ -566,6 +573,7 @@ impl GpuiAddProjectModalWindow {
             repo_input,
             project_name_input,
             ask_input,
+            ask_request: None,
             sidebar_scroll: ScrollHandle::new(),
             open_column_scroll: ScrollHandle::new(),
             sheet_scroll: ScrollHandle::new(),

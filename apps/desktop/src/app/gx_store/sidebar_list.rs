@@ -506,7 +506,6 @@ impl GhostexGpuiApp {
         // Before the generation is read: pruning is a change to the sidebar's own state and the
         // inputs have to carry it.
         self.gx_store_prune_sidebar_tag_filters(&settings);
-        self.gx_store_carry_waiting_chat(cx);
         let ui_generation = self.gx_store.sidebar_ui.generation();
         let changes = std::mem::take(&mut self.gx_store.sidebar_list.changes);
         let dirty = std::mem::take(&mut self.gx_store.sidebar_list.dirty);

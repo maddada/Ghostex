@@ -1,6 +1,9 @@
-//! `/api/startProjectChat { text, computers?: [{ name, connected, serverId? }] }` answers `{ projectId,
-//! sessionId, agentId }`. `computers` are the user's others as the app that asks knows them, since
-//! this gxserver doesn't know one that is off.
+//! `/api/startProjectChat { text, computers?: [{ name, connected, serverId? }], requestId? }`, from
+//! the user's own devices only, answers `{ projectId, sessionId, agentId }`. `computers` are the
+//! user's others as the app that asks knows them, since this gxserver doesn't know one that is off.
+//! Asked again with the same `requestId` (its answer got lost), it answers the chat it started.
+
+use std::sync::Mutex;
 
 use ghostex_gx_chat_core::session::appended_notes::with_system_notes;
 use rusqlite::Connection;
@@ -21,13 +24,25 @@ const NOTE: &str = include_str!("note.md");
 
 pub(crate) const PROJECT_CHAT_CAPABILITY: &str = "projectChat";
 
-/// Marks these chats in their `runtimeSettings`.
+/// Marks these chats in their `runtimeSettings`: `{ requestId? }`.
 const PROJECT_CHAT_KEY: &str = "projectChat";
+
+/// One start at a time, so a repeated one finds the chat the first one made.
+static STARTS: Mutex<()> = Mutex::new(());
 
 /// Whether the chat gets a project first. Where it belongs is that project, so Flow does not file
 /// it by its words (flow_agent/facts.rs).
 pub(crate) fn is_project_chat(session: &Value) -> bool {
-    session["runtimeSettings"][PROJECT_CHAT_KEY] == true
+    session["runtimeSettings"][PROJECT_CHAT_KEY].is_object()
+}
+
+/// CDXC:AddProject 2026-12-25 WHY:
+/// The chat starts on `text` as the user's own words, and an agent's session token may not write in the user's name.
+pub(crate) fn owner_only() -> DomainStateError {
+    DomainStateError {
+        code: "forbidden",
+        message: "Only your own devices can start this chat.".to_string(),
+    }
 }
 
 /// The most of the user's words a chat starts with.
@@ -49,6 +64,18 @@ pub(crate) fn start(
     if text.chars().count() > TEXT_MAX_CHARS {
         return Err(DomainStateError::bad_request("That is too long to send."));
     }
+    let request = params.get("requestId").and_then(Value::as_str);
+    let request = request.map(str::trim).filter(|request| !request.is_empty());
+    let _one_at_a_time = STARTS.lock();
+    if let Some(request) = request {
+        let started = repository.list_sessions_with_runtime_object(PROJECT_CHAT_KEY)?;
+        let of_this = |session: &&Value| {
+            session["runtimeSettings"][PROJECT_CHAT_KEY]["requestId"].as_str() == Some(request)
+        };
+        if let Some(session) = started.iter().find(of_this) {
+            return Ok(answer(session));
+        }
+    }
     let projects = repository.list_projects()?;
     let rows = bot_agent_rows_from_projects(&projects);
     let agent_id = default_agent(&state.paths, db, &rows);
@@ -60,16 +87,6 @@ pub(crate) fn start(
             "No agent is set up on this computer yet. Set one up in Settings > Agents first.",
         ));
     };
-    let mut launch = Map::new();
-    for (key, field) in [("agentCommand", "command"), ("icon", "icon")] {
-        if let Some(value) = agent.get(field) {
-            launch.insert(key.to_string(), value.clone());
-        }
-    }
-    // Codex's sandbox below Full keeps `ghostex` from reaching gxserver, as for Ghostex AI.
-    if crate::coordinators::coordinator_launcher_family(agent) == Some("codex") {
-        launch.insert("acceptAllMode".to_string(), json!("enabled"));
-    }
     let project = crate::no_project::ensure_no_project_project(state, db, &repository)?;
     let mut create = Map::new();
     for (key, value) in [
@@ -77,11 +94,11 @@ pub(crate) fn start(
         ("projectId", project["projectId"].clone()),
         ("surface", json!("workspace")),
         ("requireLaunchCommand", json!(true)),
-        ("launchSettings", Value::Object(launch)),
+        ("launchSettings", Value::Object(launch_settings(agent))),
         // Only names the chat; the queue below delivers it.
         (
             "runtimeSettings",
-            json!({ "firstUserMessage": text, PROJECT_CHAT_KEY: true }),
+            json!({ "firstUserMessage": text, PROJECT_CHAT_KEY: { "requestId": request } }),
         ),
     ] {
         create.insert(key.to_string(), value);
@@ -89,21 +106,56 @@ pub(crate) fn start(
     let create = create_agent_session_params_for_project(db, &project, &create)?;
     let created = repository.create_session(&create, false)?;
     let session = apply_created_session_identity(repository, &created, &create)?;
-    let id = |key: &str| session[key].as_str().unwrap_or_default().to_string();
-    let (project_id, session_id) = (id("projectId"), id("sessionId"));
-    crate::session_chat_opencode::queue_start_model(db, &project, &session);
-    restore_parked_project_for_new_session(state, db, repository, &project_id)?;
-    schedule_presentation_session_delta(state, db, repository, &project_id, &session_id)?;
     let others = params.get("computers").and_then(Value::as_array);
     let note = note(state, &projects, others.map_or(&[], Vec::as_slice));
     let message = with_system_notes(text, &[&note]);
-    queue_session_chat_prompt(state, &project_id, &session_id, &message, true)?;
-    spawn_start_provider(state, &project_id, &session_id);
-    Ok(json!({
-        "projectId": project_id,
-        "sessionId": session_id,
-        "agentId": agent_id,
-    }))
+    if let Err(error) = send_first(state, db, repository, &project, &session, &message) {
+        // A chat that never got the words would be what a repeated start finds.
+        let _ = repository.remove_session(&key_params(&session));
+        return Err(error);
+    }
+    Ok(answer(&session))
+}
+
+/// No permission mode: a mode named here would beat the user's level, and go along into the project.
+pub(crate) fn launch_settings(agent: &Value) -> Map<String, Value> {
+    [("agentCommand", "command"), ("icon", "icon")]
+        .into_iter()
+        .filter_map(|(key, field)| Some((key.to_string(), agent.get(field)?.clone())))
+        .collect()
+}
+
+fn send_first(
+    state: &AppState,
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+    project: &Value,
+    session: &Value,
+    message: &str,
+) -> Result<(), DomainStateError> {
+    let id = |key: &str| session[key].as_str().unwrap_or_default();
+    let (project_id, session_id) = (id("projectId"), id("sessionId"));
+    crate::session_chat_opencode::queue_start_model(db, project, session);
+    restore_parked_project_for_new_session(state, db, repository, project_id)?;
+    queue_session_chat_prompt(state, project_id, session_id, message, true)?;
+    schedule_presentation_session_delta(state, db, repository, project_id, session_id)?;
+    spawn_start_provider(state, project_id, session_id);
+    Ok(())
+}
+
+fn key_params(session: &Value) -> Map<String, Value> {
+    ["projectId", "sessionId"]
+        .into_iter()
+        .map(|key| (key.to_string(), session[key].clone()))
+        .collect()
+}
+
+fn answer(session: &Value) -> Value {
+    json!({
+        "projectId": session["projectId"],
+        "sessionId": session["sessionId"],
+        "agentId": session["agentId"],
+    })
 }
 
 fn note(state: &AppState, projects: &[Value], others: &[Value]) -> String {
@@ -115,13 +167,15 @@ fn note(state: &AppState, projects: &[Value], others: &[Value]) -> String {
     let others: Vec<String> = others
         .iter()
         .filter_map(|computer| {
-            let name = computer["name"].as_str()?.trim();
+            let name = computer["name"].as_str()?.replace(char::is_control, " ");
+            let name = name.trim();
             let state = match computer["connected"].as_bool()? {
                 true => "connected",
                 false => "off or not connected",
             };
-            let id = computer["serverId"].as_str().map(|id| format!("{id}, "));
-            let id = id.unwrap_or_default();
+            let id = computer["serverId"].as_str().unwrap_or_default();
+            let is_id = !id.is_empty() && id.chars().all(char::is_alphanumeric);
+            let id = is_id.then(|| format!("{id}, ")).unwrap_or_default();
             (!name.is_empty()).then(|| format!("{name} ({id}{state})"))
         })
         .collect();

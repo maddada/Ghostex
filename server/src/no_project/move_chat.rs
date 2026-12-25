@@ -1,7 +1,6 @@
 //! Move to project: `/api/moveSessionToProject { projectId, sessionId, targetProjectId, stopWorking? }`
 //! takes a chat into another of the user's projects on this computer, as the same chat. With
-//! `afterTurn: true`, and then `targetServerId?` and `then?`, it goes once its agent is done
-//! (after_turn.rs).
+//! `afterTurn: true`, and then `then?`, it goes once its agent is done (after_turn.rs).
 //!
 //! CDXC:Projects 2026-12-23 DECISION:
 //! User (Q2396 `replace all`, Q2397 `all at once`), of moving a chat to another project: "i want switching between agents or handing over to be in the same chat". The same chat moves, from any project of theirs and with any agent: its row, title, history, draft, queue, notes and side chats go along, with a line where it moved. Supersedes the new chat a drag started with its "Close source session" switch (2026-10-31), and the handover to a second chat for agents that can't resume from another folder (2026-11-27, Q5284). Kept from 2026-11-27 (Q5262): its files stay where they are.
@@ -17,6 +16,7 @@ use super::after_turn;
 use super::upgrade::{rekey_rows, session_id_taken};
 use crate::domain::{read_domain_rpc_params, DomainRepository, DomainStateError};
 use crate::protocol::rpc_success;
+use crate::security::Principal;
 use crate::server::{domain_error_response, internal_rpc, routed_json, AppState, RoutedResponse};
 use crate::storage::open_gxserver_database;
 
@@ -27,6 +27,7 @@ pub(crate) const MOVED_FROM_NO_PROJECT_KEY: &str = "movedFromNoProject";
 
 pub(crate) async fn handle_move_session_to_project(
     state: Arc<AppState>,
+    caller: &Principal,
     endpoint_path: String,
     request_id: String,
     body: &Value,
@@ -35,6 +36,13 @@ pub(crate) async fn handle_move_session_to_project(
         Ok(params) => params,
         Err(error) => return domain_error_response(endpoint_path, request_id, error),
     };
+    if let Some(message) = after_turn::refusal(caller, &params) {
+        let error = DomainStateError {
+            code: "forbidden",
+            message: message.to_string(),
+        };
+        return domain_error_response(endpoint_path, request_id, error);
+    }
     match move_session(&state, params).await {
         Ok(result) => routed_json(
             Some(endpoint_path),
@@ -173,13 +181,14 @@ async fn move_session(
     // A client that asks its person first says what they answered. One from before that sends
     // nothing, and the move stops the agent as it always did.
     let ask_first = params.get("stopWorking").and_then(Value::as_bool) == Some(false);
-    let is_set = |key: &str| params.get(key).and_then(Value::as_bool) == Some(true);
-    let (after_turn, take_along) = (is_set("afterTurn"), is_set("takeAlong"));
-    if after_turn || take_along {
+    if params.get("afterTurn").and_then(Value::as_bool) == Some(true) {
         let worker = state.clone();
-        return tokio::task::spawn_blocking(move || match take_along {
-            true => after_turn::take_along(&worker, &session_of(&worker, &params)?),
-            false => goes_after_turn(&worker, &params),
+        return tokio::task::spawn_blocking(move || {
+            // Everything that could keep the chat here is said now, while its agent can still tell.
+            let plan = plan(&worker, &params)?;
+            let target = text(&plan.target, "projectId");
+            let then = params.get("then").and_then(Value::as_str);
+            after_turn::goes_after_turn(&worker, &plan.session, &target, then)
         })
         .await
         .map_err(internal)?;
@@ -236,38 +245,6 @@ async fn move_session(
         "session": moved,
         "ref": format!("{}:{project_id}:{session_id}", state.metadata.server_id),
     }))
-}
-
-fn session_of(state: &AppState, params: &Map<String, Value>) -> Result<Value, DomainStateError> {
-    let db = open_gxserver_database(&state.paths).map_err(internal)?;
-    DomainRepository::new(&db, &state.metadata.server_id)
-        .get_session(
-            &required(params, "projectId")?,
-            &required(params, "sessionId")?,
-        )?
-        .ok_or_else(|| DomainStateError::not_found("That chat no longer exists."))
-}
-
-fn goes_after_turn(
-    state: &AppState,
-    params: &Map<String, Value>,
-) -> Result<Value, DomainStateError> {
-    let then = params.get("then").and_then(Value::as_str);
-    let own_id = &state.metadata.server_id;
-    let elsewhere = params.get("targetServerId").and_then(Value::as_str);
-    let Some(server_id) = elsewhere.filter(|server_id| server_id != own_id) else {
-        // Everything that could keep the chat here is said now, while its agent can still tell.
-        let plan = plan(state, params)?;
-        let target = text(&plan.target, "projectId");
-        return after_turn::goes_after_turn(state, &plan.session, own_id, &target, then);
-    };
-    let session = session_of(state, params)?;
-    let db = open_gxserver_database(&state.paths).map_err(internal)?;
-    if let Some(reason) = crate::joined_chat::switch::kept_apart(&db, &session) {
-        return Err(DomainStateError::bad_request(reason));
-    }
-    let target = required(params, "targetProjectId")?;
-    after_turn::goes_after_turn(state, &session, server_id, &target, then)
 }
 
 /// The chat goes to the project; whether its agent starts a new conversation there.

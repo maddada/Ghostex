@@ -614,10 +614,6 @@ pub(crate) fn project_presentation_session_with_local_lookups(
     {
         output.insert("movedFromRefs".to_string(), refs.clone());
     }
-    // An app has to carry the chat to another computer's project (no_project/after_turn.rs).
-    if let Some(goes_to) = crate::no_project::waits_to_be_carried(session) {
-        output.insert("goesTo".to_string(), goes_to);
-    }
     if let Some(provider) = search_session_persistence_provider(session) {
         output.insert(
             "sessionPersistenceProvider".to_string(),

@@ -1099,6 +1099,12 @@ impl GhostexGpuiApp {
             self.select_session_chat_fork_branch(session_id, &message, cx);
             return;
         }
+        // A link to a project (gx_store/chat_follow.rs).
+        if action == "openProject" {
+            let id = |key: &str| message[key].as_str().unwrap_or_default();
+            self.gx_store_open_linked_project(id("serverId"), id("projectId"), cx);
+            return;
+        }
         // A coordinator's View playbook: the page its sidebar menu row opens
         // (gx_store/coordinator_actions.rs).
         if action == "viewPlaybook" {

@@ -1,13 +1,12 @@
-//! `ghostex projects open <project id, name or folder> [--computer <name>] [--then <text>]`: adds
-//! the project to the sidebar and brings the chat that asks into it when its turn ends
-//! (server/src/no_project/after_turn.rs).
+//! `ghostex projects open <project id, name or folder> [--then <text>]`: adds the project to the
+//! sidebar and brings the chat that asks into it when its turn ends
+//! (server/src/no_project/after_turn.rs). A chat stays on its computer.
 
 use serde_json::{json, Value};
 
 use super::text;
 use crate::ghostex_cli::agents;
 use crate::ghostex_cli::args::{Flags, ParsedArgs};
-use crate::ghostex_cli::computers::{connected_computers, pick_computer, relay_target};
 use crate::ghostex_cli::output::print_json;
 use crate::ghostex_cli::rpc::{
     request_gxserver_rpc, resolve_local_gxserver_target, CliError, CliResult, Target,
@@ -29,23 +28,18 @@ pub(super) fn run(parsed: &ParsedArgs) -> CliResult<()> {
         )
     })?;
     let local = resolve_local_gxserver_target()?;
-    let computer = flags
-        .string_value("computer")
-        .map(|name| -> CliResult<_> {
-            Ok(pick_computer(&connected_computers(&local), name, None)?.cloned())
-        })
-        .transpose()?
-        .flatten();
-    let project = match &computer {
-        Some(computer) => known_project(&relay_target(&local, &computer.server_id), wanted)?,
-        None => match folder_named(wanted) {
-            Some(folder) => add(&local, &folder)?,
-            None => known_project(&local, wanted)?,
-        },
+    if flags.string_value("computer").is_some() {
+        return Err(CliError::Other(
+            "A chat stays on its own computer. For a project on another one, give the user its link from `ghostex projects find`."
+                .to_string(),
+        ));
+    }
+    let project = match folder_named(wanted) {
+        Some(folder) => add(&local, &folder)?,
+        None => known_project(&local, wanted)?,
     };
     let (id, name) = (text(&project, "projectId"), text(&project, "name"));
-    // On another computer the chat that arrives brings it back.
-    if computer.is_none() && super::parked(&project) {
+    if super::parked(&project) {
         let params = json!({ "projectId": id });
         request_gxserver_rpc(
             &local,
@@ -54,7 +48,7 @@ pub(super) fn run(parsed: &ParsedArgs) -> CliResult<()> {
             &Flags::default(),
         )?;
     }
-    if computer.is_none() && text(&caller, "projectId") == id {
+    if text(&caller, "projectId") == id {
         return done(flags, &project, &format!("This chat is in {name} already."));
     }
     let mut params = json!({
@@ -63,9 +57,6 @@ pub(super) fn run(parsed: &ParsedArgs) -> CliResult<()> {
         "targetProjectId": id,
         "afterTurn": true,
     });
-    if let Some(computer) = &computer {
-        params["targetServerId"] = json!(computer.server_id);
-    }
     if let Some(then) = flags.string_value("then") {
         params["then"] = json!(then);
     }
@@ -75,17 +66,11 @@ pub(super) fn run(parsed: &ParsedArgs) -> CliResult<()> {
         &params,
         &Flags::default(),
     )?;
-    let place = match &computer {
-        Some(computer) => format!("{name} on {}", computer.name),
-        None => format!("{name} ({})", text(&project, "path")),
-    };
-    done(
-        flags,
-        &project,
-        &format!(
-            "This chat goes to {place} when your reply is finished. Start no work before that."
-        ),
-    )
+    let path = text(&project, "path");
+    let says = format!(
+        "This chat goes to {name} ({path}) when your reply is finished. Start no work before that."
+    );
+    done(flags, &project, &says)
 }
 
 fn done(flags: &Flags, project: &Value, says: &str) -> CliResult<()> {

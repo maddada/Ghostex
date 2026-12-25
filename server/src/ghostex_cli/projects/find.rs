@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+use ghostex_gx_chat_core::transcript::item_references::project_link;
 use serde_json::{json, Value};
 
 use super::{parked, text};
@@ -123,7 +124,7 @@ pub(super) fn run(parsed: &ParsedArgs) -> CliResult<()> {
         any = true;
         println!("{}:", part.title);
         for found in &part.found {
-            println!("  {}  {}", found.name, found.says);
+            println!("  {}  {}", one_line(&found.name), one_line(&found.says));
         }
         println!();
     }
@@ -278,11 +279,13 @@ fn on_other_computers(
                 ),
             },
         };
+        let link = project_link(name, &computer.server_id, id);
+        let closed = parked(&project);
         found.push(Found {
             fit,
             name: name.to_string(),
             says: format!(
-                "{id}  on {} ({})  {path}  {state}",
+                "on {} ({})  {path}  {state}  link: {link}",
                 computer.name, computer.server_id
             ),
             json: json!({
@@ -290,6 +293,8 @@ fn on_other_computers(
                 "computer": computer.name,
                 "serverId": computer.server_id,
                 "projectId": id,
+                "link": link,
+                "closed": closed,
                 "path": path,
                 "origin": origin,
                 "checked": checkout.is_some(),
@@ -348,6 +353,11 @@ fn on_github(
         });
     }
     best_first(found)
+}
+
+/// Names are other people's words too: none of them gets a line of its own.
+fn one_line(text: &str) -> String {
+    text.replace(char::is_control, " ")
 }
 
 fn words_of(text: &str) -> Vec<String> {

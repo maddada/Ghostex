@@ -370,14 +370,18 @@ pub(super) async fn route_sessions_http(
         ).await,
         // Ask an agent in Add Project: a chat that gets the project the user describes.
         crate::project_chat::START_PROJECT_CHAT_ENDPOINT => {
-            let caller = state.clone();
+            let own_state = state.clone();
+            let users_own = caller.is_users_own_caller();
             handle_domain_http(
                 &state,
                 endpoint.path,
                 request_id,
                 &body_json,
                 move |repository, db, params, _| {
-                    crate::project_chat::start(&caller, db, repository, params)
+                    if !users_own {
+                        return Err(crate::project_chat::owner_only());
+                    }
+                    crate::project_chat::start(&own_state, db, repository, params)
                 },
             )
             .await
@@ -386,6 +390,7 @@ pub(super) async fn route_sessions_http(
         "/api/moveSessionToProject" => {
             crate::no_project::handle_move_session_to_project(
                 state.clone(),
+                &caller,
                 endpoint.path,
                 request_id,
                 &body_json,

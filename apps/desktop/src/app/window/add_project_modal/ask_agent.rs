@@ -28,6 +28,7 @@ pub(super) fn ask_input(
     cx.subscribe(&input, |this, _, event: &InputEvent, cx| {
         if matches!(event, InputEvent::Change) {
             this.error = None;
+            this.ask_request = None;
             cx.notify();
         }
     })
@@ -85,7 +86,16 @@ impl GpuiAddProjectModalWindow {
         self.error = None;
         self.set_busy(Some(Busy::Ask), cx);
         cx.notify();
-        (self.host)(AddProjectModalCommand::AskAgent { machine_id, text }, cx);
+        let request_id = self
+            .ask_request
+            .get_or_insert_with(|| uuid::Uuid::new_v4().to_string())
+            .clone();
+        let ask = AddProjectModalCommand::AskAgent {
+            machine_id,
+            text,
+            request_id,
+        };
+        (self.host)(ask, cx);
     }
 
     /// The host could not start the chat; when it could, it closes the dialog.

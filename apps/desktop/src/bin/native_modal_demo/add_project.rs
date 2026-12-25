@@ -951,7 +951,9 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         } => {
             eprintln!("run in terminal on {machine_id}: {command_id}");
         }
-        AddProjectModalCommand::AskAgent { machine_id, text } => {
+        AddProjectModalCommand::AskAgent {
+            machine_id, text, ..
+        } => {
             eprintln!("ask an agent on {machine_id}: {text}");
         }
         AddProjectModalCommand::Close => {

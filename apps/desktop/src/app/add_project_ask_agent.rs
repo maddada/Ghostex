@@ -13,6 +13,7 @@ impl GhostexGpuiApp {
         &mut self,
         machine_id: String,
         text: String,
+        request_id: String,
         cx: &mut gpui::Context<Self>,
     ) {
         let remote = (machine_id != GPUI_ADD_PROJECT_DIALOG_LOCAL_MACHINE_ID).then_some(machine_id);
@@ -32,6 +33,7 @@ impl GhostexGpuiApp {
         };
         let params = json!({
             "text": text,
+            "requestId": request_id,
             "computers": self.computers_beside(remote.as_deref()),
         });
         cx.spawn(async move |this, cx| {
