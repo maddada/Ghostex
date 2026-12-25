@@ -12334,6 +12334,11 @@ project to project, swipe up or down with two fingers between or around the isla
 press Cmd+Option+1 to 9, which count the projects as the sidebar lists them. With a Space picked,
 all of this stays inside that Space.
 
+Flow has no Start, Open and Commit buttons yet; commit from **Changes**. An Action you start with its
+hotkey opens as a terminal in the strip, beside the island you are in, with the Action's name. Start
+it again and it starts over in that same terminal; close the terminal and it ends. A web page that an
+Action opens comes beside your chats.
+
 **New pane** in the sidebar, or in the right-click menu of an island's bar, opens a view island next to your chats where you can
 pick Files, Changes, Project Board or Automate. They show the project of the strip, or the worktree of
 the chat you are in, so a commit made in Changes there goes to that one. Use **+** in the island's bar to add more views as tabs inside that same

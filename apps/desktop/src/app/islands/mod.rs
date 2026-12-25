@@ -68,6 +68,7 @@ mod popouts;
 mod project;
 mod saved;
 mod stage;
+pub(crate) mod start;
 mod switch;
 mod tabs;
 mod terminal_pane;

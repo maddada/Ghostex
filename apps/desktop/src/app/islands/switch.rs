@@ -51,6 +51,8 @@ pub(crate) struct Islands {
     pub(super) terminals: HashMap<ContentId, IslandTerminal>,
     pub(super) pages: HashMap<ContentId, IslandPage>,
     pub(super) views: HashMap<ContentId, Entity<ViewPane>>,
+    /// The last run of each terminal of Start.
+    pub(super) starts: HashMap<ContentId, String>,
     /// The chats and terminals that are in a popup instead of a lane.
     pub(super) popped: HashMap<ContentId, PoppedOut>,
     /// Pages agents opened, which run in no island until the user asks to see them.
@@ -103,6 +105,7 @@ impl Islands {
             terminals: HashMap::new(),
             pages: HashMap::new(),
             views: HashMap::new(),
+            starts: HashMap::new(),
             popped: HashMap::new(),
             unseen: BTreeSet::new(),
             terminal_osc_states: HashMap::new(),
