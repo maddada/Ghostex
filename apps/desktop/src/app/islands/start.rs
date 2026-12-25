@@ -331,10 +331,22 @@ impl GhostexGpuiApp {
                 typed["text"] = json!(format!("{CLEAR_PROMPT_LINE}{command}{enter}"));
                 typed["atPromptOnly"] = json!(true);
                 let sent = gx_rpc(target.clone(), "/api/sendSessionText", typed).await;
-                if sent.is_err() {
+                // Any other error may come after the command was typed, as when the link to another
+                // computer drops, and it must not run a second time.
+                if matches!(&sent, Err(error) if error.code.as_deref() == Some("terminalBusy")) {
                     continue;
                 }
-                let _ = app.update(cx, |app, cx| app.islands_go_to(id, cx));
+                let _ = app.update(cx, |app, cx| {
+                    app.islands_go_to(id, cx);
+                    if sent.is_err() {
+                        app.dispatch_gpui_workspace_action_toast(
+                            "warning",
+                            "Command may not have arrived",
+                            "Ghostex couldn't confirm that this terminal got it. Look there before you try again.",
+                            cx,
+                        );
+                    }
+                });
                 return;
             }
             let _ = app.update(cx, |app, cx| {

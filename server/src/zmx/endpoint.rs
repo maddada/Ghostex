@@ -1025,7 +1025,15 @@ impl ZmxQueuedSessionWrite {
             steps,
         )
         .await
-        .map_err(|error| ZmxEndpointError::DependencyUnavailable(error.message))?;
+        .map_err(|error| match error.failure {
+            crate::session_chat_send::SessionChatSendFailure::TerminalBusy => {
+                ZmxEndpointError::Domain(DomainStateError {
+                    code: super::TERMINAL_BUSY_CODE,
+                    message: error.message,
+                })
+            }
+            _ => ZmxEndpointError::DependencyUnavailable(error.message),
+        })?;
         Ok(self.into_result())
     }
 

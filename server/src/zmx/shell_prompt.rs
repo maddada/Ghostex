@@ -10,15 +10,19 @@ use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 use std::time::Instant;
 
+/// `/api/sendSessionText` with `atPromptOnly` found the terminal busy. It promises that nothing was
+/// typed, so the caller may type the command somewhere else; after any other error it may have run.
+pub(crate) const TERMINAL_BUSY_CODE: &str = "terminalBusy";
+
 /// A command typed a moment ago may not have started yet, and would get the next one as its input.
 #[cfg(unix)]
 const SETTLES: Duration = Duration::from_secs(2);
-/// Whoever asked has given up by then, and opened a terminal of their own.
+/// Whoever asked may have run it another way by then.
 #[cfg(unix)]
 const TOO_LATE: Duration = Duration::from_secs(10);
 
 /// CDXC:Terminal 2026-12-25 WHY:
-/// Run in terminal types into a terminal that is already open. Going by the processes in front was not enough: macOS tells nothing about those of root, so `sudo` waiting for a password looked like an empty prompt and would have taken the command as the password, and in `curl … | sh` the program in front is only called `sh`. So the session's own shell must hold the terminal alone, and its line editor must be reading: zsh and bash turn off line mode, echo and the literal-next key while it does, and none of `read`, `read -s` and `read -n1` turns off all three. A shell that does it otherwise counts as busy, as does another shell started inside the first. What this can't tell from a prompt is a question asked with the line editor itself (`vared`, bash's `read -e`, zsh's `select`) in the user's own shell.
+/// Run in terminal types into a terminal that is already open. Going by the processes in front was not enough: macOS tells nothing about those of root, so `sudo` waiting for a password looked like an empty prompt and would have taken the command as the password, and in `curl … | sh` the program in front is only called `sh`. So the session's own shell must hold the terminal alone, and its line editor must be reading: zsh and bash turn off line mode, echo and the literal-next key while it does, and none of `read`, `read -s` and `read -n1` turns off all three. A shell that does it otherwise counts as busy, as does another shell started inside the first. What this can't tell from a prompt is the line editor itself waiting for something else in the user's own shell: a question asked with it (`vared`, bash's `read -e`, zsh's `select`), or an unfinished command (an open quote, a `for` loop), which the typed command would join.
 ///
 /// `Some(false)` when busy, `None` where a terminal has no such state to read (Windows).
 pub(crate) fn zmx_session_is_at_prompt(zmx_name: &str) -> Option<bool> {
