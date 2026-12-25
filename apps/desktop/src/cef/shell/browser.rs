@@ -777,6 +777,18 @@ impl CefBrowser {
         evicted
     }
 
+    /// Marks any pending offscreen frame wake as seen on this windowless page (and its docked
+    /// DevTools if open) so a subsequent late frame or post-show repaint always wakes the surface.
+    pub fn clear_offscreen_woken(&self) {
+        if !self.windowless {
+            return;
+        }
+        self.view.frames().woken_seen();
+        if let Some((_, view)) = self.docked_dev_tools.page() {
+            view.frames().woken_seen();
+        }
+    }
+
     /// The page's CEF browser, for the element's input.
     pub fn cef_browser(&self) -> cef::Browser {
         self.browser.borrow().clone()

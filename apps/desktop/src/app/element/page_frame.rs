@@ -499,26 +499,8 @@ fn sweep_retired(window: &mut Window, cx: &mut App) {
 /// Drops pictures retired outside a paint (for example, when a hidden windowless page evicts its
 /// retained texture while no windowless page is visible to run `sweep_retired`).
 pub(crate) fn sweep_retired_without_window(cx: &mut App) {
-    let textures = RETIRED_TEXTURES.with(|retired| std::mem::take(&mut *retired.borrow_mut()));
-    if !textures.is_empty() {
-        let mut remaining = Some(textures);
-        for handle in cx.windows() {
-            if handle
-                .update(cx, |_, window, _| {
-                    if let Some(textures) = remaining.take() {
-                        for texture in textures {
-                            window.remove_dynamic_texture(texture);
-                        }
-                    }
-                })
-                .is_ok()
-            {
-                break;
-            }
-        }
-        if let Some(textures) = remaining {
-            RETIRED_TEXTURES.with(|retired| retired.borrow_mut().extend(textures));
-        }
+    for texture in RETIRED_TEXTURES.with(|retired| std::mem::take(&mut *retired.borrow_mut())) {
+        texture.remove();
     }
     for image in RETIRED_IMAGES.with(|retired| std::mem::take(&mut *retired.borrow_mut())) {
         cx.drop_image(image, None);

@@ -248,10 +248,19 @@ impl CefSurface {
                 let mut repaint_retry_deadline: Option<std::time::Instant> = None;
                 loop {
                     let state = surface.read_with(cx, |surface, _| {
+                        let visible = surface.visible;
+                        let mut has_frames = surface.has_retained_windowless_frames();
+                        if !visible && !has_frames {
+                            // Clear any non-frame wake (such as a cursor update while hidden)
+                            // before parking in `woken.next().await`, then re-check under the
+                            // slot lock so a concurrently pushed frame cannot miss its wake.
+                            surface.browser.clear_offscreen_woken();
+                            has_frames = surface.has_retained_windowless_frames();
+                        }
                         (
-                            surface.visible,
+                            visible,
                             surface.hidden_for(),
-                            surface.has_retained_windowless_frames(),
+                            has_frames,
                             surface.evicted_while_hidden,
                         )
                     });

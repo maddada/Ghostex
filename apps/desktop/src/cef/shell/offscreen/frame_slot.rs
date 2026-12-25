@@ -387,7 +387,8 @@ impl FrameSlot {
     /// Releases retained CPU and GPU frame buffers while keeping the slot live for future paints
     /// (used when a hidden windowless page exceeds the idle eviction timeout). Preserves `drew`,
     /// `shown`, `lost`, and `latest_is_gpu` so `blank_page.rs` never mistakes a normal
-    /// post-eviction repaint for a broken GPU page.
+    /// post-eviction repaint for a broken GPU page. Clears `woken` while holding the state lock so
+    /// subsequent late frames or post-show repaints are never dropped.
     /// Returns true if any CPU/GPU frame or popup buffer was released.
     pub fn evict(&self) -> bool {
         let (had_frame, cpu, view_only, gpu, popup_pixels) = {
@@ -405,6 +406,7 @@ impl FrameSlot {
             state.dirty.clear();
             state.whole = true;
             state.fresh = false;
+            self.woken.store(false, Ordering::Release);
             (had, cpu, view_only, gpu, popup_pixels)
         };
         drop(cpu);
@@ -419,7 +421,9 @@ impl FrameSlot {
     pub fn clear(&self) {
         let old = {
             let mut state = self.state();
-            std::mem::take(&mut *state)
+            let old = std::mem::take(&mut *state);
+            self.woken.store(false, Ordering::Release);
+            old
         };
         drop(old);
         super::gpu_frames::evict(self);
