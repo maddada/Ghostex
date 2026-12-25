@@ -19,6 +19,7 @@
 //! apps/desktop/src/app/native_inbox/, apps/mobile/app/src/inbox/ (the views),
 //! server/src/server/inbox_http.rs (the endpoints and the answers).
 
+mod approvals;
 mod projects;
 mod read;
 mod watch;

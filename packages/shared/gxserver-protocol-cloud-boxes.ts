@@ -92,6 +92,26 @@ export interface GxserverCloudBoxSize {
   isDefault?: true;
 }
 
+/** What a service charges, from its own price page. */
+export interface GxserverCloudPrices {
+  provider: GxserverCloudProviderId;
+  sizes: {
+    id: string;
+    vcpus: number;
+    memMib: number;
+    label: string;
+    usdPerHour: number;
+    /** The box for builds and tests: 1 is asked for first, 2 next. */
+    heavyWork?: number;
+    needs?: string;
+  }[];
+  plan: string;
+  free: string;
+  /** The day the page was read, `YYYY-MM-DD`. */
+  asOf: string;
+  url: string;
+}
+
 export interface GxserverCloudBoxSessionRow {
   projectId: string;
   sessionId: string;
@@ -325,6 +345,7 @@ export type GxserverCloudBoxesAction =
   | 'runs'
   | 'runDrop'
   | 'runLimit'
+  | 'costs'
   | 'runGuide'
   | 'runProject'
   | 'runPurpose';
@@ -449,7 +470,7 @@ export interface GxserverCloudBoxesResults {
   connect: GxserverCloudConnectResult;
   connectStatus: GxserverCloudConnectResult;
   disconnect: { providers: GxserverCloudProvider[] };
-  sizes: { sizes: GxserverCloudBoxSize[] };
+  sizes: { sizes: GxserverCloudBoxSize[]; prices?: GxserverCloudPrices[] };
   list: { boxes: GxserverCloudBox[]; machines: GxserverCloudBoxMachine[] };
   get: { box: GxserverCloudBox };
   create: { box: GxserverCloudBox; reused: boolean };

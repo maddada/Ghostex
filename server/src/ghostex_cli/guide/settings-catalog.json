@@ -13951,9 +13951,31 @@
       "agentWritable": false
     },
     {
+      "key": "cloudBoxesPrices",
+      "title": "Prices",
+      "subtitle": "What a box costs an hour at Instabox, Boat and Agent 37 for every size, what each service's plan costs, and what a new account gets for free.",
+      "tab": "cloudBoxes",
+      "tabTitle": "Cloud Boxes",
+      "section": "cloudPrices",
+      "sectionTitle": "Prices",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
       "key": "cloudBoxesSpend",
       "title": "This month",
       "subtitle": "What your Cloud Boxes cost this month, per provider and in total. Instabox and Agent 37 count the whole account. Boat counts only Ghostex boxes.",
+      "tab": "cloudBoxes",
+      "tabTitle": "Cloud Boxes",
+      "section": "cloudSpending",
+      "sectionTitle": "Spending",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "cloudBoxesDailyLimit",
+      "title": "Daily limit",
+      "subtitle": "What the boxes agents run commands on (ghostex cloud run) may cost together in a day, $20 unless you change it. Everything on them stops there. An agent that needs more asks you, and only you can raise it.",
       "tab": "cloudBoxes",
       "tabTitle": "Cloud Boxes",
       "section": "cloudSpending",

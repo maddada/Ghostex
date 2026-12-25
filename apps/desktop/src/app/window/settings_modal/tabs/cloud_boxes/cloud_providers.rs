@@ -183,7 +183,17 @@ impl CloudBoxesTab {
                     .and_then(|provider| provider.error.clone())
                     .unwrap_or_else(|| "Connection failed".to_string()),
             ),
-            Some(_) => (ListItemStatus::Neutral, "Not connected".to_string()),
+            Some(_) => {
+                let mut state = "Not connected".to_string();
+                // CDXC:CloudBoxes 2026-12-25 DECISION in packages/gx-cloud/src/prices.rs.
+                if id == "agent37"
+                    && let Some(prices) =
+                        (self.cloud.prices.iter()).find(|prices| prices.provider.as_str() == id)
+                {
+                    state = format!("{state} · {}", prices.free);
+                }
+                (ListItemStatus::Neutral, state)
+            }
         };
         let connected = provider
             .as_ref()

@@ -86,7 +86,11 @@ pub(crate) async fn dispatch(
                 .iter()
                 .flat_map(ghostex_gx_cloud::prices::sizes)
                 .collect();
-            to_value(&SizesResult { sizes })
+            let prices = providers
+                .iter()
+                .filter_map(ghostex_gx_cloud::prices::price_list)
+                .collect();
+            to_value(&SizesResult { sizes, prices })
         }
         CloudBoxesAction::List => {
             let request: ListParams = typed(params)?;
@@ -211,6 +215,10 @@ pub(crate) async fn dispatch(
             })
             .await?;
             to_value(&spend)
+        }
+        CloudBoxesAction::Costs => {
+            let task_state = state.clone();
+            blocking(move || super::costs::read(&task_state)).await
         }
         CloudBoxesAction::ProjectSettings => {
             let request: ProjectSettingsParams = typed(params)?;

@@ -260,7 +260,12 @@ pub(crate) async fn list(state: &AppState) -> Result<Value, String> {
         });
         futures_util::future::join_all(reads).await;
     }
-    Ok(grouped(state, &seen, &projects, saved))
+    // Asked for once the chats are read, so an answer given meanwhile is not shown as open.
+    let mut own = super::approvals::rows(state);
+    for (project_id, rows) in saved {
+        own.entry(project_id).or_default().extend(rows);
+    }
+    Ok(grouped(state, &seen, &projects, own))
 }
 
 /// Every session that may have something open, and the projects by id.
@@ -431,7 +436,8 @@ fn grouped(
     state: &AppState,
     seen: &[Seen],
     projects: &[(String, String)],
-    mut saved: HashMap<String, Vec<Value>>,
+    // Rows that are not read from a chat.
+    mut own: HashMap<String, Vec<Value>>,
 ) -> Value {
     let choice = super::projects::read(&state.paths);
     let Ok(kept) = kept().lock() else {
@@ -481,7 +487,7 @@ fn grouped(
                 }
             }
         }
-        pings.extend(saved.remove(project_id).unwrap_or_default());
+        pings.extend(own.remove(project_id).unwrap_or_default());
         let known = muted || left_out;
         if pings.is_empty() && finished.is_empty() && snoozed.is_empty() && !known {
             continue;

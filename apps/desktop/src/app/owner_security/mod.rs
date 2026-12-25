@@ -226,6 +226,12 @@ pub(crate) fn is_computer_link_path(path: &str) -> bool {
 fn is_door_call(path: &str, params: &Value) -> bool {
     match path {
         "/api/remotePairingCode" => params.get("openTunnel").and_then(Value::as_bool) == Some(true),
+        // Settings > Cloud Boxes: the daily limit, which gxserver raises for the owner alone
+        // (server/src/cloud_boxes/runs/raise.rs).
+        "/api/cloudBoxes" => {
+            params.get("action").and_then(Value::as_str) == Some("runLimit")
+                && params.get("raise") == Some(&Value::Bool(true))
+        }
         "/api/approveApprovalRequest"
         | "/api/removePairedDevice"
         | "/api/signComputerConnectBack"

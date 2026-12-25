@@ -7,6 +7,7 @@
 //! the answer, so closing the app never loses it.
 //! Dismiss all is the exception (`dismiss_all.rs`).
 
+mod approvals;
 mod asked;
 mod dismiss_all;
 mod machines;
@@ -115,7 +116,8 @@ impl InboxHost {
         }
         *applied = call;
         match list {
-            Some(list) => {
+            Some(mut list) => {
+                approvals::offer(&mut list);
                 self.lists.insert(machine.clone(), list);
             }
             None => {
@@ -311,6 +313,12 @@ impl GhostexGpuiApp {
         undo: Option<String>,
         cx: &mut gpui::Context<Self>,
     ) {
+        let (approvals, answers): (Vec<InboxAnswer>, Vec<InboxAnswer>) = answers
+            .into_iter()
+            .partition(|answer| approvals::is_approval(&answer.command));
+        for answer in approvals {
+            self.gx_store_answer_approval(answer, cx);
+        }
         let host = &mut self.gx_store.inbox;
         let wait = if undo.is_some() { UNDO.as_millis() } else { 0 };
         let mut held = Vec::new();

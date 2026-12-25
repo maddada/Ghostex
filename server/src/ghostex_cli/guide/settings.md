@@ -781,9 +781,13 @@ Turn it off to keep that list to the chats you started in Codex. New ones, coord
 - **Instabox** `cloudBoxesInstabox` (Settings UI row without a settings key; use `ghostex settings open`): Connect your Instabox.sh account in the browser, or paste an API key. Boxes run on your account and bill to it.
 - **Agent 37** `cloudBoxesAgent37` (Settings UI row without a settings key; use `ghostex settings open`): Paste an API key from your Agent 37 dashboard. Agent 37 bills for running time and disk space.
 - **Boat** `cloudBoxesBoat` (Settings UI row without a settings key; use `ghostex settings open`): Connect your Boat.dev account: Ghostex asks for your email, opens Boat's page and shows a 6-digit code to type there. Or paste an API key.
+### Prices
+
+- **Prices** `cloudBoxesPrices` (Settings UI row without a settings key; use `ghostex settings open`): What a box costs an hour at Instabox, Boat and Agent 37 for every size, what each service's plan costs, and what a new account gets for free.
 ### Spending
 
 - **This month** `cloudBoxesSpend` (Settings UI row without a settings key; use `ghostex settings open`): What your Cloud Boxes cost this month, per provider and in total. Instabox and Agent 37 count the whole account. Boat counts only Ghostex boxes.
+- **Daily limit** `cloudBoxesDailyLimit` (Settings UI row without a settings key; use `ghostex settings open`): What the boxes agents run commands on (ghostex cloud run) may cost together in a day, $20 unless you change it. Everything on them stops there. An agent that needs more asks you, and only you can raise it.
 - **Monthly cap** `cloudBoxesMonthlyCapUsd` (number 0 to 10000 step 1 default 0): Ghostex warns at 80% of this many dollars a month and starts no new box at 100%. Running boxes keep running. 0 turns the cap off.
 ### Stopping and deleting
 

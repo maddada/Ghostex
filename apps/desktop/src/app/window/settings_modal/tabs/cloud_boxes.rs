@@ -32,7 +32,9 @@ use web_time::Instant;
 
 mod boxes;
 mod cloud_box_list;
+mod cloud_limit;
 mod cloud_logins;
+mod cloud_prices;
 mod cloud_providers;
 mod cloud_spend;
 mod cloud_state;
@@ -60,8 +62,13 @@ const WATCH_WINDOW: Duration = Duration::from_secs(5 * 60);
 
 const AGENTBOX_REPO_URL: &str = "https://github.com/madarco/agentbox";
 
-pub(crate) fn cloud_boxes_tab_view(store: &Entity<SettingsStore>, cx: &mut App) -> AnyView {
-    cx.new(|cx| CloudBoxesTab::new(store.clone(), cx)).into()
+pub(crate) fn cloud_boxes_tab_view(
+    store: &Entity<SettingsStore>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    cx.new(|cx| CloudBoxesTab::new(store.clone(), window, cx))
+        .into()
 }
 
 pub(crate) struct CloudBoxesTab {
@@ -91,8 +98,15 @@ pub(crate) struct CloudBoxesTab {
 }
 
 impl CloudBoxesTab {
-    fn new(store: Entity<SettingsStore>, cx: &mut Context<Self>) -> Self {
+    fn new(store: Entity<SettingsStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
+        // The card that raises the daily limit is answered in another window.
+        cx.observe_window_activation(window, |page: &mut Self, window, cx| {
+            if window.is_window_active() {
+                page.load_cloud_limit(cx);
+            }
+        })
+        .detach();
         // The preview binary's state with the Add Server form open.
         let adding_server =
             store.read(cx).request().preview_state.as_deref() == Some("cloud-boxes-add-server");
@@ -622,6 +636,7 @@ impl CloudBoxesTab {
 /// The Cloud Boxes sections, in page order.
 enum CloudSection {
     Providers,
+    Prices,
     Spending,
     Lifetime,
     Boxes,
@@ -659,8 +674,9 @@ impl Render for CloudBoxesTab {
             let search = search.clone();
             move |key: &str| search.row_visible(section, key)
         };
-        let cloud_sections: [(&'static str, CloudSection); 5] = [
+        let cloud_sections: [(&'static str, CloudSection); 6] = [
             ("cloudProviders", CloudSection::Providers),
+            ("cloudPrices", CloudSection::Prices),
             ("cloudSpending", CloudSection::Spending),
             ("cloudLifetime", CloudSection::Lifetime),
             ("cloudBoxList", CloudSection::Boxes),
@@ -673,6 +689,7 @@ impl Render for CloudBoxesTab {
             let show = visible(id);
             let element = match kind {
                 CloudSection::Providers => self.cloud_providers_section(&p, show, window, cx),
+                CloudSection::Prices => self.cloud_prices_section(&p, show, cx),
                 CloudSection::Spending => self.cloud_spending_section(&p, show, window, cx),
                 CloudSection::Lifetime => self.cloud_lifetime_section(&p, show, window, cx),
                 CloudSection::Boxes => self.cloud_box_list_section(&p, show, cx),
