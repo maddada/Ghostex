@@ -293,7 +293,7 @@ fn may_start_cloud_box(path: &str, params: &Value) -> bool {
     };
     match path {
         "/api/cloudBoxes" => is("action", &["create", "resume"]),
-        "/api/gbots" => is("op", &["newChat", "openMain"]),
+        "/api/gbots" => is("op", &["newChat", "openMain", "clearMain"]),
         _ => false,
     }
 }

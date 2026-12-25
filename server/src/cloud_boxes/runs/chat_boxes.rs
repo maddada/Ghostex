@@ -32,6 +32,8 @@ const STARTED: &str = "chatBoxesStarted";
 const ALLOWED: &str = "chatBoxesAllowed";
 /// Ended rows are kept this long; only today's cost anything.
 const KEEP_MS: i64 = 2 * 24 * 3600 * 1000;
+/// A row this young isn't ended yet: the box's own row may not say that it starts.
+const YOUNG_MS: i64 = 60_000;
 
 /// Who starts a box.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -76,7 +78,7 @@ pub(crate) struct Start {
     /// `None`: it is still to be made.
     pub box_id: Option<String>,
     pub provider: CloudProviderId,
-    /// For the card: "box-k3f of shop".
+    /// For the card: `box-k3f of the project "shop"`.
     pub what: String,
     pub usd_per_hour: Option<f64>,
 }
@@ -115,10 +117,10 @@ impl Start {
     }
 }
 
-/// A project's name is anyone's words, so it stays short and plain on the card.
+/// A project's name is anyone's words, so on the card it is short, plain and in quotes.
 fn named(name: &str, project: &str) -> String {
     match one_line(project, 40) {
-        Some(project) => format!("{name} of {project}"),
+        Some(project) => format!("{name} of the project \"{project}\""),
         None => name.to_string(),
     }
 }
@@ -178,6 +180,10 @@ fn stopped(boxes: &[CloudBox], row: &Started, now: i64) -> Option<i64> {
     if registry::is_starting(&row.box_id) {
         return None;
     }
+    // The service never made its machine.
+    if cloud_box.provider_box_id.is_none() {
+        return Some(row.from_ms);
+    }
     match cloud_box.state {
         CloudBoxState::Paused | CloudBoxState::Stopped | CloudBoxState::Deleted => Some(
             cloud_box
@@ -187,14 +193,14 @@ fn stopped(boxes: &[CloudBox], row: &Started, now: i64) -> Option<i64> {
                 .filter(|at| (row.from_ms..=now).contains(at))
                 .unwrap_or(now),
         ),
-        // The service never made its machine.
-        CloudBoxState::Failed if cloud_box.provider_box_id.is_none() => Some(row.from_ms),
         _ => None,
     }
 }
 
+/// As last heard from the services: a start that failed says nothing about the machine.
 fn boxes(paths: &GxserverPaths) -> Answer<Vec<CloudBox>> {
-    registry::rows(paths).map_err(|error| error.message)
+    let stored = super::super::store::list_boxes(paths).map_err(|error| error.message)?;
+    Ok(stored.into_iter().map(|stored| stored.row).collect())
 }
 
 /// Notes the boxes that stopped, once the registry has heard of it.
@@ -205,7 +211,7 @@ pub(in crate::cloud_boxes) fn note_stopped(paths: &GxserverPaths) -> Answer<()> 
         return Ok(());
     }
     let (boxes, now) = (boxes(paths)?, now_ms());
-    for row in &mut rows {
+    for row in rows.iter_mut().filter(|row| row.from_ms < now - YOUNG_MS) {
         row.until_ms = stopped(&boxes, row, now);
     }
     save(paths, rows)
@@ -214,7 +220,11 @@ pub(in crate::cloud_boxes) fn note_stopped(paths: &GxserverPaths) -> Answer<()> 
 /// The service was disconnected: nobody hears any more when its boxes stop.
 pub(super) fn forget_provider(paths: &GxserverPaths, provider: &CloudProviderId) -> Answer<()> {
     let _one = change();
-    let (mut rows, now) = (read(paths)?, now_ms());
+    // What can't be read is no reason to stay connected.
+    let Ok(mut rows) = read(paths) else {
+        return Ok(());
+    };
+    let now = now_ms();
     for row in rows.iter_mut().filter(|row| row.provider == *provider) {
         row.until_ms.get_or_insert(now);
     }
@@ -295,7 +305,12 @@ pub(in crate::cloud_boxes) fn begin(
 ) -> Result<(), DomainStateError> {
     let told = |message: String| DomainStateError::bad_request(message);
     let _one = change();
-    let mut rows = read(paths).map_err(told)?;
+    let mut rows = match read(paths) {
+        Ok(rows) => rows,
+        // The user's own start needs none of it.
+        Err(_) if starter == Starter::User => return Ok(()),
+        Err(error) => return Err(told(error)),
+    };
     let (boxes, now) = (boxes(paths).map_err(told)?, now_ms());
     if starter == Starter::Agent {
         match needs(paths, start).map_err(told)? {
