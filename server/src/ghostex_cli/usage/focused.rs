@@ -601,23 +601,26 @@ ghostex agents guide (Rename a session) has the rules.
 }
 
 pub fn guide_usage() -> String {
-    "Ghostex Help - the built-in guide that explains and configures Ghostex
+    "Ghostex guide - installed-release local guide and doc entry points
 
 Usage:
-  gx guide                       Show where to search the downloaded Markdown guide
+  gx guide                       Show doc entry points and where to search the downloaded guide
   gx guide <chapter>             Print one chapter: overview, features, settings, hotkeys, connectors
-  gx guide list                  List the chapters
+  gx guide list                  List installed chapters
   gx guide --help
 
-Answering for the user:
-  An agent asked how Ghostex works, or asked to change a setting, follows
-  ghostex help guide: read ghostex guide (and the settings or hotkeys
-  chapter) before answering, find the exact key with ghostex settings list or
-  get, confirm the change with the user, apply it with ghostex settings set,
-  and verify with settings get. Settings agents may not write are opened for
-  the user with settings open.
+Doc entry points:
+  ghostex docs                   Public ghostex.dev/docs (search, read, export, open; includes For Agents pages)
+  ghostex guide <chapter>        Installed-release local guide matching this binary
+  ghostex help guide             Ghostex Help prompt (answering user questions, editing settings/themes/hotkeys)
+  ghostex agent-guide            Compact quickstart for agents running inside Ghostex
+
+Changing settings for the user:
+  Find keys with `ghostex settings list` / `get`, apply with `ghostex settings set`
+  or `ghostex features on|off <name>`, and open owner-only rows with `ghostex settings open`.
 
 Related commands:
+  ghostex docs --help
   ghostex help guide
   ghostex settings --help
 "
