@@ -395,7 +395,7 @@ impl GhostexGpuiApp {
                     connection.liveness.record(&probe, answered_meanwhile)
                 };
                 match verdict {
-                    GpuiRemoteTunnelVerdict::Live => {}
+                    GpuiRemoteTunnelVerdict::Live => this.note_remote_contact(&machine_id, cx),
                     GpuiRemoteTunnelVerdict::Slow if wake_validation => {
                         let recheck_machine = machine_id.clone();
                         cx.spawn(async move |this, cx| {
