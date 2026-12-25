@@ -9248,7 +9248,8 @@ agents, a connection from either side is enough.
   computer you connect (with its code, over SSH, or one you approve here that
   connects back) comes in by itself, whichever of your computers you connect it
   to. When both computers already have others, Ghostex asks first and says which
-  ones are left behind. Not now keeps things as they are; Settings > Devices >
+  ones are left behind. Not now keeps things as they are. After the click it
+  goes on while you use other windows. Settings > Devices >
   Your computers has
   Change main computer and a Connect button beside each one that isn't in.
   Every computer needs Tailscale and Ghostex 14.1.0 or later.

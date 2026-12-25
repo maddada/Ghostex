@@ -243,6 +243,24 @@ impl Shown {
             .collect()
     }
 
+    /// Whether the user already said yes to the computer saved as `machine`, so it comes in without
+    /// another click.
+    pub(super) fn waits_for(&self, server: &str, machine: &str) -> bool {
+        self.wanted().into_iter().any(|want| {
+            want.server == server
+                && want.machine.as_deref().is_none_or(|saved| saved == machine)
+                && times_removed(self.mesh.as_deref(), server) <= want.removed
+        })
+    }
+
+    /// The main computer the user picked before that one was in.
+    pub(super) fn picked_main(&self) -> Option<&String> {
+        let note = &self.own.as_ref().ok()?.note;
+        let now = self.mesh.as_ref().map(|mesh| mesh.id());
+        let here = note.main_in.as_deref().is_none_or(|mesh| now == Some(mesh));
+        note.main.as_ref().filter(|_| here)
+    }
+
     /// What gxserver knows about how a computer is doing.
     pub(super) fn about(&self, id: &str) -> &Value {
         &self.status["mesh"]["members"][id]
@@ -438,7 +456,10 @@ pub(super) fn approve_there(name: &str, pin: &str) -> String {
 }
 
 /// What to do while this app's ask waits on `target`'s computer, with the PIN its card shows.
-fn waiting(target: Option<&GpuiRemoteGxserverRequestTarget>, name: &str) -> Option<String> {
+pub(super) fn waiting(
+    target: Option<&GpuiRemoteGxserverRequestTarget>,
+    name: &str,
+) -> Option<String> {
     let pin = crate::app::owner_security::own_ask_words(target?)?;
     Some(approve_there(name, &pin))
 }

@@ -689,7 +689,7 @@ impl GhostexGpuiApp {
         }
         #[cfg(not(ghostex_web))]
         if modal.kind == GpuiAppModalKind::MainComputer {
-            self.main_card_closed(cx);
+            self.main_card_covered();
         }
         // Quick Access keeps a live controller (quick_access/host.rs); tell it to
         // stop publishing when its window is replaced or dismissed.

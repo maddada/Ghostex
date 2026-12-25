@@ -1,5 +1,5 @@
 //! The user's no to computers on the card "Pick your main computer" (main_card.rs): an unticked
-//! row, or the card closed in any way. This is the one place that ends what was wished for them.
+//! row, or the card closed by the user. This is the one place that ends what was wished for them.
 use crate::app::owner_security::mesh_sign::{MeshNote, Wanted, change_mesh_note};
 use std::{
     collections::HashMap,
@@ -42,11 +42,12 @@ pub(super) struct No {
 }
 
 impl No {
-    /// The card was closed without its button, or while that was still at work.
-    pub(super) fn to_all<'a>(rows: impl Iterator<Item = &'a str>) -> Self {
+    /// The card was closed without its button, or while that was still at work. `main` when it
+    /// asked for the main computer.
+    pub(super) fn to_all<'a>(rows: impl Iterator<Item = &'a str>, main: bool) -> Self {
         Self {
             computers: rows.map(str::to_owned).collect(),
-            main: true,
+            main,
         }
     }
 
@@ -144,7 +145,7 @@ mod tests {
 
         // The card closed: all of its computers, and the main one picked.
         let mut note = waiting();
-        let no = No::to_all(card.into_iter());
+        let no = No::to_all(card.into_iter(), true);
         no.end(&mut note);
         assert_eq!((servers(&note), &note.main), (vec!["Selsewhere"], &None));
 
