@@ -217,11 +217,12 @@ impl GhostexGpuiApp {
         };
         let (core, list_inputs) = (&store.core, &store.sidebar_list.last_inputs);
         // The computers in Classic's order, this one first: whose place in it a project takes.
-        let views: HashMap<_, _> = store.unified_sidebar.lane_views().collect();
+        let views = store.unified_sidebar.lane_views();
+        let views: HashMap<_, _> = views.map(|view| (view.0, view)).collect();
         let machines = flow_machines(core, list_inputs);
         let views = machines
             .iter()
-            .filter_map(|(machine, _)| Some((machine, *views.get(machine)?)));
+            .filter_map(|(machine, _)| views.get(machine).copied());
         let presentation = core.presentation();
         let strips = places_saved.for_strips();
         let list = flow_list(
