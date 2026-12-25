@@ -49,6 +49,13 @@ impl GhostexGpuiApp {
             );
             return;
         }
+        // Flow shows Files beside its chats, once the strip in view is about that project.
+        if self.islands_on()
+            && self.islands_focus_project(&project, cx)
+            && self.islands_show_view(TitlebarMode::Manage, cx)
+        {
+            return;
+        }
         if self.active_sidebar_project_id().as_deref() == Some(project_id) {
             if self.activate_mode(TitlebarMode::Manage, cx) {
                 self.mark_project_editor_mode_awake(TitlebarMode::Manage, cx);

@@ -8,7 +8,7 @@
 //! The lanes are a second list beside the projects', because the rest of the app looks projects up
 //! in that one ([`SidebarViewModel::view`]) whichever layout the window shows.
 //!
-//! SEE-ALSO: packages/gx-core/src/flow_lanes/groups.rs (which lanes and chats), apps/desktop/src/app/gx_store/flow_sidebar.rs (the host).
+//! SEE-ALSO: packages/gx-core/src/flow_lanes/groups.rs (which lanes and chats).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

@@ -5,14 +5,13 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use ghostex_gx_core::SessionKey;
-use ghostex_gx_core::flow_lanes::FlowNewChat;
+use ghostex_gx_core::{ProjectKey, SessionKey};
 use ghostex_islands_core::{
     Column, Content, ContentId, ContentKind, Focus, Lane, LaneId, Lanes, Tile, Width,
 };
 use serde_json::{Value, json};
 
-use super::flow::{LaneBook, OldLane};
+use super::flow::LaneBook;
 use super::pages::PageKey;
 use super::views::ViewKey;
 use crate::ExtensionId;
@@ -39,6 +38,8 @@ struct Open {
     /// What the user opened a page from, which it goes along with to another lane: a chat, a
     /// terminal or another page.
     from: Option<ContentId>,
+    /// The Action that the top row's Start runs in this terminal.
+    starts: Option<String>,
 }
 
 /// What a computer's list says of a session that is open.
@@ -58,8 +59,6 @@ pub(super) struct Contents {
     open: HashMap<ContentId, Open>,
     last: u64,
     view_seq: u64,
-    /// The empty chats the saved window had, whose lane only this window knows.
-    pub(super) empty: Vec<(SessionKey, FlowNewChat)>,
 }
 
 impl Contents {
@@ -99,11 +98,29 @@ impl Contents {
         }
     }
 
-    pub(super) fn set_view_mode(&mut self, id: ContentId, mode: TitlebarMode) {
+    /// The terminal in which Start runs this Action of the project.
+    pub(super) fn id_of_start(&self, project: &ProjectKey, action: &str) -> Option<ContentId> {
+        self.open.iter().find_map(|(id, open)| {
+            let What::Session(session) = &open.what else {
+                return None;
+            };
+            let starts = open.starts.as_deref() == Some(action);
+            (starts && session.project_key() == *project).then_some(*id)
+        })
+    }
+
+    pub(super) fn set_starts(&mut self, id: ContentId, action: String) {
+        if let Some(open) = self.open.get_mut(&id) {
+            open.starts = Some(action);
+        }
+    }
+
+    pub(super) fn set_view(&mut self, id: ContentId, mode: TitlebarMode, project: Option<String>) {
         if let Some(open) = self.open.get_mut(&id)
             && let What::View(view) = &mut open.what
         {
             view.mode = Some(mode);
+            view.project = project;
         }
     }
 
@@ -119,6 +136,7 @@ impl Contents {
                     new_since,
                     as_before: false,
                     from: None,
+                    starts: None,
                 },
             );
             id
@@ -184,6 +202,7 @@ impl Contents {
         let view = ViewKey {
             id: self.view_seq,
             mode,
+            project: None,
         };
         Content {
             id: self.give(What::View(view), None),
@@ -266,7 +285,10 @@ fn content_from(saved: &Value) -> Option<(What, ContentKind)> {
                 .get("mode")
                 .and_then(Value::as_str)
                 .and_then(mode_from_slug);
-            return Some((What::View(ViewKey { id, mode }), ContentKind::View));
+            let project = saved.get("project").and_then(Value::as_str);
+            let project = project.map(str::to_string);
+            let view = ViewKey { id, mode, project };
+            return Some((What::View(view), ContentKind::View));
         }
         Some(TERMINAL) => ContentKind::Terminal,
         _ => ContentKind::Chat,
@@ -284,6 +306,9 @@ fn name_of(id: ContentId, contents: &Contents) -> Option<Value> {
         if let Some(mode) = view.mode {
             out["mode"] = mode.element_slug().into();
         }
+        if let Some(project) = &view.project {
+            out["project"] = project.as_str().into();
+        }
         return Some(out);
     }
     serde_json::to_value(contents.key(id)?).ok()
@@ -297,25 +322,14 @@ fn content_to(content: Content, now: &Strip) -> Option<Value> {
         }
         return Some(saved);
     }
-    let key = now.contents.key(content.id)?;
     if content.kind == ContentKind::Terminal {
         saved["view"] = TERMINAL.into();
-    }
-    if let Some(chat) = (now.new_chat)(key) {
-        saved["empty"] = json!({ "lane": chat.lane, "coordinator": chat.leads });
+        let open = now.contents.open.get(&content.id);
+        if let Some(action) = open.and_then(|open| open.starts.as_deref()) {
+            saved["starts"] = action.into();
+        }
     }
     Some(saved)
-}
-
-fn empty_from(session: &Value) -> Option<FlowNewChat> {
-    let empty = session.get("empty")?;
-    Some(FlowNewChat {
-        lane: empty
-            .get("lane")
-            .and_then(Value::as_str)
-            .map(str::to_string),
-        leads: empty.get("coordinator") == Some(&Value::Bool(true)),
-    })
 }
 
 /// Whether the window was left in Islands.
@@ -403,7 +417,7 @@ fn last_pane(saved: &Value) -> u64 {
 }
 
 /// The saved lanes; none in a window that never had any. What can't be read is left out. `book`
-/// learns which of the sidebar's lanes they are, and which are an earlier beta's own.
+/// learns which of the sidebar's projects they are.
 pub(super) fn lanes_from(saved: &Value, contents: &mut Contents, book: &mut LaneBook) -> Lanes {
     let before = contents.ids();
     // Before any lane is read: a pane that gets another number there must not get one that a later
@@ -417,10 +431,9 @@ pub(super) fn lanes_from(saved: &Value, contents: &mut Contents, book: &mut Lane
             continue;
         };
         let lane = lane_from(id, from, contents, &mut open);
-        match from.get("lane").and_then(Value::as_str) {
-            Some(flow) => book.is(id, flow),
-            None if !lane.ungrouped => book.old.extend(old_lane(&lane, lanes.len(), contents)),
-            None => {}
+        // One without is an earlier beta's own; its chats go to the strips of their projects.
+        if let Some(flow) = from.get("lane").and_then(Value::as_str) {
+            book.is(id, flow);
         }
         if !lane.is_empty() {
             lanes.push(lane);
@@ -434,24 +447,6 @@ pub(super) fn lanes_from(saved: &Value, contents: &mut Contents, book: &mut Lane
     Lanes::new(lanes, in_view, now.map_or(0, |now| now.as_millis() as u64))
 }
 
-/// A lane an earlier beta kept in the window. One that was not named went by its place.
-fn old_lane(lane: &Lane, before: usize, contents: &Contents) -> Option<OldLane> {
-    if lane.is_empty() && lane.name.is_empty() {
-        return None;
-    }
-    let name = match lane.name.as_str() {
-        "" => format!("Lane {}", before + 1),
-        name => name.to_string(),
-    };
-    let sessions = lane.contents().filter_map(|open| contents.key(open.id));
-    Some(OldLane {
-        id: lane.id,
-        name,
-        chats: sessions.cloned().collect(),
-        made: false,
-    })
-}
-
 /// `open` is everything the lanes before it hold: one is open once.
 fn lane_from(id: LaneId, from: &Value, contents: &mut Contents, open: &mut Vec<ContentId>) -> Lane {
     let mut tabs = |tile: &Value| {
@@ -460,15 +455,15 @@ fn lane_from(id: LaneId, from: &Value, contents: &mut Contents, open: &mut Vec<C
             let Some((what, kind)) = content_from(saved) else {
                 continue;
             };
-            if let (What::Session(key), Some(chat)) = (&what, empty_from(saved)) {
-                contents.empty.push((key.clone(), chat));
-            }
             let mut id = contents.give(what, None);
             // Ghostex 14.2.0 began at 1 again in every run, so it saved two panes under one number.
             if let Some(mode) = contents.view(id).map(|view| view.mode)
                 && open.contains(&id)
             {
                 id = contents.view_opened(mode).id;
+            }
+            if let Some(action) = saved.get("starts").and_then(Value::as_str) {
+                contents.set_starts(id, action.to_string());
             }
             if let Some((from, _)) = saved.get("from").and_then(content_from) {
                 let from = contents.give(from, None);
@@ -521,18 +516,12 @@ pub(super) struct Strip<'a> {
     pub(super) lanes: &'a Lanes,
     pub(super) contents: &'a Contents,
     pub(super) book: &'a LaneBook,
-    /// The place of a chat that has nothing in it yet.
-    pub(super) new_chat: &'a dyn Fn(&SessionKey) -> Option<FlowNewChat>,
 }
 
 pub(super) fn to_json(now: &Strip) -> Value {
     let lanes = now.lanes;
     let open = lanes.all().filter(|lane| !lane.is_empty());
-    let mut saved = open.map(|lane| lane_to(lane, now)).collect::<Vec<_>>();
-    // An earlier beta's empty ones, until the sidebar has them.
-    let empty = |old: &&OldLane| lanes.all().all(|lane| lane.id != old.id);
-    let old = now.book.old.iter().filter(empty);
-    saved.extend(old.map(|old| json!({ "id": old.id.0, "name": old.name })));
+    let saved = open.map(|lane| lane_to(lane, now)).collect::<Vec<_>>();
     json!({
         "on": now.on,
         "inView": lanes.current().map(|lane| lane.id.0),

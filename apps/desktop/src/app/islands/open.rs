@@ -3,7 +3,10 @@
 //! that opens a session (a sidebar row, a notification, Quick Access, `ghostex focus`, one just
 //! created) ends here instead of in a tab of today's window.
 
-use ghostex_gx_core::{MachineId, SessionKey, session_chat_view_unavailable_showing_cloud_pages};
+use ghostex_gx_core::{
+    MachineId, SessionKey, session_chat_view_unavailable_showing_cloud_pages,
+    session_claude_cloud_page,
+};
 use ghostex_islands_core::{Action, Content, ContentId, ContentKind};
 use gpui::{Context, Entity};
 use serde_json::json;
@@ -13,7 +16,8 @@ use crate::GhostexGpuiApp;
 use crate::app::gx_store::gx_rpc;
 use crate::app::helpers::{GpuiRemoteAttachSessionReference, gpui_sidebar_agent_icon};
 use crate::app::model::{
-    GpuiPreferredAgentInterface, GpuiSidebarWorkspaceTerminalFocusMessage, TerminalSessionId,
+    GpuiBrowserRendererOpenReuse, GpuiPreferredAgentInterface, GpuiSidebarOpenBrowserUrlMessage,
+    GpuiSidebarWorkspaceTerminalFocusMessage, TerminalSessionId,
 };
 use crate::app::native_chat::state::{NativeChatView, PendingDraftSend};
 use crate::app::session_chat_surfaces::session_chat_agent_for_icon;
@@ -129,12 +133,10 @@ impl GhostexGpuiApp {
             .map(|content| content.kind)
             .or_else(|| self.island_kind(&session, wants))
         else {
-            self.say_claude_web_opens_in_classic(cx);
-            // The click selected its row; the strip still shows what it had.
-            self.islands_focus_moved(cx);
+            self.islands_open_cloud_chat(&session, cx);
             return None;
         };
-        self.islands.inbox = None;
+        self.islands_uncover();
         let stage = self.islands_stage(cx);
         let content = self.island_opened(session.clone(), kind);
         let (row, order) = self.islands_row_for(&session, Some(content.id), cx);
@@ -153,21 +155,26 @@ impl GhostexGpuiApp {
         Some(content)
     }
 
-    fn say_claude_web_opens_in_classic(&mut self, cx: &mut Context<Self>) {
-        self.islands_send_to_classic("This claude.ai chat opens in Classic.", cx);
-    }
-
-    /// Says so of a session Flow has no view of, which a popup can't show here either.
-    pub(crate) fn island_opens_in_classic(
+    /// Opens a Claude cloud session that runs on claude.ai: its page, signed in as its account
+    /// (`claude_cloud_tab_profile`), in the strip of its project. `false` for any other session.
+    ///
+    /// CDXC:Islands 2026-12-25 SEE-ALSO:
+    /// Classic shows the page in the chat's own pane (app/claude_cloud_chat_page.rs, the user's decision on `session_claude_cloud_page` in packages/gx-core/src/claude_cloud.rs). In the strip it is a page like any other.
+    pub(crate) fn islands_open_cloud_chat(
         &mut self,
         session: &SessionKey,
         cx: &mut Context<Self>,
     ) -> bool {
-        let classic = self.island_kind(session, None).is_none();
-        if classic {
-            self.say_claude_web_opens_in_classic(cx);
-        }
-        classic
+        let Some(url) = session_claude_cloud_page(&self.gx_store.core, session) else {
+            return false;
+        };
+        let page = GpuiSidebarOpenBrowserUrlMessage {
+            url,
+            reuse: GpuiBrowserRendererOpenReuse::Exact,
+            from_quick_header: false,
+            project_id: None,
+        };
+        self.islands_open_session_link(&page, session, cx)
     }
 
     /// The session's id in the strip, given to it now if it has none.
@@ -198,7 +205,7 @@ impl GhostexGpuiApp {
     }
 
     /// Whether a session opens as its chat or as its terminal; `None` when its chat is a claude.ai
-    /// page, which an island can't show. One the lists do not have yet was made a moment ago; it is
+    /// page (`islands_open_cloud_chat`). One the lists do not have yet was made a moment ago; it is
     /// looked at again when they do (`islands_news`).
     pub(super) fn island_kind(
         &self,
@@ -210,7 +217,11 @@ impl GhostexGpuiApp {
         let wants = wants.or_else(agents).unwrap_or_default();
         let terminal = match row {
             None => wants == GpuiPreferredAgentInterface::Terminal,
-            Some(row) if row.claude_cloud.is_some() => return None,
+            Some(_) if session_claude_cloud_page(&self.gx_store.core, session).is_some() => {
+                return None;
+            }
+            // Its first message starts it, and that is typed in the chat.
+            Some(row) if row.claude_cloud.is_some() => false,
             Some(row) if row.non_cli_mode || row.is_draft => {
                 session_chat_view_unavailable_showing_cloud_pages(&self.gx_store.core, session)
             }
@@ -327,11 +338,6 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// For what an island has no place for yet.
-    pub(super) fn islands_send_to_classic(&mut self, what: &str, cx: &mut Context<Self>) {
-        self.dispatch_gpui_app_modal_toast("info", "Not in Flow yet", what, cx);
-    }
-
     pub(super) fn islands_show_as(&mut self, content: Content, cx: &mut Context<Self>) {
         let Some(stage) = self.islands.stage.clone() else {
             return;
@@ -366,7 +372,6 @@ impl GhostexGpuiApp {
         session: SessionKey,
         cx: &mut Context<Self>,
     ) {
-        let stage = self.islands_stage(cx);
         let chat = self.island_opened(session.clone(), ContentKind::Chat);
         let shell_session_id = shell_id(chat.id);
         let config = self.island_chat_config(&session, shell_session_id, cx);
@@ -377,6 +382,45 @@ impl GhostexGpuiApp {
         self.islands.chats.remove(&island);
         self.host_island_chat(chat.id, &session, view, cx);
         self.refresh_session_chat_runtime_endpoints(false, cx);
+        self.island_is_now(island, chat, session, cx);
+    }
+
+    /// The session of an island is `session` now, in another project or on another computer. The
+    /// island stays where it is and shows it afresh, instead of closing while another one takes its
+    /// place.
+    pub(super) fn islands_go_on_as(
+        &mut self,
+        island: ContentId,
+        session: SessionKey,
+        cx: &mut Context<Self>,
+    ) {
+        let stage = self.islands_stage(cx);
+        // It is open already, as when the user got to it first.
+        if self.islands.contents.id_of(&session).is_some() {
+            stage.update(cx, |stage, cx| stage.remove_contents(&[island], cx));
+            self.popped_out_ended(island, cx);
+            return;
+        }
+        let lanes = &stage.read(cx).scene.lanes;
+        let shown = lanes.contents().find(|content| content.id == island);
+        let popped = self.islands.popped.get(&island).map(|popped| popped.kind);
+        let Some(kind) = shown.map(|content| content.kind).or(popped) else {
+            return;
+        };
+        let now = self.island_opened(session.clone(), kind);
+        self.island_is_now(island, now, session, cx);
+        // It belongs to the strip of its new project, and the view goes along.
+        self.islands_follow_lanes(cx);
+    }
+
+    fn island_is_now(
+        &mut self,
+        island: ContentId,
+        chat: Content,
+        session: SessionKey,
+        cx: &mut Context<Self>,
+    ) {
+        let stage = self.islands_stage(cx);
         if let Some(popped) = self.islands.popped.remove(&island) {
             if let Some(draft) = self.islands.contents.key(island).cloned() {
                 self.session_popup_goes_on_as(&draft, session, cx);

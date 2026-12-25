@@ -369,7 +369,6 @@ pub(super) fn snapshot_from_view(
     let phase = web_time::Instant::now();
 
     let snapshot = NativeSidebarSnapshot {
-        lists_lanes: false,
         scroll_scope: view.scroll_scope.clone(),
         rename_request: input.rename_request.clone(),
         reveal_request: input.reveal_request.clone(),

@@ -39,8 +39,6 @@ impl GhostexGpuiApp {
             self.native_sidebar.drop_memo = None;
             self.native_sidebar.dragging = None;
             self.native_sidebar.space_hold = None;
-            #[cfg(not(ghostex_web))]
-            self.native_sidebar.flow.drag_ended();
         }
         // CDXC:Sidebar 2026-09-21 WHY: Rows only carry their tooltip while the pointer is inside, no menu is open and nothing is dragged. The frame that drops it also drops the hover-leave listener that would have closed an open tooltip, so it stayed up with the pointer elsewhere; close it on that transition.
         let row_tooltips_attached = self.native_sidebar.pointer_inside
@@ -73,20 +71,6 @@ impl GhostexGpuiApp {
             .or(self.native_sidebar.listed())
             .cloned()
             .unwrap_or_else(|| snapshot.clone());
-        // In Ghostex Flow the list holds its lanes, under a header of their own (flow/header.rs).
-        #[cfg(not(ghostex_web))]
-        let lanes_listed = self.flow_lanes_listed();
-        #[cfg(ghostex_web)]
-        let lanes_listed = false;
-        let content = match lanes_listed && !content.lists_lanes {
-            // They are still on their way.
-            true => std::sync::Arc::new(super::model::NativeSidebarSnapshot {
-                lists_lanes: true,
-                hud: snapshot.hud.clone(),
-                ..Default::default()
-            }),
-            false => content,
-        };
         let session_groups = super::session_group_tree::SessionGroupTree::new(&content);
         let view = cx.entity().clone();
         let bounds_view = view.clone();
@@ -109,7 +93,6 @@ impl GhostexGpuiApp {
         // CDXC:Spaces 2026-11-05 DECISION:
         // User: "please implement spaces for the unified sidebar so when that extension is enabled it applies for unified sidebar also not just projecst sidebar". With Spaces on, the Unified header carries the Project sidebar's own Space row (selectors.rs, without the Bots slot), the list takes the same sideways swipe and empty-space drag with the same slide and fade (space_gesture.rs), and the outgoing Space's list stays frozen through the exit fade just as the Project list's does. The scope itself is gx-core's (`unified_space_scope`, `build_unified_sidebar_scoped`).
         let unified = self.native_sidebar.unified.clone();
-        let unified = unified.filter(|_| !lanes_listed);
         // A sidebar extension's mode takes the classic list's place, and its sections sit above
         // and below the projects (extension_panel/).
         let extension_view = self.native_extension_sidebar_view();
@@ -127,6 +110,7 @@ impl GhostexGpuiApp {
                         .child(self.render_native_sidebar_new_session_row(&appearance, window, cx))
                         .child(gap(super::selectors::SIDEBAR_INBOX_ROW_GAP))
                 })
+                .children(self.render_new_pane_row_here(&appearance, cx))
                 .child(self.render_native_sidebar_inbox_row(&appearance, cx))
                 .child(gap(super::selectors::SIDEBAR_TOP_ROW_GAP))
                 .child(self.render_native_unified_header(unified, &appearance, window, cx))
@@ -135,6 +119,7 @@ impl GhostexGpuiApp {
                         .into_iter()
                         .flat_map(|row| [gap(row_gap).into_any_element(), row]),
                 )
+                .children(self.render_space_panel_here(&appearance, window, cx))
                 // CDXC:Chief 2026-11-08 DECISION: User (Q1922): Main Hub shows in the Unified sidebar too, under its header, drawn as in the Project sidebar (native_sidebar/chief.rs); its block lines up with the Unified group headers' box.
                 .child(gap(super::selectors::SIDEBAR_TOP_LIST_GAP))
                 .children(self.render_native_sidebar_chief(&snapshot, &appearance, true, cx))
@@ -149,17 +134,6 @@ impl GhostexGpuiApp {
                 .unwrap_or_else(|| unified.clone());
             self.render_native_unified_list(&shown, &snapshot.hud, &appearance, cx)
         });
-        #[cfg(not(ghostex_web))]
-        let own_header = match lanes_listed {
-            true => Some(self.render_native_flow_header(&snapshot, &appearance, window, cx)),
-            false => unified_header,
-        };
-        #[cfg(ghostex_web)]
-        let own_header = unified_header;
-        #[cfg(not(ghostex_web))]
-        let new_lane_box = self.render_flow_new_lane_place(&appearance, window, cx);
-        #[cfg(ghostex_web)]
-        let new_lane_box: Option<AnyElement> = None;
         let classic = unified.is_none();
         let list_insets = native_sidebar_list_insets(
             self.native_sidebar_side_insets(appearance.scale),
@@ -169,13 +143,10 @@ impl GhostexGpuiApp {
         let extension_mode = extension_view.active.clone().filter(|_| classic);
         // The classic list's own rows, which an extension's mode replaces.
         let list_classic = classic && extension_mode.is_none();
-        // What stands around the projects and not around lanes: an extension's sections, the card
-        // that brings chats in and what an empty list offers.
-        let lists_projects = list_classic
-            && !content.lists_lanes
-            && !content.bots_mode
-            && !content.autopilot_mode
-            && !content.gbots_mode;
+        // What stands around the projects: an extension's sections, the card that brings chats in
+        // and what an empty list offers.
+        let lists_projects =
+            list_classic && !content.bots_mode && !content.autopilot_mode && !content.gbots_mode;
         if let Some(view) = &extension_mode {
             self.note_extension_panel_rendered(
                 &view.extension_id,
@@ -341,10 +312,9 @@ impl GhostexGpuiApp {
                     .relative()
                     .w_full()
                     .flex_shrink_0()
-                    .child(self.render_native_sidebar_navigation(&appearance, cx))
-                    .children(new_lane_box),
+                    .child(self.render_native_sidebar_navigation(&appearance, cx)),
             )
-            .child(v_flex().flex_none().w_full().child(match own_header {
+            .child(v_flex().flex_none().w_full().child(match unified_header {
                 Some(header) => header,
                 None => self.render_native_sidebar_selectors(&snapshot, &appearance, window, cx),
             }))
@@ -486,7 +456,6 @@ impl GhostexGpuiApp {
                                         })
                                         .when(
                                             classic
-                                                && !content.lists_lanes
                                                 && !content.gbots_mode
                                                 && content.order.is_empty()
                                                 && content.machine_notice.is_none(),
@@ -495,17 +464,6 @@ impl GhostexGpuiApp {
                                                     &content,
                                                     &appearance,
                                                     cx,
-                                                ))
-                                            },
-                                        )
-                                        .when(
-                                            list_classic
-                                                && content.lists_lanes
-                                                && content.order.is_empty()
-                                                && self.native_sidebar.lanes.is_some(),
-                                            |column| {
-                                                column.child(super::empty::nothing_here_row(
-                                                    &appearance,
                                                 ))
                                             },
                                         )

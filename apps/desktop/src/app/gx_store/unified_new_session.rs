@@ -3,8 +3,8 @@
 //! and the draft move itself.
 
 use ghostex_gx_core::unified_sidebar::{
-    ProjectChoiceInput, UnifiedChoiceMachineInput, UnifiedFilter, UnifiedNewSessionTarget,
-    UnifiedProjectChoice, filtered_new_session_target, repo_identity, unified_project_choices,
+    ProjectChoiceInput, UnifiedChoiceMachineInput, UnifiedNewSessionTarget, UnifiedProjectChoice,
+    filtered_new_session_target, repo_identity, unified_project_choices,
     widen_filter_for_new_session,
 };
 use ghostex_gx_core::{LOCAL_MACHINE_ID, MachineId, ProjectKey};
@@ -83,20 +83,25 @@ impl GhostexGpuiApp {
         self.new_session_group(true)
     }
 
+    /// Whether a project is Ghostex's own, so that nothing the user starts lands in it unasked.
+    pub(super) fn gx_store_is_system_project(&self, project: &ProjectKey) -> bool {
+        let presentation = self.gx_store.core.presentation();
+        project.project_id == ghostex_gx_core::QUICK_AUTOMATIONS_PROJECT_ID
+            || presentation
+                .loaded(&project.machine)
+                .and_then(|loaded| loaded.project(&project.project_id))
+                .is_some_and(|row| {
+                    row.is_help_home
+                        || row.gbots_project
+                        || row.gbots_bot.is_some()
+                        || row.autopilot_supervisor_project
+                })
+    }
+
     fn new_session_group(&self, local_only: bool) -> Option<String> {
         let presentation = self.gx_store.core.presentation();
-        let is_hidden_system_project = |project: &ProjectKey| {
-            project.project_id == ghostex_gx_core::QUICK_AUTOMATIONS_PROJECT_ID
-                || presentation
-                    .loaded(&project.machine)
-                    .and_then(|loaded| loaded.project(&project.project_id))
-                    .is_some_and(|row| {
-                        row.is_help_home
-                            || row.gbots_project
-                            || row.gbots_bot.is_some()
-                            || row.autopilot_supervisor_project
-                    })
-        };
+        let is_hidden_system_project =
+            |project: &ProjectKey| self.gx_store_is_system_project(project);
         if let Some(session) = self.gx_store.core.focus().focused_session.as_ref() {
             let project = session.project_key();
             if (!local_only || project.machine.is_local()) && !is_hidden_system_project(&project) {
@@ -256,8 +261,7 @@ impl GhostexGpuiApp {
     }
 
     /// The project New session starts in while no chat is open and the Unified sidebar's filter
-    /// shows one project (gx-core `filtered_new_session_target`). Ghostex Flow draws no such list,
-    /// so a filter left on in Classic doesn't count there.
+    /// shows one project (gx-core `filtered_new_session_target`).
     fn filtered_new_session_project(&self) -> Option<ProjectKey> {
         let unified = self
             .gx_store
@@ -265,8 +269,6 @@ impl GhostexGpuiApp {
             .last_inputs
             .settings
             .unified_sidebar;
-        #[cfg(not(ghostex_web))]
-        let unified = unified && !self.islands_on();
         if !unified {
             return None;
         }

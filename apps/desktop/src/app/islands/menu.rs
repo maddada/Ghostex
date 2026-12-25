@@ -1,16 +1,17 @@
-//! An island's right-click menu, on its bar at rest and on all of it in the overview: to another
-//! lane, over the whole window, its session's other view, closed. Drawn by the sidebar's menu builder.
+//! An island's right-click menu, on its bar at rest and on all of it in the overview: over the
+//! whole window, its session's other view, closed. Drawn by the sidebar's menu builder.
 
-use ghostex_islands_core::{
-    Action, ContentId, ContentKind, Destination, DragSource, LaneId, TileId, Width,
-};
+use ghostex_islands_core::{Action, ContentId, ContentKind, DragSource, TileId, Width};
 use gpui::{Bounds, Context, Pixels, Point, Window};
 use serde_json::{Value, json};
 
 use super::bar::chat_menu_trigger;
 use super::page_bar::PageAsked;
 use super::page_menu::{page_rows, wish_of_row};
-use super::stage::{ChatMenuAsked, CloseAsked, IslandsStage, OtherViewAsked, PopOutAsked};
+use super::stage::{
+    ChatMenuAsked, CloseAsked, IslandsStage, NewPaneAsked, OtherViewAsked, PopOutAsked,
+};
+use super::view_menu::ViewAsked;
 use crate::GhostexGpuiApp;
 use crate::app::model::TabSound;
 use crate::app::native_sidebar::menus::{SidebarMenuAlign, SidebarMenuOpener};
@@ -56,29 +57,11 @@ impl IslandsStage {
         };
         let line = || json!({ "separator": true });
 
-        let mut to = self
-            .known
-            .lanes
-            .iter()
-            .filter(|(other, _)| *other != lane.id)
-            .map(|(other, name)| {
-                let to = json!({ "do": "move", "lane": other.0 });
-                row(name, "layout-columns", to)
-            })
-            .collect::<Vec<_>>();
-        if !to.is_empty() {
-            to.push(line());
-        }
-        to.push(row("New lane", "plus", json!({ "do": "newLane" })));
-        if self.scene.can_ungroup(of) {
-            to.push(row("No project", "messages", json!({ "do": "ungroup" })));
-        }
-        let mut items = vec![json!({
-            "label": "Move to lane",
-            "icon": "switch-horizontal",
-            "presentation": "beside",
-            "children": to,
-        })];
+        let mut items = vec![row(
+            "New pane",
+            "layout-board-split",
+            json!({ "do": "newPane" }),
+        )];
         if tab.is_none() && lane.columns.len() > 1 {
             let column = lane.find(tile).and_then(|at| lane.columns.get(at.col));
             let filled = column.is_some_and(|column| column.width == Width::Fill);
@@ -100,6 +83,18 @@ impl IslandsStage {
             let face = self.face(page.id).and_then(|face| face.page.as_ref());
             let muted = face.is_some_and(|page| page.sound == Some(TabSound::Muted));
             items.extend(page_rows(page.id, muted, row));
+        }
+        if let Some(content) = content
+            && let Some(face) = self.face(content.id)
+            && !face.view_rows.is_empty()
+        {
+            if !items.is_empty() {
+                items.push(line());
+            }
+            for view in &face.view_rows {
+                let does = json!({ "do": "view", "view": view.does, "content": content.id.0 });
+                items.push(row(view.label, view.icon, does));
+            }
         }
         if let Some(content) = content
             && self.face(content.id).is_some_and(|face| face.both)
@@ -128,30 +123,14 @@ impl IslandsStage {
         Some(json!(items))
     }
 
-    fn run_menu_command(
-        &mut self,
-        command: &Value,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<()> {
+    fn run_menu_command(&mut self, command: &Value, cx: &mut Context<Self>) -> Option<()> {
         let id = TileId(command["island"].as_u64()?);
         let island = self.scene.lanes.tile(id)?;
         let tab = match command["tab"].as_u64() {
             Some(tab) => Some(island.tabs.iter().position(|other| other.id.0 == tab)?),
             None => None,
         };
-        let what = tab.map_or(DragSource::Tile(id), |tab| DragSource::Tab(id, tab));
         match command["do"].as_str()? {
-            "move" => {
-                let lane = LaneId(command["lane"].as_u64()?);
-                self.move_to(what, Destination::Lane(lane), window, cx);
-            }
-            "newLane" => {
-                self.move_to(what, Destination::NewLane, window, cx);
-            }
-            "ungroup" => {
-                self.move_to(what, Destination::Ungrouped, window, cx);
-            }
             "fill" => {
                 self.act(Action::FocusTile(id), cx);
                 self.act(Action::ToggleFill, cx);
@@ -160,8 +139,17 @@ impl IslandsStage {
                 let close = tab.map_or(Action::CloseTile(id), |tab| Action::CloseTab(id, tab));
                 cx.emit(CloseAsked(close));
             }
+            "newPane" => {
+                self.act(Action::FocusTile(id), cx);
+                cx.emit(NewPaneAsked);
+            }
             "otherView" => {
                 cx.emit(OtherViewAsked(ContentId(command["content"].as_u64()?)));
+            }
+            "view" => {
+                let view = ContentId(command["content"].as_u64()?);
+                let does = command["view"].as_str()?.to_string();
+                cx.emit(ViewAsked { view, does });
             }
             "popOut" => {
                 cx.emit(PopOutAsked(ContentId(command["content"].as_u64()?)));
@@ -229,14 +217,9 @@ impl GhostexGpuiApp {
     }
 
     /// A row of an island's menu was picked.
-    pub(crate) fn run_islands_menu_command(
-        &mut self,
-        command: &Value,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn run_islands_menu_command(&mut self, command: &Value, cx: &mut Context<Self>) {
         if let Some(stage) = &self.islands.stage {
-            stage.update(cx, |stage, cx| stage.run_menu_command(command, window, cx));
+            stage.update(cx, |stage, cx| stage.run_menu_command(command, cx));
         }
     }
 }

@@ -12,7 +12,6 @@ use gpui_component::{h_flex, v_flex};
 use ghostex_gx_core::flow_lanes::{FlowBrowser, FlowHolds};
 use ghostex_i18n::tr;
 
-use super::new_lane::flow_tick;
 use super::space_panel::{PanelPart, PanelRow, SpacePanel, browser_row};
 use crate::GhostexGpuiApp;
 use crate::app::helpers::*;
@@ -53,7 +52,7 @@ struct Said {
 
 impl GhostexGpuiApp {
     /// The open panel, for the place right under the Space row.
-    pub(super) fn render_flow_space_panel(
+    pub(in crate::app::native_sidebar) fn render_flow_space_panel(
         &self,
         appearance: &SidebarAppearance,
         window: &Window,
@@ -464,4 +463,30 @@ fn app_logo(id: &str, size: f32, appearance: &SidebarAppearance) -> AnyElement {
         .size(px(size))
         .text_color(appearance.foreground)
         .into_any_element()
+}
+
+/// The box in front of something to tick.
+fn flow_tick(on: bool, appearance: &SidebarAppearance) -> gpui::Div {
+    let scale = appearance.scale;
+    let ink = appearance.foreground;
+    div()
+        .size(px(15.0 * scale))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(4.0 * scale))
+        .border_1()
+        .border_color(if on {
+            ink
+        } else {
+            appearance.muted.opacity(0.6)
+        })
+        .when(on, |tick| {
+            tick.bg(ink).child(titlebar_svg_icon(
+                "titlebar/check-bold.svg",
+                11.0 * scale,
+                titlebar_popup_menu_background(),
+            ))
+        })
 }

@@ -143,6 +143,7 @@ impl List {
             any_machine_draws_a_project: &any,
             now_ms: 1,
         })
+        .0
     }
 
     /// The Work Space's tile: the picture drawn, else the icon id.

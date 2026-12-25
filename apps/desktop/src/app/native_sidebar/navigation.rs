@@ -422,33 +422,12 @@ impl GhostexGpuiApp {
         let add_project = fit.add_project;
         // The menu as a press on its button opens it: without Add Project while that button is in
         // the row, and without the panels that are switched off (`native_sidebar_more_menu_now`).
-        // CDXC:Islands 2026-12-24 DECISION: User picked "Classic's button, at the top" for New lane (Q47): in Ghostex Flow this row's button makes a lane, the New lane row above the list is gone, and Add Project is always in the menu. The Claude view has no lanes, so there the button stays Add project.
-        #[cfg(not(ghostex_web))]
-        let in_flow = self.islands_on() && !self.claude_on();
-        #[cfg(ghostex_web)]
-        let in_flow = false;
-        let add_label = match in_flow {
-            true => ghostex_i18n::tr("New lane"),
-            false => ghostex_i18n::tr("Add project"),
-        };
-        #[cfg(not(ghostex_web))]
-        let new_lane_open = in_flow && self.native_sidebar.flow.new_lane.is_some();
-        #[cfg(ghostex_web)]
-        let new_lane_open = false;
-        #[cfg_attr(ghostex_web, allow(unused_mut))]
-        let mut more_menu_now = self.native_sidebar_more_menu_now(
-            self.native_sidebar.own_more_menu(&snapshot),
-            add_project && !in_flow,
+        let more_menu_now = self.native_sidebar_more_menu_now(
+            &snapshot.more_menu,
+            add_project,
             snapshot.commands_shortcut.as_deref(),
             cx,
         );
-        #[cfg(not(ghostex_web))]
-        if in_flow
-            && !add_project
-            && let Some(rows) = more_menu_now.as_array_mut()
-        {
-            rows.insert(0, super::flow::new_lane_menu_row());
-        }
         h_flex()
             .w_full()
             .h(px(row_height))
@@ -495,19 +474,13 @@ impl GhostexGpuiApp {
                 self.render_native_sidebar_extension_mode_button(button, appearance, cx)
             }))
             // Add project (CDXC:Sidebar 2026-11-11 DECISION at the top of this
-            // file), or New lane in Ghostex Flow; it folds into the menu while the row is too narrow
-            // for it (`top_row_fit`).
+            // file); it folds into the menu while the row is too narrow for it (`top_row_fit`).
             .when(add_project, |row| {
                 row.child(
                     div()
-                        .id(match in_flow {
-                            true => "native-flow-new-lane",
-                            false => "native-sidebar-add-project",
-                        })
+                        .id("native-sidebar-add-project")
                         .role(gpui::Role::Button)
-                        .aria_label(add_label)
-                        .when(in_flow, |button| button.aria_expanded(new_lane_open))
-                        .when(new_lane_open, |button| button.bg(appearance.hover))
+                        .aria_label(ghostex_i18n::tr("Add project"))
                         .when(cfg!(target_os = "windows"), |button| button.occlude())
                         .h(px(SIDEBAR_TOP_ROW_BUTTON_HEIGHT * scale))
                         .w(px(SIDEBAR_TOP_ROW_BUTTON_WIDTH * scale))
@@ -520,29 +493,12 @@ impl GhostexGpuiApp {
                         .cursor_default()
                         .hover(|button| button.bg(appearance.hover))
                         .child(titlebar_svg_icon(
-                            match in_flow {
-                                true => "titlebar/playlist-add.svg",
-                                false => "titlebar/folder-plus.svg",
-                            },
+                            "titlebar/folder-plus.svg",
                             15.0 * scale,
                             appearance.chrome_icon,
                         ))
-                        .map(|button| {
-                            #[cfg(not(ghostex_web))]
-                            let button = button.on_prepaint({
-                                let bounds = self.native_sidebar.flow.new_lane_button.clone();
-                                move |painted, _, _| bounds.set(Some(painted))
-                            });
-                            button
-                        })
-                        .on_click(cx.listener(move |app, _, window, cx| {
+                        .on_click(cx.listener(|app, _, _, cx| {
                             cx.stop_propagation();
-                            #[cfg(not(ghostex_web))]
-                            if in_flow {
-                                return app.toggle_flow_new_lane(window, cx);
-                            }
-                            #[cfg(ghostex_web)]
-                            let _ = &window;
                             app.dispatch_native_sidebar_ui(
                                 json!({"type": "sidebarAction", "action": "addProject"}),
                                 cx,
@@ -551,10 +507,7 @@ impl GhostexGpuiApp {
                         .map(|button| {
                             self.sidebar_focus_stop(
                                 button,
-                                match in_flow {
-                                    true => "navigation:new-lane",
-                                    false => "navigation:add-project",
-                                },
+                                "navigation:add-project",
                                 super::focus_order::SidebarStopPlace::Fixed,
                                 appearance,
                                 cx,
@@ -565,7 +518,7 @@ impl GhostexGpuiApp {
                             tooltip_delay,
                             move |window, cx| {
                                 super::tooltips::sidebar_style_tooltip(
-                                    add_label.to_string(),
+                                    ghostex_i18n::tr("Add project").to_string(),
                                     window,
                                     cx,
                                 )

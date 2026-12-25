@@ -5,25 +5,26 @@ use std::collections::{BTreeSet, HashMap};
 use ghostex_islands_core::{ContentId, LaneId};
 use ghostex_settings_catalog::built_in_extensions::ISLANDS;
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, Focusable as _, IntoElement as _,
-    ParentElement as _, Styled as _, Task, Window, div,
+    AnyElement, App, AppContext as _, Context, Entity, IntoElement as _, ParentElement as _,
+    Styled as _, Task, Window, div,
 };
 use serde_json::Value;
 
 use super::chats::{IslandChat, shell_id};
 use super::comeback::Closed;
 use super::flow::LaneBook;
-use super::lanes::LaneAsked;
-use super::lone_pages::LonePage;
+use super::lanes::TakenAway;
 use super::page_bar::PageAsked;
 use super::pages::IslandPage;
 use super::popouts::PoppedOut;
 use super::saved::{self, Contents};
 use super::stage::{
-    AddTabAsked, CameToRest, ChatMenuAsked, CloseAsked, IslandsStage, KeyboardLeft, OtherViewAsked,
-    Place, PopOutAsked, SlideEnded, StageChanged,
+    AddTabAsked, CameToRest, ChatMenuAsked, CloseAsked, IslandsStage, KeyboardLeft, NewPaneAsked,
+    OtherViewAsked, Place, PopOutAsked, SlideEnded, StageChanged,
 };
 use super::terminals::IslandTerminal;
+use super::view_menu::ViewAsked;
+use super::view_pages::ViewPages;
 use super::view_pane::ViewPane;
 use crate::GhostexGpuiApp;
 use crate::app::helpers::GpuiTerminalRuntimeOscState;
@@ -52,12 +53,15 @@ pub(crate) struct Islands {
     pub(super) terminals: HashMap<ContentId, IslandTerminal>,
     pub(super) pages: HashMap<ContentId, IslandPage>,
     pub(super) views: HashMap<ContentId, Entity<ViewPane>>,
+    pub(super) view_pages: ViewPages,
+    /// The page of the app in the strip's place. The Inbox has `inbox`.
+    pub(super) full_page: Option<crate::app::claude_web::TakeoverPage>,
+    /// The last run of each terminal of Start.
+    pub(super) starts: HashMap<ContentId, String>,
     /// The chats and terminals that are in a popup instead of a lane.
     pub(super) popped: HashMap<ContentId, PoppedOut>,
     /// Pages agents opened, which run in no island until the user asks to see them.
     pub(super) unseen: BTreeSet<ContentId>,
-    /// Those the sidebar lists, as it was last told.
-    pub(super) lone_pages: Vec<LonePage>,
     /// What the programs in the terminals said of themselves (progress, a search), as
     /// `agents_terminal_osc_states` keeps it for the tabs.
     pub(super) terminal_osc_states:
@@ -106,9 +110,11 @@ impl Islands {
             terminals: HashMap::new(),
             pages: HashMap::new(),
             views: HashMap::new(),
+            view_pages: ViewPages::default(),
+            full_page: None,
+            starts: HashMap::new(),
             popped: HashMap::new(),
             unseen: BTreeSet::new(),
-            lone_pages: Vec::new(),
             terminal_osc_states: HashMap::new(),
             terminals_due: None,
             closed: Vec::new(),
@@ -151,10 +157,6 @@ impl GhostexGpuiApp {
         if on == self.islands.on || (on && !self.islands_offered()) {
             return;
         }
-        match on {
-            true => self.gx_store_enter_flow_list(cx),
-            false => self.gx_store_leave_flow_list(cx),
-        }
         self.capture_view_pane_layout();
         // The Inbox of the layout that goes keeps its place, but not a browser view on screen.
         for inbox in [self.inbox_takeover.clone(), self.islands.inbox.clone()] {
@@ -193,7 +195,7 @@ impl GhostexGpuiApp {
         self.reconcile_agents_pane_surfaces(cx);
         self.update_active_mode_cef_child_visibility(cx);
         self.persist_shell_layout_state();
-        // The sidebar lists the lanes in Flow and the projects in Classic.
+        // What waited for the islands to stand still shows, and the strips start or stop.
         self.gx_store_flow_after_slide(cx);
         self.gx_store_unified_sidebar_changed(&Default::default(), cx);
         cx.notify();
@@ -213,7 +215,7 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// For what only today's window can show (a view, a page, the All Automations overview).
+    /// The user asked for today's window for this (a page's menu).
     pub(crate) fn leave_islands_for_todays_window(&mut self, cx: &mut Context<Self>) {
         self.set_islands_on(false, cx);
     }
@@ -295,9 +297,6 @@ impl GhostexGpuiApp {
             ..
         } = &mut self.islands;
         let lanes = saved::lanes_from(saved, contents, lanes);
-        for (session, chat) in std::mem::take(&mut contents.empty) {
-            self.gx_store_flow_empty_chat_again(session, chat);
-        }
         let stage = cx.new(|_| IslandsStage::new(lanes));
         cx.subscribe(&stage, |this, _, _: &StageChanged, cx| {
             this.islands_reconcile(cx);
@@ -328,6 +327,14 @@ impl GhostexGpuiApp {
             this.handoff_agents_session_chat_mode(shell_id(other.0), cx);
         })
         .detach();
+        cx.subscribe(&stage, |this, _, asked: &ViewAsked, cx| {
+            this.island_view_asked(asked.clone(), cx);
+        })
+        .detach();
+        cx.subscribe(&stage, |this, _, _: &NewPaneAsked, cx| {
+            this.islands_open_new_pane(cx);
+        })
+        .detach();
         cx.subscribe(&stage, |this, _, asked: &PopOutAsked, cx| {
             this.islands_pop_out(asked.0, cx);
         })
@@ -339,8 +346,8 @@ impl GhostexGpuiApp {
             });
         })
         .detach();
-        cx.subscribe(&stage, |this, _, asked: &LaneAsked, cx| {
-            this.islands_lane_asked(asked, cx);
+        cx.subscribe(&stage, |this, _, taken: &TakenAway, cx| {
+            this.islands_moved(&taken.0, cx);
         })
         .detach();
         cx.subscribe(&stage, |this, _, asked: &AddTabAsked, cx| {
@@ -366,16 +373,14 @@ impl GhostexGpuiApp {
         });
     }
 
-    /// Whether a lane's name, a page's address or what to find in a page is being typed.
+    /// Whether a page's address or what to find in a page is being typed.
     pub(crate) fn islands_field_focused(&self, window: &Window, cx: &App) -> bool {
         let stage = self.islands.stage.as_ref().filter(|_| self.islands_on());
         stage.is_some_and(|stage| {
             let stage = stage.read(cx);
-            let naming = stage.naming.as_ref();
             let mut pages = self.islands.pages.values();
             stage.address_focused(window, cx)
                 || pages.any(|page| page.pane().read(cx).find_focused(window, cx))
-                || naming.is_some_and(|naming| naming.input.focus_handle(cx).is_focused(window))
         })
     }
 

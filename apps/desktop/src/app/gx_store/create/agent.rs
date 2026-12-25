@@ -749,8 +749,6 @@ impl GhostexGpuiApp {
         if let Some(draft) = first_input_draft.filter(|draft| !draft.trim().is_empty()) {
             params["runtimeSettings"]["firstUserInputDraft"] = json!(draft);
         }
-        #[cfg(not(ghostex_web))]
-        self.gx_store_flow_made_in(pending.as_ref(), &mut params);
         let preferred_interface = if is_agentbox_run_location(run_location) {
             "terminal".to_string()
         } else {
@@ -963,8 +961,6 @@ impl GhostexGpuiApp {
         if let Some(draft) = first_input_draft.filter(|draft| !draft.trim().is_empty()) {
             params["runtimeSettings"]["firstUserInputDraft"] = json!(draft);
         }
-        #[cfg(not(ghostex_web))]
-        self.gx_store_flow_made_in(pending.as_ref(), &mut params);
         let chat = !is_agentbox_run_location(run_location)
             && self.gx_store_preferred_interface(&normalized) == "chat";
         let track_untouched = chat

@@ -1005,7 +1005,7 @@
     {
       "key": "sidebarWhenClosed",
       "title": "When the sidebar is closed",
-      "subtitle": "Hide the sidebar fully (the default), or keep a narrow column of your lanes or projects beside the icons. Also in the menu that opens when you right-click Toggle sidebar.",
+      "subtitle": "Hide the sidebar fully (the default), or keep a narrow column of your projects beside the icons. Also in the menu that opens when you right-click Toggle sidebar.",
       "tab": "sidebarLook",
       "tabTitle": "Sidebar",
       "section": "sidebarLook",
@@ -12163,7 +12163,7 @@
     {
       "key": "stillAsks",
       "title": "What still asks",
-      "subtitle": "What asks for an Approve on this computer: a phone or computer asking to pair, a Collab guest's message in a share set to Ask me, and, when an agent asks, turning on Easy Connect, letting a device connect through it, sharing a chat, turning on Send mode, changing which model new threads use, turning a feature or extension on, or waking a sleeping computer. Everything else works without asking, and your own clicks never ask.",
+      "subtitle": "What asks for an Approve on this computer: a phone or computer asking to pair, a Collab guest's message in a share set to Ask me, a phone asking to change your mesh or a computer's Agent access, and, when an agent asks, turning on Easy Connect, letting a device connect through it, sharing a chat, turning on Send mode, changing which model new threads use, turning a feature or extension on, or waking a sleeping computer. Everything else works without asking, and your own clicks never ask.",
       "tab": "permissions",
       "tabTitle": "Agent Permissions",
       "section": "stillAsks",
@@ -13487,18 +13487,6 @@
       "key": "backgroundModelCommitMessages",
       "title": "Git commit messages",
       "subtitle": "Write commit messages with the Background model when you commit without typing one. Off uses the agent for Ghostex's own prompts instead.",
-      "tab": "backgroundModel",
-      "tabTitle": "Background model",
-      "section": "backgroundModelJobs",
-      "sectionTitle": "What it runs",
-      "type": "boolean",
-      "default": true,
-      "agentWritable": true
-    },
-    {
-      "key": "backgroundModelFlowLanes",
-      "title": "Let Flow keep lanes organized",
-      "subtitle": "Flow puts a new chat that has no lane in the lane it clearly belongs to, and now and then suggests lanes that belong together. It reads the names of your lanes and projects, chat titles and the start of a new chat's first message. Every move is in the lanes' history with Undo.",
       "tab": "backgroundModel",
       "tabTitle": "Background model",
       "section": "backgroundModelJobs",
@@ -15230,7 +15218,7 @@
     {
       "key": "islands",
       "title": "Ghostex Flow",
-      "subtitle": "A new way to work: chats, terminals and web pages sit side by side in lanes, and you swipe through them. Every project starts as a lane of its own, and you drag lanes together to work on several as one. Adds two buttons at the top of the sidebar's rail, Classic for the window you know and Flow for the new one. An early version: Files, the Board and the other views still open in Classic. Beta, off by default.",
+      "subtitle": "A new way to work: chats, terminals and web pages sit side by side, and you swipe through them. Every project in the sidebar has a strip of its own. Adds two buttons at the top of the sidebar's rail, Classic for the window you know and Flow for the new one. An early version. Beta, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -15589,7 +15577,7 @@
     {
       "key": "islandsEnabled",
       "title": "Ghostex Flow",
-      "subtitle": "A new way to work: chats, terminals and web pages sit side by side in lanes, and you swipe through them. Every project starts as a lane of its own, and you drag lanes together to work on several as one. Adds two buttons at the top of the sidebar's rail, Classic for the window you know and Flow for the new one. An early version: Files, the Board and the other views still open in Classic. Beta, off by default.",
+      "subtitle": "A new way to work: chats, terminals and web pages sit side by side, and you swipe through them. Every project in the sidebar has a strip of its own. Adds two buttons at the top of the sidebar's rail, Classic for the window you know and Flow for the new one. An early version. Beta, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -18678,7 +18666,7 @@
     {
       "key": "flowSwipeKeys",
       "title": "Move around Flow",
-      "subtitle": "Hold these keys and swipe with two fingers to move between lanes and along them, whatever is under the pointer. A mouse wheel goes from lane to lane.",
+      "subtitle": "Hold these keys and swipe with two fingers to move between projects and along what is open in one, whatever is under the pointer. A mouse wheel goes from project to project.",
       "tab": "hotkeys",
       "tabTitle": "Hotkeys",
       "section": "swipeScroll",
@@ -18756,7 +18744,7 @@
     {
       "key": "flowSidewaysWheelKeys",
       "title": "Move sideways with a mouse wheel",
-      "subtitle": "Hold these keys and turn the mouse wheel to move along the lane in Flow.",
+      "subtitle": "Hold these keys and turn the mouse wheel to move along what is open in a project in Flow.",
       "tab": "hotkeys",
       "tabTitle": "Hotkeys",
       "section": "swipeScroll",

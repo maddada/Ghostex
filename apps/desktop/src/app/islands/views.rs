@@ -1,21 +1,24 @@
 //! Classic's project views (Files, Changes, Browser, Code, Project Board, Automate, extensions)
 //! hosted inside movable, multi-tab Flow islands.
 //!
-//! CDXC:Islands 2026-12-24 DECISION:
-//! User (Q99 A, Q100 B, Q102 "New pane"): a "New pane" button at the top of the Flow sidebar opens
-//! a movable island next to the current chats, starting on the view picker; a `+` button in the
+//! CDXC:Islands 2026-12-25 DECISION:
+//! User (Q99 A, Q100 B, Q102 "New pane"): "New pane" opens
+//! a movable island next to the current chats, starting on the view picker. It is a row of the
+//! sidebar (native_sidebar/flow/new_pane_row.rs) and of an island's menu. A `+` button in the
 //! island's bar adds more views as tabs inside that same island, and tabs drag out to split or drag
 //! together to combine just as in the islands GPUI demo.
 
 use std::collections::BTreeSet;
 
 use ghostex_islands_core::{ContentId, TileId};
-use gpui::{AnyElement, AppContext as _, Context, SharedString, Window};
+use gpui::{AnyElement, App, AppContext as _, Context, SharedString, Window};
 
 use super::body::Body;
 use super::stage::Face;
+use super::view_pages::{ViewScope, is_of_every_project};
 use super::view_pane::ViewPane;
 use crate::GhostexGpuiApp;
+use crate::app::claude_web::WebPlace;
 use crate::app::model::TitlebarMode;
 
 /// Which view tab an island holds. `mode: None` is an empty picker tab waiting for the user to pick
@@ -24,16 +27,35 @@ use crate::app::model::TitlebarMode;
 pub(super) struct ViewKey {
     pub(super) id: u64,
     pub(super) mode: Option<TitlebarMode>,
+    /// The project it was opened for, as the window names it, for a view that keeps it.
+    ///
+    /// CDXC:Islands 2026-12-25 WHY:
+    /// VS Code, extensions and websites hold what the user does in them (an open file, a search, a sign-in), so they stay with the folder they were opened for when the pane is dragged to another strip or the user goes to a worktree's chat beside it. Files, Changes, Board and Automate have nothing to lose and follow the strip (`view_project_snapshot`).
+    pub(super) project: Option<String>,
+}
+
+impl ViewKey {
+    pub(super) fn scope(&self) -> Option<ViewScope> {
+        Some(ViewScope {
+            project: self.project.clone(),
+            mode: self.mode?,
+        })
+    }
+}
+
+/// Whether a view stays with the project it was opened for.
+pub(super) fn keeps_project(mode: TitlebarMode) -> bool {
+    matches!(mode, TitlebarMode::Source | TitlebarMode::Extension(_)) && !is_of_every_project(mode)
 }
 
 impl GhostexGpuiApp {
     /// Opens a new movable pane (starting on the view picker) beside the focused island in the
-    /// current lane. Called by the "New pane" button at the top of the Flow sidebar.
+    /// strip in view: "New pane" in the sidebar and in the menu of an island's bar.
     pub(crate) fn islands_open_new_pane(&mut self, cx: &mut Context<Self>) {
         if !self.islands_on() {
             return;
         }
-        self.islands.inbox = None;
+        self.islands_uncover();
         let stage = self.islands_stage(cx);
         let content = self.islands.contents.view_opened(None);
         let by = self.islands.focused.filter(|by| !self.is_popped_out(*by));
@@ -49,7 +71,7 @@ impl GhostexGpuiApp {
         if !self.islands_on() {
             return;
         }
-        self.islands.inbox = None;
+        self.islands_uncover();
         let stage = self.islands_stage(cx);
         let content = self.islands.contents.view_opened(None);
         let by = stage
@@ -73,16 +95,61 @@ impl GhostexGpuiApp {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // In Flow every website and every terminal is a pane of its own, not a view with tabs: a new
+        // one comes where the picker was.
+        match mode {
+            TitlebarMode::Browser => {
+                let project = self.view_project_id().map(str::to_string);
+                self.islands_new_page(project, cx);
+            }
+            TitlebarMode::Terminal => self.islands_new_terminal(cx),
+            _ => return self.island_view_picked(id, mode, None, cx),
+        }
+        let stage = self.islands_stage(cx);
+        stage.update(cx, |stage, cx| stage.remove_contents(&[id], cx));
+        self.islands_reconcile(cx);
+    }
+
+    pub(super) fn island_view_picked(
+        &mut self,
+        id: ContentId,
+        mode: TitlebarMode,
+        project: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         if mode == TitlebarMode::Agents {
             return;
         }
         if mode.is_project_editor_mode() {
             self.mark_project_editor_mode_awake(mode, cx);
         }
-        self.islands.contents.set_view_mode(id, mode);
+        let project = project.or_else(|| self.view_project_id().map(str::to_string));
+        let project = project.filter(|_| keeps_project(mode));
+        if project.is_some() || is_of_every_project(mode) {
+            let scope = ViewScope {
+                project: project.clone(),
+                mode,
+            };
+            if let Some(open) = self.view_pane_of(&scope) {
+                self.island_view_is_open(id, open, cx);
+                return;
+            }
+        }
+        self.islands.contents.set_view(id, mode, project);
         if let Some(pane) = self.islands.views.get(&id).cloned() {
             pane.update(cx, |pane, cx| pane.set_mode(Some(mode), cx));
         }
+        self.islands_reconcile(cx);
+    }
+
+    /// The view picked in `picker` is open already, as `open`: there is one of it for a project, so
+    /// the user goes there, and the picker closes.
+    fn island_view_is_open(&mut self, picker: ContentId, open: ContentId, cx: &mut Context<Self>) {
+        let stage = self.islands_stage(cx);
+        stage.update(cx, |stage, cx| {
+            stage.remove_contents(&[picker], cx);
+            stage.focus_content(open, cx);
+        });
         self.islands_reconcile(cx);
     }
 
@@ -95,6 +162,8 @@ impl GhostexGpuiApp {
     pub(super) fn show_island_views(
         &mut self,
         shown: &BTreeSet<ContentId>,
+        focused: Option<ContentId>,
+        zoomed: bool,
         cx: &mut Context<Self>,
     ) {
         let app = cx.entity().downgrade();
@@ -109,19 +178,41 @@ impl GhostexGpuiApp {
                 pane.update(cx, |pane, cx| pane.set_mode(mode, cx));
             } else {
                 let app = app.clone();
-                let pane = cx.new(|_| ViewPane::new(app, id, mode));
+                let pane = cx.new(|cx| ViewPane::new(app, id, mode, cx));
                 self.islands.views.insert(id, pane);
             }
+        }
+        self.show_island_view_pages(shown, focused, zoomed, cx);
+    }
+
+    /// Whether a text box, or something else that takes keys, of the focused view has the keyboard.
+    pub(crate) fn island_view_holds_keyboard(&self, window: &Window, cx: &App) -> bool {
+        let focused = self.islands.focused.filter(|_| self.islands_on());
+        let pane = focused.and_then(|id| self.islands.views.get(&id));
+        pane.is_some_and(|pane| pane.read(cx).holds_keyboard(window, cx))
+    }
+
+    /// The view's name, and the project's when it is not the one of the strip it is in.
+    fn island_view_title(&self, id: ContentId, view: &ViewKey, mode: TitlebarMode) -> SharedString {
+        let label = match (&view.project, mode.is_canvas()) {
+            (Some(project), true) => self.canvas_tab_label_of(project),
+            _ => mode.tab_label().to_string(),
+        };
+        let projects = &self.islands.view_pages.projects;
+        let project = view
+            .project
+            .as_ref()
+            .and_then(|project| projects.get(project));
+        match project.filter(|_| self.islands.view_pages.away.contains(&id)) {
+            Some(project) => format!("{label} · {}", project.display_name).into(),
+            None => label.into(),
         }
     }
 
     /// What the strip's bar shows for a view tab.
     pub(super) fn island_view_face(&self, id: ContentId, view: &ViewKey) -> Face {
         let (title, icon) = match view.mode {
-            Some(mode) => (
-                SharedString::from(mode.tab_label().to_string()),
-                mode.tab_icon(),
-            ),
+            Some(mode) => (self.island_view_title(id, view, mode), mode.tab_icon()),
             None => (
                 SharedString::from(ghostex_i18n::tr("New pane").to_string()),
                 "titlebar/layout-board-split.svg",
@@ -131,6 +222,9 @@ impl GhostexGpuiApp {
             title,
             icon: None,
             view_icon: Some(icon),
+            view_rows: view
+                .scope()
+                .map_or_else(Vec::new, |scope| self.view_rows(&scope)),
             terminal: false,
             page: None,
             dot: None,
@@ -139,16 +233,28 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// Renders a Classic view inside an island's `ViewPane`.
+    /// Renders a Classic view inside an island's `ViewPane`. Nothing when it is not open any more.
     pub(super) fn render_island_view_surface(
         &mut self,
+        id: ContentId,
         mode: TitlebarMode,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> Option<AnyElement> {
+        let scope = self.islands.contents.view(id)?.scope()?;
         if mode.is_project_editor_mode() && !self.project_editor_shell.is_mode_awake(mode) {
             self.mark_project_editor_mode_awake(mode, cx);
         }
-        self.render_project_editor_surface(mode, window, cx)
+        match WebPlace::from_mode(mode) {
+            // A login renamed away or removed in Settings moves the page to another.
+            Some(WebPlace::Grok) => self.sync_grok_web_page_if_moved(cx),
+            // The address bar's text field needs the window to be made.
+            Some(WebPlace::Link) => self.ensure_custom_link_address_input(window, cx),
+            _ => {}
+        }
+        let scope = scope.may_have_page().then_some(scope);
+        Some(self.in_view_scope(scope.as_ref(), |app| {
+            app.render_project_editor_surface(mode, window, cx)
+        }))
     }
 }

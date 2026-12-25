@@ -25,15 +25,11 @@
 //! CDXC:SessionChat 2026-12-25 DECISION:
 //! User: "computer name back in pill if flow mode is on since we stopped showing the branch ok?
 //! otherwise no computer name in the pill in classic mode". So in Ghostex Flow the pill is the
-//! computer's icon and name, then the chat's lane with its crown (`flow_pill`), and everywhere
-//! else the 2026-11-18 decision stands. The phone does the same (`WherePill.tsx`).
+//! computer's icon and name, then the chat's project (`flow_pill`; its lane until a strip became a
+//! project the same day, islands/flow.rs), and everywhere else the 2026-11-18 decision stands.
 
-use super::{
-    appearance::ChatAppearance,
-    cursor::ChatCursor as _,
-    state::{FlowPillLane, NativeChatView},
-};
-use crate::app::native_sidebar::{threads, tooltips::CardInk};
+use super::{appearance::ChatAppearance, cursor::ChatCursor as _, state::NativeChatView};
+use crate::app::native_sidebar::tooltips::CardInk;
 use crate::app::window::native_modal_kit::ComputerGlyph;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -184,15 +180,6 @@ fn branch_icon(pill: &Value) -> String {
     })
 }
 
-/// The crown of the chat's lane in Ghostex Flow, gold with a coordinator as in the sidebar.
-fn lane_color(pill: &Value, p: &ChatAppearance) -> Hsla {
-    match (pill["lane"]["gold"] == true, p.light) {
-        (false, _) => p.card_muted,
-        (true, true) => gpui::rgb(threads::MAIN_COORDINATOR_GOLD_LIGHT).into(),
-        (true, false) => gpui::rgb(threads::MAIN_COORDINATOR_GOLD_DARK).into(),
-    }
-}
-
 /// What Flow keeps to the agent (the 2026-12-23 decision at `NativeChatConfig::in_flow`).
 const NOT_IN_FLOW: [&str; 4] = ["worktree", "branch", "counts", "folder"];
 
@@ -222,8 +209,6 @@ fn card_header(pill: &Value, ink: CardInk, s: f32) -> gpui::Div {
                 // Main Hub's flower (`card.icon`, packages/gx-chat-core/src/extras/where_pill.rs).
                 .path(if card["icon"] == "mainHub" {
                     crate::app::native_sidebar::chief_row_view::FLOWER_ICON.to_string()
-                } else if pill["lane"].is_object() {
-                    threads::COORDINATOR_ROW_ICON.to_string()
                 } else {
                     icon_path("folder")
                 })
@@ -357,7 +342,8 @@ impl NativeChatView {
         })
     }
 
-    /// `pill` with the computer's name for the project and the chat's lane for the branch.
+    /// `pill` with the computer's name before the project's, or the worktree's for a chat in one, and
+    /// nothing else of the folder.
     fn flow_pill(&self, pill: &Value) -> Value {
         let mut pill = pill.clone();
         let machine = &pill["machine"];
@@ -370,33 +356,29 @@ impl NativeChatView {
                 ghostex_gx_core::computer_short_names::computer_short_name(name, picked.as_deref())
             }
         };
-        let lane = self.flow_lane.as_ref();
-        pill["ariaLabel"] = json!(match lane {
-            Some(lane) => format!("{} on {computer}", lane.name),
-            None => computer.clone(),
+        let mut rows = pill["card"]["rows"].as_array().into_iter().flatten();
+        // The views beside the chat are about it too (islands/project.rs).
+        let worktree = rows.find(|row| row["id"] == "worktree");
+        let project = match worktree {
+            Some(worktree) => text(worktree, "value"),
+            None => text(&pill, "project"),
+        };
+        if worktree.is_some() {
+            pill["card"]["title"] = json!(project);
+        }
+        pill["ariaLabel"] = json!(match project.is_empty() {
+            false => format!("{project} on {computer}"),
+            true => computer.clone(),
         });
         pill["project"] = json!(computer);
-        pill["branch"] = json!(lane.map(|lane| lane.name.clone()));
-        pill["lane"] = json!(lane.map(|lane| json!({"gold": lane.has_coordinator})));
+        pill["branch"] = json!((!project.is_empty()).then_some(project));
         for of_the_folder in ["branchMenu", "worktree", "detached"] {
             pill[of_the_folder] = Value::Null;
-        }
-        // Ghostex AI's names itself.
-        if pill["mainHub"] != true {
-            pill["card"]["title"] = json!(lane.map(|lane| lane.name.clone()).unwrap_or_default());
         }
         if let Some(rows) = pill["card"]["rows"].as_array_mut() {
             rows.retain(|row| !NOT_IN_FLOW.iter().any(|id| row["id"] == **id));
         }
         pill
-    }
-
-    /// The lane the chat is in, which its pill names in Ghostex Flow; `None` at Home.
-    pub(crate) fn set_flow_lane(&mut self, lane: Option<FlowPillLane>, cx: &mut Context<Self>) {
-        if self.flow_lane != lane {
-            self.flow_lane = lane;
-            cx.notify();
-        }
     }
 
     /// CDXC:Titlebar 2026-11-18 DECISION:
@@ -550,11 +532,8 @@ impl NativeChatView {
                 // A switch in flight shows on the chip it started from.
                 .child(if branch_busy {
                     icon(icon_path("loader2"), p.card_muted)
-                } else if pill["lane"].is_object() {
-                    icon(
-                        threads::COORDINATOR_ROW_ICON.to_string(),
-                        lane_color(&pill, p),
-                    )
+                } else if self.config.in_flow {
+                    icon(icon_path("folder"), p.card_muted)
                 } else {
                     icon(branch_icon(&pill), p.card_muted)
                 })
@@ -780,7 +759,7 @@ impl NativeChatView {
             .draft_machine_part(cx)
             .is_some_and(|(_, _, others)| others);
         let list = |machines: bool, name: String| {
-            // Flow moves a chat between lanes, in the sidebar.
+            // Flow moves a chat between projects in the sidebar.
             let opens = if machines {
                 elsewhere
             } else {
@@ -788,8 +767,6 @@ impl NativeChatView {
             };
             let place_icon = if machines {
                 machine_icon(pill)
-            } else if pill["lane"].is_object() {
-                ComputerGlyph::bare(threads::COORDINATOR_ROW_ICON)
             } else {
                 ComputerGlyph::bare("titlebar/folder.svg")
             };

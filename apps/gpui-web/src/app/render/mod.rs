@@ -1,4 +1,17 @@
+/// The dividers' grab strips and hover line, lifted from the desktop's `render/resize_rail.rs`.
+#[allow(dead_code, unused_imports)]
+pub(crate) mod resize_rail {
+    use crate::app::consts::*;
+    use crate::app::helpers::*;
+    use crate::app::model::*;
+    use gpui::{
+        Animation, AnimationExt as _, AnyElement, Div, ElementId, Stateful, deferred, div,
+        prelude::*, px,
+    };
+    include!(concat!(env!("OUT_DIR"), "/resize_rail.rs"));
+}
 pub(crate) mod terminal_content_layout;
+pub(crate) mod view_picker;
 pub(crate) mod window_drag_region;
 /// The header Commit pill's summary and where the header's bottom edge is (the desktop's
 /// render/workarea_header/git_summary.rs and anchor.rs); the rest of the desktop's header is

@@ -64,8 +64,10 @@ pub(crate) struct AssembleInput<'a> {
     pub(crate) now_ms: u64,
 }
 
-/// Builds the whole list from the groups that were already built.
-pub(crate) fn assemble(input: AssembleInput<'_>) -> SidebarView {
+/// Builds the whole list from the groups that were already built, and beside it the projects (with
+/// their session groups) it leaves out: the ones the user hid, and the ones without sessions
+/// (`show_all_projects_row`).
+pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>) {
     let section_key = input.ui.section_key();
     let group_ids: Vec<String> = input
         .plans
@@ -460,6 +462,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> SidebarView {
     };
     let mut empty_projects = 0usize;
     let mut groups: Vec<GroupView> = Vec::new();
+    let mut left_out: Vec<GroupView> = Vec::new();
     for plan in input.plans {
         if is_autopilot_group(&plan.group_id) {
             continue;
@@ -501,7 +504,16 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> SidebarView {
                 continue;
             }
         }
+        let view = || GroupView {
+            core: build.core.clone(),
+            collection_color: None,
+            collection_id: project_of_group(&plan.group_id)
+                .and_then(|project_id| collection_id_by_project.get(&project_id).cloned()),
+            space_project: space_project_of_group(&plan.group_id),
+            holds_active_session_group: false,
+        };
         if !input.ui.show_hidden && input.ui.hidden_items.hides_group(&plan.group_id) {
+            left_out.push(view());
             continue;
         }
         let is_hidden_line = plan.lane.as_ref().is_some_and(|(lane, _)| lane.hidden);
@@ -534,20 +546,14 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> SidebarView {
         {
             empty_projects += 1;
             if !input.ui.show_all_projects {
+                left_out.push(view());
                 continue;
             }
         }
         if build.tag_filtered_out {
             continue;
         }
-        groups.push(GroupView {
-            core: build.core.clone(),
-            collection_color: None,
-            collection_id: project_of_group(&plan.group_id)
-                .and_then(|project_id| collection_id_by_project.get(&project_id).cloned()),
-            space_project: space_project_of_group(&plan.group_id),
-            holds_active_session_group: false,
-        });
+        groups.push(view());
     }
 
     // A session group is drawn as part of its project, so it is left out of the list while that
@@ -809,7 +815,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> SidebarView {
         })
         .collect();
 
-    SidebarView {
+    let view = SidebarView {
         // `state.hasReceivedSnapshot` is this computer's, whichever machine tab is selected, and
         // the host's unavailable clock stands in for it once it has been seen down.
         ready: input.local_machine_loaded || input.host.unavailable.since_ms.is_some(),
@@ -877,7 +883,8 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> SidebarView {
                 empty
             }
         },
-    }
+    };
+    (view, left_out)
 }
 
 /// `createNativeEmptyState`.

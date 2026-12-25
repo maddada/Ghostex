@@ -1,34 +1,18 @@
 //! Which list the sidebar shows, and the place each list was left scrolled to.
 //!
-//! The projects' list is always there: it holds what the rest of the app looks a project up in.
-//! While the window shows Ghostex Flow its lanes are a list of their own beside it, of the same
-//! kind, and everything that draws, drags, folds or selects rows goes by [`NativeSidebarState::listed`].
+//! Everything that draws, drags, folds or selects rows goes by [`NativeSidebarState::listed`], in
+//! Ghostex Classic and in Ghostex Flow alike.
 
 use std::sync::Arc;
-
-use serde_json::Value;
 
 use super::model::NativeSidebarSnapshot;
 use super::state::NativeSidebarState;
 use crate::GhostexGpuiApp;
 
 impl NativeSidebarState {
-    /// The list on screen: the lanes in Ghostex Flow, unless the rail has put a list of its own in
-    /// their place, and the projects' otherwise.
+    /// The list on screen: the projects, or a list the rail has put in their place.
     pub(crate) fn listed(&self) -> Option<&Arc<NativeSidebarSnapshot>> {
-        let projects = self.snapshot.as_ref()?;
-        let lanes = self.lanes.as_ref();
-        Some(
-            lanes
-                .filter(|_| !projects.lists_a_rail_list())
-                .unwrap_or(projects),
-        )
-    }
-
-    /// The sidebar's menu, which has the lanes' in Ghostex Flow, also under a list of the rail's.
-    pub(super) fn own_more_menu<'a>(&'a self, projects: &'a NativeSidebarSnapshot) -> &'a Value {
-        let lanes = self.lanes.as_ref();
-        lanes.map_or(&projects.more_menu, |lanes| &lanes.more_menu)
+        self.snapshot.as_ref()
     }
 
     /// What the scroll position belongs to.
@@ -40,13 +24,13 @@ impl NativeSidebarState {
     /// While Spaces scopes the Unified list (gx-core `unified_space_scope`), that list is one per Space again, and its Space is the one in this scope, so a switch saves and restores its offset as the Project sidebar's does, under keys of its own so the two sidebars' offsets never mix. Without Spaces the swap stays skipped, as above.
     fn scroll_key(&self) -> Option<String> {
         let listed = self.listed()?;
-        // Ghostex Flow's list says which Space of it this is, and the rail's lists have their own.
-        let unified = self.unified.as_ref().filter(|_| self.lanes.is_none());
-        Some(match unified.map(|unified| unified.space.is_some()) {
-            Some(true) => format!("unified|{}", listed.scroll_scope),
-            Some(false) => "unified".to_string(),
-            None => listed.scroll_scope.clone(),
-        })
+        Some(
+            match self.unified.as_ref().map(|unified| unified.space.is_some()) {
+                Some(true) => format!("unified|{}", listed.scroll_scope),
+                Some(false) => "unified".to_string(),
+                None => listed.scroll_scope.clone(),
+            },
+        )
     }
 
     /// Makes a change that may bring another list on screen, which then stands where the user left
@@ -78,30 +62,9 @@ impl GhostexGpuiApp {
     pub(super) fn list_native_projects(&mut self, projects: Arc<NativeSidebarSnapshot>) {
         let sidebar = &mut self.native_sidebar;
         sidebar.change_list(|sidebar| {
-            if let Some(lanes) = &mut sidebar.lanes
-                && !Arc::ptr_eq(&lanes.hud, &projects.hud)
-            {
-                Arc::make_mut(lanes).hud = projects.hud.clone();
-            }
             sidebar.snapshot = Some(projects);
         });
         self.sync_native_disclosures();
-    }
-
-    /// Puts Ghostex Flow's lanes in place, or lets them go.
-    #[cfg_attr(ghostex_web, allow(dead_code))]
-    pub(crate) fn list_native_lanes(
-        &mut self,
-        lanes: Option<Arc<NativeSidebarSnapshot>>,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        if let Some((menu, lanes)) = self.native_sidebar.menu.as_mut().zip(lanes.as_ref()) {
-            menu.refresh(lanes);
-        }
-        self.native_sidebar
-            .change_list(|sidebar| sidebar.lanes = lanes);
-        self.sync_native_disclosures();
-        self.notify_native_sidebar(cx);
     }
 
     fn sync_native_disclosures(&mut self) {

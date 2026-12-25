@@ -253,6 +253,9 @@ impl GhostexGpuiApp {
         {
             return Vec::new();
         }
+        if !self.titlebar_actions_are_of_project() {
+            return Vec::new();
+        }
         self.titlebar_actions_snapshot.clone()
     }
 
@@ -412,14 +415,34 @@ impl GhostexGpuiApp {
         self.refresh_titlebar_actions_in_background(cx);
     }
 
+    /// Whether the Actions at hand are those of the project in view, not of the one before it.
+    fn titlebar_actions_are_of_project(&self) -> bool {
+        self.titlebar_actions_project.as_deref() == self.view_project_id()
+    }
+
+    /// Until the project's own Actions are read, Start has the ones it had last time, never those of
+    /// the project that was in view before: its command would run in this one.
+    fn show_known_titlebar_actions_of_project(&mut self) {
+        if self.titlebar_actions_are_of_project() {
+            return;
+        }
+        let project = self.view_project_id().map(str::to_string);
+        let seen = project
+            .as_ref()
+            .and_then(|project| self.titlebar_actions_seen.get(project));
+        self.titlebar_actions_snapshot = seen.cloned().unwrap_or_default();
+        if seen.is_some() {
+            self.titlebar_actions_project = project;
+        }
+    }
+
     pub(crate) fn refresh_titlebar_actions_in_background(&mut self, cx: &mut gpui::Context<Self>) {
+        self.show_known_titlebar_actions_of_project();
         if self.titlebar_actions_refresh_in_flight {
             return;
         }
         self.titlebar_actions_refresh_in_flight = true;
-        let fetched_project_id =
-            gpui_active_project_id_from_snapshot(self.latest_sidebar_project_snapshot.as_ref())
-                .map(str::to_string);
+        let fetched_project_id = self.view_project_id().map(str::to_string);
         let request_project_id = fetched_project_id.clone();
         /*
         CDXC:RemoteMachines 2026-08-29:
@@ -457,14 +480,16 @@ impl GhostexGpuiApp {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.titlebar_actions_refresh_in_flight = false;
-                let current_project_id = gpui_active_project_id_from_snapshot(
-                    this.latest_sidebar_project_snapshot.as_ref(),
-                )
-                .map(str::to_string);
+                let current_project_id = this.view_project_id().map(str::to_string);
                 if current_project_id != fetched_project_id {
                     this.refresh_titlebar_actions_in_background(cx);
                     return;
                 }
+                if let Some(project) = &fetched_project_id {
+                    this.titlebar_actions_seen
+                        .insert(project.clone(), actions.clone());
+                }
+                this.titlebar_actions_project = fetched_project_id;
                 if this.titlebar_actions_snapshot != actions {
                     this.titlebar_actions_snapshot = actions;
                     cx.notify();
@@ -476,8 +501,7 @@ impl GhostexGpuiApp {
     }
 
     pub(crate) fn titlebar_selection_owner_project_id(&self) -> Option<&str> {
-        self.latest_sidebar_project_snapshot
-            .as_ref()
+        self.view_project_snapshot()
             .and_then(|snapshot| snapshot.selection_owner_project_id.as_ref())
             .map(|project_id| project_id.0.as_str())
     }
@@ -566,6 +590,10 @@ impl GhostexGpuiApp {
             || !self
                 .built_in_extension_enabled(ghostex_settings_catalog::built_in_extensions::ACTIONS)
         {
+            return;
+        }
+        // Not read yet is not the same as none: that one opens Settings.
+        if !self.titlebar_actions_are_of_project() {
             return;
         }
         let Some(action) = self.active_gpui_titlebar_action() else {
@@ -671,6 +699,12 @@ impl GhostexGpuiApp {
                     &command_id,
                 );
                 self.active_action_command_id = Some(command_id.clone());
+                #[cfg(not(ghostex_web))]
+                if self.islands_on() {
+                    self.islands_start(&action, &command, cx);
+                    self.open_gpui_titlebar_action_links(&action.links, window, cx);
+                    return;
+                }
                 /*
                 CDXC:RemoteMachines 2026-08-29:
                 The Action belongs to a remote project, so its command has to run
@@ -679,7 +713,7 @@ impl GhostexGpuiApp {
                 exists there. Debug reruns collapse into the same remote launch
                 because the debug workspace terminal is a local surface too.
                 */
-                if let Some(reference) = self.active_gpui_remote_project_reference() {
+                if let Some(reference) = self.view_remote_project_reference() {
                     self.run_gpui_remote_command_action_terminal(
                         reference, command_id, title, command, window, cx,
                     );

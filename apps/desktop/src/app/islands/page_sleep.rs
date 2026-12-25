@@ -27,6 +27,25 @@ impl GhostexGpuiApp {
         !due.is_empty()
     }
 
+    /// The same for the pages of the views in panes, by the Auto Sleep time each view has in Classic.
+    pub(crate) fn sleep_hidden_island_views(
+        &mut self,
+        view_limit: Option<Duration>,
+        code_limit: Option<Duration>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.sleep_view_pages(
+            |slot, page, cx| {
+                let limit = match slot.is_code_editor() {
+                    true => code_limit,
+                    false => view_limit,
+                };
+                limit.is_some_and(|limit| web_page_is_due(page, limit, cx))
+            },
+            cx,
+        )
+    }
+
     /// Those that run and are not on screen.
     fn island_pages_out_of_view(&self, cx: &App) -> Vec<ContentId> {
         let pages = self.islands.pages.keys().copied();
@@ -45,6 +64,8 @@ impl GhostexGpuiApp {
             self.islands.unseen.remove(&id);
             self.sleep_island_page(id, cx);
         }
+        // One with something typed in it stays.
+        self.sleep_view_pages(|_, page, cx| web_page_is_due(page, Duration::ZERO, cx), cx);
     }
 
     fn island_pages_due(&self, limit: Duration, cx: &App) -> Vec<ContentId> {

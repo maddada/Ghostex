@@ -35,43 +35,71 @@ pub(crate) fn canvas_tab_anchor() -> impl IntoElement {
 impl GhostexGpuiApp {
     /// The switcher menu, below the Canvas tab.
     pub(crate) fn show_canvas_switcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let tab = CANVAS_TAB_ANCHOR.with(|cell| cell.get());
+        self.show_canvas_switcher_at(tab, window, cx);
+    }
+
+    pub(crate) fn show_canvas_switcher_at(
+        &mut self,
+        trigger: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(project) = self.canvas_project() else {
             return;
         };
         let open = self.canvas.open.get(&project.id).cloned();
+        // The rows act on the pane the menu was opened for.
+        let pane = self.view_scope().cloned();
         let app = cx.entity().downgrade();
         let mut menu = GpuiContextMenu::new();
         for drawing in list_drawings(&project) {
             let is_open = open.as_deref() == Some(drawing.file.as_str());
             let show = {
                 let app = app.clone();
+                let pane = pane.clone();
                 let file = drawing.file.clone();
                 move |_: &mut Window, cx: &mut gpui::App| {
                     let file = file.clone();
-                    let _ = app.update(cx, |this, cx| this.canvas_show_drawing(file, cx));
+                    let _ = app.update(cx, |this, cx| {
+                        this.in_view_scope(pane.as_ref(), |this| {
+                            this.canvas_show_drawing(file, cx)
+                        });
+                    });
                 }
             };
             let rename = {
                 let app = app.clone();
+                let pane = pane.clone();
                 let file = drawing.file.clone();
                 move |window: &mut Window, cx: &mut gpui::App| {
                     let _ = app.update(cx, |this, cx| {
-                        this.canvas_open_rename(&file, window, cx);
+                        this.in_view_scope(pane.as_ref(), |this| {
+                            this.canvas_open_rename(&file, window, cx);
+                        });
                     });
                 }
             };
             let delete = {
                 let app = app.clone();
+                let pane = pane.clone();
                 let file = drawing.file.clone();
                 move |_: &mut Window, cx: &mut gpui::App| {
-                    let _ = app.update(cx, |this, cx| this.canvas_open_delete(&file, cx));
+                    let _ = app.update(cx, |this, cx| {
+                        this.in_view_scope(pane.as_ref(), |this| {
+                            this.canvas_open_delete(&file, cx)
+                        });
+                    });
                 }
             };
             let git = {
                 let app = app.clone();
+                let pane = pane.clone();
                 let file = drawing.file.clone();
                 move |_: &mut Window, cx: &mut gpui::App| {
-                    let _ = app.update(cx, |this, cx| this.canvas_toggle_git(&file, cx));
+                    let _ = app.update(cx, |this, cx| {
+                        this.in_view_scope(pane.as_ref(), |this| this.canvas_toggle_git(&file, cx));
+                    });
                 }
             };
             let more = GpuiContextMenu::new()
@@ -101,7 +129,9 @@ impl GhostexGpuiApp {
         let new_drawing = {
             let app = app.clone();
             move |_: &mut Window, cx: &mut gpui::App| {
-                let _ = app.update(cx, |this, cx| this.canvas_new_drawing(cx));
+                let _ = app.update(cx, |this, cx| {
+                    this.in_view_scope(pane.as_ref(), |this| this.canvas_new_drawing(cx));
+                });
             }
         };
         menu = menu.separator().menu_with_icon_check_callback(
@@ -110,7 +140,6 @@ impl GhostexGpuiApp {
             false,
             new_drawing,
         );
-        let trigger = CANVAS_TAB_ANCHOR.with(|cell| cell.get());
         menu.toggle_below(trigger, window, cx);
     }
 }

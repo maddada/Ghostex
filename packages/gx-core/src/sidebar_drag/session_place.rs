@@ -1,7 +1,7 @@
 //! A chat dropped somewhere else in the list: with another project, or on a line of its own.
 //!
 //! CDXC:Sidebar 2026-12-24 DECISION:
-//! User: "the idea is things should be fluid and i can drag sessions to other lanes", and (Q68) a drop changes only the chat's place: it keeps working in its own project, in Ghostex Classic as in Ghostex Flow. So coordinators, threads, terminals and drafts go too, a working agent is not asked about, and Undo or a drop on the chat's own project puts it back. This supersedes the decision of 2026-12-23, by which a chat dropped on another project moved into it; right-click Move to project still does that, as the same chat ("please i want switching between agents or handing over to be in the same chat").
+//! User: "the idea is things should be fluid and i can drag sessions to other lanes", and (Q68) a drop changes only the chat's place: it keeps working in its own project, in Ghostex Classic as in Ghostex Flow. So coordinators, threads, terminals and drafts go too, a working agent is not asked about, and Undo or a drop on the chat's own project puts it back. This supersedes the decision of 2026-12-23, by which a chat dropped on another project moved into it; Move to Project in its menu still does that, as the same chat ("please i want switching between agents or handing over to be in the same chat").
 //! The edge of a project, or of a Group of projects, counts as between two of them, and so does the empty space under the list: a chat dropped there stands on its own, with what it started. Kept from 2026-10-31 (Q865): dragging stays a Project sidebar feature.
 //!
 //! This check runs before `plan_session_move`, whose refusals (`pinnedAcrossGroups`,
@@ -188,115 +188,17 @@ fn plan_place(
     }))
 }
 
-/// Where the menu of a chat can put it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SessionPlaceTo<'a> {
-    /// Where it is when nobody puts it anywhere.
-    Home,
-    /// A line of its own under where it is.
-    OwnLine,
-    /// With the project of this group.
-    Under(&'a str),
-}
-
-/// A project the menu can put a chat with.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SessionPlaceProject {
-    pub group_id: String,
-    pub title: String,
-    /// The computer it is on, for one of two with the same name.
-    pub computer: Option<String>,
-}
-
-/// What the menu of a chat offers of the same.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct SessionPlaceMenu {
-    /// Show under project: the projects of every Space and computer that are not hidden, without
-    /// the one it stands with, and No project last.
-    pub projects: Vec<SessionPlaceProject>,
-    /// The project (or whatever else) it goes back to, when it was put where it is.
-    pub back_to: Option<String>,
-    pub can_have_own_line: bool,
-}
-
-pub fn session_place_menu(
+/// The project (or whatever else) a chat goes back to from its menu, when it was put where it is.
+pub fn session_place_back_to(
     core: &Core,
     inputs: &SidebarInputs,
     model: &SidebarViewModel,
     session_id: &str,
-) -> SessionPlaceMenu {
-    let to = |to| plan_session_place(core, inputs, model, session_id, to);
-    SessionPlaceMenu {
-        projects: projects_for(core, inputs, model, session_id).unwrap_or_default(),
-        back_to: to(SessionPlaceTo::Home).and_then(|place| match place.lands {
-            SessionPlaceLands::On(group) => Some(model.built_core(&group)?.title.clone()),
-            _ => None,
-        }),
-        can_have_own_line: to(SessionPlaceTo::OwnLine).is_some(),
+) -> Option<String> {
+    match plan_session_home(core, inputs, model, session_id)?.lands {
+        SessionPlaceLands::On(group) => Some(model.built_core(&group)?.title.clone()),
+        _ => None,
     }
-}
-
-fn projects_for(
-    core: &Core,
-    inputs: &SidebarInputs,
-    model: &SidebarViewModel,
-    session_id: &str,
-) -> Option<Vec<SessionPlaceProject>> {
-    let (list, from, row) = placed_row(core, inputs, model, session_id)?;
-    let own = &row.key.as_ref()?.machine;
-    let here = list.lane_of_group(&from)?;
-    let hidden = &inputs.ui.hidden_items;
-    // The same repository on two computers is one place, so it is offered once.
-    let mut seen: HashMap<String, usize> = HashMap::new();
-    let mut found: Vec<(SessionPlaceProject, bool)> = Vec::new();
-    for (group_id, machine, project) in model.placeable() {
-        if project.worktree.is_some() || hidden.hides_group(group_id) {
-            continue;
-        }
-        let Some(lane) = list.lane_of_group(group_id).filter(|lane| *lane != here) else {
-            continue;
-        };
-        let Some(built) = model.built_core(group_id) else {
-            continue;
-        };
-        let known = seen.get(&lane).copied();
-        if known.is_some() && machine != own {
-            continue;
-        }
-        let project = SessionPlaceProject {
-            group_id: group_id.clone(),
-            title: built.title.clone(),
-            computer: built
-                .remote_machine
-                .as_ref()
-                .map(|at| at.machine_name.clone()),
-        };
-        let entry = (project, lane == FLOW_UNGROUPED);
-        match known {
-            Some(at) => found[at] = entry,
-            None => {
-                seen.insert(lane, found.len());
-                found.push(entry);
-            }
-        }
-    }
-    found.sort_by_key(|(_, is_loose)| *is_loose);
-    let mut projects: Vec<SessionPlaceProject> =
-        found.into_iter().map(|(project, _)| project).collect();
-    // The one it stands with counts too, although it is not offered.
-    let mut named: HashMap<String, usize> = HashMap::new();
-    if let Some(built) = model.built_core(&from) {
-        named.insert(built.title.clone(), 1);
-    }
-    for project in &projects {
-        *named.entry(project.title.clone()).or_default() += 1;
-    }
-    for project in &mut projects {
-        if named[&project.title] == 1 {
-            project.computer = None;
-        }
-    }
-    Some(projects)
 }
 
 /// The list, and the group and row of a chat that can be put elsewhere in it.
@@ -323,45 +225,32 @@ fn placed_row<'a>(
     Some((list, from, row))
 }
 
-/// Puts a chat where its menu says. `None` when it is there already or can't go.
-pub fn plan_session_place(
+/// Puts a chat back where it is when nobody puts it anywhere. `None` when it is there already or
+/// can't go.
+pub fn plan_session_home(
     core: &Core,
     inputs: &SidebarInputs,
     model: &SidebarViewModel,
     session_id: &str,
-    to: SessionPlaceTo,
 ) -> Option<SessionPlace> {
     let (list, _, row) = placed_row(core, inputs, model, session_id)?;
     let document = list.document?;
     let chat = list.chat_ref(row)?;
     let mut names = FlowNames::from([(chat.clone(), row.display_title.clone())]);
-    let home = list.home_group_of(row);
-    let group = match to {
-        SessionPlaceTo::OwnLine => None,
-        SessionPlaceTo::Home => Some(home.clone()?),
-        SessionPlaceTo::Under(group) => Some(group.to_string()),
-    };
-    let (edits, lands) = if let Some(group) = group {
-        let lane = list.lane_of_group(&group)?;
-        names.insert(lane.clone(), model.built_core(&group)?.title.clone());
-        let edit = FlowEdit::PutChats {
-            lane: Some(lane),
-            chats: vec![FlowChatMove {
-                chat,
-                home: home.and_then(|home| list.lane_of_group(&home)),
-            }],
-        };
-        (vec![edit], SessionPlaceLands::On(group))
-    } else {
-        if document.own_lane_of(&chat).is_some() {
-            return None;
-        }
-        list.own_line(document, &chat, None, None).ok()?
-    };
+    let home = list.home_group_of(row)?;
+    let lane = list.lane_of_group(&home)?;
+    names.insert(lane.clone(), model.built_core(&home)?.title.clone());
+    let edits = vec![FlowEdit::PutChats {
+        lane: Some(lane.clone()),
+        chats: vec![FlowChatMove {
+            chat,
+            home: Some(lane),
+        }],
+    }];
     changes(document, &edits, &names).then(|| SessionPlace {
         edits,
         names,
-        lands,
+        lands: SessionPlaceLands::On(home),
         row: session_id.to_string(),
     })
 }

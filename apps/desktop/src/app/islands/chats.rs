@@ -5,7 +5,10 @@
 use std::collections::{BTreeSet, HashMap};
 use std::time::Duration;
 
-use ghostex_gx_core::{MachineId, SessionKey, session_chat_view_unavailable_showing_cloud_pages};
+use ghostex_gx_core::{
+    Intent, MachineId, SessionKey, session_chat_view_unavailable_showing_cloud_pages,
+    session_claude_cloud_page,
+};
 use ghostex_islands_core::{Content, ContentId, ContentKind};
 use ghostex_settings_catalog::experience::offers_switch_to_terminal_based;
 use gpui::{AppContext as _, Context, Entity, Hsla, SharedString, Window, rgb};
@@ -15,9 +18,7 @@ use super::saved::Listing;
 use super::stage::Face;
 use crate::app::helpers::*;
 use crate::app::model::*;
-use crate::app::native_chat::state::{
-    FlowPillLane, NativeChatConfig, NativeChatEvent, NativeChatView,
-};
+use crate::app::native_chat::state::{NativeChatConfig, NativeChatEvent, NativeChatView};
 use crate::app::native_sidebar::status::{
     APPROVAL_COLOR, ATTENTION_COLOR, QUESTION_COLOR, WORKING_COLOR, background_work_color,
 };
@@ -75,15 +76,23 @@ pub(super) fn content_id(shell: TerminalSessionId) -> Option<ContentId> {
 pub(super) struct News {
     /// Sessions and pages that no longer exist.
     gone: Vec<ContentId>,
+    /// Sessions that moved to another project or computer, and what they are now.
+    moved: Vec<(ContentId, SessionKey)>,
     /// Those whose session turned out to be of the other kind.
     turned: Vec<Content>,
+    /// Those whose first message started them on claude.ai: their page goes on where the chat was.
+    on_claude_ai: Vec<(ContentId, SessionKey)>,
     /// A popup's session is known now, so it can be shown there.
     pops_out: bool,
 }
 
 impl News {
     pub(super) fn is_empty(&self) -> bool {
-        self.gone.is_empty() && self.turned.is_empty() && !self.pops_out
+        self.gone.is_empty()
+            && self.moved.is_empty()
+            && self.turned.is_empty()
+            && self.on_claude_ai.is_empty()
+            && !self.pops_out
     }
 }
 
@@ -209,9 +218,9 @@ impl GhostexGpuiApp {
             );
             let focused = stage.scene.focused().map(|tile| tile.content().id);
             // Behind the Inbox nothing is on screen, and no island has the keyboard.
-            match self.islands_inbox() {
-                Some(_) => (open, terminals, pages, views, BTreeSet::new(), None),
-                None => (open, terminals, pages, views, stage.on_screen(), focused),
+            match self.islands_covered() {
+                true => (open, terminals, pages, views, BTreeSet::new(), None),
+                false => (open, terminals, pages, views, stage.on_screen(), focused),
             }
         };
         self.islands.unseen.retain(|id| !pages.contains(id));
@@ -258,7 +267,7 @@ impl GhostexGpuiApp {
             }
             self.show_island_terminals(&terminals, cx);
             self.show_island_pages(&pages, focused, zoomed, cx);
-            self.show_island_views(&views, cx);
+            self.show_island_views(&views, focused, zoomed, cx);
             self.run_unseen_island_pages(cx);
             if self.islands.focused != focused {
                 self.islands.focused = focused;
@@ -274,13 +283,11 @@ impl GhostexGpuiApp {
             self.ensure_island_chats(chats, false, cx);
             self.show_popped_out_only(&popped, cx);
         }
-        self.islands_list_lone_pages(cx);
         self.islands.saved = super::saved::to_json(&super::saved::Strip {
             on: self.islands_on(),
             lanes: &stage.read(cx).scene.lanes,
             contents: &self.islands.contents,
             book: &self.islands.lanes,
-            new_chat: &|session| self.gx_store_flow_empty_chat(session),
         });
         self.persist_shell_layout_state();
         cx.notify();
@@ -293,6 +300,7 @@ impl GhostexGpuiApp {
         let popped = self.popped_out_on_screen();
         self.show_popped_out_only(&popped, cx);
         self.rest_island_pages(cx);
+        self.hand_view_pages_to_classic(cx);
     }
 
     fn show_popped_out_only(&mut self, popped: &BTreeSet<ContentId>, cx: &mut Context<Self>) {
@@ -318,8 +326,13 @@ impl GhostexGpuiApp {
                 self.gx_store_select_opened_session(&key, cx);
                 self.gx_store_persist_remembered_sessions(cx);
             }
+        } else if self.islands.focused.is_some()
+            && let Some(project) = self.islands_project_in_view(cx)
+            && self.gx_store.core.focus().active_project.as_ref() != Some(&project)
+        {
+            // A page or a view is no session, so the sidebar shows whose it is.
+            self.gx_store_focus_intent(Intent::FocusProject { project }, cx);
         }
-        self.gx_store_flow_focus_moved(cx);
         self.navigation_history_sidebar_changed(cx);
         self.islands_hand_over_keyboard();
     }
@@ -373,7 +386,10 @@ impl GhostexGpuiApp {
         let shell_session_id = shell_id(id);
         let config = self.island_chat_config(&session, shell_session_id, cx);
         let view = cx.new(|cx| NativeChatView::new(config, cx));
-        if self.gx_store_flow_chat_leads(&session) {
+        // New coordinator asked for this draft.
+        let row = self.gx_store.core.presentation().session(&session);
+        let coordinates = &self.gx_store.unified_sidebar.carry_coordinator_draft;
+        if row.is_some_and(|row| row.is_draft) && coordinates.replace(false) {
             view.update(cx, |view, _| view.draft_coordinator_mode = true);
         }
         self.host_island_chat(id, &session, view, cx);
@@ -495,39 +511,6 @@ impl GhostexGpuiApp {
                 shown: false,
             },
         );
-        self.name_lane_of_chat(id, cx);
-    }
-
-    /// Tells every chat the lane it is in, for its where pill.
-    pub(super) fn islands_name_lanes(&mut self, cx: &mut Context<Self>) {
-        for id in self.islands.chats.keys().copied().collect::<Vec<_>>() {
-            self.name_lane_of_chat(id, cx);
-        }
-    }
-
-    fn name_lane_of_chat(&self, id: ContentId, cx: &mut Context<Self>) {
-        let Some((chat, session)) = self
-            .islands
-            .chats
-            .get(&id)
-            .zip(self.islands.contents.key(id))
-        else {
-            return;
-        };
-        let list = self.gx_store_flow_list();
-        let lane = self
-            .gx_store_flow_lane_of(session)
-            .flatten()
-            .and_then(|lane| {
-                let lane = list.as_ref()?.lane(&lane)?;
-                let lead = lane.coordinator.as_ref();
-                Some(FlowPillLane {
-                    name: lane.name.clone(),
-                    has_coordinator: lead.is_some_and(|lead| lead.is_coordinator),
-                })
-            });
-        chat.view
-            .update(cx, |view, cx| view.set_flow_lane(lane, cx));
     }
 
     /// An island chat's host action. Most go through the Agents chat's own switch, which resolves
@@ -592,10 +575,27 @@ impl GhostexGpuiApp {
                 continue;
             };
             // A computer that is not connected says nothing about its sessions.
-            if store.loaded_live(&key.machine).is_none() {
+            let Some(loaded) = store.loaded_live(&key.machine) else {
+                continue;
+            };
+            let listed = store.session(&key).is_some();
+            if !listed {
+                let was = ghostex_gx_protocol::GlobalSessionRef {
+                    server_id: &loaded.server_id,
+                    project_id: &key.project_id,
+                    session_id: &key.session_id,
+                };
+                if let Some(now) = ghostex_gx_core::moved_session(store, &was) {
+                    news.moved.push((id, now));
+                    continue;
+                }
+            }
+            if session_claude_cloud_page(&self.gx_store.core, &key).is_some()
+                && !self.is_popped_out(id)
+            {
+                news.on_claude_ai.push((id, key));
                 continue;
             }
-            let listed = store.session(&key).is_some();
             let kind = match self.islands.contents.listed(id, listed) {
                 Listing::Gone => {
                     news.gone.push(id);
@@ -619,6 +619,14 @@ impl GhostexGpuiApp {
     }
 
     pub(super) fn islands_take_news(&mut self, news: News, cx: &mut Context<Self>) {
+        for (id, now) in news.moved {
+            self.islands_go_on_as(id, now, cx);
+        }
+        for (id, session) in news.on_claude_ai {
+            self.islands_open_cloud_chat(&session, cx);
+            let stage = self.islands_stage(cx);
+            stage.update(cx, |stage, cx| stage.remove_contents(&[id], cx));
+        }
         if let Some(stage) = self.islands.stage.clone() {
             self.islands_remember(&news.gone, cx, |_, cx| {
                 stage.update(cx, |stage, cx| stage.remove_contents(&news.gone, cx));
@@ -680,6 +688,7 @@ impl GhostexGpuiApp {
                 title: SharedString::default(),
                 icon: None,
                 view_icon: None,
+                view_rows: Vec::new(),
                 terminal: false,
                 page: None,
                 dot: None,
@@ -706,6 +715,7 @@ impl GhostexGpuiApp {
             title: self.island_title(key).into(),
             icon: gpui_sidebar_agent_icon(row.agent_icon.as_deref().or(row.agent_id.as_deref())),
             view_icon: None,
+            view_rows: Vec::new(),
             terminal: matches!(body, Some(Body::Terminal(_))),
             page: None,
             dot,

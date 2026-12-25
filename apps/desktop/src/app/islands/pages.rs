@@ -258,6 +258,7 @@ impl GhostexGpuiApp {
 
     /// Makes what could not be made before: Chromium has started, or a computer is connected.
     pub(crate) fn retry_island_pages(&mut self, cx: &mut Context<Self>) {
+        self.island_view_pages_due(cx);
         let waits = |page: &IslandPage| page.surface.is_none();
         if self.islands_on() && self.islands.pages.values().any(waits) {
             self.islands_reconcile(cx);
@@ -590,7 +591,6 @@ impl GhostexGpuiApp {
             self.islands_reconcile(cx);
         }
         if changed {
-            self.islands_list_lone_pages(cx);
             cx.notify();
         }
     }
@@ -617,6 +617,7 @@ impl GhostexGpuiApp {
             title: SharedString::from(crate::app::screenshot_mode::masked_string(title)),
             icon: None,
             view_icon: None,
+            view_rows: Vec::new(),
             terminal: false,
             page: tab.map(|tab| PageFace::of(tab, self.island_page_surface(id).is_some())),
             dot: None,

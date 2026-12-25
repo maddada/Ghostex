@@ -21,8 +21,43 @@ pub(crate) fn next_page_appearance_devtools_message_id() -> c_int {
 thread_local! {
     /// Set while `create_without_activating_window` runs.
     static CREATING_WITHOUT_ACTIVATION: Cell<bool> = const { Cell::new(false) };
+    /// Set while a `CreatingDrawn` lives.
+    static CREATING_DRAWN: Cell<bool> = const { Cell::new(false) };
+    static NEW_PAGE_FRAME: Cell<Option<NewPageFrame>> = const { Cell::new(None) };
     /// Set while `create_with_cpu_frames` runs.
     static CREATING_WITH_CPU_FRAMES: Cell<bool> = const { Cell::new(false) };
+}
+
+/// While it lives, every page made is drawn by GPUI, whatever Windowless web views says: a view open
+/// in an island, like the island's own pages (CDXC:CefRuntime 2026-12-17 DECISION in
+/// cef/windowless_pages.rs).
+///
+/// CDXC:CefRuntime 2026-12-25 WHY:
+/// The page is made at the size its pane has (`NewPageFrame`), not at 1x1 to be resized a moment later. A page resized while Chromium still owed it its first frame sometimes never got another one: it stayed 1x1 and black for good (3 of 11 relaunches with VS Code in view, Canvas nearly every time). Telling it its size again, or a real resize, did not wake it.
+pub struct CreatingDrawn(bool, Option<NewPageFrame>);
+
+/// Where a page is in its window, and the window's scale.
+pub type NewPageFrame = (Bounds<Pixels>, f32);
+
+impl CreatingDrawn {
+    pub fn start(frame: Option<NewPageFrame>) -> Self {
+        Self(
+            CREATING_DRAWN.with(|flag| flag.replace(true)),
+            NEW_PAGE_FRAME.with(|now| now.replace(frame)),
+        )
+    }
+}
+
+impl Drop for CreatingDrawn {
+    fn drop(&mut self) {
+        CREATING_DRAWN.with(|flag| flag.set(self.0));
+        NEW_PAGE_FRAME.with(|now| now.set(self.1));
+    }
+}
+
+/// Whether a page made now is drawn by GPUI instead of being a child view.
+pub fn new_page_is_drawn() -> bool {
+    CREATING_DRAWN.with(Cell::get) || crate::cef::windowless_pages()
 }
 
 /// Runs `create` with every windowless page it makes on CPU frames: for a page whose GPU frames
@@ -188,6 +223,7 @@ impl CefBrowser {
         CDXC:SessionChat 2026-11-11 WHY:
         User: "after i open a inline html (ghsotex page) i see it show as collpased to the top left for a split second then return to normal size". A browser made at 1x1 and resized afterwards can hand Chromium a frame from before its real size, which Chromium draws in the view's top-left corner until the next one. A caller that knows where the page goes (the floating page window) passes that frame with the window's scale (`initial_frame`), so Chromium's view starts at its real size; `set_bounds` below then places it exactly, as a paint would. The frame is in points on macOS and in physical pixels on Windows and Linux, as each adapter's `set_native_view_frame` takes it.
         */
+        let initial_frame = initial_frame.or_else(|| NEW_PAGE_FRAME.with(Cell::get));
         let initial_bounds = initial_frame.map_or(
             cef::Rect {
                 x: 0,

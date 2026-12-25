@@ -1,0 +1,26 @@
+//! `ghostex cloud run` and `ghostex cloud look`: the agent stays on this computer and one command of
+//! its work runs on a box. gxserver does all of it, so the provider keys never reach an agent and a
+//! long command goes on when the agent's own command limit ends or its chat closes. The rules of the
+//! boxes are `ghostex_gx_cloud::run_box`, of the files `ghostex_gx_cloud::run_files`.
+//!
+//! CDXC:CloudBoxes 2026-12-25 DECISION:
+//! User: "the idea isn't just to run my agents there on those machines. I also like my main machine here having the agent editing work and then give my agent here. knowledge that i have cloud boxes it can run work remotely on to save on local resources", "i dont want ui for it, max we add is a boost maybe that tells the agent what a key was added for". On the page of options they chose the command, the line and the Boosts for every service ("all three", services "all"), "ask per project" (one card the first time in a project), and for when agents use a box: "we need good boosts about this i believe that can be used for these cases". So agents know about the boxes and use one when the user, a Boost or their brief says so, never by themselves, and there is no new screen.
+
+mod boxes;
+mod endpoint;
+mod guide;
+mod hold;
+mod housekeeping;
+mod job;
+mod limits;
+mod project;
+mod remote;
+mod source;
+mod store;
+
+pub(super) use boxes::drop_provider;
+pub(super) use endpoint::dispatch;
+pub(crate) use guide::agent_note;
+pub(super) use housekeeping::{resume_after_start, tick};
+pub(crate) use project::approval_for;
+pub(crate) use project::can_run;

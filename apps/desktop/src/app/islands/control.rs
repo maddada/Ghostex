@@ -6,10 +6,8 @@
 //! {"islands":true}                    the rail's switch
 //! {"open":"<sidebar session id>"}     what clicking that row opens
 //! {"page":"http://localhost:8000"}    a page beside what is focused
-//! {"do":"FocusRight"}                 one of the strip's actions, or for whole lanes: LaneNext,
-//!                                     LanePrev, Lane 2, Overview, NewLane, RenameLane (opens the
-//!                                     field), RenameLane <name>, DeleteLane; for the focused
-//!                                     island MoveToLane 2, MoveToNewLane, Ungroup
+//! {"do":"FocusRight"}                 one of the strip's actions, or for whole strips: LaneNext,
+//!                                     LanePrev, Lane 2, Overview
 //! {"key":"cmd-alt-right"}             a key press
 //! {"type":"hello"}                    text into whatever has the keyboard
 //! {"move":{"x":1,"y":2}}  {"click":{"x":1,"y":2,"count":1,"right":false,"alt":false}}   "cmd" and
@@ -32,7 +30,7 @@ use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
-use ghostex_islands_core::{Action, ContentKind, Destination, DragSource, Rect};
+use ghostex_islands_core::{Action, ContentKind, Rect};
 use gpui::{
     AnyWindowHandle, AsyncApp, Context, Keystroke, Modifiers, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, PinchEvent, PlatformInput, ScrollDelta, ScrollEvent, TouchPhase,
@@ -42,7 +40,6 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::chats::shell_id;
-use super::stage::IslandsStage;
 use crate::GhostexGpuiApp;
 use crate::app::gx_store::RowFocusOptions;
 
@@ -226,44 +223,6 @@ fn counted(number: &str) -> Option<usize> {
     number.trim().parse::<usize>().ok()?.checked_sub(1)
 }
 
-impl IslandsStage {
-    /// What the buttons, fields and menus do to whole lanes. `None` for another name.
-    fn do_to_lanes(
-        &mut self,
-        name: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<bool> {
-        let lane = self.scene.lanes.current().map(|lane| lane.id);
-        let island = self.scene.lanes.current().and_then(|lane| lane.focused());
-        let island = island.map(|tile| DragSource::Tile(tile.id));
-        let (word, rest) = name.split_once(' ').unwrap_or((name, ""));
-        let to = match word {
-            "NewLane" => {
-                self.new_lane(window, cx);
-                return Some(true);
-            }
-            "RenameLane" if rest.is_empty() => {
-                self.name_lane(lane?, window, cx);
-                return Some(self.naming.is_some());
-            }
-            "RenameLane" => {
-                self.end_naming(false, cx);
-                return Some(self.rename_lane(lane?, rest, cx));
-            }
-            "DeleteLane" => return Some(self.delete_lane(lane?, cx)),
-            "MoveToLane" => {
-                let lanes = &self.scene.lanes;
-                Destination::Lane(lanes.list()[..lanes.made()].get(counted(rest)?)?.id)
-            }
-            "MoveToNewLane" => Destination::NewLane,
-            "Ungroup" => Destination::Ungrouped,
-            _ => return None,
-        };
-        Some(self.move_to(island?, to, window, cx))
-    }
-}
-
 fn moved(at: At, pressed: bool) -> PlatformInput {
     PlatformInput::MouseMove(MouseMoveEvent {
         position: point(px(at.x), px(at.y)),
@@ -443,14 +402,8 @@ async fn run(
         }
         Command::Do(name) => {
             let stage = app.update(cx, |app, cx| app.islands_stage(cx))?;
-            let done = window.update(cx, |_, window, cx| {
-                stage.update(cx, |stage, cx| match action(name) {
-                    Some(action) => Some(stage.act(action, cx)),
-                    None => stage.do_to_lanes(name, window, cx),
-                })
-            })?;
-            let done =
-                done.ok_or_else(|| anyhow::anyhow!("no such action, or nothing to do it to"))?;
+            let action = action(name).ok_or_else(|| anyhow::anyhow!("no such action"))?;
+            let done = stage.update(cx, |stage, cx| stage.act(action, cx));
             Ok(json!({ "ok": done }))
         }
         Command::Key(key) => {
@@ -606,8 +559,7 @@ impl GhostexGpuiApp {
         state["open"] = json!(lanes.contents().count());
         state["overview"] = json!(frame.overview);
         state["inbox"] = json!(self.islands_inbox().is_some());
-        state["naming"] = json!(stage.naming.as_ref().map(|naming| naming.lane.0));
-        state["new_lane"] = json!(frame.new_lane.map(place));
+        state["fullPage"] = json!(self.islands_full_page().map(|page| page.slug()));
         state["lanes"] = rows.collect();
         state["islands"] = islands.collect();
         state["gaps"] = gaps.into_iter().map(|(_, gap)| place(gap)).collect();
