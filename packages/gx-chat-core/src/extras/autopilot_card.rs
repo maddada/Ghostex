@@ -230,13 +230,3 @@ pub fn actions(state: &ChatState) -> Vec<AutopilotAction> {
     actions.sort_by_key(|action| action.at_ms);
     actions
 }
-
-/// Whether the run card offers "Turn off for this chat": Autopilot covers this chat, and this is
-/// no coordinator (whose pill turns all of Autopilot off).
-pub fn can_turn_off_here(state: &ChatState) -> bool {
-    autopilot(state)
-        .is_some_and(|autopilot| autopilot["on"] == true && autopilot["covered"] == true)
-        && !crate::extras::coordinator_threads::is_coordinator(
-            state.session.coordinator_threads.as_deref(),
-        )
-}

@@ -101,6 +101,12 @@ pub fn handle_with_ids(
             crate::extras::coordinator_board::insert_reference(&action.params)
         }
         ActionKind::ToggleAutopilot => crate::extras::autopilot::toggle(state, next_request_id()),
+        ActionKind::SetAutopilot => crate::extras::autopilot::save(
+            state,
+            action.params["everywhere"] == true,
+            action.params["on"] == true,
+            next_request_id(),
+        ),
         ActionKind::RunChatExtensionAction => {
             crate::extras::chat_extensions::run(state, action, next_request_id())
         }
