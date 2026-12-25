@@ -22,7 +22,7 @@ use super::probe_cache::{
 pub(crate) const AGY_BACKGROUND_AUTO_UPDATE_OFF: (&str, &str) =
     ("AGY_CLI_DISABLE_AUTO_UPDATE", "true");
 
-pub(crate) fn parse_global_session_ref(value: &str) -> (Option<String>, Option<String>) {
+pub fn parse_global_session_ref(value: &str) -> (Option<String>, Option<String>) {
     let parts = value.trim().split(':').collect::<Vec<_>>();
     if parts.len() == 3 && !parts[1].is_empty() && !parts[2].is_empty() {
         (Some(parts[1].to_string()), Some(parts[2].to_string()))

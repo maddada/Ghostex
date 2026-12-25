@@ -130,7 +130,7 @@ fn status_from(ticket: &BoxBootTicket, busy: &Busy, idle_since: Option<&str>) ->
 
 /// `idle-status`: counted now; the idle start comes from the watcher (now, when it has not seen
 /// this idle stretch yet).
-pub(crate) fn run_idle_status() -> Result<BoxIdleStatus, String> {
+pub fn run_idle_status() -> Result<BoxIdleStatus, String> {
     let ticket = state::require_ticket()?;
     let busy = busy()?;
     let record: IdleRecord = state::read_json(&state::idle_file()).unwrap_or_default();
@@ -168,7 +168,7 @@ fn stop_self(provider: &CloudProviderId) -> Result<(), String> {
 
 /// `ghostex box idle-watch`: runs until the box stops. A failed check (gxserver restarting)
 /// keeps the countdown where it was rather than resetting or advancing it.
-pub(crate) fn run_idle_watch() -> Result<(), String> {
+pub fn run_idle_watch() -> Result<(), String> {
     let ticket = state::require_ticket()?;
     let mut record = IdleRecord::default();
     state::write_json(&state::idle_file(), &record)?;

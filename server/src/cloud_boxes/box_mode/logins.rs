@@ -375,7 +375,7 @@ pub(crate) fn write_back(
 }
 
 /// `ghostex box write-back [--ack <ids>]`.
-pub(crate) fn run_write_back(ack: &[String]) -> Result<BoxWriteBackResult, String> {
+pub fn run_write_back(ack: &[String]) -> Result<BoxWriteBackResult, String> {
     let ticket = state::require_ticket()?;
     write_back(&ticket.provider, ack)
 }

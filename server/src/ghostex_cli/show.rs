@@ -69,7 +69,7 @@ pub fn show_command(args: &[String]) -> CliResult<()> {
 
 /// Internal entry point for built-in Ghostex pages (`ghostex coordinator explain`) so they do not
 /// require the CLI emergency skip flag or headless Chrome.
-pub(crate) fn show_shipped_page(args: &[String]) -> CliResult<()> {
+pub fn show_shipped_page(args: &[String]) -> CliResult<()> {
     show_command_inner(args, true)
 }
 
@@ -806,15 +806,15 @@ fn visual_page_block(
 /// file replaces its older cards in the chat; they stop counting and read Replaced, and the newest
 /// card is the page (gx-chat-core transcript/open_questions.rs `settle_askers`). Blocks printed
 /// before carry no source and replace nothing.
-pub(super) fn source_key(path: &Path) -> String {
+pub fn source_key(path: &Path) -> String {
     crate::visual_pages::source_key_of(&path.to_string_lossy())
 }
 
-pub(super) fn json_string(text: &str) -> String {
+pub fn json_string(text: &str) -> String {
     serde_json::to_string(text).unwrap_or_else(|_| "\"\"".to_string())
 }
 
-pub(super) fn absolute_path(file: &str) -> PathBuf {
+pub fn absolute_path(file: &str) -> PathBuf {
     let path = crate::resume_lookup::expand_home(file);
     let joined = if path.is_absolute() {
         path
@@ -826,7 +826,7 @@ pub(super) fn absolute_path(file: &str) -> PathBuf {
     crate::coordinators::clean_path(&joined)
 }
 
-pub(super) fn read_source(path: &Path) -> CliResult<String> {
+pub fn read_source(path: &Path) -> CliResult<String> {
     let metadata = fs::metadata(path)
         .map_err(|_| CliError::Other(format!("Could not find {}.", path.display())))?;
     if !metadata.is_file() {

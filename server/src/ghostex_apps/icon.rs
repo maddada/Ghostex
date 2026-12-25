@@ -20,20 +20,20 @@ use std::{
 
 /// The two kinds of icon an agent may draw.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum IconKind {
+pub enum IconKind {
     Svg,
     Png,
 }
 
 impl IconKind {
-    pub(crate) fn extension(self) -> &'static str {
+    pub fn extension(self) -> &'static str {
         match self {
             IconKind::Svg => "svg",
             IconKind::Png => "png",
         }
     }
 
-    pub(crate) fn from_extension(extension: &str) -> Option<IconKind> {
+    pub fn from_extension(extension: &str) -> Option<IconKind> {
         match extension.to_ascii_lowercase().as_str() {
             "svg" => Some(IconKind::Svg),
             "png" => Some(IconKind::Png),
@@ -54,10 +54,10 @@ pub(crate) const ICON_SIDE: u32 = 1024;
 const SQUARE_TOLERANCE: f32 = 0.01;
 
 /// What an agent is told when its app has no usable icon.
-pub(crate) const ICON_HOW_TO: &str = "Draw the app's icon as a square SVG file (a viewBox like \"0 0 512 512\") beside the HTML and name it in the head: <link rel=\"icon\" href=\"icon.svg\">. A square PNG of 256 to 2048 px works too. See `ghostex app guide`.";
+pub const ICON_HOW_TO: &str = "Draw the app's icon as a square SVG file (a viewBox like \"0 0 512 512\") beside the HTML and name it in the head: <link rel=\"icon\" href=\"icon.svg\">. A square PNG of 256 to 2048 px works too. See `ghostex app guide`.";
 
 /// Checks an icon, and gives the reason when it cannot be used.
-pub(crate) fn check_icon(kind: IconKind, bytes: &[u8]) -> Result<(), String> {
+pub fn check_icon(kind: IconKind, bytes: &[u8]) -> Result<(), String> {
     icon_png(kind, bytes).map(|_| ())
 }
 

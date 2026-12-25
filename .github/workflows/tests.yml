@@ -102,9 +102,9 @@ jobs:
         if: ${{ !cancelled() }}
         run: cargo xtask test
 
-  # One rustc over the server crate takes 11 GB of the runner's 16, and the crate is compiled twice:
-  # once with its unit tests and once as the library its programs and tests/ use. Both at once end
-  # the runner, so each has a runner of its own.
+  # CDXC:Build 2026-12-25 WHY: Compiling gxserver-core with unit tests and as a library at
+  # the same time exceeds the runner's 16 GB. CLI unit tests depend on the normal library,
+  # so they run beside the binaries and integration tests on the other runner.
   server:
     name: Server Rust tests (${{ matrix.part }})
     needs: changes
@@ -137,19 +137,18 @@ jobs:
       - name: Install the pinned Rust toolchain
         working-directory: server
         run: '"$GITHUB_WORKSPACE/tooling/release-gpui/retry.sh" 3 5 -- rustup toolchain install --profile minimal'
-      - name: Server unit tests
+      - name: Server core unit tests
         if: matrix.part == 'unit'
         working-directory: server
-        run: cargo test --locked --no-fail-fast --lib
+        run: cargo test --locked --no-fail-fast -p gxserver-core --lib
       - name: Server library
         if: matrix.part != 'unit'
         working-directory: server
         run: cargo build --locked --lib
-      # The unit tests are the other runner's, so nothing here compiles the server crate a second time.
-      - name: Server command tests
+      - name: CLI unit tests and server command tests
         if: matrix.part != 'unit'
         working-directory: server
-        run: cargo test --locked --no-fail-fast --bins --test '*'
+        run: cargo test --locked --no-fail-fast -p gxserver --lib --bins --test '*'
       - name: Server documentation tests
         if: ${{ !cancelled() && matrix.part != 'unit' }}
         working-directory: server

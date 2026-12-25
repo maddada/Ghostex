@@ -82,7 +82,7 @@ mod user_start;
 ///
 /// CDXC:AgentSkills 2026-11-20 DECISION:
 /// User (Q4262 "B", on the skills-vs-CLI page): Ghostex's own skills are retired for CLI help, keeping one tiny `ghostex` skill that points at the CLI. The GBot playbook was the `ghostex-gbots` skill's body; it now lives here, built into the CLI with the verbs it names, so a GBot always reads the playbook of the Ghostex it runs on. Local Claude gets the same playbook in CLAUDE.md (folder.rs).
-pub(crate) const GBOT_PLAYBOOK_MD: &str = include_str!("playbook.md");
+pub const GBOT_PLAYBOOK_MD: &str = include_str!("playbook.md");
 
 pub(crate) use api::{is_api_chat, is_api_chat_session, serve_bot_api, BOT_API_ROUTE_PREFIX};
 pub(crate) use apps_access::{project_reads_apps_only, read_only_refusal};
@@ -98,12 +98,12 @@ pub(crate) use computer::{
     app_state as computer_app_state, call_computer, handle_gbots_remote_http, GBOTS_REMOTE_ENDPOINT,
 };
 pub(crate) use day_watch::brief_turn_alerts as day_brief_turn_alerts;
+pub use desk::desk_text as gbot_desk_text;
 pub(crate) use desk::{
     chat_desk_cached as gbot_chat_desk_cached, chat_desk_for_read as gbot_chat_desk_for_read,
-    desk_text as gbot_desk_text,
 };
 pub(crate) use endpoint::{handle_gbots_http, GBOTS_ENDPOINT};
-pub(crate) use feature::{gbots_off_message, gbots_on, gbots_shown};
+pub use feature::{gbots_off_message, gbots_on, gbots_shown};
 pub(crate) use folder::gbots_dir as gbots_folder;
 pub(crate) use folder::write_atomic as write_private_file;
 pub(crate) use markers::keep_gbot_marks;

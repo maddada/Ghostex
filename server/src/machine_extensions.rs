@@ -24,7 +24,7 @@ use crate::domain::DomainStateError;
 use crate::security::Principal;
 use crate::server::AppState;
 
-pub(crate) const MACHINE_EXTENSIONS_ENDPOINT: &str = "/api/machineExtensions";
+pub const MACHINE_EXTENSIONS_ENDPOINT: &str = "/api/machineExtensions";
 
 /// The header a computer's relay sends with a call to a route [`takes_relayed_user`] names, made by
 /// one of the user's own callers there (connected_computers/relay.rs). The receiving computer trusts a connected
@@ -102,7 +102,7 @@ pub(crate) fn mark_relayed_from_user(
 }
 
 /// The name `ghostex extensions builtin` takes for switch `id` (`cliproxyapi`, `gbots`).
-pub(crate) fn cli_name(id: &str) -> String {
+pub fn cli_name(id: &str) -> String {
     id.to_ascii_lowercase()
 }
 

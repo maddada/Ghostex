@@ -17,6 +17,5 @@ pub use guards::{
     inspect_git_worktree_merge_evidence, inspect_path_cloud_and_process_guards, MergeEvidence,
     SessionProtectionReport,
 };
-pub(crate) use http::{
-    handle_cleanup_grants_http, handle_cleanup_http, CLEANUP_ENDPOINT, CLEANUP_GRANTS_ENDPOINT,
-};
+pub(crate) use http::{handle_cleanup_grants_http, handle_cleanup_http};
+pub use http::{CLEANUP_ENDPOINT, CLEANUP_GRANTS_ENDPOINT};

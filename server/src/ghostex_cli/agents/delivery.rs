@@ -55,27 +55,6 @@ pub(super) fn print_send_receipt(result: &Value, full: bool, body_file: Option<&
     println!("{compact}");
 }
 
-/// The rename reminder gxserver adds when `sender` is the orchestrator of the thread `recipient`
-/// (server/src/coordinators/rename.rs `thread_title_reminder`); `None` for any other message,
-/// and from a gxserver too old to answer.
-pub(super) fn thread_title_reminder(
-    sender: &Value,
-    recipient: &Value,
-    flags: &Flags,
-) -> Option<String> {
-    call_gxserver_rpc(
-        "/api/coordinatorThreadTitleReminder",
-        &json!({
-            "senderProjectId": sender["projectId"], "senderSessionId": sender["sessionId"],
-            "projectId": recipient["projectId"], "sessionId": recipient["sessionId"],
-        }),
-        flags,
-    )
-    .ok()?["reminder"]
-        .as_str()
-        .map(str::to_string)
-}
-
 /// CDXC:Cli 2026-09-26 DECISION:
 /// User: messages between agents "shouldn't be added to the queue and stuck there, they should be just sent as normal, except if the agent intentionally queues". A default or interrupt send to a sleeping recipient goes to `/api/sendSessionChatMessage` like Enter in chat, which wakes the session and types the message once its agent is ready (SessionChat 2026-09-25 decision); only `--queue` holds a message for the recipient's next stop.
 /// WHY: the old refusal for a sleeping recipient told the sender to use `--queue`, and agents kept reaching for `--queue` afterwards, even for running recipients, so their messages waited behind whole turns.
@@ -165,7 +144,7 @@ pub(super) fn send(args: &Arguments) -> CliResult<Value> {
             super::outbound::check_agent_session_write(sender, &recipient, &flags)?;
             identity::message(
                 sender,
-                &match thread_title_reminder(sender, &recipient, &flags) {
+                &match super::outbound::thread_title_reminder(sender, &recipient, &flags) {
                     Some(reminder) => format!("{}\n\n{reminder}", body.trim_end()),
                     None => body.clone(),
                 },

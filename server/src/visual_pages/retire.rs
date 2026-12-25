@@ -36,7 +36,7 @@ use super::store::{
     earlier_pages_among, earlier_pages_from, is_page_id, note_retired, read_record_shared,
 };
 
-pub(crate) const RETIRE_VISUAL_PAGES_ENDPOINT: &str = "/api/retireVisualPages";
+pub const RETIRE_VISUAL_PAGES_ENDPOINT: &str = "/api/retireVisualPages";
 /// How many pages one call retires at most.
 const MAX_PAGES: usize = 200;
 

@@ -27,7 +27,7 @@ use crate::domain::DomainStateError;
 use crate::security::Principal;
 use crate::server::AppState;
 
-pub(crate) const REMOTE_SCREEN_SWITCH_ENDPOINT: &str = "/api/remoteScreenSwitch";
+pub const REMOTE_SCREEN_SWITCH_ENDPOINT: &str = "/api/remoteScreenSwitch";
 
 /// Recommended phone stream pixel budgets: ~1080p on Wi-Fi, 720p on throttled cellular links.
 pub(crate) const DEFAULT_PHONE_MAX_PIXELS: u64 = 1920 * 1080;

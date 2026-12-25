@@ -11,7 +11,7 @@ use crate::ghostex_cli::{
 use serde_json::{json, Value};
 
 /// The agent session running this command and the session it writes to, when the two differ.
-pub(crate) struct AgentWrite {
+pub struct AgentWrite {
     pub sender: Value,
     pub target: Value,
     flags: Flags,
@@ -21,7 +21,7 @@ pub(crate) struct AgentWrite {
 /// User, about a thread whose `ghostex send-session-chat-message` to its orchestrator arrived as a plain user bubble: "we agreed on a format and he didn't follow it pls fix this in the root cause so it doesn't happen again for any user using agent messaging/orchestrator sessions". Every message an agent session sends another session carries the sender block `ghostex agents send` writes, whichever verb it used, so the chat always shows it as a message from that agent, never as the user's own words. A person's own terminal, a plain shell pane and the phone over SSH have no agent identity and send as the user, as before.
 /// WHY: the CLI is where the sender is known (its environment names the calling session), so the block is added here; gxserver decides whether the write is allowed at all (`/api/checkAgentSessionWrite`, coordinators/thread_messages.rs), which refuses a thread writing to its own orchestrator.
 /// SEE-ALSO: server/src/ghostex_cli/agents/identity.rs `message` (the block), server/src/coordinators/thread_messages.rs.
-pub(crate) fn agent_write(selector_text: &str, flags: &Flags) -> CliResult<Option<AgentWrite>> {
+pub fn agent_write(selector_text: &str, flags: &Flags) -> CliResult<Option<AgentWrite>> {
     let sender = match identity::raw_caller()? {
         identity::RawCaller::Agent(sender) => sender,
         // A plain Ghostex terminal pane is the person at it: their text goes as theirs.
@@ -66,7 +66,7 @@ impl AgentWrite {
         signed_text(
             &self.sender,
             body,
-            super::delivery::thread_title_reminder(&self.sender, &self.target, &self.flags),
+            thread_title_reminder(&self.sender, &self.target, &self.flags),
         )
     }
 }
@@ -89,11 +89,7 @@ pub(crate) fn sign_message_payload(payload: &mut Value, sign: impl FnOnce(&str) 
 }
 
 /// CDXC:Coordinators 2026-11-10 WHY: when gxserver can't be asked (it is restarting, or too old to know the check), the write still goes out, because a check that cannot run must not stop every agent's messages. It used to go out silently, so nobody could tell the check was skipped; it now says so on stderr.
-pub(crate) fn check_agent_session_write(
-    sender: &Value,
-    target: &Value,
-    flags: &Flags,
-) -> CliResult<()> {
+pub fn check_agent_session_write(sender: &Value, target: &Value, flags: &Flags) -> CliResult<()> {
     let answer = match call_gxserver_rpc(
         "/api/checkAgentSessionWrite",
         &json!({
@@ -119,6 +115,23 @@ fn unchecked_write_warning(error: &CliError) -> String {
         "Warning: Ghostex could not check whether this message is allowed ({}), so it is sending it anyway.",
         error.to_string().trim().trim_end_matches('.')
     )
+}
+
+/// The rename reminder gxserver adds when `sender` is the orchestrator of the thread `recipient`
+/// (server/src/coordinators/rename.rs `thread_title_reminder`); `None` for any other message,
+/// and from a gxserver too old to answer.
+pub fn thread_title_reminder(sender: &Value, recipient: &Value, flags: &Flags) -> Option<String> {
+    call_gxserver_rpc(
+        "/api/coordinatorThreadTitleReminder",
+        &json!({
+            "senderProjectId": sender["projectId"], "senderSessionId": sender["sessionId"],
+            "projectId": recipient["projectId"], "sessionId": recipient["sessionId"],
+        }),
+        flags,
+    )
+    .ok()?["reminder"]
+        .as_str()
+        .map(str::to_string)
 }
 
 #[cfg(test)]

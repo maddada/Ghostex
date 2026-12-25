@@ -241,7 +241,7 @@ pub fn current_cli_executable() -> PathBuf {
 
 /// The file this program runs from, for [`cli_command`]. Linux adds ` (deleted)` once an update
 /// replaced it; the name in front is where the new one is.
-pub(crate) fn running_program() -> std::io::Result<PathBuf> {
+pub fn running_program() -> std::io::Result<PathBuf> {
     let program = std::env::current_exe()?;
     if cfg!(target_os = "linux") {
         if let Some(path) = program
@@ -258,7 +258,7 @@ pub(crate) fn running_program() -> std::io::Result<PathBuf> {
 ///
 /// CDXC:Cli 2026-12-20 WHY:
 /// gxserver and the CLI are one program that goes by the name it is started with (`invoked_as_cli` in server/src/main.rs), and on Linux `current_exe` names gxserver even in a process started as `ghostex`. Running that path as it is starts gxserver, which answered every Ghostex tool in 13.8.0's Codex chats with "Unknown gxserver command". On Windows the file's own name decides, so `program` must be `ghostex.exe` there, which it is in a process started as the CLI.
-pub(crate) fn cli_command(program: &Path) -> Command {
+pub fn cli_command(program: &Path) -> Command {
     #[allow(unused_mut)]
     let mut command = Command::new(program);
     #[cfg(unix)]
@@ -582,7 +582,7 @@ fn resolve_windows_portable_desktop_launch(copy: &ghostex_paths::portable::Porta
 }
 
 #[cfg(any(target_os = "linux", test))]
-pub(super) fn resolve_linux_desktop_launch_from_cli(executable: &Path) -> CliResult<Launch> {
+pub fn resolve_linux_desktop_launch_from_cli(executable: &Path) -> CliResult<Launch> {
     let owning_app = executable
         .parent()
         .map(|bin_dir| js_path_resolve(&bin_dir.join("..").join("..").join("Ghostex")));
@@ -619,7 +619,7 @@ pub fn open_session_link_command(link: &str) -> CliResult<()> {
 }
 
 #[cfg(any(target_os = "linux", test))]
-pub(super) fn is_wsl() -> bool {
+pub fn is_wsl() -> bool {
     std::env::var_os("WSL_INTEROP").is_some()
         || std::env::var_os("WSL_DISTRO_NAME").is_some()
         || std::fs::read_to_string("/proc/sys/kernel/osrelease")
@@ -668,7 +668,7 @@ fn spawn_detached_desktop(launch: &Launch) -> CliResult<()> {
 /// The bare `Ghostex` name is only trusted next to the CEF helper so an
 /// unrelated binary with that name does not count as the app.
 #[cfg(any(target_os = "linux", test))]
-pub(super) fn is_linux_ghostex_desktop_executable(exe: &Path) -> bool {
+pub fn is_linux_ghostex_desktop_executable(exe: &Path) -> bool {
     let Some(name) = exe.file_name().and_then(|name| name.to_str()) else {
         return false;
     };
@@ -714,7 +714,7 @@ fn linux_ghostex_desktop_process_running() -> bool {
 /// A Ghostex app started for another Ghostex home (a throwaway test gxserver's app, which runs with its own `GHOSTEX_HOME`) is not this user's app, so it must not count as "already running".
 /// On 2026-11-14 three test-server apps from dev builds made the desktop entry print "already running" and exit, so the installed app would not start at all.
 #[cfg(any(target_os = "linux", test))]
-pub(super) fn linux_environ_ghostex_home(environ: &[u8]) -> Option<&[u8]> {
+pub fn linux_environ_ghostex_home(environ: &[u8]) -> Option<&[u8]> {
     environ
         .split(|byte| *byte == 0)
         .find_map(|entry| entry.strip_prefix(b"GHOSTEX_HOME="))

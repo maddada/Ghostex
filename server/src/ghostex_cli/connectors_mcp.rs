@@ -62,7 +62,7 @@ const WAIT_SPACING: Duration = Duration::from_secs(1);
 
 /// The session an MCP server of Ghostex's runs in: `GHOSTEX_GLOBAL_SESSION_REF` (`server:project:session`),
 /// else the zmx name in `GHOSTEX_SESSION_ID` (`server-project-session`).
-pub(super) fn session_from_env() -> (Option<String>, Option<String>) {
+pub fn session_from_env() -> (Option<String>, Option<String>) {
     let read = |key: &str| {
         std::env::var(key)
             .ok()
@@ -86,7 +86,7 @@ pub(super) fn session_from_env() -> (Option<String>, Option<String>) {
 
 /// gxserver as the session sees it (`GHOSTEX_GXSERVER_BASE_URL` + the session's own token, else
 /// the token file), else the CLI's normal local target.
-pub(super) fn target_from_env() -> CliResult<Target> {
+pub fn target_from_env() -> CliResult<Target> {
     let base_url = std::env::var("GHOSTEX_GXSERVER_BASE_URL")
         .ok()
         .map(|value| value.trim().trim_end_matches('/').to_string())

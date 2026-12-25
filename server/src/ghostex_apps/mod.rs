@@ -11,19 +11,19 @@
 mod api;
 mod bridge;
 mod feature;
-pub(crate) mod icon;
-pub(crate) mod manifest;
+pub mod icon;
+pub mod manifest;
 mod publish;
 mod serve;
 mod store;
 mod tokens;
 
+pub use api::LIST_GHOSTEX_APPS_ENDPOINT;
 pub(crate) use api::{
     handle_ghostex_apps_http, is_ghostex_apps_endpoint, DELETE_GHOSTEX_APP_ENDPOINT,
-    LIST_GHOSTEX_APPS_ENDPOINT, OPEN_GHOSTEX_APP_ENDPOINT, READ_GHOSTEX_APP_ENDPOINT,
-    SET_GHOSTEX_APP_GRANT_ENDPOINT,
+    OPEN_GHOSTEX_APP_ENDPOINT, READ_GHOSTEX_APP_ENDPOINT, SET_GHOSTEX_APP_GRANT_ENDPOINT,
 };
 pub(crate) use bridge::{handle as bridge_call, is_bridge_route, preflight as bridge_preflight};
 pub(crate) use feature::{agent_note, settings_read};
-pub(crate) use publish::{PUBLISH_GHOSTEX_APP_BODY_LIMIT_BYTES, PUBLISH_GHOSTEX_APP_ENDPOINT};
+pub use publish::{PUBLISH_GHOSTEX_APP_BODY_LIMIT_BYTES, PUBLISH_GHOSTEX_APP_ENDPOINT};
 pub(crate) use serve::{is_app_route, serve, APP_ROUTE_PREFIX};

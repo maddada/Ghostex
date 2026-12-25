@@ -15,7 +15,7 @@ const HELP: &str = "Usage: ghostex account-login claude [--account NUMBER] [--em
 /// CDXC:AgentProviders 2026-10-28 WHY:
 /// Settings read the login's result from its terminal screen, and on Windows ConPTY can drop a process's last output when it exits, so a saved account was reported as "Login did not complete" with only the `{` of the result left on screen (#347). The result now also goes to a file gxserver names; the terminal stays for the person watching.
 /// SEE-ALSO: `reported_outcome` in server/src/accounts/setup.rs reads this file.
-pub(crate) fn run(args: &[String]) -> CliResult<()> {
+pub fn run(args: &[String]) -> CliResult<()> {
     let result_index = args.iter().position(|arg| arg == "--result-file");
     let result_file = result_index.and_then(|index| args.get(index + 1));
     if result_index.is_some() && result_file.is_none() {

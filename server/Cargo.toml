@@ -1,10 +1,57 @@
+[workspace]
+members = ["core"]
+default-members = [".", "core"]
+exclude = ["collab", "push-relay", "share-relay", "storage-scan"]
+resolver = "2"
+
 [package]
 name = "gxserver"
 version = "0.1.0"
 edition = "2021"
 build = "build.rs"
 
+[lib]
+path = "src/commands.rs"
+
 [dependencies]
+gxserver-core = { path = "core" }
+base64 = { workspace = true }
+chrono = { workspace = true }
+crossterm = { workspace = true }
+futures-util = { workspace = true }
+hex = { workspace = true }
+image = { workspace = true }
+ghostex-paths = { workspace = true }
+ghostex-gx-protocol = { workspace = true }
+ghostex-gx-cloud = { workspace = true }
+ghostex-settings-catalog = { workspace = true }
+ghostex-gx-core = { workspace = true }
+ghostex-gx-chat-core = { workspace = true }
+ghostex-gx-visual = { workspace = true }
+resvg = { workspace = true }
+ghostex-agent-sync = { workspace = true }
+tokio-tungstenite = { workspace = true }
+libc = { workspace = true }
+rand = { workspace = true }
+ghostex-owner-keys = { workspace = true }
+tungstenite = { workspace = true }
+ureq = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true }
+url = { workspace = true }
+uuid = { workspace = true }
+
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
+mimalloc = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+ghostex-editor-client = { workspace = true }
+windows-sys = { workspace = true }
+
+[workspace.dependencies]
 anyhow = "1"
 aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc"] }
 axum = { version = "0.8", features = ["ws"] }
@@ -124,29 +171,24 @@ rquickjs = "0.15.0"
 # `block_in_place` Tokio threads without Apple Silicon 16 KiB sub-page reclamation (vs. 220 MB dirty
 # on `libmalloc`). macOS, Linux musl (static remote builds via Zig cc), and Windows MSVC
 # (+crt-static) stay on System.
-[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
 mimalloc = { version = "0.1", default-features = false, features = ["no_thp"] }
 
 # Whether somebody is using this computer (src/free_computers/input_linux.rs): the compositor's
 # idle clock on Wayland, GNOME's over D-Bus, the X11 screensaver's elsewhere. Pure Rust, so the
 # static remote builds need no system library.
-[target.'cfg(target_os = "linux")'.dependencies]
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 x11rb = { version = "0.14", features = ["screensaver"] }
 zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }
 
-[target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["fs"] }
 
-[target.'cfg(target_os = "macos")'.dependencies]
 # Converts a Live page's MP4s to WebM on a Mac without ffmpeg: AVFoundation decodes, libvpx and libopus (built from source with cmake and make) encode (server/src/visual_pages/videos/native.rs).
 ghostex-video-convert = { path = "../packages/video-convert" }
 # Reads the one Skydive shortcut key the phone's Voice buttons press (server/src/remote_screen/mic/voice_shortcuts.rs); both are already linked through security-framework.
 core-foundation = "0.10"
 core-foundation-sys = "0.8"
 
-[target.'cfg(windows)'.dependencies]
 ghostex-editor-client = { path = "../packages/editor-client" }
 windows-sys = { version = "0.61", features = [
     "Wdk_System_Threading",

@@ -387,10 +387,7 @@ fn worktrees(top: &Path, main_ref: Option<&str>) -> Vec<Value> {
 const READERS: usize = 8;
 
 /// `items` through `read` on up to `READERS` threads, answers in the items' order.
-pub(crate) fn parallel_map<T: Send, R: Send>(
-    items: Vec<T>,
-    read: impl Fn(T) -> R + Sync,
-) -> Vec<R> {
+pub fn parallel_map<T: Send, R: Send>(items: Vec<T>, read: impl Fn(T) -> R + Sync) -> Vec<R> {
     let total = items.len();
     let queue = std::sync::Mutex::new(items.into_iter().enumerate());
     let answers = std::sync::Mutex::new((0..total).map(|_| None).collect::<Vec<Option<R>>>());
