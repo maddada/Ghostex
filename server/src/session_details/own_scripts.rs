@@ -77,8 +77,6 @@ mod processes {
         pid: i64,
         start: String,
         session: String,
-        /// It is part of an agent's own run (its commands included), not of a plain terminal.
-        by_agent: bool,
         /// What started it is gone and a process outside the session took it over: init, the
         /// user's systemd, or whatever a container puts in their place.
         detached: bool,
@@ -124,15 +122,10 @@ mod processes {
         RESIDENTS.contains(&program)
     }
 
-    /// The session a process inherited, and whether an agent's run started it.
-    fn session_of(pid: i64) -> Option<(String, bool)> {
+    /// The session a process inherited.
+    fn session_of(pid: i64) -> Option<String> {
         let value = |environment: &dyn Fn(&str) -> Option<String>| {
-            let session =
-                environment("GHOSTEX_SESSION_ID").or_else(|| environment("ZMX_SESSION"))?;
-            Some((
-                session,
-                environment(crate::zmx::AGENT_LAUNCH_MARK).is_some(),
-            ))
+            environment("GHOSTEX_SESSION_ID").or_else(|| environment("ZMX_SESSION"))
         };
         #[cfg(target_os = "macos")]
         {
@@ -166,7 +159,7 @@ mod processes {
         let mut found: Vec<(Started, i64)> = crate::zmx::all_process_ids()
             .into_iter()
             .filter_map(|pid| {
-                let (session, by_agent) = session_of(pid)?;
+                let session = session_of(pid)?;
                 let (parent, command) = parent_and_command(pid)?;
                 let start =
                     crate::platform::process_start::start_identity(u32::try_from(pid).ok()?)?;
@@ -174,7 +167,6 @@ mod processes {
                     pid,
                     start,
                     session,
-                    by_agent,
                     detached: false,
                     in_front: false,
                     command,
@@ -195,8 +187,7 @@ mod processes {
                 continue;
             }
             process.detached = sessions.get(parent) != Some(&process.session);
-            process.in_front =
-                !process.detached && !process.by_agent && holds_terminal(process.pid);
+            process.in_front = !process.detached && holds_terminal(process.pid);
         }
         let started = Arc::new(
             found
@@ -223,27 +214,30 @@ mod processes {
     pub(crate) fn running_own_scripts(zmx_name: &str, transcript: &Path) -> HashSet<OwnScript> {
         let started = started();
         let mut detached: Vec<(&Started, String)> = Vec::new();
-        let mut terminals: HashSet<&str> = HashSet::new();
+        let mut in_terminals: Vec<(&str, String)> = Vec::new();
         for process in started.iter() {
-            if process.session == zmx_name {
-                if let Some(program) = process
-                    .detached
-                    .then(|| crate::zmx::command_program(&process.command))
-                    .flatten()
-                    .filter(|program| !is_resident(program))
-                {
-                    detached.push((process, program));
-                }
-            } else if process.in_front
-                && crate::zmx::command_program(&process.command)
-                    .is_some_and(|program| !is_resident(&program))
-            {
+            let own = process.session == zmx_name;
+            if !(if own {
+                process.detached
+            } else {
+                process.in_front
+            }) {
+                continue;
+            }
+            let Some(program) = crate::zmx::command_program(&process.command)
+                .filter(|program| !is_resident(program))
+            else {
+                continue;
+            };
+            if own {
+                detached.push((process, program));
+            } else {
                 // Not `zmx_session_runs_foreground_command`: it takes `bash build.sh` for a shell at
                 // its prompt.
-                terminals.insert(&process.session);
+                in_terminals.push((&process.session, program));
             }
         }
-        if detached.is_empty() && terminals.is_empty() {
+        if detached.is_empty() && in_terminals.is_empty() {
             return HashSet::new();
         }
         let Some(transcript) = transcript_tail(transcript) else {
@@ -255,13 +249,14 @@ mod processes {
             .map(|(process, _)| OwnScript::Process(process.pid, process.start.clone()));
         // `ghostex terminal` prints the session it opened, as `S1u:P2b2m:G0sr9` or its zmx name.
         let opens_terminals = transcript.contains("ghostex terminal ");
-        let terminals = terminals
+        let terminals = in_terminals
             .into_iter()
-            .filter(|name| {
+            .filter(|(name, program)| {
                 opens_terminals
+                    && names(&transcript, program)
                     && (names(&transcript, name) || names(&transcript, &name.replace('-', ":")))
             })
-            .map(|name| OwnScript::QuickTerminal(name.to_string()));
+            .map(|(name, _)| OwnScript::QuickTerminal(name.to_string()));
         scripts.chain(terminals).collect()
     }
 
