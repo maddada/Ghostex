@@ -229,7 +229,7 @@ impl IslandsStage {
             None => NAME_LEAST,
         };
         let spare = room - own_buttons - GAP - add_tab_room - name;
-        let outside = page.is_some() && spare >= OUTSIDE;
+        let outside = page.is_some_and(|page| page.web) && spare >= OUTSIDE;
         // Its menu has it then.
         let mut with_button = self.outside_buttons.borrow_mut();
         match outside {

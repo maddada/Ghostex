@@ -53,6 +53,8 @@ pub(super) struct PageFace {
     covered: bool,
     /// Short, as it is read.
     pub(super) site: SharedString,
+    /// The default browser can open it: no blank page, and no file of this computer.
+    pub(super) web: bool,
     back: bool,
     forward: bool,
     loading: bool,
@@ -110,6 +112,7 @@ impl PageFace {
             },
             site: crate::app::screenshot_mode::masked_string(short(&address)).into(),
             address: address.into(),
+            web: tab.url.starts_with("http://") || tab.url.starts_with("https://"),
             covered,
             back: tab.runtime_can_go_back,
             forward: tab.runtime_can_go_forward,

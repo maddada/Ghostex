@@ -18,7 +18,7 @@ const HISTORY: (&str, &str, &str) = ("history", "History", "history");
 pub(super) const OPEN_OUTSIDE: &str = "Open in default browser";
 const OUTSIDE: (&str, &str, &str) = ("openOutside", OPEN_OUTSIDE, "external-link");
 
-/// `outside`: no button in the bar opens the page in the default browser.
+/// `outside`: the default browser can open the page, and no button in the bar does.
 ///
 /// CDXC:Islands 2026-12-25 DECISION:
 /// User, of these rows: "remove open in classic please and copy address and make open in default browser a button".
