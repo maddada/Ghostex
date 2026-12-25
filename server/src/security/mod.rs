@@ -421,6 +421,29 @@ impl SecurityState {
         Ok(token)
     }
 
+    /// A new token for a session whose terminal starts again with nothing of it running; its
+    /// earlier one ends. Its waiting requests stay: they belong to the session, not the token.
+    pub fn renew_session_token(
+        &self,
+        project_id: &str,
+        session_id: &str,
+        role: SessionRole,
+    ) -> std::io::Result<String> {
+        let Some(earlier) = self.session_tokens.token_of(project_id, session_id) else {
+            return self.issue_session_token(project_id, session_id, role);
+        };
+        let token = self
+            .session_tokens
+            .mint_session(project_id, session_id, role);
+        if self.save().is_err() {
+            // Unsaved, the new one would be lost with gxserver while the session runs on.
+            self.session_tokens
+                .replace_session(project_id, session_id, role, earlier.clone());
+            return Ok(earlier);
+        }
+        Ok(token)
+    }
+
     /// Revokes a session's token when the session ends.
     pub fn revoke_session_token(&self, project_id: &str, session_id: &str) {
         let removed = self.session_tokens.revoke_session(project_id, session_id);
@@ -482,11 +505,13 @@ pub fn install(state: &SecurityState) {
 /// [`install`] (tests) or when it can't be saved (the session then has no token of its own; the
 /// `ghostex` CLI in it falls back to the token file, which may do what you may, except keep the
 /// door once this computer has an owner device: `SecurityState::keeps_door` in policy.rs). `coordinator_environment` is the session's coordinator variables
-/// (`coordinators::coordinator_launch_environment`), which give its role.
+/// (`coordinators::coordinator_launch_environment`), which give its role. `nothing_runs` is what
+/// `run_zmx_start_command` found: only then does the session get a new token.
 pub fn session_token_for_launch(
     project_id: &str,
     session_id: &str,
     coordinator_environment: &[(&'static str, String)],
+    nothing_runs: bool,
 ) -> Option<String> {
     let state = INSTALLED.get()?;
     let role = coordinator_environment
@@ -498,7 +523,11 @@ pub fn session_token_for_launch(
             _ => SessionRole::Agent,
         })
         .unwrap_or(SessionRole::Agent);
-    state.issue_session_token(project_id, session_id, role).ok()
+    if nothing_runs {
+        state.renew_session_token(project_id, session_id, role).ok()
+    } else {
+        state.issue_session_token(project_id, session_id, role).ok()
+    }
 }
 
 /// Revokes the tokens of sessions that no longer exist (`live` holds every session's

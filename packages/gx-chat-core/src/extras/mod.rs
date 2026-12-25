@@ -35,6 +35,7 @@ pub mod gbot_desk;
 pub mod inbox_catch_up;
 pub mod inbox_dismiss_all;
 pub mod inbox_fold;
+pub mod inbox_hints;
 pub mod inbox_hold;
 mod inbox_menu;
 pub mod inbox_pings;

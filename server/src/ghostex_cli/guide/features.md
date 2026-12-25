@@ -3013,20 +3013,22 @@ say "Hey Ghostex" and keep talking. A card at the bottom of the screen shows you
 words, and you can draw on the screen right away: circle something and it becomes a
 numbered picture, placed in the sentence where you were. Press the arrow on the card
 to use the mouse in your apps again, and the pen to draw again. End with "over": it
-goes out after three quiet seconds, and "over" in the middle of a sentence changes
-nothing. Say "cancel" or press ✕ to stop. If the name was heard by mistake, the card
-goes away by itself after a few seconds and nothing is sent. Name a chat and your
+goes out as many seconds after your last word as Settings > Chat > Unsend for says (5 by
+default, and 5 while Unsend is off; 3 at the least), and "over" in the middle of a sentence
+changes nothing. The card shows where it goes and counts down; click the countdown to send
+now. Say "cancel" or press ✕ to stop. If the name was heard by mistake, the card goes away by itself after a few seconds and nothing is sent. Name a chat and your
 words and pictures go there: a chat by its name, a project (the coordinator
-that leads it gets them), or any thread with "send this to …". When you name none, or
-it isn't clear which you mean, the card asks "Who is this for?" with a list of your
-agent chats on all your computers, the running ones first and then the most recent.
-Say a name or a number, or click one. "Going to …" counts down ten seconds: Undo stops
-it and shows the list again with your words and pictures, Send now doesn't wait.
-Pausing Hey Ghostex or turning it off in those ten seconds stops the message too. To
-get the last one back later, say "Hey Ghostex, undo" or "Hey Ghostex, bring back the
-last one". If it already arrived in the wrong chat, press Move to another chat, or say
-"Hey Ghostex, move it to …": the right chat gets everything and the wrong one is told
-to drop it. Settings > Dictation > Past recordings keeps the words with their pictures
+that leads it gets them), or any other chat of yours with "send this to …". When you name
+none, or it isn't clear which you mean, the card asks "Who is this for?" with a list of
+your agent chats on all your computers, the running ones first and then the most recent.
+Say a name or a number, or click one. A coordinator's workers are never in it: what you
+say to a worker goes to its coordinator. While "Going to …" counts down, Change stops it
+and shows the list again with your words and pictures, and Send now doesn't wait. Pausing Hey
+Ghostex or turning it off before the countdown ends stops the message too. Once it is sent
+the card goes away; it comes back only when the message couldn't be sent. To get the last
+one back later, say "Hey Ghostex, undo" or "Hey Ghostex, bring back the last one". If it
+already arrived in the wrong chat, say "Hey Ghostex, move it to …": the right chat gets everything and the wrong one is told to
+drop it. Settings > Dictation > Past recordings keeps the words with their pictures
 and where they went, and Send to sends them to a chat you pick. If there is no chat yet,
 start one first. A small tab
 at the edge of the screen shows that it listens: click it to pause or listen again,
@@ -3132,7 +3134,8 @@ their order, and a waiting message still goes if you close the window or quit. A
 to an agent's question, side chats, Send now, and messages from agents or the
 `ghostex` command go right away. To turn it off, choose Turn off Unsend under the three
 dots, or use Settings > Chat > Unsend (`chatUnsend`, on by default); type how long
-messages wait in Unsend for (`chatUnsendSeconds`, 5 by default, 1 to 60). Both sync
+messages wait in Unsend for (`chatUnsendSeconds`, 5 by default, 1 to 60); Hey Ghostex
+waits that long too. Both sync
 across your computers and phone. The keys are Unsend (`unsendMessage`) and Send now, skip
 the wait (`sendWaitingNow`) in Settings > Hotkeys; Esc always unsends. With an approval
 card up, the first Esc takes the waiting message back and the next one denies the approval.
@@ -6503,7 +6506,8 @@ version of the Projects features in Cursor and Claude Code.
   list without an answer, and permissions, secrets and anything else without a
   Dismiss stay (the notice says how many). **Undo** brings all of them back for eight
   seconds. Nothing is dismissed until then, so closing Ghostex meanwhile leaves
-  every ping where it was. A Live page leaves Pings by itself once its question is over: the
+  every ping where it was. Point at any of these, or at the button on Suggestions, Review and
+  Finished, to read what it does. A Live page leaves Pings by itself once its question is over: the
   pull request it asks you to merge was merged, or the release it is about came
   out. It goes to Recent with the reason, still opens and takes answers, and
   **Mark as unread** puts it back for good. A page with answers you picked and

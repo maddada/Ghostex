@@ -15,7 +15,7 @@ use crate::app::native_chat::cursor::ChatCursor as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, div, px, svg,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px, svg,
 };
 use serde_json::{Value, json};
 
@@ -99,6 +99,7 @@ impl NativeChatView {
                 if mark_all.is_object() {
                     rows.push(json!({
                         "label": text(&value["markAllRead"], "label"),
+                        "tooltip": text(&value["markAllRead"], "hint"),
                         "iconPath": "titlebar/checks.svg",
                         "command": mark_all,
                     }));
@@ -106,6 +107,7 @@ impl NativeChatView {
                 if value["dismissAll"]["command"].is_object() {
                     rows.push(json!({
                         "label": text(&value["dismissAll"], "label"),
+                        "tooltip": text(&value["dismissAll"], "hint"),
                         "iconPath": "titlebar/x.svg",
                         "command": value["dismissAll"]["command"],
                     }));
@@ -134,12 +136,25 @@ impl NativeChatView {
     }
 }
 
-/// A dock header's Mark all as read: a quiet double-check button like the ⋯ beside it, with the
-/// its section's words as the tooltip ("Approve all", "Mark seen"), running `command` (`markAllInboxRead`, which keeps an Undo toast);
+/// The tooltip of a section's double-check button: its name, which the icon does not say, over
+/// what it does (gx-chat-core `inbox_hints`).
+pub(super) fn section_button_tip(
+    label: &str,
+    hint: &str,
+) -> impl Fn(&mut Window, &mut gpui::App) -> gpui::AnyView + use<> {
+    let words = [label, hint].join("\n").trim().to_string();
+    move |window, cx| {
+        crate::app::native_sidebar::tooltips::compact_card_tooltip(words.clone(), 280.0, window, cx)
+    }
+}
+
+/// A dock header's Mark all as read: a quiet double-check button like the ⋯ beside it, named by
+/// its section ("Approve all", "Mark seen") and saying on hover what it does (`hint`), running `command` (`markAllInboxRead`, which keeps an Undo toast);
 /// it stops the header's own click.
 pub(super) fn dock_header_mark_read_button(
     id: &'static str,
     label: &str,
+    hint: &str,
     command: Value,
     p: &ChatAppearance,
     cx: &mut Context<NativeChatView>,
@@ -162,9 +177,7 @@ pub(super) fn dock_header_mark_read_button(
         .rounded(px(6.0 * s))
         .chat_cursor_pointer()
         .hover(|style| style.bg(p.foreground.opacity(0.08)))
-        .tooltip(move |window, cx| {
-            crate::app::screenshot_mode::tooltip(label.clone()).build(window, cx)
-        })
+        .tooltip(section_button_tip(&label, hint))
         .child(
             svg()
                 .path("titlebar/checks.svg")

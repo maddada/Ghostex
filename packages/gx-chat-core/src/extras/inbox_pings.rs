@@ -142,9 +142,9 @@ pub fn unread_count(state: &ChatState, rows: &[Value]) -> usize {
 }
 
 /// The Pings header: `{label, folded, toggle, snoozeAll, markAllRead, dismissAll}`, `null` with no
-/// ping. `dismissAll` is `{label, command}`, `null` when no ping has a Dismiss (`inbox_dismiss_all`).
+/// ping. `dismissAll` is `{label, hint, command}`, `null` when no ping has a Dismiss (`inbox_dismiss_all`).
 /// `snoozeAll` is `{label, heading, choices: [{label, command}]}`, `null` when no ping can be
-/// snoozed; `markAllRead` is `{label, command}`, `null` when every ping is already read, a row of
+/// snoozed; `markAllRead` is `{label, hint, command}`, `null` when every ping is already read, a row of
 /// the header's ⋯ under Snooze all.
 pub fn section(state: &ChatState, rows: &[Value]) -> Value {
     if rows.is_empty() {
@@ -179,6 +179,7 @@ pub fn section(state: &ChatState, rows: &[Value]) -> Value {
     } else {
         json!({
             "label": "Mark all as read",
+            "hint": super::inbox_hints::PINGS_READ,
             "command": { "type": "markAllInboxRead", "pingKeys": unread, "undo": true },
         })
     };
