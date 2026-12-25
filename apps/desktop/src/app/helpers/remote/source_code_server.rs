@@ -375,7 +375,10 @@ pub(crate) fn source_code_server_remote_launch_command(
         "set -eu\n{}\npackage=\"$code_root/package\"\nruntime=\"$code_root/runtime\"\nmkdir -p \"$runtime/user-data\" \"$runtime/extensions\"\nexec 9>\"$runtime/launch.lock\"\n{lock}\ncd {}\nIFS= read -r GHOSTEX_CODE_SERVER_KEY\nexport GHOSTEX_CODE_SERVER_KEY\nexec \"$package/lib/node\" --eval {} -- \"$package/out/node/entry.js\" --auth none --log info --bind-addr 127.0.0.1:{} --disable-telemetry --disable-update-check --disable-workspace-trust --disable-getting-started-override --ignore-last-opened --app-name 'ghostex Code' --user-data-dir \"$runtime/user-data\" --extensions-dir \"$runtime/extensions\"",
         source_code_server_remote_data_root_script(),
         gpui_shell_single_quote(gpui_path_string(project_path).as_str()),
-        gpui_shell_single_quote(include_str!("source_code_supervisor.js")),
+        gpui_shell_single_quote(concat!(
+            include_str!("../source_server/source_code_theme.js"),
+            include_str!("source_code_supervisor.js")
+        )),
         SOURCE_CODE_SERVER_REMOTE_PORT,
     )
 }
