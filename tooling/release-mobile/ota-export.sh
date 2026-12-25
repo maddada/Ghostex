@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Exports the phone app's over-the-air update for Android and iOS from this checkout:
-#   <out>/<platform>/export/          `expo export` output (Hermes bundle, assets, metadata.json)
-#   <out>/<platform>/expo-config.json the public app config the update carries (Constants.expoConfig)
-#   <out>/<platform>/ota.json         platform, runtime version, release version, the main and phone
+# Exports the phone app's over-the-air update for Android and iOS from this checkout, one folder per
+# target: android (the direct download), android-play (the Google Play app) and ios.
+#   <out>/<target>/export/            `expo export` output (Hermes bundle, assets, metadata.json)
+#   <out>/<target>/expo-config.json   the public app config the update carries (Constants.expoConfig)
+#   <out>/<target>/ota.json           platform, runtime version, release version, the main and phone
 #                                     commits, and the update's "What's new"
 #   <out>/certificate.pem             the certificate the app verifies updates with
 #   <out>/languages/<sha256>.json     the phone's language files (scripts/build-language-files.mjs)
@@ -16,8 +17,12 @@
 # (ota-release.mjs builds it from the phone commits since the last update); without it the update
 # carries none. The phone's Settings > Updates shows it.
 #
-# The environment matches the GitHub APK build (tooling/release-mobile/android.sh) and the
-# TestFlight build, so the runtime versions computed here equal the ones inside those binaries.
+# GHOSTEX_OTA_TARGETS (optional) names the targets to export, space separated (the OTA-only release
+# passes the ones its check approved). Without it: every target the installed apps can take
+# (`ota-release.mjs release-targets`, which leaves Google Play out while its app has other native code).
+#
+# The environment matches the GitHub APK and Play bundle builds (tooling/release-mobile/android.sh)
+# and the iOS build, so the runtime versions computed here equal the ones inside those binaries.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -39,7 +44,6 @@ OUT="$(cd "$OUT" && pwd)"
 export GHOSTEX_RELEASE_VERSION="$VERSION"
 GHOSTEX_RELEASE_BUILD_NUMBER="$(release_gpui_build_number "$VERSION")"
 export GHOSTEX_RELEASE_BUILD_NUMBER
-export GHOSTEX_ANDROID_SELF_UPDATE=1
 GIT_SHA="$(git -C "$REPO_ROOT" rev-parse HEAD)"
 MOBILE_SHA="$(git -C "$MOBILE_ROOT" rev-parse HEAD)"
 WHATS_NEW="${GHOSTEX_OTA_WHATS_NEW:-[]}"
@@ -81,9 +85,30 @@ if [[ -f "$MUSIC_DIR/downloads.json" ]]; then
 		cp "$MUSIC_DIR/$file" "$OUT/downloads/$file"
 	done
 fi
-for platform in android ios; do
-	dir="$OUT/$platform"
-	rm -rf "$dir"
+rm -rf "$OUT/android" "$OUT/android-play" "$OUT/ios"
+TARGETS="${GHOSTEX_OTA_TARGETS:-$(node "$SCRIPT_DIR/ota-release.mjs" release-targets)}"
+[[ -n "$TARGETS" ]] || {
+	echo "ota-export.sh: no targets to export" >&2
+	exit 1
+}
+for target in $TARGETS; do
+	# The Play app differs natively from the GitHub APK (no installer permission) and in its app
+	# config (no APK updater); app.config.js and ota-runtime-version.js read both from this flag.
+	case "$target" in
+	android | ios)
+		platform="$target"
+		export GHOSTEX_ANDROID_SELF_UPDATE=1
+		;;
+	android-play)
+		platform=android
+		export GHOSTEX_ANDROID_SELF_UPDATE=0
+		;;
+	*)
+		echo "ota-export.sh: unknown target $target" >&2
+		exit 2
+		;;
+	esac
+	dir="$OUT/$target"
 	mkdir -p "$dir"
 	bunx expo export --platform "$platform" --output-dir "$dir/export"
 	bunx expo config --type public --json >"$dir/expo-config.json"
@@ -96,5 +121,5 @@ for platform in android ios; do
 		const info = { platform: PLATFORM, runtimeVersion: RUNTIME, version: GHOSTEX_RELEASE_VERSION, gitSha: GIT_SHA, mobileSha: MOBILE_SHA, whatsNew: parseWhatsNew(WHATS_NEW), ...(urgency ? { urgency } : {}) };
 		process.stdout.write(JSON.stringify(info, null, 2) + "\n");
 	' >"$dir/ota.json"
-	echo "Exported the $platform update for Ghostex $VERSION, runtime $runtime"
+	echo "Exported the $target update for Ghostex $VERSION, runtime $runtime"
 done

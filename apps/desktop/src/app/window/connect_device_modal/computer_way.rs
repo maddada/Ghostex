@@ -255,7 +255,11 @@ impl GpuiConnectDeviceWindow {
         answer: Result<Option<String>, String>,
         cx: &mut Context<Self>,
     ) {
+        let mut asked = None;
         if let Some(flow) = self.join.as_mut() {
+            if let (Ok(_), JoinStep::Connected { remote_machine_id }) = (&answer, &flow.step) {
+                asked = Some(remote_machine_id.clone());
+            }
             flow.manage_words = Some(match answer {
                 Ok(Some(words)) => words,
                 Ok(None) => "in".to_string(),
@@ -264,6 +268,9 @@ impl GpuiConnectDeviceWindow {
                     "failed".to_string()
                 }
             });
+        }
+        if let Some(remote_machine_id) = asked {
+            self.bring_in(remote_machine_id, cx);
         }
         cx.notify();
     }
@@ -435,18 +442,14 @@ impl GpuiConnectDeviceWindow {
                 let continue_pairing = std::mem::take(&mut self.start_return)
                     && !flow.tunnel_only
                     && !flow.looks_after;
-                // Same rule: only the pairing the user just started here, never a retry.
-                // Otherwise the choice stands, and the window says that it isn't in yet.
-                if self.start_mesh && !flow.tunnel_only && !flow.looks_after {
-                    self.start_mesh = false;
-                    (self.host)(
-                        ConnectDeviceCommand::AddToMesh {
-                            remote_machine_id: remote_machine_id.clone(),
-                        },
-                        cx,
-                    );
+                // One that is yet to let this app manage it comes in once this app asked.
+                let ready = !flow.tunnel_only && !flow.looks_after;
+                flow.step = JoinStep::Connected {
+                    remote_machine_id: remote_machine_id.clone(),
+                };
+                if ready {
+                    self.bring_in(remote_machine_id, cx);
                 }
-                flow.step = JoinStep::Connected { remote_machine_id };
                 if continue_pairing && !self.own_code_needs_ssh() && self.code.is_some() {
                     self.connect_back(cx);
                     return;
@@ -574,7 +577,8 @@ impl GpuiConnectDeviceWindow {
             return;
         };
         self.start_return = self.both_ways;
-        self.start_mesh = self.add_to_mesh;
+        self.brings_in = true;
+        self.brought_in = None;
         self.join = Some(JoinFlow {
             computer_name: target.name.clone(),
             target: Some(target),
@@ -704,14 +708,14 @@ impl GpuiConnectDeviceWindow {
 
     pub(crate) fn keep_saved_direction(&mut self) {
         self.start_return = false;
-        self.start_mesh = false;
+        self.brings_in = false;
     }
 
     /// A saved machine goes straight to the explicit return action, never the
     /// original pairing call. Merely opening this window cannot sign a request.
     pub(crate) fn show_return_action(&mut self, id: String, name: String) {
         self.start_return = false;
-        self.start_mesh = false;
+        self.brings_in = false;
         self.join = Some(JoinFlow {
             computer_name: name,
             target: None,
@@ -726,38 +730,57 @@ impl GpuiConnectDeviceWindow {
         });
     }
 
-    /// The one approval for the whole mesh, given with the pairing (CDXC:RemotePairing 2026-12-22
-    /// DECISION in native_sidebar/device_checks/mesh.rs). Agents still wait for their switch.
-    fn mesh_control(&self, cx: &mut Context<Self>) -> AnyElement {
-        let p = self.palette;
-        let on = self.add_to_mesh;
-        v_flex()
-            .w_full()
-            .gap(px(4.))
-            .child(
-                h_flex()
-                    .id("pair-add-to-mesh")
-                    .role(gpui::Role::Switch)
-                    .aria_toggled(a11y_toggled(on))
-                    .aria_label("Add it to your mesh")
-                    .w_full()
-                    .items_center()
-                    .switch_row_press(
-                        switch_row_wash(p.foreground),
-                        false,
-                        bind_press(cx, move |this: &mut Self, _window, cx| {
-                            this.add_to_mesh = !on;
-                            cx.notify();
-                        }),
-                    )
-                    .child(self.label("Add it to your mesh"))
-                    .child(div().flex_1())
-                    .child(modal_switch(&p, on, false)),
-            )
-            .child(self.muted(
-                "It reaches your other computers, and they reach it. Agent access starts on for a new computer.",
-            ))
-            .into_any_element()
+    /// The host brought the computer this window connected in with the others, or not. Returns
+    /// whether the window shows it.
+    pub(crate) fn joined_others(
+        &mut self,
+        machine_id: &str,
+        done: Result<bool, String>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let shows = self.join.as_ref().is_some_and(|flow| match &flow.step {
+            JoinStep::Connected { remote_machine_id }
+            | JoinStep::ConnectingBack {
+                remote_machine_id, ..
+            } => remote_machine_id == machine_id,
+            JoinStep::BothWays => true,
+            _ => false,
+        });
+        self.brought_in = Some(done);
+        cx.notify();
+        shows
+    }
+
+    /// Starts bringing the computer in (CDXC:RemotePairing 2026-12-25 DECISION in
+    /// native_sidebar/device_checks/mesh.rs). Only the pairing the user just started here, never
+    /// a retry.
+    fn bring_in(&mut self, remote_machine_id: String, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.brings_in) {
+            self.brought_in = None;
+            (self.host)(ConnectDeviceCommand::BringIn { remote_machine_id }, cx);
+        }
+    }
+
+    /// What the computer can use now, once that is known.
+    fn others_line(&self, name: &str) -> Option<Div> {
+        Some(self.muted(match self.brought_in.as_ref()? {
+            Ok(true) => "It can use all your computers, and they can use it.".to_string(),
+            // Its own app does it: there it has others, and this computer has none.
+            Ok(false) => ghostex_i18n::tr_args(
+                "{name} connects this computer to its others.",
+                &[("name", &name)],
+            ),
+            Err(error) => ghostex_i18n::tr_args(
+                "It can’t use your other computers yet. {error}",
+                &[("error", error)],
+            ),
+        }))
+    }
+
+    /// What connecting a computer gives it, said before the click.
+    pub(super) fn agents_line(&self) -> Div {
+        self.muted("Agents on it can then use all your computers.")
+            .text_size(px(12.0))
     }
 
     fn both_ways_control(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -939,7 +962,7 @@ impl GpuiConnectDeviceWindow {
             JoinStep::NeedsPassword { .. } => format!("Sign in to {name}"),
             JoinStep::Connected { .. } => format!("{name} is connected"),
             JoinStep::ConnectingBack { .. } => "Connecting both ways".to_string(),
-            JoinStep::BothWays => "Return connection saved".to_string(),
+            JoinStep::BothWays => format!("{name} is connected"),
             JoinStep::Failed(failure) => failure.title.clone(),
         })
     }
@@ -1159,8 +1182,8 @@ impl GpuiConnectDeviceWindow {
             .child(own_code)
             .child(self.or_divider())
             .child(paste)
-            .child(self.mesh_control(cx))
             .child(self.both_ways_control(cx))
+            .child(self.agents_line())
             .child(
                 self.muted(
                     "Copy one code to the other computer, or paste its code here. Either way works.",
@@ -1270,8 +1293,8 @@ impl GpuiConnectDeviceWindow {
             )
             .child(self.numbered_step(3, "Paste the code it prints:"))
             .child(paste)
-            .child(self.mesh_control(cx))
             .child(self.both_ways_control(cx))
+            .child(self.agents_line())
             .child(self.numbered_step(
                 4,
                 "Compare the 4-character PIN on both screens, then approve: type y in its terminal while it has no owner yet; once it has one, approve in Ghostex on a computer or phone that owns it (its terminal names them).",
@@ -1456,9 +1479,9 @@ impl GpuiConnectDeviceWindow {
                         Some(true),
                     ),
                 ]))
-                .child(self.muted(format!("Connect both ways lets {name} open this computer’s chats and terminals. Approvals still apply. It won’t change existing Agent access settings.")).text_size(px(12.5)))
+                .child(self.muted(format!("Connect both ways lets {name} open this computer’s chats and terminals. Approvals still apply.")).text_size(px(12.5)))
                 .when(self.code.is_none() && !self.own_code_needs_ssh(), |v| v.child(self.muted("This computer needs its own pairing code to connect back. Check owner permissions if it doesn’t appear.")))
-                .when(self.start_mesh, |v| v.child(self.muted(format!("{name} isn’t in your mesh yet. Add it in Settings › Devices once it’s connected."))))
+                .children(self.others_line(&name))
                 // The one ask to manage that computer, where its terminal let this one in
                 // (CDXC:Security 2026-11-17 DECISION at `terminal_may_approve`).
                 .children(manage_words.as_deref().map(|words| match words {
@@ -1627,11 +1650,12 @@ impl GpuiConnectDeviceWindow {
                                 .child(modal_icon(ICON_STEP_DONE, 18.0, p.success)),
                         )
                         .child(
-                            self.muted(format!(
-                                "{name} saved {this_computer}. Check both directions in Settings › Devices to verify access. Agent and screen permissions stay separate."
-                            ))
-                            .flex_1()
-                            .min_w_0(),
+                            self.others_line(&name)
+                                .unwrap_or_else(|| {
+                                    self.muted(format!("{name} saved {this_computer}."))
+                                })
+                                .flex_1()
+                                .min_w_0(),
                         ),
                 )
                 .child(modal_footer(vec![modal_action_button(

@@ -122,7 +122,7 @@ pub(crate) fn first_server_id(machine_id: &str) -> Option<String> {
 
 /// The machine ids in Settings > Devices now; `None` when the settings say nothing about remote
 /// machines (not read yet), so nothing counts as removed.
-pub(super) fn configured_machine_ids() -> Option<HashSet<String>> {
+pub(crate) fn configured_machine_ids() -> Option<HashSet<String>> {
     let snapshot = crate::shared_settings::shared_sidebar_settings_snapshot();
     let machines = snapshot.object().get("remoteMachines")?.as_array()?.clone();
     Some(
@@ -214,7 +214,7 @@ fn pins() -> BTreeMap<String, String> {
 }
 
 /// Whether this app signed for entry `machine_id` before (it has a server-id pin).
-pub(super) fn is_pinned(machine_id: &str) -> bool {
+pub(crate) fn is_pinned(machine_id: &str) -> bool {
     pins().contains_key(machine_id)
 }
 

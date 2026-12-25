@@ -9240,37 +9240,46 @@ agents, a connection from either side is enough.
   again by itself every five minutes.
   From one computer use `ghostex computers check [--json]` for the checks
   without a model.
-  **Your mesh** (Your computers in Settings > Devices) lets you add a computer
-  once so its agents and those on every other computer in it can work with each
-  other, with no approval for each pair. Click Add to mesh beside a computer there, or
-  leave Add it to your mesh on while you connect a new one. You approve it once, on the computer you add it from; one that is
-  off joins when it next connects. Every computer needs Tailscale and a
-  Ghostex with this feature. They connect directly when they can; when two
-  can't, the mesh hub passes their encrypted traffic on and can't read it.
-  Pick a computer that is usually on. When the hub is off, computers that
-  connect directly carry on, and Ghostex offers Use this one. Use as hub in a
-  computer's ⋯ menu picks the hub at any time.
-  Each computer has one Agent access switch there, on for a new one. To add
-  one with it off, leave Add it to your mesh off while you connect it, then
-  click Add to mesh in the list and turn the switch off there. A computer you
-  removed before and connect again comes back with it off. Agents
+  **Your main computer**: pick one computer, and every computer you connect can
+  then use all the others: their agents work with each other, with no approval
+  for each pair. When a connected computer isn't in with the others yet, Ghostex
+  opens Pick your main computer once by itself. Choose the one that is usually on
+  and click Connect (or press Ctrl+Enter, Cmd+Enter on Mac; Enter alone does
+  nothing). A computer that had its own group comes over with that
+  click, and one that is off comes in when it's back, within 30 days. Untick a
+  computer to leave it out; one that asked to connect by itself starts
+  unticked. From then on every
+  computer you connect (with its code, over SSH, or one you approve here that
+  connects back) comes in by itself, whichever of your computers you connect it
+  to. When both computers already have others, Ghostex asks first and says which
+  ones are left behind. Not now keeps things as they are. After the click it
+  goes on while you use other windows. Settings > Devices >
+  Your computers has
+  Change main computer and a Connect button beside each one that isn't in.
+  Every computer needs Tailscale and Ghostex 14.1.0 or later.
+  Computers connect directly when they can; when two can't, the main computer
+  passes their encrypted traffic on and can't read it. When it is off, the
+  others go on, and Ghostex offers Use this one. Changing it disconnects nobody.
+  Each computer has one Agent access switch there, on for a new one. A computer you
+  removed or turned off before and connect again comes back with it off. Agents
   work between two computers only while it is on for both, and they can read,
-  message and start chats, with no files, terminal or screen access. Remove
-  from mesh… (or Leave mesh…) in its ⋯ menu cuts a computer off from all the others, also on
+  message and start chats, with no files, terminal or screen access.
+  Remove… (or Take this computer out…) in its ⋯ menu cuts a computer off from all the others, also on
   older agent links; a computer that was off cuts it off when it wakes and
   hears about it, and the removed computer's row names the ones that don't know yet. Its SSH and
   saved connections stay until you remove them under Computers this machine connects to. A computer
   whose access was turned off on itself can only be turned on there.
-  To change the mesh from a computer that was added to it, check the list there
-  once and click Yes, use this mesh. The ⓘ beside Agent access says what the
+  When Ghostex asks "Are these all your computers?", check the list and
+  click Yes, all mine. The ⓘ beside Agent access says what the
   switch allows and what removing a computer does.
   From your phone you can ask for such a change: open the computer's page, then
-  Your mesh under More, and turn a computer's Agent access on or off, or add or
-  remove a computer. Nothing changes until you press Approve on the card in
+  Your computers under More, and turn a computer's Agent access on or off, or connect or
+  take out a computer. Nothing changes until you press Approve on the card in
   Ghostex on one of your computers; a phone can't approve it. The phone's page
   says that it waits, with Cancel, and then whether it was approved, declined or
-  not answered within ten minutes. The row shows once that computer is in a mesh
-  and its Ghostex is new enough.
+  not answered within ten minutes. The row shows once that computer is in with
+  others and its Ghostex is new enough. Connecting two computers from the phone
+  asks for this too.
   Server links link two computers' Ghostex servers directly, with no app
   holding the link (two headless servers, say): run `ghostex computers add
   <code>` on one with the code `ghostex computer-code` prints on the other.
