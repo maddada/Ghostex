@@ -814,6 +814,10 @@ pub fn tray(state: &ChatState) -> Option<Value> {
         },
     );
     value.insert("status".to_string(), status);
+    value.insert(
+        "cloudBoxLine".to_string(),
+        json!(crate::menus::cloud_box::choice_line(answer)),
+    );
     if mode == MODE_CLOUD_BOX {
         if let Some(facts) = crate::menus::cloud_box::facts(answer) {
             let picked = crate::menus::cloud_box::resolved(state, facts);
@@ -870,7 +874,7 @@ fn choice_words(mode: &str, tray: &Value) -> (&'static str, &'static str, &'stat
             crate::menus::cloud_box::SEGMENT_LABEL,
             crate::menus::cloud_box::SEGMENT_LABEL,
             crate::menus::cloud_box::ICON,
-            "A box in the cloud that clones the project".to_string(),
+            text(tray, "cloudBoxLine").unwrap_or_default(),
         ),
         _ => match text(tray, "worktreeName") {
             // The chat's project is a worktree: This folder is that worktree.

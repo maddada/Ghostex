@@ -72,8 +72,17 @@ pub fn facts(answer: &Value) -> Option<&Value> {
         .filter(|facts| facts.get("enabled").and_then(Value::as_bool) == Some(true))
 }
 
+/// The line under Cloud Box in the where menu.
+pub fn choice_line(answer: &Value) -> &'static str {
+    if facts(answer).is_some_and(agent_stays_here) {
+        "Builds and tests run in the cloud, the agent works here"
+    } else {
+        "A box in the cloud that clones the project"
+    }
+}
+
 /// Whether the tray offers the Cloud Box segment: Cloud Boxes is on and the folder is a git
-/// checkout (a box clones the project).
+/// checkout (a box works on a copy of it).
 pub fn offered(answer: &Value) -> bool {
     facts(answer).is_some() && answer.get("available").and_then(Value::as_bool) == Some(true)
 }
