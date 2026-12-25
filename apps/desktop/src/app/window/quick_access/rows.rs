@@ -6,7 +6,7 @@
 //! found by a message adds a second line with that message's words. Rows carry no
 //! buttons of their own; what a row can do lives in its actions menu (right-click, or the footer's
 //! Actions panel), which the controller builds (packages/gx-core/src/quick_access/).
-use super::super::native_modal_kit::{LETTERED_MARK_SIZE, MODAL_MONO_FONT, lettered_mark};
+use super::super::native_modal_kit::{COMPUTER_ICON_MIN, MODAL_MONO_FONT, lettered_computer};
 use super::chrome::{asset_icon_path, quick_access_icon, quick_access_tooltip};
 use super::model::{QuickAccessChatMatch, QuickAccessIcon, QuickAccessPromptChip, QuickAccessRow};
 use super::palette::{
@@ -278,18 +278,19 @@ fn row_text_marked(
                 .self_center()
                 .child({
                     // A computer's icon, as large with letters as without, in a 12px line.
-                    let icon = quick_access_icon(subtitle_icon, LETTERED_MARK_SIZE, p.muted);
+                    let icon = quick_access_icon(subtitle_icon, COMPUTER_ICON_MIN, p.muted);
                     div()
                         .flex_shrink_0()
-                        .my(px((12.0 - LETTERED_MARK_SIZE) / 2.0))
+                        .my(px((12.0 - COMPUTER_ICON_MIN) / 2.0))
                         .child(if subtitle_letters.is_empty() {
                             icon
                         } else {
-                            lettered_mark(
+                            lettered_computer(
                                 icon,
                                 subtitle_letters.to_string(),
                                 hsla(p.muted),
                                 MODAL_MONO_FONT,
+                                COMPUTER_ICON_MIN,
                                 1.0,
                             )
                             .into_any_element()
