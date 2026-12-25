@@ -509,7 +509,8 @@ impl GhostexGpuiApp {
     /// Inserts a stashed prompt back into the mapped Agents input surface for a
     /// combined presentation session id ("P…:G…"). Chat sessions receive the
     /// prompt through their bounded composer callback; terminal sessions use
-    /// their native paste semantics so multiline prompts do not submit.
+    /// their native paste semantics so multiline prompts do not submit. False when nothing took it,
+    /// also while a terminal attached only just now would submit each line; the caller copies it then.
     pub(crate) fn insert_stashed_prompt_into_agents_session(
         &mut self,
         combined_session_id: &str,
@@ -533,8 +534,7 @@ impl GhostexGpuiApp {
                 return false;
             };
             let view = terminal.view.clone();
-            view.update(cx, |view, cx| view.paste_text(content, cx));
-            return true;
+            return view.update(cx, |view, cx| view.paste_as_a_whole(content, cx));
         }
         let Some(shell_session_id) =
             self.local_workspace_session_mappings
@@ -575,9 +575,8 @@ impl GhostexGpuiApp {
             .get(&shell_session_id)
             .map(|record| record.view.clone())
         {
-            view.update(cx, |view, cx| view.paste_text(content, cx));
             cx.notify();
-            return true;
+            return view.update(cx, |view, cx| view.paste_as_a_whole(content, cx));
         }
         false
     }
