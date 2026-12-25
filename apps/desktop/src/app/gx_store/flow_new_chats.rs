@@ -3,12 +3,12 @@
 
 use std::time::{Duration, Instant};
 
-use ghostex_gx_core::flow_lanes::{FlowLane, flow_lane_projects};
+use ghostex_gx_core::flow_lanes::{FlowLane, flow_lane_projects, flow_worktree_parent};
 use ghostex_gx_core::{ProjectKey, SessionKey, is_pending_session_id};
 use serde_json::json;
 
 use super::draft_arrivals::presentation_draft_is_untouched;
-use super::flow_lanes::{GHOSTEX_AI_STRIP, NO_PROJECT_STRIP};
+use super::flow_lanes::{FlowPlace, GHOSTEX_AI_STRIP, NO_PROJECT_STRIP};
 use super::host::now_ms;
 use crate::GhostexGpuiApp;
 
@@ -34,10 +34,27 @@ impl GhostexGpuiApp {
         if row.is_home || row.is_no_project {
             return Some(NO_PROJECT_STRIP.to_string());
         }
+        let parent = flow_worktree_parent(presentation, project);
+        let project = parent.as_ref().unwrap_or(project);
         // A chat's own line works in that chat's project, and is not the project's.
         let mut lanes = list.lanes().filter(|lane| !lane.own);
         let lane = lanes.find(|lane| flow_lane_projects(presentation, lane).contains(project))?;
         Some(lane.id.clone())
+    }
+
+    /// Whether `session` works for the strip it is in: it is in that strip's project (or a worktree
+    /// of it), or a coordinator there started it. Not one the user brought from another project.
+    pub(crate) fn gx_store_flow_works_for(&self, session: &SessionKey, strip: &str) -> bool {
+        let of_project = self.gx_store_flow_lane_of_project(&session.project_key());
+        let started_there = |place: &FlowPlace| place.lane == strip && !place.brought;
+        of_project.as_deref() == Some(strip)
+            || self.gx_store_flow_place(session).is_some_and(started_there)
+    }
+
+    /// Whether it is a project of the user's, not the home of chats without one or of Ghostex AI's.
+    pub(crate) fn gx_store_is_project(&self, project: &ProjectKey) -> bool {
+        let row = self.gx_store.core.presentation().project(project);
+        row.is_some_and(|row| !row.is_help_home && !row.is_home && !row.is_no_project)
     }
 
     /// The project a strip works in.
@@ -58,8 +75,8 @@ impl GhostexGpuiApp {
         projects.into_iter().next().or_else(lead)
     }
 
-    /// New session, from its button, its key or an empty window: in the project of the strip in
-    /// view, else where Classic starts one. When the picked Space has not got that, it is the
+    /// New session, from its button, its key or an empty window: in the project of the strip in view,
+    /// on that computer, else where Classic starts one. When the picked Space has not got that, it is the
     /// project used last in this one, or no project at Home.
     pub(crate) fn gx_store_start_flow_chat(&mut self, cx: &mut gpui::Context<Self>) {
         let here = self.islands_project_in_view(cx);

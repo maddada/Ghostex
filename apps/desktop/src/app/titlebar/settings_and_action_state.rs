@@ -417,9 +417,7 @@ impl GhostexGpuiApp {
             return;
         }
         self.titlebar_actions_refresh_in_flight = true;
-        let fetched_project_id =
-            gpui_active_project_id_from_snapshot(self.latest_sidebar_project_snapshot.as_ref())
-                .map(str::to_string);
+        let fetched_project_id = self.view_project_id().map(str::to_string);
         let request_project_id = fetched_project_id.clone();
         /*
         CDXC:RemoteMachines 2026-08-29:
@@ -457,10 +455,7 @@ impl GhostexGpuiApp {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.titlebar_actions_refresh_in_flight = false;
-                let current_project_id = gpui_active_project_id_from_snapshot(
-                    this.latest_sidebar_project_snapshot.as_ref(),
-                )
-                .map(str::to_string);
+                let current_project_id = this.view_project_id().map(str::to_string);
                 if current_project_id != fetched_project_id {
                     this.refresh_titlebar_actions_in_background(cx);
                     return;
@@ -476,8 +471,7 @@ impl GhostexGpuiApp {
     }
 
     pub(crate) fn titlebar_selection_owner_project_id(&self) -> Option<&str> {
-        self.latest_sidebar_project_snapshot
-            .as_ref()
+        self.view_project_snapshot()
             .and_then(|snapshot| snapshot.selection_owner_project_id.as_ref())
             .map(|project_id| project_id.0.as_str())
     }
@@ -655,6 +649,11 @@ impl GhostexGpuiApp {
                 self.open_gpui_browser_action_url(url, window, cx);
             }
             GpuiTitlebarActionType::Terminal => {
+                #[cfg(not(ghostex_web))]
+                if self.islands_on() {
+                    self.islands_say_no_actions(cx);
+                    return;
+                }
                 let Some(command) = action
                     .command
                     .as_deref()
@@ -679,7 +678,7 @@ impl GhostexGpuiApp {
                 exists there. Debug reruns collapse into the same remote launch
                 because the debug workspace terminal is a local surface too.
                 */
-                if let Some(reference) = self.active_gpui_remote_project_reference() {
+                if let Some(reference) = self.view_remote_project_reference() {
                     self.run_gpui_remote_command_action_terminal(
                         reference, command_id, title, command, window, cx,
                     );

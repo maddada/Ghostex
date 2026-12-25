@@ -65,7 +65,7 @@ impl HeaderControl {
 impl GhostexGpuiApp {
     /// Whether the header draws `control` now.
     pub(crate) fn header_control_shown(&self, control: HeaderControl) -> bool {
-        !self.claude_on() || control.shown_with_claude()
+        !self.claude_on() || self.islands_on() || control.shown_with_claude()
     }
 
     /// The sidebar's top row stands in for the hidden sidebar: Claude is on and nothing else draws

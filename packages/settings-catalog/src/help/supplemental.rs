@@ -730,7 +730,7 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         section: "official",
         section_title: "Beta",
         title: "Ghostex Flow",
-        subtitle: "A new way to work: chats, terminals and web pages sit side by side, and you swipe through them. Every project in the sidebar has a strip of its own. Adds two buttons at the top of the sidebar's rail, Classic for the window you know and Flow for the new one. An early version: Files, the Board and the other views still open in Classic. Beta, off by default.",
+        subtitle: "A new way to work: chats, terminals and web pages sit side by side, and you swipe through them. Every project in the sidebar has a strip of its own. Adds two buttons at the top of the sidebar's rail, Classic for the window you know and Flow for the new one. An early version: VS Code and extensions still open in Classic. Beta, off by default.",
         options: &[],
         user_only: false,
     },

@@ -134,6 +134,10 @@ impl GhostexGpuiApp {
         self.islands_send_to_classic("The Commands pane opens in Classic.", cx);
     }
 
+    pub(crate) fn islands_say_no_actions(&mut self, cx: &mut Context<Self>) {
+        self.islands_send_to_classic("What Start runs opens in Classic.", cx);
+    }
+
     pub(crate) fn with_islands_keys(&self, root: Div, cx: &mut Context<Self>) -> Div {
         if !self.islands_on() {
             return root;

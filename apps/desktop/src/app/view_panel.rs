@@ -193,6 +193,9 @@ impl GhostexGpuiApp {
         if mode == TitlebarMode::Agents {
             return false;
         }
+        if self.islands_show_view(mode, cx) {
+            return true;
+        }
         if self.set_active_mode(mode, window, cx) {
             cx.notify();
             return true;

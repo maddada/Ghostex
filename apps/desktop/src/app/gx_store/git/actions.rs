@@ -187,7 +187,7 @@ impl GhostexGpuiApp {
             }
         };
         if !scope.is_remote() && !self.git_scope_is_active(&scope) {
-            self.git_focus_project(&scope.key, cx);
+            self.git_go_to_project(&scope.key, cx);
         }
         if let Some(GitActionStep::PromptWorkflow { title, prompt }) =
             plan_git_action_before_read(action)
@@ -215,6 +215,17 @@ impl GhostexGpuiApp {
             });
         })
         .detach();
+    }
+
+    /// The project an action is about comes into view, where the user is: in Flow its strip, which
+    /// leaves the project Classic was on alone.
+    pub(crate) fn git_go_to_project(&mut self, project: &ProjectKey, cx: &mut gpui::Context<Self>) {
+        #[cfg(not(ghostex_web))]
+        if self.islands_on() {
+            self.islands_focus_project(project, cx);
+            return;
+        }
+        self.git_focus_project(project, cx);
     }
 
     /// `focusProjectId`: the store's focus moves to the project and, on this computer, the Agents
