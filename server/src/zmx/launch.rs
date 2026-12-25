@@ -62,6 +62,7 @@ pub(crate) fn run_zmx_start_command(
             true,
         ),
     };
+    super::wait_for_pending_teardown(session_name);
     if matches!(
         super::session_daemon_alive_fallback(session_name),
         Ok(Some(_))
@@ -153,6 +154,7 @@ pub(crate) fn run_zmx_start_command(
             true,
         ),
     };
+    super::wait_for_pending_teardown(session_name);
     if (waited && macos_zmx_session_exists(session_name, zmx_executable_path))
         || matches!(
             super::session_daemon_alive_fallback(session_name),

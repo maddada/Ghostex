@@ -34,8 +34,12 @@ pub(crate) enum LineFact {
 /// How many bytes at each edge of the kept range are compared with the file before it is used.
 const EDGE_BYTES: u64 = 64;
 
-/// Transcripts whose records are kept, most recently used last.
-const FILES_KEPT: usize = 2;
+/// Transcripts whose records are kept, most recently used last. Sized for 33+ concurrent open
+/// chats with headroom while bounded in total memory by `MAX_KEPT_BYTES`.
+const FILES_KEPT: usize = 64;
+/// Total estimated heap memory kept across all transcripts' line facts; oldest entries are
+/// evicted first past this budget (always retaining the most recently stored transcript).
+const MAX_KEPT_BYTES: usize = 48 * 1024 * 1024;
 
 /// The records of one contiguous run of complete lines of one transcript.
 #[derive(Clone, Debug, Default)]
@@ -49,8 +53,18 @@ pub(crate) struct LineFacts {
     end: u64,
     offsets: Vec<u64>,
     facts: Vec<LineFact>,
+    /// Heap string bytes held inside `facts`, tracked incrementally for `MAX_KEPT_BYTES`.
+    str_bytes: usize,
     head: Vec<u8>,
     tail: Vec<u8>,
+}
+
+fn fact_str_bytes(fact: &LineFact) -> usize {
+    match fact {
+        LineFact::Skip | LineFact::Queue => 0,
+        LineFact::Marker(marker) => marker.leaf_id().map_or(0, str::len),
+        LineFact::Tree { id, parent, .. } => id.len() + parent.as_deref().map_or(0, str::len),
+    }
 }
 
 fn kept() -> &'static Mutex<Vec<LineFacts>> {
@@ -115,6 +129,11 @@ pub(crate) fn keep(mut facts: LineFacts, file: &mut File) {
     kept.push(facts);
     let excess = kept.len().saturating_sub(FILES_KEPT);
     kept.drain(..excess);
+    let mut total_bytes: usize = kept.iter().map(LineFacts::estimated_bytes).sum();
+    while kept.len() > 1 && total_bytes > MAX_KEPT_BYTES {
+        let evicted = kept.remove(0);
+        total_bytes = total_bytes.saturating_sub(evicted.estimated_bytes());
+    }
 }
 
 impl LineFacts {
@@ -130,6 +149,21 @@ impl LineFacts {
             decode: decode as usize,
             ..Self::default()
         }
+    }
+
+    fn estimated_bytes(&self) -> usize {
+        self.offsets
+            .capacity()
+            .saturating_mul(std::mem::size_of::<u64>())
+            .saturating_add(
+                self.facts
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<LineFact>()),
+            )
+            .saturating_add(self.str_bytes)
+            .saturating_add(self.head.capacity())
+            .saturating_add(self.tail.capacity())
+            .saturating_add(self.identity.capacity())
     }
 
     /// The kept lines from `offset` (a line start inside the kept run) up to `stop`, each with its
@@ -169,6 +203,7 @@ impl LineFacts {
         if self.facts.is_empty() {
             self.start = offset;
         }
+        self.str_bytes = self.str_bytes.saturating_add(fact_str_bytes(&fact));
         self.offsets.push(offset);
         self.facts.push(fact);
         self.end = end;
@@ -184,6 +219,7 @@ impl LineFacts {
         }
         self.offsets.extend(later.offsets);
         self.facts.extend(later.facts);
+        self.str_bytes = self.str_bytes.saturating_add(later.str_bytes);
         self.end = later.end;
         self
     }

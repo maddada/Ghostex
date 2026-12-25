@@ -1,4 +1,114 @@
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock, Weak};
+
 use super::*;
+
+/// Cached SQLite `sessions` row for one follower's `state_reader`, keyed by
+/// `domain::sessions_write_generation()`.
+///
+/// CDXC:SessionChat 2026-12-25 WHY:
+/// Every subscribed follower reconciles once per second; with dozens of open chats, borrowing a
+/// pooled SQLite connection inside `blocking_section` every tick overflowed
+/// `POOLED_CONNECTIONS_MAX_IDLE`, opened 100+ `state.db` FDs, and burned half a core. Caching
+/// the last SQLite row per `sessions_write_generation()` skips both SQLite and `blocking_section`
+/// on idle ticks while still recomputing `session_chat_hook_working` in memory every tick so
+/// wall-clock title-spinner TTL expiry and in-memory connector/media waiting cards never stall.
+pub(crate) struct CachedLiveSession {
+    write_gen: u64,
+    session: Option<Value>,
+    prompt: Option<crate::session_chat::SessionChatInteractivePrompt>,
+    agent_session_id: Option<String>,
+    agent_session_path: Option<String>,
+    native: bool,
+}
+
+impl CachedLiveSession {
+    fn from_session(write_gen: u64, session: Option<Value>) -> Self {
+        let prompt = session
+            .as_ref()
+            .and_then(crate::agents::session_chat_prompt_setting)
+            .as_deref()
+            .and_then(crate::session_chat::parse_stored_session_chat_prompt);
+        let agent_session_id = session
+            .as_ref()
+            .and_then(|session| read_runtime_text(session, "agentSessionId"));
+        let agent_session_path = session
+            .as_ref()
+            .and_then(|session| read_runtime_text(session, "agentSessionPath"));
+        let native = session.as_ref().is_some_and(crate::acp::session_is_acp);
+        Self {
+            write_gen,
+            session,
+            prompt,
+            agent_session_id,
+            agent_session_path,
+            native,
+        }
+    }
+
+    fn to_live_state(&self) -> crate::session_chat::SessionChatLiveState {
+        crate::session_chat::SessionChatLiveState {
+            prompt: self.prompt.clone(),
+            // Recomputed in memory on every read so wall-clock spinner TTL expiry and in-memory
+            // connector/media waiting cards take effect immediately without touching SQLite.
+            working: self.session.as_ref().is_some_and(session_chat_hook_working),
+            agent_session_id: self.agent_session_id.clone(),
+            agent_session_path: self.agent_session_path.clone(),
+            native: self.native,
+        }
+    }
+}
+
+pub(crate) type LiveStateCache = Arc<Mutex<Option<CachedLiveSession>>>;
+
+fn live_state_caches() -> &'static Mutex<HashMap<usize, Weak<Mutex<Option<CachedLiveSession>>>>> {
+    static CACHES: OnceLock<Mutex<HashMap<usize, Weak<Mutex<Option<CachedLiveSession>>>>>> =
+        OnceLock::new();
+    CACHES.get_or_init(Default::default)
+}
+
+struct LiveStateCacheDropGuard {
+    key: Arc<AtomicUsize>,
+}
+
+impl Drop for LiveStateCacheDropGuard {
+    fn drop(&mut self) {
+        let key = self.key.load(Ordering::Acquire);
+        if key != 0 {
+            if let Ok(mut map) = live_state_caches().lock() {
+                map.remove(&key);
+            }
+        }
+    }
+}
+
+/// Returns the generation-gated cache for a DB-backed `state_reader` built by this registry, or
+/// `None` for custom/test readers that read outside SQLite.
+pub(crate) fn lookup_live_state_cache(
+    reader: &crate::session_chat::SessionChatStateReader,
+) -> Option<LiveStateCache> {
+    let key = Arc::as_ptr(reader) as *const () as usize;
+    let map = live_state_caches().lock().ok()?;
+    map.get(&key)?.upgrade()
+}
+
+/// Non-blocking fast path: returns the cached live state when no `sessions` writer is active and
+/// `sessions_write_generation()` has not advanced since the last successful SQLite read, still
+/// evaluating non-DB / TTL signals.
+pub(crate) fn try_read_cached_live_state(
+    cache: &LiveStateCache,
+) -> Option<crate::session_chat::SessionChatLiveState> {
+    if crate::domain::sessions_active_writers() != 0 {
+        return None;
+    }
+    let current_gen = crate::domain::sessions_write_generation();
+    let guard = cache.lock().ok()?;
+    let cached = guard
+        .as_ref()
+        .filter(|entry| entry.write_gen == current_gen)?;
+    Some(cached.to_live_state())
+}
 
 // ---------------------------------------------------------------------------
 // Interactive prompts (upstream chat spec §8.1-§8.3): question/approval cards
@@ -206,29 +316,66 @@ pub(crate) fn sync_session_chat_follower_for_session(
     entry.fingerprint = fingerprint;
     // Authoritative snapshot/replaced frames re-read the CURRENT stored
     // interactive prompt so a card pending across subscribe/rotation is
-    // never dropped by a stale copy.
+    // never dropped by a stale copy. Gated by `domain::sessions_write_generation()`
+    // so idle 1s reconcile ticks never open SQLite or hold pooled connections.
     let state_reader: crate::session_chat::SessionChatStateReader = {
         let paths = state.paths.clone();
         let server_id = state.metadata.server_id.clone();
         let project_id = project_id.clone();
         let session_id = session_id.clone();
-        Arc::new(move || {
-            let read = || -> Option<crate::session_chat::SessionChatLiveState> {
-                let db = open_gxserver_database(&paths).ok()?;
+        let cache: LiveStateCache = Arc::new(Mutex::new(None));
+        let cache_for_reader = Arc::clone(&cache);
+        let drop_key = Arc::new(AtomicUsize::new(0));
+        let drop_guard = LiveStateCacheDropGuard {
+            key: Arc::clone(&drop_key),
+        };
+        let reader: crate::session_chat::SessionChatStateReader = Arc::new(move || {
+            let _guard = &drop_guard;
+            // Capture active-writer count BEFORE `sessions_write_generation()` so any uncommitted
+            // WAL writer bypasses both cache hits and cache admission.
+            let active_before = crate::domain::sessions_active_writers();
+            let read_gen = crate::domain::sessions_write_generation();
+            if active_before == 0 {
+                if let Ok(guard) = cache_for_reader.lock() {
+                    if let Some(cached) = guard.as_ref().filter(|entry| entry.write_gen == read_gen)
+                    {
+                        return cached.to_live_state();
+                    }
+                }
+            }
+            let fetched = open_gxserver_database(&paths).ok().and_then(|db| {
                 let repository = DomainRepository::new(&db, server_id.as_str());
-                let session = repository.get_session(&project_id, &session_id).ok()??;
-                Some(crate::session_chat::SessionChatLiveState {
-                    prompt: crate::agents::session_chat_prompt_setting(&session)
-                        .as_deref()
-                        .and_then(crate::session_chat::parse_stored_session_chat_prompt),
-                    working: session_chat_hook_working(&session),
-                    agent_session_id: read_runtime_text(&session, "agentSessionId"),
-                    agent_session_path: read_runtime_text(&session, "agentSessionPath"),
-                    native: crate::acp::session_is_acp(&session),
-                })
-            };
-            read().unwrap_or_default()
-        })
+                repository.get_session(&project_id, &session_id).ok()
+            });
+            match fetched {
+                Some(session) => {
+                    let entry = CachedLiveSession::from_session(read_gen, session);
+                    let live = entry.to_live_state();
+                    if active_before == 0
+                        && crate::domain::sessions_active_writers() == 0
+                        && crate::domain::sessions_write_generation() == read_gen
+                    {
+                        if let Ok(mut guard) = cache_for_reader.lock() {
+                            *guard = Some(entry);
+                        }
+                    }
+                    live
+                }
+                // Do not cache transient SQLite open/query errors so the next tick retries; keep
+                // returning the last known live state if one was cached earlier.
+                None => cache_for_reader
+                    .lock()
+                    .ok()
+                    .and_then(|guard| guard.as_ref().map(CachedLiveSession::to_live_state))
+                    .unwrap_or_default(),
+            }
+        });
+        let key = Arc::as_ptr(&reader) as *const () as usize;
+        drop_key.store(key, Ordering::Release);
+        if let Ok(mut map) = live_state_caches().lock() {
+            map.insert(key, Arc::downgrade(&cache));
+        }
+        reader
     };
     let agent = session_chat_display_agent_for_session(session);
     let terminal_agent = crate::session_chat_composer::session_chat_composer_agent_id(session)

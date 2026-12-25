@@ -493,7 +493,7 @@ pub(crate) fn push_owned_field(
     }
 }
 
-fn search_projects_by_id(projects: &[Value]) -> HashMap<Option<&str>, &Value> {
+pub(crate) fn search_projects_by_id(projects: &[Value]) -> HashMap<Option<&str>, &Value> {
     let mut by_id = HashMap::with_capacity(projects.len());
     for project in projects {
         by_id

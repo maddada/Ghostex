@@ -81,10 +81,23 @@ impl GhostexGpuiApp {
             && self.web_side_panel_view().is_none()
     }
 
-    /// Whether the panel covers the chat (the desktop's `view_panel_maximized`).
+    /// Whether the panel covers the chat: expanded by the user (the desktop's
+    /// `view_panel_maximized`), or with no room beside the chat (`web_side_panel_covers_chat`).
     pub(crate) fn web_side_panel_expanded(&self) -> bool {
-        self.web_side_panel()
-            .is_some_and(|panel| panel.open && panel.expanded)
+        self.web_side_panel_covers_chat()
+            || self
+                .web_side_panel()
+                .is_some_and(|panel| panel.open && panel.expanded)
+    }
+
+    /// Closes the active project's panel when it has no room beside the chat, for the chat that is
+    /// being opened. A panel that fits stays.
+    pub(crate) fn web_uncover_chat(&mut self) {
+        if self.web_side_panel_covers_chat() {
+            let panel = self.web_side_panel_mut();
+            panel.open = false;
+            panel.expanded = false;
+        }
     }
 
     /// What the panel shows changed: which chats are on screen is reported again.
@@ -390,7 +403,8 @@ impl GhostexGpuiApp {
                     }),
             )
             .child(div().flex_1().min_w(px(8.0)))
-            .child(
+            // Nothing to expand over while the panel has the chat's place already.
+            .children((!self.web_side_panel_covers_chat()).then(|| {
                 titlebar_split_button_frame(h_flex(), WORKAREA_VIEW_TAB_HEIGHT)
                     .flex_shrink_0()
                     .child(
@@ -422,8 +436,8 @@ impl GhostexGpuiApp {
                             panel.expanded = !panel.expanded;
                             cx.notify();
                         })),
-                    ),
-            )
+                    )
+            }))
             .child(
                 div()
                     .flex_shrink_0()

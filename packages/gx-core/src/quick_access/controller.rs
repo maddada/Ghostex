@@ -23,26 +23,30 @@ use super::prompts::{
     PromptsTabState, PromptsView, TagFilter, ALL_PROJECTS_VALUE, ALL_TAGS_VALUE,
     CURRENT_SESSION_VALUE, FAVORITE_TAG_ID, NO_TAG_VALUE, STASHED_PROMPT_TAG_COLORS,
 };
+use super::search::SearchState;
 use super::sessions::{
-    self, chat_match_key, sessions_query_key, visible_items, ProjectOption, SessionItem,
-    SessionScope, SessionsTabState, SESSIONS_PAGE_SIZE, SESSIONS_VISIBLE_WINDOW_MS,
+    self, sessions_query_key, visible_items, ProjectOption, SessionItem, SessionScope,
+    SessionsTabState, SESSIONS_PAGE_SIZE, SESSIONS_VISIBLE_WINDOW_MS,
     SESSION_TRANSCRIPT_SIZE_BATCH_SIZE,
 };
 use super::text::{collapse_runs, js_lower, QuickAccessClock};
 use super::wire::QuickAccessUpdate;
 use crate::sidebar_view::text::js_trim;
 
-const SESSIONS_QUERY_DEBOUNCE_MS: u64 = 200;
-
-/// The five tabs.
+/// The kinds of thing the search lists, in the footer's order. `All` searches every kind at once
+/// and lists the commands before anything is typed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum QuickAccessTab {
     #[default]
-    Commands,
-    RecentProjects,
+    All,
+    /// Chats: open and closed ones, and the messages in them.
     RecentSessions,
-    SavedPrompts,
+    RecentProjects,
     Files,
+    Inbox,
+    Commands,
+    Settings,
+    SavedPrompts,
 }
 
 impl QuickAccessTab {
@@ -53,6 +57,9 @@ impl QuickAccessTab {
             Self::RecentSessions => "recentSessions",
             Self::SavedPrompts => "savedPrompts",
             Self::Files => "files",
+            Self::All => "all",
+            Self::Inbox => "inbox",
+            Self::Settings => "settings",
         }
     }
 
@@ -63,6 +70,9 @@ impl QuickAccessTab {
             "recentSessions" => Self::RecentSessions,
             "savedPrompts" => Self::SavedPrompts,
             "files" => Self::Files,
+            "all" => Self::All,
+            "inbox" => Self::Inbox,
+            "settings" => Self::Settings,
             _ => return None,
         })
     }
@@ -105,12 +115,15 @@ pub struct QuickAccessController {
     pub(crate) query: String,
     pub(crate) query_revision: u64,
     pub(crate) selected_key: String,
+    /// The user moved to the selected row; until then it is whatever comes first.
+    pub(crate) row_chosen: bool,
     pub(crate) selection_seq: u64,
     pub(crate) machine_id: Option<String>,
     pub(crate) projects: Option<RecentProjectsData>,
     pub(crate) sessions: SessionsTabState,
     pub(crate) prompts: PromptsTabState,
     pub(crate) files: FilesTabState,
+    pub(crate) search: SearchState,
     menu_row_key: Option<String>,
     menu_prompt_key: Option<String>,
     opened_prompt_scope: Option<PromptsScope>,
@@ -143,16 +156,18 @@ impl QuickAccessController {
     pub fn new(now_ms: i64) -> Self {
         Self {
             open: false,
-            tab: QuickAccessTab::Commands,
+            tab: QuickAccessTab::All,
             query: String::new(),
             query_revision: 0,
             selected_key: String::new(),
+            row_chosen: false,
             selection_seq: 0,
             machine_id: None,
             projects: None,
             sessions: SessionsTabState::new(now_ms),
             prompts: PromptsTabState::default(),
             files: FilesTabState::default(),
+            search: SearchState::default(),
             menu_row_key: None,
             menu_prompt_key: None,
             opened_prompt_scope: None,
@@ -220,6 +235,7 @@ impl QuickAccessController {
             return effects;
         }
         let snapshot = self.snapshot(context);
+        self.request_preview(context, &mut effects);
         effects.push(QuickAccessEffect::Update(QuickAccessUpdate::Snapshot(
             Box::new(snapshot),
         )));
@@ -255,7 +271,7 @@ impl QuickAccessController {
         }
         self.sessions_request_id = Some(request_id.clone());
         self.sessions_request_append = append;
-        self.sessions_request_query_key = sessions_query_key(&self.sessions, &self.query);
+        self.sessions_request_query_key = sessions_query_key(&self.sessions);
         if append {
             self.sessions_loading_more = true;
         } else {
@@ -277,14 +293,6 @@ impl QuickAccessController {
         });
         if let Some(cursor) = cursor {
             message["cursor"] = json!(cursor);
-        }
-        let query = js_trim(&self.query);
-        if !query.is_empty() {
-            message["query"] = json!(query);
-            // CDXC:Sessions 2026-11-27: a search also matches what was said in each chat
-            // (gxserver's chat search, server/src/chat_search/); the answer's `chatMatches` and
-            // each closed row's `chatMatch` give the words under the row.
-            message["chatSearch"] = json!(true);
         }
         if !self.sessions.project_id.is_empty() {
             message["projectId"] = json!(self.sessions.project_id);
@@ -316,7 +324,7 @@ impl QuickAccessController {
         let Some(cursor) = self.sessions.cursor.clone() else {
             return;
         };
-        if self.sessions.has_filters_or_query(&self.query) {
+        if self.sessions.has_filters() {
             return;
         }
         let cutoff = self.sessions.history_anchor_ms
@@ -336,24 +344,18 @@ impl QuickAccessController {
         self.request_sessions_page(true, Some(cursor), context, effects);
     }
 
-    pub(crate) fn schedule_sessions_request(
-        &mut self,
-        immediate: bool,
-        effects: &mut Vec<QuickAccessEffect>,
-    ) {
+    /// Asks for the first page of closed chats for the filters now set, once however many of them
+    /// changed in one command.
+    pub(crate) fn schedule_sessions_request(&mut self, effects: &mut Vec<QuickAccessEffect>) {
         self.next_token += 1;
         self.sessions_timer = Some(self.next_token);
         effects.push(QuickAccessEffect::ScheduleSessionsRequest {
             token: self.next_token,
-            delay_ms: if immediate {
-                0
-            } else {
-                SESSIONS_QUERY_DEBOUNCE_MS
-            },
+            delay_ms: 0,
         });
     }
 
-    /// The debounced sessions request is due.
+    /// The sessions request is due.
     pub fn sessions_timer_fired(
         &mut self,
         token: u64,
@@ -377,11 +379,11 @@ impl QuickAccessController {
         context: &QuickAccessContext<'_>,
         effects: &mut Vec<QuickAccessEffect>,
     ) {
-        if self.tab != QuickAccessTab::RecentSessions {
+        if self.tab != QuickAccessTab::RecentSessions || !js_trim(&self.query).is_empty() {
             return;
         }
         let mut targets: Vec<Value> = Vec::new();
-        for item in visible_items(&self.sessions, &self.query, context.data) {
+        for item in visible_items(&self.sessions, context.data) {
             if self.requested_file_size_keys.contains(item.key()) {
                 continue;
             }
@@ -480,8 +482,16 @@ impl QuickAccessController {
         effects: &mut Vec<QuickAccessEffect>,
     ) {
         match self.tab {
+            QuickAccessTab::All => {
+                self.request_names(context, effects);
+                self.request_recent_projects(effects);
+                self.request_prompt_list(context.clock, effects);
+            }
             QuickAccessTab::RecentProjects => self.request_recent_projects(effects),
-            QuickAccessTab::RecentSessions => self.schedule_sessions_request(true, effects),
+            QuickAccessTab::RecentSessions => {
+                self.request_names(context, effects);
+                self.schedule_sessions_request(effects);
+            }
             QuickAccessTab::SavedPrompts => {
                 self.request_prompt_list(context.clock, effects);
                 if self.prompts.view != PromptsView::Saved {
@@ -489,8 +499,63 @@ impl QuickAccessController {
                     self.request_prompt_history(view, context.clock, effects);
                 }
             }
-            QuickAccessTab::Files => self.request_project_files(context, effects),
-            QuickAccessTab::Commands => {}
+            QuickAccessTab::Files => {}
+            QuickAccessTab::Commands | QuickAccessTab::Inbox => {
+                self.request_names(context, effects)
+            }
+            QuickAccessTab::Settings => {}
+        }
+        self.request_matches(context, effects);
+    }
+
+    /// Asks for what the typed words match beyond the names held here: messages and files.
+    fn request_matches(
+        &mut self,
+        context: &QuickAccessContext<'_>,
+        effects: &mut Vec<QuickAccessEffect>,
+    ) {
+        self.request_messages(context, effects);
+        if self.shows_files() {
+            self.request_project_files(context, effects);
+        }
+    }
+
+    /// The Chats kind as it opens: the filters the opener names, everything else fresh.
+    fn open_chats(&mut self, command: &Value, clock: &dyn QuickAccessClock) {
+        self.sessions = SessionsTabState::new(clock.now_ms());
+        self.sessions.project_id = command["projectId"].as_str().unwrap_or("").to_string();
+        self.sessions.project_copies =
+            sessions::project_copies_from_value(&command["projectCopies"]);
+        self.sessions.scope = command["scope"]
+            .as_str()
+            .map(SessionScope::parse)
+            .unwrap_or_default();
+        self.external_refresh_pending = self.sessions.scope == SessionScope::External;
+        self.requested_file_size_keys.clear();
+    }
+
+    /// CDXC:SavedPrompts 2026-09-11 (ported) WHY:
+    /// The saved library is retained across closes so reopening paints it before the refresh lands; everything else about the kind resets.
+    fn open_prompts(&mut self, command: &Value, data: &QuickAccessData) {
+        let kept_prompts = self.prompts.prompts.take();
+        let kept_tags = std::mem::take(&mut self.prompts.tags);
+        self.prompts = PromptsTabState {
+            prompts: kept_prompts,
+            tags: kept_tags,
+            ..PromptsTabState::default()
+        };
+        self.prompt_request_ids.recovered = None;
+        self.prompt_request_ids.sent = None;
+        let scope = PromptsScope::parse(command["promptScope"].as_str());
+        self.opened_prompt_scope = scope;
+        apply_launcher_context(
+            &mut self.prompts,
+            command["promptProjectId"].as_str().map(str::to_string),
+            command["promptSessionId"].as_str().map(str::to_string),
+            scope,
+        );
+        if scope.is_none() {
+            prompts::open_on_session(&mut self.prompts, data);
         }
     }
 
@@ -507,7 +572,7 @@ impl QuickAccessController {
         if self.sessions.scope == SessionScope::External {
             self.external_refresh_pending = true;
         }
-        self.schedule_sessions_request(true, effects);
+        self.schedule_sessions_request(effects);
     }
 
     fn new_composer(&self, anchor: String, prompt_id: Option<String>) -> Composer {
@@ -542,54 +607,18 @@ impl QuickAccessController {
                 self.query = command["query"].as_str().unwrap_or("").to_string();
                 self.query_revision += 1;
                 self.selected_key.clear();
-                match tab {
-                    QuickAccessTab::RecentProjects => {
-                        self.machine_id = command["machineId"].as_str().map(str::to_string);
-                        self.projects = None;
-                    }
-                    QuickAccessTab::RecentSessions => {
-                        self.sessions = SessionsTabState::new(context.clock.now_ms());
-                        self.sessions.project_id =
-                            command["projectId"].as_str().unwrap_or("").to_string();
-                        self.sessions.project_copies =
-                            sessions::project_copies_from_value(&command["projectCopies"]);
-                        self.sessions.scope = command["scope"]
-                            .as_str()
-                            .map(SessionScope::parse)
-                            .unwrap_or_default();
-                        self.external_refresh_pending =
-                            self.sessions.scope == SessionScope::External;
-                        self.requested_file_size_keys.clear();
-                    }
-                    QuickAccessTab::SavedPrompts => {
-                        /*
-                        CDXC:SavedPrompts 2026-09-11 (ported) WHY:
-                        The saved library is retained across closes so reopening paints it before the
-                        refresh lands; everything else about the tab resets.
-                        */
-                        let kept_prompts = self.prompts.prompts.take();
-                        let kept_tags = std::mem::take(&mut self.prompts.tags);
-                        self.prompts = PromptsTabState {
-                            prompts: kept_prompts,
-                            tags: kept_tags,
-                            ..PromptsTabState::default()
-                        };
-                        self.prompt_request_ids.recovered = None;
-                        self.prompt_request_ids.sent = None;
-                        let scope = PromptsScope::parse(command["promptScope"].as_str());
-                        self.opened_prompt_scope = scope;
-                        apply_launcher_context(
-                            &mut self.prompts,
-                            command["promptProjectId"].as_str().map(str::to_string),
-                            command["promptSessionId"].as_str().map(str::to_string),
-                            scope,
-                        );
-                        if scope.is_none() {
-                            prompts::open_on_session(&mut self.prompts, context.data);
-                        }
-                    }
-                    QuickAccessTab::Files => self.files = FilesTabState::default(),
-                    QuickAccessTab::Commands => {}
+                self.row_chosen = false;
+                self.search.opened();
+                self.files = FilesTabState::default();
+                self.machine_id = None;
+                // The other kinds are one Tab away, so each opens as fresh as the first.
+                self.open_chats(command, context.clock);
+                self.open_prompts(command, context.data);
+                if tab == QuickAccessTab::RecentProjects {
+                    self.machine_id = command["machineId"].as_str().map(str::to_string);
+                }
+                if tab == QuickAccessTab::RecentProjects || self.projects_of_another_computer() {
+                    self.projects = None;
                 }
                 self.refresh_tab_data(context, &mut effects);
             }
@@ -611,9 +640,9 @@ impl QuickAccessController {
                 if self.tab != tab {
                     self.armed_command = None;
                     self.tab = tab;
-                    self.query.clear();
-                    self.query_revision += 1;
                     self.selected_key.clear();
+                    self.row_chosen = false;
+                    self.search.release_order();
                     self.refresh_tab_data(context, &mut effects);
                 }
             }
@@ -624,14 +653,21 @@ impl QuickAccessController {
                 }
                 self.query = query;
                 self.selected_key.clear();
-                if self.tab == QuickAccessTab::RecentSessions {
-                    self.schedule_sessions_request(false, &mut effects);
-                } else if self.tab == QuickAccessTab::Files {
-                    self.request_project_files(context, &mut effects);
+                self.row_chosen = false;
+                self.search.release_order();
+                if self.tab == QuickAccessTab::All {
+                    if let Some(rest) = self.query.strip_prefix('>') {
+                        self.query = rest.trim_start().to_string();
+                        self.query_revision += 1;
+                        self.tab = QuickAccessTab::Commands;
+                        self.refresh_tab_data(context, &mut effects);
+                    }
                 }
+                self.request_matches(context, &mut effects);
             }
             "select" => {
                 self.selected_key = str_field("key");
+                self.row_chosen = true;
                 if self
                     .armed_command
                     .as_ref()
@@ -640,11 +676,16 @@ impl QuickAccessController {
                     self.armed_command = None;
                 }
                 self.selection_seq = command["seq"].as_u64().unwrap_or(0);
+                if !js_trim(&self.query).is_empty() {
+                    self.search.hold_order();
+                }
             }
             "activate" => {
                 let key = str_field("key");
-                self.activate_row(&key, context, &mut effects);
+                let keep_open = command["keepOpen"] == Value::Bool(true);
+                self.activate_row(&key, keep_open, context, &mut effects);
             }
+            "preview" => self.search.preview.on = !self.search.preview.on,
             "secondary" => {
                 self.menu_prompt_key = None;
                 let key = str_field("key");
@@ -692,6 +733,7 @@ impl QuickAccessController {
                 }
             }
             "scope" => {
+                self.search.release_order();
                 let value = str_field("value");
                 if value == "cycle" {
                     self.cycle_sessions_scope(&mut effects);
@@ -700,7 +742,7 @@ impl QuickAccessController {
                     if self.sessions.scope == SessionScope::External {
                         self.external_refresh_pending = true;
                     }
-                    self.schedule_sessions_request(true, &mut effects);
+                    self.schedule_sessions_request(&mut effects);
                 }
             }
             "view" => {
@@ -724,10 +766,11 @@ impl QuickAccessController {
             "project" => {
                 let value = str_field("value");
                 if self.tab == QuickAccessTab::RecentSessions {
+                    self.search.release_order();
                     self.sessions.project_id = value;
                     self.sessions.project_copies.clear();
                     self.sessions.unreachable_machine_ids.clear();
-                    self.schedule_sessions_request(true, &mut effects);
+                    self.schedule_sessions_request(&mut effects);
                 } else if self.tab == QuickAccessTab::SavedPrompts {
                     if value == ALL_PROJECTS_VALUE {
                         self.prompts.scope = PromptsScope::All;
@@ -743,6 +786,7 @@ impl QuickAccessController {
             "tagFilter" => {
                 let value = str_field("value");
                 if self.tab == QuickAccessTab::RecentSessions {
+                    self.search.release_order();
                     if let Some(index) = self
                         .sessions
                         .tag_filters
@@ -753,7 +797,7 @@ impl QuickAccessController {
                     } else {
                         self.sessions.tag_filters.push(value);
                     }
-                    self.schedule_sessions_request(true, &mut effects);
+                    self.schedule_sessions_request(&mut effects);
                 } else if self.tab == QuickAccessTab::SavedPrompts {
                     if value == "tag:new" {
                         self.prompts.composer =
@@ -770,8 +814,8 @@ impl QuickAccessController {
                 }
             }
             "loadMore" => {
-                if self.tab == QuickAccessTab::RecentSessions {
-                    if !self.sessions.has_filters_or_query(&self.query) {
+                if self.tab == QuickAccessTab::RecentSessions && js_trim(&self.query).is_empty() {
+                    if !self.sessions.has_filters() {
                         self.sessions.history_window_count += 1;
                     } else if let Some(cursor) = self.sessions.cursor.clone() {
                         if !self.sessions_loading_more {
@@ -889,23 +933,13 @@ impl QuickAccessController {
                     }));
                 } else {
                     self.sessions.unreachable_machine_ids.clear();
-                    self.sessions.chat_matches.clear();
                     self.sessions.remote_sessions = Some(page);
                     self.sessions.resolved_query_key =
                         Some(self.sessions_request_query_key.clone());
-                    let default_key = sessions_query_key(&SessionsTabState::new(0), "");
+                    let default_key = sessions_query_key(&SessionsTabState::new(0));
                     if self.sessions_request_query_key == default_key {
                         self.sessions.history_anchor_ms = context.clock.now_ms();
                         self.sessions.history_window_count = 1;
-                    }
-                }
-                for found in message["chatMatches"].as_array().into_iter().flatten() {
-                    if let (Some(project_id), Some(session_id)) =
-                        (found["projectId"].as_str(), found["sessionId"].as_str())
-                    {
-                        self.sessions
-                            .chat_matches
-                            .insert(chat_match_key(project_id, session_id), found.clone());
                     }
                 }
                 self.sessions.unreachable_machine_ids.extend(
@@ -950,7 +984,22 @@ impl QuickAccessController {
                 }
             }
             "projectFilesResult" => {
-                if !self.receive_project_files(message) {
+                if !self.receive_project_files(message, context, &mut effects) {
+                    return effects;
+                }
+            }
+            "searchNamesResult" => {
+                if !self.receive_names(message) {
+                    return effects;
+                }
+            }
+            "chatSearchResult" => {
+                if !self.receive_messages(message, context, &mut effects) {
+                    return effects;
+                }
+            }
+            "chatPreviewResult" => {
+                if !self.receive_preview(message, context, &mut effects) {
                     return effects;
                 }
             }
@@ -1175,7 +1224,14 @@ impl QuickAccessController {
     }
 
     pub(crate) fn sessions_tab_empty_copy(&self) -> String {
-        sessions::empty_copy(&self.sessions, &self.query)
+        sessions::empty_copy(&self.sessions)
+    }
+
+    /// Whether the projects held are not this computer's.
+    fn projects_of_another_computer(&self) -> bool {
+        self.projects
+            .as_ref()
+            .is_some_and(|projects| projects.machine_id.is_some())
     }
 }
 

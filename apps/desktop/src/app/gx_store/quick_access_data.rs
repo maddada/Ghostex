@@ -1,5 +1,5 @@
 //! What Quick Access reads from the store: every machine's groups and sessions, the HUD, the Action
-//! run states and the custom tag catalogs.
+//! run states, the custom tag catalogs, the connected computers and the Inbox.
 //!
 //! CDXC:AppModal 2026-09-25 WHY:
 //! The runtime's Quick Access read the zustand `sidebarStore`, which the runtime's publish filled
@@ -9,9 +9,9 @@
 //! composes into `runtime_facts`, where every reader takes it.
 
 use ghostex_gx_core::{
-    ChangeSummary, HotkeyPlatformWire, MachineId, QuickAccessData, QuickAccessOpenTarget,
-    QuickAccessRunState, QuickAccessStoreGroup, SidebarViewModel, project_sidebar_icon_data_url,
-    quick_access_store_groups,
+    ChangeSummary, HotkeyPlatformWire, MachineId, QuickAccessData, QuickAccessInboxItem,
+    QuickAccessMachine, QuickAccessOpenTarget, QuickAccessRunState, QuickAccessStoreGroup,
+    SidebarViewModel, project_sidebar_icon_data_url, quick_access_store_groups,
 };
 use serde_json::Value;
 
@@ -165,6 +165,8 @@ impl GhostexGpuiApp {
             ),
             #[cfg(ghostex_web)]
             built_in_browser_missing: false,
+            machines: self.quick_access_machines(),
+            inbox: self.quick_access_inbox(),
         }
     }
 
@@ -196,6 +198,29 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// The letter or icon chosen for a project when `picture` is the picture gxserver stored of it
+    /// (server/src/project_icon/chosen.rs `draw_into`), for a place that was handed only the
+    /// picture. That picture has a tile of its own, so on the glass it would be a square in a square.
+    pub(crate) fn gx_store_tile_of_picture(
+        &self,
+        picture: &str,
+    ) -> Option<ghostex_gx_protocol::ProjectIconTile> {
+        self.gx_store
+            .core
+            .presentation()
+            .machines()
+            .flat_map(|(_, machine)| machine.domain_projects())
+            .find_map(|(_, project)| {
+                let chosen = project.get("identityIcon")?;
+                if chosen["iconDataUrl"].as_str() != Some(picture) {
+                    return None;
+                }
+                let mut tile = ghostex_gx_protocol::ProjectIconTile::read(chosen)?;
+                tile.letter = Some(tile.letter_for(project["name"].as_str().unwrap_or_default()));
+                Some(tile)
+            })
+    }
+
     /// Draws a chosen letter or icon on the glass itself, where a row has the stored picture of it.
     pub(crate) fn gx_store_draw_chosen_tiles(&self, snapshot: &mut QuickAccessSnapshot) {
         for row in snapshot.groups.iter_mut().flat_map(|group| &mut group.rows) {
@@ -213,5 +238,56 @@ impl GhostexGpuiApp {
                 *icon = QuickAccessIcon::Tile { tile };
             }
         }
+    }
+
+    fn quick_access_machines(&self) -> Vec<QuickAccessMachine> {
+        self.gx_store_inbox_machines()
+            .into_iter()
+            .filter_map(|(machine, name, online)| {
+                Some(QuickAccessMachine {
+                    id: machine.remote_id()?.to_string(),
+                    name,
+                    online,
+                })
+            })
+            .collect()
+    }
+
+    /// Everything open in the Inbox, as its page lists it.
+    fn quick_access_inbox(&self) -> Vec<QuickAccessInboxItem> {
+        let list = self.gx_store.inbox.list();
+        let mut items = Vec::new();
+        for project in list.shown() {
+            for row in project.rows() {
+                let text = |value: &Value| value.as_str().unwrap_or_default().trim().to_string();
+                let title = text(&row["title"]);
+                if title.is_empty() {
+                    continue;
+                }
+                let detail = [
+                    project.name.as_str(),
+                    project.computer.as_deref().unwrap_or_default(),
+                    row["chat"].as_str().unwrap_or_default(),
+                ]
+                .into_iter()
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join(" · ");
+                items.push(QuickAccessInboxItem {
+                    id: crate::app::quick_access::open_found::inbox_row_id(&project.machine, row),
+                    title,
+                    detail,
+                    icon: crate::app::native_inbox::row_icon(row).to_string(),
+                    at: row["at"].as_i64().unwrap_or(0),
+                    waiting: row["finished"] != true && row["kind"] != "savedAnswer",
+                    page_id: row["page"]["url"]
+                        .as_str()
+                        .and_then(|url| url.trim_end_matches('/').rsplit('/').next())
+                        .unwrap_or_default()
+                        .to_string(),
+                });
+            }
+        }
+        items
     }
 }

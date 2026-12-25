@@ -79,6 +79,21 @@ pub(crate) use platform::{
     zmx_daemon_pid as linux_zmx_daemon_pid,
 };
 
+/// Runs `f` with periodic Linux `/proc` process-tree reads (`linux_process_tree_rows`) permitted
+/// to reuse the shared short-TTL snapshot (`proc_snapshot_linux::snapshot_cached`). All other
+/// callers of `linux_process_tree_rows` stay strictly fresh. No-op on non-Linux Unix.
+#[cfg(unix)]
+pub(crate) fn with_cached_process_tree<R>(f: impl FnOnce() -> R) -> R {
+    #[cfg(target_os = "linux")]
+    {
+        platform::with_cached_process_tree(f)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        f()
+    }
+}
+
 #[cfg(windows)]
 pub(crate) use platform::wmx_daemon_pid as windows_wmx_daemon_pid;
 
@@ -89,7 +104,7 @@ pub(crate) fn process_tree_rows_below(roots: &[i64]) -> Vec<ProcessRow> {
     #[cfg(target_os = "macos")]
     return crate::zmx::process_table_macos::process_tree_rows(roots);
     #[cfg(not(target_os = "macos"))]
-    return platform::process_tree_rows(roots);
+    return platform::process_tree_rows_fresh(roots);
 }
 
 /// The most rows `process_tree_rows_below` gives: a reply this long may have been cut short, so a
@@ -151,9 +166,260 @@ mod platform {
     }
 }
 
-/// Linux reads `/proc` directly: a short `stat` line for every process, argv only for the
-/// processes named `zmx` and the ones below the session's daemon.
-#[cfg(all(unix, not(target_os = "macos")))]
+/// Linux reads `/proc` through the shared short-TTL snapshot (`proc_snapshot_linux`) for periodic
+/// identity scans and takes a fresh snapshot (also updating the shared cache) for liveness/exit
+/// checks; argv is read lazily only for `zmx`/`acp-host` processes and trees below session roots.
+#[cfg(target_os = "linux")]
+mod platform {
+    use super::*;
+    use crate::proc_snapshot_linux::{self, ProcSnapshot};
+    use std::cell::Cell;
+    use std::collections::{HashMap, HashSet, VecDeque};
+
+    thread_local! {
+        /// Scoped opt-in depth for periodic cached identity probes (`probe_cache.rs`) so
+        /// `process_tree_rows` stays strictly fresh for all direct/authoritative callers
+        /// (`read_zmx_session_process_identities`, `read_proven_zmx_session_process_identity`,
+        /// `foreground_commands`) while allowing `probe_cache.rs` to share the short-TTL `/proc`
+        /// snapshot without touching `provider.rs`.
+        static ALLOW_CACHED_PROCESS_TREE_DEPTH: Cell<usize> = const { Cell::new(0) };
+    }
+
+    struct CachedProcessTreeGuard;
+
+    impl Drop for CachedProcessTreeGuard {
+        fn drop(&mut self) {
+            ALLOW_CACHED_PROCESS_TREE_DEPTH.with(|depth| {
+                depth.set(depth.get().saturating_sub(1));
+            });
+        }
+    }
+
+    pub(super) fn with_cached_process_tree<R>(f: impl FnOnce() -> R) -> R {
+        ALLOW_CACHED_PROCESS_TREE_DEPTH.with(|depth| {
+            depth.set(depth.get().saturating_add(1));
+        });
+        let _guard = CachedProcessTreeGuard;
+        f()
+    }
+
+    pub(crate) fn zmx_daemon_pid(zmx_name: &str) -> Result<Option<i64>, ()> {
+        let snapshot = proc_snapshot_linux::snapshot_fresh().ok_or(())?;
+        Ok(find_zmx_daemon_pid(&snapshot, zmx_name))
+    }
+
+    fn find_zmx_daemon_pid(snapshot: &ProcSnapshot, zmx_name: &str) -> Option<i64> {
+        snapshot
+            .entries()
+            .values()
+            .filter(|entry| {
+                entry.stat.name == "zmx" && !matches!(entry.stat.state, 'Z' | 'X' | 'x')
+            })
+            .find_map(|entry| {
+                let command = snapshot.command_line_sanitized(entry.pid)?;
+                (crate::zmx::process_identity::zmx_daemon_session_name(&command)? == zmx_name)
+                    .then_some(i64::from(entry.pid))
+            })
+    }
+
+    pub(crate) fn acp_host_pid_for_session(
+        session_ref: &str,
+        zmx_name: &str,
+    ) -> Result<Option<u32>, ()> {
+        let snapshot = proc_snapshot_linux::snapshot_fresh().ok_or(())?;
+        Ok(snapshot
+            .entries()
+            .values()
+            .filter(|entry| {
+                !matches!(entry.stat.state, 'Z' | 'X' | 'x')
+                    && (entry.stat.name.starts_with("ghostex")
+                        || entry.stat.name.starts_with("gxserver"))
+            })
+            .find_map(|entry| {
+                let command = snapshot.command_line_sanitized(entry.pid)?;
+                if !crate::acp::is_acp_host_command(&command) {
+                    return None;
+                }
+                let matches_ref = environ_value(entry.pid, "GHOSTEX_GLOBAL_SESSION_REF")
+                    .is_some_and(|val| val.trim() == session_ref);
+                let matches_zmx = environ_value(entry.pid, "GHOSTEX_SESSION_ID")
+                    .is_some_and(|val| val.trim() == zmx_name);
+                (matches_ref || matches_zmx).then_some(entry.pid)
+            }))
+    }
+
+    fn environ_value(pid: u32, name: &str) -> Option<String> {
+        let bytes = std::fs::read(format!("/proc/{pid}/environ")).ok()?;
+        let prefix = format!("{name}=");
+        bytes
+            .split(|byte| *byte == 0)
+            .find_map(|entry| entry.strip_prefix(prefix.as_bytes()))
+            .map(|value| String::from_utf8_lossy(value).into_owned())
+    }
+
+    pub(super) fn read(zmx_name: &str) -> Result<Option<SessionTree>, ()> {
+        let snapshot = proc_snapshot_linux::snapshot_fresh().ok_or(())?;
+        let Some(root) = find_zmx_daemon_pid(&snapshot, zmx_name) else {
+            return Ok(None);
+        };
+        Ok(Some(SessionTree {
+            root,
+            processes: walk(&snapshot, &[root]),
+        }))
+    }
+
+    /// Every process at or below `root_pids`, roots included, as `ps -axo pid,ppid,tty,command`
+    /// rows. Always takes a fresh `/proc` snapshot unless invoked inside
+    /// [`with_cached_process_tree`] (used only by periodic `probe_cache.rs` probes).
+    ///
+    /// CDXC:SessionIdentity 2026-11-16 WHY:
+    /// Linux built the identity scan from `ps -axo pid=,ppid=,tty=,command=` over the whole
+    /// machine, capped at 1 MiB. With about 60 sessions open each daemon's startup script in its
+    /// command line passes the cap, so the scan failed, and with it the wait for the new login
+    /// after an account switch (GitHub #630). Only the session roots' trees are read now, from
+    /// `/proc`, the way macOS reads them (process_table_macos.rs).
+    pub(crate) fn process_tree_rows(root_pids: &[i64]) -> Vec<ProcessRow> {
+        let use_cached = ALLOW_CACHED_PROCESS_TREE_DEPTH.with(|depth| depth.get() > 0);
+        if use_cached {
+            process_tree_rows_cached(root_pids)
+        } else {
+            process_tree_rows_fresh(root_pids)
+        }
+    }
+
+    /// Periodic cached variant using the shared short-TTL `/proc` snapshot, falling back to a
+    /// fresh snapshot if any requested `root_pid` is missing (e.g. a newly started daemon).
+    pub(super) fn process_tree_rows_cached(root_pids: &[i64]) -> Vec<ProcessRow> {
+        let Some(mut snapshot) = proc_snapshot_linux::snapshot_cached() else {
+            return Vec::new();
+        };
+        let missing_root = root_pids.iter().any(|pid| {
+            u32::try_from(*pid)
+                .ok()
+                .filter(|pid| *pid > 0)
+                .is_some_and(|pid| !snapshot.entries().contains_key(&pid))
+        });
+        if missing_root {
+            if let Some(fresh) = proc_snapshot_linux::snapshot_fresh() {
+                snapshot = fresh;
+            }
+        }
+        walk_rows(&snapshot, root_pids)
+    }
+
+    /// Fresh variant for callers that must observe live process state (`process_tree_rows_below`,
+    /// direct `read_zmx_session_process_identities`, `foreground_commands`).
+    pub(super) fn process_tree_rows_fresh(root_pids: &[i64]) -> Vec<ProcessRow> {
+        let Some(snapshot) = proc_snapshot_linux::snapshot_fresh() else {
+            return Vec::new();
+        };
+        walk_rows(&snapshot, root_pids)
+    }
+
+    fn walk_rows(snapshot: &ProcSnapshot, root_pids: &[i64]) -> Vec<ProcessRow> {
+        walk(snapshot, root_pids)
+            .into_iter()
+            .map(|process| {
+                ProcessRow::new(process.pid, process.ppid, process.terminal, process.command)
+            })
+            .collect()
+    }
+
+    /// The processes at and below `roots`, argv read only for those.
+    fn walk(snapshot: &ProcSnapshot, roots: &[i64]) -> Vec<SessionProcess> {
+        let entries = snapshot.entries();
+        let mut children = HashMap::<i64, Vec<i64>>::new();
+        for entry in entries.values() {
+            children
+                .entry(entry.stat.ppid)
+                .or_default()
+                .push(i64::from(entry.pid));
+        }
+        let mut processes = Vec::new();
+        let mut seen = HashSet::new();
+        let mut queue = roots
+            .iter()
+            .copied()
+            .filter(|pid| *pid > 0)
+            .collect::<VecDeque<_>>();
+        while let Some(pid) = queue.pop_front() {
+            if processes.len() >= MAX_TREE_PROCESSES || !seen.insert(pid) {
+                continue;
+            }
+            let Some(pid_u32) = u32::try_from(pid).ok() else {
+                continue;
+            };
+            let Some(entry) = entries.get(&pid_u32) else {
+                continue;
+            };
+            let stat = &entry.stat;
+            processes.push(SessionProcess {
+                pid,
+                ppid: stat.ppid,
+                group: if stat.foreground_group > 0 {
+                    stat.group
+                } else {
+                    0
+                },
+                foreground_group: stat.foreground_group.max(0),
+                terminal: terminal_name(stat.terminal_device),
+                command: snapshot
+                    .command_line_sanitized(pid_u32)
+                    .unwrap_or_else(|| format!("({})", stat.name)),
+            });
+            if let Some(kids) = children.get(&pid) {
+                queue.extend(kids.iter().copied());
+            }
+        }
+        processes
+    }
+
+    /// The terminal `tty_nr` names, as `ps -o tty` prints it: `pts/N` for a pseudo-terminal
+    /// (majors 136 to 143), `ttyN` for a console.
+    fn terminal_name(device: i64) -> Option<String> {
+        if device <= 0 {
+            return None;
+        }
+        let major = (device >> 8) & 0xfff;
+        let minor = (device & 0xff) | ((device >> 12) & 0xfff00);
+        match major {
+            136..=143 => Some(format!("pts/{}", (major - 136) * 256 + minor)),
+            4 if minor < 64 => Some(format!("tty{minor}")),
+            _ => None,
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn stat_reads_a_name_with_spaces_and_the_terminal_fields() {
+            let stat = proc_snapshot_linux::parse_proc_stat(
+                "4242 (tmux: server) S 1 4242 4242 34817 4300 4194560 0",
+            )
+            .unwrap();
+            assert_eq!(stat.name, "tmux: server");
+            assert_eq!(stat.ppid, 1);
+            assert_eq!(stat.group, 4242);
+            assert_eq!(
+                terminal_name(stat.terminal_device).as_deref(),
+                Some("pts/1")
+            );
+            assert_eq!(stat.foreground_group, 4300);
+        }
+
+        #[test]
+        fn this_process_tree_is_read_from_proc() {
+            let me = std::process::id();
+            assert!(proc_snapshot_linux::read_proc_stat(me).is_some());
+            assert!(proc_snapshot_linux::read_command_line_sanitized(me).is_some());
+        }
+    }
+}
+
+/// Non-Linux, non-macOS Unix fallback reading `/proc` directly.
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "linux"))))]
 mod platform {
     use super::*;
     use std::collections::{HashMap, HashSet, VecDeque};
@@ -231,15 +497,6 @@ mod platform {
         }))
     }
 
-    /// Every process at or below `root_pids`, roots included, as `ps -axo pid,ppid,tty,command`
-    /// rows, for the session identity scan (provider.rs).
-    ///
-    /// CDXC:SessionIdentity 2026-11-16 WHY:
-    /// Linux built the identity scan from `ps -axo pid=,ppid=,tty=,command=` over the whole
-    /// machine, capped at 1 MiB. With about 60 sessions open each daemon's startup script in its
-    /// command line passes the cap, so the scan failed, and with it the wait for the new login
-    /// after an account switch (GitHub #630). Only the session roots' trees are read now, from
-    /// `/proc`, the way macOS reads them (process_table_macos.rs).
     pub(crate) fn process_tree_rows(root_pids: &[i64]) -> Vec<ProcessRow> {
         let Some(stats) = all_stats() else {
             return Vec::new();
@@ -250,6 +507,10 @@ mod platform {
                 ProcessRow::new(process.pid, process.ppid, process.terminal, process.command)
             })
             .collect()
+    }
+
+    pub(super) fn process_tree_rows_fresh(root_pids: &[i64]) -> Vec<ProcessRow> {
+        process_tree_rows(root_pids)
     }
 
     fn all_stats() -> Option<HashMap<i64, Stat>> {
@@ -269,7 +530,6 @@ mod platform {
         Some(stats)
     }
 
-    /// The processes at and below `roots`, argv read only for those.
     fn walk(stats: &HashMap<i64, Stat>, roots: &[i64]) -> Vec<SessionProcess> {
         let mut children = HashMap::<i64, Vec<i64>>::new();
         for (pid, stat) in stats {
@@ -308,8 +568,6 @@ mod platform {
         processes
     }
 
-    /// `/proc/<pid>/stat`: the name in parentheses (it may hold spaces), then state(3) ppid(4)
-    /// pgrp(5) session(6) tty_nr(7) tpgid(8).
     fn stat(pid: i64) -> Option<Stat> {
         let text = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
         parse_stat(&text)
@@ -335,8 +593,6 @@ mod platform {
         })
     }
 
-    /// argv joined by spaces, as `ps -o command` prints it; `None` for a kernel thread or a process
-    /// that is gone.
     fn command_line(pid: i64) -> Option<String> {
         let bytes = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
         let text = bytes
@@ -348,8 +604,6 @@ mod platform {
         (!text.is_empty()).then(|| text.replace(['\n', '\r', '\t'], " "))
     }
 
-    /// The terminal `tty_nr` names, as `ps -o tty` prints it: `pts/N` for a pseudo-terminal
-    /// (majors 136 to 143), `ttyN` for a console.
     fn terminal_name(device: i64) -> Option<String> {
         if device <= 0 {
             return None;
@@ -360,32 +614,6 @@ mod platform {
             136..=143 => Some(format!("pts/{}", (major - 136) * 256 + minor)),
             4 if minor < 64 => Some(format!("tty{minor}")),
             _ => None,
-        }
-    }
-
-    #[cfg(test)]
-    mod tests {
-        use super::*;
-
-        #[test]
-        fn stat_reads_a_name_with_spaces_and_the_terminal_fields() {
-            let stat =
-                parse_stat("4242 (tmux: server) S 1 4242 4242 34817 4300 4194560 0").unwrap();
-            assert_eq!(stat.name, "tmux: server");
-            assert_eq!(stat.ppid, 1);
-            assert_eq!(stat.group, 4242);
-            assert_eq!(
-                terminal_name(stat.terminal_device).as_deref(),
-                Some("pts/1")
-            );
-            assert_eq!(stat.foreground_group, 4300);
-        }
-
-        #[test]
-        fn this_process_tree_is_read_from_proc() {
-            let me = i64::from(std::process::id());
-            assert!(stat(me).is_some());
-            assert!(command_line(me).is_some());
         }
     }
 }

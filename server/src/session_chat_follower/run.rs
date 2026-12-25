@@ -25,10 +25,10 @@ pub async fn run_session_chat_follower(
     heartbeat: Arc<SessionChatFollowerHeartbeat>,
     emit: SessionChatFrameEmitter,
 ) {
-    let read_live_state = || match config.state_reader.as_ref() {
-        Some(reader) => reader(),
-        None => SessionChatLiveState::default(),
-    };
+    let cached_live = config
+        .state_reader
+        .as_ref()
+        .and_then(lookup_live_state_cache);
     // Cached detection only: frames must never pay for a process spawn. Carries
     // BOTH the model/effort pills and the terminal-state notice.
     let read_cached_detection = || {
@@ -187,7 +187,8 @@ pub async fn run_session_chat_follower(
     loop {
         heartbeat.stamp();
         if want_snapshot {
-            let live = crate::server::blocking_section(&read_live_state).await;
+            let live =
+                read_follower_live_state(config.state_reader.as_ref(), cached_live.as_ref()).await;
             if live.agent_session_id.is_some() && live.agent_session_id != identity.agent_session_id
             {
                 // CDXC:SessionChat 2026-09-07 WHY:
@@ -247,7 +248,13 @@ pub async fn run_session_chat_follower(
                     last_identity_probe = Some(std::time::Instant::now());
                     let _ =
                         tokio::task::spawn_blocking(move || (hooks.probe_live_identity)()).await;
-                    identity.adopt(crate::server::blocking_section(&read_live_state).await);
+                    identity.adopt(
+                        read_follower_live_state(
+                            config.state_reader.as_ref(),
+                            cached_live.as_ref(),
+                        )
+                        .await,
+                    );
                 }
             }
             let current_identity_key = (
@@ -311,7 +318,9 @@ pub async fn run_session_chat_follower(
                 changed. The first pass keeps reading the cache — the
                 subscribe's own seed probe just captured at t=0.
                 */
-                let live = crate::server::blocking_section(&read_live_state).await;
+                let live =
+                    read_follower_live_state(config.state_reader.as_ref(), cached_live.as_ref())
+                        .await;
                 if live.working && !last_unresolved_working {
                     next_transcript_resolve_at = None;
                     resolve_delay = INITIAL_RESOLVE_POLL;
@@ -494,7 +503,9 @@ pub async fn run_session_chat_follower(
                 }
                 // A stale hook identity is the usual reason the path never
                 // appears: re-read the session's current identity each poll.
-                let next_live = crate::server::blocking_section(&read_live_state).await;
+                let next_live =
+                    read_follower_live_state(config.state_reader.as_ref(), cached_live.as_ref())
+                        .await;
                 if next_live.working && !last_unresolved_working {
                     next_transcript_resolve_at = None;
                     resolve_delay = INITIAL_RESOLVE_POLL;
@@ -533,8 +544,10 @@ pub async fn run_session_chat_follower(
             return;
         };
         file_state = returned_state;
-        // One live-state read per reconcile: it opens the domain database.
-        let live = crate::server::blocking_section(&read_live_state).await;
+        // One live-state read per reconcile: skips SQLite and `blocking_section` while
+        // `domain::sessions_write_generation()` is unchanged.
+        let live =
+            read_follower_live_state(config.state_reader.as_ref(), cached_live.as_ref()).await;
 
         match outcome {
             FollowerDrainOutcome::Missing => {
@@ -994,7 +1007,9 @@ pub async fn run_session_chat_follower(
                 // Detection can project a fleet/compaction transition into the shared status.
                 // Read it before emitting this fleet so the same frame carries its working truth.
                 // CDXC:SessionChat 2026-10-06 WHY: one fresh read after the capture serves both the working flag and the prompt. The prompt used to come from the read taken before the capture while working came from this one, so a question its hook retired DURING the capture went out again on the working change (observed: the answered card's question re-published for a second until its tool result landed).
-                let probe_live = crate::server::blocking_section(&read_live_state).await;
+                let probe_live =
+                    read_follower_live_state(config.state_reader.as_ref(), cached_live.as_ref())
+                        .await;
                 let detected_working = probe_live.working;
                 let working_changed = detected_working != published_working;
                 published_working = detected_working;
@@ -1230,6 +1245,21 @@ pub async fn run_session_chat_follower(
         }
         heartbeat.unpark();
     }
+}
+
+/// Reads the session's live state, taking the non-blocking cached path whenever the DB-backed
+/// reader's `sessions_write_generation()` has not advanced since its last read.
+async fn read_follower_live_state(
+    state_reader: Option<&SessionChatStateReader>,
+    cached_live: Option<&LiveStateCache>,
+) -> SessionChatLiveState {
+    let Some(reader) = state_reader else {
+        return SessionChatLiveState::default();
+    };
+    if let Some(cached) = cached_live.and_then(try_read_cached_live_state) {
+        return cached;
+    }
+    crate::server::blocking_section(|| reader()).await
 }
 
 /// CDXC:AgentScreenDetection 2026-10-23 WHY:

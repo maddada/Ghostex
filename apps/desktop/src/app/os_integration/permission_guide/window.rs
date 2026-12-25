@@ -393,7 +393,9 @@ impl PermissionGuideView {
             }
             _ => {}
         }
-        self.follow_system_settings();
+        if self.follow_system_settings() {
+            cx.notify();
+        }
         if !self.probing
             && self
                 .last_probe
@@ -426,17 +428,21 @@ impl PermissionGuideView {
     }
 
     #[cfg(target_os = "macos")]
-    fn follow_system_settings(&mut self) {
+    fn follow_system_settings(&mut self) -> bool {
         let native = self.native as *mut std::ffi::c_void;
         if native.is_null() {
-            return;
+            return false;
         }
+        let mut changed = false;
         let height = tag_height(&self.content());
         let placed = system_settings_frame()
             .map(|settings| tag_frame(settings, screen_frame(settings), height));
         match placed {
             Some((frame, side)) => {
-                self.side = side;
+                if self.side != side {
+                    self.side = side;
+                    changed = true;
+                }
                 if self.frame != Some(frame) {
                     self.frame = Some(frame);
                     // SAFETY: the tag's own NSView, alive while its window is.
@@ -452,6 +458,7 @@ impl PermissionGuideView {
                 }
                 if !self.visible {
                     self.visible = true;
+                    changed = true;
                     // SAFETY: as above.
                     unsafe { GhostexGpuiPermissionGuideSetVisible(native, true) };
                 }
@@ -459,15 +466,19 @@ impl PermissionGuideView {
             // System Settings closed, minimized or on another desktop: the tag waits out of sight.
             None if self.visible => {
                 self.visible = false;
+                changed = true;
                 // SAFETY: as above.
                 unsafe { GhostexGpuiPermissionGuideSetVisible(native, false) };
             }
             None => {}
         }
+        changed
     }
 
     #[cfg(not(target_os = "macos"))]
-    fn follow_system_settings(&mut self) {}
+    fn follow_system_settings(&mut self) -> bool {
+        false
+    }
 
     /// The same fresh-process check Settings uses, so a drop shows the moment macOS has it.
     fn probe(&mut self, cx: &mut Context<Self>) {
@@ -547,6 +558,9 @@ impl Render for PermissionGuideView {
                 drag: Box::new(|view: &mut Self, _, _| view.begin_drag()),
                 close: Box::new(|_, window, _| window.remove_window()),
             },
+            // Floating non-activating tag beside System Settings: animate only while System
+            // Settings is visible on screen (and pause under Reduce Motion).
+            self.visible,
             cx,
         )
     }

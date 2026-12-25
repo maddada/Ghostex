@@ -42,13 +42,27 @@ pub(crate) fn supported() -> bool {
     cfg!(any(target_os = "macos", target_os = "linux"))
 }
 
-/// Every process of this user except gxserver itself.
+/// Every process of this user except gxserver itself (may reuse the short-TTL Linux `/proc`
+/// snapshot for routine monitoring).
 pub(crate) fn snapshot_user_processes() -> Vec<ProcessRow> {
     let own = std::process::id();
     #[cfg(target_os = "macos")]
     let rows = super::processes_macos::user_processes();
     #[cfg(target_os = "linux")]
     let rows = super::processes_linux::user_processes();
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    let rows: Vec<ProcessRow> = Vec::new();
+    rows.into_iter().filter(|row| row.pid != own).collect()
+}
+
+/// Every process of this user except gxserver itself, guaranteed fresh from the kernel (bypassing
+/// any short-TTL Linux `/proc` snapshot cache) for critical-pressure intervention selection.
+pub(crate) fn snapshot_user_processes_fresh() -> Vec<ProcessRow> {
+    let own = std::process::id();
+    #[cfg(target_os = "macos")]
+    let rows = super::processes_macos::user_processes();
+    #[cfg(target_os = "linux")]
+    let rows = super::processes_linux::user_processes_fresh();
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     let rows: Vec<ProcessRow> = Vec::new();
     rows.into_iter().filter(|row| row.pid != own).collect()

@@ -18,7 +18,7 @@ use crate::app::window::native_modal_kit::css_mix;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, StatefulInteractiveElement as _, Styled as _,
+    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window,
 };
 use gpui::{div, img, px, rgb, svg};
 use serde_json::{Value, json};
@@ -101,6 +101,7 @@ impl NativeChatView {
         &mut self,
         state: &Value,
         p: &ChatAppearance,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let s = p.scale;
@@ -131,7 +132,7 @@ impl NativeChatView {
                 .ok()
             })
         {
-            return self.render_chief_welcome(&card, p, cx);
+            return self.render_chief_welcome(&card, p, window, cx);
         }
 
         if let Some(welcome) = state["newSessionWelcome"].as_object() {

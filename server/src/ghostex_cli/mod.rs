@@ -553,7 +553,8 @@ fn run_command(name: &str, args: &[String]) -> CliResult<()> {
         "reload-session" => {
             run_bridge_action("fullReloadSession", Parser::SessionSelector, plain, args)
         }
-        "rename-session" => {
+        // CDXC:Cli 2026-12-25 DECISION: User: "`rename` works too", beside `rename-session`.
+        "rename" | "rename-session" => {
             run_bridge_action("renameSession", Parser::Rename, fail_on_not_ok, args)
         }
         /*

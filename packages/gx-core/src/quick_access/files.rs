@@ -11,14 +11,17 @@ use std::collections::BTreeMap;
 
 use serde_json::{json, Value};
 
-use super::controller::{QuickAccessContext, QuickAccessController, QuickAccessEffect};
+use super::controller::{
+    QuickAccessContext, QuickAccessController, QuickAccessEffect, QuickAccessTab,
+};
 use super::data::QuickAccessData;
 use super::wire::{QuickAccessGroup, QuickAccessIcon, QuickAccessRow};
 use crate::keys::ProjectKey;
 use crate::sidebar_view::text::js_trim;
 
-/// How many files gxserver returns per project.
+/// How many files gxserver returns per project, for the Files kind and for a search over everything.
 const FILES_PER_PROJECT: u64 = 50;
+const FILES_PER_PROJECT_IN_ALL: u64 = 6;
 /// The current project shows every file gxserver returned; the others show their best few, so the
 /// current project's matches are never pushed off the list.
 const OTHER_PROJECT_ROWS: usize = 8;
@@ -50,8 +53,21 @@ pub(crate) struct FilesTabState {
     /// The newest answer from each machine ("" is this computer). An older answer stays on screen
     /// until the next one arrives, so typing never blanks the list.
     pub(crate) answers: BTreeMap<String, Vec<ProjectFiles>>,
-    /// The request each machine is expected to answer next.
-    pub(crate) pending: BTreeMap<String, String>,
+    /// The request each machine is answering now: its id, and what was asked.
+    pub(crate) pending: BTreeMap<String, (String, FilesQuery)>,
+    /// What each machine's `answers` are for.
+    pub(crate) answered: BTreeMap<String, FilesQuery>,
+}
+
+/// What a machine was asked: the query, how many files per project and which projects.
+pub(crate) type FilesQuery = (String, u64, Vec<String>);
+
+/// A file of the last answers, for the search over everything.
+pub(crate) struct FoundFile {
+    /// Its row's key in the Files kind.
+    pub(crate) key: String,
+    pub(crate) project: String,
+    pub(crate) path: String,
 }
 
 fn machine_key(machine_id: Option<&str>) -> String {
@@ -100,7 +116,7 @@ pub(crate) fn search_projects(data: &QuickAccessData) -> Vec<SearchProject> {
 }
 
 /// The glyph a file row shows, the way the Files view's list picks it.
-fn file_icon(path: &str) -> &'static str {
+pub(crate) fn file_icon(path: &str) -> &'static str {
     let name = path.rsplit('/').next().unwrap_or(path);
     let extension = name
         .rsplit_once('.')
@@ -145,7 +161,8 @@ fn folder_name(root: &str) -> &str {
 impl QuickAccessController {
     /// Asks every machine with a project in the sidebar for the files matching the query: one
     /// request per machine naming its projects. An empty query asks only for the current
-    /// project's files nearest its root.
+    /// project's files nearest its root. A machine still answering is asked for the newest query
+    /// when it is done.
     pub(crate) fn request_project_files(
         &mut self,
         context: &QuickAccessContext<'_>,
@@ -168,17 +185,28 @@ impl QuickAccessController {
         self.files
             .answers
             .retain(|machine, _| by_machine.contains_key(machine));
-        self.files.pending.clear();
+        let limit = if self.tab == QuickAccessTab::All {
+            FILES_PER_PROJECT_IN_ALL
+        } else {
+            FILES_PER_PROJECT
+        };
         for (machine, (machine_id, project_ids)) in by_machine {
+            let asked: FilesQuery = (query.clone(), limit, project_ids);
+            if self.files.pending.contains_key(&machine)
+                || (self.files.answers.contains_key(&machine)
+                    && self.files.answered.get(&machine) == Some(&asked))
+            {
+                continue;
+            }
             let request_id = self.next_request_id("project-files", context.clock);
-            self.files.pending.insert(machine, request_id.clone());
             let mut message = json!({
-                "limit": FILES_PER_PROJECT,
-                "projectIds": project_ids,
+                "limit": limit,
+                "projectIds": asked.2,
                 "query": query,
                 "requestId": request_id,
                 "type": "requestProjectFiles",
             });
+            self.files.pending.insert(machine, (request_id, asked));
             if let Some(machine_id) = machine_id {
                 message["machineId"] = json!(machine_id);
             }
@@ -187,13 +215,20 @@ impl QuickAccessController {
     }
 
     /// A machine's answer (`projectFilesResult`). Returns false for an answer nobody waits for.
-    pub(crate) fn receive_project_files(&mut self, message: &Value) -> bool {
+    pub(crate) fn receive_project_files(
+        &mut self,
+        message: &Value,
+        context: &QuickAccessContext<'_>,
+        effects: &mut Vec<QuickAccessEffect>,
+    ) -> bool {
         let machine = machine_key(message["machineId"].as_str());
         let request_id = message["requestId"].as_str().unwrap_or_default();
-        if self.files.pending.get(&machine).map(String::as_str) != Some(request_id) {
+        if self.files.pending.get(&machine).map(|(id, _)| id.as_str()) != Some(request_id) {
             return false;
         }
-        self.files.pending.remove(&machine);
+        if let Some((_, asked)) = self.files.pending.remove(&machine) {
+            self.files.answered.insert(machine.clone(), asked);
+        }
         let projects = message["projects"]
             .as_array()
             .into_iter()
@@ -215,11 +250,39 @@ impl QuickAccessController {
             })
             .collect();
         self.files.answers.insert(machine, projects);
+        if self.shows_files() {
+            self.request_project_files(context, effects);
+        }
         true
     }
 
+    /// Whether the kind on screen lists files for what is typed.
+    pub(crate) fn shows_files(&self) -> bool {
+        match self.tab {
+            QuickAccessTab::Files => true,
+            QuickAccessTab::All => !js_trim(&self.query).is_empty(),
+            _ => false,
+        }
+    }
+
+    /// The files of the last answers, the current project's first.
+    pub(crate) fn found_files(&self, data: &QuickAccessData) -> Vec<FoundFile> {
+        let mut found = Vec::new();
+        for project in search_projects(data) {
+            for (root, answer) in self.project_answers(&project).into_iter().enumerate() {
+                found.extend(answer.files.iter().map(|path| FoundFile {
+                    key: row_key(&project, root, path),
+                    project: project.name.clone(),
+                    path: path.clone(),
+                }));
+            }
+        }
+        found
+    }
+
+    /// Whether an answer is still on its way: an empty list says so instead of "no files".
     pub(crate) fn files_loading(&self) -> bool {
-        self.files.answers.is_empty() && !self.files.pending.is_empty()
+        !self.files.pending.is_empty()
     }
 
     /// The project's answers: its main folder's, then each extra folder's.
@@ -288,6 +351,8 @@ impl QuickAccessController {
                 key: format!("files:{}", project.workspace_id),
                 heading: project.name.clone(),
                 separated: !groups.is_empty(),
+                more: 0,
+                more_tab: "",
                 rows,
             });
         }

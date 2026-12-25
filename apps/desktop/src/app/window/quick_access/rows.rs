@@ -1,14 +1,13 @@
-//! The five Quick Access row shapes: Commands, Projects, Sessions, Saved Prompts and Files.
+//! The Quick Access row shapes: Commands, Projects, Sessions, Saved Prompts, Files, and what the
+//! search found.
 //!
 //! Every row is the same 40px line: a glyph, the title, a muted subtitle beside it, and
-//! right-aligned accessories (keycaps, counts, chips, time, the lifecycle dot). A session row a
-//! search matched by its chat words adds a second line with those words. Rows carry no
+//! right-aligned accessories (keycaps, counts, chips, time, the lifecycle dot). A chat a search
+//! found by a message adds a second line with that message's words. Rows carry no
 //! buttons of their own; what a row can do lives in its actions menu (right-click, or the footer's
 //! Actions panel), which the controller builds (packages/gx-core/src/quick_access/).
 use super::super::native_modal_kit::{LETTERED_MARK_SIZE, MODAL_MONO_FONT, lettered_mark};
-use super::chrome::{
-    asset_icon_path, quick_access_icon, quick_access_keycap, quick_access_tooltip,
-};
+use super::chrome::{asset_icon_path, quick_access_icon, quick_access_tooltip};
 use super::model::{QuickAccessChatMatch, QuickAccessIcon, QuickAccessPromptChip, QuickAccessRow};
 use super::palette::{
     QUICK_ACCESS_META_FONT_SIZE, QUICK_ACCESS_RADIUS_MENU_ITEM, QUICK_ACCESS_ROW_FONT_SIZE,
@@ -126,7 +125,7 @@ fn project_glyph(p: &QuickAccessPalette, icon: &QuickAccessIcon) -> AnyElement {
 
 /// Title and muted subtitle on one baseline. The subtitle gives way first.
 fn row_text(p: &QuickAccessPalette, title: &str, subtitle: &str) -> gpui::Div {
-    row_text_marked(p, title, subtitle, &QuickAccessIcon::None, "", &[])
+    row_text_marked(p, title, subtitle, &QuickAccessIcon::None, "", &[], false)
 }
 
 /// An armed row's "Are you sure?" (gx-core confirm_in_place.rs): in the destructive red, bold,
@@ -147,7 +146,7 @@ fn armed_row_text(p: &QuickAccessPalette, title: &str) -> gpui::Div {
 }
 
 /// The search words' style: the hit fill, `color`, semibold.
-fn hit_style(p: &QuickAccessPalette, color: gpui::Rgba) -> HighlightStyle {
+pub(super) fn hit_style(p: &QuickAccessPalette, color: gpui::Rgba) -> HighlightStyle {
     HighlightStyle {
         color: Some(hsla(color)),
         background_color: Some(hsla(p.search_hit())),
@@ -157,7 +156,7 @@ fn hit_style(p: &QuickAccessPalette, color: gpui::Rgba) -> HighlightStyle {
 }
 
 /// `ranges` (byte ranges from gx-core) that are whole characters of `text`, with `style`.
-fn styled_ranges(
+pub(super) fn styled_ranges(
     text: &str,
     ranges: &[[usize; 2]],
     shift: usize,
@@ -197,7 +196,7 @@ fn highlighted(
     ))
 }
 
-/// The second line of a session row a search matched by its chat words: `You:` or the agent's
+/// The second line of a chat a search found by a message: `You:` or the agent's
 /// name, then the words from near the match, cut with an ellipsis at the row's end.
 fn chat_match_line(p: &QuickAccessPalette, found: &QuickAccessChatMatch) -> gpui::Div {
     let prefix = if found.who.is_empty() {
@@ -244,6 +243,7 @@ fn row_text_marked(
     subtitle_icon: &QuickAccessIcon,
     subtitle_letters: &str,
     title_highlights: &[[usize; 2]],
+    keep_subtitle: bool,
 ) -> gpui::Div {
     let marked = !matches!(subtitle_icon, QuickAccessIcon::None);
     h_flex()
@@ -265,8 +265,13 @@ fn row_text_marked(
         )
         .children((!subtitle.is_empty()).then(|| {
             let text = div()
-                .flex_shrink(8.0)
-                .min_w_0()
+                .map(|this| {
+                    if keep_subtitle {
+                        this.flex_shrink_0().max_w(gpui::relative(0.45))
+                    } else {
+                        this.flex_shrink(8.0).min_w_0()
+                    }
+                })
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
@@ -442,8 +447,6 @@ pub(crate) fn quick_access_row<V: 'static>(
             in_sidebar,
             sleeping,
             can_activate,
-            title_highlights,
-            chat_match,
             ..
         } => row_shell(
             p,
@@ -454,29 +457,16 @@ pub(crate) fn quick_access_row<V: 'static>(
             callbacks,
             cx,
         )
-        // CDXC:Sessions 2026-11-27: a row the search matched by what was said in its chat shows
-        // those words on a second line, so the row grows to fit it.
-        .when(chat_match.is_some(), |this| this.h_auto().py(px(6.0)))
         .child(glyph_tile(p, icon))
-        .child({
-            let line = row_text_marked(
-                p,
-                title,
-                project_label,
-                computer_icon,
-                computer_letters,
-                title_highlights,
-            );
-            match chat_match {
-                Some(found) => gpui_component::v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(1.0))
-                    .child(line.w_full())
-                    .child(chat_match_line(p, found)),
-                None => line,
-            }
-        })
+        .child(row_text_marked(
+            p,
+            title,
+            project_label,
+            computer_icon,
+            computer_letters,
+            &[],
+            false,
+        ))
         .child(
             accessories()
                 .children((!file_size.is_empty()).then(|| {
@@ -565,6 +555,61 @@ pub(crate) fn quick_access_row<V: 'static>(
         .child(glyph_tile(p, icon))
         .child(row_text(p, title, folder))
         .into_any_element(),
+        QuickAccessRow::Found {
+            key,
+            title,
+            title_highlights,
+            detail,
+            icon,
+            trailing,
+            trailing_is_key,
+            armed,
+            can_activate,
+            chat_match,
+        } => {
+            let line = if *armed {
+                armed_row_text(p, title)
+            } else {
+                row_text_marked(
+                    p,
+                    title,
+                    &home_relative(detail),
+                    &QuickAccessIcon::None,
+                    "",
+                    title_highlights,
+                    true,
+                )
+            };
+            row_shell(
+                p,
+                ("quick-access-found", index),
+                key,
+                active,
+                *can_activate,
+                callbacks,
+                cx,
+            )
+            // The message's words are a second line, so the row grows to fit it.
+            .when(chat_match.is_some(), |this| this.h_auto().py(px(6.0)))
+            .child(glyph_tile(p, icon))
+            .child(match chat_match {
+                Some(found) => gpui_component::v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(1.0))
+                    .child(line.w_full())
+                    .child(chat_match_line(p, found)),
+                None => line,
+            })
+            .children((!trailing.is_empty()).then(|| {
+                if *trailing_is_key {
+                    hotkey_keycaps(p, trailing)
+                } else {
+                    meta(p, trailing).into_any_element()
+                }
+            }))
+            .into_any_element()
+        }
     }
 }
 

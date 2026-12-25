@@ -87,6 +87,10 @@ web-sys = { version = "0.3", features = [
     "Window",
 ] }
 
+[target.'cfg(target_family = "wasm")'.dependencies]
+# The page picks which letters the browser draws (src/lib.rs `run`).
+gpui_web = { git = "https://github.com/zed-industries/zed", default-features = false }
+
 # Same redirects as apps/desktop so both apps build one gpui, plus the web-only crates the desktop never needs.
 [patch."https://github.com/zed-industries/zed"]
 gpui = { path = "../../.dependencies/zed/crates/gpui" }

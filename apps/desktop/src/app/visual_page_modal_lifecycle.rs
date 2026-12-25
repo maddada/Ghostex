@@ -294,6 +294,7 @@ impl GhostexGpuiApp {
                 self.switch_workarea_from_hotkey(TitlebarMode::Manage, window, cx);
                 self.mark_project_editor_mode_awake(TitlebarMode::Manage, cx);
                 self.focus_project_editor_surface(TitlebarMode::Manage, window, cx);
+                let origin = session_id.and_then(|id| self.workspace_terminal_session_key(id));
                 self.native_docs_open_page(
                     crate::app::native_docs::published_page::DocsPendingPage {
                         source: crate::app::native_docs::published_page::DocsPageSource {
@@ -301,7 +302,7 @@ impl GhostexGpuiApp {
                             remote_project,
                         },
                         title: text("title").unwrap_or_else(|| "Live page".to_string()),
-                        origin: session_id,
+                        origin,
                     },
                     cx,
                 );

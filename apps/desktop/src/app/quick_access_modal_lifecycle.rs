@@ -1,17 +1,65 @@
 //! Open, snapshot routing, command dispatch and close for the native Quick Access window.
 //!
-//! The five Quick Access modal kinds (`commandPalette`, `recentProjects`, `previousSessions`,
-//! `stashedPrompts`, `quickAccessFiles`) are one window: opening a second kind while it is showing re-targets the open
-//! window's tab instead of tearing it down, which is what kept the React child window stable when
-//! the tab rail switched pages.
+//! The six Quick Access modal kinds (`quickAccess`, `commandPalette`, `recentProjects`,
+//! `previousSessions`, `stashedPrompts`, `quickAccessFiles`) are one window: opening a second kind
+//! while it is showing switches the open window to that kind instead of tearing it down.
 //! SEE-ALSO: apps/desktop/src/app/window/quick_access/ (the window), apps/desktop/src/app/quick_access/host.rs
 //! (the gx-core Quick Access model that answers every command and publishes every snapshot).
 
 use crate::app::window::quick_access::*;
 use crate::*;
 
+const QUICK_ACCESS_PREVIEW_WINDOW_WIDTH: f32 = 960.0;
+
+#[cfg(not(ghostex_web))]
+fn place_quick_access_window(handle: gpui::AnyWindowHandle, width: f32, cx: &mut gpui::App) {
+    use crate::app::ghostex_capture::platform;
+    use crate::app::session_popup::{clamp_into, window_global_bounds};
+    let placed = handle.update(cx, |_, window, cx| {
+        let current = window_global_bounds(window, cx);
+        let screen = window.display(cx).map(|display| display.visible_bounds());
+        let room = screen.map_or(width, |screen| {
+            f32::from(screen.size.width) - crate::app::window::MODAL_SCROLL_FIT_SCREEN_MARGIN * 2.0
+        });
+        let size = gpui::size(px(width.min(room)), current.size.height);
+        if (f32::from(size.width) - f32::from(current.size.width)).abs() < 1.0 {
+            return None;
+        }
+        let mut target = gpui::Bounds::centered_at(current.center(), size);
+        if let Some(screen) = screen {
+            target = clamp_into(target, screen);
+        }
+        let native = crate::app::helpers::cef_parent_native_view(window)
+            .ok()
+            .map(|view| view as usize);
+        Some((native, target, window.scale_factor()))
+    });
+    let Ok(Some((native, target, scale))) = placed else {
+        return;
+    };
+    match native {
+        // Moves and sizes the window in one step where the OS lets a client place it.
+        Some(native) if platform::supported() => platform::set_window_frame(native, target, scale),
+        _ => {
+            let _ = handle.update(cx, |_, window, _| window.resize(target.size));
+        }
+    }
+    let _ = handle.update(cx, |_, window, cx| window.bounds_changed(cx));
+}
+
+#[cfg(ghostex_web)]
+fn place_quick_access_window(handle: gpui::AnyWindowHandle, width: f32, cx: &mut gpui::App) {
+    let _ = handle.update(cx, |_, window, _| {
+        let current = window.viewport_size();
+        let width = crate::app::web_host::modals::centre_modal_canvas(width);
+        if (width - f32::from(current.width)).abs() >= 1.0 {
+            window.resize(gpui::size(px(width), current.height));
+        }
+    });
+}
+
 impl GhostexGpuiApp {
-    /// Opens (or re-targets) Quick Access for one of its five modal kinds.
+    /// Opens (or re-targets) Quick Access for one of its modal kinds.
     pub(crate) fn open_gpui_quick_access_modal(
         &mut self,
         kind: GpuiAppModalKind,
@@ -116,6 +164,7 @@ impl GhostexGpuiApp {
                 if let Some(modal) = self.native_app_modal.as_mut() {
                     modal.kind = snapshot.tab.modal_kind();
                 }
+                self.size_quick_access_window(snapshot.preview.is_some(), cx);
                 self.update_native_app_modal::<GpuiQuickAccessWindow, ()>(
                     snapshot.tab.modal_kind(),
                     cx,
@@ -134,6 +183,23 @@ impl GhostexGpuiApp {
             }
             QuickAccessUpdate::Snapshot(_) => {}
         }
+    }
+
+    /// The window is wider while a chat's preview is at its right, around the same centre.
+    ///
+    /// CDXC:AppModal 2026-12-25 DECISION:
+    /// User, of the search that finds everything: "i want hitting space to show preview on the right for conversations messages or conversation title match (if conversation title matches then we can Show the bottom of that chat basically". Space types a space while words are being typed, and shows or hides the preview once a row was chosen with the arrows or the pointer.
+    fn size_quick_access_window(&mut self, preview: bool, cx: &mut gpui::Context<Self>) {
+        let width = if preview {
+            QUICK_ACCESS_PREVIEW_WINDOW_WIDTH
+        } else {
+            APP_MODAL_HOST_COMMAND_PALETTE_WINDOW_WIDTH
+        };
+        let Some(modal) = self.native_app_modal.as_ref() else {
+            return;
+        };
+        let handle: gpui::AnyWindowHandle = modal.window.into();
+        cx.defer(move |cx| place_quick_access_window(handle, width, cx));
     }
 
     fn handle_gpui_quick_access_command(

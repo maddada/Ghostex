@@ -131,8 +131,12 @@ impl GhostexGpuiApp {
         annotation: PageAnnotation,
         cx: &mut gpui::Context<Self>,
     ) {
-        let rpc_target = self
-            .docs_annotation_feedback_target()
+        let target = self.docs_annotation_feedback_target(cx);
+        // Named by its key, so it is still the one meant after the screenshots are saved.
+        let origin = target
+            .as_ref()
+            .and_then(|target| self.workspace_terminal_session_key(target.shell_session_id));
+        let rpc_target = target
             .and_then(|target| self.docs_annotation_feedback_rpc_target(target.shell_session_id));
         let (Some(rpc_target), false) = (rpc_target, annotation.screenshots.is_empty()) else {
             let content =
@@ -177,7 +181,7 @@ impl GhostexGpuiApp {
             );
             let content = page_annotation_markdown_with_paths(&markdown, &saved);
             let _ = this.update(cx, |this, cx| {
-                this.deliver_docs_annotation_feedback(content, None, cx, |_, _, _| {});
+                this.deliver_docs_annotation_feedback(content, origin, cx, |_, _, _| {});
             });
         })
         .detach();

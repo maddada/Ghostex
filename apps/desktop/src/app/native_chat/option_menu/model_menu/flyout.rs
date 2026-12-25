@@ -410,6 +410,11 @@ impl ChatOptionMenuPanel {
             .border_1()
             .border_color(palette.border)
             .bg(palette.surface)
+            .children(crate::app::helpers::popup_window_backdrop(
+                gpui::Corners::all(self.card_radius),
+                palette.surface,
+                appearance.light,
+            ))
             .p(px(4.0 * scale))
             .overflow_hidden()
             .font_family(appearance.font)

@@ -52,27 +52,4 @@ impl GhostexGpuiApp {
         }
         message
     }
-
-    /// The letter or icon chosen for a project when `picture` is the picture gxserver stored of it
-    /// (server/src/project_icon/chosen.rs `draw_into`), for a place that was handed only the
-    /// picture. That picture has a tile of its own, so on the glass it would be a square in a square.
-    pub(crate) fn gx_store_tile_of_picture(
-        &self,
-        picture: &str,
-    ) -> Option<ghostex_gx_protocol::ProjectIconTile> {
-        self.gx_store
-            .core
-            .presentation()
-            .machines()
-            .flat_map(|(_, machine)| machine.domain_projects())
-            .find_map(|(_, project)| {
-                let chosen = project.get("identityIcon")?;
-                if chosen["iconDataUrl"].as_str() != Some(picture) {
-                    return None;
-                }
-                let mut tile = ghostex_gx_protocol::ProjectIconTile::read(chosen)?;
-                tile.letter = Some(tile.letter_for(project["name"].as_str().unwrap_or_default()));
-                Some(tile)
-            })
-    }
 }

@@ -42,8 +42,13 @@ impl GhostexGpuiApp {
 
     /// The user went to another chat or lane, or the projects changed.
     pub(crate) fn islands_follow_project(&mut self, cx: &mut Context<Self>) {
+        let chat = self.islands.chat_in_front;
         let project = self.islands_on().then(|| self.islands_project_now(cx));
         let project = project.flatten();
+        // The views say which chat gets what is written in them.
+        if self.islands.chat_in_front != chat {
+            cx.notify();
+        }
         self.refresh_view_projects(cx);
         if self.islands.project == project {
             return;
@@ -100,7 +105,8 @@ impl GhostexGpuiApp {
 
     fn islands_project_now(&mut self, cx: &App) -> Option<GpuiProjectSnapshot> {
         let stage = self.islands.stage.clone()?;
-        let lane = stage.read(cx).scene.lanes.current();
+        let stage = stage.read(cx);
+        let lane = stage.scene.lanes.current();
         if let Some(lane) = lane
             && let Some(focused) = lane.focused().map(|tile| tile.content().id)
             && self.islands.contents.key(focused).is_some()
@@ -108,6 +114,9 @@ impl GhostexGpuiApp {
             self.islands.last_chats.insert(lane.id, focused);
         }
         let project = lane.and_then(|lane| self.islands_lane_project(lane));
+        self.islands.chat_in_front = lane
+            .zip(project.as_ref())
+            .and_then(|(lane, project)| self.islands_find_chat_in_front(stage, lane, project));
         let payload = project
             .and_then(|key| project_context_payload(self.gx_store.core.presentation(), &key))
             .unwrap_or_else(quick_projectless_payload);
