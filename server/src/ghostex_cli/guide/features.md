@@ -4184,7 +4184,8 @@ Claude, once the chat is about two thirds of the way to the point where Claude c
 Ghostex has Claude write the summary on a copy of the chat while the work goes on. When the chat
 reaches that point (or you send `/compact`), Claude moves onto that summary between two steps, with
 everything since the copy kept word for word, and goes on with the job; background commands,
-subagents and queued messages are not touched. If the chat gets there before the summary is ready, or
+subagents and queued messages are not touched. A coordinator, which Ghostex compacts earlier
+(at about Compact chats above), gets its summary shortly before that size. If the chat gets there before the summary is ready, or
 anything changed in between (another model or effort, a rewind, the session slept) it compacts the
 usual way. This needs Claude Code 2.1.357 or newer; with an older one the chat moves between
 replies only, with a short restart of Claude, and a long job compacts the usual way. Each background summary counts
