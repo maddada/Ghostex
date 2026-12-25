@@ -15,7 +15,9 @@ use tokio::task::JoinHandle;
 
 use crate::events::EventClientSender;
 use crate::ghostex_cli::args::parse_args;
-use crate::ghostex_cli::sessions::{database_stamp, mobile_summary_value, swap_icons_for_refs};
+use crate::ghostex_cli::sessions::{
+    database_stamp, mobile_summary_value, swap_chosen_icons_for_refs, swap_icons_for_refs,
+};
 use crate::server::AppState;
 use std::sync::Arc;
 
@@ -39,6 +41,8 @@ pub(crate) const READ_MESSAGE: &str = "readSessionsList";
 pub(crate) struct SummaryShape {
     /// `iconRefs=1`: projects carry `discoveredIconRef`.
     pub(crate) icon_refs: bool,
+    /// `chosenIconRefs=1`: and `iconRef` for the icon chosen for them.
+    pub(crate) chosen_icon_refs: bool,
     /// `recentPreview=1`.
     pub(crate) recent_preview: bool,
     /// `flowLanes=1`: the phone's list is set to Ghostex Flow (ghostex_cli/sessions/flow_lanes.rs).
@@ -87,9 +91,10 @@ struct BuiltSummary {
 async fn shared_summary(stamp: &str, shape: SummaryShape) -> Option<(Summary, u64)> {
     // Each wire shape has its own build slot. Patches, sequence numbers and
     // request acknowledgements remain per socket. Rebuild for clock changes too.
-    static SLOTS: std::sync::OnceLock<[tokio::sync::Mutex<Option<BuiltSummary>>; 8]> =
+    static SLOTS: std::sync::OnceLock<[tokio::sync::Mutex<Option<BuiltSummary>>; 16]> =
         std::sync::OnceLock::new();
-    let slot = &SLOTS.get_or_init(Default::default)[4 * usize::from(shape.flow_lanes)
+    let slot = &SLOTS.get_or_init(Default::default)[8 * usize::from(shape.chosen_icon_refs)
+        + 4 * usize::from(shape.flow_lanes)
         + 2 * usize::from(shape.icon_refs)
         + usize::from(shape.recent_preview)];
     let mut held = slot.lock().await;
@@ -126,6 +131,9 @@ async fn build(shape: SummaryShape) -> Option<Map<String, Value>> {
                 keep_read_git_fields(&mut map);
                 if shape.icon_refs {
                     swap_icons_for_refs(&mut map);
+                }
+                if shape.chosen_icon_refs {
+                    swap_chosen_icons_for_refs(&mut map);
                 }
                 Some(map)
             }
