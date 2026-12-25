@@ -3,7 +3,7 @@
 //! user's decision and the notes).
 //!
 //! CDXC:Coordinators 2026-12-07 WHY:
-//! Before versions, a coordinator only learned of new instructions from the "playbook changed" line added under the next message someone sent it (playbook.rs `playbook_update_note`), and v1 was frozen on purpose, so fixes reached old coordinators late or never. The note goes out from the supervisor tick (server/coordinator_runtime.rs) once the coordinator is running and idle, the same delivery a thread report uses; a sleeping coordinator is not woken for it and gets it once it is awake and idle.
+//! Before versions, a coordinator only learned of new instructions from the "playbook changed" line added under the next message someone sent it (playbook.rs `playbook_update_note`), and v1 was frozen on purpose, so fixes reached old coordinators late or never. The note goes out from the supervisor tick (server/coordinator_runtime/) once the coordinator is running and idle, the same delivery a thread report uses; a sleeping coordinator is not woken for it and gets it once it is awake and idle.
 //!
 //! CDXC:Coordinators 2026-12-09 DECISION:
 //! User (W187): "make sure that all of the updates that I'm telling you to implement in the

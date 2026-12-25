@@ -17,7 +17,7 @@
 //! here cannot relay one either (connected_computers/relay.rs `relay_forwards`). It works when the
 //! thread's computer can reach the coordinator's (connected both ways); otherwise the thread is told
 //! to put the note in its final report, which the coordinator's supervisor reads there.
-//! SEE-ALSO: server/coordinator_runtime.rs (`handle_send_coordinator_thread_note_http`),
+//! SEE-ALSO: server/coordinator_runtime/thread_note_http.rs (`handle_send_coordinator_thread_note_http`),
 //! connected_computers/scope.rs.
 
 use super::*;

@@ -2,7 +2,7 @@
 //!
 //! CDXC:SideChats 2026-11-02 WHY:
 //! The coordinator supervisor's tick rebuilds this cache and republishes the main session's chat when its side chats changed, the way it does the Workers panel (coordinators/panel.rs); the frame builders only read the cache because they run under the stream's emit lock. Absent on a frame means unchanged, so a builder that leaves it out never blanks the pill; a main session whose last side chat went away gets an empty list once.
-//! SEE-ALSO: server/src/server/coordinator_runtime.rs (the tick), server/src/session_chat_follower/frames.rs and session_chat_read.rs (carry it), packages/gx-chat-core/src/extras/side_chats.rs (the pill).
+//! SEE-ALSO: server/src/server/coordinator_runtime/ (the tick), server/src/session_chat_follower/frames.rs and session_chat_read.rs (carry it), packages/gx-chat-core/src/extras/side_chats.rs (the pill).
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};

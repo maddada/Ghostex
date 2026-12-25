@@ -7,7 +7,7 @@
 //! Busy coordinators woke every few minutes on thread reports and never reached Claude's 54-minute idle compaction, climbing past 300K context.
 //! When Compact idle chats (`claudeIdleCompaction`) is on and a running coordinator's context is at or above Compact chats above (`claudeIdleCompactAbove`), Ghostex compacts it once it is idle between reports, queues non-urgent thread reports and notes that arrive while compaction is running, and delivers them in true arrival order once compaction finishes and the coordinator is idle (capped by COMPACT_MAX_WAIT_MS so a stuck marker never holds reports forever).
 //! Turning `claudeIdleCompaction` off disables automatic coordinator compaction completely, and urgent reports (Needs you, questions, Blocked) always bypass the compaction queue.
-//! SEE-ALSO: server/src/carry_on_compaction.rs (compact command and context size), server/src/agents/claude_idle_compaction.rs (ClaudeCompaction settings), server/src/server/coordinator_runtime.rs (supervisor tick and delivery), server/src/server/coordinator_remote_runtime.rs (defers remote thread reports while compacting).
+//! SEE-ALSO: server/src/carry_on_compaction.rs (compact command and context size), server/src/agents/claude_idle_compaction.rs (ClaudeCompaction settings), server/src/server/coordinator_runtime/ (supervisor tick and delivery), server/src/server/coordinator_remote_runtime.rs (defers remote thread reports while compacting).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
