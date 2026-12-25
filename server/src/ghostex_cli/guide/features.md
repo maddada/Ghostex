@@ -1130,8 +1130,8 @@ branch or box (Option+B), or toggle **No project** and **Coordinator** in place
 while keeping what you typed; the model pill at the bottom left (Option+P, or
 Option+A) switches the agent and model. Once
 a message is sent the setup bar is gone and the chat stays in its project. To
-open a Terminal, Coordinator, or Browser directly, use the sidebar's main menu
-(☰) or a project header's chat menu.
+open a Terminal, Coordinator, or Browser directly, use the menu of the arrow at
+the end of New session or a project header's chat menu.
 
 **Settings > Sidebar** is where you choose how the sidebar looks and is laid out.
 On the left a made-up sidebar (projects, a group and sessions) shows every setting

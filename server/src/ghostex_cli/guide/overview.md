@@ -133,7 +133,7 @@ connectors Connecting Slack, Google, GitHub and other apps
   threads (agent sessions it starts, shown indented under it in the sidebar)
   and reports back when they finish or need you. Start one by turning on the
   Coordinator toggle pill in a new chat's setup bar, or choose Coordinator in a
-  project header's chat menu or the sidebar main menu (☰).
+  project header's chat menu or in the menu of the arrow at the end of New session.
 - **Extensions**: optional views and panels (VS Code, Browser, Beads, Automate,
   Files, and third-party ones) installed from Settings > Extensions.
 - **gxserver**: the local daemon that owns sessions, projects, settings sync,
