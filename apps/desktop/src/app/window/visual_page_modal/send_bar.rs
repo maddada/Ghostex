@@ -19,6 +19,7 @@ use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
+use gpui_component::tooltip::{ManagedTooltipExt as _, ManagedTooltipPlacement};
 use serde_json::Value;
 
 /// Added to every document this window loads, and to no other host's: a page that finds
@@ -315,9 +316,12 @@ impl GpuiVisualPageModalWindow {
                     item.id
                 )))
                 .when(!tip.is_empty(), |text| {
-                    text.tooltip(move |window, cx| {
-                        crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)
-                    })
+                    text.managed_tooltip_with_placement(
+                        ManagedTooltipPlacement::Below,
+                        move |window, cx| {
+                            crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)
+                        },
+                    )
                 })
                 .min_w_0()
                 .pl(px(4.0))
@@ -351,15 +355,18 @@ impl GpuiVisualPageModalWindow {
         });
         let keys = page_keys(&item.keys);
         let button = button.when_some(tip, |button, tip| {
-            button.tooltip(move |window, cx| {
-                let tooltip = crate::app::screenshot_mode::tooltip(tip.clone());
-                let tooltip = if keys.is_empty() {
-                    tooltip
-                } else {
-                    tooltip.keys(keys.clone())
-                };
-                tooltip.build(window, cx)
-            })
+            button.managed_tooltip_with_placement(
+                ManagedTooltipPlacement::Below,
+                move |window, cx| {
+                    let tooltip = crate::app::screenshot_mode::tooltip(tip.clone());
+                    let tooltip = if keys.is_empty() {
+                        tooltip
+                    } else {
+                        tooltip.keys(keys.clone())
+                    };
+                    tooltip.build(window, cx)
+                },
+            )
         });
         let ring = gpui::rgba(muted);
         let ringed = |button: gpui::Stateful<gpui::Div>| {

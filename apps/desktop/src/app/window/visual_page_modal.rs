@@ -38,6 +38,7 @@ pub(crate) use glass::{
     InWindowGlass, PAGE_TOP_DARK, PAGE_TOP_LIGHT, in_window_glass, in_window_look_script,
     in_window_picture_script, page_zoom_factor, warm_page_glass_picture,
 };
+pub(crate) use more_menu_panel::page_theme_row;
 pub(crate) use page::{
     READ_PAGE_THEME, page_id, set_page_theme_script, switchable_theme, with_theme_menu_query,
 };
@@ -58,6 +59,7 @@ use gpui::{
     KeyDownEvent, ParentElement as _, Render, Styled as _, StyledImage as _, Subscription, Task,
     Window, div, point, px, size,
 };
+use gpui_component::tooltip::{ManagedTooltipExt as _, ManagedTooltipPlacement};
 use gpui_component::{h_flex, v_flex};
 use std::{
     rc::Rc,
@@ -253,7 +255,7 @@ pub(crate) struct GpuiVisualPageModalWindow {
     /// gxserver from 2026-11-16 on), for the menu's Star page; `None` until it says.
     page_starred: Option<bool>,
     /// The page's theme while the reader may switch it, as the page last said (`more_menu.rs`
-    /// reads it when the menu opens), for the menu's Light theme switch; `None` hides it.
+    /// reads it when the menu opens), for the menu's Dark theme or Light theme row; `None` hides it.
     page_theme: Option<&'static str>,
     /// The press in another window counted last, so the same press is never counted twice.
     counted_press: Option<Instant>,
@@ -698,7 +700,7 @@ impl GpuiVisualPageModalWindow {
                             }
                             this.apply_remembered_zoom(cx);
                             this.send_question_step_keys(cx);
-                            // The ⋯ menu shows Dark and Light only for a page that can switch.
+                            // The ⋯ menu shows its theme row only for a page that can switch.
                             this.read_page_theme(cx);
                             (this.host)(
                                 VisualPageModalCommand::PictureStalePage { url: page, remote },
@@ -1114,7 +1116,7 @@ impl GpuiVisualPageModalWindow {
             .text_color(glass.text)
             .cursor_pointer()
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .tooltip(|window, cx| {
+            .managed_tooltip_with_placement(ManagedTooltipPlacement::Below, |window, cx| {
                 crate::app::screenshot_mode::tooltip("The page's file changed. Reload it")
                     .build(window, cx)
             })

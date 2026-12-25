@@ -673,6 +673,14 @@ impl SessionChatOptionDetector {
             self.recovery
                 .observe(project_id, session_id, detected.notice.as_ref());
         }
+        // Before the reading is remembered: a chat's first one is compared with the model it had.
+        crate::session_chat_model_trail::observe(
+            &self.app_state,
+            project_id,
+            session_id,
+            agent,
+            &detected,
+        );
         crate::agent_model_pins::observe_detection(
             &self.paths,
             self.server_id.as_str(),

@@ -20,7 +20,7 @@ use gpui::ClipboardItem;
 use serde_json::{Value, json};
 
 use crate::GhostexGpuiApp;
-use crate::app::helpers::gpui_copy_to_clipboard;
+use crate::app::helpers::{gpui_copy_named_to_clipboard, gpui_copy_to_clipboard};
 use crate::app::window::toast::{GpuiAppToastAction, gpui_app_toast_from_bridge_message};
 
 /// What this app run did with the actions the store owns. Memory only; the record lines are built
@@ -122,9 +122,9 @@ impl GhostexGpuiApp {
         }
         for effect in &plan.effects {
             match effect {
-                ActionEffect::CopyText { text } => {
+                ActionEffect::CopyText { text, name } => {
                     self.gx_store.sidebar_actions.copy_text += 1;
-                    self.gpui_copy_session_details_text(text, cx);
+                    self.gpui_copy_session_details_text(text, name.as_deref(), cx);
                 }
                 ActionEffect::NativeProjectPathAction { payload } => {
                     self.gx_store.sidebar_actions.native_project_path += 1;
@@ -183,11 +183,16 @@ impl GhostexGpuiApp {
     pub(crate) fn gpui_copy_session_details_text(
         &mut self,
         details_text: &str,
+        name: Option<&str>,
         cx: &mut gpui::Context<Self>,
     ) {
         if details_text.trim().is_empty() {
             return;
         }
-        gpui_copy_to_clipboard(ClipboardItem::new_string(details_text.to_string()), cx);
+        let item = ClipboardItem::new_string(details_text.to_string());
+        match name {
+            Some(name) => gpui_copy_named_to_clipboard(item, name, cx),
+            None => gpui_copy_to_clipboard(item, cx),
+        }
     }
 }

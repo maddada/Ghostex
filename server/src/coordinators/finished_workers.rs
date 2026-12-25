@@ -4,7 +4,8 @@
 //! CDXC:Coordinators 2026-12-24 DECISION:
 //! User: "i don't like having to clean up threads like this". Of the options (Q2599 to Q2601) they
 //! picked: a finished worker closes two hours after it finishes; what it still needs from them goes to
-//! the Inbox first, then it closes; chats with no coordinator are left alone. Never one with unmerged
+//! its coordinator first, which asks it (since 2026-12-25, left_over_points.rs; the Inbox before
+//! that), then it closes; chats with no coordinator are left alone. Never one with unmerged
 //! or uncommitted work, a pinned one, one with an open question or a running job, or one that was
 //! opened again. This replaces the hour of quiet of GitHub #2135, answered earlier the same day. Its
 //! other answer stands, for the ones that had already piled up: "Close them too, under the same

@@ -59,6 +59,14 @@ impl InboxProject {
         )
     }
 
+    /// A saved answer stays in the Inbox to copy. No chat is waiting for it.
+    pub fn pending_pings(&self) -> usize {
+        self.pings
+            .iter()
+            .filter(|row| row["kind"] != "savedAnswer")
+            .count()
+    }
+
     pub fn open(&self) -> usize {
         self.pings.len() + self.review.len() + self.finished.len()
     }
@@ -104,8 +112,13 @@ impl InboxList {
         self.shown().map(|project| project.unread).sum()
     }
 
+    pub fn can_catch_up(&self) -> bool {
+        self.shown()
+            .any(|project| project.rows().any(|row| row["kind"] != "savedAnswer"))
+    }
+
     pub fn pings(&self) -> usize {
-        self.shown().map(|project| project.pings.len()).sum()
+        self.shown().map(InboxProject::pending_pings).sum()
     }
 
     pub fn review(&self) -> usize {

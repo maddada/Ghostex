@@ -60,7 +60,7 @@ mod attention;
 mod autopilot;
 mod burst;
 mod capture_targets;
-mod chat_move;
+pub(crate) mod chat_move;
 pub(crate) mod chat_places;
 mod client_document;
 pub(crate) mod client_presence;
@@ -212,7 +212,8 @@ pub(crate) use capture_targets::CaptureTargetProject;
 pub(crate) use client_storage_init::initialize_client_storage_at_start;
 pub(crate) use cloud_boxes::{cloud_box_request_target, cloud_box_send_target};
 pub(crate) use computer_icons::{
-    COMPUTER_ICON_SETTINGS_SOURCE, ComputerMark, computer_icon_facts, saved_machine_of_server,
+    COMPUTER_ICON_SETTINGS_SOURCE, ComputerMark, computer_icon_facts, computer_picked_short_name,
+    saved_machine_of_server,
 };
 pub(crate) use focus_perform::RowFocusOptions;
 pub(crate) use host::GxStoreHost;

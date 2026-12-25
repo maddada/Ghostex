@@ -148,7 +148,7 @@ pub(crate) fn create_notification_endpoint(
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|value| !value.is_empty())
-            .unwrap_or("Session")
+            .unwrap_or("Chat")
             .to_string()
     });
     let body = optional_trimmed_string_param(params, "body")?

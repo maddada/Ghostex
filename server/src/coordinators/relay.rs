@@ -9,7 +9,7 @@
 //!
 //! CDXC:Autopilot 2026-11-07 DECISION:
 //! The user changed the rule above for Autopilot. Asked whether Autopilot may answer approval cards, they said "yes if it's enabled in the page". So Settings > Autopilot has "Answer approval cards", off by default; while it is on and Autopilot covers the session, Ghostex itself (gxserver's watcher, server/src/server/autopilot_answers.rs) answers the thread's own card, within the tier and never across a hard limit the user left off, and logs it. Agents still never answer one: the CLI keeps refusing an agent's answer to a relayed card, and the supervisor agent can only answer questions through `ghostex autopilot decide`. While the toggle is off, the user's click stays the only way.
-//! SEE-ALSO: server/src/coordinators/panel.rs (rows and summary), server/src/session_chat_send/answer_http.rs (the relayed lane), server/src/server/coordinator_runtime.rs (the report re-check), packages/gx-chat-core/src/extras/relayed_approvals.rs (the card).
+//! SEE-ALSO: server/src/coordinators/panel.rs (rows and summary), server/src/session_chat_send/answer_http.rs (the relayed lane), server/src/server/coordinator_runtime/ (the report re-check), packages/gx-chat-core/src/extras/relayed_approvals.rs (the card).
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock, PoisonError};

@@ -22,7 +22,7 @@
 //! there and reads the chat from the handover. The old computer keeps its files and the closed row
 //! (`movedTo`), so nothing is lost when the new one is.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{Read as _, Write as _};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -35,6 +35,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use super::leave::{self, Change};
+use super::moved_away::{self, Elsewhere};
+use super::open_asks::{self, OpenAsks, PACK_VERSION_WITH_ASKS};
 use super::record::{JoinedChat, LeadIn};
 use super::switch::{self, blocking, open, refuse};
 use super::{history, lead_in, place};
@@ -102,6 +104,10 @@ struct Pack {
     since: i64,
     divider: String,
     files: Vec<PackedFile>,
+    /// What waits for the user in it. Only a pack of [`PACK_VERSION_WITH_ASKS`] has any open.
+    asks: OpenAsks,
+    /// The `host:port` Live page links in the chat point at.
+    pages_at: String,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -171,6 +177,7 @@ pub(crate) async fn handle(
 struct Held {
     move_id: String,
     was_running: bool,
+    _moving: Moving,
     _sends_wait: tokio::sync::OwnedMutexGuard<()>,
     _guard: crate::agents::DraftAgentSwitch,
 }
@@ -180,6 +187,35 @@ type Key = (String, String);
 fn held() -> &'static Mutex<HashMap<Key, Held>> {
     static HELD: OnceLock<Mutex<HashMap<Key, Held>>> = OnceLock::new();
     HELD.get_or_init(Default::default)
+}
+
+/// A chat between its first and last step here, whose Live pages take no answers meanwhile: one
+/// given now could miss the copy that is on its way.
+struct Moving(Key);
+
+fn moving() -> std::sync::MutexGuard<'static, HashSet<Key>> {
+    static MOVING: OnceLock<Mutex<HashSet<Key>>> = OnceLock::new();
+    MOVING
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+}
+
+impl Moving {
+    fn begin(key: &Key) -> Self {
+        moving().insert(key.clone());
+        Self(key.clone())
+    }
+}
+
+impl Drop for Moving {
+    fn drop(&mut self) {
+        moving().remove(&self.0);
+    }
+}
+
+pub(crate) fn is_moving(project_id: &str, session_id: &str) -> bool {
+    moving().contains(&(project_id.to_string(), session_id.to_string()))
 }
 
 fn release(key: &Key, move_id: &str) -> Option<Held> {
@@ -216,21 +252,18 @@ async fn pack(
         let session = DomainRepository::new(&db, &worker.metadata.server_id)
             .get_session(&wanted.0, &wanted.1)?
             .ok_or_else(|| DomainStateError::not_found("That chat no longer exists."))?;
-        match switch::kept_apart(&db, &session) {
-            Some(reason) => Err(refuse(reason)),
+        if let Some(reason) = switch::kept_apart(&db, &session) {
+            return Err(refuse(reason));
+        }
+        match open_asks::refusal(&worker, &db, &wanted) {
+            Some(refusal) => Err(refusal),
             None => Ok(session),
         }
     })
     .await?;
-    if switch::is_working(&session).await {
-        if params.get("stopWorking").and_then(Value::as_bool) != Some(true) {
-            return Err(DomainStateError {
-                code: switch::AGENT_WORKING,
-                message: "The agent is still working.".to_string(),
-            });
-        }
-        switch::stop_turn(state, &key.0, &key.1).await;
-    }
+    let may_stop = params.get("stopWorking").and_then(Value::as_bool) == Some(true);
+    switch::stop_for_move(state, &session, may_stop).await?;
+    let moving = Moving::begin(&key);
     let was_running = crate::presentation::effective_lifecycle_state(&session) == "running";
     if was_running {
         switch::lifecycle(state, "/api/sleepSession", &key.0, &key.1)
@@ -242,7 +275,7 @@ async fn pack(
     let (move_id, pack) = match packed {
         Ok(packed) => packed,
         Err(error) => {
-            drop((guard, sends_wait));
+            drop((moving, guard, sends_wait));
             give_back(state, &key, was_running).await;
             return Err(error);
         }
@@ -255,6 +288,7 @@ async fn pack(
             Held {
                 move_id: move_id.clone(),
                 was_running,
+                _moving: moving,
                 _sends_wait: sends_wait,
                 _guard: guard,
             },
@@ -268,7 +302,11 @@ async fn pack(
             give_back(&worker, &wanted, was_running).await;
         }
     });
-    Ok(json!({ "moveId": move_id, "pack": pack }))
+    let mut answer = json!({ "moveId": move_id, "pack": pack });
+    if answer["pack"]["version"] == json!(PACK_VERSION_WITH_ASKS) {
+        answer["whyUpdate"] = json!(open_asks::WHY_UPDATE);
+    }
+    Ok(answer)
 }
 
 fn make_pack(
@@ -299,6 +337,7 @@ fn make_pack(
             from: &from_name,
             to: &to_name,
             folder: false,
+            undo: false,
         },
     )?;
     let mut rows = history::read_all(&PathBuf::from(&joined.history), joined.history_bytes)
@@ -363,9 +402,14 @@ fn make_pack(
             .map(str::to_string),
     );
     let (model, effort) = place::model_of(&db, &project, &session)?;
+    let asks = OpenAsks::of(state, &db, key, &session)?;
     let move_id = uuid::Uuid::new_v4().simple().to_string();
     let pack = Pack {
-        version: PACK_VERSION,
+        version: if asks.any_open() {
+            PACK_VERSION_WITH_ASKS
+        } else {
+            PACK_VERSION
+        },
         move_id: move_id.clone(),
         refs,
         from_name,
@@ -400,8 +444,11 @@ fn make_pack(
                 })
             })
             .collect(),
+        pages_at: format!("127.0.0.1:{}", state.config.listeners.local.port),
+        asks,
     };
     let bytes = pack.history.len()
+        + pack.asks.bytes()
         + pack
             .files
             .iter()
@@ -445,7 +492,7 @@ async fn unpack(
         .and_then(|pack| serde_json::from_value(pack).ok())
         .filter(|pack: &Pack| !pack.move_id.is_empty() && !pack.history.is_empty())
         .ok_or_else(|| DomainStateError::bad_request("Moving a chat needs its pack."))?;
-    if pack.version != PACK_VERSION {
+    if !matches!(pack.version, PACK_VERSION | PACK_VERSION_WITH_ASKS) {
         return Err(refuse(format!(
             "Update Ghostex on {} first.",
             if pack.to_name.is_empty() {
@@ -499,11 +546,25 @@ async fn unpack(
     let (worker, project, id) = (state.clone(), project_id.clone(), session_id.clone());
     let refs = pack.refs.clone();
     let filled = blocking(move || {
-        let filled = fill(&worker, &project, &id, pack)?;
+        let (draft, queue, asks) = fill(&worker, &project, &id, pack)?;
         let db = open(&worker)?;
+        let repository = DomainRepository::new(&db, &worker.metadata.server_id);
+        asks.place(&worker, &db, &repository, &(project.clone(), id.clone()))?;
         crate::no_project::moved_refs::record_from_elsewhere(&db, &refs, &project, &id)
             .map_err(crate::domain::sql_error)?;
-        Ok(filled)
+        moved_away::came_back(
+            &repository,
+            &refs,
+            &Elsewhere {
+                server_id: worker.metadata.server_id.to_string(),
+                project_id: project.clone(),
+                session_id: id.clone(),
+                computer: "this computer".to_string(),
+            },
+        )?;
+        // As at the end of a turn: a page no message of the new agent shows is listed at once.
+        crate::session_chat_open_questions::refresh(&worker, &project, &id, Some(true));
+        Ok((draft, queue))
     })
     .await;
     let (draft, queue) = match filled {
@@ -606,7 +667,7 @@ fn fill(
     project_id: &str,
     session_id: &str,
     pack: Pack,
-) -> Result<(Option<String>, Vec<QueuedMessage>), DomainStateError> {
+) -> Result<(Option<String>, Vec<QueuedMessage>, OpenAsks), DomainStateError> {
     let db = open(state)?;
     let repository = DomainRepository::new(&db, &state.metadata.server_id);
     let folder = history::folder(&state.paths.app_data_dir, project_id, session_id);
@@ -635,6 +696,13 @@ fn fill(
         std::fs::create_dir_all(&files).map_err(internal)?;
         std::fs::write(&path, bytes).map_err(internal)?;
         copies.push((file.path.clone(), path.to_string_lossy().into_owned()));
+    }
+    for page in &pack.asks.pages {
+        let at = |place: &str| format!("{place}/visual/{}", page.id);
+        copies.push((
+            at(&pack.pages_at),
+            at(&format!("127.0.0.1:{}", state.config.listeners.local.port)),
+        ));
     }
     // Longest first, so a path that begins another one never rewrites part of it.
     copies.sort_by_key(|(path, _)| std::cmp::Reverse(path.len()));
@@ -691,6 +759,7 @@ fn fill(
     });
     let mut runtime = object_field(&session, "runtimeSettings");
     joined.write_to(&mut runtime);
+    pack.asks.write_to(&mut runtime);
     let mut update = Map::new();
     for column in CARRIED_COLUMNS {
         if let Some(value) = pack.row.get(column) {
@@ -717,7 +786,7 @@ fn fill(
         here(&mut message.text);
         message.images.iter_mut().for_each(here);
     }
-    Ok((draft, queue))
+    Ok((draft, queue, pack.asks))
 }
 
 async fn finish(
@@ -751,6 +820,7 @@ async fn finish(
         moved_to.insert("movedAt".into(), json!(crate::coordinators::now_iso()));
         let mut runtime = object_field(&session, "runtimeSettings");
         runtime.insert(MOVED_TO_KEY.into(), Value::Object(moved_to));
+        runtime.remove(crate::session_needs_you::RUNTIME_KEY);
         let mut update = Map::new();
         update.insert("projectId".into(), json!(wanted.0));
         update.insert("sessionId".into(), json!(wanted.1));
@@ -767,6 +837,19 @@ async fn finish(
             &db,
             [&wanted.0, &wanted.1],
             [&there[0], &there[1], &there[2]],
+        );
+        let [server_id, project_id, session_id] = there;
+        open_asks::let_go(
+            &worker,
+            &db,
+            &wanted,
+            &Elsewhere {
+                server_id,
+                project_id,
+                session_id,
+                computer: place::text_of(&to, "computer")
+                    .unwrap_or_else(|| "another computer".to_string()),
+            },
         );
         // They went along; nothing here may still send them.
         crate::session_chat_queue::forget_session_chat_queue(&db, &wanted.0, Some(&wanted.1))
@@ -795,7 +878,5 @@ async fn cancel(
 
 /// Where a chat of this computer went, when it left for another one.
 pub(crate) fn moved_away(session: &Value) -> bool {
-    session
-        .pointer(&format!("/runtimeSettings/{MOVED_TO_KEY}"))
-        .is_some_and(Value::is_object)
+    moved_away::elsewhere(session).is_some()
 }

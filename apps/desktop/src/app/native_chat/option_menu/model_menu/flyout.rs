@@ -109,7 +109,7 @@ impl ChatOptionMenuPanel {
             return;
         }
         state.flyout = Some(index);
-        state.active = state.footer_start() + index;
+        state.cursor.active = state.footer_start() + index;
         let scale = self.menu.read(cx).appearance.scale;
         let mut anchor = window.bounds();
         if let Some(top) = state.button_tops.borrow().get(index) {
@@ -164,7 +164,7 @@ impl ChatOptionMenuPanel {
             return;
         }
         state.flyout = Some(flyout);
-        state.active = index;
+        state.cursor.active = index;
         let error = if state.view["error"].is_string() {
             ERROR_HEIGHT
         } else {
@@ -291,6 +291,12 @@ impl ChatOptionMenuPanel {
                 self.selected = Some(next);
                 self.scroll.scroll_to_item(next);
             }
+            // Enter before any arrow key was meant for something else: the list shuts, nothing changes.
+            "enter" | "space" if self.selected.is_none() => {
+                let depth = self.depth;
+                self.menu
+                    .update(cx, |menu, cx| menu.truncate(depth, true, cx));
+            }
             "enter" | "space" => self.choose_model_flyout(cursor, key.modifiers.alt, cx),
             _ => {}
         }
@@ -306,7 +312,6 @@ impl ChatOptionMenuPanel {
         let scale = appearance.scale;
         let palette = Palette::new(&appearance);
         let choices = setting["choices"].as_array().cloned().unwrap_or_default();
-        let cursor = self.model_flyout_cursor(&choices);
         // Uppercase with hair spaces between the letters stands in for letter spacing, which gpui text lacks.
         let heading = setting["label"]
             .as_str()
@@ -325,6 +330,7 @@ impl ChatOptionMenuPanel {
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.scroll);
+        let row_hover = palette.ink(0.06);
         for (index, choice) in choices.iter().enumerate() {
             let unavailable = side_list_unavailable(choice).is_some();
             let row = div()
@@ -341,13 +347,13 @@ impl ChatOptionMenuPanel {
                 .items_center()
                 .gap(px(10.0 * scale))
                 .rounded(px(ITEM_RADIUS * scale))
-                .when(index == cursor, |row| row.bg(palette.ink(0.11)))
-                .on_mouse_move(cx.listener(move |panel, _, _, cx| {
-                    if !unavailable && panel.selected != Some(index) {
-                        panel.selected = Some(index);
-                        cx.notify();
-                    }
-                }))
+                .when(self.selected == Some(index), |row| {
+                    row.bg(palette.ink(0.11))
+                })
+                // Hover only shades a choice: Enter takes the one the arrow keys are on.
+                .when(!unavailable, |row| {
+                    row.hover(move |style| style.bg(row_hover))
+                })
                 .on_click(
                     cx.listener(move |panel, _, _, cx| panel.choose_model_flyout(index, false, cx)),
                 )

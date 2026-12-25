@@ -396,16 +396,17 @@ impl ChatOptionMenuPanel {
         strip.into_any_element()
     }
 
-    fn hover(&mut self, index: usize, _window: &mut Window, cx: &mut Context<Self>) {
-        if self.selected == Some(index) {
-            return;
-        }
-        self.selected = Some(index);
-        // CDXC:SessionChat 2026-09-22 DECISION: The user asked that the Switch Account submenu not close when the pointer moves over another More Actions row. A submenu stays up while other rows are hovered; a press, the arrow keys, or Escape still replace or close it.
-        // CDXC:ContextMenus 2026-11-12 DECISION:
-        // User: "make clicking here not close the dropdown please. and make it need to click on this to show the menu", then "apply this to all sub menus like this". No chat menu submenu opens on hover any more (the dock row's Snooze, Branches, the Skills list and the rest): a row with `children` opens only on a press or the right arrow, and hovering it does nothing.
-        // The submenu a press opened stays up while other rows are hovered, so hovering never closes it either.
-        cx.notify();
+    /// Shuts this panel for an Enter that no arrow key aimed at a row: the whole menu, or only a
+    /// side list.
+    fn close_unaimed(&mut self, cx: &mut Context<Self>) {
+        let depth = self.depth;
+        self.menu.update(cx, |menu, cx| {
+            if depth > 0 {
+                menu.truncate(depth, true, cx)
+            } else {
+                menu.close(None, cx)
+            }
+        });
     }
 
     /// The letters its common actions are picked with (gx-core menu_letters.rs), read from the
@@ -495,6 +496,16 @@ impl ChatOptionMenuPanel {
             cx.notify();
             return;
         }
+        if !self.keyed
+            && self.menu.read(cx).typing_belongs_to_message(false)
+            && let Some(text) = super::window::typed_text(&event.keystroke)
+        {
+            self.menu
+                .update(cx, |menu, cx| menu.close_and_type(text, cx));
+            window.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
         // A quick row's tiles: Left and Right move between them, Enter runs the one selected.
         let tiles = self
             .selected
@@ -510,6 +521,7 @@ impl ChatOptionMenuPanel {
                     (self.selected_tile + 1) % count
                 };
             }
+            "enter" | "space" if !self.keyed => self.close_unaimed(cx),
             "enter" | "space" if tiles.is_some() => {
                 if let Some(index) = self.selected {
                     self.activate_quick(index, self.selected_tile, cx);
@@ -578,6 +590,7 @@ impl ChatOptionMenuPanel {
                         self.selected_tile = 0;
                     }
                     self.selected = Some(enabled[position]);
+                    self.keyed = true;
                     self.scroll.scroll_to_item(enabled[position]);
                 }
             }
@@ -605,6 +618,7 @@ impl ChatOptionMenuPanel {
                     .filter(|(index, _)| !self.row_is_armed(*index))
                 {
                     self.selected = Some(index);
+                    self.keyed = true;
                     self.show_row(index);
                     // In place of a scroll Home or an arrow asked for that has not run yet.
                     self.scroll.scroll_to_item(index);
@@ -782,11 +796,12 @@ impl Render for ChatOptionMenuPanel {
                         0xff7b72, 0xd32f2f,
                     ))
                 })
-                .on_mouse_move(cx.listener(move |this, _, window, cx| {
-                    if !disabled {
-                        this.hover(index, window, cx);
-                    }
-                }))
+                // Hover only shades a row: Enter runs the one the keys reached (`keyed`; CDXC:SessionChat 2026-12-25 on `ModelMenuState::reached`).
+                // CDXC:SessionChat 2026-09-22 DECISION: The user asked that the Switch Account submenu not close when the pointer moves over another More Actions row. A submenu stays up while other rows are hovered; a press, the arrow keys, or Escape still replace or close it.
+                // CDXC:ContextMenus 2026-11-12 DECISION:
+                // User: "make clicking here not close the dropdown please. and make it need to click on this to show the menu", then "apply this to all sub menus like this". No chat menu submenu opens on hover any more (the dock row's Snooze, Branches, the Skills list and the rest): a row with `children` opens only on a press or the right arrow, and hovering it does nothing.
+                // The submenu a press opened stays up while other rows are hovered, so hovering never closes it either.
+                .when(!disabled, |item| item.hover(move |style| style.bg(hover)))
                 .on_click(
                     cx.listener(move |this, _, window, cx| this.activate(index, true, window, cx)),
                 )

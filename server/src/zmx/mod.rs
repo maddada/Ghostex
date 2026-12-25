@@ -22,6 +22,8 @@ mod omp_identity_tests;
 pub mod probe_cache;
 mod process_context;
 pub mod process_identity;
+#[cfg(unix)]
+mod process_owner;
 #[cfg(target_os = "macos")]
 pub(crate) mod process_table_macos;
 mod prompt_line_clear;

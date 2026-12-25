@@ -1,7 +1,7 @@
 //! Wakes the coordinator lists when a thread's card changes.
 //!
 //! CDXC:Coordinators 2026-12-24 WHY: a coordinator's chat, pill, Inbox and board were rebuilt only on the supervisor's next pass, so an approval Autopilot had already answered still offered Allow and Deny there for seconds. A changed card wakes that pass at once; its clock stays for everything else.
-//! SEE-ALSO: server/src/server/coordinator_runtime.rs and coordinator_remote_runtime.rs (the passes).
+//! SEE-ALSO: server/src/server/coordinator_runtime/ and coordinator_remote_runtime.rs (the passes).
 
 use tokio::sync::Notify;
 

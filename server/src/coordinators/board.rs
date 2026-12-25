@@ -32,10 +32,12 @@ use chrono::{DateTime, Local, NaiveDate, Utc};
 use rusqlite::{params, Connection};
 use serde_json::{json, Map, Value};
 
+use super::card_words::{card_words_refusal, has_choices};
 use super::records::{now_iso, sql_error, SessionKey};
 use super::work::{
     delete_work_item, derive, handle_work_request, item_number_of, list_work_items, parse_answers,
-    parse_status, write_work_item, WorkAsk, WorkContext, WorkEvent, WorkItem, WorkThread,
+    parse_status, split_answers, write_work_item, WorkAsk, WorkContext, WorkEvent, WorkItem,
+    WorkThread,
 };
 use crate::domain::DomainStateError;
 
@@ -844,6 +846,20 @@ pub fn handle_board_request(
             Some(word) => group_status(&word)?,
             None => ("later", ""),
         };
+        // CDXC:Coordinators 2026-12-25 WHY: an old coordinator's `board add --group needs-you` made
+        // an Inbox card no check had read, a bare title with only Done under it (card_words.rs).
+        if matches!(status, "needs" | "blocked") {
+            let title = param_text(params, "title").unwrap_or_default();
+            let answers = split_answers(&param_text(params, "answers").unwrap_or_default());
+            if !has_choices(&answers) {
+                return Err(bad(
+                    "A card for the user must ask something they can answer. Use `ghostex needs-you add \"<question>\" --detail \"<why>\" --answer \"<choice>\" --answer \"<choice>\"`.",
+                ));
+            }
+            if let Some(refusal) = card_words_refusal(&title, "", true) {
+                return Err(bad(refusal));
+            }
+        }
         let added = work(json!({
             "op": "add",
             "title": params.get("title"),
@@ -1348,11 +1364,34 @@ mod tests {
         let key = ("P1".to_string(), "Gcoord".to_string());
         let request =
             |params: Value| handle_board_request(&db, &key, &[], params.as_object().unwrap());
-        request(json!({"op": "add", "title": "Q12: Reformat My Passport to a journaled filesystem?", "group": "needs-you"})).unwrap();
-        request(json!({"op": "add", "title": "Collect 20 real audios", "group": "needs-you", "note": "Answer Q13 and Q14 in chat"})).unwrap();
-        request(json!({"op": "add", "title": "Export your 7 custom preset prompts", "group": "needs-you", "note": "Copy each prompt from its gear icon"})).unwrap();
-        request(json!({"op": "add", "title": "Q99 names a tag never asked", "group": "needs-you"}))
-            .unwrap();
+        // As an older Ghostex filed them: `board add` refuses such cards now (card_words.rs).
+        for (number, title, note) in [
+            (
+                1,
+                "Q12: Reformat My Passport to a journaled filesystem?",
+                "",
+            ),
+            (2, "Collect 20 real audios", "Answer Q13 and Q14 in chat"),
+            (
+                3,
+                "Export your 7 custom preset prompts",
+                "Copy each prompt from its gear icon",
+            ),
+            (4, "Q99 names a tag never asked", ""),
+        ] {
+            assert!(request(
+                json!({"op": "add", "title": title, "group": "needs-you", "note": note})
+            )
+            .is_err());
+            request(json!({"op": "add", "title": title, "note": note})).unwrap();
+            let mut item = list_work_items(&db, &key)
+                .unwrap()
+                .into_iter()
+                .find(|item| item.number == number)
+                .unwrap();
+            item.status = "needs".to_string();
+            write_work_item(&db, &key, &item).unwrap();
+        }
         let needs = |db: &Connection| {
             let board = board_value(&[], &list_work_items(db, &key).unwrap(), None, now());
             group_of(&board, "needs")["rows"]

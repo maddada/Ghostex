@@ -7,6 +7,7 @@ use gpui::{
     InteractiveElement as _, ParentElement as _, StatefulInteractiveElement as _, Styled as _, div,
     px,
 };
+use gpui_component::tooltip::{ManagedTooltipExt as _, ManagedTooltipPlacement};
 
 /// The look of the floating controls in one theme (`ControlGlass::for_theme`).
 #[derive(Clone, Copy)]
@@ -71,6 +72,8 @@ pub(crate) fn control_button(
         .rounded_full()
         .cursor_pointer()
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .tooltip(move |window, cx| crate::app::screenshot_mode::tooltip(label).build(window, cx))
+        .managed_tooltip_with_placement(ManagedTooltipPlacement::Below, move |window, cx| {
+            crate::app::screenshot_mode::tooltip(label).build(window, cx)
+        })
         .child(modal_icon(icon, 14.0, glass.icon))
 }

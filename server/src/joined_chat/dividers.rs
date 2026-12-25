@@ -21,6 +21,12 @@ pub(super) fn is_switch(id: &str) -> bool {
     id.starts_with(SWITCHED)
 }
 
+/// The line of another project.
+pub(super) fn is_folder_move(id: &str) -> bool {
+    id.strip_prefix(MOVED)
+        .is_some_and(|rest| rest.starts_with("folder:"))
+}
+
 pub(crate) fn switched(
     from: &str,
     to: &str,

@@ -1,8 +1,7 @@
 //! Boosts in the chat (gx-chat-core `extras/boosts.rs` has the user's decisions and the rules): the
 //! Boost pill at the right of the pill strip; its menu, one 460px list in Show, Actions, Work and
 //! Custom sections with section chips and Edit at its bottom, and a preview card beside it; the
-//! one-time hint chip inside the composer's top-right corner on a new chat; the chat box Boost
-//! pills' hover, double click (expand into the prompt's text) and right-click menu (Expand, Edit
+//! chat box Boost pills' hover, double click (expand into the prompt's text) and right-click menu (Expand, Edit
 //! Boost, Remove); and Save as Boost. Editing is Settings > Boosts
 //! (window/settings_modal/tabs/boosts.rs), which the menu's Edit button, a pill's Edit Boost and
 //! Save as Boost open.
@@ -16,9 +15,6 @@
 //! before Links, and never folds into "+N" (it is the one way in). The preview is a panel of the
 //! menu one level down (option_menu's side panel, as the model menu's lists are), so it opens beside
 //! the menu on the side with room.
-//! CDXC:Boosts 2026-11-24 DECISION:
-//! The one-time Boost hint sits inside the composer at its top-right corner as a small dismissible
-//! chip with an x (`boost_hint_chip`), superseding the floating frosted callout window.
 //! SEE-ALSO: packages/gx-chat-core/src/extras/boosts.rs, server/src/boosts.rs.
 
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
@@ -410,153 +406,14 @@ impl NativeChatView {
         )
     }
 
-    /// The one-time Boost suggestion chip inside the composer's top-right corner: a small neutral
-    /// pill like the strip's Boosts pill, with sparkles, label, and an x.
-    ///
-    /// CDXC:DesignSystem 2026-12-09 DECISION: User picked "Glow and colour: tone these down?" on the
-    /// UI consistency page ("New: Boosts chip: amber fill, amber border, amber text → neutral
-    /// chip"): the hint chip takes the strip pill's hairline, grey text and the one hover wash, no
-    /// gold. Boost chips inside sent messages keep their gold (CDXC:Boosts 2026-11-20 on `accent`). Clicking the chip opens Boosts and dismisses it; clicking
-    /// the x dismisses it. Reuses `boosts.hint` and `dismissBoostHint`.
-    pub(super) fn boost_hint_chip(
-        &self,
-        p: &ChatAppearance,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        if self.collab_guest() || self.list.item_count() > 0 || self.pending_send {
-            return None;
-        }
-        let boosts = self.boosts()?;
-        let hint = &boosts["hint"];
-        if !boost_hint_visible(hint) {
-            return None;
-        }
-        let s = p.scale;
-        let tone = p.card_muted;
-        let wash = p
-            .foreground
-            .opacity(crate::app::window::native_modal_kit::UI_HOVER_WASH_ALPHA);
-        let title = text(hint, "title");
-        let body = text(hint, "text");
-        let label = if !title.trim().is_empty() {
-            title.clone()
-        } else {
-            "Try Boosts".to_string()
-        };
-        let aria = if !body.trim().is_empty() {
-            format!("{label}. {body}")
-        } else {
-            label.clone()
-        };
-        let tip = if !body.trim().is_empty() {
-            body
-        } else {
-            "Open Boosts".to_string()
-        };
-        let chip_bounds: Rc<Cell<Bounds<Pixels>>> = Rc::new(Cell::new(Bounds::default()));
-        let measured = chip_bounds.clone();
-        let pill_bounds = self.boost_pill_bounds.clone();
-        Some(
-            div()
-                .id("boost-hint-chip")
-                .relative()
-                .role(gpui::Role::Button)
-                .aria_label(aria)
-                .flex()
-                .items_center()
-                .flex_shrink_0()
-                .h(px(24.0 * s))
-                .gap(px(5.0 * s))
-                .pl(px(8.0 * s))
-                .pr(px(4.0 * s))
-                .rounded_full()
-                .border_1()
-                .border_color(p.foreground.opacity(0.1))
-                .text_size(px(12.0 * s))
-                .line_height(px(16.0 * s))
-                .font_weight(FontWeight::MEDIUM)
-                .whitespace_nowrap()
-                .text_color(tone)
-                .chat_cursor_pointer()
-                .hover(move |style| style.bg(wash))
-                .tooltip(move |window, cx| {
-                    crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)
-                })
-                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
-                    cx.stop_propagation();
-                })
-                .child(
-                    svg()
-                        .path("titlebar/sparkles.svg")
-                        .size(px(13.0 * s))
-                        .flex_shrink_0()
-                        .text_color(tone),
-                )
-                .child(label)
-                .child(
-                    div()
-                        .id("boost-hint-chip-dismiss")
-                        .role(gpui::Role::Button)
-                        .aria_label("Dismiss Boosts hint")
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .size(px(18.0 * s))
-                        .rounded_full()
-                        .text_color(tone)
-                        .hover(move |style| style.bg(wash))
-                        .child(
-                            svg()
-                                .path("titlebar/x.svg")
-                                .size(px(11.0 * s))
-                                .text_color(tone.opacity(0.8)),
-                        )
-                        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
-                            cx.stop_propagation();
-                        })
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.invoke(json!({"type": "dismissBoostHint"}), cx);
-                        })),
-                )
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    cx.stop_propagation();
-                    let pill = pill_bounds.get();
-                    let anchor = if pill.size.width > px(0.0) {
-                        pill
-                    } else {
-                        chip_bounds.get()
-                    };
-                    this.open_boost_menu(anchor, window, cx);
-                }))
-                .child(
-                    canvas(
-                        move |bounds, _, _| {
-                            measured.set(bounds);
-                        },
-                        |_, _, _, _| {},
-                    )
-                    .absolute()
-                    .inset_0(),
-                )
-                .into_any_element(),
-        )
-    }
-
     /// Opens (or shuts) the Boost menu against the pill, and reads the Boosts again: Settings may
-    /// have changed them since this chat opened. Opening it also dismisses the first-time hint.
+    /// have changed them since this chat opened.
     pub(super) fn open_boost_menu(
         &mut self,
         pill: Bounds<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self
-            .boosts()
-            .is_some_and(|boosts| boost_hint_visible(&boosts["hint"]))
-        {
-            self.invoke(json!({"type": "dismissBoostHint"}), cx);
-        }
         self.boost_preview = None;
         self.boost_menu_closed();
         self.boost_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
@@ -1302,12 +1159,6 @@ impl NativeChatView {
             focus.dispatch_action(action.as_ref(), window, cx);
         });
     }
-}
-
-/// Whether `hint` carries visible copy (`title` or `text`). Never draw an empty hint chip.
-pub(super) fn boost_hint_visible(hint: &Value) -> bool {
-    hint.is_object()
-        && (!text(hint, "title").trim().is_empty() || !text(hint, "text").trim().is_empty())
 }
 
 /// A small picture of what a Boost sends back, in the chat's own colours: shapes only, no words but

@@ -103,7 +103,7 @@ impl GpuiVisualPageModalWindow {
     }
 
     /// Asks the page for its theme and whether the reader may switch it (`page::READ_PAGE_THEME`),
-    /// then draws the open menu again with its Light theme switch, or without it.
+    /// then draws the open menu again with the row that switches it, or without it.
     pub(super) fn read_page_theme(&mut self, cx: &mut Context<Self>) {
         let Some(surface) = self.surface.as_ref().map(|surface| surface.downgrade()) else {
             return;
@@ -353,13 +353,9 @@ impl GpuiVisualPageModalWindow {
                 self.show_more_menu(cx);
                 return;
             }
-            // A switch stays under the pointer, showing what it was turned to.
-            MoreAction::LightTheme => {
-                self.switch_page_theme(cx);
-                self.show_more_menu(cx);
-                return;
+            MoreAction::Star | MoreAction::CopyReference | MoreAction::PageTheme => {
+                self.dismiss_more_menu(cx)
             }
-            MoreAction::Star | MoreAction::CopyReference => self.dismiss_more_menu(cx),
             _ => self.close_more_menu(cx),
         }
         match action {
@@ -422,7 +418,8 @@ impl GpuiVisualPageModalWindow {
             }
             MoreAction::Dismiss => self.dismiss_page(cx),
             MoreAction::Star => self.star_page(cx),
-            MoreAction::Snooze | MoreAction::More | MoreAction::LightTheme => {}
+            MoreAction::PageTheme => self.switch_page_theme(cx),
+            MoreAction::Snooze | MoreAction::More => {}
         }
     }
 

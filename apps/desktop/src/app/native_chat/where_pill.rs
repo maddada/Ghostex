@@ -21,9 +21,19 @@
 //! there on the left". The pill no longer names the computer (the hover card and the details still
 //! do); its icon is the computer's own, the one the sidebar draws for it (picked in Settings >
 //! Devices, else its system's), and today's plain icons only while that is not known yet.
+//!
+//! CDXC:SessionChat 2026-12-25 DECISION:
+//! User: "computer name back in pill if flow mode is on since we stopped showing the branch ok?
+//! otherwise no computer name in the pill in classic mode". So in Ghostex Flow the pill is the
+//! computer's icon and name, then the chat's lane with its crown (`flow_pill`), and everywhere
+//! else the 2026-11-18 decision stands. The phone does the same (`WherePill.tsx`).
 
-use super::{appearance::ChatAppearance, cursor::ChatCursor as _, state::NativeChatView};
-use crate::app::native_sidebar::tooltips::CardInk;
+use super::{
+    appearance::ChatAppearance,
+    cursor::ChatCursor as _,
+    state::{FlowPillLane, NativeChatView},
+};
+use crate::app::native_sidebar::{threads, tooltips::CardInk};
 use crate::app::window::native_modal_kit::ComputerGlyph;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -31,6 +41,7 @@ use gpui::{
     ParentElement as _, StatefulInteractiveElement as _, Styled as _, canvas, div, px, svg,
 };
 use serde_json::{Value, json};
+use std::borrow::Cow;
 
 /// The pill's menu id and its menu-toggle key (chat_pills.rs `trigger_id`).
 pub(super) const WHERE_MENU: &str = "wherePill";
@@ -173,6 +184,18 @@ fn branch_icon(pill: &Value) -> String {
     })
 }
 
+/// The crown of the chat's lane in Ghostex Flow, gold with a coordinator as in the sidebar.
+fn lane_color(pill: &Value, p: &ChatAppearance) -> Hsla {
+    match (pill["lane"]["gold"] == true, p.light) {
+        (false, _) => p.card_muted,
+        (true, true) => gpui::rgb(threads::MAIN_COORDINATOR_GOLD_LIGHT).into(),
+        (true, false) => gpui::rgb(threads::MAIN_COORDINATOR_GOLD_DARK).into(),
+    }
+}
+
+/// What Flow keeps to the agent (the 2026-12-23 decision at `NativeChatConfig::in_flow`).
+const NOT_IN_FLOW: [&str; 4] = ["worktree", "branch", "counts", "folder"];
+
 fn text(value: &Value, key: &str) -> String {
     value[key].as_str().unwrap_or_default().to_string()
 }
@@ -199,6 +222,8 @@ fn card_header(pill: &Value, ink: CardInk, s: f32) -> gpui::Div {
                 // Main Hub's flower (`card.icon`, packages/gx-chat-core/src/extras/where_pill.rs).
                 .path(if card["icon"] == "mainHub" {
                     crate::app::native_sidebar::chief_row_view::FLOWER_ICON.to_string()
+                } else if pill["lane"].is_object() {
+                    threads::COORDINATOR_ROW_ICON.to_string()
                 } else {
                     icon_path("folder")
                 })
@@ -322,9 +347,56 @@ fn card_rows(pill: &Value, ink: CardInk, s: f32) -> gpui::Div {
 const COPIED_FOR: std::time::Duration = std::time::Duration::from_millis(1_400);
 
 impl NativeChatView {
-    /// The `wherePill` value, while the session has one and its folder is shown.
-    pub(super) fn where_pill(&self) -> Option<&Value> {
-        Some(&self.snapshot["wherePill"]).filter(|pill| pill.is_object() && !self.config.in_flow)
+    /// The `wherePill` value, while the session has one; Flow's own in Ghostex Flow.
+    pub(super) fn where_pill(&self) -> Option<Cow<'_, Value>> {
+        let pill = Some(&self.snapshot["wherePill"]).filter(|pill| pill.is_object())?;
+        Some(if self.config.in_flow {
+            Cow::Owned(self.flow_pill(pill))
+        } else {
+            Cow::Borrowed(pill)
+        })
+    }
+
+    /// `pill` with the computer's name for the project and the chat's lane for the branch.
+    fn flow_pill(&self, pill: &Value) -> Value {
+        let mut pill = pill.clone();
+        let machine = &pill["machine"];
+        let name = machine["name"].as_str().unwrap_or_default();
+        let computer = match machine["kind"].as_str() {
+            Some("cloudBox" | "box") => name.to_string(),
+            _ => {
+                let picked =
+                    crate::app::gx_store::computer_picked_short_name(&self.config.machine_id);
+                ghostex_gx_core::computer_short_names::computer_short_name(name, picked.as_deref())
+            }
+        };
+        let lane = self.flow_lane.as_ref();
+        pill["ariaLabel"] = json!(match lane {
+            Some(lane) => format!("{} on {computer}", lane.name),
+            None => computer.clone(),
+        });
+        pill["project"] = json!(computer);
+        pill["branch"] = json!(lane.map(|lane| lane.name.clone()));
+        pill["lane"] = json!(lane.map(|lane| json!({"gold": lane.has_coordinator})));
+        for of_the_folder in ["branchMenu", "worktree", "detached"] {
+            pill[of_the_folder] = Value::Null;
+        }
+        // Ghostex AI's names itself.
+        if pill["mainHub"] != true {
+            pill["card"]["title"] = json!(lane.map(|lane| lane.name.clone()).unwrap_or_default());
+        }
+        if let Some(rows) = pill["card"]["rows"].as_array_mut() {
+            rows.retain(|row| !NOT_IN_FLOW.iter().any(|id| row["id"] == **id));
+        }
+        pill
+    }
+
+    /// The lane the chat is in, which its pill names in Ghostex Flow; `None` at Home.
+    pub(crate) fn set_flow_lane(&mut self, lane: Option<FlowPillLane>, cx: &mut Context<Self>) {
+        if self.flow_lane != lane {
+            self.flow_lane = lane;
+            cx.notify();
+        }
     }
 
     /// CDXC:Titlebar 2026-11-18 DECISION:
@@ -351,7 +423,7 @@ impl NativeChatView {
                 / p.scale
         };
         let measured = Measured {
-            project: width(&text(pill, "project")),
+            project: width(&text(&pill, "project")),
             branch: pill["branch"].as_str().map(width),
             switchable: pill["branchMenu"].is_object(),
         };
@@ -365,7 +437,7 @@ impl NativeChatView {
         p: &ChatAppearance,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
-        let pill = self.where_pill()?.clone();
+        let pill = self.where_pill()?.into_owned();
         let s = p.scale;
         let project = text(&pill, "project");
         let branch = pill["branch"].as_str().map(str::to_string);
@@ -403,12 +475,12 @@ impl NativeChatView {
                 .px(px(PAD * s))
                 .py(px(2.0 * s))
         };
-        let icon = |path: String| {
+        let icon = |path: String, color: Hsla| {
             svg()
                 .path(path)
                 .size(px(ICON * s))
                 .flex_shrink_0()
-                .text_color(p.card_muted)
+                .text_color(color)
         };
         // Main Hub's flower stands for the session's place (its card names the computer).
         let main_hub = pill["mainHub"] == Value::Bool(true);
@@ -476,11 +548,16 @@ impl NativeChatView {
                     }
                 }))
                 // A switch in flight shows on the chip it started from.
-                .child(icon(if branch_busy {
-                    icon_path("loader2")
+                .child(if branch_busy {
+                    icon(icon_path("loader2"), p.card_muted)
+                } else if pill["lane"].is_object() {
+                    icon(
+                        threads::COORDINATOR_ROW_ICON.to_string(),
+                        lane_color(&pill, p),
+                    )
                 } else {
-                    branch_icon(&pill)
-                }))
+                    icon(branch_icon(&pill), p.card_muted)
+                })
                 .when(branch_w > 0.0, |half| {
                     half.child(label(branch, branch_w, p.foreground))
                 })
@@ -703,9 +780,16 @@ impl NativeChatView {
             .draft_machine_part(cx)
             .is_some_and(|(_, _, others)| others);
         let list = |machines: bool, name: String| {
-            let opens = !machines || elsewhere;
+            // Flow moves a chat between lanes, in the sidebar.
+            let opens = if machines {
+                elsewhere
+            } else {
+                !self.config.in_flow
+            };
             let place_icon = if machines {
                 machine_icon(pill)
+            } else if pill["lane"].is_object() {
+                ComputerGlyph::bare(threads::COORDINATOR_ROW_ICON)
             } else {
                 ComputerGlyph::bare("titlebar/folder.svg")
             };
@@ -768,7 +852,11 @@ impl NativeChatView {
             .border_b_1()
             .border_color(ink.hairline)
             .text_size(px(13.0 * s))
-            .child(list(false, text(&pill["card"], "title")))
+            .children(
+                Some(text(&pill["card"], "title"))
+                    .filter(|title| !title.is_empty())
+                    .map(|title| list(false, title)),
+            )
             .child(div().flex_1())
             .child(list(true, text(&pill["card"], "subtitle")))
     }
@@ -786,7 +874,7 @@ impl NativeChatView {
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let pill = self.where_pill()?.clone();
+        let pill = self.where_pill()?.into_owned();
         let s = p.scale;
         let ink = CardInk {
             foreground: p.foreground,

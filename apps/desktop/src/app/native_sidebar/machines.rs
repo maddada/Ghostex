@@ -289,7 +289,7 @@ impl GhostexGpuiApp {
                         Self::show_native_sidebar_menu_hung(
                             items,
                             card_owner.get(),
-                            None,
+                            card_owner.get(),
                             Some((
                                 format!("machine-card:{id}"),
                                 super::menus::press_position(event),
@@ -447,7 +447,7 @@ impl GhostexGpuiApp {
                 Self::show_native_sidebar_menu_hung(
                     &items,
                     menu_owner.get(),
-                    None,
+                    menu_owner.get(),
                     Some(("computers".to_owned(), super::menus::press_position(event))),
                     event.position(),
                     scale,

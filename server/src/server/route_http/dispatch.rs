@@ -199,6 +199,14 @@ async fn route_http_unboxed(
         .await;
     }
 
+    let mut body = body;
+    if method == Method::POST && crate::visual_pages::moved::may_have_moved(&path) {
+        body = match crate::visual_pages::moved::pass_on(&state, &path, body).await {
+            Ok(answered) => return answered,
+            Err(body) => body,
+        };
+    }
+
     if method == Method::POST && crate::visual_pages::is_answers_route(&path) {
         return crate::visual_pages::submit_answers_http(
             state.clone(),

@@ -160,11 +160,12 @@ mod machine_settings;
 mod sent_agent_messages;
 mod title_agent_menu;
 pub(crate) use coordinator_remote_runtime::{
-    deliver_remote_page_answers, remote_rpc, sync_moved_remote_thread_peer,
+    deliver_remote_page_answers, remote_rpc, send_to_moved_chat, sync_moved_remote_thread_peer,
 };
 mod coordinator_report_retry;
 mod coordinator_resolve;
 mod coordinator_runtime;
+mod coordinator_upkeep;
 pub(crate) use coordinator_runtime::send_handover_notice_to_running_source;
 mod empty_session_cleanup_runtime;
 mod flagged_card_gate;

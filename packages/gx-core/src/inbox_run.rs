@@ -242,6 +242,9 @@ impl InboxRun {
         let mut listed: BTreeSet<String> = BTreeSet::new();
         let mut last = None;
         for project in list.shown() {
+            if !project.rows().any(|row| row["kind"] != "savedAnswer") {
+                continue;
+            }
             let key = project.key();
             let at = match self.projects.iter().position(|own| own.key == key) {
                 Some(at) => at,
@@ -263,7 +266,7 @@ impl InboxRun {
             self.projects[at].name = project.name.clone();
             self.projects[at].computer = project.computer.clone();
             last = Some(at);
-            for row in project.rows() {
+            for row in project.rows().filter(|row| row["kind"] != "savedAnswer") {
                 let id = entry_key(project, row);
                 listed.insert(id.clone());
                 match self.entries.iter_mut().find(|entry| entry.key == id) {

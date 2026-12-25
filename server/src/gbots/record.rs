@@ -6,6 +6,7 @@ use rusqlite::{Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
+use super::level::FOLLOW;
 use crate::coordinators::{now_iso, COORDINATOR_INSTRUCTIONS_MAX_CHARS};
 use crate::domain::DomainStateError;
 
@@ -36,8 +37,8 @@ pub(crate) const COLORS: [(&str, &str); 8] = [
 
 /// How much a bot's chats may do without asking: `ask` (the agent's own prompts, which Chief of
 /// Staff may answer), `edits` (file edits allowed), `auto` (see session.rs), `full` (no prompts;
-/// owner-only).
-pub(crate) const APPROVALS: [&str; 4] = ["ask", "edits", "auto", "full"];
+/// owner-only), or `follow` for the computer's permission level (level.rs).
+pub(crate) const APPROVALS: [&str; 5] = [FOLLOW, "ask", "edits", "auto", "full"];
 
 pub(crate) fn color_hex(color: &str) -> &'static str {
     COLORS
@@ -76,9 +77,24 @@ pub(crate) struct Bot {
 const COLUMNS: &str =
     "botId, name, title, description, soul, icon, color, agentId, model, effort, \
      approval, departmentId, isLead, computer, projectId, workFolder, memoryEnabled, pausedAt, \
-     createdBy, createdAt, updatedAt";
+     createdBy, createdAt, updatedAt, followsLevel";
+
+/// The stored `approval` and `followsLevel` of an approval: a GBot that follows the computer is
+/// stored at `ask`, all a Ghostex from before `followsLevel` reads.
+fn stored_approval(approval: &str) -> (&str, i64) {
+    if approval == FOLLOW {
+        ("ask", 1)
+    } else {
+        (approval, 0)
+    }
+}
 
 fn from_row(row: &Row<'_>) -> rusqlite::Result<Bot> {
+    let mut approval: String = row.get(10)?;
+    // A level an older Ghostex saved since counts over the mark it did not know.
+    if row.get::<_, i64>(21)? != 0 && approval == "ask" {
+        approval = FOLLOW.to_string();
+    }
     Ok(Bot {
         bot_id: row.get(0)?,
         name: row.get(1)?,
@@ -90,7 +106,7 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<Bot> {
         agent_id: row.get(7)?,
         model: row.get(8)?,
         effort: row.get(9)?,
-        approval: row.get(10)?,
+        approval,
         department_id: row.get(11)?,
         is_lead: row.get::<_, i64>(12)? != 0,
         computer: row.get(13)?,
@@ -168,11 +184,12 @@ pub(crate) fn bot_for_project(
 }
 
 pub(crate) fn insert_bot(db: &Connection, bot: &Bot) -> Result<(), DomainStateError> {
+    let (approval, follows) = stored_approval(&bot.approval);
     db.execute(
         &format!(
             "INSERT INTO gbots_bots ({COLUMNS}) VALUES \
              (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, \
-              ?19, ?20, ?21)"
+              ?19, ?20, ?21, ?22)"
         ),
         rusqlite::params![
             bot.bot_id,
@@ -185,7 +202,7 @@ pub(crate) fn insert_bot(db: &Connection, bot: &Bot) -> Result<(), DomainStateEr
             bot.agent_id,
             bot.model,
             bot.effort,
-            bot.approval,
+            approval,
             bot.department_id,
             bot.is_lead as i64,
             bot.computer,
@@ -196,6 +213,7 @@ pub(crate) fn insert_bot(db: &Connection, bot: &Bot) -> Result<(), DomainStateEr
             bot.created_by,
             bot.created_at,
             bot.updated_at,
+            follows,
         ],
     )
     .map_err(sql)?;
@@ -203,10 +221,11 @@ pub(crate) fn insert_bot(db: &Connection, bot: &Bot) -> Result<(), DomainStateEr
 }
 
 pub(crate) fn update_bot(db: &Connection, bot: &Bot) -> Result<(), DomainStateError> {
+    let (approval, follows) = stored_approval(&bot.approval);
     db.execute(
         "UPDATE gbots_bots SET name = ?2, title = ?3, description = ?4, soul = ?5, icon = ?6, \
          color = ?7, agentId = ?8, model = ?9, effort = ?10, approval = ?11, projectId = ?12, \
-         pausedAt = ?13, updatedAt = ?14, memoryEnabled = ?15 WHERE botId = ?1",
+         pausedAt = ?13, updatedAt = ?14, memoryEnabled = ?15, followsLevel = ?16 WHERE botId = ?1",
         rusqlite::params![
             bot.bot_id,
             bot.name,
@@ -218,11 +237,12 @@ pub(crate) fn update_bot(db: &Connection, bot: &Bot) -> Result<(), DomainStateEr
             bot.agent_id,
             bot.model,
             bot.effort,
-            bot.approval,
+            approval,
             bot.project_id,
             bot.paused_at,
             bot.updated_at,
             bot.memory_enabled as i64,
+            follows,
         ],
     )
     .map_err(sql)?;
@@ -341,7 +361,15 @@ impl BotFields {
         }
     }
 
-    /// Whether this edit asks for an approval level above `ask`.
+    /// Whether this edit asks to follow the computer's permission level (level.rs).
+    pub fn follows_level(&self) -> bool {
+        self.approval
+            .as_deref()
+            .is_some_and(|approval| approval.trim() == FOLLOW)
+    }
+
+    /// Whether this edit asks for an approval level above `ask`: following the computer counts,
+    /// since its level may be above `ask` now or later.
     pub fn raises_approval(&self) -> bool {
         self.approval
             .as_deref()
@@ -441,7 +469,7 @@ impl BotFields {
             let approval = approval.trim().to_lowercase();
             if !APPROVALS.contains(&approval.as_str()) {
                 return Err(DomainStateError::bad_request(
-                    "The approval level is ask, edits, auto or full.",
+                    "The approval level is follow (this computer's permission level), ask, edits, auto or full.",
                 ));
             }
             bot.approval = approval;
@@ -451,7 +479,8 @@ impl BotFields {
 }
 
 /// A bot as `/api/gbots` answers it: the record without its full instructions, plus its look's
-/// hex colour.
+/// hex colour. The level of a GBot that follows the computer is told by level.rs
+/// `summary_with_level`; without it `approval` reads `ask`, a word every app knows.
 pub(crate) fn bot_summary(bot: &Bot) -> Value {
     json!({
         "botId": bot.bot_id,
@@ -464,7 +493,8 @@ pub(crate) fn bot_summary(bot: &Bot) -> Value {
         "agentId": bot.agent_id,
         "model": bot.model,
         "effort": bot.effort,
-        "approval": bot.approval,
+        "approval": stored_approval(&bot.approval).0,
+        "followsLevel": bot.approval == FOLLOW,
         "departmentId": bot.department_id,
         "isLead": bot.is_lead,
         "computer": bot.computer,

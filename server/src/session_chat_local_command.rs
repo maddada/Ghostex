@@ -67,6 +67,8 @@ pub struct SessionChatLocalCommand {
     pub sent_at_ms: i64,
     /// Last transcript row before dispatch; an empty id means the transcript was empty.
     pub anchor_message_id: Option<String>,
+    /// Set on a model change (session_chat_model_trail.rs) instead of a command the user sent.
+    pub model_change: Option<Value>,
 }
 
 impl SessionChatLocalCommand {
@@ -94,6 +96,7 @@ impl SessionChatLocalCommand {
                 .get("anchorMessageId")
                 .and_then(Value::as_str)
                 .map(str::to_string),
+            model_change: record.get("modelChange").cloned(),
         })
     }
 
@@ -108,6 +111,9 @@ impl SessionChatLocalCommand {
         map.insert("sentAt".to_string(), json!(self.sent_at_ms));
         if let Some(anchor) = &self.anchor_message_id {
             map.insert("anchorMessageId".to_string(), json!(anchor));
+        }
+        if let Some(change) = &self.model_change {
+            map.insert("modelChange".to_string(), change.clone());
         }
         Value::Object(map)
     }
@@ -225,6 +231,7 @@ pub(crate) fn prepare_session_chat_local_command(text: &str) -> Option<SessionCh
         output: None,
         sent_at_ms: chrono::Utc::now().timestamp_millis(),
         anchor_message_id: None,
+        model_change: None,
     })
 }
 
@@ -374,6 +381,22 @@ fn compact_if_needed(project_id: &str, session_id: &str, row_count: usize) {
 
 /// One archived command as the transcript rows the CLI would have written.
 fn local_command_messages(row: &SessionChatLocalCommand) -> Vec<SessionChatMessage> {
+    if let Some(change) = &row.model_change {
+        // A chat from before the change's own line reads the text, in the words Claude uses.
+        let model = change["toName"]
+            .as_str()
+            .or_else(|| change["to"].as_str())
+            .unwrap_or_default();
+        let mut line = message(
+            format!("local-command:{}", row.id),
+            escaped_marker("local-command-stdout", &format!("Set model to `{model}`")),
+            row.sent_at_ms,
+        );
+        line.custom_message = Some(crate::session_chat_model_trail::custom_message(
+            change.clone(),
+        ));
+        return vec![line];
+    }
     let mut command = escaped_marker("command-name", &row.command);
     if !row.args.is_empty() {
         // The space is load-bearing: the client reads these rows by stripping
@@ -766,9 +789,16 @@ pub fn select_session_chat_local_commands(
     let recorded = recorded_command_texts(messages);
     rows.into_iter()
         .filter(|row| {
-            !transcript_records_command_result(&row.command) || !recorded.contains(&row.text())
+            row.model_change.is_some()
+                || !transcript_records_command_result(&row.command)
+                || !recorded.contains(&row.text())
         })
         .filter(|row| {
+            if row.model_change.is_some()
+                && crate::session_chat_model_trail::has_own_row(messages, row)
+            {
+                return true;
+            }
             if let Some(anchor) = row.anchor_message_id.as_deref() {
                 return if anchor.is_empty() {
                     !has_more
@@ -841,10 +871,18 @@ pub fn merge_session_chat_local_commands(
     }
     let mut merged = messages;
     let mut replaced_ids = std::collections::HashMap::new();
+    let mut last_model_change = i64::MIN;
     for row in rows {
+        if row.model_change.is_some() {
+            let after = std::mem::replace(&mut last_model_change, row.sent_at_ms);
+            if crate::session_chat_model_trail::mark_own_row(&mut merged, row, after) {
+                continue;
+            }
+        }
         // Pair one native envelope with one send; earlier identical commands must keep their own results.
         let native = merged.iter().position(|message| {
-            message.role == SessionChatRole::User
+            row.model_change.is_none()
+                && message.role == SessionChatRole::User
                 && !message.id.starts_with("local-command:")
                 && message
                     .timestamp
@@ -938,6 +976,7 @@ mod tests {
             output: output.map(str::to_string),
             sent_at_ms,
             anchor_message_id: None,
+            model_change: None,
         }
     }
 

@@ -31,6 +31,7 @@ mod linked;
 mod markup;
 mod media;
 mod mentions;
+pub(crate) mod moved;
 mod notice;
 mod over;
 mod pick_markdown;

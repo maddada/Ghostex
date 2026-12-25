@@ -682,9 +682,6 @@ pub(super) fn visual_page_id_of(url: &str) -> Option<String> {
 /// in this chat's Inbox, so emitting a bare `work-done:` Done/Reply Ping card would duplicate it
 /// (CDXC:Coordinators 2026-12-15 DECISION on W464/W470).
 pub(super) fn item_covered_by_open_live_page(state: &ChatState, item: &Value) -> bool {
-    if !text(item, "escalatedAsk").is_empty() {
-        return false;
-    }
     if item["openLivePage"] == true {
         return true;
     }

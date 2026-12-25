@@ -1745,6 +1745,23 @@ pub(crate) fn read_published_page_ids(
     read_id_list(db, project_id, session_id, PUBLISHED_KEY)
 }
 
+/// A page that came with its chat from another computer (joined_chat/open_asks.rs). Its person was
+/// told about it there, so it is listed here without another notification.
+pub(crate) fn note_moved_in_page(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    key: &(String, String),
+    page_id: &str,
+) {
+    note_published_page(state, db, key, page_id);
+    let _ = crate::coordinators::in_write_transaction(db, |db| {
+        let mut notified = read_id_list(db, &key.0, &key.1, PUBLISHED_NOTIFIED_KEY);
+        notified.push(page_id.to_string());
+        let _ = write_id_list(state, db, &key.0, &key.1, PUBLISHED_NOTIFIED_KEY, &notified);
+        Ok(())
+    });
+}
+
 /// Records `page_id` as published by `key` via `ghostex show` and updates the cached tag map.
 pub(crate) fn note_published_page(
     state: &AppState,
@@ -3869,8 +3886,22 @@ fn refresh_with_session(
             })
             .cloned()
             .collect();
+        // One the coordinator's work has waited a day on comes back as a reminder too
+        // (coordinators/question_waits.rs).
+        let waited_on = if is_coordinator && !open.is_empty() {
+            crate::coordinators::questions_waited_a_day_on(
+                db,
+                &(project_id.to_string(), session_id.to_string()),
+            )
+        } else {
+            Default::default()
+        };
         for asker in &open {
-            if ended.contains(&asker.id) && !next_reminded.contains(&asker.id) {
+            let waited = asker
+                .tags
+                .iter()
+                .any(|tag| waited_on.contains(&tag.to_ascii_uppercase()));
+            if (waited || ended.contains(&asker.id)) && !next_reminded.contains(&asker.id) {
                 next_reminded.push(asker.id.clone());
             }
         }

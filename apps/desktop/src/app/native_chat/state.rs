@@ -366,6 +366,8 @@ pub(crate) struct NativeChatView {
     pub(super) model_pill_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
     /// Set while the next menu this view opens belongs to another surface (the terminal's model pill), not to its own pane.
     pub(super) menu_outside_pane: bool,
+    /// The next menu this view opens was asked for by a click on one of the chat box's pills; see `typing_belongs_to_message`.
+    pub(super) menu_from_pill: bool,
     /// The next menu opens above its trigger, on this side of it (`MenuSide`, option_menu/window.rs).
     pub(super) menu_side: Option<super::option_menu::MenuSide>,
     /// Where the composer's More actions, Attach and Send buttons were last painted, which their
@@ -786,6 +788,15 @@ pub(crate) struct NativeChatView {
     /// The where pill's details row (or `copyPath`) a click just copied, which says "Copied" for a
     /// moment (where_pill.rs `note_where_copied`).
     pub(super) where_copied: Option<String>,
+    /// The chat's lane in Ghostex Flow (`set_flow_lane`).
+    pub(super) flow_lane: Option<FlowPillLane>,
+}
+
+/// A lane as the where pill names it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct FlowPillLane {
+    pub(crate) name: String,
+    pub(crate) has_coordinator: bool,
 }
 
 impl EventEmitter<NativeChatEvent> for NativeChatView {}
@@ -1043,6 +1054,7 @@ impl NativeChatView {
             drawn_window_size: gpui::Size::default(),
             model_pill_bounds: Default::default(),
             menu_outside_pane: false,
+            menu_from_pill: false,
             menu_side: None,
             composer_button_bounds: Default::default(),
             send_tip_open: false,
@@ -1235,6 +1247,7 @@ impl NativeChatView {
             right_rail_reach: 0.0,
             where_pill_shows_project: false,
             where_copied: None,
+            flow_lane: None,
         }
     }
 
