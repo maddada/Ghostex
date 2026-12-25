@@ -103,7 +103,28 @@ impl AlertKind {
         }
     }
 
-    fn words(self) -> &'static str {
+    /// The push relay's name for this event (`ALERT_WORDS` in server/push-relay/src/native.rs),
+    /// which picks the fixed words the relay shows: the same as [`Self::words`].
+    pub(crate) fn relay_kind(self) -> &'static str {
+        match self {
+            Self::Finished => "finished",
+            Self::Approval => "approval",
+            Self::Question => "question",
+            Self::NeedsInput => "waiting",
+            Self::Failed => "failed",
+            Self::Security => "security",
+            Self::Stuck => "stuck",
+            Self::Blocked => "blocked",
+            Self::ThreadReport => "threadReport",
+            Self::OutOfMemory => "outOfMemory",
+            Self::UsageLow => "usageLow",
+            Self::ApprovalWaiting => "approvalWaiting",
+            Self::LowDisk => "lowDisk",
+            Self::ComputerLoad => "computerLoad",
+        }
+    }
+
+    pub(crate) fn words(self) -> &'static str {
         match self {
             Self::Finished => "Finished",
             Self::Approval => "Waiting for approval",
@@ -306,52 +327,20 @@ pub(crate) fn alert_message(
 ) -> Option<String> {
     let mut message = Map::new();
     message.insert("to".into(), json!(token));
-    let session_title = one_line(&event.session_title);
-    let project = if hide_project_names {
-        ""
-    } else {
-        &event.project_name
-    };
-    let leading_name = if session_names && !session_title.is_empty() {
-        session_title.as_str()
-    } else {
-        event.agent_name.as_str()
-    };
-    if broadcast {
-        message.insert("title".into(), json!("Ghostex"));
-        message.insert("body".into(), json!(kind.broadcast_words()));
-    } else {
-        message.insert("title".into(), json!(alert_title(leading_name, project)));
-        message.insert("body".into(), json!(kind.words()));
+    let (title, body) = alert_text(event, kind, session_names, hide_project_names, broadcast);
+    message.insert("title".into(), json!(title));
+    message.insert("body".into(), json!(body));
+    let mut data = alert_data(machine_id, event);
+    if let Some(target) = &event.screen_target {
+        let mut sanitized = target.clone();
+        if broadcast {
+            sanitized.app_name = None;
+        }
+        if let Ok(value) = serde_json::to_value(sanitized) {
+            data["screenTarget"] = value;
+        }
     }
-    message.insert("data".into(), {
-        let mut data = json!({
-            "kind": event.kind.wire(),
-            "machineId": machine_id,
-            "sessionId": event.session_id,
-            "notificationId": event.notification_id,
-        });
-        if let Some(open) = event.open_session_id.as_deref().filter(|id| !id.is_empty()) {
-            data["openSessionId"] = json!(open);
-        }
-        if let Some(url) = event.url.as_deref().filter(|value| !value.is_empty()) {
-            data["url"] = json!(url);
-        }
-        // A worker's news, which the phone shows by its Workers choice as it came.
-        if event.worker {
-            data["worker"] = json!(true);
-        }
-        if let Some(target) = &event.screen_target {
-            let mut sanitized = target.clone();
-            if broadcast {
-                sanitized.app_name = None;
-            }
-            if let Ok(value) = serde_json::to_value(sanitized) {
-                data["screenTarget"] = value;
-            }
-        }
-        data
-    });
+    message.insert("data".into(), data);
     message.insert(CONTENT_AVAILABLE_FIELD.into(), json!(true));
     // A Silent kind, or a notice right after another one sounded, shows without the sound; the
     // sound is the file the phone chose for the kind (push/sounds.rs), else `default`.
@@ -364,12 +353,77 @@ pub(crate) fn alert_message(
     }
     // The notices of one session of one computer stack together on iOS (`aps.thread-id`), and
     // replace each other on Android (`tag`), instead of a row each.
-    let stack = format!("{machine_id}:{}", event.session_id);
+    let stack = thread_id(machine_id, &event.session_id);
     message.insert("threadId".into(), json!(stack));
     message.insert("tag".into(), json!(stack));
     message.insert("ttl".into(), json!(ttl_secs));
     message.insert("priority".into(), json!(ALERT_PRIORITY));
     within_limit(Value::Object(message))
+}
+
+/// The title and body the phone shows, alike for Expo and for the text sealed for a phone on the
+/// push relay: without any name while `broadcast` is on (the reason is on [`alert_message`]).
+pub(crate) fn alert_text(
+    event: &AlertEvent,
+    kind: AlertKind,
+    session_names: bool,
+    hide_project_names: bool,
+    broadcast: bool,
+) -> (String, &'static str) {
+    if broadcast {
+        return ("Ghostex".to_string(), kind.broadcast_words());
+    }
+    (
+        alert_title_for(event, session_names, hide_project_names),
+        kind.words(),
+    )
+}
+
+/// The alert's title for a phone's switches (the reason is on [`alert_message`]): the
+/// agent's name, or the session's title with "Show session names" on, and the project unless
+/// "Hide project names" is on.
+fn alert_title_for(event: &AlertEvent, session_names: bool, hide_project_names: bool) -> String {
+    let session_title = one_line(&event.session_title);
+    let project = if hide_project_names {
+        ""
+    } else {
+        &event.project_name
+    };
+    let leading_name = if session_names && !session_title.is_empty() {
+        session_title.as_str()
+    } else {
+        event.agent_name.as_str()
+    };
+    alert_title(leading_name, project)
+}
+
+/// What a tap on the alert opens: identifiers only, with the session a tap opens instead
+/// (`openSessionId`) and a deep link into the app (`url`), alike for Expo and the push relay. The
+/// window an alert waits on (`screenTarget`) is not among them: [`alert_message`] adds it for Expo
+/// only, since the relay refuses a field it does not know and gets `window_link` as `url` instead.
+pub(crate) fn alert_data(machine_id: &str, event: &AlertEvent) -> Value {
+    let mut data = json!({
+        "kind": event.kind.wire(),
+        "machineId": machine_id,
+        "sessionId": event.session_id,
+        "notificationId": event.notification_id,
+    });
+    if let Some(open) = event.open_session_id.as_deref().filter(|id| !id.is_empty()) {
+        data["openSessionId"] = json!(open);
+    }
+    if let Some(url) = event.url.as_deref().filter(|value| !value.is_empty()) {
+        data["url"] = json!(url);
+    }
+    // A worker's news, which the phone shows by its Workers choice as it came.
+    if event.worker {
+        data["worker"] = json!(true);
+    }
+    data
+}
+
+/// `<machineId>:<sessionId>`: the notices of one session of one computer stack together.
+pub(crate) fn thread_id(machine_id: &str, session_id: &str) -> String {
+    format!("{machine_id}:{session_id}")
 }
 
 /// The background-only start message as one JSON object.

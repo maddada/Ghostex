@@ -10394,7 +10394,7 @@ finishes, an attention state on the session card, system notifications
 (macOS banners, Windows toasts, and Linux desktop notifications; clicking one on
 macOS or Windows opens the session), the tray icon with the number of agents
 working (see Tray icon below), and terminal bell detection. On iPhone, paired
-computers can also send push notifications through the Expo Push Service while
+computers can also send push notifications while
 Ghostex is in the background or closed (see the phone notification settings
 below); on Android, push notifications are not available yet, and an ongoing
 notification lists your sessions while the app runs.
@@ -10559,7 +10559,8 @@ the phone's Settings name that computer until it is updated. A computer older
 than 11.4.0 knows only on and off: it pushes approvals, questions and waits
 while any of the three is Sound or Silent, and every alert it pushes plays the
 standard sound, so a kind set to Silent or Off can still sound. Settings do not
-name such a computer.
+name such a computer, unless the iPhone app has the update notice described
+below.
 
 An agent starting or working never notifies, and the session you are looking at
 makes no alert or attention sound in the running app; it still shows in the bell
@@ -10586,7 +10587,16 @@ and **Agent needs you sound** can differ. **Hide project names in notifications*
 leaves folder and project names out of alerts and the Live Activity.
 
 A computer that supports push and has accepted this iPhone can also notify
-while Ghostex is closed or paused, through the Expo Push Service. iOS decides
+while Ghostex is closed or paused, through the Expo Push Service. An iPhone app
+that takes its pushes straight from Apple gets them from a computer that
+supports it through Ghostex's push relay instead: the computer seals the alert's
+names with a key the iPhone made for that computer, so the relay and Apple see
+only **Ghostex**, the event's words (such as **Finished**) and identifiers
+without names (which computer and session, a sound file, a link into the app,
+with the numbers of the window and its screen when an agent waits on a window),
+and the iPhone shows the names; without that key, or while Broadcast mode is on
+at the computer, the alert shows no names. Turning it on only on the iPhone does
+not hide them. iOS decides
 when to deliver a push, so it can be late or missing. With Ghostex 11.4.0 on the
 computer the same choices apply to pushes: a kind that is Off is not sent, a
 Silent one comes without a sound, and Workers notices come only if you chose
@@ -10598,6 +10608,11 @@ connection, for example when you open Ghostex again. Tap an
 alert to open its session; a question goes to its question card when Chat is
 available. Removing the computer from the iPhone stops its alerts.
 Notifications on Android are not available yet.
+
+An iPhone app with this notice shows **Update Ghostex on <computer>** behind the
+bell and in **Settings > Notifications** when the Ghostex on a computer is too
+old to notify that iPhone while Ghostex is closed, with a button that updates it
+from the phone.
 
 The iPhone's **Settings > Notifications > Show Live Activity** controls one
 card on the Lock Screen and the counts in the Dynamic Island. It starts with
