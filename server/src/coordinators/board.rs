@@ -32,10 +32,12 @@ use chrono::{DateTime, Local, NaiveDate, Utc};
 use rusqlite::{params, Connection};
 use serde_json::{json, Map, Value};
 
+use super::card_words::{card_words_refusal, has_choices};
 use super::records::{now_iso, sql_error, SessionKey};
 use super::work::{
     delete_work_item, derive, handle_work_request, item_number_of, list_work_items, parse_answers,
-    parse_status, write_work_item, WorkAsk, WorkContext, WorkEvent, WorkItem, WorkThread,
+    parse_status, split_answers, write_work_item, WorkAsk, WorkContext, WorkEvent, WorkItem,
+    WorkThread,
 };
 use crate::domain::DomainStateError;
 
@@ -844,6 +846,20 @@ pub fn handle_board_request(
             Some(word) => group_status(&word)?,
             None => ("later", ""),
         };
+        // CDXC:Coordinators 2026-12-25 WHY: an old coordinator's `board add --group needs-you` made
+        // an Inbox card no check had read, a bare title with only Done under it (card_words.rs).
+        if matches!(status, "needs" | "blocked") {
+            let title = param_text(params, "title").unwrap_or_default();
+            let answers = split_answers(&param_text(params, "answers").unwrap_or_default());
+            if !has_choices(&answers) {
+                return Err(bad(
+                    "A card for the user must ask something they can answer. Use `ghostex needs-you add \"<question>\" --detail \"<why>\" --answer \"<choice>\" --answer \"<choice>\"`.",
+                ));
+            }
+            if let Some(refusal) = card_words_refusal(&title, "", true) {
+                return Err(bad(refusal));
+            }
+        }
         let added = work(json!({
             "op": "add",
             "title": params.get("title"),

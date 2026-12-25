@@ -6298,9 +6298,9 @@ version of the Projects features in Cursor and Claude Code.
   done. A finished thread that is still open (its work item finished, so Ghostex marked it done, for
   example) closes by itself two hours after it was marked done and nothing happened in it since,
   also with the Ghostex window closed. If its last report still needs something from you (a check,
-  a decision, an approval), that goes to the coordinator's Inbox first, and answering it there
-  opens the thread again; something already settled, such as a pull request that merged since, is
-  not asked. It stays open while it is pinned or tagged, has an open question or approval, a
+  a decision, an approval), its coordinator gets it first and asks you in the Inbox what is still
+  open, with choices; something already settled is not asked. While its coordinator is closed, a
+  thread that still needs something stays open. It stays open while it is pinned or tagged, has an open question or approval, a
   message waiting in it, a running job, a merged worktree waiting for Clean up or Keep, or work
   that is not committed and merged, and when it was opened again after it closed. Threads that had
   finished before Ghostex did this close under the same rules, a few at a time after the update,
@@ -6407,9 +6407,9 @@ version of the Projects features in Cursor and Claude Code.
   (recently handled questions, asks, approvals, to-dos, and work finished in the
   latest turn, newest first; it clears itself) drawers at the bottom. A row that
   only reminds you of something you were already asked shows a clock instead of
-  its page or question icon: an ask back from a snooze, a question its
-  coordinator has waited on for over 24 hours, or an older coordinator's open
-  ask moved to its successor. The asks sit under a **Pings** header: click it
+  its page or question icon: an ask back from a snooze, a question that work
+  has waited on for over 24 hours (the question itself, with its answers or its
+  page, near the top again), or an older coordinator's open ask moved to its successor. The asks sit under a **Pings** header: click it
   (tap it on the phone) to fold them away. While they show, the header's **⋯**
   has **Snooze all** and **Mark all as read**. Snooze all offers the same times as a single Snooze (1 hour, 1
   day, Indefinite, Custom…) and moves every ping that can be snoozed to Snoozed,
@@ -6733,8 +6733,9 @@ version of the Projects features in Cursor and Claude Code.
   and `item wait --on Q<n>` refuses questions that were never sent or are already
   settled. Every wait must name a real target (`Q<n>`, `W<n>`, `release`, `ota`,
   `rebuild`, or a due date with `--until YYYY-MM-DD`); plain-text waits such as
-  `"after 12.9.0"` are refused. Question waits unanswered for 24 hours move to
-  Needs you automatically, due dates fire on the day, `--every 7d` repeats
+  `"after 12.9.0"` are refused. A question waited on for 24 hours shows again as a
+  reminder; when it is already answered or gone, the wait ends and the coordinator
+  is told instead. Due dates fire on the day, `--every 7d` repeats
   weekly chores when marked done (`--final` stops the repeat), and dropped items
   clear their waits so they never come back as delivered. Marking an item done
   from the CLI requires a plain user-facing summary and where it landed

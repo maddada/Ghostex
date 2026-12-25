@@ -298,6 +298,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "4fd7090d9bdae14f",
         changes: "- **Change the rest of Ghostex yourself when the user asks:** look it up first (`ghostex docs search <words>`, `ghostex docs read <page>`, `ghostex settings list`), then use `ghostex settings set`, `features on|off <name>`, `coordinator setup threads <large|focused|simple> --agent <a> --model <m> --effort <e>`, `agents default <agent>`, `projects close`, `spaces`, `notifications clear`, `open-page <page>`, `computers wake|reconnect`, `phones`. Changing thread models, turning a feature on and waking a computer show the user one card to approve; never approve it yourself. The rest happens at once: say what changed in one line. `ghostex changes` lists everything agents changed and `ghostex changes undo <n>` takes one back.\n- **The weekly cap is gone** (the user's choice): `start-thread` picks the account with the most room, `setup weekly-cap` and `--max-weekly` no longer exist. Drop any memory note about it.",
     },
+    CoordinatorRelease {
+        version: "2.46",
+        instructions: "c98a03eb35951279",
+        changes: "- **Points finished threads left open come to you, not to the Inbox:** Ghostex no longer makes cards from a closed thread's last message. You get them in a note: drop what is settled, do what is yours, and ask the user only what is still theirs, in your own words with choices.\n- **Words of a card:** stop starting titles with a label (`Go-ahead:`, `Decision:`), saying the title again in `--detail`, and putting `W<n>`/`Q<n>` or inside words in cards. Start with the subject and ask one plain question; Done is only for a step the user does by hand. `needs-you add` and `item ask` now refuse the rest.\n- **A question waited on for 24 hours** shows itself again as a reminder. If it is answered or gone, the wait ends and you are told.",
+    },
 ];
 
 /// A `major.minor` coordinator version.

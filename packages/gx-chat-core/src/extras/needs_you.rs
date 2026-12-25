@@ -131,7 +131,12 @@ pub fn rows_split(
             .filter_map(Value::as_str)
             .collect();
         let buttons: Vec<Value> = if offered.is_empty() {
-            vec![button("Done")]
+            // A question answered in words has only Reply (`asks_a_question`).
+            if super::work_cards::asks_a_question(title) {
+                Vec::new()
+            } else {
+                vec![button("Done")]
+            }
         } else {
             offered.iter().map(|label| button(label)).collect()
         };

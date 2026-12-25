@@ -696,6 +696,7 @@ pub(crate) fn paste_refusal(
 }
 
 /// What `needs-you add` asks for.
+#[derive(Default)]
 pub(crate) struct NewItem {
     pub(crate) title: String,
     pub(crate) detail: String,
@@ -759,6 +760,12 @@ impl NewItem {
         }
         if let Some(refusal) =
             crate::coordinators::choices_refusal(&self.detail, &answers, self.free_text)
+        {
+            return Err(DomainStateError::bad_request(refusal));
+        }
+        let answered = self.free_text || crate::coordinators::has_choices(&answers);
+        if let Some(refusal) =
+            crate::coordinators::card_words_refusal(&title, &self.detail, answered)
         {
             return Err(DomainStateError::bad_request(refusal));
         }

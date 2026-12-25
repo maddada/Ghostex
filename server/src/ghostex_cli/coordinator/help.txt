@@ -570,8 +570,8 @@ WORK ITEMS
   rebuild or update of Ghostex on this computer), or a due date (--until
   YYYY-MM-DD, with optional --every 7d|1w|14d|30d|daily|weekly|monthly for
   repeating chores); plain free-text waits like "after 12.9.0" are refused.
-  repeat --on for each thing. A question wait unanswered for 24 hours moves to
-  Needs you. Due dates fire on the day (listed first in item list --check), and
+  repeat --on for each thing. After 24 hours the question itself shows again as
+  a reminder; if it is answered or gone the wait ends and you are told. Due dates fire on the day (listed first in item list --check), and
   item done re-arms a repeating chore to its next due date (pass --final to stop
   repeating). Dropped items clear their waits and never return as delivered.
   ghostex show refuses pages whose

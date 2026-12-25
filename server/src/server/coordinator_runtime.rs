@@ -1262,6 +1262,17 @@ fn tick(state: &Arc<AppState>, memory: &Mutex<SupervisorMemory>) -> TickOutput {
     if coordinator_hygiene_sweep_due(sweep_now) {
         run_coordinator_hygiene_sweep(&db);
     }
+    if coordinator_keys_valid
+        && super::coordinator_upkeep::run_when_due(
+            state,
+            &db,
+            &repository,
+            &coordinator_keys,
+            sweep_now,
+        )
+    {
+        sessions.invalidate_all();
+    }
     // CDXC:Coordinators 2026-11-06 WHY: the Workers rows and the board are built after the
     // supervisor's verdicts for this tick are published (coordinators/live.rs), so a thread's
     // state reaches the board on the tick it changed, from the same reading its reports use.

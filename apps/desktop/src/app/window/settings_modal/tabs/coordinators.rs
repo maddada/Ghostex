@@ -705,7 +705,7 @@ impl CoordinatorsTab {
                 p,
                 "closeFinishedWorkers",
                 RowSpec::new("Close finished workers")
-                    .description("A worker's chat closes by itself two hours after it finishes. Anything it still needs from you goes to your Inbox first. Pinned chats and chats with unmerged work stay open, and a closed chat opens again with its history.")
+                    .description("A worker's chat closes by itself two hours after it finishes. Its coordinator first gets anything still open and asks you what it can't settle. Pinned chats and chats with unmerged work stay open, and a closed chat opens again with its history.")
                     .keyed(&values, "closeFinishedWorkers"),
                 values.bool("closeFinishedWorkers"),
                 cx,
