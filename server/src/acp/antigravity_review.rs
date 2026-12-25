@@ -3,7 +3,7 @@
 //! ask rules, Secure mode) are held as cards instead of being approved.
 //!
 //! CDXC:NativeApprovals 2026-12-11 DECISION: GitHub #1555, user answer Q1269 "Run Full on agy Auto". In agy's Default mode (where Full permissions used to run it) a request a hook forced to ask is byte-identical to any other request (measured on agy 1.5.28), so gxserver approved it. Only agy's Auto mode tags it (`_meta.antigravity.autoReview.trigger.type`, once the client declares `autoReview`), so Full permissions now runs agy in Auto and holds those triggers, as Claude holds a hook's `ask`. The user accepted the cost: commands agy's Auto runs on its own (measured: `rm -f`, `git push --force`) never reach Ghostex, so the delete check and the whole-folder refusal see only what agy escalates.
-//! SEE-ALSO: server/src/acp/family_options.rs (`level_sync`, `runs_native_auto_at`), server/src/acp/host.rs (initialize capability, the permission path, mode drift), server/src/acp/claude_flagged.rs (Claude's "needs your own answer").
+//! SEE-ALSO: server/src/acp/family_options.rs (`level_sync`, `runs_native_auto_at`), server/src/acp/host/ (initialize capability, the permission path, mode drift), server/src/acp/claude_flagged.rs (Claude's "needs your own answer").
 
 use serde_json::{json, Value};
 

@@ -272,7 +272,7 @@ const MAIN_TEXT_CHECKS_ARE_A_FLOOR: bool = false;
 /// Tools whose text is a path, a pattern, an address, a call's fields or prose, never a shell
 /// command: Pi's web tools (acp/driver_pi/transport.rs), a sub-agent's task and its output (Grok's
 /// variants, acp/driver_grok/protocol.rs) and Codex's request for more access
-/// (acp/driver_codex.rs), whose text is its reason. Reading prose as a command line declined it
+/// (acp/driver_codex/), whose text is its reason. Reading prose as a command line declined it
 /// as unreadable (GitHub #1560).
 pub(super) const NOT_SHELL: [&str; 19] = [
     "web_fetch",

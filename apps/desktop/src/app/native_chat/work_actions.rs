@@ -546,7 +546,7 @@ impl NativeChatView {
 
     /// A pick-several ask's Send: one answer naming every ticked one (`picks`, in the menu's
     /// order), which the chat core records and sends as "W5 Q12: macOS, Windows"
-    /// (gx-chat-core extras/coordinator_board.rs `answer`). The ask's pop-up closes as an answer
+    /// (gx-chat-core extras/coordinator_board/answers.rs `answer`). The ask's pop-up closes as an answer
     /// button's press closes it.
     pub(super) fn send_ask_picks(
         &mut self,

@@ -11,7 +11,7 @@
 //! CDXC:Autopilot 2026-12-05 DECISION:
 //! User, round 2 Autopilot page (Q523 C): the card's line uses the "Looking at this" words: while checking "Autopilot is looking at this.", while the supervisor is asked "Autopilot is asking its supervisor.", and when it won't do it "Autopilot won't run this: <reason>." "Leave it" shows while it checks and while the supervisor is asked, and is gone once Autopilot has decided. A question in its wait says when Autopilot answers it, with "Leave it" too.
 //!
-//! SEE-ALSO: apps/desktop/src/app/native_chat/work_cards.rs and question_card (desktop), apps/mobile/app/src/chat/native/cards/WorkCards.tsx and the phone's question card.
+//! SEE-ALSO: apps/desktop/src/app/native_chat/work_cards/ and question_card (desktop), apps/mobile/app/src/chat/native/cards/WorkCards.tsx and the phone's question card.
 
 use serde_json::{json, Value};
 

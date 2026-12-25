@@ -223,7 +223,7 @@ pub(super) fn command_box_display(
 }
 
 /// The muted inline toggle beneath a shortened approval command (`Show full command` / `Show less`),
-/// reusing the existing expand pattern from `relayed_approval.rs` and `work_cards.rs`.
+/// reusing the existing expand pattern from `relayed_approval.rs` and `work_cards/`.
 pub(super) fn expand_toggle(
     id: impl Into<gpui::ElementId>,
     expanded: bool,

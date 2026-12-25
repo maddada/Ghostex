@@ -58,7 +58,7 @@ pub(super) fn action(
 }
 
 /// `action` before it is drawn, for a place that adds to it (a Needs you command chip's Paste in
-/// terminal, shown on hover and keyboard focus, `work_cards.rs`).
+/// terminal, shown on hover and keyboard focus, `work_cards/`).
 pub(super) fn action_button(
     id: impl Into<gpui::ElementId>,
     icon: &'static str,

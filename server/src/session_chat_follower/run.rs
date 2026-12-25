@@ -147,7 +147,7 @@ pub async fn run_session_chat_follower(
     // back-to-back probe burst a `/compact` transcript row starts.
     let mut activity_command_probe_ticks: u64 = 0;
     // CDXC:SessionChat 2026-12-03 WHY: Claude sends the suggested next message a second or two
-    // after its reply ends (`promptSuggestion`, server/src/acp/driver_claude.rs), when this loop has
+    // after its reply ends (`promptSuggestion`, server/src/acp/driver_claude/), when this loop has
     // already dropped to the idle 30-tick probe, so the guess showed up to 30 s late. A Native
     // Claude turn's end probes every tick for a few more ticks instead.
     let mut prompt_suggestion_probe_ticks: u64 = 0;

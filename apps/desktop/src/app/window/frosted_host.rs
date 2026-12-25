@@ -42,7 +42,7 @@ pub(crate) enum FrostedHostKind {
     /// The terminal bar ⋯ menu's Switch Account or Skills flyout
     /// (`render/terminal_agent_action_bar/flyout_host.rs`).
     TerminalBarFlyout,
-    /// A coordinator board card's menu (`native_chat/coordinator_board.rs`), the sidebar menu's
+    /// A coordinator board card's menu (`native_chat/coordinator_board/`), the sidebar menu's
     /// look, over the window its board is in.
     BoardCardMenu,
     /// The floating Ghostex page window's ⋯ menu (`window/visual_page_modal/more_menu.rs`), the

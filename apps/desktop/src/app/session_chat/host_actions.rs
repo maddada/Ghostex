@@ -154,7 +154,7 @@ impl GhostexGpuiApp {
         would vanish instead of appearing in the workspace toast window.
         */
         if message.get("type").and_then(serde_json::Value::as_str) == Some("toast") {
-            // A chat's Undo toast (native_chat/work_cards.rs `sync_inbox_undo_toast`): its Undo
+            // A chat's Undo toast (native_chat/work_cards/header.rs `sync_inbox_undo_toast`): its Undo
             // runs in this session's chat view.
             if message
                 .get("chatUndo")
@@ -411,7 +411,7 @@ impl GhostexGpuiApp {
             }
             return;
         }
-        // The coordinator board's view switch (native_chat/coordinator_board.rs): the Board pill
+        // The coordinator board's view switch (native_chat/coordinator_board/): the Board pill
         // opens that view until it is switched again, on every chat and every computer.
         if action == "setCoordinatorBoardView" {
             if let Some(view) = message
@@ -431,7 +431,7 @@ impl GhostexGpuiApp {
             return;
         }
         // The columns the coordinator board's columns view keeps collapsed to their strip
-        // (native_chat/coordinator_board.rs `toggle_board_column`), on every chat and computer.
+        // (native_chat/coordinator_board/columns.rs `toggle_board_column`), on every chat and computer.
         if action == "setCoordinatorBoardCollapsed" {
             if let Some(columns) = message.get("columns").and_then(serde_json::Value::as_str) {
                 let columns: Vec<&str> = columns

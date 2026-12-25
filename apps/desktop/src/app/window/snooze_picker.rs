@@ -4,7 +4,7 @@
 //!
 //! It is one view of a fixed size that whoever owns the menu draws inside it: the sidebar's menus
 //! (native_sidebar/menus.rs), the chat's menus (native_chat/option_menu/), the Work card's menu
-//! (native_chat/coordinator_board.rs) and the page window's ⋯ menu
+//! (native_chat/coordinator_board/) and the page window's ⋯ menu
 //! (visual_page_modal/snooze_popover.rs).
 //!
 //! CDXC:Snooze 2026-12-22 DECISION:

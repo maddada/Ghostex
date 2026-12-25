@@ -16,7 +16,7 @@
 //! and whether it holds it up; a row in Moving says who is on it, its steps and how many things
 //! it asks of the user. Chores never show (Q2094). Rows keep the board's group ids (`hold` is
 //! Waiting, `done` Finished) so the renderers' glyphs and colours carry over.
-//! SEE-ALSO: packages/gx-chat-core/src/extras/coordinator_board.rs (the wording, folds and menus),
+//! SEE-ALSO: packages/gx-chat-core/src/extras/coordinator_board/ (the wording, folds and menus),
 //! packages/gx-chat-core/src/extras/work_cards/cards.rs (the same items as cards in the chat).
 
 use ghostex_gx_protocol::snooze;
@@ -36,7 +36,7 @@ pub const INBOX_FULL_NAME: &str = "Session Inbox";
 /// An Inbox row (`work_cards::dock`'s `rows`) the Work panel lists too: a work item's ask, an item
 /// waiting on the user, a blocked item. While the panel is docked beside the chat the Inbox leaves
 /// these to it, and Catch up and the Inbox's keys skip them (CDXC:Coordinators 2026-12-09 in
-/// apps/desktop/src/app/native_chat/work_cards.rs `render_work_dock`). A to-do is an `ask` row too,
+/// apps/desktop/src/app/native_chat/work_cards/dock.rs `render_work_dock`). A to-do is an `ask` row too,
 /// marked `needsYou`; the panel never lists it.
 pub fn lists_inbox_row(row: &Value) -> bool {
     match row.get("kind").and_then(Value::as_str) {

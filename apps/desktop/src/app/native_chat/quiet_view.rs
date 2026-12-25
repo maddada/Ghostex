@@ -784,7 +784,7 @@ impl NativeChatView {
     }
 
     /// The work item lines a line holds, as the dock's card JSON.
-    /// Borrowed from the snapshot, as every work card stack takes its cards (work_cards.rs).
+    /// Borrowed from the snapshot, as every work card stack takes its cards (work_cards/).
     fn quiet_cards(&self, line: &QuietStretch) -> Vec<&Value> {
         if line.cards.is_empty() {
             return Vec::new();

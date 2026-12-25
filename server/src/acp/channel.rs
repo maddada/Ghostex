@@ -1279,7 +1279,7 @@ async fn set_approval_level_locked(
             session_id,
             "mode",
             json!({ "mode": level.as_str() }),
-            // Strictly above `ACP_RPC_TIMEOUT` (30s) in `acp/host.rs` so slow `session/set_mode`
+            // Strictly above `ACP_RPC_TIMEOUT` (30s) in `acp/host/` so slow `session/set_mode`
             // answers are not prematurely dropped as `NoAnswer`.
             Duration::from_secs(35),
         )
