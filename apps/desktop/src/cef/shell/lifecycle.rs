@@ -335,6 +335,32 @@ pub fn context_initialized() -> bool {
     CEF_CONTEXT_INITIALIZED.load(Ordering::Acquire)
 }
 
+/// How long the pump keeps its quick rhythm after Chromium last asked for work.
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+const PUMP_FOLLOW_UP: std::time::Duration = std::time::Duration::from_secs(2);
+
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+thread_local! {
+    static PUMP_LAST_ASKED: Cell<Option<std::time::Instant>> = const { Cell::new(None) };
+}
+
+/// Chromium asked for work, now or after a delay.
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+pub(crate) fn note_pump_asked() {
+    PUMP_LAST_ASKED.set(Some(std::time::Instant::now()));
+}
+
+/// Whether the pump may still have work Chromium has not told us about, so it must not sleep long.
+///
+/// CDXC:CefRuntime 2026-12-25 WHY:
+/// `do_message_loop_work` runs for at most 10 ms and then returns with tasks still waiting, without asking for another call (`MessagePumpExternal::Run` in CEF's browser_message_loop.cc). The relaxed idle caps alone (1 s with a page visible, 30 s without) left those tasks asleep: the first page took up to 34 seconds to appear, and pages drawn in the window gave up on GPU frames. The caps apply only once Chromium has been quiet for `PUMP_FOLLOW_UP`.
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+pub(crate) fn pump_may_have_leftover_work() -> bool {
+    PUMP_LAST_ASKED
+        .get()
+        .is_some_and(|asked| asked.elapsed() < PUMP_FOLLOW_UP)
+}
+
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct CefPumpPageCounts {
