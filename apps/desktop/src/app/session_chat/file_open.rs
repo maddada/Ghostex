@@ -274,6 +274,19 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        if self.wants_strip_project() {
+            return self.in_project_of_strip(resolved.project_id.clone(), cx, |this, cx| {
+                this.open_resolved_project_file(
+                    resolved,
+                    line,
+                    column,
+                    requested_view,
+                    origin,
+                    window,
+                    cx,
+                );
+            });
+        }
         let file_path = resolved.file_path;
         let root = resolved.project_root;
         let session_project_id = Some(resolved.project_id);

@@ -785,6 +785,30 @@ impl SourceCodeServerRuntimeTarget {
     }
 }
 
+/// The computer an editor runs on: this one, or one the window is connected to.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct CodeMachine(Option<String>);
+
+impl CodeMachine {
+    fn of(target: &SourceCodeServerRuntimeTarget) -> Self {
+        Self(match &target.endpoint {
+            SourceCodeServerRuntimeEndpoint::Local => None,
+            SourceCodeServerRuntimeEndpoint::Remote {
+                remote_machine_id, ..
+            } => Some(remote_machine_id.clone()),
+        })
+    }
+
+    pub(crate) fn of_project(project_id: &str) -> Self {
+        let remote = gpui_remote_project_reference_from_project_id(project_id);
+        Self(remote.map(|remote| remote.remote_machine_id))
+    }
+
+    pub(crate) fn is(&self, remote_machine_id: &str) -> bool {
+        self.0.as_deref() == Some(remote_machine_id)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RemotePromptEditorDeliveryTarget {
     GpuiEngineTerminal {
@@ -1023,9 +1047,13 @@ pub(crate) struct SourceCodeServerRuntimeOwner {
     /// new one), so the Code view says "Updating" rather than "Installing".
     pub(crate) install_is_update: bool,
     pub(crate) started_at: Option<Instant>,
+    /// Its own among the runtimes of this app, so an answer finds the one it is for
+    /// (`with_code_runtime`).
     pub(crate) generation: u64,
     pub(crate) state: SourceCodeServerRuntimeLaunchState,
     pub(crate) target: Option<SourceCodeServerRuntimeTarget>,
+    /// The computer it last worked for, which it still says once it was stopped.
+    machine: CodeMachine,
     pub(crate) settings: Option<SourceCodeServerRuntimeSettings>,
     pub(crate) runtime_origin: Option<String>,
     /// The running editor's launch key (CDXC:CodeEditor 2026-10-25 in helpers/source_server/code_server.rs).
@@ -1053,6 +1081,7 @@ impl SourceCodeServerRuntimeOwner {
             generation: 0,
             state: SourceCodeServerRuntimeLaunchState::Idle,
             target: None,
+            machine: CodeMachine::default(),
             settings: None,
             runtime_origin: None,
             runtime_key: None,
@@ -1064,8 +1093,39 @@ impl SourceCodeServerRuntimeOwner {
     }
 
     pub(crate) fn next_generation(&mut self) -> u64 {
-        self.generation = self.generation.saturating_add(1);
+        static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        self.generation = LAST.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
         self.generation
+    }
+
+    /// It has no editor, and nothing on its way or to say.
+    pub(crate) fn is_unused(&self) -> bool {
+        self.state == SourceCodeServerRuntimeLaunchState::Idle
+            && self.child.is_none()
+            && self.remote_platform_check.is_none()
+            && self.remote_platform_check_failed.is_none()
+    }
+
+    /// The computer whose folders it serves; the last one after it was stopped.
+    pub(crate) fn machine(&self) -> CodeMachine {
+        if let Some(target) = &self.target {
+            return CodeMachine::of(target);
+        }
+        let asked = self.remote_platform_check.as_ref();
+        match asked.or(self.remote_platform_check_failed.as_ref()) {
+            Some((machine, _)) => CodeMachine(Some(machine.clone())),
+            None => self.machine.clone(),
+        }
+    }
+
+    /// One editor serves every folder of its computer, and says "the project" of the one it was
+    /// last asked for: that is `target` from now on, if it is of the same computer.
+    pub(crate) fn work_for(&mut self, target: SourceCodeServerRuntimeTarget) {
+        let same =
+            |current: &SourceCodeServerRuntimeTarget| current.can_share_runtime_with(&target);
+        if self.target.as_ref().is_some_and(same) {
+            self.target = Some(target);
+        }
     }
 
     pub(crate) fn queue_remote_prompt_editor_request(
@@ -1193,6 +1253,7 @@ impl SourceCodeServerRuntimeOwner {
         self.failure = None;
         self.port_in_use = None;
         self.install_progress = None;
+        self.machine = CodeMachine::of(&target);
         self.target = Some(target);
         self.settings = Some(settings);
         self.started_at = Some(started_at);
@@ -1210,6 +1271,7 @@ impl SourceCodeServerRuntimeOwner {
         self.state = SourceCodeServerRuntimeLaunchState::Ready;
         self.failure = None;
         self.install_progress = None;
+        self.machine = CodeMachine::of(&target);
         self.target = Some(target);
         self.settings = Some(settings);
         if self.started_at.is_none() {
@@ -1255,6 +1317,7 @@ impl SourceCodeServerRuntimeOwner {
         self.failure = Some(failure);
         self.port_in_use = None;
         self.install_progress = None;
+        self.machine = CodeMachine::of(&target);
         self.target = Some(target);
         self.settings = Some(settings);
         self.runtime_origin = None;
@@ -1273,6 +1336,7 @@ impl SourceCodeServerRuntimeOwner {
         self.failure = None;
         self.install_progress = None;
         self.started_at = None;
+        self.machine = CodeMachine::of(&target);
         self.target = Some(target);
         self.settings = Some(settings);
         self.runtime_origin = None;
@@ -1431,7 +1495,7 @@ impl SourceCodeServerRuntimeOwner {
         // The process stops here unless another window still uses it.
         self.child = None;
         self.waiting_for_shared_launch = false;
-        self.generation = self.generation.saturating_add(1);
+        self.next_generation();
         self.pending_remote_prompt_editor_request = None;
         self.started_at = None;
         self.state = SourceCodeServerRuntimeLaunchState::Idle;

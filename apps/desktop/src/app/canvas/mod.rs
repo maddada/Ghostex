@@ -441,9 +441,13 @@ impl GhostexGpuiApp {
 
     /// The tab's label: the open drawing's name, or Canvas before one is open.
     pub(crate) fn canvas_tab_label(&self) -> String {
-        self.canvas_open_drawing_file()
-            .map(|file| drawing_name(&file))
-            .unwrap_or_else(|| "Canvas".to_string())
+        let project = self.canvas_project();
+        self.canvas_tab_label_of(project.as_ref().map_or("", |project| &project.id))
+    }
+
+    pub(crate) fn canvas_tab_label_of(&self, project_id: &str) -> String {
+        let open = self.canvas.open.get(project_id);
+        open.map_or_else(|| "Canvas".to_string(), |file| drawing_name(file))
     }
 
     /// Picks the drawing to show before the page is made: the one open in this project, else the
@@ -506,6 +510,7 @@ impl GhostexGpuiApp {
 
     /// Makes, replaces or hides the page after the drawing changed.
     pub(crate) fn canvas_sync_page(&mut self, cx: &mut Context<Self>) {
+        // A pane's page follows from here (`island_view_pages_due`).
         cx.notify();
         let app = cx.entity().downgrade();
         cx.defer(move |cx| {

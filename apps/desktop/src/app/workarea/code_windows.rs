@@ -94,7 +94,8 @@ impl GhostexGpuiApp {
             .and_then(|snapshot| snapshot.active_project_id.as_ref())
             .and_then(|project| gpui_remote_project_reference_from_project_id(&project.0))
             .is_some();
-        self.code_windows_setting_on && !remote_project
+        // A pane of Flow has one window; its New Window is dropped, as with the setting off.
+        self.code_windows_setting_on && !remote_project && self.view_scope().is_none()
     }
 
     /// The page the Code view shows: the project's own Code window, or the extra window picked in
@@ -556,6 +557,10 @@ impl GhostexGpuiApp {
     /// Releases the Code view's pages, its own window's and every extra window's, parked ones
     /// included, as stopping or losing the editor does: they all belong to the server that went.
     pub(crate) fn remove_code_editor_surfaces(&mut self, cx: &mut gpui::Context<Self>) -> bool {
+        let in_panes = self.close_code_pages_in_flow(cx);
+        if self.code_runtime_is_aside() {
+            return in_panes;
+        }
         self.code_window_handoff = None;
         let before = self.project_workarea_runtime_cef_surfaces.len();
         let parked_removed = self.release_parked_code_editor_pages();
@@ -573,7 +578,7 @@ impl GhostexGpuiApp {
         if removed {
             self.update_project_workarea_runtime_cef_surface_visibility(cx);
         }
-        removed
+        removed || in_panes
     }
 
     /// Runs once a Code page was created: the stand-in `window.open` for every Code page, and for

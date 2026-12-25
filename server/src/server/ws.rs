@@ -192,6 +192,11 @@ impl EventStreamMode {
 /// SEE-ALSO: `GXSERVER_EVENTS_STREAM_NOTIFICATIONS` in packages/gx-protocol/src/lib.rs, `ENDPOINT_CAPABILITIES` in server/src/cli.rs.
 /// CDXC:Security 2026-11-20 FIX: an approval request made, approved, denied or lapsed here (`approvalRequestsChanged`) passes too, so the phone shows a live card for it (apps/mobile/app/src/security/approvalAlerts.ts) instead of only on that computer's Approvals page; every full event socket gets the same frame already. A phone from before it ignores frames it doesn't know.
 fn notification_event_matches(event: &Value) -> bool {
+    // Only a computer answers these, and a phone reads its own on its page
+    // (CDXC:RemotePairing 2026-12-25 in connected_computers/mesh/requests.rs).
+    if event["request"]["action"] == "meshChange" {
+        return false;
+    }
     matches!(
         event.get("type").and_then(Value::as_str),
         Some(

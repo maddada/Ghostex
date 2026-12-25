@@ -10,7 +10,6 @@ use std::collections::HashMap;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
-    relative,
 };
 use gpui_component::{h_flex, tooltip::Tooltip};
 
@@ -36,6 +35,7 @@ pub(crate) struct WebSidePanel {
     active: Option<TitlebarMode>,
     /// The tab the header's button comes back to.
     last: Option<TitlebarMode>,
+    expanded: bool,
 }
 
 pub(crate) type WebSidePanels = HashMap<Option<String>, WebSidePanel>;
@@ -76,7 +76,42 @@ impl GhostexGpuiApp {
 
     /// Whether the picker is on screen (the desktop's `view_picker_open`).
     pub(crate) fn view_picker_open(&self) -> bool {
-        self.web_side_panel_open() && self.web_side_panel_view().is_none()
+        self.web_side_panel_open()
+            && self.web_side_chat_shown().is_none()
+            && self.web_side_panel_view().is_none()
+    }
+
+    /// Whether the panel covers the chat (the desktop's `view_panel_maximized`).
+    pub(crate) fn web_side_panel_expanded(&self) -> bool {
+        self.web_side_panel()
+            .is_some_and(|panel| panel.open && panel.expanded)
+    }
+
+    /// What the panel shows changed: which chats are on screen is reported again.
+    pub(crate) fn web_side_panel_changed(&mut self, cx: &mut Context<Self>) {
+        self.web_report_shown_sessions(cx);
+        cx.notify();
+    }
+
+    /// Brings the side chat's tab to the front, opening the panel.
+    pub(crate) fn web_show_side_chat_tab(&mut self, cx: &mut Context<Self>) {
+        self.side_chat_front = true;
+        self.web_side_panel_mut().open = true;
+        self.web_side_panel_changed(cx);
+    }
+
+    /// Forgets the side chat; a panel that held nothing else closes with it.
+    pub(crate) fn web_drop_side_chat(&mut self) {
+        let front = std::mem::take(&mut self.side_chat_front);
+        if self.side_chat_open.take().is_none() {
+            return;
+        }
+        let panel = self.web_side_panel_mut();
+        if panel.tabs.is_empty() {
+            panel.open = false;
+        } else if front && panel.active.is_none() {
+            panel.active = panel.last.or_else(|| panel.tabs.last().copied());
+        }
     }
 
     /// The desktop's switcher list, holding the views a page can draw and Settings leaves on.
@@ -94,9 +129,13 @@ impl GhostexGpuiApp {
 
     /// The header's side panel button (the desktop's `toggle_view_panel`).
     pub(crate) fn toggle_view_panel(&mut self, cx: &mut Context<Self>) {
+        let side_chat = self.side_chat_front && self.side_chat_open.is_some();
         let panel = self.web_side_panel_mut();
         if panel.open {
             panel.open = false;
+            panel.expanded = false;
+        } else if side_chat {
+            panel.open = true;
         } else {
             let target = panel
                 .last
@@ -108,10 +147,11 @@ impl GhostexGpuiApp {
                 self.focus_view_picker(cx);
             }
         }
-        cx.notify();
+        self.web_side_panel_changed(cx);
     }
 
     pub(crate) fn open_view_picker(&mut self, cx: &mut Context<Self>) {
+        self.side_chat_front = false;
         let panel = self.web_side_panel_mut();
         panel.open = true;
         panel.active = None;
@@ -123,7 +163,7 @@ impl GhostexGpuiApp {
     pub(crate) fn focus_view_picker(&mut self, cx: &mut Context<Self>) {
         self.shell_focus = ShellFocusTarget::ProjectEditorSurface(TitlebarMode::Agents);
         self.view_picker_focus_pending = true;
-        cx.notify();
+        self.web_side_panel_changed(cx);
     }
 
     /// Opens a view's tab, or comes back to it.
@@ -141,6 +181,7 @@ impl GhostexGpuiApp {
         if !view_offered(mode) {
             return false;
         }
+        self.side_chat_front = false;
         let panel = self.web_side_panel_mut();
         if !panel.tabs.contains(&mode) {
             panel.tabs.push(mode);
@@ -149,7 +190,7 @@ impl GhostexGpuiApp {
         panel.active = Some(mode);
         panel.last = Some(mode);
         self.shell_focus = ShellFocusTarget::Page;
-        cx.notify();
+        self.web_side_panel_changed(cx);
         true
     }
 
@@ -164,10 +205,14 @@ impl GhostexGpuiApp {
             panel.active = next;
             panel.last = next;
             if next.is_none() {
-                self.focus_view_picker(cx);
+                if self.side_chat_open.is_some() {
+                    self.side_chat_front = true;
+                } else {
+                    self.focus_view_picker(cx);
+                }
             }
         }
-        cx.notify();
+        self.web_side_panel_changed(cx);
     }
 
     /// The picker's "Manage your extensions" link.
@@ -219,68 +264,83 @@ impl GhostexGpuiApp {
             .into_any_element()
     }
 
-    /// The panel beside the chat, while it is open for the active project.
+    /// The panel's tab strip and what it shows, while it is open for the active project. The shell
+    /// puts the strip in the header's band and the view beside the chat
+    /// (`web_workarea_split_row`).
     pub(crate) fn render_web_side_panel(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let view = self.web_side_panel_view();
+    ) -> Option<(AnyElement, AnyElement)> {
         // The Board's own poll runs only while the Board is what the panel shows.
         self.native_kanban_shown = false;
         if !self.web_side_panel_open() {
             self.view_picker_focus_pending = false;
             return None;
         }
-        if view.is_none() && std::mem::take(&mut self.view_picker_focus_pending) {
+        let side_chat = self.render_web_side_chat(cx);
+        let view = self.web_side_panel_view().filter(|_| side_chat.is_none());
+        if self.view_picker_open() && std::mem::take(&mut self.view_picker_focus_pending) {
             window.focus(&self.root_action_focus_handle, cx);
         }
-        let content = match view {
-            Some(TitlebarMode::Changes) => self.render_web_changes_view(window, cx),
-            Some(TitlebarMode::Kanban) => self.render_web_beads_view(window, cx),
+        let content = match (side_chat, view) {
+            (Some(side_chat), _) => side_chat,
+            (None, Some(TitlebarMode::Changes)) => self.render_web_changes_view(window, cx),
+            (None, Some(TitlebarMode::Kanban)) => self.render_web_beads_view(window, cx),
             _ => self.render_view_picker(cx),
         };
-        Some(
-            div()
-                .id("ghostex-gpui-view-panel")
-                .h_full()
-                // The desktop's default split: the sessions column keeps 0.44 of the work area.
-                .w(relative(1.0 - WORKAREA_SPLIT_DEFAULT_RATIO))
-                .min_w(px(WORKAREA_VIEW_PANEL_MIN_WIDTH))
-                .flex_none()
-                .flex()
-                .flex_col()
-                .border_l_1()
-                .border_color(workspace_pane_border_color())
-                .child(self.render_web_view_tab_strip(view, cx))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .w_full()
-                        .overflow_hidden()
-                        .child(content),
-                )
-                .into_any_element(),
-        )
+        let strip = self.render_web_view_tab_strip(view, cx);
+        let panel = div()
+            .id("ghostex-gpui-view-panel")
+            .size_full()
+            .overflow_hidden()
+            .child(content)
+            .into_any_element();
+        Some((strip, panel))
     }
 
     /// The panel's tabs and the `+` after them, at the desktop strip's sizes
-    /// (`render/view_tab_strip.rs`), with an X in place of the `+` while no tab is open.
+    /// (`render/view_tab_strip.rs`), with an X in place of the `+` while no tab is open; then
+    /// Expand and the panel toggles, which end the header while the panel is closed.
     fn render_web_view_tab_strip(
         &self,
         active: Option<TitlebarMode>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let tabs: Vec<TitlebarMode> = self
+        let mut tabs: Vec<AnyElement> = self
             .web_side_panel()
             .map(|panel| panel.tabs.as_slice())
             .unwrap_or_default()
             .iter()
             .copied()
             .filter(|mode| view_offered(*mode))
+            .map(|mode| {
+                strip_tab(
+                    &mode.element_slug(),
+                    mode.tab_label().into(),
+                    mode.tab_icon(),
+                    active == Some(mode),
+                    cx,
+                    move |app, window, cx| {
+                        app.open_view_tab(mode, window, cx);
+                    },
+                    move |app, cx| app.close_view_tab(mode, cx),
+                )
+            })
             .collect();
+        if let Some(session) = &self.side_chat_open {
+            tabs.push(strip_tab(
+                "side-chat",
+                self.web_side_chat_title(session).into(),
+                "titlebar/message-circle.svg",
+                self.web_side_chat_shown().is_some(),
+                cx,
+                |app, _, cx| app.web_show_side_chat_tab(cx),
+                |app, cx| app.web_close_side_chat(None, cx),
+            ));
+        }
         let no_tabs = tabs.is_empty();
+        let expanded = self.web_side_panel_expanded();
         h_flex()
             .id("ghostex-gpui-view-tab-strip")
             .flex_none()
@@ -288,114 +348,174 @@ impl GhostexGpuiApp {
             .w_full()
             .items_center()
             .gap(px(WORKAREA_VIEW_TAB_GAP))
-            .px(px(6.0))
+            .pl(px(6.0))
+            .pr(px(WORKAREA_HEADER_EDGE_PADDING))
+            .pb(px(2.0 * WORK_AREA_FRAME_BORDER))
             .overflow_hidden()
             .bg(glass_clear(project_editor_shell_background_color()))
             .text_color(titlebar_text_color())
             .font_family(crate::ui_fonts::UI_FONT)
-            .children(
-                tabs.into_iter()
-                    .map(|mode| self.render_web_view_tab(mode, active == Some(mode), cx)),
+            .child(
+                h_flex()
+                    .flex_shrink(1.0)
+                    .min_w_0()
+                    .items_center()
+                    .gap(px(WORKAREA_VIEW_TAB_GAP))
+                    .overflow_hidden()
+                    .child(
+                        // Tabs that do not fit scroll; the `+` after them stays.
+                        h_flex()
+                            .id("ghostex-gpui-view-tabs")
+                            .flex_shrink(1.0)
+                            .min_w_0()
+                            .items_center()
+                            .gap(px(WORKAREA_VIEW_TAB_GAP))
+                            .overflow_x_scroll()
+                            .children(tabs),
+                    )
+                    .child(if no_tabs {
+                        strip_button("ghostex-gpui-view-tab-close-panel", TITLEBAR_ICON_X, 14.0)
+                            .role(gpui::Role::Button)
+                            .aria_label("Close side panel")
+                            .tooltip(|window, cx| {
+                                Tooltip::new("Close side panel").build(window, cx)
+                            })
+                            .on_click(cx.listener(|app, _, _, cx| app.toggle_view_panel(cx)))
+                    } else {
+                        strip_button("ghostex-gpui-view-tab-add", TITLEBAR_ICON_PLUS, 14.0)
+                            .role(gpui::Role::Button)
+                            .aria_label("Open a view")
+                            .tooltip(|window, cx| Tooltip::new("Open a view").build(window, cx))
+                            .on_click(cx.listener(|app, _, _, cx| app.open_view_picker(cx)))
+                    }),
             )
-            .child(if no_tabs {
-                strip_button("ghostex-gpui-view-tab-close-panel", TITLEBAR_ICON_X, 14.0)
-                    .role(gpui::Role::Button)
-                    .aria_label("Close side panel")
-                    .tooltip(|window, cx| Tooltip::new("Close side panel").build(window, cx))
-                    .on_click(cx.listener(|app, _, _, cx| app.toggle_view_panel(cx)))
-            } else {
-                strip_button("ghostex-gpui-view-tab-add", TITLEBAR_ICON_PLUS, 14.0)
-                    .role(gpui::Role::Button)
-                    .aria_label("Open a view")
-                    .tooltip(|window, cx| Tooltip::new("Open a view").build(window, cx))
-                    .on_click(cx.listener(|app, _, _, cx| app.open_view_picker(cx)))
-            })
-            .into_any_element()
-    }
-
-    fn render_web_view_tab(
-        &self,
-        mode: TitlebarMode,
-        active: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let label = mode.tab_label();
-        let slug = mode.element_slug();
-        div()
-            .id(format!("ghostex-gpui-view-tab-{slug}"))
-            .role(gpui::Role::Tab)
-            .aria_label(label.clone())
-            .aria_selected(active)
-            .group("ghostex-gpui-view-tab")
-            .flex()
-            .flex_shrink_0()
-            .h(px(WORKAREA_VIEW_TAB_HEIGHT))
-            .w(px(WORKAREA_VIEW_TAB_WIDTH))
-            .items_center()
-            .gap(px(6.0))
-            .rounded(px(WORKAREA_VIEW_TAB_RADIUS))
-            .border_1()
-            .border_color(titlebar_split_button_border_color())
-            .px(px(WORKAREA_VIEW_TAB_HORIZONTAL_PADDING))
-            .text_size(px(WORKAREA_HEADER_TITLE_TEXT_SIZE))
-            .cursor_default()
-            .map(|tab| {
-                if active {
-                    tab.bg(titlebar_active_segment_color())
-                        .text_color(titlebar_active_text_color())
-                } else {
-                    tab.text_color(titlebar_inactive_text_color()).hover(|tab| {
-                        tab.bg(titlebar_button_hover_color())
-                            .text_color(titlebar_active_text_color())
-                    })
-                }
-            })
-            .on_click(cx.listener(move |app, _, window, cx| {
-                app.open_view_tab(mode, window, cx);
-            }))
-            .on_mouse_up(
-                MouseButton::Middle,
-                cx.listener(move |app, _, _, cx| app.close_view_tab(mode, cx)),
+            .child(div().flex_1().min_w(px(8.0)))
+            .child(
+                titlebar_split_button_frame(h_flex(), WORKAREA_VIEW_TAB_HEIGHT)
+                    .flex_shrink_0()
+                    .child(
+                        strip_button(
+                            "ghostex-gpui-view-tab-expand",
+                            if expanded {
+                                TITLEBAR_ICON_ARROWS_DIAGONAL_MINIMIZE
+                            } else {
+                                TITLEBAR_ICON_ARROWS_DIAGONAL
+                            },
+                            14.0,
+                        )
+                        .h_full()
+                        .role(gpui::Role::Button)
+                        .aria_label("Expand side panel")
+                        .aria_expanded(expanded)
+                        .when(expanded, |button| {
+                            button.bg(titlebar_split_button_open_color())
+                        })
+                        .tooltip(|window, cx| {
+                            titlebar_tooltip(
+                                titlebar_tooltip_label("Expand side panel", "expandViewPanel"),
+                                window,
+                                cx,
+                            )
+                        })
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            let panel = app.web_side_panel_mut();
+                            panel.expanded = !panel.expanded;
+                            cx.notify();
+                        })),
+                    ),
             )
-            .child(titlebar_svg_icon(
-                mode.tab_icon(),
-                WORKAREA_VIEW_TAB_ICON_SIZE,
-                if active {
-                    titlebar_active_text_color()
-                } else {
-                    titlebar_icon_color()
-                },
-            ))
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .child(label.clone()),
-            )
-            .child(
-                strip_button(
-                    format!("ghostex-gpui-view-tab-close-{slug}"),
-                    TITLEBAR_ICON_X,
-                    11.0,
-                )
-                .role(gpui::Role::Button)
-                .aria_label(format!("Close {label}"))
-                .size(px(WORKAREA_VIEW_TAB_CLOSE_SIZE))
-                .when(!active, |close| {
-                    close
-                        .opacity(0.0)
-                        .group_hover("ghostex-gpui-view-tab", |close| close.opacity(1.0))
-                })
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    cx.stop_propagation();
-                    app.close_view_tab(mode, cx);
-                })),
+                    .flex_shrink_0()
+                    .mr(px(WORKAREA_HEADER_PINNED_GAP))
+                    .child(self.render_web_panel_toggles(cx)),
             )
             .into_any_element()
     }
+}
+
+/// One tab of the strip.
+fn strip_tab(
+    slug: &str,
+    label: gpui::SharedString,
+    icon: &'static str,
+    active: bool,
+    cx: &mut Context<GhostexGpuiApp>,
+    open: impl Fn(&mut GhostexGpuiApp, &mut Window, &mut Context<GhostexGpuiApp>) + 'static,
+    close: impl Fn(&mut GhostexGpuiApp, &mut Context<GhostexGpuiApp>) + Clone + 'static,
+) -> AnyElement {
+    div()
+        .id(format!("ghostex-gpui-view-tab-{slug}"))
+        .role(gpui::Role::Tab)
+        .aria_label(label.clone())
+        .aria_selected(active)
+        .group("ghostex-gpui-view-tab")
+        .flex()
+        .flex_shrink_0()
+        .h(px(WORKAREA_VIEW_TAB_HEIGHT))
+        .w(px(WORKAREA_VIEW_TAB_WIDTH))
+        .items_center()
+        .gap(px(6.0))
+        .rounded(px(WORKAREA_VIEW_TAB_RADIUS))
+        .border_1()
+        .border_color(titlebar_split_button_border_color())
+        .px(px(WORKAREA_VIEW_TAB_HORIZONTAL_PADDING))
+        .text_size(px(WORKAREA_HEADER_TITLE_TEXT_SIZE))
+        .cursor_default()
+        .map(|tab| {
+            if active {
+                tab.bg(titlebar_active_segment_color())
+                    .text_color(titlebar_active_text_color())
+            } else {
+                tab.text_color(titlebar_inactive_text_color()).hover(|tab| {
+                    tab.bg(titlebar_button_hover_color())
+                        .text_color(titlebar_active_text_color())
+                })
+            }
+        })
+        .on_click(cx.listener(move |app, _, window, cx| open(app, window, cx)))
+        .on_mouse_up(MouseButton::Middle, {
+            let close = close.clone();
+            cx.listener(move |app, _, _, cx| close(app, cx))
+        })
+        .child(titlebar_svg_icon(
+            icon,
+            WORKAREA_VIEW_TAB_ICON_SIZE,
+            if active {
+                titlebar_active_text_color()
+            } else {
+                titlebar_icon_color()
+            },
+        ))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .child(label.clone()),
+        )
+        .child(
+            strip_button(
+                format!("ghostex-gpui-view-tab-close-{slug}"),
+                TITLEBAR_ICON_X,
+                11.0,
+            )
+            .role(gpui::Role::Button)
+            .aria_label(format!("Close {label}"))
+            .size(px(WORKAREA_VIEW_TAB_CLOSE_SIZE))
+            .when(!active, |close| {
+                close
+                    .opacity(0.0)
+                    .group_hover("ghostex-gpui-view-tab", |close| close.opacity(1.0))
+            })
+            .on_click(cx.listener(move |app, _, _, cx| {
+                cx.stop_propagation();
+                close(app, cx);
+            })),
+        )
+        .into_any_element()
 }
 
 /// The strip's square icon button (the desktop's `render_view_tab_strip_icon_button`).

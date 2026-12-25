@@ -285,6 +285,9 @@ impl GhostexGpuiApp {
 
     /// Which page the takeover shows, if one is on.
     pub(crate) fn takeover_page_on(&self) -> Option<TakeoverPage> {
+        if self.islands_on() {
+            return self.islands_full_page();
+        }
         self.claude_takeover.as_ref().map(ClaudeTakeover::view)
     }
 
@@ -303,6 +306,9 @@ impl GhostexGpuiApp {
     /// sessions column's place. Visibility, keyboard and focus ask this instead of comparing
     /// `active_mode`, which only ever names the side panel's view.
     pub(crate) fn view_page_on_screen(&self, mode: TitlebarMode) -> bool {
+        if let Some(shows) = self.view_scope_shows(mode) {
+            return shows;
+        }
         !self.islands_on()
             && (self.active_mode == mode
                 || WebPlace::from_mode(mode)
@@ -426,7 +432,7 @@ impl GhostexGpuiApp {
             | TakeoverPage::Storage
             | TakeoverPage::MediaGen
             | TakeoverPage::Inbox => {
-                if self.takeover_page_on() == Some(page) && !self.islands_on() {
+                if self.takeover_page_on() == Some(page) {
                     self.turn_claude_off(cx);
                 } else {
                     self.show_takeover_page(page, cx);
@@ -448,7 +454,9 @@ impl GhostexGpuiApp {
         {
             return false;
         }
-        self.leave_islands_for_todays_window(cx);
+        if self.islands_on() {
+            return self.islands_show_takeover(page, cx);
+        }
         if page != TakeoverPage::AgentsHub {
             self.agents_hub_takeover = None;
         }
@@ -527,6 +535,10 @@ impl GhostexGpuiApp {
     /// loaded until the awake cap puts it to sleep, so turning Claude on again shows it at once.
     /// Returns whether Claude was on.
     pub(crate) fn turn_claude_off(&mut self, cx: &mut gpui::Context<Self>) -> bool {
+        // Flow has a page of its own in the strip's place; Classic's stays as it was left.
+        if self.islands_on() {
+            return self.islands_leave_full_page(cx);
+        }
         let Some(takeover) = self.claude_takeover.take() else {
             return false;
         };

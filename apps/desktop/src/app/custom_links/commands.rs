@@ -108,7 +108,7 @@ impl GhostexGpuiApp {
                 link.icon = icon;
                 self.save_custom_links(&links, cx);
                 let showing = custom_link_page_link().is_some_and(|link| link.id == id);
-                if moved && showing && self.web_place_on() == Some(WebPlace::Link) {
+                if moved && showing && self.web_place_open(WebPlace::Link) {
                     self.load_custom_link_page(&url, cx);
                 }
             }
@@ -147,8 +147,8 @@ impl GhostexGpuiApp {
         }
         if showing {
             set_custom_link_page_link(None);
-            if self.web_place_on() == Some(WebPlace::Link) {
-                self.turn_claude_off(cx);
+            if self.web_place_open(WebPlace::Link) {
+                self.close_web_place(WebPlace::Link, cx);
             }
             self.forget_custom_link_page(cx);
         }

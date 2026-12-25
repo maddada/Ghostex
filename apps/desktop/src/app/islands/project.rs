@@ -18,7 +18,9 @@ impl GhostexGpuiApp {
     /// CDXC:Islands 2026-12-25 WHY:
     /// `latest_sidebar_project_snapshot` stays Classic's while Flow is on screen, because Classic's tabs, code windows and extension pages follow it and must come back as they were left (the 2026-12-23 decision in mod.rs). Files and Changes in Flow read it too and showed Classic's project. So Flow has a project of its own, and every view Flow can draw asks here.
     pub(crate) fn view_project_snapshot(&self) -> Option<&GpuiProjectSnapshot> {
-        match self.islands_on() {
+        // The app works for one pane, whose project is in Classic's place (`in_view_scope`).
+        let flow = self.islands_on() && self.view_scope().is_none();
+        match flow {
             true => self.islands.project.as_ref(),
             false => self.latest_sidebar_project_snapshot.as_ref(),
         }
@@ -42,6 +44,7 @@ impl GhostexGpuiApp {
     pub(crate) fn islands_follow_project(&mut self, cx: &mut Context<Self>) {
         let project = self.islands_on().then(|| self.islands_project_now(cx));
         let project = project.flatten();
+        self.refresh_view_projects(cx);
         if self.islands.project == project {
             return;
         }
@@ -53,6 +56,7 @@ impl GhostexGpuiApp {
             self.restore_gpui_titlebar_project_selections();
             self.refresh_titlebar_actions_in_background(cx);
         }
+        self.island_view_pages_due(cx);
         cx.notify();
     }
 
@@ -80,7 +84,7 @@ impl GhostexGpuiApp {
         });
         match chat {
             Some(chat) => {
-                self.islands.inbox = None;
+                self.islands_uncover();
                 stage.update(cx, |stage, cx| stage.open_beside(chat, None, true, cx));
                 self.islands_reconcile(cx);
             }

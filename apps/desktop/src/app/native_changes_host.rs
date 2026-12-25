@@ -93,6 +93,9 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        if self.wants_strip_project() {
+            return self.in_strip_project(|this| this.open_file_changes(paths, window, cx));
+        }
         let prefer_code =
             shared_settings::shared_sidebar_settings_snapshot().file_changes_open_in_code();
         let changes_on = !gpui_titlebar_mode_hidden_from_settings(TitlebarMode::Changes)

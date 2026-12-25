@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use ghostex_gx_core::{
     Intent, MachineId, SessionKey, session_chat_view_unavailable_showing_cloud_pages,
+    session_claude_cloud_page,
 };
 use ghostex_islands_core::{Content, ContentId, ContentKind};
 use ghostex_settings_catalog::experience::offers_switch_to_terminal_based;
@@ -79,13 +80,19 @@ pub(super) struct News {
     moved: Vec<(ContentId, SessionKey)>,
     /// Those whose session turned out to be of the other kind.
     turned: Vec<Content>,
+    /// Those whose first message started them on claude.ai: their page goes on where the chat was.
+    on_claude_ai: Vec<(ContentId, SessionKey)>,
     /// A popup's session is known now, so it can be shown there.
     pops_out: bool,
 }
 
 impl News {
     pub(super) fn is_empty(&self) -> bool {
-        self.gone.is_empty() && self.moved.is_empty() && self.turned.is_empty() && !self.pops_out
+        self.gone.is_empty()
+            && self.moved.is_empty()
+            && self.turned.is_empty()
+            && self.on_claude_ai.is_empty()
+            && !self.pops_out
     }
 }
 
@@ -211,9 +218,9 @@ impl GhostexGpuiApp {
             );
             let focused = stage.scene.focused().map(|tile| tile.content().id);
             // Behind the Inbox nothing is on screen, and no island has the keyboard.
-            match self.islands_inbox() {
-                Some(_) => (open, terminals, pages, views, BTreeSet::new(), None),
-                None => (open, terminals, pages, views, stage.on_screen(), focused),
+            match self.islands_covered() {
+                true => (open, terminals, pages, views, BTreeSet::new(), None),
+                false => (open, terminals, pages, views, stage.on_screen(), focused),
             }
         };
         self.islands.unseen.retain(|id| !pages.contains(id));
@@ -260,7 +267,7 @@ impl GhostexGpuiApp {
             }
             self.show_island_terminals(&terminals, cx);
             self.show_island_pages(&pages, focused, zoomed, cx);
-            self.show_island_views(&views, cx);
+            self.show_island_views(&views, focused, zoomed, cx);
             self.run_unseen_island_pages(cx);
             if self.islands.focused != focused {
                 self.islands.focused = focused;
@@ -293,6 +300,7 @@ impl GhostexGpuiApp {
         let popped = self.popped_out_on_screen();
         self.show_popped_out_only(&popped, cx);
         self.rest_island_pages(cx);
+        self.hand_view_pages_to_classic(cx);
     }
 
     fn show_popped_out_only(&mut self, popped: &BTreeSet<ContentId>, cx: &mut Context<Self>) {
@@ -582,6 +590,12 @@ impl GhostexGpuiApp {
                     continue;
                 }
             }
+            if session_claude_cloud_page(&self.gx_store.core, &key).is_some()
+                && !self.is_popped_out(id)
+            {
+                news.on_claude_ai.push((id, key));
+                continue;
+            }
             let kind = match self.islands.contents.listed(id, listed) {
                 Listing::Gone => {
                     news.gone.push(id);
@@ -607,6 +621,11 @@ impl GhostexGpuiApp {
     pub(super) fn islands_take_news(&mut self, news: News, cx: &mut Context<Self>) {
         for (id, now) in news.moved {
             self.islands_go_on_as(id, now, cx);
+        }
+        for (id, session) in news.on_claude_ai {
+            self.islands_open_cloud_chat(&session, cx);
+            let stage = self.islands_stage(cx);
+            stage.update(cx, |stage, cx| stage.remove_contents(&[id], cx));
         }
         if let Some(stage) = self.islands.stage.clone() {
             self.islands_remember(&news.gone, cx, |_, cx| {
@@ -669,6 +688,7 @@ impl GhostexGpuiApp {
                 title: SharedString::default(),
                 icon: None,
                 view_icon: None,
+                view_rows: Vec::new(),
                 terminal: false,
                 page: None,
                 dot: None,
@@ -695,6 +715,7 @@ impl GhostexGpuiApp {
             title: self.island_title(key).into(),
             icon: gpui_sidebar_agent_icon(row.agent_icon.as_deref().or(row.agent_id.as_deref())),
             view_icon: None,
+            view_rows: Vec::new(),
             terminal: matches!(body, Some(Body::Terminal(_))),
             page: None,
             dot,

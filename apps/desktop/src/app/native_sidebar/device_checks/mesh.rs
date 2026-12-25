@@ -17,6 +17,7 @@ use crate::app::{
     model::GpuiRemoteGxserverRequestTarget,
     owner_security::mesh_sign::{MeshNote, MeshSigner, Wanted, change_mesh_note, mesh_note},
 };
+use ghostex_gx_protocol::approval::APPROVAL_ID_PARAM;
 use ghostex_pair_route::mesh::{
     Access, Bundle, Listed, Member, MemberId, Mesh, NEW_MEMBER_ACCESS_ON, Record,
 };
@@ -28,7 +29,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-type Target = Option<GpuiRemoteGxserverRequestTarget>;
+pub(super) type Target = Option<GpuiRemoteGxserverRequestTarget>;
 
 /// Held from the last look at whether a computer is still wanted until it is in, and while one is
 /// taken off that list or out of the mesh: "Don’t add" and a removal either come first, or say
@@ -296,23 +297,35 @@ fn read_own() -> Result<Own, String> {
 }
 
 /// Reads and checks the mesh. The key store may ask the OS, so off the main thread.
-async fn look(executor: &gpui::BackgroundExecutor, background: bool) -> Result<Shown, String> {
+pub(super) async fn look(
+    executor: &gpui::BackgroundExecutor,
+    background: bool,
+) -> Result<Shown, String> {
     let status = status(background).await?;
     Ok(executor
         .spawn(async move { Shown::new(status, read_own()) })
         .await)
 }
 
+/// The approval card a change comes from (mesh_asked.rs): the computer the phone asked takes it.
+pub(super) struct Card {
+    pub(super) target: Target,
+    pub(super) name: String,
+    pub(super) server: String,
+    pub(super) id: String,
+}
+
 /// One change, from what the user saw to every computer it concerns.
-struct Change {
+pub(super) struct Change {
     shown: Shown,
     signer: MeshSigner,
     executor: gpui::BackgroundExecutor,
     background: bool,
+    pub(super) card: Option<Card>,
 }
 
 impl Change {
-    async fn new(
+    pub(super) async fn new(
         shown: Shown,
         executor: &gpui::BackgroundExecutor,
         background: bool,
@@ -326,6 +339,7 @@ impl Change {
             signer,
             executor: executor.clone(),
             background,
+            card: None,
         })
     }
 
@@ -346,7 +360,7 @@ impl Change {
 
     /// The mesh as shown and this computer's place in it. Only "Use this mesh" and starting one
     /// here say which mesh is the user's.
-    async fn mine(&self) -> Result<(Arc<Mesh>, MemberId), String> {
+    pub(super) async fn mine(&self) -> Result<(Arc<Mesh>, MemberId), String> {
         if self.shown.unconfirmed() {
             return Err(UNCONFIRMED.into());
         }
@@ -366,8 +380,15 @@ impl Change {
         if !bundle.records.iter().all(|record| after.holds(record)) {
             return Err(CHANGED.into());
         }
-        self.local(json!({"action":"apply","bundle":bundle}))
-            .await?;
+        let mut params = json!({"action":"apply","bundle":bundle});
+        match &self.card {
+            None => self.local(params).await?,
+            Some(card) => {
+                params["expected"] = json!(card.server);
+                params[APPROVAL_ID_PARAM] = json!(card.id);
+                call(card.target.clone(), &card.name, params).await?
+            }
+        };
         Ok(after)
     }
 
@@ -513,7 +534,7 @@ impl Change {
         Ok(String::new())
     }
 
-    async fn run(&self, op: Operation) -> Result<String, String> {
+    pub(super) async fn run(&self, op: Operation) -> Result<String, String> {
         match &op {
             Operation::Local(_) => return Err(CHANGED.into()),
             Operation::Add(new, on) if new.target.is_none() => return self.want(new, *on).await,
