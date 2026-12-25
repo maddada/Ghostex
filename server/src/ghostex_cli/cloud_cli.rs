@@ -470,6 +470,7 @@ fn print_prices(result: &Value) {
 fn print_costs(costs: &Value) {
     let boxes = costs["boxes"].as_array().cloned().unwrap_or_default();
     let usd = |value: &Value, about: bool| match value.as_f64() {
+        Some(usd) if usd > 0.0 && usd < 0.005 => "<$0.01".to_string(),
         Some(usd) => format!("{}${usd:.2}", if about { "≈" } else { "" }),
         None => "-".to_string(),
     };

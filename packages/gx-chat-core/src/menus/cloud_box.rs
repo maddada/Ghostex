@@ -306,6 +306,16 @@ fn price_list(facts: &Value, provider: &str) -> Option<Value> {
         .find(|prices| text(prices, "provider").as_deref() == Some(provider))
 }
 
+/// "from $0.018/h": the service's smallest box for a chat.
+fn least(facts: &Value, provider: &str) -> Option<String> {
+    let rate = list(&price_list(facts, provider)?, "sizes")
+        .iter()
+        .filter(|size| size.get("runsOnly") != Some(&Value::Bool(true)))
+        .filter_map(|size| size.get("usdPerHour").and_then(Value::as_f64))
+        .min_by(f64::total_cmp)?;
+    Some(format!("from {}/h", money(rate)))
+}
+
 /// "25 Dec 2026" of "2026-12-25".
 fn plain_day(iso: &str) -> Option<String> {
     const MONTHS: [&str; 12] = [
@@ -474,9 +484,10 @@ pub fn menu(state: &ChatState, facts: &Value, picked: &Value) -> Vec<Value> {
             .into_iter()
             .filter_map(|row| {
                 let id = text(&row, "id")?;
+                let detail = [text(&row, "plan"), least(facts, &id)];
                 Some(json!({
                     "label": text(&row, "label").unwrap_or_else(|| id.clone()),
-                    "detail": text(&row, "plan").unwrap_or_default(),
+                    "detail": detail.into_iter().flatten().collect::<Vec<_>>().join(" · "),
                     "checked": id == provider,
                     "command": { "type": "setDraftCloudBox", "provider": id, "snapshotId": null, "size": null },
                 }))
@@ -523,10 +534,9 @@ pub fn menu(state: &ChatState, facts: &Value, picked: &Value) -> Vec<Value> {
             let as_of =
                 price_list(facts, &provider).and_then(|prices| plain_day(&text(&prices, "asOf")?));
             if let Some(day) = as_of {
-                let label = text(picked, "providerLabel").unwrap_or_default();
                 sizes.push(separator());
                 sizes.push(json!({
-                    "label": format!("{label}'s prices on {day}"),
+                    "label": format!("Prices on {day}"),
                     "disabled": true,
                 }));
             }
