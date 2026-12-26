@@ -24,32 +24,61 @@ pub(crate) fn page_export_folder() -> PathBuf {
         .unwrap_or_else(std::env::temp_dir)
 }
 
+/// The page's address and then its title, or nothing while it loads.
+const LOADED_PAGE: &str = "document.readyState === 'complete' ? location.href.split('#')[0] + '\\n' + document.title : ''";
+
+/// The address and title of the page `surface` shows, `None` until all of it has loaded.
+async fn loaded_page(
+    surface: &Entity<CefSurface>,
+    cx: &mut gpui::AsyncApp,
+) -> Option<(String, String)> {
+    let mut asked = surface.update(cx, |surface, _| surface.evaluate_page_script(LOADED_PAGE))?;
+    let page = (&mut asked.settled).await.ok().flatten()?;
+    let (url, title) = page.split_once('\n')?;
+    Some((url.to_string(), title.to_string()))
+}
+
 impl GhostexGpuiApp {
-    /// Asks where to save the page `surface` shows, prints it there and says so.
+    /// Asks where to save the page `surface` shows, prints it there and says so. Catch up shows its
+    /// pages in one browser, so the page is looked at again once the reader picked a folder: the
+    /// file must hold the page it is named after.
     pub(crate) fn export_page_as_pdf(
         &mut self,
-        surface: Entity<CefSurface>,
+        surface: Option<Entity<CefSurface>>,
         cx: &mut Context<Self>,
     ) {
         cx.spawn(async move |this, cx| {
-            let asked = surface.update(cx, |surface, _| {
-                surface.evaluate_page_script("document.title")
-            });
-            let title = match asked {
-                Some(mut asked) => (&mut asked.settled).await.ok().flatten(),
+            let page = match &surface {
+                Some(surface) => loaded_page(surface, cx).await,
                 None => None,
             };
-            let title = title.filter(|title| !title.trim().is_empty());
-            let title: String =
-                (title.as_deref().unwrap_or("Live page").chars().take(80)).collect();
+            let (Some(surface), Some((url, title))) = (surface, page) else {
+                let _ = this.update(cx, |this, cx| {
+                    this.dispatch_gpui_app_modal_toast(
+                        "warning",
+                        "The page is still opening",
+                        "Try again once all of it shows.",
+                        cx,
+                    )
+                });
+                return;
+            };
+            let title = match title.trim() {
+                "" => "Live page",
+                title => title,
+            };
+            let title: String = title.chars().take(80).collect();
             let name = format!("{}.pdf", safe_file_name(&title));
             let folder = page_export_folder();
             let picked = cx.update(|cx| cx.prompt_for_new_path(&folder, Some(name.as_str())));
             let Ok(Ok(Some(path))) = picked.await else {
                 return;
             };
-            let printing =
-                surface.update(cx, |surface, _| surface.browser().print_page_to_pdf(&path));
+            let same_page = (loaded_page(&surface, cx).await).is_some_and(|(now, _)| now == url);
+            let printing = match same_page {
+                true => surface.update(cx, |surface, _| surface.browser().print_page_to_pdf(&path)),
+                false => None,
+            };
             let printed = match printing {
                 Some(printing) => printing.await.unwrap_or(false),
                 None => false,

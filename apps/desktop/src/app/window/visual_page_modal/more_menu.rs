@@ -403,9 +403,8 @@ impl GpuiVisualPageModalWindow {
                 (self.host)(VisualPageModalCommand::ExportPage { url }, cx);
             }
             PageAction::ExportPdf => {
-                if let Some(surface) = self.surface.clone() {
-                    (self.host)(VisualPageModalCommand::ExportPdf { surface }, cx);
-                }
+                let surface = self.surface.clone();
+                (self.host)(VisualPageModalCommand::ExportPdf { surface }, cx);
             }
             PageAction::OpenInBrowser => {
                 let url = self.url.clone();

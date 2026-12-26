@@ -653,10 +653,8 @@ impl GhostexGpuiApp {
             #[cfg(not(ghostex_web))]
             "exportPagePdf" => {
                 let inbox = self.islands_inbox().or(self.inbox_takeover.as_ref());
-                if let Some(surface) = inbox.and_then(|inbox| inbox.read(cx).live_page_on_screen())
-                {
-                    self.export_page_as_pdf(surface, cx);
-                }
+                let surface = inbox.and_then(|inbox| inbox.read(cx).live_page_on_screen());
+                self.export_page_as_pdf(surface, cx);
             }
             "restore" => self.inbox_run_restore(text(command, "key"), cx),
             "pageMenu" => self.run_inbox_page_action(machine, command, cx),
