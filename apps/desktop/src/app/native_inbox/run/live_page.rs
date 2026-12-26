@@ -1,7 +1,8 @@
 //! The Live page of an item, beside the Inbox's list: a browser view in the room the item has,
 //! made the way a chat's Catch up makes its own (native_chat/catch_up_page.rs has the why of each
-//! step). One browser serves the whole run; it is hidden for an item without a page and goes with
-//! the Inbox. The GPUI web build has live_page_web.rs in its place.
+//! step). The pages that come next wait in browsers of their own (pages_ahead.rs); a page that was
+//! not expected is loaded by the browser on screen. They all go with the Inbox. The GPUI web build
+//! has live_page_web.rs in its place.
 
 use std::{cell::RefCell, rc::Rc};
 
@@ -13,6 +14,7 @@ use gpui::{
 use gpui_component::v_flex;
 use serde_json::{Value, json};
 
+use super::pages_ahead::{PageOf, PagesAhead};
 use crate::app::element::CefSurface;
 use crate::app::helpers::{GpuiRemoteProjectReference, cef_parent_native_view};
 use crate::app::native_chat::card_deck::{CardDeck as _, PageBehind};
@@ -45,39 +47,55 @@ const PAGE_RESTS_SCRIPT: &str = r#";(() => {
 
 /// The page on screen, shared with the browser's own handlers.
 #[derive(Default)]
-struct Shown {
-    url: String,
-    remote: Option<GpuiRemoteProjectReference>,
+pub(super) struct Shown {
+    pub(super) url: String,
+    pub(super) remote: Option<GpuiRemoteProjectReference>,
+}
+
+/// A page and the browser it is in.
+#[derive(Default)]
+pub(super) struct PageView {
+    /// Whose page it is, and how its item stood when it was loaded.
+    pub(super) of: Option<PageOf>,
+    /// What the browser was last told to load.
+    pub(super) load: String,
+    pub(super) surface: Option<Entity<CefSurface>>,
+    pub(super) shown: Rc<RefCell<Shown>>,
+    pub(super) broadcast: bool,
+    /// What the browser was given of the background behind it.
+    pub(super) behind: PageBehind,
+    pub(super) _bridge: Option<Task<()>>,
 }
 
 #[derive(Default)]
 pub(in crate::app::native_inbox) struct LivePage {
-    /// What the browser was last told to load.
-    load: String,
-    surface: Option<Entity<CefSurface>>,
-    shown: Rc<RefCell<Shown>>,
-    hidden: bool,
+    /// The page on screen, or the last one that was.
+    pub(super) view: PageView,
+    pub(super) ahead: PagesAhead,
+    pub(super) hidden: bool,
     making: bool,
-    failed: bool,
+    pub(super) failed: bool,
     find: PageFind,
-    broadcast: bool,
     change_box: ChangeBoxSlot,
-    /// What the browser was given of the background behind it.
-    behind: PageBehind,
-    _bridge: Option<Task<()>>,
 }
 
 impl LivePage {
     pub(super) fn behind(&mut self) -> &mut PageBehind {
-        &mut self.behind
+        &mut self.view.behind
     }
 
     pub(super) fn surface(&self) -> Option<Entity<CefSurface>> {
-        self.surface.clone()
+        self.view.surface.clone()
     }
 
     pub(super) fn load_url(&self) -> &str {
-        &self.load
+        &self.view.load
+    }
+
+    /// Puts `next` in the place of the page on screen, and gives that one.
+    pub(super) fn change_view(&mut self, next: PageView, cx: &mut gpui::App) -> PageView {
+        self.find.close(self.view.surface.as_ref(), cx);
+        std::mem::replace(&mut self.view, next)
     }
 }
 
@@ -94,7 +112,7 @@ impl PageChangeHost for InboxPage {
     }
 
     fn tell_page(&mut self, state: ChangeBoxState, cx: &mut Context<Self>) {
-        if let Some(surface) = &self.run_view.live.surface {
+        if let Some(surface) = &self.run_view.live.view.surface {
             surface.update(cx, |surface, _| {
                 surface.execute_app_owned_script(&state.script())
             });
@@ -105,7 +123,12 @@ impl PageChangeHost for InboxPage {
     fn close_asked_page(&mut self, _: &mut Context<Self>) {}
 }
 
-fn load_url(url: &str, light: bool) -> Option<String> {
+/// An address without its fragment, which names a place in the page.
+pub(super) fn base_of(load: &str) -> &str {
+    load.split('#').next().unwrap_or_default()
+}
+
+pub(super) fn load_url(url: &str, light: bool) -> Option<String> {
     let url = visual_page_reader_url(url, light)?;
     let (base, fragment) = url.split_once('#').unwrap_or((url.as_str(), ""));
     let and = if base.contains('?') { '&' } else { '?' };
@@ -160,23 +183,23 @@ impl InboxPage {
         let live = &mut self.run_view.live;
         live.hidden = false;
         live.change_box.keep_for(page_id(&url).as_deref());
-        *live.shown.borrow_mut() = Shown { url, remote };
-        let Some(surface) = live.surface.clone() else {
-            live.load = load;
+        *live.view.shown.borrow_mut() = Shown { url, remote };
+        let Some(surface) = live.view.surface.clone() else {
+            live.view.load = load;
             self.make_live_page(window, cx);
             return None;
         };
         // gxserver masks a page when it is loaded, so it is loaded again when that flips.
         let broadcast = crate::app::screenshot_mode::screenshot_mode_on();
-        let flipped = std::mem::replace(&mut live.broadcast, broadcast) != broadcast;
-        let changed = live.load != load;
+        let flipped = std::mem::replace(&mut live.view.broadcast, broadcast) != broadcast;
+        let changed = live.view.load != load;
         if flipped || changed {
             self.keep_catch_up_backdrop(cx);
         }
         let live = &mut self.run_view.live;
         if changed {
-            let other = live.load.split('#').next() != load.split('#').next();
-            live.load = load.clone();
+            let other = base_of(&live.view.load) != base_of(&load);
+            live.view.load = load.clone();
             if other {
                 CefSurface::hold_until_first_paint(&surface, cx);
                 live.find.close(Some(&surface), cx);
@@ -198,7 +221,7 @@ impl InboxPage {
         }
         self.run_view.live.find.sync(
             |this: &mut Self| &mut this.run_view.live.find,
-            |this: &Self| this.run_view.live.surface.clone(),
+            |this: &Self| this.run_view.live.view.surface.clone(),
             false,
             window,
             cx,
@@ -245,48 +268,70 @@ impl InboxPage {
             let _ = this.update(cx, |this, cx| {
                 let live = &mut this.run_view.live;
                 live.making = false;
-                if live.hidden || live.load.is_empty() || live.surface.is_some() {
+                if live.hidden || live.view.load.is_empty() || live.view.surface.is_some() {
                     return;
                 }
-                live.broadcast = crate::app::screenshot_mode::screenshot_mode_on();
-                let (load, shown) = (live.load.clone(), live.shown.clone());
-                let links = this.live_page_links(shown, cx);
-                let made = CefSurface::try_new(
-                    "ghostex-gpui-inbox-page".to_string(),
-                    parent,
-                    load,
-                    VISUAL_PAGE_CEF_PROFILE_ID.to_string(),
-                    crate::app::helpers::pane_prepaint_background_color(),
-                    false,
-                    gpui::transparent_black(),
-                    None,
-                    false,
-                    Some(links),
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                    cx,
-                );
-                match made {
-                    Ok(surface) => this.take_live_page(surface, cx),
-                    Err(error) => {
-                        crate::support_logs::append_always(
-                            crate::support_logs::GpuiSupportLog::AppModal,
-                            "gpui.inbox.pageFailed",
-                            json!({ "error": error }),
-                        );
-                        this.run_view.live.failed = true;
+                let mut view = std::mem::take(&mut live.view);
+                let made = this.make_page_browser(&mut view, parent, cx);
+                this.run_view.live.view = view;
+                this.run_view.live.failed = !made;
+                if made {
+                    this.keep_catch_up_backdrop(cx);
+                    if this.look_mut().wants_picture() {
+                        this.picture_new_page(cx);
                     }
                 }
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    /// Makes the browser of `view`, which loads its page. It goes on screen from the paint that
+    /// places it. Whether there is one.
+    pub(super) fn make_page_browser(
+        &mut self,
+        view: &mut PageView,
+        parent: *mut std::ffi::c_void,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        view.broadcast = crate::app::screenshot_mode::screenshot_mode_on();
+        let links = self.live_page_links(view.shown.clone(), cx);
+        let made = CefSurface::try_new(
+            "ghostex-gpui-inbox-page".to_string(),
+            parent,
+            view.load.clone(),
+            VISUAL_PAGE_CEF_PROFILE_ID.to_string(),
+            crate::app::helpers::pane_prepaint_background_color(),
+            false,
+            gpui::transparent_black(),
+            None,
+            false,
+            Some(links),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            cx,
+        );
+        match made {
+            Ok(surface) => {
+                self.take_page_browser(view, surface, cx);
+                true
+            }
+            Err(error) => {
+                crate::support_logs::append_always(
+                    crate::support_logs::GpuiSupportLog::AppModal,
+                    "gpui.inbox.pageFailed",
+                    json!({ "error": error }),
+                );
+                false
+            }
+        }
     }
 
     /// A link in the page opens where a link to a page opens, on the page's own computer.
@@ -312,7 +357,12 @@ impl InboxPage {
         })
     }
 
-    fn take_live_page(&mut self, surface: Entity<CefSurface>, cx: &mut Context<Self>) {
+    fn take_page_browser(
+        &mut self,
+        view: &mut PageView,
+        surface: Entity<CefSurface>,
+        cx: &mut Context<Self>,
+    ) {
         CefSurface::hold_until_first_paint(&surface, cx);
         let callbacks = find_callbacks(cx);
         surface.read(cx).set_find_callbacks(Some(callbacks));
@@ -321,13 +371,14 @@ impl InboxPage {
             &format!("{PAGE_SUBMIT_SCRIPT}{PAGE_RESTS_SCRIPT}"),
             cx,
         ) {
-            self.run_view.live._bridge = Some(cx.spawn(async move |this, cx| {
+            let shown = view.shown.clone();
+            view._bridge = Some(cx.spawn(async move |this, cx| {
                 while let Some(said) = bridge.next().await {
                     let Ok(said) = serde_json::from_str::<Value>(&said) else {
                         continue;
                     };
                     if this
-                        .update(cx, |this, cx| this.live_page_said(&said, cx))
+                        .update(cx, |this, cx| this.live_page_said(&shown, &said, cx))
                         .is_err()
                     {
                         return;
@@ -339,19 +390,17 @@ impl InboxPage {
             surface.show_when_placed();
             surface.set_visible(true);
         });
-        self.run_view.live.surface = Some(surface);
-        self.keep_catch_up_backdrop(cx);
-        if self.look_mut().wants_picture() {
-            self.picture_new_page(cx);
-        }
+        view.surface = Some(surface);
     }
 
     /// The page sent its answers, was put away, or asks for its "Ask for changes" box.
-    fn live_page_said(&mut self, said: &Value, cx: &mut Context<Self>) {
+    /// `shown` is that page: one that has just made room for the next can still say something.
+    fn live_page_said(&mut self, shown: &Rc<RefCell<Shown>>, said: &Value, cx: &mut Context<Self>) {
         use crate::app::pending_actions;
         let live = &self.run_view.live;
+        let on_screen = Rc::ptr_eq(shown, &live.view.shown) && !live.hidden;
         if said["type"] == "pageRests" {
-            if let Some(surface) = live.surface.clone() {
+            if let Some(surface) = live.view.surface.clone().filter(|_| on_screen) {
                 surface.update(cx, |surface, cx| {
                     surface.take_picture_if_due(std::time::Duration::ZERO, cx)
                 });
@@ -362,14 +411,13 @@ impl InboxPage {
         if !for_box && !pending_actions::is_page_hand_off(said) {
             return;
         }
-        let url = live.shown.borrow().url.clone();
+        let url = shown.borrow().url.clone();
         let id = page_id(&url);
         if id.is_none() || said["path"].as_str().and_then(page_id) != id {
             return;
         }
         let id = id.unwrap_or_default();
-        let machine = live
-            .shown
+        let machine = shown
             .borrow()
             .remote
             .as_ref()
@@ -380,7 +428,7 @@ impl InboxPage {
         }
         .to_string();
         if for_box {
-            if !live.hidden {
+            if on_screen {
                 let remote = machine
                     .as_deref()
                     .and_then(|machine| pending_actions::remote_target(machine, cx));
@@ -410,12 +458,12 @@ impl InboxPage {
     /// Opens the "Ask for changes" box under the page, before the page itself could ask for it.
     pub(super) fn ask_for_change(&mut self, title: &str, cx: &mut Context<Self>) {
         let live = &self.run_view.live;
-        let shown = live.shown.borrow().url.clone();
+        let shown = live.view.shown.borrow().url.clone();
         let Some(id) = page_id(&shown).filter(|_| !live.hidden) else {
             return;
         };
-        let machine_id =
-            (live.shown.borrow().remote.as_ref()).map(|remote| remote.remote_machine_id.clone());
+        let machine_id = (live.view.shown.borrow().remote.as_ref())
+            .map(|remote| remote.remote_machine_id.clone());
         let remote = machine_id
             .as_deref()
             .and_then(|machine| crate::app::pending_actions::remote_target(machine, cx));
@@ -434,7 +482,8 @@ impl InboxPage {
         self.run_view.live.failed
     }
 
-    /// The item on screen has no page: its browser stays ready for the next one that has.
+    /// The item on screen has no page: the one before it waits for a way back to it, and its browser
+    /// for a page that was not opened ahead.
     pub(super) fn hide_live_page(&mut self, cx: &mut Context<Self>) {
         let live = &mut self.run_view.live;
         if live.hidden {
@@ -442,11 +491,8 @@ impl InboxPage {
         }
         live.hidden = true;
         live.change_box.close();
-        let surface = live.surface.clone();
-        live.find.close(surface.as_ref(), cx);
-        if let Some(surface) = surface {
-            surface.update(cx, |surface, _| surface.set_visible(false));
-        }
+        let left = live.change_view(PageView::default(), cx);
+        self.put_page_away(left, cx);
     }
 
     /// The find bar's and the change box's own keys, and Cmd+F. `Some(true)` when a key was used
@@ -459,7 +505,7 @@ impl InboxPage {
     ) -> Option<bool> {
         let keys = &event.keystroke;
         let live = &mut self.run_view.live;
-        if live.hidden || live.surface.is_none() {
+        if live.hidden || live.view.surface.is_none() {
             return None;
         }
         if live.change_box.has_keyboard(window, cx) {
@@ -492,7 +538,7 @@ impl InboxPage {
 
     fn live_find(&mut self, command: PageFindCommand, window: &mut Window, cx: &mut Context<Self>) {
         let live = &mut self.run_view.live;
-        let surface = live.surface.clone();
+        let surface = live.view.surface.clone();
         match command {
             PageFindCommand::Close => live.find.close_to_page(surface.as_ref(), window, cx),
             PageFindCommand::Next => {

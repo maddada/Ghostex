@@ -1004,6 +1004,8 @@ impl CefBrowser {
         }
         let native_view = platform::native_view_ptr(host.window_handle());
         set_cef_native_view_hidden(native_view, !visible);
+        #[cfg(target_os = "linux")]
+        platform::set_native_view_asleep(native_view, !visible);
         platform::set_native_view_visible(native_view, visible && !self.covered.get());
         self.last_visible.set(Some(visible));
         note_page_view_on_screen(self.identifier(), visible && !self.covered.get());
@@ -1225,10 +1227,14 @@ impl CefBrowser {
         self.browser.borrow().go_forward();
     }
 
-    /// The page plays on without a sound.
+    /// The page plays on without a sound. Only a Browser page is still muted after it loads another
+    /// document (`PageSound::mute_new_document`).
     pub fn set_muted(&self, muted: bool) {
+        let browser = self.browser.borrow();
         if let Some(sound) = &self.page_sound {
-            sound.set_muted(&self.browser.borrow(), muted);
+            sound.set_muted(&browser, muted);
+        } else if let Some(host) = browser.host() {
+            host.set_audio_muted(c_int::from(muted));
         }
     }
 
