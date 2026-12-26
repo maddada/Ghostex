@@ -9238,6 +9238,10 @@
  "Save time": "Ahorrar tiempo",
  "Risk": "Riesgo",
  "Save usage": "Ahorrar uso",
+ "Queue it": "Poner en cola",
+ "Take back": "Retirar",
+ "Queued": "En cola",
+ "They go out as one message about a minute after the last one, once the agent isn't busy.": "Se envían como un solo mensaje alrededor de un minuto después del último, cuando el agente no esté ocupado.",
  "Do it": "Hacerlo",
  "It also lets in {names}.": "También deja entrar a {names}.",
  "Phones that use all your computers can use the new ones, too.": "Los teléfonos que usan todos tus equipos también pueden usar los nuevos.",
@@ -9266,5 +9270,8 @@
  "Phones and your other computers reach this one only through Tailscale's public relays, not Ghostex's. It counts for this computer only, so pick it on each one. Phones paired earlier keep working.": "Los teléfonos y tus otros equipos llegan a este solo por los relays públicos de Tailscale, no por el de Ghostex. Solo vale para este equipo, así que elígelo en cada uno. Los teléfonos emparejados antes siguen funcionando.",
  "How phones and your other computers reach this one: through Ghostex's relay first and Tailscale's public relays when it doesn't answer, public relays only, or a relay you run.": "Cómo llegan los teléfonos y tus otros equipos a este: primero por el relay de Ghostex y, si no responde, por los relays públicos de Tailscale, solo por relays públicos, o por un relay que ejecutas tú.",
  "{relay} isn't answering, so Tailscale's public relays are used for now.": "{relay} no responde, así que por ahora se usan los relays públicos de Tailscale.",
- "Phones and your other computers reach this one through {relay} first, then Tailscale's public relays. Phones paired earlier keep working.": "Así llegan los teléfonos y tus otros equipos a este: primero {relay}, después los relays públicos de Tailscale. Los teléfonos emparejados antes siguen funcionando."
+ "Phones and your other computers reach this one through {relay} first, then Tailscale's public relays. Phones paired earlier keep working.": "Así llegan los teléfonos y tus otros equipos a este: primero {relay}, después los relays públicos de Tailscale. Los teléfonos emparejados antes siguen funcionando.",
+ "Queue all": "Poner todo en cola",
+ "Dismiss all": "Descartar todo",
+ "Why not? The next agent that finds this reads it…": "¿Por qué no? Lo leerá el próximo agente que encuentre esto…"
 }

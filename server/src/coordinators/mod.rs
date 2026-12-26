@@ -85,6 +85,7 @@ mod state;
 mod stop_guard;
 mod stopped_by_restart;
 mod subagent_output;
+mod suggestion_sections;
 pub mod task_wait;
 mod thread_messages;
 mod thread_reads;
@@ -101,6 +102,7 @@ mod version_upgrades;
 mod versions;
 mod work;
 mod work_prune;
+mod work_reports;
 mod work_requests;
 mod worker_question_ping;
 
@@ -208,6 +210,7 @@ pub use standing_rules::*;
 pub use state::*;
 pub(crate) use stop_guard::*;
 pub use stopped_by_restart::*;
+pub(crate) use suggestion_sections::suggestion_bullets;
 pub use thread_messages::*;
 pub(crate) use thread_reads::*;
 pub use thread_rules::*;
@@ -227,5 +230,6 @@ pub(crate) use work::{
     clear_window_target_for_coordinator, open_window_targets, work_items_active_writers,
 };
 pub use work_prune::prune;
+pub(crate) use work_reports::report_on_item;
 pub use work_requests::*;
 pub(crate) use worker_question_ping::*;

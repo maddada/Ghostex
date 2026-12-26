@@ -24,6 +24,11 @@ mod review_old;
 mod runner;
 mod store;
 mod suggestion_answers;
+mod suggestion_cards;
+mod suggestion_likeness;
+mod suggestion_lines;
+mod suggestion_pool;
+mod suggestion_queue;
 mod suggestions;
 mod thread;
 pub(crate) mod window;
@@ -59,6 +64,9 @@ pub(crate) use store::{
     write_lock, NeedsYouItem, NeedsYouRecord, StatusAction, StatusNote, RUNTIME_KEY,
 };
 pub(crate) use suggestion_answers::resume as resume_suggestion_answers;
+pub(crate) use suggestion_cards::Report as SuggestionReport;
+pub(crate) use suggestion_lines::note_report as note_report_suggestions;
+pub(crate) use suggestion_queue::queued_request;
 pub(crate) use thread::{
     add_for_thread_with, coordinator_of, forward_answer, thread_ask_of, ThreadAsk, ThreadAskOptions,
 };

@@ -175,6 +175,9 @@ pub fn settle_change(
 ) -> Option<Vec<crate::effect::Effect>> {
     let status = match state.extras.panels.board_change_requests.get(&request_id)? {
         crate::state::PendingBoardChange::MarkNoteSeen { id_lower, .. } => Some(id_lower.clone()),
+        crate::state::PendingBoardChange::AnswerSuggestion { key, .. } => {
+            (key.strip_prefix("status-note:")).map(str::to_ascii_lowercase)
+        }
         _ => None,
     };
     let mut effects = settle_one(state, request_id, answer)?;
@@ -279,6 +282,9 @@ fn settle_one(
                 }
                 state.core.request_publish();
             }
+            crate::state::PendingBoardChange::SendQueued => {
+                crate::extras::suggestion_queue::sent(state)
+            }
             _ => {}
         }
         return Some(Vec::new());
@@ -301,6 +307,10 @@ fn settle_one(
             }
         }
         crate::state::PendingBoardChange::Generic => "Board not changed",
+        crate::state::PendingBoardChange::SendQueued => {
+            crate::extras::suggestion_queue::sent(state);
+            "Not sent"
+        }
         crate::state::PendingBoardChange::Approve => "The agent was not told",
         crate::state::PendingBoardChange::UndoApprove => "Approval not undone",
         // Only the row's dimming, which holds here anyway.
@@ -366,8 +376,12 @@ fn settle_one(
                 }
             }
             state.core.request_publish();
-            let toast_msg =
-                crate::session::error_card::failure_toast_message("Reply not sent", &err_msg);
+            let what = if reply_text.is_some() {
+                "Reply not sent"
+            } else {
+                "Not queued"
+            };
+            let toast_msg = crate::session::error_card::failure_toast_message(what, &err_msg);
             effects.push(crate::effect::Effect::Toast {
                 level: "error".to_string(),
                 message: toast_msg.clone(),

@@ -9241,6 +9241,10 @@
  "Save time": "時間の節約",
  "Risk": "リスク",
  "Save usage": "使用量の節約",
+ "Queue it": "キューに追加",
+ "Take back": "取り消す",
+ "Queued": "キュー待ち",
+ "They go out as one message about a minute after the last one, once the agent isn't busy.": "最後に追加してから約1分後、エージェントが作業中でないときに、1つのメッセージとしてまとめて送信されます。",
  "Do it": "実行する",
  "It also lets in {names}.": "{names}もそのコンピューターを使えるようになります。",
  "Phones that use all your computers can use the new ones, too.": "すべてのコンピューターを使うスマートフォンは、新しいコンピューターも使えます。",
@@ -9269,5 +9273,8 @@
  "Phones and your other computers reach this one only through Tailscale's public relays, not Ghostex's. It counts for this computer only, so pick it on each one. Phones paired earlier keep working.": "スマートフォンとほかのパソコンは、Ghostex のリレーではなく Tailscale の公開リレーだけを通じてこのパソコンに接続します。このパソコンだけの設定なので、それぞれのパソコンで選んでください。以前にペアリングしたスマートフォンは引き続き動作します。",
  "How phones and your other computers reach this one: through Ghostex's relay first and Tailscale's public relays when it doesn't answer, public relays only, or a relay you run.": "スマートフォンとほかのパソコンがこのパソコンに接続する方法: まず Ghostex のリレー、応答しない場合は Tailscale の公開リレー。または公開リレーのみ、またはご自身で運用するリレー。",
  "{relay} isn't answering, so Tailscale's public relays are used for now.": "{relay} が応答しないため、当面は Tailscale の公開リレーを使います。",
- "Phones and your other computers reach this one through {relay} first, then Tailscale's public relays. Phones paired earlier keep working.": "スマートフォンとほかのパソコンは、まず {relay}、次に Tailscale の公開リレーを通じてこのパソコンに接続します。以前にペアリングしたスマートフォンは引き続き動作します。"
+ "Phones and your other computers reach this one through {relay} first, then Tailscale's public relays. Phones paired earlier keep working.": "スマートフォンとほかのパソコンは、まず {relay}、次に Tailscale の公開リレーを通じてこのパソコンに接続します。以前にペアリングしたスマートフォンは引き続き動作します。",
+ "Queue all": "すべてキューに追加",
+ "Dismiss all": "すべて閉じる",
+ "Why not? The next agent that finds this reads it…": "見送る理由は？次にこれを見つけたエージェントが読みます…"
 }

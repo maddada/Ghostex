@@ -9236,6 +9236,10 @@
  "Save time": "Hemat waktu",
  "Risk": "Risiko",
  "Save usage": "Hemat pemakaian",
+ "Queue it": "Antrekan",
+ "Take back": "Tarik kembali",
+ "Queued": "Dalam antrean",
+ "They go out as one message about a minute after the last one, once the agent isn't busy.": "Semuanya dikirim sebagai satu pesan sekitar satu menit setelah yang terakhir, saat agen tidak sibuk.",
  "Do it": "Lakukan",
  "It also lets in {names}.": "Komputer itu juga mengizinkan {names}.",
  "Phones that use all your computers can use the new ones, too.": "Ponsel yang memakai semua komputer Anda juga dapat memakai yang baru.",
@@ -9264,5 +9268,8 @@
  "Phones and your other computers reach this one only through Tailscale's public relays, not Ghostex's. It counts for this computer only, so pick it on each one. Phones paired earlier keep working.": "Ponsel dan komputer Anda yang lain menjangkau komputer ini hanya lewat relay publik Tailscale, bukan milik Ghostex. Ini hanya berlaku untuk komputer ini, jadi pilih di setiap komputer. Ponsel yang dipasangkan sebelumnya tetap bekerja.",
  "How phones and your other computers reach this one: through Ghostex's relay first and Tailscale's public relays when it doesn't answer, public relays only, or a relay you run.": "Cara ponsel dan komputer Anda yang lain menjangkau komputer ini: lewat relay Ghostex dulu dan relay publik Tailscale jika relay itu tidak menjawab, hanya relay publik, atau relay yang Anda jalankan.",
  "{relay} isn't answering, so Tailscale's public relays are used for now.": "{relay} tidak menjawab, jadi untuk sementara relay publik Tailscale dipakai.",
- "Phones and your other computers reach this one through {relay} first, then Tailscale's public relays. Phones paired earlier keep working.": "Ponsel dan komputer Anda yang lain menjangkau komputer ini lewat {relay} dulu, lalu relay publik Tailscale. Ponsel yang dipasangkan sebelumnya tetap bekerja."
+ "Phones and your other computers reach this one through {relay} first, then Tailscale's public relays. Phones paired earlier keep working.": "Ponsel dan komputer Anda yang lain menjangkau komputer ini lewat {relay} dulu, lalu relay publik Tailscale. Ponsel yang dipasangkan sebelumnya tetap bekerja.",
+ "Queue all": "Antrekan semua",
+ "Dismiss all": "Abaikan semua",
+ "Why not? The next agent that finds this reads it…": "Mengapa tidak? Agen berikutnya yang menemukan ini akan membacanya…"
 }
