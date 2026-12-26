@@ -404,7 +404,9 @@ impl NativeChatView {
         else {
             return;
         };
-        let same_session = watch.session == session;
+        // A new chat on its way to another project: sent again here, the message would reach the
+        // agent of the project it leaves. The new chat gets it (`rebind_moved_session`).
+        let same_session = watch.session == session && !self.pending_target_move_in_flight;
         crate::support_logs::append_always(
             crate::support_logs::GpuiSupportLog::SessionChat,
             "sessionChat.sendSlow",

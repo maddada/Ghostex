@@ -10,6 +10,7 @@ use ghostex_gx_core::unified_sidebar::{
 use ghostex_gx_core::{LOCAL_MACHINE_ID, MachineId, ProjectKey};
 use serde_json::{Value, json};
 
+use super::draft_send_move::DraftSendMove;
 use crate::GhostexGpuiApp;
 use crate::app::remote_conn::sidebar_rpc::GpuiRemoteSidebarRpcMode;
 
@@ -834,127 +835,44 @@ impl GhostexGpuiApp {
             });
         }
         let machine_id = send.target.machine_id.clone();
-        if machine_id == LOCAL_MACHINE_ID {
-            cx.spawn(async move |this, cx| {
-                let result = super::rpc::gx_rpc(None, "/api/moveDraftSession", params).await;
-                let _ = this.update(cx, |this, cx| match result {
-                    Ok(response) => {
-                        let moved_project_id = response
-                            .get("projectId")
-                            .and_then(Value::as_str)
-                            .unwrap_or(&send.target.project_id)
-                            .to_string();
-                        let moved_session_id = response
-                            .get("sessionId")
-                            .and_then(Value::as_str)
-                            .unwrap_or(&send.from_session_id)
-                            .to_string();
-                        this.gx_store_remember_new_session_keep_space(
-                            &send.target.repo_key,
-                            &machine_id,
-                        );
-                        this.follow_moved_draft_chat(
-                            view,
-                            send,
-                            machine_id,
-                            moved_project_id,
-                            moved_session_id,
+        let moving = self.gx_store_move_draft_for_send(&send, params, cx);
+        cx.spawn(async move |this, cx| {
+            let moved = moving.await;
+            let _ = this.update(cx, |this, cx| match moved {
+                DraftSendMove::Moved {
+                    project_id,
+                    session_id,
+                } => {
+                    this.gx_store_remember_new_session_keep_space(
+                        &send.target.repo_key,
+                        &machine_id,
+                    );
+                    this.follow_moved_draft_chat(
+                        view, send, machine_id, project_id, session_id, cx,
+                    );
+                }
+                DraftSendMove::Unsupported => {
+                    this.gx_store_commit_pending_draft_send_via_create(view, send, cx);
+                }
+                DraftSendMove::NotMoved(reason) => {
+                    view.update(cx, |chat, cx| {
+                        chat.restore_failed_pending_send(
+                            &send.send_request_id,
+                            &send.original_draft,
+                            send.starting_coordinator,
                             cx,
                         );
-                    }
-                    Err(error)
-                        if is_move_draft_unsupported_error(
-                            error.code.as_deref(),
-                            &error.message,
-                        ) =>
-                    {
-                        this.gx_store_commit_pending_draft_send_via_create(view, send, cx);
-                    }
-                    Err(error) => {
-                        view.update(cx, |chat, cx| {
-                            chat.restore_failed_pending_send(
-                                &send.send_request_id,
-                                &send.original_draft,
-                                send.starting_coordinator,
-                                cx,
-                            );
-                        });
-                        this.gx_store_create_toast(
-                            "warning",
-                            "Could not move draft",
-                            Some(&error.message),
-                            cx,
-                        );
-                    }
-                });
-            })
-            .detach();
-        } else {
-            let task = self.start_gpui_remote_sidebar_rpc(
-                &machine_id,
-                "/api/moveDraftSession",
-                Some(params),
-                std::time::Duration::from_secs(15),
-                GpuiRemoteSidebarRpcMode::Awaited,
-                cx,
-            );
-            cx.spawn(async move |this, cx| {
-                let result = task.await;
-                let _ = this.update(cx, |this, cx| match result {
-                    Ok(response) => {
-                        let moved_project_id = response
-                            .get("projectId")
-                            .and_then(Value::as_str)
-                            .unwrap_or(&send.target.project_id)
-                            .to_string();
-                        let moved_session_id = response
-                            .get("sessionId")
-                            .and_then(Value::as_str)
-                            .unwrap_or(&send.from_session_id)
-                            .to_string();
-                        this.gx_store_remember_new_session_keep_space(
-                            &send.target.repo_key,
-                            &machine_id,
-                        );
-                        this.follow_moved_draft_chat(
-                            view,
-                            send,
-                            machine_id,
-                            moved_project_id,
-                            moved_session_id,
-                            cx,
-                        );
-                    }
-                    Err(error)
-                        if is_move_draft_unsupported_error(
-                            None,
-                            &crate::app::remote_conn::sidebar_rpc::gpui_remote_sidebar_rpc_failure_reason(
-                                &error,
-                                "",
-                            ),
-                        ) =>
-                    {
-                        this.gx_store_commit_pending_draft_send_via_create(view, send, cx);
-                    }
-                    Err(error) => {
-                        let reason = crate::app::remote_conn::sidebar_rpc::gpui_remote_sidebar_rpc_failure_reason(
-                            &error,
-                            "Could not move the draft to that project.",
-                        );
-                        view.update(cx, |chat, cx| {
-                            chat.restore_failed_pending_send(
-                                &send.send_request_id,
-                                &send.original_draft,
-                                send.starting_coordinator,
-                                cx,
-                            );
-                        });
-                        this.gx_store_create_toast("warning", "Could not move draft", Some(&reason), cx);
-                    }
-                });
-            })
-            .detach();
-        }
+                    });
+                    this.gx_store_create_toast(
+                        "warning",
+                        "Could not move draft",
+                        Some(&reason),
+                        cx,
+                    );
+                }
+            });
+        })
+        .detach();
     }
 
     /// Cross-computer (or older-gxserver) path for committing a pending draft send: creates the
@@ -1247,7 +1165,7 @@ impl GhostexGpuiApp {
 /// CDXC:Drafts 2026-12-21 WHY: Only a missing method means the server predates moves.
 /// A conflict, missing project or interrupted response must not create a second draft
 /// and send on its default model (#2001). The phone's draftProjectChoices.ts matches.
-fn is_move_draft_unsupported_error(code: Option<&str>, message: &str) -> bool {
+pub(super) fn is_move_draft_unsupported_error(code: Option<&str>, message: &str) -> bool {
     matches!(
         code,
         Some("unsupportedOperation" | "unknownEndpoint" | "unsupportedClient")
