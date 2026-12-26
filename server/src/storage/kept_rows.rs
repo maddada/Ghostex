@@ -55,9 +55,10 @@ pub(crate) enum FollowedTable {
     Coordinators,
     Sessions,
     SessionChatResources,
+    RemoteThreads,
 }
 
-const TABLES: [(&str, FollowedTable); 5] = [
+const TABLES: [(&str, FollowedTable); 6] = [
     ("coordinator_threads", FollowedTable::CoordinatorThreads),
     (
         "coordinator_work_items",
@@ -69,6 +70,7 @@ const TABLES: [(&str, FollowedTable); 5] = [
         "session_chat_resources",
         FollowedTable::SessionChatResources,
     ),
+    ("coordinator_remote_threads", FollowedTable::RemoteThreads),
 ];
 
 #[derive(Default)]

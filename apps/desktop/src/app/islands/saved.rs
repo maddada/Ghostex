@@ -401,6 +401,8 @@ fn index(value: &Value, name: &str) -> usize {
 /// How a column's width that is kept as it was dragged is marked. The first betas saved the bare
 /// number and rounded it.
 const EXACT: &str = "exactWidth";
+/// The width a column that fills the window was dragged to before.
+const UNFILLED: &str = "unfilledWidth";
 
 fn width_from(column: &Value) -> Width {
     let exact = column.get(EXACT) == Some(&Value::Bool(true));
@@ -548,7 +550,10 @@ fn lane_from(id: LaneId, from: &Value, contents: &mut Contents, open: &mut Vec<C
             }
         }
         if !tiles.is_empty() {
-            columns.push(Column::new(tiles, width_from(column)));
+            let mut read = Column::new(tiles, width_from(column));
+            let unfilled = number(column, UNFILLED).filter(|share| *share > 0.0 && *share <= 2.0);
+            read.unfilled = unfilled.map_or(Width::Auto, Width::Dragged);
+            columns.push(read);
         }
     }
     let name = from.get("name").and_then(Value::as_str);
@@ -605,6 +610,11 @@ fn lane_to(lane: &Lane, now: &Strip) -> Value {
                 .collect::<Vec<_>>();
             let mut saved = json!({ "islands": islands });
             width_to(column.width, &mut saved);
+            if column.width == Width::Fill
+                && let Some(share) = column.unfilled.share()
+            {
+                saved[UNFILLED] = json!(share);
+            }
             saved
         })
         .collect::<Vec<_>>();

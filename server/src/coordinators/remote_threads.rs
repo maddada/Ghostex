@@ -10,8 +10,10 @@ use std::time::{Duration, Instant};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde_json::{json, Map, Value};
 
-use super::records::{now_iso, read_coordinator, sql_error, SessionKey};
+use super::kept::KeptRemoteThreads;
+use super::records::{kept_outside_a_write, now_iso, read_coordinator, sql_error, SessionKey};
 use crate::domain::DomainStateError;
+use crate::storage::kept_rows::kept;
 
 static REMOTE_THREADS_WRITE_GEN: AtomicU64 = AtomicU64::new(1);
 static REMOTE_THREADS_ACTIVE_WRITERS: AtomicUsize = AtomicUsize::new(0);
@@ -205,29 +207,34 @@ impl RemoteThreadRecord {
 }
 
 const COLUMNS: &str = "serverId, projectId, sessionId, coordinatorProjectId, coordinatorSessionId, task, title, resolvedAt, observedWorking, reportedAt, reportedPromptKey, lastReport, lastState, reportedMessageId, checkedActivityMs, updatedAt";
+/// The same, and `createdAt` after them.
+pub(super) const KEPT_COLUMNS: &str = "serverId, projectId, sessionId, coordinatorProjectId, coordinatorSessionId, task, title, resolvedAt, observedWorking, reportedAt, reportedPromptKey, lastReport, lastState, reportedMessageId, checkedActivityMs, updatedAt, createdAt";
 
-fn from_row(row: &Row<'_>) -> rusqlite::Result<RemoteThreadRecord> {
+pub(super) fn from_row(row: &Row<'_>) -> rusqlite::Result<RemoteThreadRecord> {
     Ok(RemoteThreadRecord {
-        server_id: row.get(0)?,
-        project_id: row.get(1)?,
-        session_id: row.get(2)?,
-        coordinator_project_id: row.get(3)?,
-        coordinator_session_id: row.get(4)?,
-        task: row.get(5)?,
-        title: row.get(6)?,
-        resolved_at: row.get(7)?,
-        observed_working: row.get::<_, i64>(8)? != 0,
-        reported_at: row.get(9)?,
-        reported_prompt_key: row.get(10)?,
-        last_report: row.get(11)?,
-        last_state: row.get(12)?,
-        reported_message_id: row.get(13)?,
-        checked_activity_ms: row.get(14)?,
-        updated_at: row.get(15)?,
+        server_id: row.get("serverId")?,
+        project_id: row.get("projectId")?,
+        session_id: row.get("sessionId")?,
+        coordinator_project_id: row.get("coordinatorProjectId")?,
+        coordinator_session_id: row.get("coordinatorSessionId")?,
+        task: row.get("task")?,
+        title: row.get("title")?,
+        resolved_at: row.get("resolvedAt")?,
+        observed_working: row.get::<_, i64>("observedWorking")? != 0,
+        reported_at: row.get("reportedAt")?,
+        reported_prompt_key: row.get("reportedPromptKey")?,
+        last_report: row.get("lastReport")?,
+        last_state: row.get("lastState")?,
+        reported_message_id: row.get("reportedMessageId")?,
+        checked_activity_ms: row.get("checkedActivityMs")?,
+        updated_at: row.get("updatedAt")?,
     })
 }
 
 pub fn list_remote_threads(db: &Connection) -> Result<Vec<RemoteThreadRecord>, DomainStateError> {
+    if let Some(kept) = kept::<KeptRemoteThreads>(db) {
+        return Ok(kept.all.iter().map(|thread| (**thread).clone()).collect());
+    }
     let mut statement = db
         .prepare(&format!(
             "SELECT {COLUMNS} FROM coordinator_remote_threads ORDER BY createdAt"
@@ -245,11 +252,10 @@ pub fn list_remote_threads_for(
     db: &Connection,
     coordinator: &SessionKey,
 ) -> Result<Vec<RemoteThreadRecord>, DomainStateError> {
-    // CDXC:Coordinators 2026-12-26 WHY:
-    // Previously called `list_remote_threads(db)` (full-table scan over all `lastReport` blobs)
-    // and filtered in Rust, so a snapshot with 25 coordinators scanned the whole table 25 times
-    // (~33.5 MB per snapshot on a busy host). Filtering in SQL uses the existing
-    // `idx_coordinator_remote_threads_coordinator` index (migration 0051).
+    if let Some(kept) = kept::<KeptRemoteThreads>(db) {
+        let threads = kept.by_coordinator.get(coordinator).into_iter().flatten();
+        return Ok(threads.map(|thread| (**thread).clone()).collect());
+    }
     let mut statement = db
         .prepare_cached(&format!(
             "SELECT {COLUMNS} FROM coordinator_remote_threads \
@@ -414,6 +420,9 @@ pub fn read_remote_thread(
     db: &Connection,
     key: &RemoteThreadKey,
 ) -> Result<Option<RemoteThreadRecord>, DomainStateError> {
+    if let Some(kept) = kept_outside_a_write::<KeptRemoteThreads>(db) {
+        return Ok(kept.by_key.get(key).map(|thread| (**thread).clone()));
+    }
     db.query_row(
         &format!(
             "SELECT {COLUMNS} FROM coordinator_remote_threads WHERE serverId = ?1 AND projectId = ?2 AND sessionId = ?3"

@@ -135,7 +135,8 @@ impl GhostexGpuiApp {
         extensions
     }
 
-    /// A Quick Access "Open <title>" row: the same launch as the header's extension list.
+    /// A Quick Access "Open <title>" row, or Open in Settings: the same launch as the header's
+    /// extension list.
     pub(crate) fn launch_extension_from_quick_access(
         &mut self,
         extension_id: &str,
@@ -146,16 +147,28 @@ impl GhostexGpuiApp {
             return;
         };
         match self.extension_launch_for_id(id) {
-            Some(GpuiExtensionLaunch::View(id)) => {
-                self.set_active_mode(TitlebarMode::Extension(id), window, cx);
-            }
             Some(GpuiExtensionLaunch::Modal(id)) => {
                 self.open_gpui_extension_modal(id, Some(window), cx);
             }
             Some(GpuiExtensionLaunch::TerminalPane(id)) => {
                 self.launch_terminal_pane_extension(id, cx);
             }
-            Some(GpuiExtensionLaunch::Popup(_)) | None => {}
+            Some(GpuiExtensionLaunch::Popup(_)) => {
+                let trigger_bounds = self.sidebar_menu_panel_trigger_bounds();
+                self.launch_extension_from_titlebar(extension_id, trigger_bounds, window, cx);
+            }
+            // A sidebar extension's side panel is a view with no launch of its own.
+            Some(GpuiExtensionLaunch::View(_)) | None => {
+                if !self.set_active_mode(TitlebarMode::Extension(id), window, cx) {
+                    let title = self.extension_view_title(id);
+                    self.dispatch_gpui_workspace_action_toast(
+                        "warning",
+                        &format!("{title} could not open"),
+                        "Open a project that shows it first.",
+                        cx,
+                    );
+                }
+            }
         }
     }
 
