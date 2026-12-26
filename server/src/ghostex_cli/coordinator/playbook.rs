@@ -1,6 +1,6 @@
 //! `ghostex orchestrator guide`, `playbook` and `set-playbook`: the orchestrator playbook in
 //! effect for a project, the user's playbook overrides, and the edited full copies saved before
-//! overrides. See CDXC:Coordinators 2026-11-07 in server/src/coordinators/playbook.rs.
+//! overrides. See CDXC:Coordinators 2026-11-07 in server/src/coordinators/playbook/.
 
 use serde_json::{json, Value};
 

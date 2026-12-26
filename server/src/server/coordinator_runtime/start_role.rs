@@ -109,7 +109,7 @@ pub(crate) fn queue_session_chat_prompt(
 /// into the session's chat the way Enter in the chat box does (`send_playbook_now`).
 ///
 /// CDXC:Coordinators 2026-11-10 DECISION:
-/// User: "when we make session into a coordinator from the sidebar then please send the message right away don't queue it". The playbook used to go into the session's chat queue, which holds it like a Tab-queued message until the agent is idle. It now goes through the same send the chat's Send and `ghostex agents send` use: typed and submitted now, picked up by a busy agent at its next input boundary (no interrupt), and a sleeping or closed session is woken and holds it as its first message. The sidebar menu and `ghostex coordinator promote` both reach this one handler. The later "playbook changed" messages (coordinators/playbook.rs) are unchanged.
+/// User: "when we make session into a coordinator from the sidebar then please send the message right away don't queue it". The playbook used to go into the session's chat queue, which holds it like a Tab-queued message until the agent is idle. It now goes through the same send the chat's Send and `ghostex agents send` use: typed and submitted now, picked up by a busy agent at its next input boundary (no interrupt), and a sleeping or closed session is woken and holds it as its first message. The sidebar menu and `ghostex coordinator promote` both reach this one handler. The later "playbook changed" messages (coordinators/playbook/) are unchanged.
 /// See also the CDXC:Coordinators decision on `promote_session_to_coordinator`.
 pub(crate) async fn handle_promote_coordinator_http(
     state: &AppState,
