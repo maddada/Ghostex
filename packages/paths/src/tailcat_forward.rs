@@ -20,7 +20,7 @@ use std::{
         Arc, Condvar, Mutex,
     },
     thread::{self, JoinHandle},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 const FORWARD_HOST: &str = "127.0.0.1";
@@ -49,6 +49,15 @@ pub const SUSPECT_AFTER: Duration = Duration::from_secs(6);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(6);
 /// How long an idle-refresh liveness probe waits for the far side before replacing the client.
 const IDLE_REFRESH_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
+/*
+CDXC:RemotePairing 2026-12-26 WHY:
+A MacBook woke after three hours with its network back at once, and every connect through Easy Connect failed for a minute: the helper from before the sleep still ran and carried nothing, and the link only noticed by the rules for a link in use ([`SUSPECT_AFTER`]). A sleep is the likely moment for that: the addresses and relay connections the helper held are gone, and it takes up to two minutes to see it by itself. So the link checks its client right after a sleep, without waiting for a connection to go unanswered. It asks only while this computer has a way to the relay, so a network that is still coming back is no reason to start again, and at most one client goes per sleep: the next one hasn't carried a byte yet, and only a client that has is checked.
+*/
+/// A supervisor that didn't get to look for this long slept with the computer. One look takes up
+/// to about 16 s (a probe and two looks for the relay).
+const SLEPT_AFTER: Duration = Duration::from_secs(25);
+/// How long after a sleep the link keeps checking a client nothing was heard from.
+const CHECK_AFTER_SLEEP_FOR: Duration = Duration::from_secs(120);
 /// A client that never carried a byte is given this long from its first unanswered connection: a
 /// first rendezvous over a relay takes up to about ten seconds.
 const NEVER_CARRIED_TIMEOUT: Duration = Duration::from_secs(20);
@@ -587,15 +596,26 @@ fn run_client_once(
             }
         })
     });
+    let mut looked = SystemTime::now();
+    let mut woke = None;
     let reason = loop {
         if shared.stopping() {
             break ClientEnd::Stopped;
+        }
+        // By the clock on the wall: the other one stands still while a Mac or a Linux computer sleeps.
+        let away = looked.elapsed().unwrap_or_default();
+        looked = SystemTime::now();
+        if away >= SLEPT_AFTER {
+            woke = Some(shared.health.now_ms());
         }
         if matches!(child.try_wait(), Ok(Some(_)) | Err(_)) {
             break ClientEnd::Exited;
         }
         if shared.refresh.swap(false, Ordering::SeqCst) {
             break ClientEnd::Refreshed;
+        }
+        if carries_nothing_since_sleep(&mut woke, spec, shared, relays) {
+            break ClientEnd::CarriedNothing;
         }
         if let Some(reason) = client_carries_nothing(spec, shared, relays) {
             break reason;
@@ -833,6 +853,41 @@ fn cut_connections(shared: &Shared) {
             let _ = connection.client.shutdown(Shutdown::Both);
             let _ = connection.upstream.shutdown(Shutdown::Both);
         }
+    }
+}
+
+/// Whether the client from before the sleep that ended at `woke` doesn't reach the far side any
+/// more. `woke` is cleared once that is answered.
+fn carries_nothing_since_sleep(
+    woke: &mut Option<u64>,
+    spec: &ForwardSpec,
+    shared: &Shared,
+    relays: &[String],
+) -> bool {
+    let Some(at) = *woke else {
+        return false;
+    };
+    let heard = || shared.health.last_rx_ms.load(Ordering::SeqCst) > at;
+    let waited = Duration::from_millis(shared.health.now_ms().saturating_sub(at));
+    if heard() || !shared.health.carried() || waited >= CHECK_AFTER_SLEEP_FOR {
+        *woke = None;
+        return false;
+    }
+    let Some(port) = shared.client_state().port else {
+        return false;
+    };
+    if network_is_down(relays) {
+        thread::sleep(Duration::from_millis(500));
+        return false;
+    }
+    match probe_client_with_timeout(port, spec.probe, shared, PROBE_TIMEOUT, false) {
+        ProbeOutcome::Answered => {
+            shared.health.note_answered();
+            *woke = None;
+            false
+        }
+        ProbeOutcome::Silent => !heard() && !network_is_down(relays),
+        ProbeOutcome::Aborted => false,
     }
 }
 

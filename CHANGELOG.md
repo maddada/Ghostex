@@ -67,6 +67,7 @@
 - **Two messages in the browser speak your language.** What isn't available in the browser is now said in all ten languages.
 - **Screen readers say every button in the header by its name.** Open, Commit, the panel buttons and others had none.
 - **`ghostex rename` works,** the same as `ghostex rename-session`. When you mistype a setting's name, Ghostex suggests only names that look alike.
+- **Easy Connect is back sooner after sleep.** When its link stopped working while your computer slept, Ghostex now notices as the computer wakes and starts a new one. It took up to a minute before.
 
 ## 14.2.0 - 2026-12-25
 
