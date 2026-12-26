@@ -101,7 +101,7 @@ pub(super) fn toast_row(
 /// A toast's action: the word alone, washed on hover. It goes in [`behind_divider`].
 pub(super) fn toast_word(
     id: impl Into<gpui::ElementId>,
-    label: impl Into<SharedString>,
+    label: impl Into<gpui::SharedString>,
     colors: &GpuiAppToastColors,
     light: bool,
 ) -> gpui::Stateful<gpui::Div> {

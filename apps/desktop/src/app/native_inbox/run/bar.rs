@@ -125,11 +125,7 @@ impl InboxPage {
                 )
                 .into_any_element();
         }
-        let single = match step.entries.as_slice() {
-            [only] => Some(*only),
-            _ => None,
-        };
-        let row = single.map_or(Value::Null, |entry| entry.row.clone());
+        let row = step.entry.row.clone();
         if row["busy"] == true {
             return bar()
                 .child(
@@ -143,15 +139,9 @@ impl InboxPage {
         let on = step.id.clone();
         let later = on.clone();
         let approves = row["review"]["approve"]["command"].is_object();
-        let finished = step
-            .entries
-            .iter()
-            .all(|entry| entry.row["finished"] == true);
         let next = if approves {
             Some("Approve")
-        } else if finished && single.is_none() {
-            Some("Mark all seen")
-        } else if finished {
+        } else if row["finished"] == true {
             Some("Seen")
         } else {
             None
@@ -218,7 +208,7 @@ impl InboxPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let InboxStepId::One(key) = on else { return };
+        let InboxStepId(key) = on;
         let Some(button) = self.run_view.snooze_button.get() else {
             return;
         };
@@ -244,7 +234,7 @@ impl InboxPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let InboxStepId::One(key) = on else { return };
+        let InboxStepId(key) = on;
         let words = self.run_view.drafts.get(key).cloned().unwrap_or_default();
         let input = cx.new(|cx| {
             TextareaState::new(window, cx)
@@ -281,7 +271,7 @@ impl InboxPage {
             return;
         };
         let words = reply.input.read(cx).value().trim().to_string();
-        if let Some((_, Some(InboxStepId::One(key)))) = self.run_view.shown.clone() {
+        if let Some((_, Some(InboxStepId(key)))) = self.run_view.shown.clone() {
             // A key pasted here by mistake is never kept.
             if words.is_empty() || self.reply_holds_secret(&words, cx) {
                 self.run_view.drafts.remove(&key);

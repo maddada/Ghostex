@@ -1,8 +1,8 @@
 //! The Inbox's Pings header (gx-chat-core `extras::inbox_pings`, the dock's `pings`): "Pings" over
 //! the asks at the top of the open Inbox, drawn as the Statuses header is. It folds the pings and,
 //! while they show, carries a ⋯ left of the chevron with Snooze all (the dock row's snooze lengths
-//! as a submenu, led by "Snooze all N for"), Mark all as read and Dismiss all. Suggestions and Finished show
-//! Mark all as read as their own double-check button (`dock_header_mark_read_button`). The GPUI
+//! as a submenu, led by "Snooze all N for"), Mark all as read and Dismiss all. The other
+//! sections show what clears them as a button with its words (`dock_header_all_button`). The GPUI
 //! web build compiles this file too.
 //!
 //! CDXC:Coordinators 2026-12-12 SEE-ALSO: the user's decisions live in
@@ -134,43 +134,36 @@ impl NativeChatView {
     }
 }
 
-/// A dock header's Mark all as read: a quiet double-check button like the ⋯ beside it, with the
-/// its section's words as the tooltip ("Approve all", "Mark seen"), running `command` (`markAllInboxRead`, which keeps an Undo toast);
-/// it stops the header's own click.
-pub(super) fn dock_header_mark_read_button(
+/// The one thing a dock header does with all of its rows (Clear all, Approve all, Mark all as
+/// read), as a button with its words, running `command` (which keeps an Undo toast); it stops the
+/// header's own click.
+pub(super) fn dock_header_all_button(
     id: &'static str,
-    label: &str,
+    label: String,
     command: Value,
     p: &ChatAppearance,
     cx: &mut Context<NativeChatView>,
 ) -> AnyElement {
-    let label = match label {
-        "" => "Mark all as read".to_string(),
-        label => label.to_string(),
-    };
     let s = p.scale;
+    let fills = p.neutral_button_fills();
     div()
         .id(id)
         .role(gpui::Role::Button)
         .aria_label(label.clone())
         .flex_shrink_0()
-        .w(px(22.0 * s))
         .h(px(22.0 * s))
+        .px(px(8.0 * s))
         .flex()
         .items_center()
-        .justify_center()
         .rounded(px(6.0 * s))
+        .bg(fills.rest)
+        .hover(move |style| style.bg(fills.hover))
+        .active(move |style| style.bg(fills.pressed))
         .chat_cursor_pointer()
-        .hover(|style| style.bg(p.foreground.opacity(0.08)))
-        .tooltip(move |window, cx| {
-            crate::app::screenshot_mode::tooltip(label.clone()).build(window, cx)
-        })
-        .child(
-            svg()
-                .path("titlebar/checks.svg")
-                .size(px(14.0 * s))
-                .text_color(p.card_muted),
-        )
+        .text_size(px(12.0 * s))
+        .text_color(p.foreground)
+        .whitespace_nowrap()
+        .child(label)
         .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
             cx.stop_propagation();
             this.invoke(command.clone(), cx);

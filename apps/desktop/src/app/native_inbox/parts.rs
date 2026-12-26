@@ -132,6 +132,19 @@ pub(super) fn urgent_tile() -> impl IntoElement {
         .child(icon_at("titlebar/flame-filled.svg", 12.0, pink))
 }
 
+/// The suggestions' mark, in the same tile.
+pub(super) fn suggestions_tile(p: &ModalPalette) -> impl IntoElement {
+    div()
+        .flex_shrink_0()
+        .size(at(16.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(at(3.0))
+        .bg(hsla(p.raised))
+        .child(icon_at("titlebar/bulb.svg", 12.0, p.muted))
+}
+
 /// How long ago `at` was, in the chat's own words.
 pub(super) fn age(at: Option<i64>) -> String {
     let Some(at) = at else {
@@ -141,4 +154,11 @@ pub(super) fn age(at: Option<i64>) -> String {
         .duration_since(web_time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_millis() as i64);
     ghostex_gx_chat_core::transcript::message_time::age_label(now, at)
+}
+
+/// What finished waits for a Catch up of its own; these offer it.
+pub(super) const LOOK_AT_FINISHED: &str = "Look at them";
+
+pub(super) fn finished_to_see(count: usize) -> String {
+    format!("{count} finished to look at")
 }

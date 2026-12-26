@@ -146,17 +146,31 @@ impl NativeChatView {
             }
             _ => {
                 let end = &value["end"];
+                let next = &end["next"];
                 right.push(key_button(
                     "inbox-catch-up-back",
                     &text(&end["back"], "label"),
                     "Close Catch up",
-                    "\u{21b5}",
+                    if next.is_object() { "" } else { "\u{21b5}" },
                     false,
                     end["back"]["command"].clone(),
                     fills,
                     p,
                     cx,
                 ));
+                if next.is_object() {
+                    right.push(key_button(
+                        "inbox-catch-up-look-at-finished",
+                        &text(next, "label"),
+                        "Go through what finished",
+                        "\u{21b5}",
+                        false,
+                        next["command"].clone(),
+                        next_fills(p),
+                        p,
+                        cx,
+                    ));
+                }
             }
         }
         div()

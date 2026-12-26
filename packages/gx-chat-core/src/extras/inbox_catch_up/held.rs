@@ -131,6 +131,7 @@ fn said(action: &UserAction, how: &str) -> String {
         "snoozed" => "Snoozed".to_string(),
         "dismissed" => "Dismissed".to_string(),
         _ => match action.kind {
+            ActionKind::InboxStatuses if field("answer") == Some("do") => "Do it".to_string(),
             ActionKind::QuestionsReply
             | ActionKind::InlineAnswerText
             | ActionKind::InboxStatuses => "Replied".to_string(),

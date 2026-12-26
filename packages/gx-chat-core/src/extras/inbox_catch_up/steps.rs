@@ -30,6 +30,9 @@ pub struct Step {
     pub approval: String,
     /// The item that was on the card, which Undo goes back to.
     pub from: Option<String>,
+    /// What had come in and was not on screen yet (`arrivals`), and whether only that came next.
+    pub fresh: Vec<String>,
+    pub back: bool,
     /// Until when it can be taken back; `None` for as long as the run is open.
     pub until_ms: Option<i64>,
 }
@@ -44,6 +47,8 @@ impl Step {
             title: title.to_string(),
             approval: String::new(),
             from: None,
+            fresh: Vec::new(),
+            back: false,
             until_ms: None,
         }
     }
@@ -63,6 +68,9 @@ pub(super) fn note(state: &mut ChatState, context: &ChatContext, mut step: Step)
     if !step.approval.is_empty() {
         step.until_ms = Some(context.now_millis() + APPROVAL_MS);
     }
+    let run = &state.extras.panels.inbox_catch_up;
+    step.fresh = run.fresh.clone();
+    step.back = run.back;
     state.extras.panels.inbox_catch_up.steps.push(step);
     watch(state, context);
 }
