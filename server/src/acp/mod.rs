@@ -60,6 +60,7 @@ pub mod host;
 pub(crate) mod host_lock;
 pub(crate) mod host_mode_switching;
 pub(crate) mod ignored_flags;
+pub(crate) mod leave_terminal;
 mod live_rate_limits;
 pub mod local_command;
 pub mod local_command_api;
