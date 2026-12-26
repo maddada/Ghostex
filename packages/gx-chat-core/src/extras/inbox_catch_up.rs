@@ -110,6 +110,24 @@ pub enum Part {
     Finished,
 }
 
+impl Part {
+    fn takes_status(self, row: &Value) -> bool {
+        match self {
+            Part::Everything => true,
+            Part::Main => super::inbox_review::is_review(row),
+            Part::Finished => !super::inbox_review::is_review(row),
+        }
+    }
+
+    fn takes_ask(self, row: &Value) -> bool {
+        match self {
+            Part::Everything => !is_suggestion(row),
+            Part::Main => true,
+            Part::Finished => false,
+        }
+    }
+}
+
 /// One Catch up run in this chat, while it is open.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CatchUpState {
@@ -1160,7 +1178,11 @@ fn chips(counts: &[(usize, &str)]) -> Value {
 
 /// The Inbox's own rows and its Finished ones, as the dock lists them now.
 fn inbox(state: &ChatState, context: &ChatContext) -> (Vec<Value>, Vec<Value>) {
-    let dock = super::work_cards::dock(state, context);
+    rows_of(&super::work_cards::dock(state, context))
+}
+
+/// The asks, suggestions among them, and the statuses of `dock`.
+fn rows_of(dock: &Value) -> (Vec<Value>, Vec<Value>) {
     let list = |value: &Value| value.as_array().cloned().unwrap_or_default();
     let (mut rows, statuses) = (list(&dock["rows"]), list(&dock["statuses"]["rows"]));
     // A run walks only the rows it started with, so one that leaves suggestions out never sees them.
@@ -1327,11 +1349,7 @@ pub fn handle(
         };
         let status_rows: Vec<Value> = caught_up_statuses(&statuses)
             .into_iter()
-            .filter(|row| match part {
-                Part::Everything => true,
-                Part::Main => super::inbox_review::is_review(row),
-                Part::Finished => !super::inbox_review::is_review(row),
-            })
+            .filter(|row| part.takes_status(row))
             .collect();
         let statuses: Vec<(String, String)> = status_rows
             .iter()
@@ -1342,11 +1360,7 @@ pub fn handle(
         let mut walked: Vec<&Value> = ask_rows(&rows)
             .into_iter()
             .filter(|row| !beside_panel || !super::work_panel::lists_inbox_row(row))
-            .filter(|row| match part {
-                Part::Everything => !is_suggestion(row),
-                Part::Main => true,
-                Part::Finished => false,
-            })
+            .filter(|row| part.takes_ask(row))
             .collect();
         if part == Part::Main {
             // Stable: after them the Inbox's own order stays.

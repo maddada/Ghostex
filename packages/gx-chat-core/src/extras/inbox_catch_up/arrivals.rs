@@ -24,9 +24,7 @@ pub(crate) fn take_in(state: &mut ChatState, dock: &Value) -> bool {
     if !state.extras.panels.inbox_catch_up.open {
         return false;
     }
-    let none = Vec::new();
-    let rows = dock["rows"].as_array().unwrap_or(&none);
-    let statuses = dock["statuses"]["rows"].as_array().unwrap_or(&none);
+    let (rows, statuses) = &super::rows_of(dock);
     let retired = retired_ids(state);
     let run = &mut state.extras.panels.inbox_catch_up;
     let back = run.back;
@@ -66,10 +64,12 @@ fn note_card(
 
 /// Puts what the run does not have yet first in its lists; the sections keep their order.
 fn join(run: &mut super::CatchUpState, rows: &[Value], statuses: &[Value]) -> bool {
-    let beside_panel = run.beside_panel;
+    let (beside_panel, part) = (run.beside_panel, run.part);
     let asks: Vec<&Value> = ask_rows(rows)
         .into_iter()
         .filter(|row| !beside_panel || !super::super::work_panel::lists_inbox_row(row))
+        // Only what the open one goes through: what finished has a Catch up of its own.
+        .filter(|row| part.takes_ask(row))
         .filter(|row| match super::started_row(run, text(row, "key")) {
             None => true,
             // The next approval of a thread that already had one answered here.
@@ -82,6 +82,7 @@ fn join(run: &mut super::CatchUpState, rows: &[Value], statuses: &[Value]) -> bo
         .collect();
     let new_statuses: Vec<Value> = caught_up_statuses(statuses)
         .into_iter()
+        .filter(|row| part.takes_status(row))
         .filter(|row| super::started_row(run, status_id(row)).is_none())
         .collect();
     if asks.is_empty() && new_statuses.is_empty() {
