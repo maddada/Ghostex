@@ -474,6 +474,7 @@ impl GhostexGpuiApp {
                 workspace_tab_scroll_handles: HashMap::new(),
                 browser_tab_scroll_handles: HashMap::new(),
                 view_tab_scroll_handle: ScrollHandle::new(),
+                tab_strips: Default::default(),
                 code_window_tab_scroll_handle: ScrollHandle::new(),
                 browser_page_tab_scroll_handle: ScrollHandle::new(),
                 browser_page_tab_revealed: None,

@@ -58,12 +58,12 @@ pub(crate) const WORKAREA_VIEW_TAB_ICON_SIZE: f32 = 13.0;
 
 pub(crate) const WORKAREA_VIEW_TAB_CLOSE_SIZE: f32 = 16.0;
 
-/// CDXC:Workarea 2026-09-21 DECISION:
-/// User: "i want tabs to always have 1 width, no min/max", 160px for browser tabs and (ruling 6B)
-/// the same for Code, Docs and every other view tab. The strip scrolls as one row once the tabs run
-/// out of room instead of squeezing them. A pinned tab is its icon alone. This supersedes the
-/// 78..168px range the tabs used to flex between.
-pub(crate) const WORKAREA_VIEW_TAB_WIDTH: f32 = 160.0;
+/// CDXC:Workarea 2026-12-27 DECISION:
+/// User: "give the tabs sensical widith please like chrome does for browser so they all have same width pls". Every tab strip, in Flow, Classic, popups and the web build, gives all its tabs this one width; when they no longer fit they shrink together, equally, down to `WORKAREA_VIEW_TAB_LEAST_WIDTH`, and after that the strip scrolls. Closing tabs with the mouse keeps the widths until the pointer leaves the strip, so the next close button is under the pointer. A pinned tab is its icon alone. `helpers/even_tabs.rs` does it. Supersedes 2026-09-21, when view tabs were 160px and never shrank, and Flow's tabs, which were as wide as their titles.
+pub(crate) const WORKAREA_VIEW_TAB_WIDTH: f32 = 200.0;
+
+/// Its icon, a few letters, and the dot or the close button.
+pub(crate) const WORKAREA_VIEW_TAB_LEAST_WIDTH: f32 = 100.0;
 
 pub(crate) const WORKAREA_VIEW_TAB_PINNED_WIDTH: f32 = 32.0;
 
