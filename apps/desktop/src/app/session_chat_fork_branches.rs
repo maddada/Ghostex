@@ -104,6 +104,9 @@ impl GhostexGpuiApp {
             }
             None => gpui_combined_presentation_session_id(&project_id, &branch_session_id),
         };
+        if message["inPlace"] == true {
+            self.islands_go_on_in_place(session_id, &sidebar_session_id, cx);
+        }
         if field("lifecycleState").as_deref() != Some("stopped") {
             self.focus_session_chat_fork_branch(&sidebar_session_id, terminal, cx);
             return;
