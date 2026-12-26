@@ -364,7 +364,14 @@ impl NativeChatView {
                 star: false,
                 prefix: parts.is_empty().then(|| ALONE.to_owned()),
                 tooltip: format!("Computer: {label}"),
-                label,
+                // The name a running chat's pill gives it (`where_pill.rs`).
+                label: ghostex_gx_core::computer_short_names::computer_short_name(
+                    &label,
+                    crate::app::gx_store::computer_picked_short_name(
+                        self.effective_draft_target().0,
+                    )
+                    .as_deref(),
+                ),
                 muted: !pickable,
                 hotkey: pickable.then_some("newChatPickComputer"),
                 action: if pickable {
