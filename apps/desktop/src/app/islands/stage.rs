@@ -338,11 +338,13 @@ impl IslandsStage {
 
     /// Goes to it where it is open, or opens it in `row`.
     /// `order` is the lanes' order with this one among them, so it opens in its place.
+    /// Not open yet, it takes the place of the first of `over` that is in front in the strip of `row`.
     pub(super) fn open_content(
         &mut self,
         content: Content,
         row: &Row,
         order: &[LaneId],
+        over: &[ContentId],
         cx: &mut Context<Self>,
     ) {
         self.held = None;
@@ -350,7 +352,7 @@ impl IslandsStage {
         if !order.is_empty() {
             self.scene.arrange(order);
         }
-        self.scene.open(content, row);
+        self.scene.open_over(content, row, over);
         self.note_change();
         self.nudge(cx);
         self.announce(cx);
