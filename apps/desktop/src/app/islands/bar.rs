@@ -1,8 +1,8 @@
 //! An island's bar: which chat, terminal or page it shows and how that is doing, its tabs when it holds several, and
-//! on hover the buttons that fill the window with it or close it. The one the user is in has Start, Open and Commit
-//! too (`bar_project`), and there all of them always show.
+//! its three dots. The one the user is in has the controls of Classic's header too (`bar_buttons`). With the pointer
+//! on the bar the icon is the button that closes the island.
 
-use ghostex_islands_core::{Action, ContentId, ContentKind, DragSource, Tile, TileId, Width};
+use ghostex_islands_core::{Action, ContentId, ContentKind, DragSource, Tile, TileId};
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, Hsla, InteractiveElement as _, IntoElement as _,
     MouseButton, MouseDownEvent, ParentElement as _, Role, SharedString, Stateful,
@@ -10,14 +10,13 @@ use gpui::{
 };
 use gpui_component::ElementExt as _;
 
-use super::bar_project;
+use super::bar_buttons::{self, SlotLook};
 use super::page_bar::{OUTSIDE, PageAsked, PageFace, PageWish, page_controls_least};
 use super::stage::{AddTabAsked, CloseAsked, Face, Favicon, IslandsStage};
 use super::tabs::{BETWEEN, readable};
 use crate::app::consts::{TITLEBAR_ICON_DOTS, TITLEBAR_ICON_TERMINAL};
 use crate::app::helpers::*;
 use crate::app::model::TabSound;
-use crate::app::native_sidebar::menus::{MenuOwner, record_menu_owner};
 
 pub(super) const TEXT: f32 = 13.5;
 const BUTTON: f32 = 26.0;
@@ -30,17 +29,17 @@ const SMALL_ICON: f32 = 12.0;
 const SMALL_GAP: f32 = 5.0;
 pub(super) const RADIUS: f32 = 6.0;
 /// Between its parts, and right of its buttons.
-const GAP: f32 = 2.0;
+pub(super) const GAP: f32 = 2.0;
 const END: f32 = 6.0;
 /// How much of the bar a page's title has at least.
 const LEAST: f32 = 0.2;
-/// What a chat's title or an island's tabs keep beside Start, Open and Commit, and the tabs beside
-/// a page's Annotate.
+/// What a chat's title or an island's tabs keep beside the header's controls, and the tabs beside a
+/// page's Annotate.
 const NAME_LEAST: f32 = 120.0;
 const BAR_GROUP: &str = "island-bar";
 
 /// CDXC:Islands 2026-12-25 DECISION:
-/// User: "what i wanted to show in these 3 dots at the top is the stuff related to the pane itself only (i saw these appear when i right clicked on the pane basically)" and "the 3 dots at the top need to come after the maximise/tile button there (from the left)". So every island with something to offer has them, between fill and close, and they open the very menu a right-click on the bar does (`menu_items` in menu.rs). Supersedes 2026-12-24, when a chat's opened the chat's own menu.
+/// User: "what i wanted to show in these 3 dots at the top is the stuff related to the pane itself only (i saw these appear when i right clicked on the pane basically)" and "the 3 dots at the top need to come after the maximise/tile button there (from the left)". So they open the very menu a right-click on the bar does (`menu_items` in menu.rs). Supersedes 2026-12-24, when a chat's opened the chat's own menu. Since 2026-12-26 (bar_buttons.rs) every island has them, last in its bar, and fill is a row of theirs.
 pub(super) fn menu_trigger(id: TileId) -> String {
     format!("island-menu:{}", id.0)
 }
@@ -60,8 +59,9 @@ pub(super) struct BarLook {
     tabs: Vec<Option<TabLook>>,
     page: Option<PageFace>,
     active: usize,
-    /// It has Start, Open and Commit.
-    project: bool,
+    /// The user is in it, and then what it has of the header's controls.
+    current: bool,
+    slots: Vec<SlotLook>,
     /// The theme's.
     ink: Hsla,
 }
@@ -212,18 +212,8 @@ impl IslandsStage {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let id = tile.id;
-        let lane = self.scene.lanes.lane_of(id);
-        let column = lane.and_then(|lane| lane.columns.get(lane.find(id)?.col));
-        let filled = column.is_some_and(|column| column.width == Width::Fill);
-        // Alone in its lane it has the window already.
-        let fills = lane.is_some_and(|lane| lane.columns.len() > 1);
-        let (icon, label) = if filled {
-            ("titlebar/layout-columns.svg", "Share the window")
-        } else {
-            ("titlebar/maximize.svg", "Fill the window")
-        };
         let content = tile.content().id;
-        let has_menu = self.menu_items(DragSource::Tile(id)).is_some();
+        let current = self.is_current(tile);
         let page = self.face(content).and_then(|face| face.page.as_ref());
         let has_view = tile
             .tabs
@@ -231,18 +221,15 @@ impl IslandsStage {
             .any(|tab| tab.content.kind == ContentKind::View);
         let alone = tile.tabs.len() == 1;
         let start = if alone { 14.0 } else { 8.0 };
-        let button_count = 1 + usize::from(fills) + usize::from(has_menu);
-        let own_buttons = button_count as f32 * BUTTON + (button_count - 1) as f32 * GAP;
         let add_tab_room = if has_view { BUTTON + GAP } else { 0.0 };
-        let menu_open =
-            has_menu && self.open_menu_trigger.as_deref() == Some(menu_trigger(id).as_str());
+        let menu_open = self.open_menu_trigger.as_deref() == Some(menu_trigger(id).as_str());
         let room = width - 2.0 - start - END;
-        // In a narrow bar a page's address gets shorter first, then Start, Open and Commit go, then
+        // In a narrow bar a page's address gets shorter first, then the header's controls go, then
         // the default browser's button, then its title, and Annotate, which has its shortcut too,
         // goes last.
         let heard = page.is_some_and(|page| page.sound.is_some());
         let marks = ICON + if heard { ICON_GAP + SPEAKER } else { 0.0 };
-        let free = room - own_buttons - GAP - add_tab_room;
+        let free = room - BUTTON - GAP - add_tab_room;
         let name = match (page, alone) {
             (Some(_), true) => page_controls_least(true) + GAP + room * LEAST,
             (Some(_), false) => page_controls_least(true) + GAP + NAME_LEAST,
@@ -250,16 +237,22 @@ impl IslandsStage {
         };
         let spare = free - name;
         let outside = page.is_some_and(|page| page.web) && spare >= OUTSIDE;
-        // Its menu has it then.
-        let mut with_button = self.outside_buttons.borrow_mut();
-        match outside {
-            true => with_button.insert(id),
-            false => with_button.remove(&id),
-        };
-        drop(with_button);
         let outside_room = if outside { OUTSIDE } else { 0.0 };
-        let project = self.project_buttons(tile, spare - outside_room, window, cx);
-        let buttons = own_buttons + bar_project::width(project.len());
+        let slots = self.bar_slots_in(tile, spare - outside_room, free - marks, window, cx);
+        let more_owner = {
+            // Its menu has what is not in it.
+            let mut bars = self.bars.borrow_mut();
+            let drawn = bars.entry(id).or_default();
+            drawn.outside = outside;
+            drawn.slots = slots.iter().map(|(slot, _)| *slot).collect();
+            drawn.more.clone()
+        };
+        let details_too = !slots
+            .iter()
+            .any(|(slot, _)| *slot == HeaderSlot::SessionDetails);
+        let cards = current.then(|| self.cards_hang_from_dots(details_too, cx));
+        let buttons = BUTTON + bar_buttons::width(&slots, window);
+        let slots = self.render_bar_slots(tile, &slots, window, cx);
         let controls = page_controls_least(true) + outside_room;
         let beside = room - add_tab_room - buttons - 2.0 * GAP - controls;
         let annotate = beside >= if alone { marks } else { NAME_LEAST };
@@ -298,7 +291,7 @@ impl IslandsStage {
                         readable(text_width(&face.title, TEXT, window), title)
                     });
                     what.gap(px(ICON_GAP))
-                        .children(face_icon(face, ICON))
+                        .child(self.icon_that_closes(id, face, cx))
                         .when(shows, |what| what.child(title(face, TEXT)))
                         .children(face.dot.map(dot))
                         .children(self.speaker(content, face, cx))
@@ -351,41 +344,58 @@ impl IslandsStage {
                     .flex()
                     .items_center()
                     .gap(px(GAP))
-                    // Hidden ones would leave a hole between Commit and the bar's end.
-                    .when(!menu_open && project.is_empty(), |buttons| {
+                    .when(!menu_open && !current, |buttons| {
                         buttons
                             .opacity(0.0)
                             .group_hover(BAR_GROUP, |buttons| buttons.opacity(1.0))
                     })
-                    .when(!project.is_empty(), |buttons| {
-                        let project = div().flex().items_center().children(project);
-                        buttons.child(project.mr(px(bar_project::BEFORE_OWN - GAP)))
-                    })
-                    .when(fills, |buttons| {
-                        let fill = button("fill", icon, 15.0, BUTTON, label, "cmd+alt+enter");
-                        buttons.child(fill.on_click(cx.listener(move |stage, _, _, cx| {
-                            stage.act(Action::FocusTile(id), cx);
-                            stage.act(Action::ToggleFill, cx);
-                        })))
-                    })
-                    .when(has_menu, |buttons| {
-                        let button_owner = MenuOwner::default();
-                        let anchor = button_owner.clone();
-                        let more = button("more", TITLEBAR_ICON_DOTS, 15.0, BUTTON, "More", "")
+                    .children(slots)
+                    .child({
+                        let anchor = more_owner.clone();
+                        button("more", TITLEBAR_ICON_DOTS, 15.0, BUTTON, "More", "")
                             .when(menu_open, |more| more.bg(titlebar_button_hover_color()))
                             .on_click(cx.listener(move |stage, event: &ClickEvent, window, cx| {
                                 stage.show_button_menu(id, anchor.get(), event, window, cx);
                             }))
-                            .on_prepaint(record_menu_owner(&button_owner));
-                        buttons.child(more)
-                    })
-                    .child(
-                        button("close", "titlebar/x.svg", 15.0, BUTTON, "Close", "cmd+w").on_click(
-                            cx.listener(move |_, _, _, cx| {
-                                cx.emit(CloseAsked(Action::CloseTile(id)));
-                            }),
-                        ),
-                    ),
+                            .on_prepaint(move |bounds, _, _| {
+                                more_owner.set(Some(bounds));
+                                if let Some(cards) = &cards {
+                                    cards(bounds);
+                                }
+                            })
+                    }),
+            )
+    }
+
+    /// The icon of what an island shows, and with the pointer on the bar the button that closes it.
+    fn icon_that_closes(&self, id: TileId, face: &Face, cx: &mut Context<Self>) -> Div {
+        // A chat without an agent yet has none.
+        let icon = face_icon(face, ICON).unwrap_or_else(|| {
+            titlebar_svg_icon("titlebar/message-circle.svg", ICON, titlebar_icon_color())
+                .into_any_element()
+        });
+        let beyond = (ICON - BUTTON) * 0.5;
+        let close = button("close", "titlebar/x.svg", 15.0, BUTTON, "Close", "cmd+w");
+        div()
+            .relative()
+            .flex_none()
+            .size(px(ICON))
+            .child(
+                div()
+                    .size_full()
+                    .group_hover(BAR_GROUP, |icon| icon.opacity(0.0))
+                    .child(icon),
+            )
+            .child(
+                close
+                    .absolute()
+                    .top(px(beyond))
+                    .left(px(beyond))
+                    .opacity(0.0)
+                    .group_hover(BAR_GROUP, |close| close.opacity(1.0))
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(CloseAsked(Action::CloseTile(id)));
+                    })),
             )
     }
 
@@ -401,7 +411,8 @@ impl IslandsStage {
                 })
                 .collect(),
             active: tile.active,
-            project: self.has_project_buttons(tile, cx),
+            current: self.is_current(tile),
+            slots: self.bar_slots(tile, cx),
             ink: titlebar_text_color(),
         }
     }

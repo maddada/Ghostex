@@ -447,6 +447,17 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         user_only: false,
     },
     Supplemental {
+        key: "workTitlebarButtonHidden",
+        tab: EXTENSIONS,
+        group: None,
+        section: "viewOrder",
+        section_title: "Views",
+        title: "Hide Work",
+        subtitle: "Hide Work from the ⋯ menu at the top of a chat, and the Work button from a popup.",
+        options: &[],
+        user_only: false,
+    },
+    Supplemental {
         key: "actionsHidden",
         tab: EXTENSIONS,
         group: None,

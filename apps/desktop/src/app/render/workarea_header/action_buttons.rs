@@ -222,7 +222,6 @@ impl GhostexGpuiApp {
                     primary(this, trigger_bounds, window, cx);
                 }),
             )
-            // Right-click unpins (header_pins.rs); the arrow still opens the menu.
             // Right-click opens the menu as the arrow does, ending in "Unpin from header"
             // (header_pins.rs `header_menu_unpin_rows`).
             .on_mouse_down(
@@ -230,9 +229,7 @@ impl GhostexGpuiApp {
                 cx.listener(move |this, _: &MouseDownEvent, window, cx| {
                     window.prevent_default();
                     cx.stop_propagation();
-                    // In Ghostex Flow the pins choose nothing.
-                    let unpins = (!this.islands_on()).then_some(kind);
-                    this.header_pins.unpin_row_in.set(unpins);
+                    this.header_pins.unpin_row_in.set(Some(kind));
                     let state = anchor_main_right.read(cx);
                     let trigger_bounds = state.trigger_bounds_captured.then_some(state.bounds);
                     menu(this, trigger_bounds, window, cx);
@@ -348,7 +345,7 @@ impl GhostexGpuiApp {
     }
 
     /// Start, Open and Commit, for the header and for a pane's bar in Ghostex Flow
-    /// (islands/bar_project.rs). `drawn` leaves out those it is not true for.
+    /// (islands/bar_buttons.rs). `drawn` leaves out those it is not true for.
     pub(crate) fn render_project_buttons(
         &self,
         compact: bool,
@@ -549,11 +546,6 @@ impl GhostexGpuiApp {
             .children(self.render_workarea_header_box_chip(compact, cx))
             .when(shown(HeaderControl::ClaudeCloud), |this| {
                 this.children(self.render_workarea_header_claude_cloud_button(compact, cx))
-            })
-            // Work and Session details: one spot beside the chat, one panel at a time
-            // (work_button.rs).
-            .when(drawn(HeaderSlot::Work), |this| {
-                this.children(self.render_workarea_header_work_button(cx))
             })
             .when(
                 shown(HeaderControl::SessionDetails) && drawn(HeaderSlot::SessionDetails),

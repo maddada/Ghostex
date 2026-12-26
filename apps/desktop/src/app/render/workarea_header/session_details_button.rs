@@ -21,8 +21,17 @@ impl GhostexGpuiApp {
         &self,
         cx: &mut gpui::Context<Self>,
     ) -> Option<AnyElement> {
-        let chat = self.session_details_target_chat()?;
-        let open = self.session_details_target_open();
+        self.render_session_details_button(self.session_details_target_session()?, cx)
+    }
+
+    /// The button for the chat of `session`, which is the one in front.
+    pub(crate) fn render_session_details_button(
+        &self,
+        session: TerminalSessionId,
+        cx: &mut gpui::Context<Self>,
+    ) -> Option<AnyElement> {
+        let chat = self.native_chat_view_for_shell_session(session)?;
+        let open = self.session_details_open(session);
         let (percent, label, tokens) = {
             let chat = chat.read(cx);
             if !chat.session_details_available() {
