@@ -16,25 +16,13 @@ use gpui::{AppContext as _, Context, Entity, Hsla, SharedString, Window, rgb};
 use super::body::Body;
 use super::saved::Listing;
 use super::stage::Face;
-use crate::app::core::*;
-use crate::app::helpers::agents_hub::workspace_tab_visuals::*;
-use crate::app::helpers::project::terminal_state_types::*;
-use crate::app::helpers::remote::attach::*;
-use crate::app::helpers::remote::types::*;
-use crate::app::helpers::sidebar::env_and_bridge::*;
-use crate::app::helpers::window_art::*;
-use crate::app::model::agents_terminal_startup::runtime_sessions::*;
-use crate::app::model::local_workspace_attach::*;
+use crate::app::helpers::*;
+use crate::app::model::*;
 use crate::app::native_chat::state::{NativeChatConfig, NativeChatEvent, NativeChatView};
 use crate::app::native_sidebar::status::{
     APPROVAL_COLOR, ATTENTION_COLOR, QUESTION_COLOR, WORKING_COLOR, background_work_color,
 };
-use crate::app::os_integration::app_update_remote_control::*;
-use crate::app::screenshot_mode::*;
-use crate::app::window::hex_setup_modal::*;
-use crate::app::window::space_editor_modal::*;
-use crate::prelude::*;
-use crate::shared_settings;
+use crate::*;
 
 /// The sessions of the strip get shell ids from here up, above the side panel's
 /// (side_chat_panel/host.rs), so one can never name an Agents tab or a side chat.

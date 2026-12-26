@@ -5,22 +5,9 @@ use std::path::Path;
 // RefCell backs cross-platform runtime state (window frame persistence), not
 // just the macOS-only shims that first introduced the import.
 
-use crate::app::core::*;
-use crate::app::helpers::board_gxserver::typed_operations::*;
-use crate::app::helpers::os_cli::open_target::*;
-use crate::app::helpers::project::colors::*;
-use crate::app::helpers::sidebar::runtime_settings::*;
-use crate::app::helpers::titlebar::chrome_colors::*;
-use crate::app::helpers::window_glass::*;
-use crate::app::model::runtime_state::*;
-use crate::app::window::agent_hooks_required_modal::*;
-use crate::app::window::agent_update_password_modal::*;
-use crate::app::window::hey_ghostex_setup_modal::*;
-use crate::app::window::native_modal_kit::app_scrollbar::*;
-use crate::app::window::space_editor_modal::*;
-use crate::cef;
-use crate::prelude::*;
-use crate::shared_settings;
+use crate::app::helpers::*;
+use crate::app::model::*;
+use crate::*;
 
 impl GhostexGpuiApp {
     pub(crate) fn refresh_sidebar_runtime_settings_if_changed(

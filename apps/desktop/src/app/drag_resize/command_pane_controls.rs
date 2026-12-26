@@ -6,17 +6,8 @@ use gpui::MouseUpEvent;
 use gpui::Window;
 
 use crate::app::consts::*;
-use crate::app::core::*;
-use crate::app::model::command_pane_action_run::*;
-use crate::app::model::command_pane_docks::*;
-use crate::app::model::command_pane_geometry::*;
-use crate::app::model::command_pane_ids::*;
-use crate::app::model::command_pane_tab_chrome::*;
-use crate::app::model::focus_and_keyboard::*;
-use crate::app::model::resize_drag_state::*;
-use crate::app::model::sidebar_chrome::*;
-use crate::app::model::terminal_mount_slots::*;
-use crate::shared_settings;
+use crate::app::model::*;
+use crate::*;
 
 impl GhostexGpuiApp {
     pub(crate) fn open_command_pane_from_shared_settings(

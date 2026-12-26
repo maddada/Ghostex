@@ -17,9 +17,9 @@ use gpui_component::h_flex;
 use super::anchor::record_workarea_header_bottom_y;
 use crate::app::claude_web::HeaderControl;
 use crate::app::consts::*;
-use crate::app::core::*;
-use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::*;
 use crate::app::render::window_drag_region::window_drag_region;
+use crate::*;
 
 impl GhostexGpuiApp {
     /// True while the header's own half of the band is too narrow for its labels, which is what the

@@ -13,19 +13,9 @@ use gpui::relative;
 use gpui_component::h_flex;
 
 use crate::app::consts::*;
-use crate::app::core::*;
-use crate::app::element::work_area_frame::*;
-use crate::app::helpers::project::colors::*;
-#[cfg(any(target_os = "windows", target_os = "linux"))]
-use crate::app::helpers::titlebar::window_caption::*;
-use crate::app::helpers::window_glass::*;
-use crate::app::helpers::work_area_frame::*;
-use crate::app::model::command_pane_geometry::*;
-use crate::app::model::command_pane_tab_chrome::*;
-use crate::app::model::project_editor_shell::*;
-use crate::app::model::sidebar_chrome::*;
-use crate::app::model::titlebar_mode::*;
-use crate::prelude::*;
+use crate::app::helpers::*;
+use crate::app::model::*;
+use crate::*;
 
 impl GhostexGpuiApp {
     /// CDXC:Titlebar 2026-09-20 DECISION:

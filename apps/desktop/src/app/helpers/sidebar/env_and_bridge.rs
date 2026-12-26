@@ -175,8 +175,6 @@ pub(crate) fn gpui_previous_session_reference_from_history_id(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::helpers::agents_hub::agent_hook_status::gpui_effective_preferred_agent_interface_for_agent_icon;
-    use crate::app::model::sidebar_bridge_messages::GpuiPreferredAgentInterface;
 
     #[test]
     fn every_built_in_agent_resolves_to_its_icon() {

@@ -3,31 +3,7 @@
 // C1) into this descriptively named module per its FOLLOW-UPS.md note (pure
 // move, no logic changes).
 
-use crate::app::consts::*;
-use crate::app::core::*;
-use crate::app::helpers::board_gxserver::focus_state::*;
-use crate::app::helpers::project::contract_and_paths::*;
-use crate::app::helpers::remote::sidebar_bridge::request_allowlist::*;
-use crate::app::helpers::remote::types::*;
-use crate::app::helpers::sidebar::env_and_bridge::*;
-use crate::app::model::agents_terminal_startup::runtime_sessions::*;
-use crate::app::model::browser_profiles::*;
-use crate::app::model::browser_shell_state::*;
-use crate::app::model::command_pane_delayed_send::*;
-use crate::app::model::command_pane_shell_state::*;
-use crate::app::model::json_helpers::*;
-use crate::app::model::local_workspace_attach::*;
-use crate::app::model::project_editor_shell::*;
-use crate::app::model::resize_drag_state::*;
-use crate::app::model::shell_focus_state::*;
-use crate::app::model::sidebar_bridge_messages::*;
-use crate::app::model::tab_groups::*;
-use crate::app::model::terminal_session_state::*;
-use crate::app::model::terminal_surface_lifecycle::*;
-use crate::app::model::titlebar_mode::*;
-use crate::app::model::workspace::defaults::*;
-use crate::app::model::workspace_tree::*;
-use crate::prelude::*;
+use crate::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum GpuiWorkspaceShellStateRestoreVersion {

@@ -25,11 +25,7 @@ use super::stage::IslandsStage;
 use crate::app::element::{
     WorkAreaCardNotch, island_step_fill, island_step_overlay, work_area_ground_card,
 };
-use crate::app::helpers::chrome_palette::*;
-use crate::app::helpers::project::colors::*;
-use crate::app::helpers::titlebar::chrome_colors::*;
-use crate::app::helpers::window_glass::*;
-use crate::app::helpers::work_area_frame::*;
+use crate::app::helpers::*;
 
 /// The card under the pointer while an island is dragged.
 const GHOST_RADIUS: f32 = 12.0;

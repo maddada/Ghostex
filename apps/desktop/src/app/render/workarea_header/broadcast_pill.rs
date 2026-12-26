@@ -18,10 +18,8 @@ use gpui_component::ElementExt as _;
 use gpui_component::h_flex;
 use gpui_component::tooltip::ManagedTooltipExt as _;
 
-use crate::app::core::*;
-use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
-use crate::app::window::titlebar_panels::*;
-use crate::prelude::*;
+use crate::app::helpers::*;
+use crate::*;
 
 /// What the pill's tooltip says.
 const TOOLTIP: &str = "Broadcast mode is on: emails, keys, IPs, hosts, account names and your home folder are hidden, and web pages stay covered until you allow them. Pictures and other apps still show. Click to turn it off.";
