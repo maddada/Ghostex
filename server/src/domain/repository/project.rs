@@ -471,6 +471,22 @@ impl<'a> DomainRepository<'a> {
         Ok(super::ListProjectsResult::Read(projects))
     }
 
+    /// Opt-in slim `/api/listProjects` result that also swaps `identityIcon.iconDataUrl` for
+    /// `identityIcon.iconRef`, cached per `projectsRevision`.
+    pub(crate) fn list_projects_slim_chosen_icon_refs_result(
+        &self,
+    ) -> DomainResult<super::ListProjectsResult> {
+        if let Some(set) = super::project_cache::cached_metadata(self.db) {
+            return Ok(super::ListProjectsResult::CachedSlimChosenIconRefs(set));
+        }
+        let projects = self
+            .list_projects_without_session_history()?
+            .into_iter()
+            .map(|project| super::project_cache::slim_project_with_chosen_icon_ref(&project))
+            .collect();
+        Ok(super::ListProjectsResult::Read(projects))
+    }
+
     /// `list_projects` without each project's `previousSessionHistory`, for readers that never
     /// look at it (the key is absent from every returned project).
     ///

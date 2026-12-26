@@ -338,7 +338,9 @@ pub struct GroupCore {
     /// The worktree projects whose sessions this project lists as its own, while Worktree
     /// sessions show in their project is on (`worktree_fold.rs`): the header's Delete Worktree
     /// submenu lists them, and a folded row's menus act on its worktree's project.
-    pub folded_worktrees: Vec<FoldedWorktree>,
+    /// Shared behind an `Arc` so session-only updates to a parent project with hundreds of folded
+    /// worktrees never re-clone every worktree's `ProjectContextView` and icon strings.
+    pub folded_worktrees: Arc<Vec<FoldedWorktree>>,
     /// The group is a chat on a line of its own (`lanes.rs`).
     pub lane: Option<LaneView>,
     /// The one most urgent dot of all its chats, also of those a tag filter leaves out

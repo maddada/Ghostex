@@ -35,6 +35,7 @@ struct PooledConnection {
     connection: Connection,
     work_items_dirty: Arc<AtomicBool>,
     coordinator_threads_dirty: Arc<AtomicBool>,
+    remote_threads_dirty: Arc<AtomicBool>,
     sessions_dirty: Arc<AtomicBool>,
     notification_feed_dirty: Arc<AtomicBool>,
     last_used: Instant,
@@ -56,6 +57,7 @@ pub struct GxserverDatabase {
     connection: Option<Connection>,
     work_items_dirty: Arc<AtomicBool>,
     coordinator_threads_dirty: Arc<AtomicBool>,
+    remote_threads_dirty: Arc<AtomicBool>,
     sessions_dirty: Arc<AtomicBool>,
     notification_feed_dirty: Arc<AtomicBool>,
     row_writes: Arc<RowWrites>,
@@ -98,6 +100,9 @@ impl GxserverDatabase {
         if self.coordinator_threads_dirty.swap(false, Ordering::AcqRel) {
             crate::coordinators::note_coordinator_threads_write_finished();
         }
+        if self.remote_threads_dirty.swap(false, Ordering::AcqRel) {
+            crate::coordinators::note_remote_threads_write_finished();
+        }
         if self.sessions_dirty.swap(false, Ordering::AcqRel) {
             crate::domain::note_sessions_write_finished();
         }
@@ -130,6 +135,7 @@ impl Drop for GxserverDatabase {
             connection,
             work_items_dirty: Arc::clone(&self.work_items_dirty),
             coordinator_threads_dirty: Arc::clone(&self.coordinator_threads_dirty),
+            remote_threads_dirty: Arc::clone(&self.remote_threads_dirty),
             sessions_dirty: Arc::clone(&self.sessions_dirty),
             notification_feed_dirty: Arc::clone(&self.notification_feed_dirty),
             row_writes: Arc::clone(&self.row_writes),
@@ -188,6 +194,7 @@ pub(super) fn borrow_gxserver_database(
         mut connection,
         work_items_dirty,
         coordinator_threads_dirty,
+        remote_threads_dirty,
         sessions_dirty,
         notification_feed_dirty,
         row_writes,
@@ -196,6 +203,7 @@ pub(super) fn borrow_gxserver_database(
             pooled.connection,
             pooled.work_items_dirty,
             pooled.coordinator_threads_dirty,
+            pooled.remote_threads_dirty,
             pooled.sessions_dirty,
             pooled.notification_feed_dirty,
             pooled.row_writes,
@@ -205,6 +213,7 @@ pub(super) fn borrow_gxserver_database(
             connection.set_prepared_statement_cache_capacity(POOLED_STATEMENT_CACHE_CAPACITY);
             let work_items_dirty = Arc::new(AtomicBool::new(false));
             let coordinator_threads_dirty = Arc::new(AtomicBool::new(false));
+            let remote_threads_dirty = Arc::new(AtomicBool::new(false));
             let sessions_dirty = Arc::new(AtomicBool::new(false));
             let notification_feed_dirty = Arc::new(AtomicBool::new(false));
             let row_writes = RowWrites::of(&connection);
@@ -215,6 +224,7 @@ pub(super) fn borrow_gxserver_database(
             }))?;
             let dirty_for_rollback = Arc::clone(&work_items_dirty);
             let threads_dirty_for_rollback = Arc::clone(&coordinator_threads_dirty);
+            let remote_threads_dirty_for_rollback = Arc::clone(&remote_threads_dirty);
             let sessions_dirty_for_rollback = Arc::clone(&sessions_dirty);
             let notif_dirty_for_rollback = Arc::clone(&notification_feed_dirty);
             let row_writes_for_rollback = Arc::clone(&row_writes);
@@ -227,6 +237,9 @@ pub(super) fn borrow_gxserver_database(
                 if threads_dirty_for_rollback.swap(false, Ordering::AcqRel) {
                     crate::coordinators::note_coordinator_threads_write_finished();
                 }
+                if remote_threads_dirty_for_rollback.swap(false, Ordering::AcqRel) {
+                    crate::coordinators::note_remote_threads_write_finished();
+                }
                 if sessions_dirty_for_rollback.swap(false, Ordering::AcqRel) {
                     crate::domain::note_sessions_write_finished();
                 }
@@ -236,6 +249,7 @@ pub(super) fn borrow_gxserver_database(
             }))?;
             let dirty_for_update = Arc::clone(&work_items_dirty);
             let threads_dirty_for_update = Arc::clone(&coordinator_threads_dirty);
+            let remote_threads_dirty_for_update = Arc::clone(&remote_threads_dirty);
             let sessions_dirty_for_update = Arc::clone(&sessions_dirty);
             let notif_dirty_for_update = Arc::clone(&notification_feed_dirty);
             let row_writes_for_update = Arc::clone(&row_writes);
@@ -253,6 +267,12 @@ pub(super) fn borrow_gxserver_database(
                             crate::coordinators::note_coordinator_threads_write_started();
                         } else {
                             crate::coordinators::note_coordinator_threads_written();
+                        }
+                    } else if table == "coordinator_remote_threads" {
+                        if !remote_threads_dirty_for_update.swap(true, Ordering::AcqRel) {
+                            crate::coordinators::note_remote_threads_write_started();
+                        } else {
+                            crate::coordinators::note_remote_threads_written();
                         }
                     } else if table == "sessions" {
                         if !sessions_dirty_for_update.swap(true, Ordering::AcqRel) {
@@ -273,6 +293,7 @@ pub(super) fn borrow_gxserver_database(
                 connection,
                 work_items_dirty,
                 coordinator_threads_dirty,
+                remote_threads_dirty,
                 sessions_dirty,
                 notification_feed_dirty,
                 row_writes,
@@ -288,6 +309,7 @@ pub(super) fn borrow_gxserver_database(
         connection: Some(connection),
         work_items_dirty,
         coordinator_threads_dirty,
+        remote_threads_dirty,
         sessions_dirty,
         notification_feed_dirty,
         row_writes,
