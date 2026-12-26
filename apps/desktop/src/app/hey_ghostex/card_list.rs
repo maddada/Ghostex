@@ -30,8 +30,10 @@ impl Card<'_> {
     ) -> Div {
         let how = if talk.recording.is_some() {
             "Say \u{201c}send it\u{201d}, a name or a number"
+        } else if talk.window.keyboard {
+            "Click one, or press Enter"
         } else {
-            "Click one, or Enter for the first"
+            "Click one"
         };
         let shown = talk.shown.as_ref();
         let head = match shown {

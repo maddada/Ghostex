@@ -269,7 +269,8 @@ fn only_addresses(sentence: &str, target: &Target) -> bool {
 ///
 /// CDXC:HeyGhostex 2026-12-26 DECISION: User: "if I see it's the correct one, I just say send it and it will send it to the correct one automatically".
 pub fn goes_ahead(text: &str) -> bool {
-    const YES: [&str; 6] = ["send", "over", "yes", "yeah", "ok", "okay"];
+    // Hex writes "send it" as "sent it" now and then.
+    const YES: [&str; 7] = ["send", "sent", "over", "yes", "yeah", "ok", "okay"];
     const WITH: [&str; 7] = ["it", "that", "this", "now", "please", "there", "go"];
     let said = words(text);
     said.iter().any(|word| YES.contains(&word.letters.as_str()))
@@ -282,7 +283,9 @@ pub fn goes_ahead(text: &str) -> bool {
 /// Whether `text` says that the chat the message is about to go to is the wrong one, and nothing else.
 pub fn wants_change(text: &str) -> bool {
     const NO: [&str; 6] = ["change", "wrong", "no", "stop", "wait", "undo"];
-    const WITH: [&str; 7] = ["it", "that", "the", "one", "chat", "thats", "this"];
+    const WITH: [&str; 8] = [
+        "it", "that", "the", "one", "chat", "thats", "this", "please",
+    ];
     let said = words(text);
     said.iter().any(|word| NO.contains(&word.letters.as_str()))
         && said.iter().all(|word| {
@@ -303,7 +306,10 @@ fn after_over(words: &[Word]) -> usize {
         .collect();
     let yes = matches!(
         said.as_slice(),
-        ["send"] | ["send", "it"] | ["send", "it", "now"] | ["yes", "send", "it"]
+        ["send"]
+            | ["send" | "sent", "it"]
+            | ["send" | "sent", "it", "now"]
+            | ["yes", "send" | "sent", "it"]
     );
     if yes {
         said.len()
