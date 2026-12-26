@@ -168,6 +168,13 @@ pub fn migrate_sidebar_rail_storage_once() {
     );
 }
 
+/// The marker of [`migrate_sidebar_rail_hey_ghostex_once`].
+pub(super) fn sidebar_rail_hey_ghostex_marker_file() -> std::path::PathBuf {
+    ghostex_storage_paths()
+        .state_dir
+        .join("sidebar-rail-hey-ghostex-pinned")
+}
+
 /// The marker of [`migrate_sidebar_rail_storage_once`].
 pub(crate) fn sidebar_rail_storage_marker_file() -> std::path::PathBuf {
     ghostex_storage_paths()
@@ -211,9 +218,7 @@ pub fn migrate_sidebar_rail_media_gen_once() {
 /// (CDXC:HeyGhostex 2026-12-27 in app/hey_ghostex/rail.rs).
 pub fn migrate_sidebar_rail_hey_ghostex_once() {
     edit_rail_pins_once(
-        ghostex_storage_paths()
-            .state_dir
-            .join("sidebar-rail-hey-ghostex-pinned"),
+        sidebar_rail_hey_ghostex_marker_file(),
         ghostex_settings_catalog::pin_hey_ghostex_on_saved_rail_pins,
         (
             "saved rail pins, heyGhostex pinned",
