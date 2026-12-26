@@ -162,9 +162,12 @@ impl Retained {
     /// is kept as if a view watched it, for at most [`UNRECORDED_SEND_HOLD`] after the send.
     ///
     /// So is one whose Dismiss all waits out its Undo (gx-chat-core `inbox_dismiss_all`): its
-    /// timer is all that sends the dismissals.
+    /// timer is all that sends the dismissals. And one whose message has not left yet: it waits out
+    /// its Unsend, or a worktree is made for it.
     pub(super) fn holds_unrecorded_send(&self) -> bool {
-        if (self.core.state().extras.panels.inbox_dismiss_all).is_some() {
+        if (self.core.state().extras.panels.inbox_dismiss_all).is_some()
+            || ghostex_gx_chat_core::menus::draft_worktree::message_is_leaving(self.core.state())
+        {
             return true;
         }
         let now_ms = super::platform::now_millis();

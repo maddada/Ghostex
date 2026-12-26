@@ -182,6 +182,12 @@ fn moving(state: &ChatState) -> bool {
         )
 }
 
+/// Whether a message has not left yet: it waits out its Unsend, or the worktree it starts is being
+/// made. The chat needs its view until then, since gxserver keeps no copy of a worktree's message.
+pub fn message_is_leaving(state: &ChatState) -> bool {
+    !state.composer.unsend.waiting.is_empty() || moving(state)
+}
+
 /// Reads the tray once per draft. Runs on every event.
 fn observe(state: &mut ChatState) -> Vec<Effect> {
     if !is_draft(state) {
