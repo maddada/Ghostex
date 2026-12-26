@@ -7,7 +7,8 @@ use crate::*;
 impl GhostexGpuiApp {
     /// Opens the native dialog for the `addProject` open message. Every opener (the sidebar's
     /// empty state and menu, a remote machine's header, Quick Access, the menu bar) sends the
-    /// same message; a `machineId` preselects that machine and skips the machine step.
+    /// same message; a `machineId` preselects that machine and skips the machine step, and
+    /// `askAgent` opens it on Ask an agent.
     pub(crate) fn open_gpui_add_project_modal(
         &mut self,
         message: &serde_json::Value,
@@ -24,6 +25,7 @@ impl GhostexGpuiApp {
         let config = AddProjectModalConfig {
             machines: machines.clone(),
             initial_machine_id,
+            ask_agent: message["askAgent"] == true,
             active_project_cwd: None,
             client_platform: gpui_add_project_dialog_local_platform().to_string(),
             palette: self.gpui_native_dialog_palette(),

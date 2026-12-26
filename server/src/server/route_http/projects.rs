@@ -514,13 +514,27 @@ pub(super) async fn route_projects_http(
                 let owner = crate::project_icon::chosen::worktree_project(repository, &project)?;
                 let (source, changed) = crate::project_icon::look_again(&project);
                 if changed {
-                    schedule_presentation_project_delta(
-                        &state,
-                        db,
-                        repository,
-                        &project_id,
-                        "projectUpdated",
-                    )?;
+                    // A project's worktrees show the same logo.
+                    let key = crate::project_icon::project_icon_key(&project);
+                    let sharing: Vec<String> = repository.with_project_metadata(|projects| {
+                        projects
+                            .iter()
+                            .filter(|other| {
+                                crate::presentation::should_include_presentation_project(other)
+                                    && crate::project_icon::project_icon_key(other) == key
+                            })
+                            .filter_map(|other| other["projectId"].as_str().map(str::to_owned))
+                            .collect()
+                    })?;
+                    for project_id in &sharing {
+                        schedule_presentation_project_delta(
+                            &state,
+                            db,
+                            repository,
+                            project_id,
+                            "projectUpdated",
+                        )?;
+                    }
                 }
                 Ok(json!({
                     "projectId": project_id,
