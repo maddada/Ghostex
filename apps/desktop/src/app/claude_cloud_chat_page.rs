@@ -281,18 +281,11 @@ impl GhostexGpuiApp {
         if SWEEP_STARTED.with(|started| started.replace(true)) {
             return;
         }
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(SWEEP_INTERVAL).await;
-                if this
-                    .update(cx, |this, cx| this.sweep_claude_cloud_chat_pages(cx))
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        })
-        .detach();
+        crate::app::web_page_sleep::start_sweep_timer(
+            cx,
+            SWEEP_INTERVAL,
+            Self::sweep_claude_cloud_chat_pages,
+        );
     }
 
     /// Asks each embedded page whether it is signed in and as whom, and puts the account's notice
