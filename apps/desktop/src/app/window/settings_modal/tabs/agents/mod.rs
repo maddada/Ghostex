@@ -717,8 +717,7 @@ impl Render for AgentsTab {
         {
             blocks.push(PageBlock::section("homeFolder", section));
         }
-        // Agent configs are the page's Power User Flags, in the collapsed fold at the bottom (shown
-        // on Experience > Advanced or while one is changed), or in place while a search matches
+        // Agent configs are the page's Power User Flags, in the collapsed fold at the bottom, or in place while a search matches
         // them (CDXC:Settings 2026-11-27 in packages/settings-catalog/src/pages/agents.rs).
         let tab = SettingsTabId::Agents;
         if search.tab.is_searching {

@@ -40,7 +40,7 @@ Run `ghostex guide <chapter>` for the installed chapters:
   - **Agents**: Agents, **Background model** (fast model for auto-naming, commit messages, Catch Me Up, GBot memory), **Media Gen** (image/edit/video providers & spending caps), Coordinators, Agent Permissions, Autopilot, Secrets (1Password), Integrations, Browser Use, Computer Use, Grok Bot.
   - Standalone: **Accounts** (Claude/Codex multi-account, usage limits, Privacy, CLIProxyAPI hubs).
   - **Devices**: Overview, Pairing & access, Saved computers, This computer, Tailscale, Remote screen, Advanced.
-  - **Connections**: Sync, Shared Chats (Collab), Share Links.
+  - **Connect**: Sync, Shared Chats (Collab), Share Links.
   - **System**: macOS Permissions (Mac only), Notifications, Power & Sleep (start at login, Keep Awake, Memory guard).
   - **Extensions**: Extensions catalog (**Built-in**, **Views**, **Panels & menus**, **Staff picks**, **Beta**, **Community**) plus each enabled feature's own page: **Workspaces**, **Cloud Boxes**, **Connectors**, **Actions**, **Open In**, **Beads**, **Storage** (disk treemap & auto-cleanups), **Grok Bot Embed**, **Freefall** (voice & screen agent), **Default Apps**, and **Debugging**.
   - Bottom standalone page: **About** (usage analytics, Reset all settings).

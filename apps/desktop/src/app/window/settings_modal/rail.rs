@@ -1,6 +1,6 @@
 //! `SettingsSidebarNavigation`: the two-column Settings sidebar (CDXC:Settings 2026-12-02 and
 //! 2026-12-05 at `RailTier` in model.rs): a narrow icon rail on the left for the groups and
-//! the three pages that stand on it alone (Updates and Experience on top, About at the bottom),
+//! the three pages that stand on it alone (Updates and General on top, About at the bottom),
 //! beside a sub-page list of the selected group's pages with full labels (none for a page that
 //! stands alone), plus expandable Hotkeys sections (titles
 //! navigate, only the chevrons expand: CDXC:Settings 2026-09-12 DECISION). The Installed fold is
@@ -28,7 +28,7 @@ use std::collections::HashMap;
 
 /// Keep the combined sidebar budget fixed so the content column and Extensions cards agree.
 pub(crate) const RAIL_WIDTH: f32 = 246.0;
-/// Leave 66 logical pixels for "Extensions" and "Experience" after borders and both insets.
+/// Leave 66 logical pixels for "Extensions" after borders and both insets.
 const ICON_RAIL_WIDTH: f32 = 76.0;
 /// Space before a standalone page, including its gap. Borrow from the gap so widening
 /// the icons leaves the page and search field in place even in a narrow window.
@@ -701,7 +701,7 @@ pub(crate) fn render_rail(
             bucket.push(page);
         }
     }
-    // Empty groups (hidden by search, Experience/Power User Flags or disabled extensions) hide
+    // Empty groups (hidden by search or disabled extensions) hide
     // their icon from the rail.
     grouped.retain(|(_, bucket)| !bucket.is_empty());
     let updates_count = shell
