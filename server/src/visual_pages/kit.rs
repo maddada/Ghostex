@@ -595,9 +595,14 @@ body>.gx-send>.gx-send-info{width:22px;height:26px;margin-right:6px;cursor:point
 body>.gx-send>.gx-bar-more{display:none;width:26px;padding:0;align-items:center;justify-content:center;cursor:pointer}
 body>.gx-send.gx-has-more>.gx-bar-more{display:inline-flex}
 body>.gx-send:not([data-gx-fold="0"])>.gx-send-info,body>.gx-send:not([data-gx-fold="0"],[data-gx-fold="1"])>.gx-ask-changes,html[data-gx-ask-menu]:not([data-gx-ask-bar]) body>.gx-send>.gx-ask-changes{display:none}
-html[data-gx-bar=bottom] body>.gx-send>:is(.gx-send-count,.gx-send-status){margin-right:auto;font-size:13px}
-/* Without a count (a page that asks nothing) its empty place still keeps the buttons at the right end. */
-html[data-gx-bar=bottom] body>.gx-send:not(.gx-said)>.gx-send-count:empty{display:block}
+/* The count at the left edge, the buttons in the middle whatever it says: what happened to a send breaks into lines beside them (its full words stand above the bar), and on the narrowest phones the count is plain text (kit/question_list.css). */
+html[data-gx-bar=bottom] body>.gx-send{display:grid;grid-template-columns:minmax(min-content,1fr) repeat(3,auto) minmax(0,1fr);gap:0}
+html[data-gx-bar=bottom] body>.gx-send>*{grid-row:1;margin-right:6px}
+html[data-gx-bar=bottom] body>.gx-send>:is(.gx-send-count,.gx-send-status,.gx-send-info){grid-column:1;justify-self:start;font-size:13px}
+html[data-gx-bar=bottom] body>.gx-send>.gx-send-status{padding:0;line-height:13px;white-space:normal}
+html[data-gx-bar=bottom] body>.gx-send>.gx-ask-changes{grid-column:2}
+html[data-gx-bar=bottom] body>.gx-send>.gx-bar-more{grid-column:3}
+html[data-gx-bar=bottom] body>.gx-send>.gx-send-button{grid-column:4;margin-right:0}
 html[data-gx-bar=bottom] body>.gx-send>:is(.gx-ask-changes,.gx-send-button,.gx-bar-more){height:40px;padding:0 16px;border-radius:12px;font-size:14px;line-height:40px}
 html[data-gx-bar=bottom] body>.gx-send>.gx-bar-more{width:40px;padding:0}
 html[data-gx-bar=bottom][data-gx-tight] body>.gx-send{padding-top:3px;padding-bottom:3px}
@@ -622,9 +627,9 @@ html[data-gx-bar=bottom][data-gx-tight] .gx-bar-panels{bottom:calc(var(--gx-keyb
 .gx-bar-menu button:hover,.gx-bar-menu button:focus-visible{outline:none;background:color-mix(in srgb,var(--gx-fg) 10%,transparent)}
 .gx-bar-menu button:disabled{opacity:.5;cursor:default}
 html[data-gx-bar=bottom] .gx-bar-menu button{padding:12px 14px;font-size:15px}
-/* Submit on a computer: over the page, its right edge in line with the cards' (`--gx-float-right`, measured in kit/send_bar.js). The page ends with an empty strip as tall as it, with the same air above and below. */
+/* Ask for changes and Submit on a computer: over the page, in the middle of its column (`--gx-float-middle`, measured in kit/send_bar.js). The page ends with an empty strip as tall as it, with the same air above and below. */
 html{--gx-float-low:max(24px,env(safe-area-inset-bottom,0px));--gx-float-room:calc(var(--gx-float-tall,34px) + var(--gx-float-low) + 24px)}
-.gx-float{position:fixed;z-index:39;right:var(--gx-float-right,max(var(--gx-gutter),(100% - var(--gx-text-width))/2));bottom:var(--gx-float-low);display:flex;gap:8px;max-width:calc(100% - 32px);transition:opacity .18s ease,transform .18s ease}
+.gx-float{position:fixed;z-index:39;left:var(--gx-float-middle,50%);translate:-50% 0;bottom:var(--gx-float-low);display:flex;gap:8px;width:max-content;max-width:calc(100% - 32px);transition:opacity .18s ease,transform .18s ease}
 html[data-gx-asking] .gx-float{opacity:0;visibility:hidden;transform:translateY(6px);transition:opacity .18s ease,transform .18s ease,visibility 0s .18s}
 /* The app's box takes its room from the page at once, so the buttons go at once too instead of jumping up while they fade. */
 html[data-gx-asking=app] .gx-float{transition:none}

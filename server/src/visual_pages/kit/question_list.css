@@ -37,6 +37,7 @@ html[data-gx-bar] body>.gx-send>.gx-send-count.gx-opens.gx-all{color:var(--succe
 html[data-gx-bar] body>.gx-send>.gx-send-count.gx-opens:hover{background:color-mix(in srgb,var(--gx-fg) 16%,transparent)}
 html[data-gx-bar] body>.gx-send>.gx-send-count.gx-opens:focus-visible{outline:2px solid var(--gx-muted);outline-offset:1px}
 html[data-gx-bar=bottom] body>.gx-send>.gx-send-count.gx-opens{height:40px;padding:0 14px;border-radius:12px;font-size:13px;line-height:40px}
+@media(max-width:374px){html[data-gx-bar=bottom] body>.gx-send>.gx-send-count.gx-opens{padding:0;margin-left:-6px;background:none}}
 html[data-gx-bar=bottom][data-gx-tight] body>.gx-send>.gx-send-count.gx-opens{height:30px;line-height:30px}
 html[data-gx-bar=bottom] .gx-ql-row{padding:10px 12px;font-size:15px}
 html[data-gx-bar=bottom] .gx-ql-dot{height:21px}
