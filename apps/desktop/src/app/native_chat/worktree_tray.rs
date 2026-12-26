@@ -77,6 +77,9 @@ enum PartAction {
     },
 }
 
+/// The where part of a project on another computer while no place is picked for it.
+const WHERE_UNPICKED: &str = "Where it runs";
+
 impl Part {
     fn opens(&self) -> bool {
         !matches!(self.action, PartAction::None)
@@ -167,16 +170,25 @@ impl NativeChatView {
         }
         // Target project's tray is still loading (or on another computer): show its project/computer
         // immediately without showing the old project's branches/worktrees. A place the user picked
-        // stays on screen, without a base branch: only that project knows its own.
-        if let Some(mode) = self.pending_worktree_mode_shown(target)
+        // stays on screen, without a base branch: only that project knows its own. A project on
+        // another computer is read once the chat is there and starts where it remembers, so until
+        // a place is picked the bar names none.
+        let other_computer = target.machine_id != self.config.machine_id;
+        if (self.pending_worktree_mode.is_some() || other_computer)
             && let Some(mut picked) = ghostex_gx_chat_core::menus::draft_worktree::preview_tray(
                 &json!({ "available": true, "projectName": target.label }),
-                Some(&mode),
+                self.pending_worktree_mode.as_deref(),
                 None,
                 None,
             )
         {
             picked["detail"] = Value::Null;
+            if self.pending_worktree_mode.is_none() {
+                picked["where"]["label"] = json!(WHERE_UNPICKED);
+                for row in picked["where"]["menu"].as_array_mut().into_iter().flatten() {
+                    row["checked"] = json!(false);
+                }
+            }
             return Some(picked);
         }
         Some(json!({
@@ -287,7 +299,11 @@ impl NativeChatView {
                     prefix: None,
                     label: label.to_owned(),
                     muted: false,
-                    tooltip: format!("Where it runs: {label}"),
+                    tooltip: if label == WHERE_UNPICKED {
+                        label.to_string()
+                    } else {
+                        format!("Where it runs: {label}")
+                    },
                     hotkey: Some("newChatPickWhere"),
                     action: PartAction::Menu {
                         trigger: WHERE_TRIGGER,

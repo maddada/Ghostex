@@ -388,19 +388,6 @@ impl NativeChatView {
             .or_else(|| self.pending_worktree_mode.clone())
     }
 
-    /// Where the bar says this draft runs in `target` before that project's choices are read. A
-    /// project on another computer is only read once the chat is there, so it starts at its folder,
-    /// with New worktree offered beside it.
-    pub(super) fn pending_worktree_mode_shown(
-        &self,
-        target: &super::state::PendingDraftTarget,
-    ) -> Option<String> {
-        self.pending_worktree_mode.clone().or_else(|| {
-            (!target.is_main_hub && target.machine_id != self.config.machine_id)
-                .then(|| ghostex_gx_chat_core::menus::draft_worktree::MODE_FOLDER.to_string())
-        })
-    }
-
     /// Where this draft runs in `target`, for its first message (gx-chat-core
     /// menus/draft_worktree_ask.rs): what was picked, else what the bar shows. Empty leaves it to
     /// the project's own remembered choice.
@@ -416,7 +403,7 @@ impl NativeChatView {
             .pending_target_tray
             .as_ref()
             .filter(|tray| tray.project_id == target.project_id);
-        if let Some(mode) = self.pending_worktree_mode_shown(target) {
+        if let Some(mode) = self.pending_worktree_mode.clone() {
             choice["mode"] = Value::String(mode);
         } else if loaded.is_some()
             && let Some(tray) = self.effective_draft_tray()
