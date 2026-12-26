@@ -35,6 +35,7 @@ mod idle_compaction;
 mod idle_progress;
 mod idle_wait;
 mod import;
+mod kept;
 mod last_line;
 mod later_hygiene;
 mod launch_env;
