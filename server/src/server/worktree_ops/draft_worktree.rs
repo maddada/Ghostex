@@ -1181,7 +1181,14 @@ fn create_and_start_moved_session(
         ),
     };
     let lifecycle = lifecycle_params(&project_id, &session_id);
+    let left = (
+        value_text(draft, "projectId")?,
+        value_text(draft, "sessionId")?,
+    );
+    let came = (project_id.clone(), session_id.clone());
     let take_back = || {
+        // The draft stays open after a failed move, so it is the coordinator again.
+        let _ = crate::coordinators::carry_coordinator_to_restored_session(&db, &came, &left);
         let _ = dispatch_zmx_lifecycle_endpoint(
             &repository,
             "/api/killSession",
@@ -1191,6 +1198,13 @@ fn create_and_start_moved_session(
         );
         let _ = repository.remove_session(&lifecycle);
     };
+    // CDXC:Coordinators 2026-12-26 WHY: The moved chat is a new session, and the coordinator record is keyed by session, so a coordinator's new chat started in a worktree kept only the skill line: no crown, no Work panel, and its threads had nobody to report to. It goes along before the agent starts, which reads it at once.
+    if let Err(error) =
+        crate::coordinators::carry_coordinator_to_restored_session(&db, &left, &came)
+    {
+        take_back();
+        return Err(error.into());
+    }
     if let Err(error) = dispatch_zmx_lifecycle_endpoint(
         &repository,
         "/api/startSessionProvider",

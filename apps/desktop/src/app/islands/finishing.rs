@@ -161,8 +161,7 @@ impl GhostexGpuiApp {
     ) {
         let config = self.island_chat_config(&session, shell_id(id), cx);
         view.update(cx, |view, cx| {
-            let action = send.pending_worktree_action;
-            view.rebind_moved_session(config, action, Some(send.submission), cx);
+            view.rebind_moved_session(config, Some(send.submission), cx);
             view.set_document_paused(true, cx);
         });
         if let Some(finishing) = self.islands.finishing.chats.get_mut(&id) {
