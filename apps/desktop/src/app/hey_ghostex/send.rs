@@ -390,15 +390,24 @@ impl GhostexGpuiApp {
         self.choose_hey_ghostex_target(target, false, cx);
     }
 
-    /// Change, while the words are still being written down.
-    pub(super) fn change_hey_ghostex_early(&mut self, cx: &mut Context<Self>) {
+    /// Change: the list comes at once, or as soon as the words are written down.
+    pub(super) fn change_hey_ghostex(&mut self, cx: &mut Context<Self>) {
         let Some(talk) = self.hey_ghostex.talk.as_mut() else {
             return;
         };
-        talk.change = true;
-        talk.window.keyboard = true;
-        if matches!(talk.stage, Stage::Talking) {
-            self.finish_hey_ghostex_talk(Instant::now(), cx);
+        match talk.stage {
+            Stage::Going { .. } => {
+                self.undo_hey_ghostex(cx);
+                self.give_hey_ghostex_keyboard(cx);
+            }
+            Stage::Talking | Stage::Finishing { .. } => {
+                talk.change = true;
+                talk.window.keyboard = true;
+                if matches!(talk.stage, Stage::Talking) {
+                    self.finish_hey_ghostex_talk(Instant::now(), cx);
+                }
+            }
+            _ => {}
         }
     }
 
