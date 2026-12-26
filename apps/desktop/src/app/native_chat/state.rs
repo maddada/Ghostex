@@ -933,6 +933,12 @@ impl NativeChatView {
                 initial_option_labels["modelDisplay"] = json!(model_label);
             }
         }
+        // Until the core's first document.
+        let placeholder = if config.page_box.is_some() {
+            ghostex_gx_chat_core::composer::page_box::PLACEHOLDER
+        } else {
+            ghostex_gx_chat_core::composer::policy::DESKTOP_COMPOSER_PLACEHOLDER
+        };
         Self {
             draft_id: format!(
                 "{}-{}",
@@ -946,7 +952,7 @@ impl NativeChatView {
             runtime,
             error,
             snapshot: Arc::new(json!({
-                "composerPlaceholder": ghostex_gx_chat_core::composer::policy::DESKTOP_COMPOSER_PLACEHOLDER,
+                "composerPlaceholder": placeholder,
                 "composerActions": {"summary": true, "note": false, "stash": true, "attach": true, "terminal": true},
                 "optionLabels": initial_option_labels
             })),
