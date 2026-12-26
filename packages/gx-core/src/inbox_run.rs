@@ -268,6 +268,8 @@ pub struct InboxRun {
     /// so what was passed over above does not come along. A row opened, or a start from the top,
     /// ends it.
     back: bool,
+    /// Every item it ever had, by key: one that left and is back is not new.
+    known: BTreeSet<String>,
     /// What was done, newest last.
     done: Vec<InboxRunUndo>,
 }
@@ -300,6 +302,7 @@ impl InboxRun {
             only: None,
             current: None,
             back: false,
+            known: BTreeSet::new(),
             done: Vec::new(),
         };
         run.sync(list);
@@ -373,6 +376,7 @@ impl InboxRun {
                         }
                     }
                     None => came.push(InboxRunEntry {
+                        fresh: self.known.insert(id.clone()) && going,
                         key: id,
                         project: key.clone(),
                         part: InboxPart::of(row),
@@ -380,7 +384,6 @@ impl InboxRun {
                         row: row.clone(),
                         mark: None,
                         gone: false,
-                        fresh: going,
                         leaving: false,
                         returning: false,
                     }),
@@ -390,7 +393,11 @@ impl InboxRun {
         let at = if going { 0 } else { self.entries.len() };
         self.entries.splice(at..at, came);
         self.entries.retain_mut(|entry| {
-            if listed.contains(&entry.key) || entry.returning {
+            // A computer that dropped off for a moment has answered nothing: its items wait here.
+            let away = (self.projects.iter()).any(|project| {
+                project.key == entry.project && list.away.contains(&project.machine)
+            });
+            if listed.contains(&entry.key) || entry.returning || away {
                 return true;
             }
             entry.leaving = false;
