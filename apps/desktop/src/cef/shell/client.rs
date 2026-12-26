@@ -256,6 +256,7 @@ wrap_load_handler! {
             if let (Some(browser), Some(frame)) = (browser, frame)
                 && frame.is_main() != 0
             {
+                forget_typed_in_frame(browser.identifier());
                 if let Some(sound) = &self.page_sound {
                     sound.mute_new_document(browser);
                 }

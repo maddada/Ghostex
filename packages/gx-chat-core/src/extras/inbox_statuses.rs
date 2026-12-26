@@ -476,6 +476,64 @@ fn words_of<'a>(
     (format!("{detail}\n\n{details}").into(), "")
 }
 
+/// A to-do style status that was seen or answered, as a Recent row with its read-only view.
+fn seen_row(note: &Value, answer: &str, at: i64, now_ms: i64) -> Value {
+    let (id, title, kind) = (text(note, "id"), text(note, "title"), text(note, "kind"));
+    let (detail, for_agents) = words_of(kind, text(note, "detail"), text(note, "details"));
+    json!({
+        "key": format!("answered:{}", note_key(id)),
+        "kind": "answered",
+        "askKind": "todo",
+        // Its read-only view says "Seen 5m ago" where an answer's says "Answered".
+        "settledWord": match (answer.is_empty(), kind) {
+            (true, "suggestion") => "Dismissed",
+            (true, _) => "Seen",
+            _ => "Answered",
+        },
+        "title": title,
+        "titleRuns": crate::questions::form_links::word_runs(title),
+        "outcome": answer,
+        "age": crate::transcript::message_time::age_label(now_ms, at),
+        "at": at,
+        "body": crate::transcript::native_markdown::ask_markdown(&detail),
+        "availability": text(note, "availability"),
+        "detailsBody": crate::transcript::native_markdown::ask_markdown(for_agents),
+        "statusAction": action_of(note),
+        "readOnly": super::recent_answers::read_only(&[], ""),
+        "showInChat": Value::Null,
+        // Back under Statuses, unseen (`mark_note_seen`).
+        "markUnread": { "type": "markInboxUnread", "statusId": id },
+    })
+}
+
+/// A note's footer link (`statusAction`), or `null`.
+fn action_of(note: &Value) -> Value {
+    note.get("action")
+        .and_then(Value::as_object)
+        .and_then(|action| {
+            let label = action.get("label").and_then(Value::as_str)?.trim();
+            let url = action.get("url").and_then(Value::as_str)?.trim();
+            (!label.is_empty() && !url.is_empty()).then(|| status_action(label, url))
+        })
+        .unwrap_or(Value::Null)
+}
+
+/// The card of the status `matches` picks, however long ago it was seen, for the chip of a
+/// message that answered it (`reply_cards.rs`): its read-only view, or just the key of its open
+/// card while it is unseen. `None` once the session no longer holds it.
+pub(super) fn reply_card(
+    state: &ChatState,
+    now_ms: i64,
+    matches: impl Fn(&Value) -> bool,
+) -> Option<Value> {
+    // The newest first: a suggestion is found by its title, which can come back.
+    let note = notes(state).into_iter().rev().find(|note| matches(note))?;
+    Some(match super::work_cards::at_ms(text(&note, "seenAt")) {
+        Some(at) => seen_row(&note, text(&note, "answer"), at, now_ms),
+        None => json!({ "key": note_key(text(&note, "id")), "title": text(&note, "title") }),
+    })
+}
+
 /// The to-do style statuses: the unread ones as Statuses rows, in a to-do's shape (its row and
 /// floating card: title, Markdown details, Seen in place of Done, and its Reply), and the ones seen
 /// within Recent's day as Recent rows with their read-only view.
@@ -506,15 +564,7 @@ pub fn note_rows(
             None => whole.clone(),
         };
         let details_body = crate::transcript::native_markdown::ask_markdown(for_agents);
-        let status_action = note
-            .get("action")
-            .and_then(Value::as_object)
-            .and_then(|action| {
-                let label = action.get("label").and_then(Value::as_str)?.trim();
-                let url = action.get("url").and_then(Value::as_str)?.trim();
-                (!label.is_empty() && !url.is_empty()).then(|| status_action(label, url))
-            })
-            .unwrap_or(Value::Null);
+        let status_action = action_of(&note);
         let key = note_key(id);
         let id_lower = id.to_ascii_lowercase();
         let sent_at_raw = text(&note, "sentAt");
@@ -545,33 +595,7 @@ pub fn note_rows(
                 .filter(|answer| !answer.is_empty())
                 .or(marked_here.filter(|mark| *mark != "Seen"))
                 .unwrap_or_default();
-            seen.push((
-                at,
-                json!({
-                    "key": format!("answered:{key}"),
-                    "kind": "answered",
-                    "askKind": "todo",
-                    // Its read-only view says "Seen 5m ago" where an answer's says "Answered".
-                    "settledWord": match (answer.is_empty(), text(&note, "kind")) {
-                        (true, "suggestion") => "Dismissed",
-                        (true, _) => "Seen",
-                        _ => "Answered",
-                    },
-                    "title": title,
-                    "titleRuns": crate::questions::form_links::word_runs(title),
-                    "outcome": answer,
-                    "age": crate::transcript::message_time::age_label(now_ms, at),
-                    "at": at,
-                    "body": whole,
-                    "availability": availability,
-                    "detailsBody": details_body,
-                    "statusAction": status_action,
-                    "readOnly": super::recent_answers::read_only(&[], ""),
-                    "showInChat": Value::Null,
-                    // Back under Statuses, unseen (`mark_note_seen`).
-                    "markUnread": { "type": "markInboxUnread", "statusId": id },
-                }),
-            ));
+            seen.push((at, seen_row(&note, answer, at, now_ms)));
             continue;
         }
         let seen_command = json!({

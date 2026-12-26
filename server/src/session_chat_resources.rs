@@ -22,8 +22,13 @@ use ghostex_gx_chat_core::questions::resource_index::{merge, ResourceEntry, Thre
 use rusqlite::OptionalExtension;
 use serde_json::Value;
 
-use crate::domain::DomainRepository;
+use crate::domain::{
+    repository::kept_session::{json_setting, read_any_session},
+    DomainRepository,
+};
 use crate::server::AppState;
+use crate::session_chat_open_questions::ANSWERS_SENT_KEY;
+use crate::storage::kept_rows::{kept, FollowedTable, KeptTable, Rows, Store};
 
 /// How many entries a session's index keeps at most; the oldest are dropped first.
 const ENTRY_LIMIT: usize = 2_000;
@@ -686,6 +691,103 @@ fn thread_pages(db: &rusqlite::Connection, project_id: &str, session_id: &str) -
     .unwrap_or_default()
 }
 
+/// The stored pages of every session that has an index; `None` for one without pages. Few sessions
+/// have any (116 of 1,689 threads on a long-used computer), so the whole list is about a megabyte.
+struct KeptPages(HashMap<(String, String), Option<Arc<str>>>);
+
+#[derive(PartialEq)]
+struct StoredPages {
+    session: (String, String),
+    pages: Option<Arc<str>>,
+}
+
+impl KeptTable for KeptPages {
+    type Row = StoredPages;
+    const TABLE: FollowedTable = FollowedTable::SessionChatResources;
+    const NAME: &'static str = "session_chat_resources";
+    const COLUMNS: &'static str =
+        "projectId, sessionId, CASE WHEN pagesJson <> '[]' THEN pagesJson END AS pages";
+
+    fn store() -> &'static Store<Self> {
+        static STORE: Store<KeptPages> = Store::new();
+        &STORE
+    }
+
+    fn read(row: &rusqlite::Row<'_>) -> rusqlite::Result<StoredPages> {
+        Ok(StoredPages {
+            session: (row.get("projectId")?, row.get("sessionId")?),
+            pages: row.get::<_, Option<String>>("pages")?.map(Arc::from),
+        })
+    }
+
+    fn shape(rows: &Rows<StoredPages>, _before: Option<&Self>) -> Self {
+        Self(
+            rows.values()
+                .map(|row| (row.session.clone(), row.pages.clone()))
+                .collect(),
+        )
+    }
+}
+
+fn read_pages(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+) -> rusqlite::Result<Option<String>> {
+    db.prepare_cached(
+        "SELECT pagesJson FROM session_chat_resources WHERE projectId = ?1 AND sessionId = ?2 AND pagesJson <> '[]'",
+    )?
+    .query_row([project_id, session_id], |row| row.get(0))
+    .optional()
+}
+
+fn read_forwarded_pages(
+    db: &rusqlite::Connection,
+    thread: &str,
+) -> rusqlite::Result<HashSet<String>> {
+    let stored: Option<String> = db
+        .prepare_cached("SELECT value FROM metadata WHERE key = ?1")?
+        .query_row(
+            [crate::visual_pages::forwarded_thread_pages_key(thread)],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(stored
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .map(lower_case_ids)
+        .unwrap_or_default())
+}
+
+fn read_answers_sent(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+) -> rusqlite::Result<Option<Value>> {
+    let stored: Option<Option<String>> = db
+        .prepare_cached(
+            "SELECT CASE WHEN json_valid(runtimeSettingsJson)
+                         THEN json_extract(runtimeSettingsJson, ?3) END
+             FROM sessions WHERE projectId = ?1 AND sessionId = ?2",
+        )?
+        .query_row(
+            rusqlite::params![project_id, session_id, format!("$.{ANSWERS_SENT_KEY}")],
+            |row| Ok(row.get(0).ok().flatten()),
+        )
+        .optional()?;
+    Ok(stored
+        .flatten()
+        .and_then(|text| serde_json::from_str(&text).ok()))
+}
+
+/// A list of ids in lower case, empty when it is not a list of texts.
+fn lower_case_ids(ids: Value) -> HashSet<String> {
+    serde_json::from_value::<Vec<String>>(ids)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|id| id.to_ascii_lowercase())
+        .collect()
+}
+
 fn thread_pages_with_overlay(
     db: &rusqlite::Connection,
     root_dir: &std::path::Path,
@@ -697,73 +799,50 @@ fn thread_pages_with_overlay(
     // Keep even threads with no pages as dependencies. Fetch the session
     // and forwarding record only for threads whose page lists are nonempty.
     let mut pages = Vec::new();
-    {
-        let mut statement = db.prepare_cached(
-            "SELECT t.projectId AS threadProject, t.sessionId AS threadSession,
-                    r.pagesJson, f.value AS forwarded,
-                    CASE WHEN json_valid(s.runtimeSettingsJson)
-                         THEN json_extract(s.runtimeSettingsJson, ?4) END AS answersSent,
-                    s.*
-             FROM coordinator_threads t
-             LEFT JOIN session_chat_resources r
-               ON r.projectId=t.projectId AND r.sessionId=t.sessionId AND r.pagesJson <> '[]'
-             LEFT JOIN sessions s
-               ON r.projectId=s.projectId AND r.sessionId=s.sessionId
-             LEFT JOIN metadata f ON f.key = ?3 || r.projectId || ':' || r.sessionId
-             WHERE t.coordinatorProjectId=?1 AND t.coordinatorSessionId=?2
-             ORDER BY t.createdAt",
-        )?;
-        let mut rows = statement.query(rusqlite::params![
+    let coordinator = (project_id.to_string(), session_id.to_string());
+    let kept = kept::<KeptPages>(db);
+    for (project_id, session_id) in crate::coordinators::list_thread_keys_for(db, &coordinator)? {
+        let key = (project_id, session_id);
+        let stored = match &kept {
+            Some(kept) => kept.0.get(&key).cloned().flatten(),
+            None => read_pages(db, &key.0, &key.1)?.map(Arc::from),
+        };
+        sources.insert(key.clone());
+        let (project_id, session_id) = key;
+        let Some(mut entries) =
+            stored.and_then(|text| serde_json::from_str::<Vec<ResourceEntry>>(&text).ok())
+        else {
+            continue;
+        };
+        let forwarded = read_forwarded_pages(db, &format!("{project_id}:{session_id}"))?;
+        entries.retain(|entry| !is_forwarded_unpasted(entry, &forwarded));
+        if entries.is_empty() {
+            continue;
+        }
+        let session = read_any_session(db, &project_id, &session_id)?;
+        let title = session
+            .as_deref()
+            .map(crate::coordinators::session_title_of)
+            .filter(|title| !title.trim().is_empty())
+            .unwrap_or_else(|| "Worker".to_string());
+        let sent = match &session {
+            Some(session) => json_setting(&session["runtimeSettings"], ANSWERS_SENT_KEY),
+            // A row this version cannot read as a chat (a newer one wrote it) still counts here.
+            None => read_answers_sent(db, &project_id, &session_id)?,
+        }
+        .map(lower_case_ids)
+        .unwrap_or_default();
+        let reference = ThreadRef {
+            title,
             project_id,
             session_id,
-            crate::visual_pages::forwarded_thread_pages_key(""),
-            format!("$.{}", crate::session_chat_open_questions::ANSWERS_SENT_KEY),
-        ])?;
-        while let Some(row) = rows.next()? {
-            let project_id: String = row.get("threadProject")?;
-            let session_id: String = row.get("threadSession")?;
-            sources.insert((project_id.clone(), session_id.clone()));
-            let Some(text) = row.get::<_, Option<String>>("pagesJson")? else {
-                continue;
-            };
-            let Ok(mut entries) = serde_json::from_str::<Vec<ResourceEntry>>(&text) else {
-                continue;
-            };
-            let ids = |name: &str| -> HashSet<String> {
-                row.get::<_, String>(name)
-                    .ok()
-                    .and_then(|text| serde_json::from_str::<Vec<String>>(&text).ok())
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|id| id.to_ascii_lowercase())
-                    .collect()
-            };
-            let forwarded = ids("forwarded");
-            entries.retain(|entry| !is_forwarded_unpasted(entry, &forwarded));
-            if entries.is_empty() {
-                continue;
-            }
-            let title = crate::domain::session_row_from_sql(row)
-                .ok()
-                .and_then(|session| crate::domain::session_from_row("", session).ok())
-                .map(|session| crate::coordinators::session_title_of(&session))
-                .filter(|title| !title.trim().is_empty())
-                .unwrap_or_else(|| "Worker".to_string());
-            let reference = ThreadRef {
-                title,
-                project_id,
-                session_id,
-            };
-            let sent = ids("answersSent");
-            for mut entry in entries {
-                apply_immediate_page_settlement(&mut entry, overlay, &sent);
-                entry.thread = Some(reference.clone());
-                pages.push(entry);
-            }
+        };
+        for mut entry in entries {
+            apply_immediate_page_settlement(&mut entry, overlay, &sent);
+            entry.thread = Some(reference.clone());
+            pages.push(entry);
         }
     }
-    // Looking up withdrawal and replacement information can read files.
-    // Release the SQLite cursor before doing that work.
     repair_linked_pages(root_dir, &mut pages);
     Ok(pages
         .into_iter()
@@ -1006,33 +1085,37 @@ pub(crate) fn wait_for_index_for_test(project_id: &str, session_id: &str) {
 /// coordinator every ten seconds. It read each thread's whole record and asked for its index row
 /// one by one (1,972 threads on the profiled Mac), and started a read for every thread whose
 /// session is gone, which `index_only` drops without writing the index, so those were started
-/// again every sweep. One query now lists the threads with no index whose session still exists.
+/// again every sweep.
+/// CDXC:SessionChat 2026-12-27 WHY: the one query that replaced it still read the wide row of every
+/// thread for its key, 300 MB a minute with 40 working agents (issue #2587), to find nothing nearly
+/// always. Both lists now come from memory, and only a thread without an index is looked up.
 pub(crate) fn backfill_threads(
     state: &AppState,
     db: &rusqlite::Connection,
     project_id: &str,
     session_id: &str,
 ) {
-    let Ok(mut statement) = db.prepare_cached(
-        "SELECT t.projectId, t.sessionId FROM coordinator_threads t \
-         WHERE t.coordinatorProjectId = ?1 AND t.coordinatorSessionId = ?2 \
-         AND NOT EXISTS (SELECT 1 FROM session_chat_resources r WHERE r.projectId = t.projectId AND r.sessionId = t.sessionId) \
-         AND EXISTS (SELECT 1 FROM sessions s WHERE s.projectId = t.projectId AND s.sessionId = t.sessionId) \
-         ORDER BY t.createdAt",
-    ) else {
+    let coordinator = (project_id.to_string(), session_id.to_string());
+    let Ok(threads) = crate::coordinators::list_thread_keys_for(db, &coordinator) else {
         return;
     };
-    let Ok(threads) = statement
-        .query_map(rusqlite::params![project_id, session_id], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })
-        .and_then(|rows| rows.collect::<Result<Vec<_>, _>>())
-    else {
-        return;
-    };
+    let indexed = kept::<KeptPages>(db);
     for (thread_project_id, thread_session_id) in threads {
-        start_index(state, &thread_project_id, &thread_session_id);
+        let key = (thread_project_id, thread_session_id);
+        let has_index = match &indexed {
+            Some(indexed) => indexed.0.contains_key(&key),
+            None => has_row(db, &key.0, &key.1),
+        };
+        if !has_index && session_exists(db, &key.0, &key.1) {
+            start_index(state, &key.0, &key.1);
+        }
     }
+}
+
+fn session_exists(db: &rusqlite::Connection, project_id: &str, session_id: &str) -> bool {
+    db.prepare_cached("SELECT 1 FROM sessions WHERE projectId = ?1 AND sessionId = ?2")
+        .and_then(|mut statement| statement.exists([project_id, session_id]))
+        .unwrap_or(false)
 }
 
 #[cfg(test)]

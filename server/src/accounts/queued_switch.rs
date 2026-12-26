@@ -20,11 +20,13 @@ use std::collections::HashSet;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
-use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
 
 use super::{endpoint, launch, model::*};
-use crate::domain::{DomainRepository, DomainStateError};
+use crate::domain::{
+    repository::kept_session::{json_setting, read_frame_session},
+    DomainRepository, DomainStateError,
+};
 use crate::server::AppState;
 use crate::storage::open_gxserver_database;
 
@@ -40,18 +42,8 @@ const POLL: Duration = Duration::from_secs(2);
 const STILL_WORKING: &str = "Stop the current turn before switching accounts.";
 
 /// The session's waiting switch for the chat state, or `None`.
-pub(crate) fn read(db: &Connection, project: &str, session: &str) -> Option<Value> {
-    let text: Option<String> = db
-        .query_row(
-            "SELECT json_extract(runtimeSettingsJson, '$.accountSwitchQueued') FROM sessions WHERE projectId = ?1 AND sessionId = ?2",
-            params![project, session],
-            |row| row.get(0),
-        )
-        .optional()
-        .ok()
-        .flatten()
-        .flatten();
-    text.and_then(|text| serde_json::from_str(&text).ok())
+pub(crate) fn read(runtime: &Value) -> Option<Value> {
+    json_setting(runtime, KEY)
 }
 
 fn runtime_of(session: &Value) -> Map<String, Value> {
@@ -235,7 +227,8 @@ pub(crate) fn spawn_waiter(state: &AppState, project_id: &str, session_id: &str)
                 let _gate = owned.accounts.mutation_gate();
                 let pending = open_gxserver_database(&owned.paths)
                     .ok()
-                    .and_then(|db| read(&db, &project, &session))
+                    .and_then(|db| read_frame_session(&db, &project, &session, None))
+                    .and_then(|session| read(&session["runtimeSettings"]))
                     .is_some_and(|q| q.get("accountId").is_some() && q.get("failed").is_none());
                 if !pending {
                     if let Ok(mut running) = running_waiters().lock() {

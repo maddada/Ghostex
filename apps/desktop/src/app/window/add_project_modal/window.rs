@@ -292,6 +292,7 @@ pub(crate) struct GpuiAddProjectModalWindow {
     pub(super) sheet: Option<Sheet>,
     /// The sidebar's Suggested is open: the folder area shows the suggested repositories.
     pub(super) suggested_mode: bool,
+    /// Opens the computer dropdown on the next draw (the preview binary's open state).
     pub(super) machine_menu_open: bool,
     pub(super) history_back: Vec<HistoryEntry>,
     pub(super) history_forward: Vec<HistoryEntry>,
@@ -364,7 +365,6 @@ pub(crate) struct GpuiAddProjectModalWindow {
     pub(super) sidebar_scroll: ScrollHandle,
     pub(super) open_column_scroll: ScrollHandle,
     pub(super) sheet_scroll: ScrollHandle,
-    pub(super) machine_button_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub(super) focus_handle: FocusHandle,
     pub(super) clone_job_poll_interval: Duration,
     pub(super) background_clone: bool,
@@ -579,7 +579,6 @@ impl GpuiAddProjectModalWindow {
             sidebar_scroll: ScrollHandle::new(),
             open_column_scroll: ScrollHandle::new(),
             sheet_scroll: ScrollHandle::new(),
-            machine_button_bounds: Rc::new(Cell::new(None)),
             focus_handle: cx.focus_handle(),
             clone_job_poll_interval: config.clone_job_poll_interval,
             background_clone: config.background_clone,

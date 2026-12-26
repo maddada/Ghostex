@@ -30,7 +30,12 @@ use serde_json::{json, Map, Value};
 use uuid::Uuid;
 
 use crate::{
-    domain::{DomainRepository, DomainStateError},
+    domain::{
+        repository::kept_session::{
+            before_read_transaction, flag_setting, json_setting, read_frame_session,
+        },
+        DomainRepository, DomainStateError,
+    },
     paths::GxserverPaths,
     storage::open_gxserver_database,
 };
@@ -185,7 +190,7 @@ pub struct SessionChatQueueSnapshot {
     /// The retry after a connection or server error (accounts/api_errors.rs `chat_state`).
     pub api_retry: Option<Value>,
     pub async_questions_since: Option<i64>,
-    /// When the session was forked from another (`session_chat_open_questions::read_forked_at`).
+    /// When the session was forked from another (`session_chat_open_questions::forked_at`).
     pub forked_at: Option<i64>,
     /// When gxserver restarted this session's agent after its Native host died mid-turn, oldest
     /// first (`session_chat_agent_restarts::read_agent_restarted_at`).
@@ -213,7 +218,7 @@ pub struct SessionChatQueueSnapshot {
     pub switch_to_native_wait: Option<&'static str>,
     /// The question forms and pages the user removed without answering (`session_chat_open_questions::read_removed_ids`).
     pub removed_question_ids: Vec<String>,
-    /// The pages their agent retired (`visual_pages::read_retired_page_ids`).
+    /// The pages their agent retired (`visual_pages::retired_page_ids`).
     pub retired_page_ids: Vec<String>,
     /// The pages starred in this chat (`session_chat_open_questions::read_starred_page_ids`).
     pub starred_page_ids: Vec<String>,
@@ -1597,6 +1602,7 @@ pub(crate) fn read_snapshot(
 ) -> Result<SessionChatQueueSnapshot, DomainStateError> {
     // Capture BEFORE reading DB rows (linearizable version barrier against concurrent mutations).
     let inbox_version = current_inbox_version(project_id, session_id);
+    let begun = before_read_transaction(db);
     with_read_tx(db, |db| {
         let pending_model_selection =
             crate::session_chat_model_selection::read_pending(db, project_id, session_id);
@@ -1614,7 +1620,7 @@ pub(crate) fn read_snapshot(
             )
             .map_err(sql_error)?;
         let mut statement = db
-            .prepare(
+            .prepare_cached(
                 r#"
                 SELECT promptId, text, state, errorMessage, createdAt, updatedAt, startupSend,
                   imagePaths, version, paused, compactReason
@@ -1670,48 +1676,52 @@ pub(crate) fn read_snapshot(
             }
         }
         let draft = crate::session_chat_draft_versions::read(db, project_id, session_id)?;
-        let lists = crate::session_chat_open_questions::frame_lists(db, project_id, session_id);
+        let session = read_frame_session(db, project_id, session_id, begun);
+        let runtime = session
+            .as_deref()
+            .map_or(&Value::Null, |session| &session["runtimeSettings"]);
+        let lists = crate::session_chat_open_questions::frame_lists(runtime);
         Ok(SessionChatQueueSnapshot {
-            retired_async_question_ids:
-                crate::session_chat_async_questions::read_retired_question_ids(
-                    db, project_id, session_id,
-                ),
-            async_questions_since: crate::session_chat_async_questions::read_async_questions_since(
-                db, project_id, session_id,
-            ),
-            forked_at: crate::session_chat_open_questions::read_forked_at(
-                db, project_id, session_id,
-            ),
+            retired_async_question_ids: session
+                .as_deref()
+                .map(crate::session_chat_async_questions::retired_question_ids)
+                .unwrap_or_default(),
+            async_questions_since: session
+                .as_deref()
+                .and_then(crate::session_chat_async_questions::async_questions_since),
+            forked_at: session
+                .as_deref()
+                .and_then(crate::session_chat_open_questions::forked_at),
             agent_restarted_at: crate::session_chat_agent_restarts::read_agent_restarted_at(
                 db, project_id, session_id,
             ),
             secret_lines: crate::secret_requests::read_secret_lines(db, project_id, session_id),
             later_question_ids: lists.later,
             later_question_until: lists.until,
-            unavailable_modes: crate::session_chat_mode_availability::read_unavailable_modes(
-                db, project_id, session_id,
-            ),
+            unavailable_modes: session
+                .as_deref()
+                .map(crate::session_chat_mode_availability::unavailable_modes)
+                .unwrap_or_default(),
             claude_chrome: Default::default(),
-            connectors_reload: crate::connectors::read_connectors_reload(
-                db, project_id, session_id,
-            ),
-            non_cli_mode: read_non_cli_mode(db, project_id, session_id),
+            connectors_reload: session
+                .as_deref()
+                .map(crate::connectors::connectors_reload_state)
+                .unwrap_or_default(),
+            non_cli_mode: non_cli_mode(runtime),
             switch_to_native_queued: crate::acp::pending_switch::is_pending(project_id, session_id),
             switch_to_native_wait: crate::acp::pending_switch::wait(project_id, session_id)
                 .map(crate::acp::channel::SwitchWait::as_str),
             removed_question_ids: lists.removed,
-            retired_page_ids: crate::visual_pages::read_retired_page_ids(
-                db, project_id, session_id,
-            ),
+            retired_page_ids: crate::visual_pages::retired_page_ids(runtime),
             starred_page_ids: lists.starred,
             reminded_question_ids: lists.reminded,
             opened_page_ids: lists.opened,
             read_ping_keys: lists.pings,
             resource_index: Default::default(),
             resource_digest: 0,
-            account_switch: crate::accounts::switch_progress::read(db, project_id, session_id),
-            account_switch_queued: crate::accounts::queued_switch::read(db, project_id, session_id),
-            api_retry: read_api_retry(db, project_id, session_id),
+            account_switch: crate::accounts::switch_progress::read(runtime),
+            account_switch_queued: crate::accounts::queued_switch::read(runtime),
+            api_retry: api_retry(runtime),
             queue,
             queue_version: u64::try_from(queue_version).ok(),
             inbox_version: Some(inbox_version),
@@ -1722,40 +1732,17 @@ pub(crate) fn read_snapshot(
     })
 }
 
-fn read_non_cli_mode(db: &Connection, project_id: &str, session_id: &str) -> bool {
-    let (non_cli, acp): (Option<i64>, Option<i64>) = db
-        .query_row(
-            "SELECT json_extract(runtimeSettingsJson, '$.nonCliMode'), json_extract(runtimeSettingsJson, '$.acpMode') FROM sessions WHERE projectId = ?1 AND sessionId = ?2",
-            params![project_id, session_id],
-            |row| Ok((row.get(0).ok().flatten(), row.get(1).ok().flatten())),
-        )
-        .optional()
-        .ok()
-        .flatten()
-        .unwrap_or((None, None));
-    match non_cli {
-        Some(value) => value != 0,
-        None => acp.is_some_and(|value| value != 0),
-    }
+fn non_cli_mode(runtime: &Value) -> bool {
+    flag_setting(runtime, "nonCliMode")
+        .or_else(|| flag_setting(runtime, "acpMode"))
+        .is_some_and(|value| value != 0)
 }
 
-fn read_api_retry(db: &Connection, project_id: &str, session_id: &str) -> Option<Value> {
-    let (recovery, suppressed): (Option<String>, Option<i64>) = db
-        .query_row(
-            "SELECT json_extract(runtimeSettingsJson, '$.accountRecovery'), json_extract(runtimeSettingsJson, '$.accountRecoverySuppressed') FROM sessions WHERE projectId = ?1 AND sessionId = ?2",
-            params![project_id, session_id],
-            |row| Ok((row.get(0).ok().flatten(), row.get(1).ok().flatten())),
-        )
-        .optional()
-        .ok()
-        .flatten()?;
-    let runtime = json!({
-        "accountRecovery": recovery
-            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-            .unwrap_or(Value::Null),
-        "accountRecoverySuppressed": suppressed == Some(1),
-    });
-    crate::accounts::api_errors::chat_state(&runtime)
+fn api_retry(runtime: &Value) -> Option<Value> {
+    crate::accounts::api_errors::chat_state(&json!({
+        "accountRecovery": json_setting(runtime, "accountRecovery"),
+        "accountRecoverySuppressed": flag_setting(runtime, "accountRecoverySuppressed") == Some(1),
+    }))
 }
 
 fn append_prompt(
