@@ -127,6 +127,7 @@
 - **The other ways to send open on a right-click only.** Pointing at Send no longer opens the list over your text. It shows a tooltip, Right click for more options, while there are any. The list stays open until you pick, press Escape or click elsewhere, and the arrow keys work in it.
 - **Bold text next to Chinese and Japanese punctuation shows as bold.** Text like `**注意：**请先保存` kept its asterisks in chats and Live pages.
 - **Large files from the iPhone survive a dropped connection.** A file over 10 MB to a Mac or Linux computer arrives whole or not at all. If the connection is back within about a minute, sending goes on where it stopped, and it also goes on when you come back from another app within about two hours. Slow lines no longer end it after ten minutes. Smaller files go as before.
+- **A new session no longer gets the same short ID as a session in another project on that computer.** When two shared one, closing a session on your phone could end the wrong one.
 
 ## 14.2.0 - 2026-12-25
 

@@ -389,28 +389,28 @@ fn move_in_place(state: &AppState, plan: &Plan) -> Result<(Value, bool), DomainS
         let mut new_ids: Vec<String> = Vec::new();
         let last_id =
             came_from(&plan.session, &target_id, true).map(|from| text(from, "sessionId"));
-        let mut fresh_id = |old: &str| -> String {
+        let mut fresh_id = |old: &str| -> Result<String, DomainStateError> {
             let chat = (plan.project_id.as_str(), old);
             let last = last_id.as_deref().filter(|_| old == plan.session_id);
             let earlier = super::moved_refs::earlier_id(&db, chat, &target_id, last);
             if let Some(id) = earlier.filter(|id| !new_ids.contains(id)) {
                 new_ids.push(id.clone());
-                return id;
+                return Ok(id);
             }
             let mut id = old.to_string();
             while session_id_taken(&db, &target_id, &id) || new_ids.contains(&id) {
-                id = crate::ids::create_session_id();
+                id = repository.create_unique_session_id(&target_id)?;
             }
             new_ids.push(id.clone());
-            id
+            Ok(id)
         };
-        let moves: Vec<(String, String)> = std::iter::once(plan.session_id.clone())
+        let moves = std::iter::once(plan.session_id.clone())
             .chain(plan.side_chats.iter().cloned())
             .map(|old| {
-                let new = fresh_id(&old);
-                (old, new)
+                let new = fresh_id(&old)?;
+                Ok((old, new))
             })
-            .collect();
+            .collect::<Result<Vec<(String, String)>, DomainStateError>>()?;
         rekey_rows(
             &db,
             &state.metadata.server_id,
