@@ -11,11 +11,12 @@ use std::collections::HashMap;
 use gpui::{Context, Entity};
 
 use super::published_page::DocsPageSource;
+use crate::app::core::*;
+use crate::app::element::cef_surface::*;
 use crate::app::window::visual_page_modal::kept_draft::{
     PageCopy, READ_EVERY, kept_key, read_page, send_kept,
 };
 use crate::app::window::visual_page_modal::page_id;
-use crate::*;
 
 /// The key of the copy kept for `source`'s page.
 pub(crate) fn page_key(source: &DocsPageSource) -> Option<String> {

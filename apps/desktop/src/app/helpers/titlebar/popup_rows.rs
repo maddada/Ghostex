@@ -14,10 +14,14 @@ use gpui_component::{
     v_flex,
 };
 
-use super::*;
+use crate::app::actions::*;
+use crate::app::consts::*;
 use crate::app::helpers::menu_letters::{menu_key_cell, menu_row_key};
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::titlebar_actions::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::model::titlebar_panels::*;
 use crate::app::screenshot_mode::masked_string;
-use crate::*;
 
 pub(crate) fn titlebar_popup_standard_menu_row(
     icon_path: &'static str,

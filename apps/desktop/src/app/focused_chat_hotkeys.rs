@@ -1,6 +1,9 @@
 //! Focus Chat Box, Copy Last Code Block, Copy Last Reply, Toggle Summary Mode, Maximize Chat Box,
 //! Files & Links, Dictate and Read Last Reply Aloud, answered for the chat of the focused session. The per-chat work is in `native_chat/chat_hotkeys.rs`.
-use crate::*;
+use crate::app::core::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::app_modal_kind::*;
+use crate::prelude::*;
 
 impl GhostexGpuiApp {
     /// The chat on screen that has the focus: the focused pane's while it shows its chat, or the

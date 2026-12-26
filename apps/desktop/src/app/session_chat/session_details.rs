@@ -7,8 +7,10 @@
 //! CDXC:SessionDetails 2026-10-25 DECISION:
 //! User (Q3): the button lives "only in the app header": one button for the window, which in a split opens the panel of the chat last clicked (the focused session's). Whether the panel is open is each chat's own and remembered across restarts (`SessionDetailsChoices`, which supersedes Q6's app-wide switch).
 
+use crate::app::core::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::app_modal_kind::*;
 use crate::app::native_chat::session_details::{DISMISS_SETTLE, SessionDetailsChoices};
-use crate::*;
 use serde_json::Value;
 use std::cell::Cell;
 use std::path::PathBuf;

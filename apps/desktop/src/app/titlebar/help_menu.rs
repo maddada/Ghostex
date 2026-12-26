@@ -12,10 +12,15 @@ use gpui::px;
 use gpui_component::menu::PopupMenu;
 
 use super::popup_menu_builders::titlebar_popup_menu_with_scroll_behavior;
+use crate::app::actions::*;
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::window::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::popup_rows::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::window::titlebar_panels::*;
+use crate::prelude::*;
+use crate::shared_settings;
 
 /// CDXC:Onboarding 2026-09-21 DECISION:
 /// User: Ask Ghostex goes back to opening as an overlay "just like before" the 2026-09-20 revamp made it a view tab; that tab page is gone and must not come back.

@@ -16,7 +16,8 @@ use gpui::{
 };
 
 use crate::GhostexGpuiApp;
-use crate::app::helpers::*;
+use crate::app::helpers::floating_glass::*;
+use crate::app::helpers::window_glass::*;
 use crate::app::native_sidebar::chief_row_view::MAIN_HUB_TOOLTIP_WIDTH;
 
 /// The gap between the sidebar's edge and the card.

@@ -31,7 +31,9 @@
 //! dispatch and the response dispatch), apps/desktop/src/app/remote_conn/sidebar_rpc.rs (the one
 //! function both callers go through).
 
-use crate::app::helpers::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::sidebar_bridge::request_allowlist::*;
+use crate::app::helpers::remote::sidebar_bridge::request_params::*;
 
 /// The longest a note may be on the way to the daemon, which enforces the same limit itself
 /// (`SESSION_AGENT_NOTE_MAX_CHARS`). An empty note is a deletion and is deliberately allowed.

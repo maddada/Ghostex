@@ -18,10 +18,12 @@ use std::time::Instant;
 // just the macOS-only shims that first introduced the import.
 
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::keep_awake::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::model::runtime_state::*;
 use crate::app::os_integration::keep_awake_always;
-use crate::*;
+use crate::shared_settings;
 
 impl GhostexGpuiApp {
     pub(crate) fn sync_gpui_keep_awake_automation_from_settings(

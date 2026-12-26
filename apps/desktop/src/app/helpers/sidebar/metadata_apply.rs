@@ -13,7 +13,12 @@ use std::time::Duration;
 
 use anyhow::Result;
 
-use crate::app::helpers::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::websocket_presentation::*;
+use crate::app::helpers::sidebar::command_id_helpers::*;
+use crate::app::helpers::sidebar::metadata_write_builders::*;
+use crate::app::helpers::sidebar::sidebar_defaults_types::*;
 
 pub(crate) fn gpui_apply_sidebar_agent_metadata_write(
     write: GpuiSidebarAgentMetadataWrite,

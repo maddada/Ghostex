@@ -1,5 +1,10 @@
+use crate::app::core::*;
 use crate::app::model::ShellKeyboardOwner;
-use crate::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::titlebar_mode::*;
+use crate::prelude::*;
+use crate::support_logs;
 
 impl GhostexGpuiApp {
     /// CDXC:FocusRouting 2026-12-03 WHY:

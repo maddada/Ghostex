@@ -11,8 +11,13 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 
 use crate::app::broadcast_cover::{broadcast_cover_on, url_is_this_computer};
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::element::cef_surface::*;
+use crate::app::model::browser_parked_runtime::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::window::agent_update_password_modal::*;
+use crate::app::window::hey_ghostex_setup_modal::*;
+use crate::prelude::*;
 
 const SCRIPT: &str = include_str!("broadcast_page_mask.js");
 const STOP: &str = "window.__gxBroadcastMask&&window.__gxBroadcastMask.stop();";

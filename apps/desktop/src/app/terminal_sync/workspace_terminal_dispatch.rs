@@ -2,8 +2,12 @@
 // lines, itself moved verbatim out of main.rs) into descriptively named
 // modules; pure move, no logic changes. Cluster: workspace terminal event dispatch (bell, title change, escape, first-prompt-title cancel, attention acknowledge) and the native-view prompt-editor shortcut.
 
-use crate::app::model::*;
-use crate::*;
+use crate::app::consts::*;
+use crate::app::core::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::window::hey_ghostex_setup_modal::*;
+use crate::prelude::*;
 
 impl GhostexGpuiApp {
     /// Terminal BEL follows macOS ownership: the bell of a mapped Agents terminal becomes gxserver
