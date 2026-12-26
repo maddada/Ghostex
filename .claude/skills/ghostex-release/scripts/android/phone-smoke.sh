@@ -14,14 +14,18 @@ GX_SMOKE_DIR="${GX_SMOKE_DIR:-$HOME/.local/share/agent-work/Ghostex/smoke/phone-
 APK_DIR="$GX_ANDROID_ROOT/apk"
 PKG_FILE="$GX_ANDROID_ROOT/apk/package-name"
 mkdir -p "$GX_SMOKE_DIR" "$APK_DIR"
+# The smoke runs this script from a copy outside a checkout: then the computer's own test-slot is used.
+test_slot="$(git -C "$(dirname "$0")" rev-parse --show-toplevel 2>/dev/null || true)/tooling/test-slot"
+[ -x "$test_slot" ] || test_slot="$HOME/.local/share/agent-work/Ghostex/test-slot"
 
 booted() { [ "$(adb -s "$ANDROID_SERIAL" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; }
 
 up() {
   if adb devices | grep -q "^$ANDROID_SERIAL\s*device" && booted; then echo "already up: $ANDROID_SERIAL"; return; fi
+  [ -x "$test_slot" ] || { echo "No test-slot at $test_slot: copy tooling/test-slot and tooling/agent-run.sh there" >&2; exit 1; }
   adb start-server >/dev/null
   # test-slot waits until another emulator fits, then execs this one, so $! is the emulator's own pid.
-  nohup "$(git -C "$(dirname "$0")" rev-parse --show-toplevel)/tooling/test-slot" emulator emulator -avd "$GX_AVD_NAME" -port "$GX_EMU_PORT" -no-window -no-audio -gpu swiftshader_indirect \
+  nohup "$test_slot" emulator emulator -avd "$GX_AVD_NAME" -port "$GX_EMU_PORT" -no-window -no-audio -gpu swiftshader_indirect \
     -no-boot-anim -no-snapshot-save -camera-back none -camera-front none -accel on \
     > "$GX_ANDROID_ROOT/emulator.log" 2>&1 &
   echo $! > "$GX_ANDROID_ROOT/emulator.pid"

@@ -134,14 +134,18 @@ pruneStaleProfiles();
 const binary = chromeBinary();
 const isHeadlessShell = basename(binary).toLowerCase().includes('headless');
 const profileDir = mkdtempSync(join(tmpdir(), 'gpui-web-shot-'));
-// On Linux Chrome draws with the CPU, so it takes a test slot (this waits, before the watchdog starts) and runs at low priority. agent-run.sh execs it: this child is Chrome itself.
+// On Linux Chrome draws with the CPU, so it takes a test slot (this waits, before the watchdog starts) and runs at low priority within the slot's limits, which `take` prints. agent-run.sh execs it: this child is Chrome itself.
+let limits = [];
 if (process.platform === 'linux') {
-  spawnSync(join(import.meta.dirname, '../../tooling/test-slot'), ['take', 'browser', '--pid', String(process.pid)], {
-    stdio: ['ignore', 'ignore', 'inherit'],
+  const slot = spawnSync(join(import.meta.dirname, '../../tooling/test-slot'), ['take', 'browser', '--pid', String(process.pid)], {
+    stdio: ['ignore', 'pipe', 'inherit'],
+    encoding: 'utf8',
   });
+  if (slot.status !== 0) throw new Error(`No test slot for Chrome: ${slot.error?.message ?? `test-slot ended with ${slot.status ?? slot.signal}`}`);
+  limits = slot.stdout.split(/\s+/).filter(Boolean);
 }
 const [program, ...programArgs] =
-  process.platform === 'linux' ? [join(import.meta.dirname, '../../tooling/agent-run.sh'), binary] : [binary];
+  process.platform === 'linux' ? [join(import.meta.dirname, '../../tooling/agent-run.sh'), ...limits, binary] : [binary];
 const chrome = spawn(
   program,
   [

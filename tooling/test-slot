@@ -4,11 +4,11 @@
   test-slot app|emulator|browser <command> [args...]    waits for a slot, then runs the command at low priority, with the
                                                         limits below. Same pid, output and exit code as the bare command
   test-slot take app|emulator|browser --pid <pid>       waits, then the slot belongs to that running process (a script that
-                                                        starts the test itself: --pid $$)
+                                                        starts the test itself: --pid $$). Prints the limits for agent-run.sh
   test-slot status                                      who holds a slot, who waits
 
 A slot is free again when its process ends. A session that holds one kind gets its first of another kind without waiting for
-the shared total, so two sessions that each need an app and an emulator can't block each other.
+the shared total, so two sessions that each need an app and an emulator can't block each other. The total can go over by that.
 Only a Linux computer that set up ghostex-agent-work.slice has slots; anywhere else the command just runs (agent-run.sh).
 
 CDXC:Build 2026-12-26 WHY: a slot is a file named after the pid, checked against the process's start time, not a held lock: an emulator hands open files to the adb server it starts, which would then hold the lock for good, and a waiting parent process would change the pid that scripts save to stop the test later.
@@ -93,7 +93,8 @@ def second_kind(kind, session, held):
 
 def missing(kind, session, held):
     """Why this test has to wait, or "" when it can start."""
-    free = available()
+    # What a test that just started will take does not show in the free memory yet.
+    free = available() - sum(MEMORY[e["kind"]] for e in held if e.get("slot", True) and time.time() - e["since"] < 60)
     if free < MEMORY[kind] + KEEP_FREE: return f"only {free:.0f} GB of memory is free, it needs {MEMORY[kind] + KEEP_FREE}"
     if second_kind(kind, session, held): return ""
     cores, memory = total(held)
@@ -132,6 +133,9 @@ def take(kind, pid):
         except OSError: pass
 
 
+def limits(kind): return ["--cores", str(CORES[kind]), "--memory", str(MEMORY[kind])]
+
+
 def set_up():
     if not sys.platform.startswith("linux"): return False
     try: r = subprocess.run(["systemctl", "--user", "show", "-P", "FragmentPath", SLICE], capture_output=True, text=True, timeout=20,
@@ -153,15 +157,13 @@ def main():
         for e in waiting: print(" ", line(e))
         return
     if len(args) == 4 and args[0] == "take" and args[1] in CORES and args[2] == "--pid" and args[3].isdigit():
-        if set_up(): take(args[1], int(args[3]))
+        if set_up() and take(args[1], int(args[3])): print(*limits(args[1]))
         return
     if len(args) < 2 or args[0] not in CORES: sys.exit(__doc__.split("\n\n")[1])
     kind, command = args[0], args[1:]
     run = next(p for p in (f"{HERE}/agent-run.sh", f"{HERE}/agent-run") if os.path.exists(p))
-    limits = []
-    if set_up() and take(kind, os.getpid()):
-        limits = ["--cores", str(CORES[kind]), "--memory", str(MEMORY[kind])]
-    os.execv(run, [run, *limits, *command])
+    own = limits(kind) if set_up() and take(kind, os.getpid()) else []
+    os.execv(run, [run, *own, *command])
 
 
 if __name__ == "__main__":
