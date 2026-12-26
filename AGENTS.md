@@ -17,7 +17,7 @@ Several agents and the user work in this folder at the same time. Files changing
 - After you verify a surgical fix, tell the user it should be committed promptly (or commit it when they ask), so other agents can't wipe it.
 - Never switch this folder to another branch: it stays on `main` unless the user explicitly asks. Work on another branch goes in a git worktree of its own (user decision 2026-12-24; `cargo xtask setup-worktree` once in it).
 - A stale git lock: delete it and continue without asking.
-- Never run `git submodule deinit` inside a worktree: worktrees share `.git/config`, so it unregisters the main checkout's submodules too.
+- Never run `git submodule deinit` inside a worktree: worktrees share `.git/config`, so it unregisters the main checkout's submodules too. Any `cargo xtask` command also gives a worktree git hooks that move its libraries (`.dependencies`, `apps/mobile/app`) to their pins after a merge and keep an older pin out of a commit; a library with work of its own is only named. A pull request that takes one back fails its checks unless the description says `Older on purpose: <path>`.
 
 ### Destructive git/file operations
 
