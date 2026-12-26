@@ -193,6 +193,7 @@ async fn resolve_default_branch_fast(context: &TypedOperationContext) -> Option<
     None
 }
 
+#[crate::one_copy]
 async fn resolve_base(
     context: &TypedOperationContext,
     scope: &ChangesScope,
@@ -752,6 +753,7 @@ fn plain_header_paths(patch: String) -> String {
     out
 }
 
+#[crate::one_copy]
 async fn changes_diff_single_uncached(
     scope: &ChangesScope,
     ignore_whitespace: bool,
@@ -993,6 +995,7 @@ fn refuse(message: &str) -> TypedOperationError {
     TypedOperationError::bad_request(message.to_string())
 }
 
+#[crate::one_copy]
 pub(crate) async fn changes_revert(
     params: &Map<String, Value>,
     context: &TypedOperationContext,

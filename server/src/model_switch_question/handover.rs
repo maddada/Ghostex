@@ -110,6 +110,7 @@ impl From<DomainStateError> for Failure {
 
 /// Starts the summary of the chat up to the row `before` (its transcript and the row it goes back
 /// to), and answers at once.
+#[crate::one_copy]
 pub(super) async fn start(
     state: &AppState,
     target: &SessionChatSendTarget,
@@ -154,6 +155,7 @@ pub(super) async fn start(
 }
 
 /// A new chat with an empty box, instead of a summary.
+#[crate::one_copy]
 pub(super) async fn open_empty(
     state: &AppState,
     target: &SessionChatSendTarget,

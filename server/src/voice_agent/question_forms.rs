@@ -544,6 +544,7 @@ fn page_answers(asked: &Asked, given: &[Option<&Given>]) -> Value {
 
 /// Answers questions of the session's open forms and pages by ref. Each form or page that gets an
 /// answer is sent, its other questions as skipped; the others stay open.
+#[crate::one_copy]
 pub(super) async fn answer(
     state: &Arc<AppState>,
     session: &SessionInfo,
@@ -558,6 +559,7 @@ pub(super) async fn answer(
     .await
 }
 
+#[crate::one_copy]
 async fn answer_from(
     state: &Arc<AppState>,
     session: &SessionInfo,

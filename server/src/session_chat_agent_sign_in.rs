@@ -1175,6 +1175,7 @@ fn chat_running(state: &AppState, project_id: &str, session_id: &str) -> bool {
 /// failed on the login goes out once more, after anything already held. A chat put
 /// to sleep or closed while it waited stays that way, and a message older than an hour stays
 /// unsent.
+#[crate::one_copy]
 async fn finish(
     state: &AppState,
     project_id: &str,

@@ -472,6 +472,7 @@ stream when one exists so clients can order this read against frames.
 /// `owner_view` is false for a reader who cannot answer secret requests (a Collab guest).
 /// `sign_in_link` is true only for callers the server counts as the user's own, the readers that
 /// get a chat's sign-in page address and sign-in id (Q216).
+#[crate::one_copy]
 pub(crate) async fn handle_read_session_chat_http(
     state: &AppState,
     endpoint_path: String,

@@ -261,6 +261,7 @@ pub(crate) fn spawn(state: &AppState, provider: Provider, login: Login, source: 
 
 /// The limit card's "I reset it, continue": every session on this session's login that waits on
 /// its limit, this one included whatever its screen shows now.
+#[crate::one_copy]
 pub(crate) async fn answer(
     state: &AppState,
     params: &Map<String, Value>,

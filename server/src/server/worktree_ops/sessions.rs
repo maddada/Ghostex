@@ -184,6 +184,7 @@ fn place_worktree_session_create(
     Ok(params)
 }
 
+#[crate::one_copy]
 pub(crate) async fn create_worktree_session(
     state: &AppState,
     params: &Map<String, Value>,
@@ -470,6 +471,7 @@ path is never trusted as given: it has to appear in THIS project family's curren
 `git worktree list`, which is the same authority `openProjectWorktree` uses, so a
 renderer cannot point a session at an arbitrary directory.
 */
+#[crate::one_copy]
 pub(crate) async fn prepare_worktree_session_checkout(
     state: &AppState,
     context: &ProjectWorktreeOperationContext,
@@ -1242,6 +1244,7 @@ branch gxserver itself minted (`ghostex/<8hex>` or the `ghostex/<slug>` it was
 renamed to). Unlike `deleteWorktreeProject` it does not require the worktree to
 be a registered project, because Sidebar V2 never registers one.
 */
+#[crate::one_copy]
 pub(crate) async fn remove_session_worktree(
     state: &AppState,
     params: &Map<String, Value>,

@@ -686,6 +686,7 @@ async fn read_remotes_cached(
 
 /// The local facts, or `None` when the project is not inside a work tree. `skip_submodules`
 /// leaves out what is inside the repo's submodules (a project that reads them on their own).
+#[crate::one_copy]
 pub(crate) async fn read_git_state(
     projects: &[Value],
     project_id: &str,
@@ -994,6 +995,7 @@ fn map_cwd_paths_to_worktree(
     Some(mapped)
 }
 
+#[crate::one_copy]
 async fn read_diff_stats(
     projects: &[Value],
     project_id: &str,

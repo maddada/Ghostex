@@ -50,6 +50,7 @@ SEE-ALSO: packages/gx-chat-core/src/questions/terminal_prompts.rs and actions.rs
 */
 /// Checks that the answer targets the prompt its card showed; returns the notice it was checked
 /// against when the answer names one (`noticeDetectedAt`).
+#[crate::one_copy]
 async fn verify_answer_targets_shown_prompt(
     state: &AppState,
     target: &SessionChatSendTarget,
@@ -193,6 +194,7 @@ fn note_terminal_approval(
 CDXC:Coordinators 2026-11-05 DECISION:
 User: answer a thread's approval card from its coordinator's chat, "and u pick whatever i picked here". The coordinator's chat sends the thread's own answer (the one the thread's card would send) for the thread's session, plus `relayedFrom` naming the coordinator and the card. It is applied only while that card is still the thread's (coordinators/relay.rs `begin_relayed_answer`), then through every guard the thread's own card has; an applied one writes the thread's "Approved from <coordinator>" line. Only a person's click sends one: the CLI refuses `relayedFrom` (ghostex_cli/rpc.rs).
 */
+#[crate::one_copy]
 pub(crate) async fn handle_answer_session_chat_prompt_http(
     state: &AppState,
     caller: Option<&crate::security::Principal>,
@@ -495,6 +497,7 @@ pub(crate) async fn handle_answer_session_chat_prompt_http(
     response
 }
 
+#[crate::one_copy]
 async fn answer_session_chat_prompt(
     state: &AppState,
     caller: Option<&crate::security::Principal>,

@@ -25,6 +25,7 @@ pub(crate) use worktree::*;
 CDXC:RepoStructure 2026-06-16-00:49:
 Phase 7 typed operations are shared backend command surfaces, not arbitrary remote shell access. Rust mirrors the TypeScript allowlists, registered-project scope checks, redacted command metadata, bounded subprocess output, and pinned Beads resolution so clients can opt into Rust without receiving broader filesystem or command execution power.
 */
+#[crate::one_copy]
 pub async fn dispatch_typed_operation_endpoint(
     endpoint_path: &str,
     params: &Map<String, Value>,

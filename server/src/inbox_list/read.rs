@@ -204,6 +204,7 @@ struct Seen {
 }
 
 /// The session's chat as its own window would have it, or `None` when it cannot be read.
+#[crate::one_copy]
 pub(crate) async fn chat_of(
     state: &AppState,
     project_id: &str,

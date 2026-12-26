@@ -386,6 +386,7 @@ async fn repaint_claude(
 
 /// Sleeps and wakes the session, which resumes the agent on its own conversation: what the
 /// user's Full Reload did. Refused for a live agent that is doing anything.
+#[crate::one_copy]
 pub(crate) async fn restart_agent_for_send(
     state: &AppState,
     target: &crate::session_chat_send::SessionChatSendTarget,
@@ -755,6 +756,7 @@ async fn restart_without_missing_resume(
 
 /// Sleep, then wake: the order the sidebar's Full Reload uses. The screen readings of the old
 /// process are dropped so the queue waits for the new input box rather than the broken one.
+#[crate::one_copy]
 pub(crate) async fn cycle_session(
     state: &AppState,
     project_id: &str,

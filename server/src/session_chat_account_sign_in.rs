@@ -263,6 +263,7 @@ async fn lifecycle(state: &AppState, project_id: &str, session_id: &str, path: &
 
 /// Reconnect on a sign-in error card: starts the account's Settings sign-in, then restarts the
 /// session once the login is saved (`finish`).
+#[crate::one_copy]
 pub(crate) async fn reconnect(
     state: &AppState,
     params: &Map<String, Value>,

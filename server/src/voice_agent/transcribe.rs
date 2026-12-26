@@ -92,6 +92,7 @@ pub(super) async fn transcribe_here(state: &AppState, id: &str) -> Result<Record
     transcribe_as(state, id, Some(Engine::Hex)).await
 }
 
+#[crate::one_copy]
 async fn transcribe_as(
     state: &AppState,
     id: &str,
@@ -249,6 +250,7 @@ fn wanted_language(recording: &Recording, settings: &DictateSettings) -> Option<
         .or_else(|| recording.language.clone())
 }
 
+#[crate::one_copy]
 async fn call_once(
     paths: &crate::paths::GxserverPaths,
     recording: &Recording,

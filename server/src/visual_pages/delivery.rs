@@ -183,6 +183,7 @@ pub(super) fn start(state: Arc<AppState>, id: String, key: String) {
     tokio::spawn(run(state, Active(identity)));
 }
 
+#[crate::one_copy]
 async fn run(state: Arc<AppState>, guard: Active) {
     let (id, key) = guard.0.clone();
     loop {
@@ -318,6 +319,7 @@ async fn end_unsend_window(state: &Arc<AppState>, id: &str, key: &str) {
     }
 }
 
+#[crate::one_copy]
 async fn attempt(
     state: &Arc<AppState>,
     id: &str,

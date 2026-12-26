@@ -12,6 +12,7 @@ use super::values::{
     TypedOperationError, SETUP_COMMAND_LIMIT_BYTES,
 };
 
+#[crate::one_copy]
 pub(crate) async fn run_project_setup_command(
     params: &Map<String, Value>,
     context: &TypedOperationContext,

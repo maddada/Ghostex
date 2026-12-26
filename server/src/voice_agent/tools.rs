@@ -788,6 +788,7 @@ pub(super) async fn run_as(
     super::loopback::with_caller(caller.clone(), run_followed(state, memory, name, args)).await
 }
 
+#[crate::one_copy]
 async fn run_followed(
     state: &Arc<AppState>,
     memory: &ToolMemory,
@@ -806,6 +807,7 @@ async fn run_followed(
     outcome
 }
 
+#[crate::one_copy]
 async fn run_tool(
     state: &Arc<AppState>,
     memory: &ToolMemory,
@@ -1721,6 +1723,7 @@ fn hidden_choice(
 
 /// What `session` waits on, read from its `chat`: `get_pending_prompt`'s answer. Without `texts`
 /// its cards and to-dos are only counted.
+#[crate::one_copy]
 async fn pending_view(
     state: &Arc<AppState>,
     session: &SessionInfo,
@@ -1916,6 +1919,7 @@ fn authorize_prompt(
     }
 }
 
+#[crate::one_copy]
 async fn answer_prompt(
     state: &Arc<AppState>,
     memory: &ToolMemory,
@@ -2331,6 +2335,7 @@ pub(super) async fn project_named(
     }
 }
 
+#[crate::one_copy]
 async fn start_agent(state: &Arc<AppState>, args: &Value) -> ToolOutcome {
     let project = match project_named(state, &arg_text(args, "project")).await {
         Ok(project) => project,

@@ -286,6 +286,7 @@ impl Chosen {
 }
 
 /// `create`.
+#[crate::one_copy]
 pub(super) async fn create(
     state: Arc<AppState>,
     request: CreateParams,

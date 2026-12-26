@@ -596,6 +596,7 @@ fn session_send_lock(project_id: &str, session_id: &str) -> Arc<tokio::sync::Mut
 /// arrived, and each reads the screen and the transcript as the previous one left them.
 /// SEE-ALSO: session_chat_watchdog/delivery_match.rs (a message Ghostex typed is never "a
 /// different message").
+#[crate::one_copy]
 pub(crate) async fn send_session_chat_message_with_draft(
     state: &AppState,
     project_id: &str,
@@ -1095,6 +1096,7 @@ async fn send_session_chat_message_locked(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[crate::one_copy]
 async fn send_session_chat_message_to_agent(
     state: &AppState,
     project_id: &str,

@@ -2485,6 +2485,7 @@ struct PriorSwitchFields {
 /// and cycling the provider. Rolls back exact prior fields, attempts a best-effort Terminal
 /// re-wake if `/api/wakeSession` failed after `/api/sleepSession`, and always broadcasts
 /// `sessionUpdated` so no client is left with stale state.
+#[crate::one_copy]
 pub(crate) async fn execute_switch_to_acp(
     state: &AppState,
     project_id: &str,

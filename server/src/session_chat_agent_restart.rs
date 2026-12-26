@@ -30,6 +30,7 @@ fn invalid(message: impl Into<String>) -> DomainStateError {
 
 /// Restarts the agent of a session whose agent has exited to the shell. The screen is read again first: a
 /// card left over from before the agent came back must not restart a running conversation.
+#[crate::one_copy]
 pub(crate) async fn restart(
     state: &AppState,
     params: &Map<String, Value>,
@@ -692,6 +693,7 @@ pub(crate) fn note_agent_restarted(state: &AppState, project_id: &str, session_i
     )();
 }
 
+#[crate::one_copy]
 async fn read_session(
     state: &AppState,
     project_id: &str,

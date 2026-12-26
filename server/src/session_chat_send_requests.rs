@@ -607,6 +607,7 @@ pub(crate) fn read_send_request_id(
 
 /// Puts the id on the response (in `result` on success, beside `error` on a refusal) and
 /// returns how the attempt ended.
+#[crate::one_copy]
 async fn name_send_in_response(
     routed: RoutedResponse,
     send_request_id: &str,

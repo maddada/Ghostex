@@ -274,6 +274,7 @@ async fn add_to_path(
     read(definition, home).await
 }
 
+#[crate::one_copy]
 async fn start(
     definition: &'static Definition,
     paths: &GxserverPaths,
@@ -768,6 +769,7 @@ pub(super) async fn read_state(
 const VERSION_TIMEOUT: Duration = Duration::from_secs(15);
 const VERSION_TIMEOUT_AFTER_INSTALL: Duration = Duration::from_secs(60);
 
+#[crate::one_copy]
 async fn read_state_with(
     definition: &'static Definition,
     home: &Path,

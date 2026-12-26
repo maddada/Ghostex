@@ -114,6 +114,7 @@ pub(crate) async fn generate_commit_message_for_project(
 /// a project with several (multi_repo/ship.rs passes a row for that repo, `project` staying the
 /// real project, whose settings pick the agent).
 #[allow(clippy::too_many_arguments)]
+#[crate::one_copy]
 pub(crate) async fn generate_commit_message_in(
     state: &AppState,
     params: &Map<String, Value>,

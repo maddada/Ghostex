@@ -41,6 +41,7 @@ pub(crate) async fn run_beads_action(
 /// One Beads action as one bd process, with no workspace lock or cache: the path every action
 /// took before the Beads view, kept for the cases the workspace cache does not cover (no bd, no
 /// workspace) and called by it under the workspace lock.
+#[crate::one_copy]
 pub(crate) async fn run_beads_action_direct(
     action: &str,
     params: &Map<String, Value>,
@@ -555,6 +556,7 @@ enum BdHooksUse {
     },
 }
 
+#[crate::one_copy]
 async fn repository_bd_hooks_use(
     context: &TypedOperationContext,
     bd: Option<&str>,

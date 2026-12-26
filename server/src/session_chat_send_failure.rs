@@ -888,6 +888,7 @@ async fn retire_rows_the_transcript_recorded(state: &AppState) {
 /// Whether the agent's transcript records the text of the queue row `prompt_id` since the row was
 /// made: the message reached the agent, whatever its row says. `only_failed` asks it of a row
 /// that says it failed alone (a row still waiting its turn has not been typed).
+#[crate::one_copy]
 async fn transcript_recorded_row(
     state: &AppState,
     project_id: &str,
@@ -942,6 +943,7 @@ async fn transcript_recorded_row(
 /// message (`retire_rows_the_transcript_recorded`), but that pass runs on a clock, and a Retry
 /// pressed before it typed the message a second time. Every Retry (the row's own, the card's, and
 /// Send now on a failed row) asks the transcript first.
+#[crate::one_copy]
 pub(crate) async fn retire_instead_of_retry(
     state: &AppState,
     project_id: &str,

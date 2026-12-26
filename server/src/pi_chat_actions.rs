@@ -201,6 +201,7 @@ pub(crate) async fn place_editor_draft(
 /// every `ctx.ui.select` / `input` / `confirm`, chat_channel_source.rs `watchDialogs`), so no
 /// arrow keys are aligned against the screen. `None` sends it to the key plan: no channel, no
 /// dialog open, or a multi-choice answer (OMP's multi-select dialog keeps its own ticks).
+#[crate::one_copy]
 pub(crate) async fn answer_questions(
     target: &SessionChatSendTarget,
     questions: &[crate::session_chat::SessionChatQuestion],

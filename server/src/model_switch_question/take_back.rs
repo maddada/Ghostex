@@ -362,6 +362,7 @@ fn take_out_of_box(
 }
 
 /// The user's answer to the card `card`.
+#[crate::one_copy]
 pub(crate) async fn answer(
     state: &AppState,
     target: &SessionChatSendTarget,
@@ -420,6 +421,7 @@ async fn carry_on(state: &AppState, target: &SessionChatSendTarget) {
 }
 
 /// Makes Claude forget what was stopped, so it can't stop the next message. The card goes.
+#[crate::one_copy]
 pub(crate) async fn go_back(
     state: &AppState,
     target: &SessionChatSendTarget,

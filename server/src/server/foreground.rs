@@ -54,6 +54,7 @@ Phase 1 must be a real foreground daemon, not a mock harness. Startup creates Ty
 CDXC:ServerDaemon 2026-06-22-04:53:
 Foreground Rust startup must own the selected loopback port like TypeScript: reuse the same build, stop and replace a same-protocol build mismatch, and surface protocol mismatches before binding so selected-port failures are explicit instead of falling through to generic EADDRINUSE.
 */
+#[crate::one_copy]
 pub async fn run_gxserver_foreground(
     options: GxserverForegroundOptions,
 ) -> Result<GxserverForegroundResult> {

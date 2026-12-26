@@ -661,6 +661,7 @@ pub(crate) fn box_holds_only(shown: &str, text: &str) -> bool {
 /// Clears the box when it holds the message and nothing else; answers whether it now is free of
 /// it. A box holding anything else is left alone, so text the user typed in the terminal is never
 /// erased.
+#[crate::one_copy]
 async fn lift_out(target: &SessionChatSendTarget, text: &str) -> bool {
     match box_reading(target, text).await {
         BoxReading::HoldsIt => {}

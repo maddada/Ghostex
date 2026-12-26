@@ -292,6 +292,7 @@ impl RelayCall {
 /// token another computer was given never relays onward. The other computer is reached with the
 /// token it gave this one, which its gxserver limits to the same allowlist.
 #[allow(clippy::too_many_arguments)]
+#[crate::one_copy]
 pub(crate) async fn relay(
     state: Arc<AppState>,
     method: Method,
