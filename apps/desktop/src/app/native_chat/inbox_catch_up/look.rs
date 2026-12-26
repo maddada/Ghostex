@@ -952,7 +952,8 @@ pub(crate) trait CardDeck: Sized + 'static {
             );
             let small = size(
                 px(CARD_WIDTH * s).min(full.size.width),
-                px(PAGE_CARD_HEIGHT * s).min(full.size.height),
+                // Clear of the buttons with the card behind, in a low window too.
+                px(PAGE_CARD_HEIGHT * s).min(full.size.height - px(2.0 * (PEEK + 6.0) * s)),
             );
             PagePlace {
                 small: Bounds::new(
