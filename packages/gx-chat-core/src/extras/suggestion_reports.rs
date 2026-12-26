@@ -119,8 +119,8 @@ pub(super) fn dismiss_why(state: &ChatState, id: &str, key: &str, title: &str) -
         "key": format!("{key}:why"),
         // Only dismisses: it is no message to the agent, so nothing of it goes in the chat box.
         "sendOnly": true,
-        "sendLabel": "Dismiss",
-        "hint": "Why not? The next agent that finds this reads it…",
+        "sendLabel": ghostex_gx_protocol::suggestion_types::DISMISS,
+        "hint": ghostex_gx_protocol::suggestion_types::WHY_NOT,
         "tag": "",
         "name": super::work_cards::reply_name(title),
         "send": { "type": "inboxStatuses", "op": "answer", "id": id, "answer": "dismiss" },

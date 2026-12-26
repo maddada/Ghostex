@@ -9268,5 +9268,8 @@
  "Phones and your other computers reach this one only through Tailscale's public relays, not Ghostex's. It counts for this computer only, so pick it on each one. Phones paired earlier keep working.": "Телефоны и другие ваши компьютеры подключаются к этому только через публичные ретрансляторы Tailscale, а не через ретранслятор Ghostex. Это действует только для этого компьютера, поэтому выберите это на каждом. Ранее сопряжённые телефоны продолжают работать.",
  "How phones and your other computers reach this one: through Ghostex's relay first and Tailscale's public relays when it doesn't answer, public relays only, or a relay you run.": "Как телефоны и другие ваши компьютеры подключаются к этому: сначала через ретранслятор Ghostex, а если он не отвечает — через публичные ретрансляторы Tailscale, только через публичные ретрансляторы или через ретранслятор, который вы запускаете.",
  "{relay} isn't answering, so Tailscale's public relays are used for now.": "{relay} не отвечает, поэтому пока используются публичные ретрансляторы Tailscale.",
- "Phones and your other computers reach this one through {relay} first, then Tailscale's public relays. Phones paired earlier keep working.": "Так телефоны и другие ваши компьютеры подключаются к этому: сначала {relay}, затем публичные ретрансляторы Tailscale. Ранее сопряжённые телефоны продолжают работать."
+ "Phones and your other computers reach this one through {relay} first, then Tailscale's public relays. Phones paired earlier keep working.": "Так телефоны и другие ваши компьютеры подключаются к этому: сначала {relay}, затем публичные ретрансляторы Tailscale. Ранее сопряжённые телефоны продолжают работать.",
+ "Queue all": "Всё в очередь",
+ "Dismiss all": "Скрыть всё",
+ "Why not? The next agent that finds this reads it…": "Почему нет? Это прочитает следующий агент, который это найдёт…"
 }

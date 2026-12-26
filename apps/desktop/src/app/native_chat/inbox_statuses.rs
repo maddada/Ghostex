@@ -229,6 +229,7 @@ impl NativeChatView {
                     .cloned()
                     .collect(),
             );
+            ghostex_gx_chat_core::extras::inbox_hold::only_drawn(&mut section);
             out.push(self.work_dock_statuses(&section, &id, above, open_above, p, cx));
             above = true;
         }
@@ -311,6 +312,7 @@ impl NativeChatView {
                             StatusesInk::Review => Some("titlebar/checks.svg"),
                             StatusesInk::Quiet => Some("titlebar/x.svg"),
                         },
+                        &value["queueAll"],
                         &value["markAllRead"],
                         p,
                         cx,

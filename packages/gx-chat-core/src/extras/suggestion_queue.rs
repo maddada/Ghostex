@@ -13,7 +13,7 @@ use serde_json::{json, Map, Value};
 
 use super::inbox_statuses::{note_key, notes};
 use crate::effect::Effect;
-use crate::state::{ChatState, PendingBoardChange};
+use crate::state::{ChatContext, ChatState, PendingBoardChange};
 
 /// The answer a suggestion queued here holds until gxserver's next frame says so.
 pub(super) const QUEUED: &str = suggestion_types::QUEUED;
@@ -72,12 +72,75 @@ pub(super) fn is_waiting(state: &ChatState, note: &Value) -> bool {
         && panels.board_answer_for(&note_key(id), text(note, "sentAt")) == Some(QUEUED)
 }
 
+/// Queue all, `{label, hint, command}`: `null` when none of the section's `rows` can be queued. Its
+/// command names them, so one that arrives meanwhile stays.
+///
+/// CDXC:Coordinators 2026-12-26 DECISION:
+/// User: "for suggestions list in the inbox at we should do 1 click dismiss all and 1 click queue all both under 3 dots in the header of 'suggestions' area in the inbox". One click each, with no question, and an Undo for a while after; both take only what the list shows at that moment.
+/// SEE-ALSO: the Inbox of every project has the two in apps/desktop/src/app/gx_store/inbox/clear_all.rs and the phone's src/inbox/clearAll.ts.
+pub(super) fn queue_all_action(rows: &[Value]) -> Value {
+    let ids: Vec<&str> = (rows.iter())
+        .filter(|row| row["suggestion"]["doIt"]["queues"] == true)
+        .map(|row| text(row, "statusId"))
+        .filter(|id| !id.is_empty())
+        .collect();
+    if ids.is_empty() {
+        return Value::Null;
+    }
+    let mut command = command("queueAll");
+    command["statusIds"] = json!(ids);
+    json!({
+        "label": suggestion_types::QUEUE_ALL,
+        "hint": super::inbox_hints::SUGGESTIONS_QUEUE,
+        "command": command,
+    })
+}
+
+/// `inboxStatuses {op: "queueAll", statusIds}`: each as its own Queue it, behind the one Undo of
+/// the Inbox's bulk presses, which takes them back.
+pub(super) fn queue_all(
+    state: &mut ChatState,
+    context: &ChatContext,
+    params: &Map<String, Value>,
+    next_request_id: &mut impl FnMut() -> u64,
+) -> Vec<Effect> {
+    let ids = params.get("statusIds").and_then(Value::as_array);
+    let ids: Vec<&str> = ids
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    let mut effects = Vec::new();
+    let mut queued = Vec::new();
+    for id in ids {
+        let one = json!({ "id": id, "answer": "do" });
+        let request_id = next_request_id();
+        let one = one.as_object().cloned().unwrap_or_default();
+        effects.extend(super::inbox_statuses::answer_suggestion(
+            state, &one, request_id,
+        ));
+        // One whose call before is still on its way sends its own after that.
+        if (state.extras.panels.board_change_requests).contains_key(&request_id) {
+            queued.push(id.to_string());
+        }
+    }
+    if !queued.is_empty() {
+        let label = format!("{QUEUED} {}", queued.len());
+        super::actions::offer_undo(state, context, next_request_id(), label, queued);
+    }
+    effects
+}
+
 fn command(op: &str) -> Value {
     json!({ "type": "inboxStatuses", "op": op })
 }
 
 fn send_now() -> Value {
     json!({ "label": suggestion_types::SEND_NOW, "command": command("sendQueued") })
+}
+
+fn is_waiting_id(state: &ChatState, id: &str) -> bool {
+    rows(state).iter().any(|row| row["id"] == *note_key(id))
 }
 
 /// Everything that waits, the first one queued first.
@@ -182,6 +245,11 @@ pub(super) fn handle(
         return Some(Vec::new());
     }
     state.extras.panels.suggestion_queue.sending = true;
+    // Queue all's Undo is over: they are on their way.
+    let undo = state.extras.panels.last_mark_all_read.as_ref();
+    if undo.is_some_and(|undo| undo.status_ids.iter().any(|id| is_waiting_id(state, id))) {
+        state.extras.panels.last_mark_all_read = None;
+    }
     state.core.request_publish();
     let request_id = next_request_id();
     (state.extras.panels.board_change_requests).insert(request_id, PendingBoardChange::SendQueued);

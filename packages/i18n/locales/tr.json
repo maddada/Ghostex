@@ -9266,5 +9266,8 @@
  "Phones and your other computers reach this one only through Tailscale's public relays, not Ghostex's. It counts for this computer only, so pick it on each one. Phones paired earlier keep working.": "Telefonlar ve diğer bilgisayarlarınız bu bilgisayara yalnızca Tailscale'in herkese açık aktarıcılarından ulaşır, Ghostex'inkinden değil. Bu yalnızca bu bilgisayar için geçerlidir, bu yüzden her birinde seçin. Daha önce eşleşen telefonlar çalışmaya devam eder.",
  "How phones and your other computers reach this one: through Ghostex's relay first and Tailscale's public relays when it doesn't answer, public relays only, or a relay you run.": "Telefonların ve diğer bilgisayarlarınızın bu bilgisayara ulaşma yolu: önce Ghostex'in aktarıcısı, yanıt vermezse Tailscale'in herkese açık aktarıcıları, yalnızca herkese açık aktarıcılar veya sizin çalıştırdığınız bir aktarıcı.",
  "{relay} isn't answering, so Tailscale's public relays are used for now.": "{relay} yanıt vermiyor, bu yüzden şimdilik Tailscale'in herkese açık aktarıcıları kullanılıyor.",
- "Phones and your other computers reach this one through {relay} first, then Tailscale's public relays. Phones paired earlier keep working.": "Telefonlar ve diğer bilgisayarlarınız bu bilgisayara şöyle ulaşır: önce {relay}, sonra Tailscale'in herkese açık aktarıcıları. Daha önce eşleşen telefonlar çalışmaya devam eder."
+ "Phones and your other computers reach this one through {relay} first, then Tailscale's public relays. Phones paired earlier keep working.": "Telefonlar ve diğer bilgisayarlarınız bu bilgisayara şöyle ulaşır: önce {relay}, sonra Tailscale'in herkese açık aktarıcıları. Daha önce eşleşen telefonlar çalışmaya devam eder.",
+ "Queue all": "Tümünü sıraya ekle",
+ "Dismiss all": "Tümünü kapat",
+ "Why not? The next agent that finds this reads it…": "Neden olmasın? Bunu bulan sonraki ajan okur…"
 }

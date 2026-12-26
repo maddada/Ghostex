@@ -771,7 +771,7 @@ fn reply_of(id: &str, key: &str, title: &str) -> Value {
 /// at once, as a Seen does, and gxserver queues it or sends the agent the words
 /// (`/api/coordinatorBoard {op: "do" | "reply", item: "S3", text}`, server/src/session_needs_you/
 /// suggestion_answers.rs), retrying on its own; a refusal comes back as a toast.
-fn answer_suggestion(
+pub(super) fn answer_suggestion(
     state: &mut ChatState,
     params: &serde_json::Map<String, Value>,
     request_id: u64,
@@ -1328,6 +1328,8 @@ fn kind_sections(state: &ChatState, statuses: &[Value]) -> Vec<Value> {
                         "command": { "type": "inboxStatuses", "op": if all { "fewer" } else { "all" }, "section": id },
                     })
                 },
+                // Above Dismiss all in the ⋯ of Suggestions.
+                "queueAll": super::suggestion_queue::queue_all_action(&rows),
                 // What its header does with the whole section, and only with it (inbox_review.rs);
                 // a section only lists unread statuses, so it always has one. Finished shows it as
                 // two check marks, the others in a ⋯ (CDXC:Inbox 2026-12-26 on `clear_button` in
@@ -1340,7 +1342,7 @@ fn kind_sections(state: &ChatState, statuses: &[Value]) -> Vec<Value> {
                     })
                 } else {
                     json!({
-                        "label": if *id == FINISHED.0 { "Clear all" } else { "Dismiss all" },
+                        "label": if *id == FINISHED.0 { "Clear all" } else { ghostex_gx_protocol::suggestion_types::DISMISS_ALL },
                         "hint": if *id == FINISHED.0 { super::inbox_hints::FINISHED_CLEAR } else { super::inbox_hints::SUGGESTIONS_DISMISS },
                         "command": { "type": "markAllInboxRead", "pageIds": page_ids, "todoTags": [], "statusIds": status_ids, "undo": true },
                     })

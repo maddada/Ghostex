@@ -9271,5 +9271,8 @@
  "Phones and your other computers reach this one only through Tailscale's public relays, not Ghostex's. It counts for this computer only, so pick it on each one. Phones paired earlier keep working.": "手机和你的其他电脑只通过 Tailscale 的公共中继连接这台电脑，不经过 Ghostex 的中继。此项只对这台电脑有效，请在每台电脑上分别选择。之前配对的手机仍可继续使用。",
  "How phones and your other computers reach this one: through Ghostex's relay first and Tailscale's public relays when it doesn't answer, public relays only, or a relay you run.": "手机和你的其他电脑连接这台电脑的方式：先用 Ghostex 的中继，没有响应时用 Tailscale 的公共中继；仅公共中继；或你自己运行的中继。",
  "{relay} isn't answering, so Tailscale's public relays are used for now.": "{relay} 没有响应，因此暂时使用 Tailscale 的公共中继。",
- "Phones and your other computers reach this one through {relay} first, then Tailscale's public relays. Phones paired earlier keep working.": "手机和你的其他电脑先通过 {relay}，再通过 Tailscale 的公共中继连接这台电脑。之前配对的手机仍可继续使用。"
+ "Phones and your other computers reach this one through {relay} first, then Tailscale's public relays. Phones paired earlier keep working.": "手机和你的其他电脑先通过 {relay}，再通过 Tailscale 的公共中继连接这台电脑。之前配对的手机仍可继续使用。",
+ "Queue all": "全部加入队列",
+ "Dismiss all": "全部忽略",
+ "Why not? The next agent that finds this reads it…": "为什么不做？下一个发现它的智能体会读到…"
 }
