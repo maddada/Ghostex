@@ -920,6 +920,65 @@ impl ControlPanel {
         )
     }
 
+    /// The Computer row of a rule: the app's computer dropdown, with the choices that are no single
+    /// computer first.
+    fn computer_row(
+        &mut self,
+        inherit: bool,
+        value: String,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = self.p;
+        let mut options: Vec<_> = self
+            .machines(inherit)
+            .into_iter()
+            .map(|(id, name)| {
+                let mut option = fields::ComputerOption::choice(id, name);
+                let known = pick(&self.data["computers"]["rows"], "id", &json!(option.id));
+                option.icon = (!known.is_null())
+                    .then(|| crate::app::gx_chat::session_directory::place_icon(&option.id));
+                option
+            })
+            .collect();
+        if !options.iter().any(|option| option.id == value) {
+            options.push(fields::ComputerOption::choice(
+                value.clone(),
+                format!("{value} · unavailable"),
+            ));
+        }
+        let trigger = fields::computer_dropdown(
+            &p,
+            "coordinator-rule-computer",
+            options,
+            &value,
+            fields::ComputerDropdownLook {
+                disabled: self.busy,
+                ..fields::ComputerDropdownLook::fill()
+            },
+            |this: &mut Self, value, _, cx| {
+                if let Some(rule) = this.draft.pointer_mut(&this.edit) {
+                    rule["computer"] = json!(value);
+                }
+                this.reset();
+                cx.notify()
+            },
+            w,
+            cx,
+        );
+        let control = div()
+            .w_full()
+            .min_w_0()
+            .when(!self.stacked, |d| d.w(px(fields::CONTROL_LANE_WIDTH)))
+            .child(trigger);
+        fields::editor_row(
+            &p,
+            "computer",
+            RowSpec::new("Computer").stacked(self.stacked),
+            control.into_any_element(),
+        )
+    }
+
     fn machines(&self, inherit: bool) -> Choices {
         let m = &self.data["computers"];
         let name = |v: &Value| {
@@ -1095,14 +1154,7 @@ impl ControlPanel {
             if fallback && machine.is_empty() {
                 machine = "default".into()
             }
-            picks.push(self.option_row(
-                "computer",
-                "Computer",
-                self.machines(!fallback),
-                machine,
-                w,
-                cx,
-            ));
+            picks.push(self.computer_row(!fallback, machine, w, cx));
             body=body.children(fields::settings_section(&p,"",None,None,picks)).child(self.note("Default follows this coordinator. Main follows Ghostex. A pinned computer stays fixed."));
             let mut actions = h_flex().flex_wrap().gap_2();
             if !fallback {

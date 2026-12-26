@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
-use rusqlite::{params, OptionalExtension, Transaction, TransactionBehavior};
+use rusqlite::{params, Transaction, TransactionBehavior};
 use serde_json::{Map, Value};
 
 static SESSIONS_WRITE_GEN: AtomicU64 = AtomicU64::new(1);
@@ -691,44 +691,12 @@ impl<'a> DomainRepository<'a> {
     ) -> DomainResult<Vec<T>> {
         let mut statement = self
             .db
-            .prepare_cached(
-                r#"
-                SELECT projectId, sessionId, lifecycleState,
-                       CASE WHEN json_type(providerStateJson, '$.lifecycleState') = 'text'
-                            THEN json_extract(providerStateJson, '$.lifecycleState') END,
-                       CASE WHEN json_type(launchSettingsJson, '$.forkedFromSessionId') = 'text'
-                            THEN json_extract(launchSettingsJson, '$.forkedFromSessionId') END,
-                       CASE WHEN json_type(runtimeSettingsJson, '$.forkedFromSessionId') = 'text'
-                            THEN json_extract(runtimeSettingsJson, '$.forkedFromSessionId') END,
-                       CASE WHEN json_type(runtimeSettingsJson, '$.agentSessionId') = 'text'
-                            THEN json_extract(runtimeSettingsJson, '$.agentSessionId') END,
-                       CASE WHEN json_type(runtimeSettingsJson, '$.sessionPersistenceProvider') = 'text'
-                            THEN json_extract(runtimeSettingsJson, '$.sessionPersistenceProvider') END,
-                       CASE WHEN json_type(runtimeSettingsJson, '$.previousAgentSessionIds') = 'array'
-                            THEN json_extract(runtimeSettingsJson, '$.previousAgentSessionIds') END,
-                       restoredFromSessionId, createdAt, lastActiveAt
-                FROM sessions
-                ORDER BY updatedAt DESC, projectId ASC, sessionId ASC
-                "#,
-            )
+            .prepare_cached(&format!(
+                "SELECT {SESSION_FORK_COLUMNS} FROM sessions ORDER BY updatedAt DESC, projectId ASC, sessionId ASC"
+            ))
             .map_err(sql_error)?;
         let rows = statement
-            .query_map([], |row| {
-                Ok(SessionForkRow {
-                    project_id: row.get(0)?,
-                    session_id: row.get(1)?,
-                    lifecycle_state: row.get(2)?,
-                    provider_lifecycle_state: row.get(3)?,
-                    launch_forked_from_session_id: row.get(4)?,
-                    runtime_forked_from_session_id: row.get(5)?,
-                    agent_session_id: row.get(6)?,
-                    session_persistence_provider: row.get(7)?,
-                    previous_agent_session_ids_json: row.get(8)?,
-                    restored_from_session_id: row.get(9)?,
-                    created_at: row.get(10)?,
-                    last_active_at: row.get(11)?,
-                })
-            })
+            .query_map([], SessionForkRow::from_sql)
             .map_err(sql_error)?;
         let mut mapped = Vec::new();
         for row in rows {
@@ -1050,45 +1018,60 @@ impl<'a> DomainRepository<'a> {
     ///
     /// CDXC:SessionStatus 2026-11-12 WHY:
     /// Seven background loops (title sync every 1 s, async questions 2 s, self-heal 3 s, fleet status 5 s, stall and open questions 10 s, hookless activity 2 s) each read every running row and parsed its six JSON columns, about 130 full rebuilds a minute on an idle Mac, and that JSON churn was much of gxserver's CPU and freed-page growth. Each call now hashes the stored rows (no JSON parsing) and returns the parsed list from the last call when the hash is unchanged, so a change to any column of any running row, or a row starting or stopping, is seen on the next call as before.
+    ///
+    /// CDXC:SessionStatus 2026-12-26 WHY:
+    /// With 45+ active agents writing every second, two costs remained: (1) idle ticks still ran
+    /// `SELECT *` over all running rows even when neither `sessions_write_generation()` nor
+    /// `DbFileStamp` had moved; (2) when 1 of 50 running rows changed, the whole-table fingerprint
+    /// missed and ran a second `SELECT *` that re-parsed all 300 JSON columns of all 50 rows. Now
+    /// an unchanged `(sessions_write_generation, DbFileStamp)` fast-paths with zero SQLite reads,
+    /// and a dirty read does a single `SELECT *` that hashes each row individually and reuses the
+    /// cached parsed `Value` for untouched rows.
     pub fn running_sessions(&self) -> DomainResult<std::sync::Arc<Vec<Value>>> {
+        use rusqlite::types::ValueRef;
+        use std::collections::HashMap;
+        use std::hash::{Hash, Hasher};
         use std::sync::{Arc, Mutex, OnceLock};
+
         struct Snapshot {
             database: String,
             server_id: String,
-            fingerprint: u64,
+            fast_path: Option<(u64, crate::presentation::DbFileStamp)>,
+            row_hashes: HashMap<(String, String), (u64, usize)>,
             sessions: Arc<Vec<Value>>,
         }
         static SNAPSHOT: OnceLock<Mutex<Option<Snapshot>>> = OnceLock::new();
         let snapshot = SNAPSHOT.get_or_init(|| Mutex::new(None));
         let database = self.db.path().unwrap_or_default().to_string();
-        let fingerprint = self.running_rows_fingerprint()?;
-        if let Ok(held) = snapshot.lock() {
-            if let Some(held) = held.as_ref().filter(|held| {
-                held.fingerprint == fingerprint
-                    && held.database == database
-                    && held.server_id == self.server_id
-            }) {
-                return Ok(Arc::clone(&held.sessions));
+        let can_fast_path = !database.is_empty() && self.db.is_autocommit();
+        let active_before = sessions_active_writers();
+        let write_gen = sessions_write_generation();
+        let db_stamp = if can_fast_path {
+            Some(crate::presentation::DbFileStamp::read(&database))
+        } else {
+            None
+        };
+        let previous = if let Ok(held) = snapshot.lock() {
+            if let Some(held) = held
+                .as_ref()
+                .filter(|held| held.database == database && held.server_id == self.server_id)
+            {
+                if can_fast_path
+                    && active_before == 0
+                    && held.fast_path.as_ref().is_some_and(|(cached_gen, stamp)| {
+                        *cached_gen == write_gen && db_stamp.as_ref() == Some(stamp)
+                    })
+                {
+                    return Ok(Arc::clone(&held.sessions));
+                }
+                Some((held.row_hashes.clone(), Arc::clone(&held.sessions)))
+            } else {
+                None
             }
-        }
-        // Read after the fingerprint: a write in between leaves rows newer than it, which only
-        // makes the next call read again.
-        let sessions = Arc::new(self.read_sessions_with_lifecycle_state("running")?);
-        if let Ok(mut held) = snapshot.lock() {
-            *held = Some(Snapshot {
-                database,
-                server_id: self.server_id.clone(),
-                fingerprint,
-                sessions: Arc::clone(&sessions),
-            });
-        }
-        Ok(sessions)
-    }
+        } else {
+            None
+        };
 
-    /// A hash of every stored column of every `running` row, in listing order.
-    fn running_rows_fingerprint(&self) -> DomainResult<u64> {
-        use rusqlite::types::ValueRef;
-        use std::hash::{Hash, Hasher};
         let mut statement = self
             .db
             .prepare_cached(
@@ -1097,9 +1080,12 @@ impl<'a> DomainRepository<'a> {
             .map_err(sql_error)?;
         let columns = statement.column_count();
         let mut rows = statement.query([]).map_err(sql_error)?;
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        let mut parsed_sessions = Vec::new();
+        let mut next_row_hashes = HashMap::new();
+        let mut any_row_changed = previous.is_none();
+        let mut row_index = 0usize;
         while let Some(row) = rows.next().map_err(sql_error)? {
-            0xff_u8.hash(&mut hasher);
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
             for index in 0..columns {
                 match row.get_ref(index).map_err(sql_error)? {
                     ValueRef::Null => 0_u8.hash(&mut hasher),
@@ -1109,8 +1095,77 @@ impl<'a> DomainRepository<'a> {
                     ValueRef::Blob(bytes) => (4_u8, bytes).hash(&mut hasher),
                 }
             }
+            let row_hash = hasher.finish();
+            let project_id: String = row.get("projectId").map_err(sql_error)?;
+            let session_id: String = row.get("sessionId").map_err(sql_error)?;
+            let key = (project_id, session_id);
+            let reused = previous.as_ref().and_then(|(prev_hashes, prev_sessions)| {
+                let &(prev_hash, prev_idx) = prev_hashes.get(&key)?;
+                if prev_hash == row_hash {
+                    if prev_idx != row_index {
+                        any_row_changed = true;
+                    }
+                    prev_sessions.get(prev_idx).cloned()
+                } else {
+                    None
+                }
+            });
+            let value = match reused {
+                Some(existing) => existing,
+                None => {
+                    any_row_changed = true;
+                    let sql_row = session_row_from_sql(row).map_err(sql_error)?;
+                    session_from_row(&self.server_id, sql_row)?
+                }
+            };
+            next_row_hashes.insert(key, (row_hash, row_index));
+            parsed_sessions.push(value);
+            row_index += 1;
         }
-        Ok(hasher.finish())
+        let sessions = match &previous {
+            Some((_, prev_sessions))
+                if !any_row_changed && prev_sessions.len() == parsed_sessions.len() =>
+            {
+                Arc::clone(prev_sessions)
+            }
+            _ => Arc::new(parsed_sessions),
+        };
+        let fast_path = if can_fast_path
+            && active_before == 0
+            && sessions_active_writers() == 0
+            && sessions_write_generation() == write_gen
+        {
+            db_stamp
+                .filter(|before| crate::presentation::DbFileStamp::read(&database) == *before)
+                .map(|stamp| (write_gen, stamp))
+        } else {
+            None
+        };
+        // Row hashes are content-addressed over every SQL column, so saving `(row_hashes, sessions)`
+        // stays safe even when a concurrent write happened during the read (leaving `fast_path:
+        // None` so the next call still queries SQLite instead of skipping it).
+        if self.db.is_autocommit() {
+            if let Ok(mut held) = snapshot.lock() {
+                let newer_fast_path = held.as_ref().is_some_and(|prev| {
+                    prev.database == database
+                        && prev.server_id == self.server_id
+                        && prev
+                            .fast_path
+                            .as_ref()
+                            .is_some_and(|(prev_gen, _)| *prev_gen > write_gen)
+                });
+                if !newer_fast_path {
+                    *held = Some(Snapshot {
+                        database,
+                        server_id: self.server_id.clone(),
+                        fast_path,
+                        row_hashes: next_row_hashes,
+                        sessions: Arc::clone(&sessions),
+                    });
+                }
+            }
+        }
+        Ok(sessions)
     }
 
     fn read_sessions_with_lifecycle_state(
@@ -1199,14 +1254,19 @@ impl<'a> DomainRepository<'a> {
     }
 
     pub fn get_session(&self, project_id: &str, session_id: &str) -> DomainResult<Option<Value>> {
-        let row = self
-            .db
-            .prepare_cached("SELECT * FROM sessions WHERE projectId = ?1 AND sessionId = ?2")
-            .map_err(sql_error)?
-            .query_row(params![project_id, session_id], session_row_from_sql)
-            .optional()
-            .map_err(sql_error)?;
-        row.map(|row| session_from_row(&self.server_id, row))
+        let session = self.get_shared_session(project_id, session_id)?;
+        Ok(session.map(std::sync::Arc::unwrap_or_clone))
+    }
+
+    /// `get_session` for a caller that only reads it: a chat read lately comes from memory
+    /// (`kept_session`), and is not copied.
+    pub(crate) fn get_shared_session(
+        &self,
+        project_id: &str,
+        session_id: &str,
+    ) -> DomainResult<Option<std::sync::Arc<Value>>> {
+        super::kept_session::read_stored_session(self.db, &self.server_id, project_id, session_id)?
+            .map(|stored| stored.session)
             .transpose()
     }
 
@@ -1327,6 +1387,22 @@ impl<'a> DomainRepository<'a> {
     }
 }
 
+/// What a fork row (`list_session_fork_rows`) reads of a chat's row.
+pub(crate) const SESSION_FORK_COLUMNS: &str = "projectId, sessionId, lifecycleState,
+    CASE WHEN json_type(providerStateJson, '$.lifecycleState') = 'text'
+         THEN json_extract(providerStateJson, '$.lifecycleState') END AS providerLifecycle,
+    CASE WHEN json_type(launchSettingsJson, '$.forkedFromSessionId') = 'text'
+         THEN json_extract(launchSettingsJson, '$.forkedFromSessionId') END AS launchFork,
+    CASE WHEN json_type(runtimeSettingsJson, '$.forkedFromSessionId') = 'text'
+         THEN json_extract(runtimeSettingsJson, '$.forkedFromSessionId') END AS runtimeFork,
+    CASE WHEN json_type(runtimeSettingsJson, '$.agentSessionId') = 'text'
+         THEN json_extract(runtimeSettingsJson, '$.agentSessionId') END AS agentSession,
+    CASE WHEN json_type(runtimeSettingsJson, '$.sessionPersistenceProvider') = 'text'
+         THEN json_extract(runtimeSettingsJson, '$.sessionPersistenceProvider') END AS persistence,
+    CASE WHEN json_type(runtimeSettingsJson, '$.previousAgentSessionIds') = 'array'
+         THEN json_extract(runtimeSettingsJson, '$.previousAgentSessionIds') END AS previousAgentSessions,
+    restoredFromSessionId, createdAt, lastActiveAt, updatedAt";
+
 struct SessionForkRow {
     project_id: String,
     session_id: String,
@@ -1342,6 +1418,31 @@ struct SessionForkRow {
     restored_from_session_id: Option<String>,
     created_at: Option<String>,
     last_active_at: Option<String>,
+}
+
+impl SessionForkRow {
+    fn from_sql(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            project_id: row.get("projectId")?,
+            session_id: row.get("sessionId")?,
+            lifecycle_state: row.get("lifecycleState")?,
+            provider_lifecycle_state: row.get("providerLifecycle")?,
+            launch_forked_from_session_id: row.get("launchFork")?,
+            runtime_forked_from_session_id: row.get("runtimeFork")?,
+            agent_session_id: row.get("agentSession")?,
+            session_persistence_provider: row.get("persistence")?,
+            previous_agent_session_ids_json: row.get("previousAgentSessions")?,
+            restored_from_session_id: row.get("restoredFromSessionId")?,
+            created_at: row.get("createdAt")?,
+            last_active_at: row.get("lastActiveAt")?,
+        })
+    }
+}
+
+/// One fork row (`SESSION_FORK_COLUMNS`) as `list_session_fork_rows` gives it.
+pub(crate) fn read_session_fork_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
+    session_fork_row_value("", SessionForkRow::from_sql(row)?)
+        .map_err(|_| rusqlite::Error::InvalidQuery)
 }
 
 fn session_fork_row_value(server_id: &str, row: SessionForkRow) -> DomainResult<Value> {

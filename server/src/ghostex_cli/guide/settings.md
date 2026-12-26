@@ -402,6 +402,7 @@ How to use this file:
 - **Animations** `panelAnimationSpeed` (one of off | slow | normal | fast; default normal) [power user flag]: Set how fast the sidebar, the side panel, the Agents Panel and the bottom or right panel slide open and closed: Off, Slow, Normal or Fast. Off also stops the sliding in Ghostex Flow. Reduce Motion in your computer settings always turns it off. Option labels: off = Off, slow = Slow, normal = Normal, fast = Fast.
 - **Fold speed** `sidebarCollapseAnimationDurationMs` (number 0 to 1000 step 100 default 400) [power user flag]: How many milliseconds sidebar sections, groups and projects take to fold open and closed. 0 turns it off. Animations sets it too.
 - **Close side panel with its last tab** `closeSidePanelWithLastTab` (boolean, default true) [power user flag]: Close the side panel when you close its last tab, instead of showing the Open a view picker.
+- **Keep the page open in Ghostex too** `keepPageOpenWhenOpenedOutside` (boolean, default false) [power user flag]: When you open a page or document outside Ghostex, leave it open here as well. Off closes it here.
 - **Commands pane side** `commandsPanelSide` (one of bottom | right; default bottom) [power user flag]: Dock the command pane below the workspace or to its right. Option labels: bottom = Bottom, right = Right.
 - **Pane gap** `workspacePaneGap` (number default 6) [power user flag]: Gap in pixels between split panes in the Agents view.
 ## Updates (tab `updates`)

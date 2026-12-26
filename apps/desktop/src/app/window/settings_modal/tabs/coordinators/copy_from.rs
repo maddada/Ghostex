@@ -5,15 +5,14 @@
 //!
 //! See CDXC:Coordinators 2026-12-19 DECISION in server/src/coordinators/copy_from.rs.
 
-use super::super::super::catalog::SettingOption;
 use super::super::super::fields::primary_line::main_computer;
-use super::super::super::fields::select::settings_select;
 use super::super::super::fields::{
-    ButtonVariant, RowSpec, setting_row, settings_button, static_note,
+    ButtonVariant, ComputerDropdownLook, RowSpec, computer_dropdown, setting_row, settings_button,
+    static_note,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::store_machine_gxserver_rpc;
-use super::super::machine_picker::{MachineChoice, store_choices};
+use super::super::machine_picker::{MachineChoice, THIS_COMPUTER, store_choices};
 use super::CoordinatorsTab;
 use gpui::{
     AnyElement, Context, IntoElement as _, ParentElement as _, Styled as _, Window, div, px,
@@ -229,35 +228,20 @@ impl CoordinatorsTab {
                 if others.is_empty() {
                     return None;
                 }
-                let mut options = vec![SettingOption {
-                    label: "Copy from…".into(),
-                    value: String::new(),
-                }];
-                options.extend(others.iter().map(|choice| {
-                    SettingOption {
-                        label: choice.name.clone(),
-                        value: choice
-                            .machine_id
-                            .clone()
-                            .unwrap_or_else(|| "this-computer".into()),
-                    }
-                }));
-                Some(settings_select(
-                    self,
+                let options = others.iter().map(MachineChoice::option).collect();
+                Some(computer_dropdown(
                     p,
                     PICK_FROM_ID,
-                    &options,
+                    options,
                     "",
-                    Some(200.0),
-                    busy,
-                    None,
+                    ComputerDropdownLook {
+                        placeholder: Some("Copy from…".into()),
+                        disabled: busy,
+                        ..ComputerDropdownLook::fixed(200.0)
+                    },
                     move |page: &mut Self, value, _window, cx| {
                         let Some(choice) = others.iter().find(|choice| {
-                            choice
-                                .machine_id
-                                .clone()
-                                .unwrap_or_else(|| "this-computer".into())
-                                == value
+                            choice.machine_id.as_deref().unwrap_or(THIS_COMPUTER) == value
                         }) else {
                             return;
                         };

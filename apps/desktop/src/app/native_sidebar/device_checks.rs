@@ -85,8 +85,6 @@ pub(crate) struct Checks {
     picker_open: bool,
     picker_from: Option<String>,
     picker_to: Option<String>,
-    picker_menu: Option<u8>,
-    picker_slot_focus: [Option<gpui::FocusHandle>; 2],
     /// A link this page started between the computers of a pair (link_pair.rs).
     link: Option<link_pair::LinkJob>,
     scroll: gpui::ScrollHandle,
@@ -476,7 +474,7 @@ impl GhostexGpuiApp {
             body = body.child(note(MESH_KEY))
         }
         if checks.picker_open && computers(checks).len() >= 2 {
-            body = body.child(self.connect_picker_bar(checks, cx));
+            body = body.child(self.connect_picker_bar(checks, window, cx));
         }
         if !locals.is_empty() {
             body = body.child(network(&edges, checks, self, cx));

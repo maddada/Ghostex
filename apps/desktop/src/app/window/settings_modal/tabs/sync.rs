@@ -6,15 +6,14 @@
 //! primary.rs), and the Primary computer section picks it (`/api/setSettingsSyncPrimary`).
 //! SEE-ALSO: server/src/settings_sync/ (the routes), gx-core settings_sync (`SYNC_CATEGORIES`, the
 //! rules and CDXC:SettingsSync 2026-11-06).
-use super::super::catalog::SettingOption;
 use super::super::fields::notice::{greyed_out, is_service_unreachable, service_unreachable_state};
 use super::super::fields::primary_line::remember_followed_settings;
-use super::super::fields::select::settings_select;
 use super::super::fields::{
     ButtonVariant, FieldStates, ListItemStatus, RowSpec, SettingsPage, setting_row,
     settings_button, settings_list_item, settings_section, short_id, static_note, switch_control,
     toggle_field,
 };
+use super::super::fields::{ComputerDropdownLook, ComputerOption, computer_dropdown};
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
 use super::super::palette::SettingsPalette;
@@ -202,37 +201,33 @@ impl SyncTab {
         let status = self.status.clone()?;
         let now = status.get("nowMs").and_then(Value::as_u64).unwrap_or(0);
         let primary = status.get("primary").filter(|primary| !primary.is_null());
-        let mut options = vec![SettingOption {
-            label: "No main computer".to_string(),
-            value: String::new(),
-        }];
+        let mut options = vec![ComputerOption::choice("", "No main computer")];
         for computer in list(&status, "computers") {
             if flag(&computer, "phone") || flag(&computer, "removed") {
                 continue;
             }
-            let name = short_id(&text(&computer, "name"));
-            options.push(SettingOption {
-                label: if flag(&computer, "thisComputer") {
-                    format!("{name} (this computer)")
-                } else {
-                    name
-                },
-                value: text(&computer, "serverId"),
+            let id = text(&computer, "serverId");
+            options.push(ComputerOption {
+                name: short_id(&text(&computer, "name")),
+                icon: Some(crate::app::gx_chat::session_directory::computer_icon(&id)),
+                this_computer: flag(&computer, "thisComputer"),
+                unavailable: None,
+                id,
             });
         }
         let current = primary
             .map(|primary| text(primary, "serverId"))
             .unwrap_or_default();
         let disabled = self.loading || !self.rpc_available(cx);
-        let select = settings_select(
-            self,
+        let select = computer_dropdown(
             p,
             "sync-primary-computer",
-            &options,
+            options,
             &current,
-            Some(240.0),
-            disabled,
-            None,
+            ComputerDropdownLook {
+                disabled,
+                ..ComputerDropdownLook::fixed(240.0)
+            },
             |page: &mut Self, value, _window, cx| {
                 page.call(
                     "/api/setSettingsSyncPrimary",

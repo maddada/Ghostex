@@ -10506,6 +10506,21 @@
       "agentWritable": true
     },
     {
+      "key": "keepPageOpenWhenOpenedOutside",
+      "title": "Keep the page open in Ghostex too",
+      "subtitle": "When you open a page or document outside Ghostex, leave it open here as well. Off closes it here.",
+      "tab": "windowLayout",
+      "tabTitle": "Window & Layout",
+      "group": "appearance",
+      "groupTitle": "Interface",
+      "section": "windowLayout",
+      "sectionTitle": "Window & Layout",
+      "type": "boolean",
+      "default": false,
+      "powerUserFlag": true,
+      "agentWritable": true
+    },
+    {
       "key": "commandsPanelSide",
       "title": "Commands pane side",
       "subtitle": "Dock the command pane below the workspace or to its right.",

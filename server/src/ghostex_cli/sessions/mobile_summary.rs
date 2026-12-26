@@ -432,6 +432,11 @@ pub(super) fn mobile_session_list_with_preview(
                         );
                         insert_present(
                             &mut project_map,
+                            "iconRef",
+                            identity_icon.and_then(|icon| icon.get("iconRef")),
+                        );
+                        insert_present(
+                            &mut project_map,
                             "themeColor",
                             identity_icon.and_then(|icon| icon.get("themeColor")),
                         );
