@@ -570,9 +570,10 @@ impl InboxPage {
         let key = entry.key.clone();
         let restores = self.run_restores(run, entry, cx);
         let hovered = self.run_view.hovered.as_ref() == Some(&key);
+        let (label, _, tip) = Self::run_restore_words(entry);
         let menu = run.session(entry).map(|session| {
             let restore = restores.is_ok().then_some(key.as_str());
-            done_menu(&session, &entry.row, restore)
+            done_menu(&session, &entry.row, restore, label)
         });
         let (over, menu_name) = (key.clone(), format!("inbox-run-done-menu-{key}"));
         row.when_some(menu, |row, menu| {
@@ -612,8 +613,8 @@ impl InboxPage {
                     icon_button_saying(
                         format!("inbox-run-restore-{key}"),
                         "titlebar/arrow-back-up.svg",
-                        "Restore",
-                        (inbox_hints::RESTORE_ICON, keys),
+                        label,
+                        (tip, keys),
                         gpui_component::Placement::Bottom,
                         p,
                     )

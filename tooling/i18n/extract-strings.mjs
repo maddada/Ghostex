@@ -20,6 +20,7 @@ import { join, relative } from 'node:path';
 const root = new URL('../..', import.meta.url).pathname;
 const SOURCES = [
   'apps/desktop/src/app/native_chat/unsend.rs',
+  'apps/desktop/src/app/native_inbox/page_actions.rs',
   'apps/desktop/src/app/islands',
   'apps/desktop/src/app/sidebar_rail/window_modes.rs',
   'apps/desktop/src/app/window',
@@ -30,6 +31,7 @@ const SOURCES = [
   'apps/desktop/src/app/helpers/titlebar',
   'packages/gx-chat-core/src/composer/delivery_card.rs',
   'packages/gx-chat-core/src/composer/delivery_words.rs',
+  'packages/gx-chat-core/src/extras/page_menu.rs',
   'packages/gx-core/src/sidebar_menu',
   'packages/gx-protocol/src/freefall.rs',
   'packages/gx-protocol/src/remote_screen_words.rs',

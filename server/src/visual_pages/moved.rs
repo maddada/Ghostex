@@ -115,6 +115,40 @@ pub(crate) fn place(state_dir: &Path, page: CarriedPage, chat_ref: &str) -> std:
     write_moved_page(state_dir, &id, record, &html)
 }
 
+/// The pages of a closed chat belong to the chat that restored it, with their questions still open:
+/// its answers, sent or taken back and sent again, go there. `from` and `to` are project and session.
+pub(crate) fn carry_to_restored_chat(
+    db: &rusqlite::Connection,
+    from: (&str, &str),
+    to: (&str, &str),
+) {
+    let Some(state_dir) = db.path().map(Path::new).and_then(Path::parent) else {
+        return;
+    };
+    let (closed, restored) = (
+        format!(":{}:{}", from.0, from.1),
+        format!(":{}:{}", to.0, to.1),
+    );
+    for entry in crate::session_chat_resources::read_entries(db, from.0, from.1) {
+        if entry.kind != "page" {
+            continue;
+        }
+        edit_record(state_dir, &entry.id, |record| {
+            let mut moved = false;
+            for key in ["sessionRef", "replyToSessionRef"] {
+                let chat = record[key]
+                    .as_str()
+                    .and_then(|chat| chat.strip_suffix(&closed));
+                if let Some(server) = chat {
+                    record[key] = json!(format!("{server}{restored}"));
+                    moved = true;
+                }
+            }
+            moved
+        });
+    }
+}
+
 /// The page is with its chat on another computer now.
 pub(crate) fn note_moved(state_dir: &Path, id: &str, to: &Elsewhere) {
     edit_record(state_dir, id, |record| {

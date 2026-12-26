@@ -1616,6 +1616,12 @@ pub(crate) fn asked_by_this_app(request: &ApprovalRequest) -> bool {
     plain::is_own_request(&request.id)
 }
 
+/// What a phone's pairing card also says: the other computers the same Approve lets it use. Read
+/// where the card is drawn, as only what was on the screen counts.
+pub(crate) fn pairing_also_lets(approval_id: &str) -> Option<String> {
+    crate::app::native_sidebar::device_checks::mesh_phones::drawn(approval_id)
+}
+
 /// Whether `request` asks a connected computer to let this very app act as the owner there: only
 /// that computer's own owner can answer it, so this app never shows it as a card.
 pub(crate) fn asks_for_this_app(request: &ApprovalRequest) -> bool {

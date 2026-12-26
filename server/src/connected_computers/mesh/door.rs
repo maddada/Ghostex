@@ -330,6 +330,7 @@ fn keep(paths: &GxserverPaths) {
     };
     if let Some(state) = mesh().as_mut() {
         state.easy.save_again();
+        state.phones.save_again();
     }
     let has_others = |state: &State| state.mesh().is_some_and(|mesh| mesh.members().len() > 1);
     let wanted = mesh()

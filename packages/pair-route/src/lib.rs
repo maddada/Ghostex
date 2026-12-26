@@ -24,6 +24,8 @@ use std::{
 
 pub mod easy;
 pub mod mesh;
+pub mod notes;
+pub mod phones;
 mod ways;
 
 use ways::{open_tls, pass_on};

@@ -76,6 +76,22 @@ The user's decision (2026-12-26): Easy Connect takes over by itself, with a swit
 - The app waits for both doors before it brings such a computer in, and says "still being set up" while a helper is downloaded or, on a Mac, built. A computer that had the switch off where it was, also in a group it isn't in any more, comes in with it on only when the user turned it on for that; otherwise the card asks, with the switch off. While the switch is off no helper is set up.
 - **In Connect a computer** an off is kept at the click (`MeshNote::easy`), signed when a computer is connected or the window closes, and never runs out. An on counts only with a computer that is connected from there.
 
+## Phones that use all of them
+
+The user's decision (2026-12-26): "i want my phone to access all the machines without needing to pair with each machine. just pairing with one of those in the mesh should be enough", and "Yes, one approval for all" (`packages/pair-route/src/phones.rs`, `mesh/phones.rs`, `mesh/phone_rows.rs`, `mesh/phone_page.rs`, `server/src/remote_access/mesh_phones.rs`, the app's `device_checks/mesh_phones.rs`, the phone's `src/machines/groupComputers.ts`).
+
+- **The phone's card** is signed with its device key: its name, the SSH key it uses on computers it didn't pair with itself, its Easy Connect key and the key it approves with. It shows the card to a computer it is paired with (`/api/computerPhones`).
+- **Letting it in** is signed by an owner's app for that very card, never by a gxserver. It travels with the check-ins in a part older copies skip, beside the doors, and is saved in `pairing/computer-phones.json`.
+- **One approval.** The card of a new pairing also names the other computers. Right after its Approve the phone asks to use them (`meshChange`, kind `phone`), and the app signs that without a second card for that key and those computers only. In every other case (a phone paired earlier, one approved somewhere else, computers that came in meanwhile) the ask gets a card with a PIN.
+- **Each computer follows the list** by itself: it makes a pairing with an id that starts with `mesh-`, what an approved pairing writes, and says how the phone gets there (Tailscale address, SSH port, its Easy Connect for phones when that is on). The phone gets its token there with its device key. A computer that joins later does the same.
+- **Out is out on all.** Remove on any computer ends it on all of them, also a pairing it had with one of them alone, whatever was off, taken out or connected again, until a person approves the phone anew. Each Remove makes a mark for the phone's device key. Marks are kept apart from the approvals and from who signed them, never expire, and travel with every check-in and with the last words to a computer that is taken out, which follows them before it forgets the others. A computer that is out also asks each of the others for them, for a day, because an older one tells it only that it is out. An approval names the marks its app knew and counts only while there is no other. Marks decide, never times.
+- **Still open on.** Each computer signs which marks it has followed, which phones it still has a pairing for and whose SSH key is left. After Remove the app waits up to 5 seconds and names the rest: offline, update Ghostex, or Delete the key there (`mesh/phone_removal.rs`).
+- Taking a computer out also takes out the phones it let in, except where they were paired by themselves; the dialog names them.
+- A computer that never was in a group makes no marks. One that was keeps them while it is alone, and pairing the phone there again ends the mark.
+- A computer whose Agent access is off, or that is out, takes no phone this way. What it paired with itself stays.
+- **Windows** may keep the keys behind an administrator prompt. Then the phone waits for one click on that computer, and so does the key of a phone that is out: it can still sign in over SSH until then. A card there and a notification say so. The keys that are left are in `pairing/phone-key-lines.json`, a file of its own.
+- Easy Connect for phones stays opt-in on each computer, and the way a phone goes stays the person's choice on the phone. Computers still get no login on each other.
+
 ## Offline
 
 - Computers that connect directly carry on while the hub, or any other computer, is off.
