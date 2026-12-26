@@ -348,3 +348,23 @@ fn an_older_gxserver_without_worktrees_lets_the_next_send_go() {
     host.send("bake", "s2", Value::Null);
     assert_eq!(host.delivered.len(), 1);
 }
+
+#[test]
+fn a_remembered_cloud_box_is_named_before_it_starts() {
+    let mut project = git("folder");
+    project["cloudBox"] = json!({ "enabled": true, "remembered": true,
+        "providers": [{ "id": "p", "label": "P", "state": "connected" }],
+        "snapshots": [{ "snapshotId": "s", "provider": "p", "status": "ready" }] });
+    let mut host = Host::moved();
+    host.send("bake", "s1", json!({}));
+    host.project(project);
+    assert_eq!(host.returned, vec!["bake"]);
+    assert!(host.starts.is_empty() && host.delivered.is_empty());
+    let tray = crate::menus::draft_worktree::tray(host.core.state()).expect("tray");
+    assert_eq!(tray["mode"], "cloudBox");
+    host.send("bake", "s2", Value::Null);
+    assert_eq!(host.returned.len(), 1);
+    assert_eq!(host.starts.len(), 1);
+    assert_eq!(host.starts[0]["mode"], "cloudBox");
+    assert!(host.delivered.is_empty());
+}

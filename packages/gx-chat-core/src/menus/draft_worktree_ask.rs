@@ -113,9 +113,29 @@ pub fn waits(state: &ChatState) -> bool {
     is_draft(state) || (tray.moved_here && !state.session.agent_fields_known)
 }
 
+/// CDXC:Worktrees 2026-12-26 DECISION: From the coordinator's brief: a project "that remembers Cloud
+/// Box must not start a box, which costs money, while the bar only says 'Where it runs'. Rule: what
+/// is sent is what the bar names." So a draft that came here with nothing picked gives its message
+/// back once, with the box named in this chat's own bar; the next Send starts it.
+fn names_the_box_first(state: &mut ChatState) -> Option<String> {
+    if !is_draft(state) || has_sent(state) || moving(state) {
+        return None;
+    }
+    let tray = &mut state.menus.draft_worktree;
+    if !std::mem::take(&mut tray.moved_here) || tray.mode.is_some() {
+        return None;
+    }
+    let now_named = crate::menus::draft_worktree::tray(state)?;
+    (now_named.get("mode").and_then(Value::as_str) == Some(MODE_CLOUD_BOX))
+        .then(|| "This project last used a Cloud Box. Send again to start one.".to_string())
+}
+
 /// Why this chat cannot start where the user asked, or `None` when it can or nothing was asked. A
 /// choice this project will never give is let go, so the next Send starts in the folder.
 pub fn refusal(state: &mut ChatState) -> Option<String> {
+    if let Some(reason) = names_the_box_first(state) {
+        return Some(reason);
+    }
     let asked = state.menus.draft_worktree.mode.clone()?;
     if asked == MODE_FOLDER || has_sent(state) || moving(state) || box_picked(state) {
         return None;
