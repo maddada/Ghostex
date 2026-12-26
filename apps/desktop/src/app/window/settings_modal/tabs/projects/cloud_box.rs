@@ -280,7 +280,11 @@ impl ProjectsTab {
             if may_go {
                 rows.push(self.cloud_box_defaults_row(p, window, cx));
             }
-            rows.extend(self.cloud_box_snapshot_rows(p, cx));
+            // Saved snapshots stay to be deleted; without any, the row only says how to make one.
+            let saved = (self.cloud_box.snapshots.as_ref()).is_some_and(|all| !all.is_empty());
+            if may_go || saved {
+                rows.extend(self.cloud_box_snapshot_rows(p, cx));
+            }
             if may_go {
                 rows.push(self.cloud_box_setup_row(p, project, cx));
                 rows.push(self.cloud_box_secrets_row(p, window, cx));
@@ -297,7 +301,8 @@ impl ProjectsTab {
         super::super::super::fields::settings_section(
             p,
             "Cloud box",
-            Some("Pick Cloud Box in a new chat to use one.".into()),
+            (self.cloud_box.keep_here != Some(true))
+                .then(|| "Pick Cloud Box in a new chat to use one.".into()),
             None,
             rows,
         )
