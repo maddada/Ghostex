@@ -21,7 +21,7 @@ pub(crate) use lines::{
 };
 pub(crate) use store::{
     has_any_pending, has_pending_for_session, list_for_session, pending_for_session,
-    repoint_coordinator, SecretRequestView,
+    repoint_coordinator, sessions_of, SecretRequestView,
 };
 
 #[cfg(test)]

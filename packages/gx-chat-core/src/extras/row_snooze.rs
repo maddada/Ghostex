@@ -1,5 +1,5 @@
-//! Snooze for the Inbox rows that have none of their own: an approval the agent (or a thread)
-//! waits on, a line of work's Done, a blocked line of work and a to-do style status under Finished.
+//! Snooze for the Inbox rows that have none of their own: an approval or a secret the agent (or a
+//! thread) waits on, a line of work's Done, a blocked line of work and a to-do style status under Finished.
 //! Catch up offers it on their cards; a snoozed row waits under Snoozed with its Unsnooze, answers
 //! and all, and comes back by itself.
 //!
@@ -15,10 +15,20 @@
 //! is the reader's own press, stays listed under Snoozed with its answers, and its id covers what
 //! is being approved: the next approval, or the same thread asking for something else, is a new row
 //! that shows at once.
+//!
+//! CDXC:SessionStatus 2026-12-27 WHY:
+//! A row an agent has stopped on (`wait_of`) is also a red dot, which gxserver draws from what the
+//! session waits on, not from this list. So its Snooze tells gxserver too (`snoozeWait`,
+//! server/src/session_snoozed_waits.rs): the dots go while the agent stays paused and nothing is
+//! answered. A gxserver from before it refuses the call quietly and its dot stays, as before.
 
-use serde_json::{json, Value};
+use ghostex_gx_protocol::snooze::SnoozeFor;
+use serde_json::{json, Map, Value};
 
+use crate::action::UserAction;
+use crate::effect::Effect;
 use crate::state::ChatState;
+use crate::wire::ChatRpcMethod;
 
 const PREFIX: &str = "inbox-row:";
 
@@ -33,7 +43,7 @@ fn takes(row: &Value) -> bool {
         && (row["note"] == true
             || matches!(
                 text(row, "kind"),
-                "approval" | "threadWait" | "item" | "blocked"
+                "approval" | "secret" | "threadWait" | "item" | "blocked"
             ))
 }
 
@@ -86,7 +96,141 @@ pub fn choices(row: &Value) -> Value {
     if !takes(row) {
         return Value::Null;
     }
-    super::work_cards::snooze_choices(json!({ "type": "snoozeQuestion", "id": id_of(row) }))
+    let mut command = json!({ "type": "snoozeQuestion", "id": id_of(row) });
+    let wait = wait_of(row);
+    if wait.is_object() {
+        command["wait"] = wait;
+    }
+    super::work_cards::snooze_choices(command)
+}
+
+/// The agent's wait `row` stands for, as gxserver knows it: this chat's own card (`{}`), a secret
+/// request or a thread's wait; `null` for a row no agent has stopped on.
+fn wait_of(row: &Value) -> Value {
+    match text(row, "kind") {
+        "approval" => json!({}),
+        "secret" => json!({ "secret": row["requestId"] }),
+        "threadWait" => json!({
+            "thread": {
+                "serverId": text(&row["open"], "serverId"),
+                "projectId": text(&row["open"], "projectId"),
+                "sessionId": text(&row["open"], "sessionId"),
+            },
+            "card": text(row, "card"),
+        }),
+        _ => Value::Null,
+    }
+}
+
+/// Snooze for the question card the agent waits on, which is no row of the dock
+/// (`inbox_catch_up::items`).
+pub(super) fn card_choices(id: &str) -> Value {
+    super::work_cards::snooze_choices(
+        json!({ "type": "snoozeQuestion", "id": card_id(id), "wait": {} }),
+    )
+}
+
+/// The question card `id` while it is snoozed: when it comes back and its Unsnooze.
+pub(super) fn card_snoozed(state: &ChatState, id: &str, now_ms: i64) -> Option<(i64, Value)> {
+    let id = card_id(id);
+    let back = crate::questions::later::later_ids_at(state, now_ms)
+        .contains(&id)
+        .then(|| crate::questions::later::later_until(state, &id))
+        .flatten()
+        .filter(|back| *back > now_ms)?;
+    Some((
+        back,
+        json!({ "type": "questionForLater", "id": id, "later": false, "wait": {} }),
+    ))
+}
+
+fn card_id(id: &str) -> String {
+    id_of(&json!({ "key": id }))
+}
+
+/// `snoozeQuestion {id, wait?, length}`: puts the row off, and the agent's wait it stands for.
+pub(crate) fn snooze(
+    state: &mut ChatState,
+    command: &Value,
+    length: SnoozeFor,
+    now_ms: i64,
+) -> Vec<Effect> {
+    let mut effects =
+        crate::questions::later::snooze_at(state, text(command, "id"), length, now_ms);
+    if length.ends_at(now_ms).is_ok() {
+        effects.extend(tell_wait(state, &command["wait"], Some(length), now_ms));
+    }
+    effects
+}
+
+/// `questionForLater {id, later: false, wait?}`: the row is back, and its dots.
+pub(crate) fn unsnooze(state: &mut ChatState, action: &UserAction, now_ms: i64) -> Vec<Effect> {
+    let id = action.param("id").and_then(Value::as_str);
+    let mut effects = crate::questions::later::set(state, id.unwrap_or_default(), false);
+    let wait = action.param("wait").cloned().unwrap_or(Value::Null);
+    effects.extend(tell_wait(state, &wait, None, now_ms));
+    effects
+}
+
+/// Tells gxserver the agent's wait is snoozed for `length`, or no longer (`None`).
+fn tell_wait(
+    state: &mut ChatState,
+    wait: &Value,
+    length: Option<SnoozeFor>,
+    now_ms: i64,
+) -> Option<Effect> {
+    if !wait.is_object() {
+        return None;
+    }
+    let mut params = Map::from_iter([
+        ("kind".to_string(), json!("snoozeWait")),
+        ("later".to_string(), json!(length.is_some())),
+        ("projectId".to_string(), json!(state.identity.project_id)),
+        ("sessionId".to_string(), json!(state.identity.session_id)),
+    ]);
+    if let Some(length) = length {
+        length.write(&mut params, now_ms);
+    }
+    if wait["secret"].is_string() {
+        params.insert("secret".to_string(), wait["secret"].clone());
+    }
+    if wait["thread"].is_object() {
+        let thread = &wait["thread"];
+        params.insert("all".to_string(), json!(true));
+        params.insert("projectId".to_string(), thread["projectId"].clone());
+        params.insert("sessionId".to_string(), thread["sessionId"].clone());
+        // As an answer to the thread's card goes (`relayed_approvals::answer`), but it needs none.
+        let card = Some(text(wait, "card")).filter(|card| !card.is_empty());
+        params.insert(
+            "relayedFrom".to_string(),
+            json!({
+                "projectId": state.identity.project_id,
+                "sessionId": state.identity.session_id,
+                "thread": thread,
+                "key": card.unwrap_or("wait"),
+                "label": "Snooze",
+            }),
+        );
+    }
+    let request_id = state.core.allocate_request_id();
+    state.extras.panels.snooze_wait_calls.insert(request_id);
+    Some(Effect::SendRpc {
+        request_id,
+        method: ChatRpcMethod::AnswerSessionChatPrompt,
+        params: Box::new(Value::Object(params)),
+    })
+}
+
+/// The answer to a [`tell_wait`]; whether `request_id` was one. A refusal says nothing: the row's
+/// own snooze, sent with it, reports a computer that can't be reached.
+pub(super) fn settle(state: &mut ChatState, request_id: u64, refused: bool) -> bool {
+    if !state.extras.panels.snooze_wait_calls.remove(&request_id) {
+        return false;
+    }
+    if refused {
+        state.core.claim_refusal();
+    }
+    true
 }
 
 /// A suggestion card's Later: away until this time tomorrow, under Snoozed meanwhile.
@@ -125,7 +269,12 @@ pub(super) fn split(
             };
             row["snooze"] = Value::Null;
             row["age"] = json!(super::work_cards::back_in(back, now_ms));
-            row["unsnooze"] = json!({ "type": "questionForLater", "id": id, "later": false });
+            let mut unsnooze = json!({ "type": "questionForLater", "id": id, "later": false });
+            let wait = wait_of(&row);
+            if wait.is_object() {
+                unsnooze["wait"] = wait;
+            }
+            row["unsnooze"] = unsnooze;
             snoozed.push((back, row));
             None
         })

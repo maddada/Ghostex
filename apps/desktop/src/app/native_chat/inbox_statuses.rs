@@ -312,6 +312,7 @@ impl NativeChatView {
                             StatusesInk::Review => Some("titlebar/checks.svg"),
                             StatusesInk::Quiet => Some("titlebar/x.svg"),
                         },
+                        &value["snoozeAll"],
                         &value["queueAll"],
                         &value["markAllRead"],
                         p,
@@ -321,7 +322,13 @@ impl NativeChatView {
                     let finished = &self.snapshot["workDock"]["catchUpParts"]["finished"];
                     let catch_up = (kind.ink == StatusesInk::Finished && finished.is_object())
                         .then(|| self.finished_catch_up_button(finished, p, cx));
-                    catch_up.into_iter().chain([button]).collect()
+                    let snooze = super::inbox_pings::dock_header_snooze_button(
+                        format!("{}-snooze", kind.element),
+                        &value["snoozeAll"],
+                        p,
+                        cx,
+                    );
+                    catch_up.into_iter().chain(snooze).chain([button]).collect()
                 } else {
                     Vec::new()
                 },

@@ -1352,6 +1352,12 @@ fn kind_sections(state: &ChatState, statuses: &[Value]) -> Vec<Value> {
                         "command": { "type": "inboxStatuses", "op": if all { "fewer" } else { "all" }, "section": id },
                     })
                 },
+                // Its header's clock and the first row of its ⋯ (`inbox_snooze_all`).
+                "snoozeAll": if is_review {
+                    super::inbox_snooze_all::action(id, &rows)
+                } else {
+                    Value::Null
+                },
                 // Above Dismiss all in the ⋯ of Suggestions.
                 "queueAll": super::suggestion_queue::queue_all_action(&rows),
                 // What its header does with the whole section, and only with it (inbox_review.rs);
