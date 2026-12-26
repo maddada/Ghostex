@@ -581,7 +581,7 @@ impl Scene {
         }
         // Fingers that stop fast ones let what is under them wake, which takes one more frame.
         moving |= self.fingers_fly();
-        self.coast_arrives();
+        moving |= self.coast_arrives();
         for tile in self.lanes.list().iter().flat_map(|l| l.tiles()) {
             if let Some(anim) = self.tiles.get_mut(&tile.id) {
                 moving |= anim.step(dt);

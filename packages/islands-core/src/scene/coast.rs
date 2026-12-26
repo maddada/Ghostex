@@ -96,10 +96,10 @@ impl Scene {
         self.swipe.base = None;
     }
 
-    /// Once per frame.
-    pub(crate) fn coast_arrives(&mut self) {
+    /// Once per frame. Returns whether the strip was sent somewhere, which takes one more.
+    pub(crate) fn coast_arrives(&mut self) -> bool {
         let Some(coast) = &self.coast else {
-            return;
+            return false;
         };
         let there = !self.swipe.strip_of(coast.lane)
             && self
@@ -111,10 +111,12 @@ impl Scene {
             self.coast = None;
         }
         // Something was opened or picked while fingers rest on the strip they caught: it goes there.
-        if gone && self.swipe.caught.is_some() {
+        let sent = gone && self.swipe.caught.is_some();
+        if sent {
             self.end_coast();
             self.relayout(true);
         }
+        sent
     }
 
     /// Fingers came down while the strip coasts: it stands still under them. The next swipe counts
