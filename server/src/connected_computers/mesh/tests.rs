@@ -45,6 +45,7 @@ struct Fixture {
     owner: Owner,
     /// The places of S1, S2 and S3.
     ids: Vec<MemberId>,
+    identities: Vec<Identity>,
     state: State,
 }
 
@@ -90,6 +91,7 @@ fn fixture(switches: [Access; 3]) -> Fixture {
         _dir: dir,
         owner,
         ids,
+        identities,
         state,
     }
 }
@@ -687,6 +689,7 @@ fn a_phone_from_before_the_update_is_said_once_and_a_later_one_never() {
 
 #[test]
 fn a_computer_that_is_out_goes_on_naming_where_a_removed_phone_still_is() {
+    use ghostex_pair_route::phones::{short_key, AllFollowed, Followed, SignedFollowed};
     let _serial = crate::connected_computers::tests::serial();
     crate::connected_computers::tests::reset();
     let mut f = fixture([ON, ON, ON]);
@@ -698,8 +701,20 @@ fn a_computer_that_is_out_goes_on_naming_where_a_removed_phone_still_is() {
     assert!(f.state.phones.take_out(&key, "iPhone", false));
     // This computer has yet to end what else that phone paired here.
     assert!(f.state.phones.unfollowed().contains_key(&key));
+    // S3 says that the phone signs in there with an SSH login of its own.
+    let note = Followed {
+        own_login: [short_key(&key)].into(),
+        n: 1,
+        ..Followed::default()
+    };
+    let note = SignedFollowed::new(&f.identities[2], &note).unwrap();
+    let note = AllFollowed::one(f.ids[2].clone(), note);
+    let hear = |book: &mut phones::Book, mesh: &Mesh| book.take_in_notes(&note, mesh);
+    assert!(f.state.with_phones(hear).unwrap());
     f.state.drop_closed();
     *mesh() = Some(f.state);
+    assert!(has_own_login_elsewhere(&key));
+    assert!(!has_own_login_elsewhere("another"));
     let line = |why: [&str; 2]| {
         let at = |n: usize| json!({"name":format!("Computer {}", n + 2),"why":why[n],"sure":false});
         vec![json!({"phone":"iPhone","at":[at(0), at(1)]})]

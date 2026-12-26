@@ -24,6 +24,9 @@ pub(crate) struct OpenRun {
     write: Option<(String, InboxWrite)>,
     /// The item whose card shows its text for agents, picked in its ⋯ menu.
     for_agents: Option<String>,
+    /// The one notice that was opened from its row, by key: it floats over the list, and the run is
+    /// over with it.
+    notice: Option<String>,
 }
 
 /// What a row's menu writes to the agent with.
@@ -42,6 +45,13 @@ impl OpenRun {
     pub(super) fn change(&mut self) -> &mut InboxRun {
         Rc::make_mut(&mut self.run)
     }
+
+    /// The notice it floats was answered here or somewhere else.
+    pub(super) fn is_over(&self) -> bool {
+        self.notice.as_ref().is_some_and(|key| {
+            self.run.answered_elsewhere() || self.run.current().is_none_or(|on| on.0 != *key)
+        })
+    }
 }
 
 impl GhostexGpuiApp {
@@ -51,6 +61,11 @@ impl GhostexGpuiApp {
             .run
             .as_ref()
             .map(|open| open.run.clone())
+    }
+
+    /// Whether the run is one notice opened from its row, drawn floating over the list.
+    pub(crate) fn inbox_run_floats(&self) -> bool {
+        (self.gx_store.inbox.run.as_ref()).is_some_and(|open| open.notice.is_some())
     }
 
     /// The ▶ on the sidebar's Inbox row: the page, with Catch up open on it, or the one through what
@@ -78,9 +93,10 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         self.let_go_of_old_inbox_run();
-        let going = self
-            .inbox_run()
-            .is_some_and(|run| run.phase != InboxRunPhase::End);
+        let going = !self.inbox_run_floats()
+            && self
+                .inbox_run()
+                .is_some_and(|run| run.phase != InboxRunPhase::End);
         if !going {
             let run = InboxRun::over(&self.gx_store.inbox.list(), kind, within);
             if run.is_empty() {
@@ -91,10 +107,15 @@ impl GhostexGpuiApp {
         cx.notify();
     }
 
-    /// A row pressed in the Inbox: its item beside the list, and Catch up goes on from it.
+    /// A row pressed in the Inbox: its item beside the list, and Catch up goes on from it. A notice
+    /// opens alone, floating over the list (CDXC:Inbox 2026-12-26 in gx-chat-core `notice_rows.rs`).
     pub(crate) fn open_in_inbox_run(&mut self, id: InboxStepId, cx: &mut gpui::Context<Self>) {
         self.let_go_of_old_inbox_run();
-        if self.inbox_run().is_none() {
+        if self.inbox_run_floats() {
+            self.gx_store.inbox.run = None;
+        }
+        let alone = self.inbox_run().is_none();
+        if alone {
             let list = self.gx_store.inbox.list();
             let finished = InboxRun::over(&list, InboxRunKind::Finished, None);
             let run = match finished.entry(&id.0) {
@@ -105,7 +126,14 @@ impl GhostexGpuiApp {
             if !run.opens(&id) {
                 return;
             }
+            let floats = run
+                .entry(&id.0)
+                .is_some_and(|entry| crate::app::native_inbox::is_notice(&entry.row));
             self.hold_inbox_run(run);
+            if let Some(open) = &mut self.gx_store.inbox.run {
+                open.change().open(id.clone());
+                open.notice = floats.then(|| id.0.clone());
+            }
         }
         self.with_inbox_run(|run| run.open(id), cx);
     }
@@ -159,6 +187,7 @@ impl GhostexGpuiApp {
             used: Instant::now(),
             write: None,
             for_agents: None,
+            notice: None,
         });
     }
 
@@ -198,7 +227,15 @@ impl GhostexGpuiApp {
         if let Some(open) = &mut self.gx_store.inbox.run {
             open.used = Instant::now();
             change(open.change());
+            self.let_go_of_answered_notice();
             cx.notify();
+        }
+    }
+
+    /// The floating card goes with its notice.
+    pub(super) fn let_go_of_answered_notice(&mut self) {
+        if (self.gx_store.inbox.run.as_ref()).is_some_and(OpenRun::is_over) {
+            self.gx_store.inbox.run = None;
         }
     }
 
@@ -290,6 +327,15 @@ impl GhostexGpuiApp {
         if mark != InboxMark::Later && answers.is_empty() {
             return;
         }
+        // A floating notice has no list of what was done: its Snooze's Undo is the list's own.
+        let floats = self.inbox_run_floats();
+        let put_away = floats && matches!(mark, InboxMark::Snoozed | InboxMark::NotNeeded);
+        let alone = put_away.then(|| run.taken()).flatten().map(|entry| {
+            format!(
+                "{label}: {}",
+                entry.row["title"].as_str().unwrap_or_default()
+            )
+        });
         // It counts as it is given.
         let undo = undo
             && !answers
@@ -306,7 +352,11 @@ impl GhostexGpuiApp {
             cx,
         );
         if let Some(sent) = sent {
-            self.send_for_inbox_run(sent.clone(), answers, cx);
+            if floats {
+                self.gx_store_send_inbox_answers(sent.clone(), answers, alone, cx);
+            } else {
+                self.send_for_inbox_run(sent.clone(), answers, cx);
+            }
             if matches!(mark, InboxMark::Snoozed | InboxMark::NotNeeded) {
                 let held = &mut self.gx_store.inbox.held;
                 if let Some(held) = held.iter_mut().find(|held| held.id == sent) {

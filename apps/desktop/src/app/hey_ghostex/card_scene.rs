@@ -9,6 +9,7 @@ use ghostex_hey_ghostex::words::{self, Ending, Target};
 use gpui::RenderImage;
 
 use super::chats::{Look, Mark as ChatMark};
+use super::drawing::Tool;
 use super::state::{Picked, Stage, Talk, Why};
 use crate::GhostexGpuiApp;
 use crate::app::screenshot_mode::masked_string;
@@ -19,6 +20,10 @@ use crate::app::window::native_modal_kit::ComputerGlyph;
 pub(super) enum Mark {
     /// Bars that follow the voice.
     Voice,
+    /// The same on a card to type in, where a click ends it.
+    Talks,
+    /// A button that turns the microphone on.
+    Microphone,
     /// The seconds until the message goes out.
     Countdown,
     Ghostex,
@@ -68,8 +73,8 @@ impl PartialEq for Title {
 /// The quieter button beside the main one.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Beside {
-    /// The pen or the mouse.
-    Tools,
+    /// Cleans the screen for another picture.
+    NextPicture,
     Change,
     AnotherChat,
 }
@@ -102,10 +107,32 @@ pub(super) struct List {
     pub(super) picked: usize,
 }
 
+/// A picture on the card.
+#[derive(Clone)]
+pub(super) struct Small {
+    /// `Picture::id` while it can still be removed.
+    pub(super) id: Option<u32>,
+    /// The numbers on it.
+    pub(super) marks: Vec<u32>,
+    pub(super) picture: Arc<RenderImage>,
+    /// What is drawn next goes on it.
+    pub(super) open: bool,
+}
+
+/// The strip above the card.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct Tools {
+    /// `None` for the mouse.
+    pub(super) tool: Option<Tool>,
+    /// What Tab does.
+    pub(super) tab: Option<&'static str>,
+}
+
 pub(super) struct Scene {
-    /// With `[Image #n]` where a circle was drawn; `None` for a card without words.
+    /// With what was drawn as `words::parts` reads it; `None` for a card without words.
     pub(super) said: Option<String>,
-    pub(super) pictures: Vec<(u32, Arc<RenderImage>)>,
+    pub(super) pictures: Vec<Small>,
+    pub(super) tools: Option<Tools>,
     /// A line above the bottom row, and whether it tells of a problem.
     pub(super) caption: Option<(String, bool)>,
     pub(super) list: Option<List>,
@@ -116,7 +143,6 @@ pub(super) struct Scene {
     pub(super) label: Option<String>,
     pub(super) title: Title,
     pub(super) beside: Option<Beside>,
-    pub(super) pen: bool,
     pub(super) main: Option<Main>,
 }
 
@@ -130,13 +156,32 @@ fn chat(talk: &Talk, id: &str, title: &str) -> Title {
     }
 }
 
+/// The pictures of a message, with the numbers its text gives them.
+fn sent(text: &str, pictures: &[(u32, Arc<RenderImage>)]) -> Vec<Small> {
+    let marks = words::marks_on_pictures(text);
+    pictures
+        .iter()
+        .map(|(number, picture)| Small {
+            id: None,
+            marks: marks
+                .iter()
+                .filter(|(image, _)| image == number)
+                .flat_map(|(_, marks)| marks.clone())
+                .collect(),
+            picture: picture.clone(),
+            open: false,
+        })
+        .collect()
+}
+
 impl Scene {
     pub(super) fn of(app: &GhostexGpuiApp) -> Option<Self> {
         let talk = app.hey_ghostex.talk.as_ref()?;
         let shown = talk.shown.as_ref();
         let quiet = Self {
             said: shown.map(|shown| shown.text.clone()),
-            pictures: shown.map_or_else(Vec::new, |shown| shown.pictures.clone()),
+            pictures: shown.map_or_else(Vec::new, |shown| sent(&shown.text, &shown.pictures)),
+            tools: None,
             caption: None,
             list: None,
             mark: Mark::Ghostex,
@@ -144,13 +189,11 @@ impl Scene {
             label: None,
             title: Title::Finding,
             beside: None,
-            pen: false,
             main: None,
         };
         Some(match &talk.stage {
             Stage::Talking => {
-                let over =
-                    matches!(words::ending(&talk.words), Ending::Over(_)) && talk.stroke.is_none();
+                let over = matches!(talk.ending(), Ending::Over(_)) && talk.stroke.is_none();
                 let said = Self::saying(talk, quiet);
                 if over {
                     let now = Instant::now();
@@ -256,32 +299,59 @@ impl Scene {
     }
 
     fn saying(talk: &Talk, quiet: Self) -> Self {
-        let circles: Vec<(u32, usize)> = talk
-            .circles
-            .iter()
-            .map(|circle| (circle.number, circle.after))
-            .collect();
         let hint = if talk.no_pen {
             "Say \u{201c}over\u{201d} to send. No drawing on this screen"
         } else {
             "Say \u{201c}over\u{201d} to send"
         };
         // Without the "over", which would fill a line and go again.
-        let said = match words::ending(&talk.words) {
+        let said = match talk.ending() {
             Ending::Over(before) => before,
             _ => &talk.words,
         };
+        let types = talk.types();
+        let hint = match &talk.deaf {
+            Some(problem) if types => problem,
+            _ if types => "Press Enter to send",
+            _ => hint,
+        };
         Self {
-            said: Some(words::with_circles(said, &circles)),
+            // The field shows the words as they are.
+            said: Some(if types {
+                talk.words.clone()
+            } else {
+                words::with_pieces(said, &talk.pieces(|drawing| drawing.after))
+            }),
             pictures: talk
-                .circles
+                .pictures
                 .iter()
-                .map(|circle| (circle.number, circle.preview.clone()))
+                .map(|picture| Small {
+                    id: Some(picture.id),
+                    marks: talk.mark_numbers(picture.id),
+                    picture: picture.preview.clone(),
+                    open: picture.open,
+                })
                 .collect(),
-            mark: Mark::Voice,
-            title: Title::Hint(hint.to_string()),
-            beside: (!talk.no_pen).then_some(Beside::Tools),
-            pen: !talk.screens.is_empty() || talk.opening_pen,
+            tools: (!talk.no_pen).then(|| Tools {
+                tool: (!talk.screens.is_empty() || talk.opening_pen).then_some(talk.tool),
+                tab: types.then_some(if talk.draws {
+                    "Tab to type"
+                } else {
+                    "Tab to draw"
+                }),
+            }),
+            mark: match talk.typed {
+                Some(_) if types => Mark::Microphone,
+                Some(_) => Mark::Talks,
+                None => Mark::Voice,
+            },
+            // Where it would go so far, so a wrong chat shows before anything is sent.
+            label: talk.likely.as_ref().map(|_| hint.to_string()),
+            title: match &talk.likely {
+                Some(target) => chat(talk, &target.id, &target.title),
+                None => Title::Hint(hint.to_string()),
+            },
+            beside: talk.has_open_picture().then_some(Beside::NextPicture),
             main: Some(Main::Send),
             ..quiet
         }
@@ -293,6 +363,7 @@ impl Scene {
         let counting = Self {
             mark: Mark::Countdown,
             count: Some((at, talk.wait)),
+            tools: None,
             beside: None,
             main: Some(Main::SendNow),
             ..self

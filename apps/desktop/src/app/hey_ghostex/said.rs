@@ -1,4 +1,4 @@
-//! Which word a circle's number goes behind: Hex writes down the sound up to the moment it was drawn,
+//! Which word a drawing's number goes behind: Hex writes down the sound up to the moment it was drawn,
 //! and the end of those words is found again in the sentence.
 //!
 //! CDXC:HeyGhostex 2026-12-24 WHY: counting the words written so far puts the number wrong, since
@@ -21,7 +21,7 @@ const RATE: usize = 24_000;
 /// 20 ms, and how many of them beside a voice belong to it.
 const STEP: usize = RATE / 50;
 const BESIDE: usize = 10;
-/// Eight seconds of the voice before a circle are enough to find it in a long request.
+/// Eight seconds of the voice before a drawing are enough to find it in a long request.
 const VOICE_BEFORE: usize = 8 * 50;
 /// The recording is read back this far for it: quiet parts are left out.
 const READ_BACK: Duration = Duration::from_secs(40);
@@ -33,7 +33,7 @@ const VOICE: f32 = 120.0;
 const TIMEOUT: Duration = Duration::from_secs(10);
 const TRIES: u32 = 3;
 
-/// What had been said when a circle was drawn.
+/// What had been said when something was drawn.
 pub(super) enum Said {
     /// That moment isn't in the recording yet.
     Waiting,
@@ -60,7 +60,7 @@ impl Said {
     }
 }
 
-/// The recording before a circle.
+/// The recording before a drawing.
 pub(super) struct Before {
     samples: Vec<i16>,
     /// It goes back to the recording's beginning.

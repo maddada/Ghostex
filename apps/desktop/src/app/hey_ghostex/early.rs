@@ -1,9 +1,9 @@
-//! Circles drawn before the pen is there.
+//! Arrows drawn before the pen is there.
 //!
 //! CDXC:HeyGhostex 2026-12-24 WHY: the pen waits for Hex to check the name, which takes seconds while
 //! Hex loads its model after a start, and for its windows to open. Whoever says the name and draws at
-//! once drew on nothing, and that circle was lost. So a thread follows the mouse while somebody
-//! speaks, and forgets it again unless they say the name. What was drawn since then becomes a circle
+//! once drew on nothing, and that was lost. So a thread follows the mouse while somebody
+//! speaks, and forgets it again unless they say the name. What was drawn since then becomes an arrow
 //! on the pictures, which are taken when the name is heard. The app under the mouse gets that press
 //! too: nothing can lie over it before the name is certain.
 
@@ -13,7 +13,8 @@ use std::time::{Duration, Instant};
 
 use gpui::{Context, Pixels, Point, point, px};
 
-use super::state::{Stage, Stroke};
+use super::drawing::{Shape, Stroke, Tool};
+use super::state::Stage;
 use crate::GhostexGpuiApp;
 use crate::app::ghostex_capture::{grab, platform};
 
@@ -241,24 +242,33 @@ impl GhostexGpuiApp {
             return;
         };
         let origin = talk.screens[screen].screen.bounds.origin;
+        let on_it = |at: Point<Pixels>| at - origin;
+        let Some(last) = drawn.points.last() else {
+            return;
+        };
         let stroke = Stroke {
             screen,
-            points: drawn.points.iter().map(|at| *at - origin).collect(),
+            // The tool there is before one can be chosen.
+            shape: Shape::new(Tool::Arrow, on_it(drawn.points[0]), on_it(*last), false),
             began: drawn.began,
         };
         let ended = drawn.ended.unwrap_or_else(Instant::now);
-        self.add_hey_ghostex_circle(stroke, ended, cx);
+        self.add_hey_ghostex_drawing(stroke, ended, cx);
     }
 }
 
 impl Early {
-    /// What isn't a circle yet and was drawn on the screen with these bounds, to show it as ink.
-    pub(super) fn ink(&self, screen: gpui::Bounds<Pixels>) -> Vec<Vec<Point<Pixels>>> {
+    /// What isn't on a picture yet and was drawn on the screen with these bounds.
+    pub(super) fn shapes(&self, screen: gpui::Bounds<Pixels>) -> Vec<Shape> {
         lock(&self.strokes)
             .iter()
             .map(|stroke| self.on_screen(stroke))
             .filter(|stroke| screen.contains(&stroke.points[0]))
-            .map(|stroke| stroke.points.iter().map(|at| *at - screen.origin).collect())
+            .filter_map(|stroke| {
+                let (first, last) = (stroke.points.first()?, stroke.points.last()?);
+                let (first, last) = (*first - screen.origin, *last - screen.origin);
+                Some(Shape::new(Tool::Arrow, first, last, false))
+            })
             .collect()
     }
 }

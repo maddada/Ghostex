@@ -257,6 +257,17 @@ impl SharedSidebarSettingsSnapshot {
         strict_bool_field(&self.object, "heyGhostexEnabled").unwrap_or(false)
     }
 
+    /// The shortcut that opens Hey Ghostex to type in, while it is on (app/hey_ghostex/typing.rs).
+    pub fn hey_ghostex_shortcut(&self) -> Option<String> {
+        if !strict_bool_field(&self.object, "heyGhostexShortcutOn").unwrap_or(false) {
+            return None;
+        }
+        let saved = self.object.get("heyGhostexShortcut");
+        let saved = saved.and_then(serde_json::Value::as_str);
+        let shortcut = saved.unwrap_or(ghostex_settings_catalog::help::HEY_GHOSTEX_SHORTCUT);
+        Some(shortcut.trim().to_string()).filter(|shortcut| !shortcut.is_empty())
+    }
+
     /// Whether a prompt sent from Ghostex Capture also shows its session in the Ghostex window.
     pub fn ghostex_capture_switch_to_session(&self) -> bool {
         strict_bool_field(&self.object, "ghostexCaptureSwitchToSession")

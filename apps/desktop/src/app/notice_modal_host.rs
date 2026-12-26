@@ -372,6 +372,12 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// The notice `id` shows again if it was put aside.
+    pub(crate) fn app_notice_bring_back(&mut self, id: &str, cx: &mut gpui::Context<Self>) {
+        self.app_notices.set_aside.retain(|aside| aside != id);
+        self.sync_app_notice_window(cx);
+    }
+
     /// Shows the waiting notices that are not put aside, or closes the modal when none is left.
     pub(crate) fn sync_app_notice_window(&mut self, cx: &mut gpui::Context<Self>) {
         // The header's Approvals waiting pill counts the approvals put aside.

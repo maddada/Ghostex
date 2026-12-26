@@ -3,7 +3,7 @@
 //! by day, with what became of it: its text, "This transcription was dismissed" with Recover, or
 //! why it failed with Try again. Hovering a row offers Play, Download, Copy, Transcribe (the text
 //! goes to the clipboard too) and Delete; the search field filters by text. What was said with Hey
-//! Ghostex shows its circled parts and the chat it went to, and Send to sends any row's words to a
+//! Ghostex shows its pictures and the chat it went to, and Send to sends any row's words to a
 //! chat of the user's choice (Q2767, CDXC:HeyGhostex in app/hey_ghostex/back.rs).
 //!
 //! CDXC:VoiceMode 2026-10-20 DECISION:
@@ -511,7 +511,7 @@ impl DictationHistory {
                     .min_w_0()
                     .gap(px(6.0))
                     .child(body)
-                    .children(circled_parts(p, request))
+                    .children(sent_pictures(p, request))
                     .when_some(note, |this, (ok, note)| {
                         this.child(
                             div()
@@ -532,8 +532,8 @@ impl DictationHistory {
     }
 }
 
-/// What was circled while talking to Hey Ghostex, and the chat that got it.
-fn circled_parts(p: &SettingsPalette, request: &Value) -> Option<AnyElement> {
+/// The pictures sent with Hey Ghostex, and the chat that got it.
+fn sent_pictures(p: &SettingsPalette, request: &Value) -> Option<AnyElement> {
     let pictures: Vec<_> = request["pictures"]
         .as_array()
         .into_iter()

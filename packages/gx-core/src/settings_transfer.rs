@@ -51,6 +51,8 @@ const LEFT_ON_EACH_COMPUTER: &[&str] = &[
     "windowsWslDistribution",
     "dictateMicrophone",
     "heyGhostexEnabled",
+    "heyGhostexShortcutOn",
+    "heyGhostexShortcut",
     "trustProjectFoldersAutomatically",
     "nativeNeverStopApprovals",
     "cloudBoxesPhoneStartEnabled",
