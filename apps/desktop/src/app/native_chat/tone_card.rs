@@ -129,6 +129,11 @@ pub(super) enum ToneButton {
 }
 
 /// The card's parts, laid out by [`NativeChatView::tone_card`].
+/// A card's corners (unscaled).
+pub(super) fn card_radius() -> f32 {
+    VISUAL.shell.radius
+}
+
 pub(super) struct ToneCardParts {
     pub(super) look: ToneLook,
     pub(super) title: String,

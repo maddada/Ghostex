@@ -76,6 +76,7 @@ mod cards;
 pub(crate) mod held;
 pub mod items;
 mod looking;
+mod solo;
 mod steps;
 mod why;
 
@@ -196,6 +197,8 @@ pub struct CatchUpState {
     pub hears_pages: bool,
     /// The done item opened again from the list; the card goes back to the run's own after it.
     pub looking: Option<String>,
+    /// One notice opened from its row (`open`, `solo.rs`), not a run through the Inbox.
+    pub solo: bool,
 }
 
 fn text<'a>(value: &'a Value, key: &str) -> &'a str {
@@ -701,6 +704,9 @@ pub fn value(
         return Value::Null;
     }
     let now = now(run, rows, statuses, &retired_ids(state));
+    if run.solo {
+        return solo::value(state, context, &now);
+    }
     let close = json!({ "type": "inboxCatchUp", "op": "close" });
     let approved = run
         .read
@@ -1166,6 +1172,10 @@ pub fn intercept(
             _ => {}
         }
     }
+    // Opened from its row, a notice is answered as it always was from there: at once, for good.
+    if state.extras.panels.inbox_catch_up.solo {
+        return None;
+    }
     if answers::goes_at_once(&action.kind) {
         // Its question leaves because of that, not because it was answered somewhere else.
         state.extras.panels.inbox_catch_up.acted = true;
@@ -1238,7 +1248,7 @@ fn approve_statuses(
 /// `top` (Start from the top), `askLater {key}`, `opened {key}` (a renderer opened that ask), `settle
 /// {key, how, command}` (Snooze or Dismiss), `pass {key, how}` (Next on an item that left the Inbox
 /// while it was open here), `hearsPages` (this renderer tells when a page is sent) and `sent` (the
-/// page on the card was), `showRead` (fold or open the list's Done section), `jump {id}` (an item in the list: a
+/// page on the card was), `open {key}` (one notice of the Inbox on its own, `solo.rs`), `showRead` (fold or open the list's Done section), `jump {id}` (an item in the list: a
 /// status's page id or an ask's key is shown, and the run goes on below it) and `close`.
 pub fn handle(
     state: &mut ChatState,
@@ -1253,6 +1263,9 @@ pub fn handle(
             .to_string()
     };
     let op = field("op");
+    if op == "open" {
+        return solo::open(state, context, &field("key"));
+    }
     if op == "start" {
         let mut effects = held::flush(state, context);
         let (rows, statuses) = inbox(state, context);
@@ -1558,6 +1571,9 @@ pub fn handle(
             let title = row_of(state, context, &key)
                 .map(|row| text(&row, "title").to_string())
                 .unwrap_or_default();
+            if state.extras.panels.inbox_catch_up.solo {
+                return held::run_now(state, &command, context);
+            }
             if let Some(held) = held::hold(state, context, &key, &title, &how, &command, None) {
                 return held;
             }

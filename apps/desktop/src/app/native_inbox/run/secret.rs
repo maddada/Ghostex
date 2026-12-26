@@ -1,8 +1,9 @@
 //! A secret request in Catch up on the Inbox page: the private field, how long to keep it, and its
 //! two answers. gx_store/inbox/secret.rs sends them.
 //!
-//! The value lives in the masked field alone: it is dropped with the item, is in no draft, and is
-//! never read by anything but Save.
+//! The value lives in the masked field alone: the field is kept while its request waits, so what was
+//! typed is there when the card is opened again, and is dropped with the request. It is in no draft,
+//! and nothing but Save reads it.
 
 use ghostex_gx_core::InboxStepId;
 use gpui::prelude::FluentBuilder as _;
@@ -49,13 +50,21 @@ pub(super) fn takes_reply(row: &Value) -> bool {
 impl InboxPage {
     /// The field of the item now on screen, with the keyboard in it.
     pub(super) fn open_run_secret(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.run_view.secret = None;
+        self.put_secret_aside(cx);
         let item = self.run(cx).and_then(|run| self.run_item(&run));
         let Some((InboxStepId(key), row)) = item else {
             return;
         };
         let secret = &row["secret"];
         if !secret.is_object() {
+            return;
+        }
+        let aside = &mut self.run_view.secrets_aside;
+        if let Some(place) = aside.iter().position(|own| own.key == key) {
+            let own = aside.remove(place);
+            own.input.update(cx, |input, cx| input.focus(window, cx));
+            self.run_view.secret = Some(own);
+            cx.notify();
             return;
         }
         let placeholder = text(secret, "placeholder").to_string();
@@ -83,6 +92,26 @@ impl InboxPage {
             _events: events,
         });
         cx.notify();
+    }
+
+    /// Keeps the field of the item that leaves the screen, and drops those whose request is over.
+    pub(super) fn put_secret_aside(&mut self, cx: &gpui::App) {
+        let own = self.run_view.secret.take();
+        if own.is_none() && self.run_view.secrets_aside.is_empty() {
+            return;
+        }
+        let list = self.list(cx);
+        let waits = |own: &SecretBox| {
+            list.projects.iter().any(|project| {
+                (project.pings.iter()).any(|row| {
+                    row["kind"] == "secret"
+                        && crate::app::native_inbox::page::row_key(project, row) == own.key
+                })
+            })
+        };
+        let aside = &mut self.run_view.secrets_aside;
+        aside.extend(own);
+        aside.retain(waits);
     }
 
     pub(super) fn secret_has_keyboard(&self, window: &Window, cx: &gpui::App) -> bool {

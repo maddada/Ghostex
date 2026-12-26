@@ -7,18 +7,17 @@ use std::time::{Duration, Instant};
 
 use ghostex_hey_ghostex::guess::Used;
 use ghostex_hey_ghostex::words::{self, Ending, Target};
-use gpui::{Entity, Pixels, Point, RenderImage, Task};
-use image::RgbaImage;
+use gpui::{Entity, Task};
 use serde::{Deserialize, Serialize};
 
 use super::back::{Held, Shown};
 use super::card_window::CardWindow;
 use super::chats::Look;
+use super::drawing::{Drawing, Picture, Stroke, Tool};
 use super::early::Early;
 use super::floating::Redraw;
 use super::listening::Listening;
 use super::pen::PenScreen;
-use super::said::Said;
 use super::saved::Saved;
 use super::setup::Setup;
 use super::tab::Tab;
@@ -59,37 +58,25 @@ pub(crate) struct HeyGhostex {
     pub(super) talk: Option<Talk>,
     pub(super) held: Option<Held>,
     pub(super) setup: Option<Setup>,
-}
-
-/// A line of the pen, in points from the corner of its screen in `Talk::screens`.
-pub(super) struct Stroke {
-    pub(super) screen: usize,
-    pub(super) points: Vec<Point<Pixels>>,
-    pub(super) began: Instant,
-}
-
-/// One circle: a number, its picture, and where in the sentence it was drawn.
-pub(super) struct Circle {
-    pub(super) number: u32,
-    /// The pictures of the screens it was drawn on (`Talk::pen_round`) and which of them.
-    pub(super) round: u32,
-    pub(super) screen: usize,
-    /// In points from the screen's corner. Several when a second stroke went over the first.
-    pub(super) strokes: Vec<Vec<Point<Pixels>>>,
-    /// How many words had been said when it was drawn: a guess until `said` tells.
-    pub(super) after: usize,
-    /// Where in the recording that was: halfway through drawing it, which is when it is spoken of.
-    pub(super) at: Duration,
-    pub(super) said: Said,
-    pub(super) drawn: Instant,
-    pub(super) picture: Arc<RgbaImage>,
-    pub(super) preview: Arc<RenderImage>,
+    /// The shortcut to type, as the settings have it, and who waits for it.
+    pub(super) shortcut: String,
+    pub(super) shortcut_presses: Option<Task<()>>,
+    /// Typed, and closed before it was sent.
+    pub(super) unsent: String,
 }
 
 /// From the name to the end.
 pub(super) struct Talk {
     pub(super) stage: Stage,
     pub(super) recording: Option<ActiveRecording>,
+    /// It began with the shortcut (`typing.rs`): what was there before the microphone was turned on.
+    pub(super) typed: Option<String>,
+    /// What was said is still being written down, and whether Enter was pressed meanwhile.
+    pub(super) writing: Option<bool>,
+    /// Sent with the microphone off.
+    pub(super) words_were_typed: bool,
+    /// Why the microphone doesn't open.
+    pub(super) deaf: Option<String>,
     /// Hex isn't done checking the name: the pen is there, and nothing is recorded yet.
     pub(super) unchecked: bool,
     /// When the first sound of the recording was heard.
@@ -118,10 +105,17 @@ pub(super) struct Talk {
     pub(super) loud: Instant,
     /// When the voice went on after the last pause.
     pub(super) spoke_up: Option<Instant>,
-    pub(super) circles: Vec<Circle>,
+    pub(super) drawings: Vec<Drawing>,
+    pub(super) pictures: Vec<Picture>,
+    /// For the next `Drawing` or `Picture`.
+    pub(super) next_id: u32,
+    pub(super) tool: Tool,
+    /// Keys choose a tool. While the user types they go into the text, until Tab or a press on the
+    /// screen.
+    pub(super) draws: bool,
     /// Up to where in the recording the words went last, and how many there were.
     pub(super) placed: (Duration, usize),
-    /// Hex writing down what was said before a circle.
+    /// Hex writing down what was said before a drawing.
     pub(super) asking: Vec<Task<()>>,
     /// The app and window that were in front.
     pub(super) front: String,
@@ -131,11 +125,17 @@ pub(super) struct Talk {
     pub(super) looks: HashMap<String, Look>,
     /// When each of `targets` was last used.
     pub(super) used: Vec<Used>,
+    /// What each chat works on, by its id, as its computer tells it (`chats::ask_about`).
+    pub(super) about: HashMap<String, Vec<String>>,
+    /// The chat the words so far are for, shown while the user still talks.
+    pub(super) likely: Option<Target>,
     /// The chat that was open when Ghostex itself was in front.
     pub(super) on_screen: Option<String>,
     /// The message the user picks a chat for.
     pub(super) shown: Option<Shown>,
     pub(super) pick: Option<Pick>,
+    /// How often the small model was asked before the user was done.
+    pub(super) looks_ahead: u32,
     /// The screens being drawn on; empty while the mouse is free.
     pub(super) screens: Vec<PenScreen>,
     /// Counts the times the pen was picked up: the screen may have changed in between.
@@ -149,10 +149,30 @@ pub(super) struct Talk {
     pub(super) _tick: Task<()>,
 }
 
+/// The small model is asked this often while the user talks, and each time about this many words
+/// more: it costs a little of the user's plan.
+const LOOKS_AHEAD: u32 = 4;
+const WORDS_AHEAD: usize = 5;
+
 impl Talk {
+    /// Enough was said since the small model was asked last to ask it again.
+    pub(super) fn wants_a_look(&self) -> bool {
+        let asked = match &self.pick {
+            Some(pick) if pick.waits() => return false,
+            Some(pick) => words::count(&pick.words),
+            None => 0,
+        };
+        self.looks_ahead < LOOKS_AHEAD && words::count(&self.words) >= asked + WORDS_AHEAD
+    }
+
     /// Hex writes no full stop before a "cancel" said after a pause, so the sound tells: a voice
     /// this short after a pause said one word.
     pub(super) fn ending(&self) -> Ending<'_> {
+        // "over" and "cancel" are commands only when they are spoken.
+        let typed = self.typed.as_ref().map_or(0, |typed| typed.trim().len());
+        if self.typed.is_some() && (self.types() || self.words.trim().len() <= typed) {
+            return Ending::Open;
+        }
         let alone = self
             .spoke_up
             .is_some_and(|since| self.loud - since <= ONE_WORD);
@@ -168,27 +188,27 @@ impl Talk {
     }
 
     /// The words go up to `until` in the recording now. Until Hex tells what had been said when a
-    /// circle was drawn, it moves on with the words.
-    pub(super) fn guess_circles(&mut self, until: Duration) {
+    /// drawing was made, it moves on with the words.
+    pub(super) fn guess_places(&mut self, until: Duration) {
         let said = words::count(&self.words);
         let (from, had) = self.placed;
         let had = had.min(said);
-        for circle in self.circles.iter_mut().filter(|circle| circle.at > from) {
-            let share = if circle.at >= until {
+        for drawing in self.drawings.iter_mut().filter(|drawing| drawing.at > from) {
+            let share = if drawing.at >= until {
                 1.0
             } else {
-                (circle.at - from).as_secs_f32() / (until - from).as_secs_f32()
+                (drawing.at - from).as_secs_f32() / (until - from).as_secs_f32()
             };
-            circle.after = had + ((said - had) as f32 * share).round() as usize;
+            drawing.after = had + ((said - had) as f32 * share).round() as usize;
         }
         self.placed = (until, said);
     }
 
-    /// Puts the circles where Hex says they belong, in the words as they are now.
-    pub(super) fn place_circles(&mut self) {
-        for circle in &mut self.circles {
-            if let Some(after) = circle.said.count_in(&self.words) {
-                circle.after = after;
+    /// Puts the drawings where Hex says they belong, in the words as they are now.
+    pub(super) fn place_drawings(&mut self) {
+        for drawing in &mut self.drawings {
+            if let Some(after) = drawing.said.count_in(&self.words) {
+                drawing.after = after;
             }
         }
     }
@@ -236,10 +256,18 @@ impl Talk {
 
 /// Which chat the words go to, looked up as soon as "over" is heard.
 pub(super) struct Pick {
-    /// The words it was asked with.
+    /// The words it was asked with, and how much was drawn: what is pointed at counts too.
     pub(super) words: String,
+    pub(super) drawings: usize,
     pub(super) answer: Option<Picked>,
     pub(super) _asking: Task<()>,
+}
+
+impl Pick {
+    /// The small model is still at it.
+    pub(super) fn waits(&self) -> bool {
+        self.answer.is_none()
+    }
 }
 
 #[derive(Clone)]
@@ -318,7 +346,7 @@ pub(crate) struct Outgoing {
     /// The chat's sidebar session id, which names its computer too.
     pub(super) target: String,
     pub(super) title: String,
-    /// The words, with `[Image #n]` where a circle was drawn.
+    /// The words, with `[Image #n]` and `(mark n)` where something was drawn.
     pub(super) text: String,
     /// Said to the agent under the words, and not shown to the user.
     pub(super) note: String,

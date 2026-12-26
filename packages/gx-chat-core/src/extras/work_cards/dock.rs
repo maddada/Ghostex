@@ -623,7 +623,14 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
     for (old, _, row) in &mut needs {
         *old &= row["reminder"] != true;
     }
-    needs.sort_by(|left, right| left.0.cmp(&right.0).then(right.1.cmp(&left.1)));
+    // A thread's approval leads the pings, whatever its age (`notice_rows`).
+    needs.sort_by(|left, right| {
+        let after = |row: &Value| !crate::extras::notice_rows::is_thread_card(row);
+        after(&left.2)
+            .cmp(&after(&right.2))
+            .then(left.0.cmp(&right.0))
+            .then(right.1.cmp(&left.1))
+    });
     later.sort_by(|left, right| right.0.cmp(&left.0));
     done_entries.sort_by(|left, right| right.0.cmp(&left.0));
     // What only the user may allow leads (`owner_asks::dock_rows`), then secret requests
@@ -665,6 +672,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         let unread = row["needs"] == true && row["opened"] != true && row["settled"] != true;
         row["unread"] = json!(unread);
     }
+    crate::extras::notice_rows::mark(state, &mut rows);
     // Pings marked read keep their row and lose only their unread look (`inbox_pings`).
     super::inbox_pings::mark_read(state, &mut rows);
     // Soonest back first.

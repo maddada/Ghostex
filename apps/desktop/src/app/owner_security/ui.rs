@@ -7,7 +7,9 @@ use ghostex_gx_protocol::approval::{ApprovalRequest, SensitiveAction};
 
 use super::Transport;
 use crate::GhostexGpuiApp;
-use crate::app::native_sidebar::device_checks::{mesh_asked::ON_THE_CARD, mesh_phones};
+use crate::app::native_sidebar::device_checks::{
+    mesh_asked::ON_THE_CARD, mesh_phones, phone_check,
+};
 use crate::app::window::toast::{GpuiAppToast, GpuiAppToastAction, GpuiAppToastLevel};
 
 // CDXC:Security 2026-12-21 WHY: #2006. A request can arrive before the connection or
@@ -122,6 +124,7 @@ impl GhostexGpuiApp {
         };
         let id = card_id(machine_id.as_deref(), &request.id);
         if change != "requested" {
+            self.owner_security_end_phone_ask(&request.id, cx);
             held_for_phone().remove(&id);
         } else if let Some(wait) = phone_answers_for(&request, now_ms()) {
             self.owner_security_hold_for_phone(machine_id, request, wait, cx);
@@ -432,6 +435,8 @@ impl GhostexGpuiApp {
                     })
                     .collect();
                 for id in stale {
+                    let ended = id.strip_prefix(&prefix).unwrap_or_default();
+                    this.owner_security_end_phone_ask(ended, cx);
                     this.remove_gpui_app_toast(&id, cx);
                 }
                 for request in requests {
@@ -737,12 +742,109 @@ impl GhostexGpuiApp {
         );
     }
 
+    /// The card of a phone that asks to use all computers waits until this app and the phone have
+    /// the same PIN.
+    fn owner_security_show_phone_ask(
+        &mut self,
+        machine_id: Option<String>,
+        request: ApprovalRequest,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let target = match machine_id.as_deref() {
+            None => None,
+            Some(machine) => match self.gpui_remote_gxserver_request_target(machine) {
+                Some(target) => Some(target),
+                None => return,
+            },
+        };
+        let in_front = cx.active_window().is_some();
+        cx.spawn(async move |this, cx| {
+            let executor = cx.background_executor().clone();
+            let machine = machine_id.as_deref();
+            let shows = phone_check::with_pin(&executor, target, machine, in_front, &request).await;
+            let shown = matches!(shows, phone_check::Shows::Card(_));
+            let _ = this.update(cx, |this, cx| match shows {
+                phone_check::Shows::Card(request) => {
+                    this.owner_security_show_approvable_card(machine_id, request, cx);
+                }
+                phone_check::Shows::Notice(why) => {
+                    this.owner_security_say_about_phone(machine_id.as_deref(), &request, why, cx);
+                }
+                phone_check::Shows::Nothing => {}
+            });
+            if shown {
+                // It goes in time even if that computer never says that the ask ran out.
+                executor.timer(phone_check::left(&request.id)).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.owner_security_end_phone_ask(&request.id, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// The phone's ask `request_id` ended: its card goes at once, whichever entry of that computer
+    /// it came through, so the next one never moves up into its place.
+    fn owner_security_end_phone_ask(&mut self, request_id: &str, cx: &mut gpui::Context<Self>) {
+        if !phone_check::end(request_id) {
+            return;
+        }
+        let cards: Vec<String> = self
+            .app_notices
+            .queue
+            .iter()
+            .chain(self.app_toasts.iter())
+            .map(|toast| toast.id.clone())
+            .filter(|id| id.starts_with("security-approval-") && id.ends_with(request_id))
+            .collect();
+        for card in cards {
+            self.remove_gpui_app_toast(&card, cx);
+        }
+    }
+
+    /// Why a phone's ask has no card in this app. It goes when the ask ends.
+    fn owner_security_say_about_phone(
+        &mut self,
+        machine_id: Option<&str>,
+        request: &ApprovalRequest,
+        why: String,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let phone = request
+            .mesh_change
+            .as_ref()
+            .map(|asked| ghostex_gx_protocol::plain_ask::one_line(&asked.phone))
+            .unwrap_or_default();
+        self.upsert_gpui_app_toast(
+            GpuiAppToast {
+                id: card_id(machine_id, &request.id),
+                level: GpuiAppToastLevel::Info,
+                title: ghostex_i18n::tr_args(
+                    "{phone} asks to use all your computers",
+                    &[("phone", &phone)],
+                ),
+                description: Some(why),
+                copy_text: None,
+                action: None,
+                loading: false,
+                persistent: true,
+                duration_ms: 0,
+                epoch: 0,
+            },
+            cx,
+        );
+    }
+
     fn owner_security_show_approvable_card(
         &mut self,
         machine_id: Option<String>,
         request: ApprovalRequest,
         cx: &mut gpui::Context<Self>,
     ) {
+        if phone_check::needs_pin(&request) {
+            self.owner_security_show_phone_ask(machine_id, request, cx);
+            return;
+        }
         let id = card_id(machine_id.as_deref(), &request.id);
         // The notice modal draws the request's own words with who asked and on which computer
         // (app/notice_modal_host.rs `notice_item`); the description is that line for any other
@@ -800,7 +902,7 @@ impl GhostexGpuiApp {
         machine_id: Option<&str>,
         cx: &mut gpui::Context<Self>,
     ) {
-        self.owner_security_decision(request, deny, machine_id, cx)
+        self.owner_security_decision_on_card(request, deny, machine_id, cx)
             .detach();
     }
 
@@ -813,6 +915,33 @@ impl GhostexGpuiApp {
         machine_id: Option<&str>,
         cx: &mut gpui::Context<Self>,
     ) -> gpui::Task<bool> {
+        // An Inbox row has the words of the gxserver that lists it, so it can't stand for a change
+        // of the user's computers: the ask's own card comes up, worded by this app.
+        if !deny && request.action == SensitiveAction::MeshChange {
+            let id = card_id(machine_id, &request.id);
+            if phone_check::waits(request) {
+                let why = ghostex_i18n::tr("Open Ghostex on the phone to go on.").to_owned();
+                self.owner_security_say_about_phone(machine_id, request, why, cx);
+            } else {
+                self.app_notice_bring_back(&id, cx);
+                let machine_id = machine_id.map(str::to_owned);
+                self.owner_security_show_card(machine_id, request.clone(), cx);
+            }
+            return gpui::Task::ready(false);
+        }
+        self.owner_security_decision_on_card(request, deny, machine_id, cx)
+    }
+
+    fn owner_security_decision_on_card(
+        &mut self,
+        request: &ApprovalRequest,
+        deny: bool,
+        machine_id: Option<&str>,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::Task<bool> {
+        if deny {
+            self.owner_security_end_phone_ask(&request.id, cx);
+        }
         let transport = match machine_id {
             None => Transport::Local,
             Some(machine) => match self.gpui_remote_gxserver_request_target(machine) {
@@ -830,6 +959,7 @@ impl GhostexGpuiApp {
         };
         let request = request.clone();
         let card = card_id(machine_id, &request.id);
+        let request_id = request.id.clone();
         let computer = machine_id.map(|machine| {
             crate::app::helpers::gpui_remote_machine_name_from_settings(machine)
                 .unwrap_or_else(|| machine.to_string())
@@ -921,6 +1051,10 @@ impl GhostexGpuiApp {
             let outcome = decided.await;
             let taken = outcome.is_ok();
             let _ = this.update(cx, |this, cx| {
+                // Its event may never come, and an open ask holds back the next one.
+                if !matches!(outcome, Err(Decided::Failed(_))) {
+                    this.owner_security_end_phone_ask(&request_id, cx);
+                }
                 // The unlock card's request may have been asked again: this card goes now.
                 if matches!(outcome, Ok(UNLOCKED)) {
                     this.remove_gpui_app_toast(&card, cx);

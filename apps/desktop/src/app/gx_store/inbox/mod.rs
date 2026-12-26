@@ -310,6 +310,7 @@ impl GhostexGpuiApp {
         if let Some(open) = &mut store.inbox.run {
             open.change().sync(&list);
         }
+        self.let_go_of_answered_notice();
         self.refresh_open_inbox_projects_menu();
         cx.notify();
     }

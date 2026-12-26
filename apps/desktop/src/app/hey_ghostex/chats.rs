@@ -8,11 +8,16 @@
 //! CDXC:HeyGhostex 2026-12-24 DECISION: User (Q2765 and the note on it): a chat's name, under it its place, and "please dont show the machine name on the right side of session just the icon of each machine is enough". Before that the card showed project names only, and two projects are called Ghostex.
 
 use std::collections::{HashMap, HashSet};
+use std::time::Duration;
 
+use ghostex_gx_core::{MachineId, SessionKey};
 use ghostex_hey_ghostex::guess::{self, Used};
 use ghostex_hey_ghostex::words::Target;
+use gpui::Context;
+use serde_json::json;
 
 use crate::GhostexGpuiApp;
+use crate::app::gx_store::gx_rpc_with_timeout;
 use crate::app::window::native_modal_kit::ComputerGlyph;
 
 /// The most rows of the list.
@@ -57,7 +62,72 @@ pub(super) struct Chats {
     pub(super) open: Option<String>,
 }
 
+/// A computer that takes longer is left out: its chats go by their names.
+const ABOUT_WITHIN: Duration = Duration::from_secs(6);
+
 impl GhostexGpuiApp {
+    /// Asks every computer what its chats work on, while the user talks (gxserver's
+    /// `/api/heyGhostexAbout`).
+    pub(super) fn ask_about_hey_ghostex_chats(&mut self, cx: &mut Context<Self>) {
+        let Some(talk) = self.hey_ghostex.talk.as_ref() else {
+            return;
+        };
+        let began = talk.began;
+        let mut computers: Vec<(MachineId, Vec<(String, SessionKey)>)> = Vec::new();
+        for target in &talk.targets {
+            let Some(key) = SessionKey::parse_sidebar_session_id(&target.id) else {
+                continue;
+            };
+            let place = computers
+                .iter()
+                .position(|(machine, _)| *machine == key.machine);
+            let place = place.unwrap_or_else(|| {
+                computers.push((key.machine.clone(), Vec::new()));
+                computers.len() - 1
+            });
+            computers[place].1.push((target.id.clone(), key));
+        }
+        for (machine, chats) in computers {
+            let remote = match &machine {
+                MachineId::Local => None,
+                MachineId::Remote(id) => match self.gpui_remote_gxserver_request_target(id) {
+                    Some(remote) => Some(remote),
+                    None => continue,
+                },
+            };
+            let sessions: Vec<_> = chats
+                .iter()
+                .map(|(_, key)| json!({"projectId": key.project_id, "sessionId": key.session_id}))
+                .collect();
+            cx.spawn(async move |this, cx| {
+                let asked = json!({ "sessions": sessions });
+                let path = "/api/heyGhostexAbout";
+                let Ok(answer) = gx_rpc_with_timeout(remote, path, asked, ABOUT_WITHIN).await
+                else {
+                    return;
+                };
+                let _ = this.update(cx, |app, _| {
+                    let talk = app.hey_ghostex.talk.as_mut();
+                    let Some(talk) = talk.filter(|talk| talk.began == began) else {
+                        return;
+                    };
+                    for about in answer["about"].as_array().into_iter().flatten() {
+                        let chat = chats.iter().find(|(_, key)| {
+                            about["projectId"] == key.project_id.as_str()
+                                && about["sessionId"] == key.session_id.as_str()
+                        });
+                        let lines = about["lines"].as_array().into_iter().flatten();
+                        let lines = lines.filter_map(|line| line.as_str()).map(str::to_string);
+                        if let Some((id, _)) = chat {
+                            talk.about.insert(id.clone(), lines.collect());
+                        }
+                    }
+                });
+            })
+            .detach();
+        }
+    }
+
     pub(super) fn hey_ghostex_chats(&self) -> Chats {
         let now = chrono::Utc::now().timestamp_millis();
         let projects = self.gx_store_capture_targets(now.max(0) as u64);

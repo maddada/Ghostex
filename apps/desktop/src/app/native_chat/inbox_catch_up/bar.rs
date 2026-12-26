@@ -85,23 +85,26 @@ impl NativeChatView {
                 if self.catch_up_snoozing(&key) {
                     left = self.catch_up_snooze_lengths(&ask["snooze"], fills, p, cx);
                 } else {
-                    left.push(key_button(
-                        "inbox-catch-up-ask-later",
-                        &text(&ask["later"], "label"),
-                        if looking {
-                            "Go back to where you were"
-                        } else if ask["gone"].is_object() {
-                            "Go on to the next one"
-                        } else {
-                            "Skip it; it stays in your Inbox"
-                        },
-                        &bound_key("catchUpLater"),
-                        !looking,
-                        ask["later"]["command"].clone(),
-                        fills,
-                        p,
-                        cx,
-                    ));
+                    // A notice opened from its row has no Later: closing it leaves it in the Inbox.
+                    left.extend(ask["later"].is_object().then(|| {
+                        key_button(
+                            "inbox-catch-up-ask-later",
+                            &text(&ask["later"], "label"),
+                            if looking {
+                                "Go back to where you were"
+                            } else if ask["gone"].is_object() {
+                                "Go on to the next one"
+                            } else {
+                                "Skip it; it stays in your Inbox"
+                            },
+                            &bound_key("catchUpLater"),
+                            !looking,
+                            ask["later"]["command"].clone(),
+                            fills,
+                            p,
+                            cx,
+                        )
+                    }));
                     left.extend(self.catch_up_snooze_button(&key, &ask["snooze"], p, cx));
                     if ask["dismiss"].is_object() {
                         let command = ask["dismiss"]["command"].clone();
