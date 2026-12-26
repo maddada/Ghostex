@@ -16,7 +16,7 @@ use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
 use crate::app::helpers::os_cli::cli_install::*;
 use crate::app::helpers::os_cli::cli_status::*;
 use crate::app::helpers::os_cli::folder_stats_and_zmx::*;
-#[cfg(any(target_os = "linux", target_os = "windows", test))]
+#[cfg(any(target_os = "windows", test))]
 use crate::app::helpers::project::open_target_scan::*;
 use crate::app::helpers::sidebar::command_id_helpers::*;
 use crate::app::helpers::sidebar::settings_messages_and_width::*;

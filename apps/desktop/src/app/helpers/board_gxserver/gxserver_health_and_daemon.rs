@@ -22,7 +22,7 @@ use crate::app::helpers::board_gxserver::typed_operations::*;
 use crate::app::helpers::os_cli::command_exec::*;
 use crate::app::helpers::os_cli::folder_stats_and_zmx::*;
 use crate::app::helpers::os_cli::process_and_constants::*;
-#[cfg(any(target_os = "linux", target_os = "windows", test))]
+#[cfg(any(target_os = "windows", test))]
 use crate::app::helpers::project::open_target_scan::*;
 use crate::app::helpers::remote::editor_daemon::*;
 use crate::app::helpers::telemetry::*;

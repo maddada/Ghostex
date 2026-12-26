@@ -25,7 +25,7 @@ use crate::app::helpers::os_cli::cua_driver_skill::*;
 use crate::app::helpers::os_cli::folder_stats_and_zmx::*;
 use crate::app::helpers::os_cli::process_and_constants::*;
 use crate::app::helpers::os_cli::setup_failure::*;
-#[cfg(any(target_os = "linux", target_os = "windows", test))]
+#[cfg(any(target_os = "windows", test))]
 use crate::app::helpers::project::open_target_scan::*;
 
 const GPUI_GHOSTEX_CLI_BINARY_NAME: &str = if cfg!(windows) {

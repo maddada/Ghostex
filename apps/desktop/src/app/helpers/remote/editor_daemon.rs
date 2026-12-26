@@ -16,7 +16,7 @@ use crate::app::consts::*;
 use crate::app::helpers::agents_hub::agent_hook_status::*;
 use crate::app::helpers::os_cli::folder_stats_and_zmx::*;
 use crate::app::helpers::os_cli::spawn_reaped::*;
-#[cfg(any(target_os = "linux", target_os = "windows", test))]
+#[cfg(any(target_os = "windows", test))]
 use crate::app::helpers::project::open_target_scan::*;
 #[cfg(target_os = "macos")]
 use crate::app::helpers::remote::install::*;

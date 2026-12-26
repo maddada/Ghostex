@@ -15,7 +15,7 @@ use crate::app::helpers::os_cli::cua_driver_status::*;
 use crate::app::helpers::os_cli::folder_stats_and_zmx::*;
 use crate::app::helpers::os_cli::spaceo_job::*;
 use crate::app::helpers::os_cli::tool_permissions::*;
-#[cfg(any(target_os = "linux", target_os = "windows", test))]
+#[cfg(any(target_os = "windows", test))]
 use crate::app::helpers::project::open_target_scan::*;
 
 const SPACEO_LATEST_RELEASE_URL: &str = "https://github.com/ParthJadhav/SpaceO/releases/latest";
