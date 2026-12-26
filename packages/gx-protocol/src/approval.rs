@@ -152,6 +152,9 @@ open_string_enum! {
         Remove => "remove",
         /// Let one of the user's computers in.
         Add => "add",
+        /// "Fall back to Easy Connect" for all of them, on or off. It is about no computer, so
+        /// `server_id` and `name` are the asked computer's own.
+        Easy => "easy",
     }
 }
 
@@ -172,6 +175,10 @@ pub struct MeshChange {
     /// Agent access after the change; none for a removal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on: Option<bool>,
+    /// What "Fall back to Easy Connect" becomes for all of them with a computer to add, when the
+    /// phone turned it there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub easy: Option<bool>,
     /// The mesh, and the version of it the phone saw (hex). Any change since ends the request.
     pub mesh: String,
     pub version: String,

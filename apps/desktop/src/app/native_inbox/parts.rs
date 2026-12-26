@@ -108,8 +108,22 @@ pub(super) fn icon_button_with_tip(
     tip_side: Placement,
     p: &ModalPalette,
 ) -> Stateful<Div> {
+    icon_button_saying(id, icon, label, (label, String::new()), tip_side, p)
+}
+
+/// `icon_button` whose tip says more than its name, with the key that does the same.
+pub(super) fn icon_button_saying(
+    id: impl Into<ElementId>,
+    icon: &'static str,
+    label: &'static str,
+    (tip, keys): (&'static str, String),
+    tip_side: Placement,
+    p: &ModalPalette,
+) -> Stateful<Div> {
     icon_box(id, icon, label, p).managed_tooltip_at(tip_side, move |window, cx| {
-        crate::app::screenshot_mode::tooltip(label).build(window, cx)
+        crate::app::screenshot_mode::tooltip(tip)
+            .keys(keys.clone())
+            .build(window, cx)
     })
 }
 

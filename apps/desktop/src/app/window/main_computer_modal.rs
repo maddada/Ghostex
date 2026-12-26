@@ -7,7 +7,11 @@
 //! The card can open by itself, so its keys are an approval's (CDXC:AppModal 2026-12-06 DECISION in
 //! notice_modal.rs: "Approve only with Ctrl+Enter (Cmd+Enter on Mac)"): it opens on "Not now", and
 //! Enter or Space alone presses nothing.
-use super::{import_chats_modal::checkbox, native_modal_kit::*};
+use super::{
+    easy_fallback::{EasyPick, easy_fallback_row},
+    import_chats_modal::checkbox,
+    native_modal_kit::*,
+};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, Context, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
@@ -46,6 +50,8 @@ pub(crate) struct MainComputerState {
     pub(crate) note: Option<&'static str>,
     /// The last click didn't work everywhere.
     pub(crate) again: bool,
+    /// "Fall back to Easy Connect" as it is now, or as the card suggests it.
+    pub(crate) easy: EasyPick,
 }
 
 pub(crate) enum MainComputerCommand {
@@ -53,6 +59,7 @@ pub(crate) enum MainComputerCommand {
     Connect {
         main: Option<String>,
         ticked: Vec<String>,
+        easy: EasyPick,
     },
     /// "Not now", Escape or the corner close.
     NotNow,
@@ -67,6 +74,7 @@ pub(crate) struct GpuiMainComputerModalWindow {
     picked: Option<String>,
     /// The ticks the user changed.
     ticks: HashMap<String, bool>,
+    easy: EasyPick,
     busy: bool,
     fit: ModalFit,
     focus_handle: FocusHandle,
@@ -88,6 +96,7 @@ impl GpuiMainComputerModalWindow {
             palette,
             host,
             picked: state.suggested.clone(),
+            easy: state.easy,
             state,
             ticks: HashMap::new(),
             busy: false,
@@ -164,6 +173,7 @@ impl GpuiMainComputerModalWindow {
             .filter(still)
             .filter(|_| state.suggested.is_some())
             .or_else(|| state.suggested.clone());
+        self.easy.read_again(state.easy);
         self.state = state;
         self.busy = busy;
         // A line may be one or two rows high now.
@@ -174,7 +184,8 @@ impl GpuiMainComputerModalWindow {
     fn connect(&mut self, cx: &mut Context<Self>) {
         let (main, ticked) = (self.main(), self.ticked());
         if !ticked.is_empty() && !std::mem::replace(&mut self.busy, true) {
-            (self.host)(MainComputerCommand::Connect { main, ticked }, cx);
+            let easy = self.easy;
+            (self.host)(MainComputerCommand::Connect { main, ticked, easy }, cx);
             cx.notify();
         }
     }
@@ -348,12 +359,21 @@ impl Render for GpuiMainComputerModalWindow {
                 .child(note)
                 .into_any_element()
         });
+        let easy = easy_fallback_row(
+            &p,
+            "main-computer-easy",
+            self.easy.on,
+            self.busy,
+            |this: &mut Self, _| this.easy.flip(),
+            cx,
+        );
         // The window is fitted to a header and one body.
         let body = v_flex()
             .w_full()
             .gap(px(14.0))
             .child(list)
             .children(note)
+            .child(easy)
             .into_any_element();
         let go = self.go();
         let rests = self.busy || self.ticked().is_empty();
