@@ -348,7 +348,7 @@ pub struct OpenAsk {
     pub at: i64,
 }
 
-/// The open asks alone, for the ? pill (`questions/open_questions.rs`).
+/// The open asks alone, for the ? pill (`questions/open_questions/`).
 pub fn open_asks(state: &ChatState, context: &ChatContext) -> Vec<OpenAsk> {
     project(state, context).1
 }

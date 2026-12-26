@@ -2,7 +2,7 @@
 //! question it (or a Q-tag link) asks for, and the brief highlight on the form or page card it lands
 //! on. Which questions are
 //! unanswered, which one a click goes to and the row it sits in are the chat core's
-//! (`openQuestions`, packages/gx-chat-core/src/questions/open_questions.rs); this scrolls and draws.
+//! (`openQuestions`, packages/gx-chat-core/src/questions/open_questions/); this scrolls and draws.
 //!
 //! CDXC:SessionChat 2026-10-14 SEE-ALSO:
 //! The phone draws the same pill and highlight in apps/mobile/app/src/chat/native/transcript/Transcript.tsx and OpenQuestions.tsx; the rules are packages/gx-chat-core/src/transcript/open_questions.rs. Change them together.
