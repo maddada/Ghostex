@@ -16,7 +16,7 @@ use super::deck::{GONE, deck_colors, gone_note};
 use super::kind_label;
 use super::parts::{Look, RunButton, key_cap, key_of, tick_box};
 use crate::app::native_chat::card_deck::{CARD_WIDTH, CardDeck as _, PageCard};
-use crate::app::native_chat::fonts::{CHAT_BODY_FONT, label_width};
+use crate::app::native_chat::fonts::label_width;
 use crate::app::native_chat::low_room::{
     ANSWERS_SHARE, AnswerWords, answer_lines, answers_per_line,
 };
@@ -463,7 +463,7 @@ impl InboxPage {
         };
         let per_line = match answers {
             Some(answers) if self.look().low => {
-                self.answers_per_line(answers.iter().map(words), several.is_some(), cx)
+                self.answers_per_line(answers.iter().map(words), several.is_some(), p, cx)
             }
             _ => 1,
         };
@@ -570,11 +570,13 @@ impl InboxPage {
         &self,
         answers: impl Iterator<Item = (String, String)>,
         ticks: bool,
+        p: &ModalPalette,
         cx: &gpui::App,
     ) -> usize {
+        let font = deck_colors(p).font;
         let wide = |words: &str, weight: FontWeight, size: f32| {
             let scale = chat_scale();
-            label_width(words, CHAT_BODY_FONT, weight, size * scale, cx) / scale
+            label_width(words, &font, weight, size * scale, cx) / scale
         };
         let answers: Vec<AnswerWords> = answers
             .map(|(label, more)| AnswerWords {
