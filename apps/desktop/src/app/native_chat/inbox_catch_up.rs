@@ -39,6 +39,7 @@ mod bar;
 mod deck;
 mod list;
 pub(crate) mod look;
+pub(crate) mod low_room;
 
 pub(super) use look::CatchUpLook;
 use look::{CardDeck, PageCard};
@@ -573,7 +574,14 @@ impl NativeChatView {
         } else {
             (f32::from(self.bounds.get().size.width), window_height)
         };
-        let margin = WINDOW_MARGIN * s;
+        let trial = low_room::trial();
+        let low = trial > 0 && window_height < low_room::LOW * s;
+        self.look_mut().low = low;
+        let margin = if low {
+            low_room::LOW_MARGIN
+        } else {
+            WINDOW_MARGIN
+        } * s;
         let panel_width = (window_width - 2.0 * margin)
             .min(PAGE_PANEL_MAX_WIDTH * s)
             .max(0.0);
@@ -608,6 +616,10 @@ impl NativeChatView {
                     .truncate()
                     .text_color(p.card_muted)
                     .child(text(&value, "counts")),
+            )
+            .children(
+                low.then(|| self.catch_up_low_notice(&value["done"], p, cx))
+                    .flatten(),
             )
             .child(self.catch_up_controls(close.clone(), p, cx));
         // A card that is not a page (a to-do style status, any ping that is not a page) draws its
@@ -686,6 +698,9 @@ impl NativeChatView {
                 p,
             );
             foot = Some((parts.lead, parts.buttons));
+            self.look_mut().after = (low && trial == 3 && phase == "ask")
+                .then(|| self.catch_up_answers(&value["ask"], p, cx))
+                .flatten();
             self.catch_up_deck_card(content, p, cx)
         } else {
             match phase.as_str() {
@@ -703,11 +718,13 @@ impl NativeChatView {
         };
         let frosted = crate::app::helpers::window_art_active()
             && crate::app::helpers::window_glass_active_for(self.main_window);
-        let done = crate::app::window::toast::standing_toast_room(
-            24.0 * s,
-            done_toast(&value["done"], p, frosted, cx),
-        );
-        let answers = (phase == "ask")
+        let done = (!low).then(|| {
+            crate::app::window::toast::standing_toast_room(
+                24.0 * s,
+                done_toast(&value["done"], p, frosted, cx),
+            )
+        });
+        let answers = (phase == "ask" && !(low && trial == 3))
             .then(|| self.catch_up_answers(&value["ask"], p, cx))
             .flatten();
         let bar = self.catch_up_bar(&value, &phase, !page_url.is_empty(), foot, p, cx);
@@ -719,7 +736,7 @@ impl NativeChatView {
             .flex_col()
             .child(body)
             .children(answers)
-            .child(done)
+            .children(done)
             .child(bar);
         // A page that has the whole window slides the list away; every other card shows it.
         let list_share = self.look().list_share();
@@ -1106,6 +1123,41 @@ fn done_column(title: &str, chips: &Value, p: &ChatAppearance) -> gpui::Div {
 }
 
 /// What the last step did, as the app's toasts look, with Undo (Z) while it can be taken back.
+impl NativeChatView {
+    fn catch_up_low_notice(
+        &self,
+        done: &Value,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !done.is_object() {
+            return None;
+        }
+        let s = p.scale;
+        let undo = done["undo"].is_object().then(|| {
+            let command = done["undo"].clone();
+            plain_button("inbox-catch-up-undo", "Undo", quiet_fills(p), p)
+                .children(
+                    Some(bound_key("catchUpUndo"))
+                        .filter(|key| !key.is_empty())
+                        .map(|key| key_cap(&key, p)),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| this.invoke(command.clone(), cx)))
+        });
+        Some(
+            div()
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .gap(px(4.0 * s))
+                .text_color(p.card_muted)
+                .child(text(done, "what"))
+                .children(undo)
+                .into_any_element(),
+        )
+    }
+}
+
 fn done_toast(
     done: &Value,
     p: &ChatAppearance,

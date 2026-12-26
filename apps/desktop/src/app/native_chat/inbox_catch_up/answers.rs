@@ -90,6 +90,7 @@ impl NativeChatView {
         }
         let s = p.scale;
         let fills = p.neutral_button_fills();
+        let beside = self.look().low && low_room::trial() == 2 && answers.len() <= 3;
         let rows: Vec<AnyElement> = answers
             .iter()
             .enumerate()
@@ -116,8 +117,10 @@ impl NativeChatView {
                     } else {
                         label.clone()
                     })
-                    .w_full()
-                    .flex_shrink_0()
+                    .map(|row| match beside {
+                        true => row.flex_1().min_w_0(),
+                        false => row.w_full().flex_shrink_0(),
+                    })
                     .flex()
                     .items_center()
                     .gap(px(10.0 * s))
@@ -176,7 +179,7 @@ impl NativeChatView {
                         .pt(px(6.0 * s))
                         .pb(px(2.0 * s))
                         .flex()
-                        .flex_col()
+                        .when(!beside, |column| column.flex_col())
                         .gap(px(6.0 * s))
                         .children(rows),
                 )

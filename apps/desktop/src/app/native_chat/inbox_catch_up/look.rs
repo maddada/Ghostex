@@ -164,6 +164,10 @@ pub(crate) struct CatchUpLook {
     picked: Option<String>,
     /// Since when the page comes in over its title, in a card that stood at full size at once.
     shows_since: Option<Instant>,
+    /// The window is too low for the room a card usually has around it.
+    pub(crate) low: bool,
+    pub(crate) after: Option<AnyElement>,
+    scroll: low_room::CardScroll,
 }
 
 impl CatchUpLook {
@@ -570,6 +574,7 @@ pub(crate) trait CardDeck: Sized + 'static {
         if look.card == card {
             return;
         }
+        look.scroll = Default::default();
         let item = card.split_once(':').map(|(_, item)| item);
         let picked = look.picked.take().is_some_and(|id| item == Some(&*id));
         let first = std::mem::replace(&mut look.card, card).is_empty();
@@ -661,7 +666,9 @@ pub(crate) trait CardDeck: Sized + 'static {
     ) -> Vec<AnyElement> {
         let s = p.scale;
         // None past the last item, two at most.
-        (1..=self.cards_to_come(cx).min(2))
+        (1..=self
+            .cards_to_come(cx)
+            .min(if self.look().low { 1 } else { 2 }))
             .rev()
             .map(|depth| {
                 let peek = div()
@@ -738,6 +745,24 @@ pub(crate) trait CardDeck: Sized + 'static {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let s = p.scale;
+        let (low, trial) = (self.look().low, low_room::trial());
+        let after = self.look_mut().after.take();
+        let whole = low && trial == 3;
+        let scroll = self.look().scroll.clone();
+        let watch = low.then(|| {
+            let deck = cx.weak_entity();
+            scroll.watch(px(if whole { 3.0 } else { 18.0 } * s), move |cx| {
+                let _ = deck.update(cx, |deck, cx| deck.redraw_deck(cx));
+            })
+        });
+        let fade = |wash: Hsla, side: f32| {
+            low.then(|| scroll.fade(self.look().glass.as_ref(), wash, px(side * s), p))
+                .flatten()
+        };
+        let card_fade = (!whole).then(|| fade(card_wash(p.light), 18.0)).flatten();
+        let room_fade = whole
+            .then(|| fade(gpui::transparent_black(), 0.0))
+            .flatten();
         let t = self.look().arrived();
         let inset = px(PEEK * s * (1.0 - t));
         let peeks = self.catch_up_peeks(1.0, p, cx, |peek, out| {
@@ -773,11 +798,51 @@ pub(crate) trait CardDeck: Sized + 'static {
                 .relative()
                 .w_full()
                 .min_h_0()
-                .overflow_y_scroll()
+                .when(!whole, |text| {
+                    text.overflow_y_scroll().track_scroll(&scroll.handle)
+                })
                 .opacity(((t - 0.4) / 0.6).max(0.0))
                 .child(content),
-        );
+        )
+        .children(card_fade);
+        let (card_watch, room_watch) = if whole { (None, watch) } else { (watch, None) };
+        let card = card.children(card_watch);
         let leaving = self.catch_up_leaving(p);
+        if whole {
+            return self
+                .catch_up_room(cx)
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .id("inbox-catch-up-whole")
+                        .size_full()
+                        .overflow_y_scroll()
+                        .track_scroll(&scroll.handle)
+                        .child(
+                            div()
+                                .w_full()
+                                .px(px(24.0 * s))
+                                .pt(px(4.0 * s))
+                                .pb(px((PEEK + 6.0) * s))
+                                .child(
+                                    div()
+                                        .relative()
+                                        .w_full()
+                                        .max_w(px(CARD_WIDTH * s))
+                                        .mx_auto()
+                                        .children(peeks)
+                                        .child(card),
+                                ),
+                        )
+                        .children(after)
+                        .child(div().h(px(10.0 * s)).w_full()),
+                )
+                .children(room_fade)
+                .children(room_watch)
+                .children(leaving)
+                .into_any_element();
+        }
         self.catch_up_room(cx)
             .flex()
             .flex_col()
@@ -785,7 +850,7 @@ pub(crate) trait CardDeck: Sized + 'static {
             .justify_center()
             .px(px(24.0 * s))
             .pt(px(4.0 * s))
-            .pb(px((2.0 * PEEK + 8.0) * s))
+            .pb(px(if low { PEEK + 6.0 } else { 2.0 * PEEK + 8.0 } * s))
             .child(
                 div()
                     .relative()
