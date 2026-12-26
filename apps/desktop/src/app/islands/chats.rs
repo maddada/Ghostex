@@ -633,6 +633,15 @@ impl GhostexGpuiApp {
                     news.moved.push((id, now));
                     continue;
                 }
+                // CDXC:Islands 2026-12-26 WHY: a draft sent to another project leaves its old one before gxserver answers the move. Its island waits for that answer (`islands_follow_moved_draft`) instead of closing; a refused send ends the wait.
+                if self
+                    .islands
+                    .chats
+                    .get(&id)
+                    .is_some_and(|chat| chat.view().read(cx).pending_target_move_in_flight)
+                {
+                    continue;
+                }
             }
             if session_claude_cloud_page(&self.gx_store.core, &key).is_some()
                 && !self.is_popped_out(id)
