@@ -464,6 +464,12 @@ fn check_page(record: &Value) -> Result<(), Refusal> {
     if answered_in(record) {
         return Err(ALL_SENT);
     }
+    if super::take_back::changes_an_answer(record) {
+        return Err(Refusal(
+            StatusCode::CONFLICT,
+            "You took this page's answer back. Send the whole page again.",
+        ));
+    }
     if record["replacedBy"]["id"]
         .as_str()
         .is_some_and(|id| !id.is_empty())

@@ -112,6 +112,10 @@ pub(super) fn status(
         "read": read,
         "later": later,
         "readLabel": read_label,
+        "readHint": match stand {
+            Stand::Done { hint, .. } => *hint,
+            _ => "",
+        },
         // What the agent asked to check, over the item's own words (`inbox_review`).
         "review": review,
         "laterLabel": later_label,

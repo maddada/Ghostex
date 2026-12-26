@@ -474,6 +474,19 @@ impl InboxPage {
         self.with_app(cx, move |app, cx| app.inbox_run_restore(&key, cx));
     }
 
+    /// What puts the done `entry` back: its label, what it does, and both as an icon's tip.
+    fn run_restore_words(entry: &InboxRunEntry) -> (&'static str, &'static str, &'static str) {
+        let command = match entry.mark {
+            Some(InboxMark::Answered) => json!({ "type": "takeBackAnswer" }),
+            _ => Value::Null,
+        };
+        (
+            inbox_hints::restore_label(&command),
+            inbox_hints::restore_hint(&command),
+            inbox_hints::restore_tip(&command),
+        )
+    }
+
     /// Whether the done `entry` can be open again, or in words why not.
     fn run_restores(
         &self,

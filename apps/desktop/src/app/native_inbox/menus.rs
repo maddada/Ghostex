@@ -3,6 +3,7 @@
 //! (native_sidebar/actions.rs).
 
 use ghostex_gx_chat_core::extras::inbox_hints::PINGS_READ;
+use ghostex_gx_chat_core::extras::page_menu::{self, PageAction};
 use ghostex_gx_core::{InboxList, InboxMark, InboxProject, InboxStepId, MachineId, SessionKey};
 use gpui::{
     AnyElement, Bounds, Context, InteractiveElement as _, IntoElement as _,
@@ -91,6 +92,8 @@ pub(super) fn item_menu(
             "sessionId": session.session_id,
         })
     };
+    // The page's own rows (gx-chat-core `extras/page_menu.rs`); on a done row they are the menu.
+    let page_rows = |entries: &[Value]| page_rows(entries, session, row);
     let answered = gone || row["busy"] == true;
     let mut chat = command("chat");
     if row["finished"] != true && !gone {
@@ -114,7 +117,9 @@ pub(super) fn item_menu(
     let item = |label: &str, icon: &str, command: Value| {
         Some(json!({ "label": label, "icon": icon, "command": command }))
     };
-    let menu = row["menu"].as_array().filter(|_| !answered);
+    let menu = (row["pageRows"].as_array())
+        .or_else(|| row["menu"].as_array())
+        .filter(|_| !answered);
     let Some(menu) = menu else {
         // Sending, answered elsewhere, or from a Ghostex that lists no menu with its items yet.
         let dismiss = &row["dismiss"];
@@ -122,16 +127,24 @@ pub(super) fn item_menu(
         let dismiss = (!answered && dismiss.is_object())
             .then(|| item(label, "x", run("notNeeded", label, &dismiss["command"])))
             .flatten();
-        return item("Show in chat", "message-share", chat)
-            .into_iter()
-            .chain(own_page)
-            .chain(dismiss)
-            .collect();
+        let (_, page) = page_menu::row_entries(row);
+        let elsewhere = json!({ "label": page_menu::ELSEWHERE, "heading": true });
+        return headed(
+            (dismiss.into_iter())
+                .chain([elsewhere])
+                .chain(item("Show in chat", "message-share", chat))
+                .chain(page_rows(&page))
+                .chain(own_page)
+                .collect(),
+        );
     };
     let rows = menu.iter().filter_map(|entry| {
         let label = text(entry, "label");
         if entry["heading"] == true {
             return Some(json!({ "label": label, "heading": true }));
+        }
+        if entry["separator"] == true {
+            return Some(entry.clone());
         }
         let action = text(entry, "action");
         let in_bar = matches!(action, "approve" | "reply" | "snooze" | "askForChanges")
@@ -166,8 +179,14 @@ pub(super) fn item_menu(
             }
             "copyCommand" => item(label, "copy", copy(text(row, "command"))),
             "showInChat" | "openChat" => item(label, "message-share", chat.clone()),
-            "copyReference" => item(label, "hash", copy(text(row, "reference"))),
-            _ => None,
+            "copyReference" => {
+                let link = match text(row, "reference") {
+                    "" => text(&row["pageMenu"], "reference"),
+                    link => link,
+                };
+                item(label, "hash", copy(link))
+            }
+            _ => page_rows(std::slice::from_ref(entry)).pop(),
         }
     });
     headed(rows.chain(own_page).collect())
@@ -175,10 +194,15 @@ pub(super) fn item_menu(
 
 /// The right-click menu of a done row in Catch up's list. `restore` names the item when it can be
 /// open again.
-pub(super) fn done_menu(session: &SessionKey, row: &Value, restore: Option<&str>) -> Vec<Value> {
+pub(super) fn done_menu(
+    session: &SessionKey,
+    row: &Value,
+    restore: Option<&str>,
+    label: &str,
+) -> Vec<Value> {
     let restore = restore.map(|key| {
         json!({
-            "label": "Restore",
+            "label": label,
             "icon": "arrow-back-up",
             "command": { "type": "inboxMenu", "op": "restore", "key": key },
         })
@@ -186,6 +210,49 @@ pub(super) fn done_menu(session: &SessionKey, row: &Value, restore: Option<&str>
     (restore.into_iter())
         .chain(item_menu(session, row, "", false, true))
         .collect()
+}
+
+/// The rows of a page's menu among `entries`, each run by [`GhostexGpuiApp::run_inbox_page_action`].
+fn page_rows(entries: &[Value], session: &SessionKey, row: &Value) -> Vec<Value> {
+    entries
+        .iter()
+        .filter_map(|entry| {
+            if entry["separator"] == true || entry["heading"] == true {
+                return Some(entry.clone());
+            }
+            let action = PageAction::named(text(entry, "action"), &row["pageMenu"])?;
+            if !on_this_client(action) {
+                return None;
+            }
+            let mut item = json!({
+                "label": action.label(),
+                "iconPath": action.icon(),
+                "tooltip": action.hint(),
+            });
+            if let Some(rows) = entry["rows"].as_array() {
+                item["children"] = json!(page_rows(rows, session, row));
+            } else if action == PageAction::CopyReference {
+                let link = text(&row["pageMenu"], "reference");
+                item["command"] = json!({ "type": "inboxMenu", "op": "copy", "text": link });
+            } else {
+                item["command"] = json!({
+                    "type": "inboxMenu",
+                    "op": "pageMenu",
+                    "action": action.name(),
+                    "page": row["pageMenu"],
+                    "machineId": session.machine.remote_id(),
+                    "projectId": session.project_id,
+                    "sessionId": session.session_id,
+                });
+            }
+            Some(item)
+        })
+        .collect()
+}
+
+/// Share link and Import answers need the app.
+pub(crate) fn on_this_client(action: PageAction) -> bool {
+    !cfg!(ghostex_web) || !matches!(action, PageAction::ShareLink | PageAction::Import)
 }
 
 /// Leaves out a heading with nothing under it, and the only one there is.
@@ -465,6 +532,7 @@ impl GhostexGpuiApp {
                 self.write_in_inbox_run(text(command, "key"), write, cx);
             }
             "restore" => self.inbox_run_restore(text(command, "key"), cx),
+            "pageMenu" => self.run_inbox_page_action(machine, command, cx),
             "copy" => {
                 let words = text(command, "text").to_string();
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(words));

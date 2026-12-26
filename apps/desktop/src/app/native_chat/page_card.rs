@@ -1221,8 +1221,8 @@ fn later_button(
 
 /// The address of the page's exported file (server/src/visual_pages/exported.rs): the page's own
 /// address with `/export`, which the reader's browser downloads.
-#[cfg(ghostex_web)]
-fn exported_page_url(url: &str) -> String {
+#[cfg_attr(not(ghostex_web), allow(dead_code))]
+pub(crate) fn exported_page_url(url: &str) -> String {
     let end = url.find(['?', '#']).unwrap_or(url.len());
     format!("{}/export", url[..end].trim_end_matches('/'))
 }

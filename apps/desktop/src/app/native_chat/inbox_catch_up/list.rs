@@ -173,6 +173,7 @@ impl NativeChatView {
         let state = text(item, "state");
         let current = state == "current" || item["looked"] == true;
         let restore = item["restore"].clone();
+        let tip = text(&restore, "tip");
         let open = item["looked"] == true;
         let stays = text(item, "stays");
         let id = text(item, "id");
@@ -303,8 +304,8 @@ impl NativeChatView {
                                 .text_color(p.card_muted),
                         )
                         .map(|button| match open {
-                            true => button.with_tip_key(inbox_hints::RESTORE_ICON, "catchUpRead"),
-                            false => button.with_tip(inbox_hints::RESTORE_ICON),
+                            true => button.with_tip_key(&tip, "catchUpRead"),
+                            false => button.with_tip(&tip),
                         })
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();

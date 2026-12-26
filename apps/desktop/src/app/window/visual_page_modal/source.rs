@@ -11,8 +11,9 @@
 
 use super::{GpuiVisualPageModalWindow, VisualPageModalCommand};
 use crate::app::gx_store::gx_rpc;
+use ghostex_gx_chat_core::extras::page_menu::PageAnswer;
 use gpui::Context;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::time::Duration;
 
 /// How often the open window asks whether the page's file changed while Ghostex is active.
@@ -59,6 +60,16 @@ fn question_counts(status: &serde_json::Value) -> Option<(u64, u64)> {
     ))
 }
 
+/// `answerState` of the page's status (server/src/visual_pages/take_back.rs `answer_state`); a
+/// gxserver from before 2026-12-26 says none, so its pages have no row for it.
+fn answer_state(status: &Value) -> PageAnswer {
+    match status["answerState"].as_str() {
+        Some("sent") => PageAnswer::Sent,
+        Some("takenBack") => PageAnswer::TakenBack,
+        _ => PageAnswer::None,
+    }
+}
+
 impl GpuiVisualPageModalWindow {
     /// Starts asking; stops for a page published without its file's path (an older `ghostex show`)
     /// or one gxserver no longer has, unless the answer also says whether questions are left
@@ -102,6 +113,7 @@ impl GpuiVisualPageModalWindow {
                 };
                 let questions_left = status["questionsLeft"].as_bool();
                 let answered = status["answered"].as_bool();
+                let answer = answer_state(&status);
                 let can_ask_for_changes = status["canAskForChanges"].as_bool();
                 let can_withdraw = status["canWithdraw"].as_bool();
                 let counts = question_counts(&status);
@@ -144,6 +156,7 @@ impl GpuiVisualPageModalWindow {
                         this.note_questions_left(left, counts, cx);
                     }
                     this.note_answered(answered, cx);
+                    this.note_answer_state(answer, cx);
                 });
                 if updated.is_err() {
                     return;
@@ -188,6 +201,22 @@ impl GpuiVisualPageModalWindow {
         }
     }
 
+    /// Where the reader's answer is now, which the menu's first row goes by. An answer taken back or
+    /// put back, here or on another device, shows on the page at once.
+    pub(super) fn note_answer_state(&mut self, answer: PageAnswer, cx: &mut Context<Self>) {
+        let was = std::mem::replace(&mut self.page_answer, answer);
+        if was == answer {
+            return;
+        }
+        self.refresh_more_menu(cx);
+        if matches!(
+            (was, answer),
+            (PageAnswer::Sent, PageAnswer::TakenBack) | (PageAnswer::TakenBack, PageAnswer::Sent)
+        ) {
+            self.reload_page(cx);
+        }
+    }
+
     /// Asks once, a moment after the page was told to save its draft (`set_hidden`), so the
     /// answer counts the reader's last pick.
     pub(super) fn check_questions_left_soon(&mut self, cx: &mut Context<Self>) {
@@ -209,6 +238,7 @@ impl GpuiVisualPageModalWindow {
                 return;
             };
             let answered = status["answered"].as_bool();
+            let answer = answer_state(&status);
             let left = status["questionsLeft"].as_bool();
             let counts = question_counts(&status);
             let _ = this.update(cx, |this, cx| {
@@ -216,6 +246,7 @@ impl GpuiVisualPageModalWindow {
                     this.note_questions_left(left, counts, cx);
                 }
                 this.note_answered(answered, cx);
+                this.note_answer_state(answer, cx);
             });
         })
         .detach();

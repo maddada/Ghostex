@@ -52,6 +52,23 @@ impl PageAction {
         }
     }
 
+    /// The action `name` stands for on a row with this `pageMenu`.
+    pub fn named(name: &str, page: &Value) -> Option<Self> {
+        Some(match name {
+            "takeBack" => Self::TakeBack,
+            "putBack" => Self::PutBack,
+            "copyReference" => Self::CopyReference,
+            "shareLink" => Self::ShareLink,
+            "openInBrowser" => Self::OpenInBrowser,
+            "more" => Self::More,
+            "star" if page["starred"] == true => Self::Unstar,
+            "star" => Self::Star,
+            "exportPage" => Self::Export,
+            "importAnswers" => Self::Import,
+            _ => return None,
+        })
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::TakeBack => "Take back answer",
@@ -194,6 +211,14 @@ pub fn lines(offers: &PageOffers) -> Vec<PageLine> {
     lines
 }
 
+/// The row that switches the theme of a page that is `light` now, or dark.
+pub fn theme_action(light: bool) -> PageAction {
+    match light {
+        true => PageAction::Dark,
+        false => PageAction::Light,
+    }
+}
+
 /// What More opens.
 ///
 /// CDXC:SessionChat 2026-11-16 DECISION: the user picked the ⋯ menu for the page window's star (Q3545 on the star-resources page); the rest is on questions/later.rs `starred_page_ids`.
@@ -204,10 +229,7 @@ pub fn more(offers: &PageOffers) -> Vec<PageAction> {
     });
     // The page's theme is switched here, not on the page (CDXC:SessionChat 2026-12-06 DECISION in
     // server/src/visual_pages/kit.rs), and named by what a press does.
-    let theme = offers.light.map(|light| match light {
-        true => PageAction::Dark,
-        false => PageAction::Light,
-    });
+    let theme = offers.light.map(theme_action);
     star.into_iter()
         .chain([PageAction::Export, PageAction::Import])
         .chain(theme)
@@ -318,7 +340,7 @@ fn entry(action: PageAction) -> Value {
 
 /// The page rows of a list row's `menu`: what stands first, and what follows its own rows under
 /// [`ELSEWHERE`]. Both empty for a row that is not about a page.
-pub(super) fn row_entries(row: &Value) -> (Vec<Value>, Vec<Value>) {
+pub fn row_entries(row: &Value) -> (Vec<Value>, Vec<Value>) {
     let page = &row["pageMenu"];
     if !page.is_object() {
         return (Vec::new(), Vec::new());

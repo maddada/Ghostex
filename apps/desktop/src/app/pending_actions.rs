@@ -686,10 +686,13 @@ async fn try_until_settled(id: String, cx: &mut AsyncApp) {
             Ok(url) => {
                 let body = action.body.clone();
                 let timeout = Duration::from_millis(pending_action_try_timeout_ms(&action));
-                let (status, error) = cx
+                let (status, error, unchanged) = cx
                     .background_executor()
                     .spawn(async move { post(&url, &body, timeout) })
                     .await;
+                if unchanged {
+                    cx.update(|cx| tell_nothing_changed(&action.subject, cx));
+                }
                 pending_action_outcome(action.kind, status, error.as_deref())
             }
         };
@@ -827,8 +830,9 @@ pub(crate) fn first_app(cx: &App) -> Option<Entity<GhostexGpuiApp>> {
 }
 
 /// Posts `body` to `url` as the page itself does (plain text); the status, `None` when gxserver
-/// was not reached, and the answer's `error` text.
-fn post(url: &str, body: &str, timeout: Duration) -> (Option<u16>, Option<String>) {
+/// was not reached, the answer's `error` text, and whether it says that a page whose answer was
+/// taken back was sent again as it was (`unchanged`), so its agent was told nothing.
+fn post(url: &str, body: &str, timeout: Duration) -> (Option<u16>, Option<String>, bool) {
     let config = ureq::Agent::config_builder()
         .timeout_global(Some(timeout))
         .http_status_as_error(false)
@@ -842,16 +846,27 @@ fn post(url: &str, body: &str, timeout: Duration) -> (Option<u16>, Option<String
         .header("X-Ghostex-Answer-Surface", "visual_page_window")
         .send(body)
     else {
-        return (None, None);
+        return (None, None, false);
     };
     let status = response.status().as_u16();
-    let error = response
+    let answer = response
         .body_mut()
         .read_to_string()
         .ok()
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        .and_then(|answer| answer["error"].as_str().map(str::to_string));
-    (Some(status), error)
+        .unwrap_or_default();
+    let error = answer["error"].as_str().map(str::to_string);
+    (Some(status), error, answer["unchanged"] == true)
+}
+
+/// The page sees most of these itself and stays open to say so (server/src/visual_pages/theme.rs
+/// `sameAsBefore`).
+fn tell_nothing_changed(title: &str, cx: &mut App) {
+    let Some(app) = first_app(cx) else { return };
+    let message = format!("\"{title}\" has the same answers as before, so nothing was sent.");
+    app.update(cx, |app, cx| {
+        app.dispatch_gpui_app_modal_toast("info", "Nothing changed", &message, cx)
+    });
 }
 
 /// Hands the sidebar the rows as they are now and redraws every window's sidebar.

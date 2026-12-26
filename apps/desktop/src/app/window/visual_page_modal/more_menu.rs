@@ -15,15 +15,17 @@
 //! SEE-ALSO: apps/desktop/src/app/native_sidebar/menus.rs (the menu look), apps/desktop/src/app/native_chat/coordinator_board/card_menu.rs `board_card_menu_panel` (the same rows in a host window), server/src/visual_pages/import.rs (Import answers).
 
 use super::more_menu_panel::{
-    MENU_WIDTH, MORE_WIDTH, MenuInk, MenuLine, MenuOffers, MoreAction, SUBMENU_WIDTH, height,
-    menu_lines, more_lines, panel, row_actions, row_letters, row_top, snooze_lines,
+    MENU_WIDTH, MORE_WIDTH, MenuInk, MenuLine, SUBMENU_WIDTH, height, menu_lines, more_lines,
+    panel, row_actions, row_letters, row_top, snooze_lines,
 };
 use super::{GpuiVisualPageModalWindow, VisualPageModalCommand};
 use crate::app::gx_store::gx_rpc;
+use crate::app::native_inbox::{PageAnswerChange, import_page_answers};
 use crate::app::window::frosted_host::{
     FrostedHostKind, hide_frosted_host, host_windows_blur, show_frosted_host,
 };
 use futures::FutureExt as _;
+use ghostex_gx_chat_core::extras::page_menu::{PageAction, PageAnswer, PageOffers};
 use ghostex_gx_core::pending_actions::PendingActionKind;
 use ghostex_gx_protocol::snooze::{SNOOZE_CHOICES, SnoozeFor};
 use gpui::{Bounds, Context, Pixels, Window, point, px, size};
@@ -33,16 +35,13 @@ use std::rc::Rc;
 /// Between the ⋯ button's bottom and the menu's top, and between the menu and its submenu.
 const MENU_GAP: f32 = 6.0;
 const SUBMENU_GAP: f32 = 4.0;
-/// The answers an exported page gives are at most this long (gx-chat-core `page_import.rs`).
-const ANSWERS_MAX_BYTES: u64 =
-    ghostex_gx_chat_core::questions::page_import::EXPORTED_MAX_BYTES as u64;
 
 /// The open menu: where it is, its window, and which row's panel shows beside it (Snooze or More).
 #[derive(Clone, Copy)]
 pub(super) struct OpenMoreMenu {
     pub(super) frame: Bounds<Pixels>,
     pub(super) parent: gpui::AnyWindowHandle,
-    pub(super) open: Option<MoreAction>,
+    pub(super) open: Option<PageAction>,
     /// The page had the keyboard when the menu opened, so it gets it back after Escape.
     pub(super) page_had_keys: bool,
 }
@@ -86,8 +85,9 @@ impl GpuiVisualPageModalWindow {
     }
 
     /// The rows this page has now.
-    fn menu_offers(&self) -> MenuOffers {
-        MenuOffers {
+    fn menu_offers(&self) -> PageOffers {
+        PageOffers {
+            answer: self.page_answer,
             snooze: self.can_snooze(),
             dismiss: self.can_dismiss(),
             ask_for_changes: self.offers_ask_for_changes(),
@@ -99,7 +99,7 @@ impl GpuiVisualPageModalWindow {
 
     /// The menu's lines for this page as it is now.
     fn more_menu_lines(&self) -> Vec<MenuLine> {
-        menu_lines(self.menu_offers())
+        menu_lines(&self.menu_offers())
     }
 
     /// Asks the page for its theme and whether the reader may switch it (`page::READ_PAGE_THEME`),
@@ -191,7 +191,7 @@ impl GpuiVisualPageModalWindow {
         let lines = self.more_menu_lines();
         // Taken with the lines, so a click runs the row it was on even when the rows change
         // before the menu is drawn again.
-        let shown: Rc<[Option<MoreAction>]> = row_actions(&lines).into();
+        let shown: Rc<[Option<PageAction>]> = row_actions(&lines).into();
         let open = menu
             .open
             .and_then(|open| shown.iter().position(|row| *row == Some(open)));
@@ -224,7 +224,7 @@ impl GpuiVisualPageModalWindow {
             hide_frosted_host(FrostedHostKind::PageWindowSubmenu, cx);
             return;
         };
-        let shown: Rc<[Option<MoreAction>]> = row_actions(&lines).into();
+        let shown: Rc<[Option<PageAction>]> = row_actions(&lines).into();
         let view = cx.entity();
         show_frosted_host(
             FrostedHostKind::PageWindowSubmenu,
@@ -263,8 +263,8 @@ impl GpuiVisualPageModalWindow {
             .iter()
             .position(|row| *row == Some(open))?;
         let (lines, width) = match open {
-            MoreAction::Snooze => (snooze_lines(), SUBMENU_WIDTH),
-            MoreAction::More => (more_lines(self.menu_offers()), MORE_WIDTH),
+            PageAction::Snooze => (snooze_lines(), SUBMENU_WIDTH),
+            PageAction::More => (more_lines(&self.menu_offers()), MORE_WIDTH),
             _ => return None,
         };
         let top = menu.frame.top() + px(row_top(&menu_lines, row) - row_top(&lines, 0));
@@ -306,15 +306,15 @@ impl GpuiVisualPageModalWindow {
         let action_of = |lines: Vec<MenuLine>| {
             row_of(&lines).and_then(|row| row_actions(&lines).get(row).copied().flatten())
         };
-        let more = || more_lines(self.menu_offers());
+        let more = || more_lines(&self.menu_offers());
         let action = match menu.open {
-            Some(MoreAction::Snooze) if self.can_snooze() => {
+            Some(PageAction::Snooze) if self.can_snooze() => {
                 if let Some(row) = row_of(&snooze_lines()) {
                     self.pick_snooze_length(row, cx);
                 }
                 return;
             }
-            Some(MoreAction::More) => action_of(more()),
+            Some(PageAction::More) => action_of(more()),
             _ => action_of(self.more_menu_lines()).or_else(|| action_of(more())),
         };
         if let Some(action) = action {
@@ -342,24 +342,26 @@ impl GpuiVisualPageModalWindow {
         }
     }
 
-    fn run_more_action(&mut self, action: MoreAction, cx: &mut Context<Self>) {
+    fn run_more_action(&mut self, action: PageAction, cx: &mut Context<Self>) {
         match action {
             // The row opens its panel on a press, and a press again folds it (no chat menu opens a
             // submenu on hover, CDXC:ContextMenus in native_chat/option_menu/render.rs).
-            MoreAction::Snooze | MoreAction::More => {
+            PageAction::Snooze | PageAction::More => {
                 if let Some(menu) = self.more_menu.as_mut() {
                     menu.open = (menu.open != Some(action)).then_some(action);
                 }
                 self.show_more_menu(cx);
                 return;
             }
-            MoreAction::Star | MoreAction::CopyReference | MoreAction::PageTheme => {
-                self.dismiss_more_menu(cx)
-            }
+            PageAction::Star
+            | PageAction::Unstar
+            | PageAction::CopyReference
+            | PageAction::Light
+            | PageAction::Dark => self.dismiss_more_menu(cx),
             _ => self.close_more_menu(cx),
         }
         match action {
-            MoreAction::ShareLink => {
+            PageAction::ShareLink => {
                 if let Some(page_id) = self.page_id.clone() {
                     let title = if self.title.trim().is_empty() {
                         "Live page".to_string()
@@ -390,22 +392,24 @@ impl GpuiVisualPageModalWindow {
             // {url}` (server/src/visual_pages/exported.rs `export_url`) reads a page address, and
             // refused this window's `<page>/export` as "That is not a page address", so Export
             // page in the window saved nothing for any page.
-            MoreAction::Export => {
+            PageAction::Export => {
                 let end = self.url.find(['?', '#']).unwrap_or(self.url.len());
                 let url = self.url[..end].trim_end_matches('/').to_string();
                 (self.host)(VisualPageModalCommand::ExportPage { url }, cx);
             }
-            MoreAction::OpenInBrowser => {
+            PageAction::OpenInBrowser => {
                 let url = self.url.clone();
                 (self.host)(VisualPageModalCommand::OpenInBrowser { url }, cx);
             }
-            MoreAction::CopyReference => {
+            PageAction::CopyReference => {
                 if let Some(link) = self.page_reference() {
                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(link));
                 }
             }
-            MoreAction::Import => self.import_answers(cx),
-            MoreAction::AskForChanges => {
+            PageAction::TakeBack => self.change_answer(false, cx),
+            PageAction::PutBack => self.change_answer(true, cx),
+            PageAction::Import => self.import_answers(cx),
+            PageAction::AskForChanges => {
                 if let Some(surface) = &self.surface {
                     surface.update(cx, |surface, _| {
                         // The box is typed in at once.
@@ -416,10 +420,10 @@ impl GpuiVisualPageModalWindow {
                     });
                 }
             }
-            MoreAction::Dismiss => self.dismiss_page(cx),
-            MoreAction::Star => self.star_page(cx),
-            MoreAction::PageTheme => self.switch_page_theme(cx),
-            MoreAction::Snooze | MoreAction::More => {}
+            PageAction::Dismiss => self.dismiss_page(cx),
+            PageAction::Star | PageAction::Unstar => self.star_page(cx),
+            PageAction::Light | PageAction::Dark => self.switch_page_theme(cx),
+            PageAction::Snooze | PageAction::More => {}
         }
     }
 
@@ -562,83 +566,60 @@ impl GpuiVisualPageModalWindow {
         );
     }
 
-    /// Import answers: the `.json` an exported copy of a page gave goes to the page's gxserver
-    /// (`/api/importVisualPageAnswers`), which sends the agent the page's answers message and marks
-    /// it answered; this page then reloads to show it.
-    fn import_answers(&mut self, cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Import answers".into()),
-        });
-        let remote = self.remote.clone();
-        let remote_page = remote.is_some();
-        let own_page = self.page_id.clone();
-        cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = paths.await else {
-                return;
-            };
-            let Some(path) = paths.into_iter().next() else {
-                return;
-            };
-            let text = std::fs::metadata(&path)
-                .ok()
-                .filter(|metadata| metadata.len() <= ANSWERS_MAX_BYTES)
-                .and_then(|_| std::fs::read_to_string(&path).ok());
-            let outcome = match text {
-                None => Err("The file could not be read, or is too large to be answers.".to_string()),
-                Some(text) => gx_rpc(
-                    remote,
-                    "/api/importVisualPageAnswers",
-                    json!({ "exported": text }),
-                )
-                .await
-                .map_err(|error| {
-                    // A computer with an older Ghostex has no import (404, unknown endpoint).
-                    let lower = error.message.to_ascii_lowercase();
-                    if remote_page
-                        && (lower.contains("not found")
-                            || lower.contains("unknown")
-                            || lower.contains("404")
-                            || lower.contains("importvisualpageanswers"))
-                    {
-                        "Update Ghostex on the page's computer to import answers.".to_string()
-                    } else if error.message.contains("projectId") {
-                        "These answers are for a page this computer doesn't know. Drop the file on the chat box instead.".to_string()
-                    } else {
-                        error.message
-                    }
-                }),
-            };
-            let _ = this.update(cx, |this, cx| match outcome {
-                Ok(result) => {
-                    let title = result["title"].as_str().unwrap_or("the page").to_string();
-                    let (level, message) = match result["error"].as_str() {
-                        Some(error) => ("warning", format!("Answers to \"{title}\" were imported. {error}")),
-                        None => ("success", format!("Answers to \"{title}\" were sent to the agent.")),
-                    };
-                    (this.host)(
-                        VisualPageModalCommand::Notice {
-                            level,
-                            title: "Answers imported".to_string(),
-                            message,
+    /// Take back answer, or Put answer back: the page is open again with everything the reader
+    /// picked and wrote, or answered as it was, and shows that at once.
+    fn change_answer(&mut self, put_back: bool, cx: &mut Context<Self>) {
+        let (Some(page_id), Some(app)) = (
+            self.page_id.clone(),
+            crate::app::pending_actions::first_app(cx),
+        ) else {
+            return;
+        };
+        // What the reader changed is kept for when they take it back again.
+        self.flush_draft(cx);
+        let change = PageAnswerChange {
+            page_id,
+            remote: self.remote.clone(),
+            put_back,
+            run_item: None,
+        };
+        let this = cx.weak_entity();
+        let then = move |landed: bool, cx: &mut gpui::App| {
+            if landed {
+                let _ = this.update(cx, |this, cx| {
+                    this.note_answer_state(
+                        if put_back {
+                            PageAnswer::Sent
+                        } else {
+                            PageAnswer::TakenBack
                         },
                         cx,
-                    );
-                    // This page took the answers: reload it so it shows them.
-                    if own_page.is_some() && result["pageId"].as_str() == own_page.as_deref() {
-                        this.reload_page(cx);
-                    }
-                }
-                Err(message) => (this.host)(
+                    )
+                });
+            }
+        };
+        app.update(cx, |app, cx| app.change_page_answer(change, then, cx));
+    }
+
+    /// Import answers; this page then reloads to show them.
+    fn import_answers(&mut self, cx: &mut Context<Self>) {
+        let imported = import_page_answers(self.remote.clone(), cx);
+        cx.spawn(async move |this, cx| {
+            let Some(imported) = imported.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                (this.host)(
                     VisualPageModalCommand::Notice {
-                        level: "warning",
-                        title: "Answers not imported".to_string(),
-                        message,
+                        level: imported.level,
+                        title: imported.title.to_string(),
+                        message: imported.message,
                     },
                     cx,
-                ),
+                );
+                if this.page_id.is_some() && imported.page_id == this.page_id {
+                    this.reload_page(cx);
+                }
             });
         })
         .detach();

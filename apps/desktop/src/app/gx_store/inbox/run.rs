@@ -5,12 +5,12 @@
 use std::rc::Rc;
 
 use ghostex_gx_core::{
-    InboxMark, InboxRun, InboxRunEntry, InboxRunKind, InboxRunPhase, InboxStepId,
+    InboxMark, InboxRun, InboxRunEntry, InboxRunKind, InboxRunPhase, InboxStepId, MachineId,
 };
 use serde_json::Value;
 use web_time::{Duration, Instant};
 
-use super::{InboxAnswer, InboxItemRef, UNDO};
+use super::{InboxAnswer, InboxItemRef, RETRY_FIRST, UNDO};
 use crate::GhostexGpuiApp;
 
 /// How long a run waits for a reader who left it for a chat.
@@ -337,6 +337,8 @@ impl GhostexGpuiApp {
             Some(InboxMark::Later) => return true,
             Some(InboxMark::Read) => "restores",
             Some(InboxMark::Snoozed | InboxMark::NotNeeded) => "restoresClosed",
+            // An answered page: Take back answer. One whose words still wait has the notice's Undo.
+            Some(InboxMark::Answered) if entry.row["pageMenu"].is_object() => "takesBack",
             _ => return false,
         };
         let Some(session) = run.session(entry) else {
@@ -362,13 +364,52 @@ impl GhostexGpuiApp {
             item: entry.row["id"].as_str().unwrap_or_default().to_string(),
         };
         let mut sends = false;
+        let page = (mark == InboxMark::Answered)
+            .then(|| entry.row["pageMenu"]["id"].as_str().map(str::to_string))
+            .flatten();
         self.with_inbox_run(|run| sends = run.restore(key), cx);
+        if let Some(page_id) = page {
+            let Some(remote) = self.gx_store_inbox_route(&item.session.machine) else {
+                self.inbox_run_restore_failed(key, mark);
+                return;
+            };
+            let change = crate::app::native_inbox::PageAnswerChange {
+                page_id,
+                remote,
+                put_back: false,
+                run_item: Some((key.to_string(), mark)),
+            };
+            self.change_page_answer(change, |_, _| {}, cx);
+            return;
+        }
         if sends {
             self.gx_store_restore_inbox_item(item, key.to_string(), mark, cx);
         }
     }
 
-    pub(super) fn inbox_run_restore_failed(&mut self, key: &str, mark: InboxMark) {
+    /// The answer to a page was taken back or put back at gxserver: the list follows, and Catch up's
+    /// own item when it was pressed there.
+    pub(crate) fn gx_store_page_answer_changed(
+        &mut self,
+        change: &crate::app::native_inbox::PageAnswerChange,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if let Some((key, mark)) = &change.run_item {
+            if change.put_back {
+                self.inbox_run_restore_failed(key, *mark);
+            } else {
+                self.inbox_run_undo_landed();
+            }
+        }
+        let machine = match &change.remote {
+            Some(remote) => MachineId::Remote(remote.machine_id.clone()),
+            None => MachineId::Local,
+        };
+        self.gx_store_read_inbox(machine, RETRY_FIRST, true, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn inbox_run_restore_failed(&mut self, key: &str, mark: InboxMark) {
         if let Some(open) = &mut self.gx_store.inbox.run {
             open.change().restore_failed(key, mark);
         }

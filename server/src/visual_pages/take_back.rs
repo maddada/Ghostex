@@ -128,6 +128,34 @@ pub(super) fn taken_back_at(record: &Value) -> Option<i64> {
     record.get(RECORD_KEY)?.get("atMs")?.as_i64()
 }
 
+/// Where the reader's answer is, for the page's own menu: `sent` when it can be taken back,
+/// `takenBack` while it is, else `None`.
+pub(super) fn answer_state(record: &Value, asks: bool) -> Option<&'static str> {
+    if !answered_in(record) {
+        return taken_back_at(record).map(|_| "takenBack");
+    }
+    refusal(record, asks).is_none().then_some("sent")
+}
+
+/// What a taken-back page is told: the answers it had, and whether the agent has them.
+pub(super) fn page_state(record: &Value) -> Option<Value> {
+    let kept = record.get(RECORD_KEY).filter(|kept| kept.is_object())?;
+    Some(json!({
+        "answers": kept["answers"],
+        "answeredAt": kept["answeredAt"],
+        "reached": kept["reached"] != json!(false),
+        "moved": kept["from"].is_string(),
+    }))
+}
+
+/// Whether the page is open for a change to an answer its agent has. One card can't go on its own
+/// then: the agent gets one message that says what is different on the whole page.
+pub(super) fn changes_an_answer(record: &Value) -> bool {
+    record
+        .get(RECORD_KEY)
+        .is_some_and(|kept| kept.is_object() && kept["reached"] != json!(false))
+}
+
 /// `POST /api/takeBackVisualPageAnswers` `{pageId, undo?}`: opens an answered page again, or with
 /// `undo` puts its answers back as sent. The user's own callers only (security_gates.rs).
 pub(crate) async fn handle_http(
