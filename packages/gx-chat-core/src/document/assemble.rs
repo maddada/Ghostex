@@ -34,6 +34,7 @@ pub struct AssembleCache {
         crate::document::SharedValue,
     )>,
     question_states: Option<crate::document::SharedValue>,
+    reply_cards: Option<crate::extras::reply_cards::KeptReplyCards>,
     model_menu: Option<crate::menus::picker::document::KeptModelMenu>,
     quiet: Option<crate::transcript::quiet_view::KeptQuiet>,
     transcript: Option<crate::transcript::document::KeptTranscript>,
@@ -96,6 +97,9 @@ pub fn assemble_with(
         ghostex_gx_protocol::Tri::Value(crate::extras::work_cards::settled_asks(state, context));
     document.work_ask_tags = ghostex_gx_protocol::Tri::Value(work_ask_tags(state, cache));
     document.question_states = ghostex_gx_protocol::Tri::Value(question_states(state, cache));
+    document.reply_cards = ghostex_gx_protocol::Tri::Value(
+        crate::extras::reply_cards::project_kept(state, context, &mut cache.reply_cards),
+    );
     composer::document(state, context, &mut document);
     menus::document_with(state, context, &mut document, &mut cache.model_menu);
     // The offline computer and the held messages are dock rows, once both are known.

@@ -496,7 +496,7 @@ pub fn edit_unsent(state: &mut ChatState, prompt_id: &str) -> Vec<Effect> {
     match take_unsent(state, prompt_id) {
         Some(unsent) => vec![crate::composer::send::submission_failed(
             unsent.mode,
-            &unsent.typed,
+            &crate::extras::reply_cards::for_editing(state, unsent.typed),
         )],
         None => Vec::new(),
     }

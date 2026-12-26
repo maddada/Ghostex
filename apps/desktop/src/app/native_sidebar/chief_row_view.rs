@@ -38,6 +38,8 @@ const CHEVRON_ICON: &str = "titlebar/chevron-right.svg";
 /// (project_header.rs `PROJECT_HEADER_CHEVRON_GUTTER`, `PROJECT_HEADER_CHEVRON_INSET`).
 const GUTTER: f32 = 18.0;
 const INSET: f32 = GUTTER - 3.0;
+/// Where the chevron starts in the row (project_header.rs `PROJECT_HEADER_CHEVRON_LEFT`).
+const CHEVRON_LEFT: f32 = 5.0;
 
 /// The sidebar colours the row is drawn in (appearance.rs).
 #[derive(Clone, Copy)]
@@ -148,7 +150,7 @@ pub(crate) fn chief_header_row(
         .child(
             div()
                 .absolute()
-                .left_0()
+                .left(px(CHEVRON_LEFT * scale))
                 .top(px(7.0 * scale))
                 .child(chevron),
         )
