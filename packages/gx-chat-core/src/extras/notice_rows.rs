@@ -62,21 +62,24 @@ pub(crate) fn title_of(card: &Value) -> String {
 /// "Edit: src/main.rs", "Run: git push", "Approve plan and start implementing", or the agent's own
 /// words. `title` is the card's (`questions::notice_tone`): it tells a command from another tool.
 fn asked(title: &str, path: &str, code: &str) -> String {
-    let reads = title.contains("wants to read");
-    if !path.is_empty() {
-        return format!("{}: {path}", if reads { "Read" } else { "Edit" });
-    }
-    match code.lines().map(str::trim).find(|line| !line.is_empty()) {
-        Some(line)
-            if ["wants to use a tool", "wants to reach the web"]
-                .iter()
-                .any(|other| title.contains(other)) =>
-        {
-            line.to_string()
-        }
-        Some(line) if reads => format!("Read: {line}"),
-        Some(line) => format!("Run: {line}"),
-        None => title.to_string(),
+    let words = match path {
+        "" => code.lines().map(str::trim).find(|line| !line.is_empty()),
+        path => Some(path),
+    };
+    let Some(words) = words else {
+        return title.to_string();
+    };
+    let says = |wants: &str| title.contains(wants);
+    if says("wants to edit a file") {
+        format!("Edit: {words}")
+    } else if says("wants to read files") {
+        format!("Read: {words}")
+    } else if says("wants to use a tool") || says("wants to reach the web") {
+        words.to_string()
+    } else if path.is_empty() {
+        format!("Run: {words}")
+    } else {
+        format!("Edit: {words}")
     }
 }
 
