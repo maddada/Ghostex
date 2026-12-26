@@ -133,9 +133,7 @@ impl Listed {
 /// The moment a read transaction on `db` is about to begin, for `read_frame_session` inside it.
 /// `None` when a read is already going on, which fixed an earlier moment.
 pub(crate) fn before_read_transaction(db: &Connection) -> Option<Mark> {
-    (kept_rows::view(db) == Some(View::Latest))
-        .then(|| TABLE.mark())
-        .flatten()
+    TABLE.before_read_transaction(db)
 }
 
 fn key(db: &Connection, project_id: &str, session_id: &str) -> Key {
@@ -148,16 +146,7 @@ fn key(db: &Connection, project_id: &str, session_id: &str) -> Key {
 
 /// The kept chat, if it is what `db` would read now.
 fn still_stored(row: i64, kept: &Kept, view: Option<View>, begun: Option<Mark>) -> bool {
-    if kept.read_at.elapsed() >= RECHECK_EVERY {
-        return false;
-    }
-    let since = match view {
-        Some(View::Latest | View::Writing) => Some(kept.mark),
-        // Unchanged up to now since both moments: the same in between, where this read is.
-        Some(View::Fixed) => begun.map(|begun| begun.min(kept.mark)),
-        None => None,
-    };
-    since.is_some_and(|since| TABLE.unchanged(row, since))
+    kept.read_at.elapsed() < RECHECK_EVERY && TABLE.still_holds(row, kept.mark, view, begun)
 }
 
 /// The chat for a frame, inside the read transaction `begun` was taken for: the whole chat, or only
