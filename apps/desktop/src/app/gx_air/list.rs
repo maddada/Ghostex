@@ -11,6 +11,13 @@ use serde_json::{Value, json};
 use crate::GhostexGpuiApp;
 
 #[derive(Default)]
+pub(super) struct OpenChat {
+    pub(super) row_id: Option<String>,
+    /// The project without a chat yet whose first coordinator is being started there.
+    pub(super) starting: Option<String>,
+}
+
+#[derive(Default)]
 pub(crate) struct AirSidebar {
     pub(super) list: Arc<AirList>,
     /// The projects that are folded out, by group id.
@@ -87,11 +94,26 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// The sidebar's id of the chat on the right.
-    pub(super) fn gx_air_open_row_id(&self) -> Option<String> {
-        let session = self.workarea_header_session_id()?;
-        let key = self.workspace_terminal_session_key(session)?;
-        Some(key.to_sidebar_session_id())
+    /// The chat on the right, as the sidebar knows it.
+    pub(super) fn gx_air_open_chat_place(&self) -> OpenChat {
+        let row_id = self
+            .workarea_header_session_id()
+            .and_then(|session| self.workspace_terminal_session_key(session))
+            .map(|key| key.to_sidebar_session_id());
+        let here = self
+            .agents_workspace_project_id
+            .as_deref()
+            .and_then(ghostex_gx_core::ProjectKey::parse_workspace_project_id)
+            .map(|project| project.to_sidebar_group_id());
+        let starting = self
+            .gx_air
+            .sidebar
+            .list
+            .all()
+            .find(|project| Some(&project.group_id) == here.as_ref())
+            .filter(|project| project.opens().is_none())
+            .map(|project| project.group_id.clone());
+        OpenChat { row_id, starting }
     }
 
     pub(super) fn gx_air_open_chat(&mut self, row_id: &str, cx: &mut Context<Self>) {

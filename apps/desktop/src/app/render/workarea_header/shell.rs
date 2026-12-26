@@ -174,7 +174,7 @@ impl GhostexGpuiApp {
                 }),
             )
             .map(|header| {
-                if self.gx_air_on() && !self.claude_on() {
+                if self.gx_air_on() {
                     return header.child(self.render_gx_air_header(compact, cx));
                 }
                 header

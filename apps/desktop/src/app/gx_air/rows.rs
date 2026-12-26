@@ -1,6 +1,6 @@
 //! The sidebar's rows: Gx AI, a project with what it folds out to, a coordinator and a session.
 
-use chrono::TimeZone as _;
+use chrono::{TimeZone as _, Timelike as _};
 use ghostex_gx_air_core::{AirChat, AirDot, AirProject, SESSIONS_SHOWN};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -11,6 +11,7 @@ use gpui_component::{ElementExt as _, h_flex, v_flex};
 use serde_json::json;
 
 use super::faces::{coordinator_face, gx_ai_face, project_face};
+use super::list::OpenChat;
 use super::sidebar::{ROW_RADIUS, gx_air_row_fill, label};
 use crate::GhostexGpuiApp;
 use crate::app::consts::{COMMAND_ICON_CHEVRON_DOWN, COMMAND_ICON_CHEVRON_RIGHT};
@@ -36,7 +37,7 @@ fn time_label(at: i64) -> String {
     };
     let days = (chrono::Local::now().date_naive() - when.date_naive()).num_days();
     match days {
-        ..=0 => when.format("%-H:%M").to_string(),
+        ..=0 => crate::app::gx_chat::platform::clock_format().clock(when.hour(), when.minute()),
         1 => ghostex_i18n::tr("Yesterday").to_string(),
         2..7 => when.format("%A").to_string(),
         _ => when.format("%b %-d").to_string(),
@@ -86,6 +87,7 @@ fn two_lines(
             div()
                 .min_w_0()
                 .truncate()
+                .line_height(gpui::relative(1.3))
                 .text_size(px(title_size * scale))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(appearance.foreground)
@@ -95,6 +97,7 @@ fn two_lines(
             div()
                 .min_w_0()
                 .truncate()
+                .line_height(gpui::relative(1.3))
                 .text_size(px(line_size * scale))
                 .text_color(appearance.muted)
                 .child(line)
@@ -105,7 +108,7 @@ impl GhostexGpuiApp {
     /// The chat with Ghostex itself, which Gx Max's Main Hub is.
     pub(super) fn render_gx_air_ai_row(
         &self,
-        open_row: Option<&str>,
+        open: &OpenChat,
         appearance: &SidebarAppearance,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -114,7 +117,7 @@ impl GhostexGpuiApp {
         let id = chief
             .as_ref()
             .map(|chief| chief.sidebar_session_id.as_str());
-        let selected = id.is_some() && id == open_row;
+        let selected = id.is_some() && id == open.row_id.as_deref();
         let asks = chief
             .as_ref()
             .filter(|chief| chief.has_question || chief.awaiting_approval || chief.failed)
@@ -158,7 +161,7 @@ impl GhostexGpuiApp {
     pub(super) fn render_gx_air_project(
         &self,
         project: &AirProject,
-        open_row: Option<&str>,
+        open: &OpenChat,
         appearance: &SidebarAppearance,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -166,13 +169,16 @@ impl GhostexGpuiApp {
         let folded_out = self.gx_air.sidebar.open.contains(&project.group_id);
         let main = project.opens().map(|chat| chat.row_id.as_str());
         // Folded in, the project stands for every chat in it.
-        let selected = open_row.is_some_and(|open| match folded_out {
+        let row_dot = project.row_dot(folded_out);
+        let shows = |row_id: &str| match folded_out {
             true => project
                 .main
                 .as_ref()
-                .is_some_and(|main| main.row_id == open),
-            false => project.holds(open),
-        });
+                .is_some_and(|main| main.row_id == row_id),
+            false => project.holds(row_id),
+        };
+        let selected = open.starting.as_ref() == Some(&project.group_id)
+            || open.row_id.as_deref().is_some_and(shows);
         let title = masked_string(project.title.clone());
         let line = match (&project.computer, project.out_of_reach) {
             (Some(computer), true) => Some(format!("{computer} is not connected")),
@@ -202,7 +208,7 @@ impl GhostexGpuiApp {
             .id(format!("gx-air-project-{}", project.group_id))
             .on_prepaint(record_menu_owner(&owner))
             .role(gpui::Role::Button)
-            .aria_label(format!("{title}{}", dot_words(project.dot)))
+            .aria_label(format!("{title}{}", dot_words(row_dot)))
             .aria_selected(selected)
             .w_full()
             .flex_shrink_0()
@@ -225,7 +231,7 @@ impl GhostexGpuiApp {
                 h_flex()
                     .flex_shrink_0()
                     .gap(px(4.0 * scale))
-                    .children(dot(project.dot, scale))
+                    .children(dot(row_dot, scale))
                     .child(
                         div()
                             .id(format!("gx-air-fold-{}", project.group_id))
@@ -276,7 +282,7 @@ impl GhostexGpuiApp {
             .flex_shrink_0()
             .child(row)
             .when(folded_out, |block| {
-                block.child(self.render_gx_air_inside(project, open_row, appearance, cx))
+                block.child(self.render_gx_air_inside(project, open, appearance, cx))
             })
             .into_any_element()
     }
@@ -285,7 +291,7 @@ impl GhostexGpuiApp {
     fn render_gx_air_inside(
         &self,
         project: &AirProject,
-        open_row: Option<&str>,
+        open: &OpenChat,
         appearance: &SidebarAppearance,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -348,7 +354,7 @@ impl GhostexGpuiApp {
                     chat,
                     Some(coordinator_face(project, &chat.row_id, SMALL_FACE * scale)),
                     line,
-                    open_row,
+                    open,
                     appearance,
                     cx,
                 )
@@ -356,7 +362,7 @@ impl GhostexGpuiApp {
             .collect::<Vec<_>>();
         let sessions = project.sessions[..shown]
             .iter()
-            .map(|chat| self.render_gx_air_chat(chat, None, None, open_row, appearance, cx))
+            .map(|chat| self.render_gx_air_chat(chat, None, None, open, appearance, cx))
             .collect::<Vec<_>>();
         v_flex()
             .w_full()
@@ -416,12 +422,12 @@ impl GhostexGpuiApp {
         chat: &AirChat,
         face: Option<AnyElement>,
         line: Option<String>,
-        open_row: Option<&str>,
+        open: &OpenChat,
         appearance: &SidebarAppearance,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let scale = appearance.scale;
-        let selected = open_row == Some(chat.row_id.as_str());
+        let selected = open.row_id.as_deref() == Some(chat.row_id.as_str());
         let title = masked_string(chat.title.clone());
         let coordinator = face.is_some();
         let owner = MenuOwner::default();

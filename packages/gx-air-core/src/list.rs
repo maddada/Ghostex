@@ -67,11 +67,20 @@ impl AirProject {
             .or_else(|| self.sessions.first())
     }
 
-    /// The line under its name: what its main coordinator said last, else what its newest chat is
-    /// called, else nothing.
+    /// The line under its name: what its main coordinator said last, else what the chat a click
+    /// opens is called, when that is not the project's name again.
     pub fn line(&self) -> Option<&str> {
         let opens = self.opens()?;
-        opens.last_message.as_deref().or(Some(opens.title.as_str()))
+        let title = Some(opens.title.as_str()).filter(|title| *title != self.title);
+        opens.last_message.as_deref().or(title)
+    }
+
+    /// The dot of its own row: with its chats folded out below, each of them shows its own.
+    pub fn row_dot(&self, folded_out: bool) -> Option<AirDot> {
+        match folded_out {
+            true => self.main.as_ref()?.dot,
+            false => self.dot,
+        }
     }
 
     pub fn holds(&self, row_id: &str) -> bool {

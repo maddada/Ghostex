@@ -97,6 +97,10 @@ impl GxAir {
             sidebar: AirSidebar::read(&saved["sidebar"]),
         }
     }
+
+    pub(crate) fn on(&self) -> bool {
+        self.on
+    }
 }
 
 impl GhostexGpuiApp {

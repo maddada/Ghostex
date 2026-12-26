@@ -38,7 +38,12 @@ impl GhostexGpuiApp {
             .items_center()
             .px(px(WORKAREA_HEADER_EDGE_PADDING))
             .child(side())
-            .children(self.render_gx_air_name_pill(cx))
+            // The Inbox says its own name.
+            .children(
+                (!self.claude_on())
+                    .then(|| self.render_gx_air_name_pill(cx))
+                    .flatten(),
+            )
             .child(
                 side()
                     .justify_end()
@@ -56,14 +61,19 @@ impl GhostexGpuiApp {
     /// The chat's name with its face; a click shows the chat's details.
     fn render_gx_air_name_pill(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let title = self.workarea_header_session_title();
-        let row_id = self.gx_air_open_row_id();
+        let open = self.gx_air_open_chat_place();
+        let row_id = open.row_id;
         let list = &self.gx_air.sidebar.list;
-        let project = row_id
-            .as_deref()
-            .and_then(|row_id| list.all().find(|project| project.holds(row_id)));
-        let is_main = project
-            .and_then(|project| project.main.as_ref())
-            .is_some_and(|main| Some(main.row_id.as_str()) == row_id.as_deref());
+        let project = list.all().find(|project| {
+            open.starting.as_ref() == Some(&project.group_id)
+                || row_id
+                    .as_deref()
+                    .is_some_and(|row_id| project.holds(row_id))
+        });
+        let is_main = open.starting.is_some()
+            || project
+                .and_then(|project| project.main.as_ref())
+                .is_some_and(|main| Some(main.row_id.as_str()) == row_id.as_deref());
         let gx_ai = self
             .native_sidebar_chief_of(ghostex_gx_core::LOCAL_MACHINE_ID)
             .is_some_and(|chief| Some(chief.sidebar_session_id.as_str()) == row_id.as_deref());

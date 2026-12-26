@@ -14,6 +14,7 @@ use gpui::{
 use gpui_component::{ElementExt as _, h_flex, v_flex};
 use serde_json::{Value, json};
 
+use super::list::OpenChat;
 use crate::GhostexGpuiApp;
 use crate::app::consts::{
     COMMAND_ICON_CHEVRON_DOWN, COMMAND_ICON_CHEVRON_RIGHT, WORKAREA_HEADER_HEIGHT,
@@ -68,25 +69,21 @@ impl GhostexGpuiApp {
         let scale = appearance.scale;
         let view = cx.entity();
         let list = self.gx_air.sidebar.list.clone();
-        let open_row = match self.inbox_showing() {
-            true => None,
-            false => self.gx_air_open_row_id(),
+        let open = match self.inbox_showing() {
+            true => OpenChat::default(),
+            false => self.gx_air_open_chat_place(),
         };
         let projects = list
             .projects
             .iter()
-            .map(|project| {
-                self.render_gx_air_project(project, open_row.as_deref(), &appearance, cx)
-            })
+            .map(|project| self.render_gx_air_project(project, &open, &appearance, cx))
             .collect::<Vec<_>>();
         let archived_open = self.gx_air.sidebar.archived_open;
         let archived = list
             .archived
             .iter()
             .filter(|_| archived_open)
-            .map(|project| {
-                self.render_gx_air_project(project, open_row.as_deref(), &appearance, cx)
-            })
+            .map(|project| self.render_gx_air_project(project, &open, &appearance, cx))
             .collect::<Vec<_>>();
         v_flex()
             .on_children_prepainted(move |bounds, window, cx| {
@@ -126,7 +123,7 @@ impl GhostexGpuiApp {
                     .flex_shrink_0()
                     .px(px(ROW_INSET * scale))
                     .child(self.render_gx_air_inbox_row(&appearance, cx))
-                    .child(self.render_gx_air_ai_row(open_row.as_deref(), &appearance, cx)),
+                    .child(self.render_gx_air_ai_row(&open, &appearance, cx)),
             )
             .child(
                 v_flex()
