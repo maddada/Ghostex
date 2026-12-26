@@ -22,7 +22,7 @@ function drawSectionNumbers(){
       at=e.querySelector("figcaption");
       if(!at){at=el("figcaption","gx-n-caption");e.append(at);}
     }else if(e.matches(".gx-row"))at=e.tagName==="TR"?e.cells[1]:e.querySelector(".gx-row-label");
-    else if(e.matches(CARD_SEL)&&!/^H[1-6]$/.test(e.tagName))at=e.querySelector(".gx-option-label");
+    else if(e.matches(CARD_SEL)&&!/^H[1-6]$/.test(e.tagName))at=e.querySelector(".gx-option-label")||e.querySelector("h5,h6");
     else at=e.querySelector(":scope>.gx-row-label,:scope>.gx-row-glabel,:scope>.gx-row-title>.gx-row-label")||e;
     put(at,text);
   });

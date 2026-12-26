@@ -211,6 +211,15 @@ enum Own {
     Bare(u32),
 }
 
+impl Own {
+    fn number(&self) -> String {
+        match self {
+            Self::Dotted(parts) => joined(parts),
+            Self::Marked(number) | Self::Bare(number) => number.to_string(),
+        }
+    }
+}
+
 #[derive(Debug)]
 struct Item {
     /// Where its number goes: just past its tag's name.
@@ -221,8 +230,6 @@ struct Item {
     parent: Option<usize>,
     /// The element that holds it.
     holder: usize,
-    /// Every element around it.
-    around: Vec<usize>,
     /// A picture in a box of its own, not in the page's own flow.
     boxed: bool,
     captioned: bool,
@@ -252,6 +259,8 @@ struct Page {
     /// Numbers written by an earlier numbering, taken out before the new ones go in.
     stale: Vec<Range<usize>>,
     highest: BTreeMap<String, u32>,
+    /// How many items the page had where the element around each picture ended, by its serial.
+    ends: HashMap<usize, usize>,
 }
 
 /// An element the reader is inside of.
@@ -496,6 +505,10 @@ impl Page {
                         }
                         let title = value("title").unwrap_or_default();
                         let name = value("name").filter(|name| !name.is_empty());
+                        if kind == Kind::Figure {
+                            page.ends
+                                .insert(open.last().map_or(0, |parent| parent.serial), 0);
+                        }
                         page.items.push(Item {
                             at,
                             kind,
@@ -509,7 +522,6 @@ impl Page {
                                 )
                             }),
                             captioned: false,
-                            around: open.iter().map(|element| element.serial).collect(),
                             text: match kind {
                                 Kind::Question => title.clone(),
                                 Kind::Tab => tab.unwrap_or_default(),
@@ -561,6 +573,9 @@ impl Page {
         open: &[Open],
         scopes: &mut Vec<usize>,
     ) {
+        if let Some(ends) = self.ends.get_mut(&element.serial) {
+            *ends = self.items.len();
+        }
         let inner = &html[element.text_from.min(end)..end];
         if let Some(link) = element.link {
             self.links[link].text = title_text(inner);
@@ -651,13 +666,18 @@ impl Page {
             let repeats = item
                 .parent
                 .is_some_and(|up| same_words(&self.items[up].text, &item.text));
+            // Where the box around it ends, so what follows up to there is in the box too.
+            let ends = self
+                .ends
+                .get(&item.holder)
+                .copied()
+                .unwrap_or(0)
+                .max(index + 1);
             let titled = !item.captioned
                 && item.boxed
-                && self.items.iter().skip(index + 1).any(|next| {
-                    next.kind == Kind::Heading
-                        && !next.dropped
-                        && next.around.contains(&item.holder)
-                });
+                && self.items[index + 1..ends]
+                    .iter()
+                    .any(|next| next.kind == Kind::Heading && !next.dropped);
             self.items[index].dropped = repeats || titled;
         }
         // The only picture of a section is that section; the one above the first heading is the
@@ -678,7 +698,7 @@ impl Page {
     }
 
     fn is_numbered(&self) -> bool {
-        self.items.iter().any(|item| item.old.is_some())
+        !self.highest.is_empty() || self.items.iter().any(|item| item.old.is_some())
     }
 
     /// What this page has numbered, for the version that replaces it.
@@ -730,13 +750,9 @@ impl Page {
                 continue;
             };
             let listed = link.in_contents || same_words(&link.text, &self.items[target].text);
-            let said = match own_number(&link.text) {
-                Some(Own::Marked(number)) => Some(number.to_string()),
-                Some(Own::Bare(number)) if given.own => Some(number.to_string()),
-                Some(Own::Dotted(own)) => Some(joined(&own)),
-                _ => None,
-            };
-            let says_it = said.as_ref() == Some(&given.number);
+            let says_it = own_number(&link.text).is_some_and(|own| {
+                (given.own || !matches!(own, Own::Bare(_))) && own.number() == given.number
+            });
             if listed && !link.text.is_empty() && !says_it {
                 edits.push((link.at..link.at, format!(" {NUMBER}=\"{}\"", given.number)));
             }
@@ -830,7 +846,10 @@ fn assign(page: &Page, earlier: &Earlier) -> Vec<Option<Given>> {
                 Some(number) => {
                     numbers[*index] = Some(Given {
                         number: number.clone(),
-                        own: items[*index].own.is_some(),
+                        own: items[*index]
+                            .own
+                            .as_ref()
+                            .is_some_and(|own| own.number() == *number),
                     })
                 }
                 None => left.push(*index),
@@ -1187,9 +1206,11 @@ fn decode(text: &str) -> String {
     while let Some(at) = rest.find('&') {
         out.push_str(&rest[..at]);
         rest = &rest[at..];
-        let known = rest[1..]
-            .find(';')
-            .filter(|end| *end <= 8)
+        let known = rest
+            .bytes()
+            .skip(1)
+            .take(9)
+            .position(|byte| byte == b';')
             .and_then(|end| Some((entity(&rest[1..=end])?, end + 2)));
         let (character, length) = known.unwrap_or(('&', 1));
         out.push(character);

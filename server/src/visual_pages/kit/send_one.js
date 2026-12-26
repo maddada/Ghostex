@@ -44,14 +44,17 @@ function sendOne(questions,host){
       return picks.length?picks.join(", ")+(notes.length?", with your note":""):notes.join(" ");
     }).filter(Boolean).join(" \u00b7 ");
   }
+  function headingOf(fold){
+    return fold.node!==fold.qs[0].el&&Array.prototype.filter.call(fold.node.querySelectorAll("h2,h3,h4,h5"),function(h){return !h.closest("gx-question,details");})[0];
+  }
   function titleOf(fold){
-    var h=fold.node!==fold.qs[0].el&&Array.prototype.filter.call(fold.node.querySelectorAll("h2,h3,h4,h5"),function(h){return !h.closest("gx-question,details");})[0];
+    var h=headingOf(fold);
     if(h){h=h.cloneNode(true);Array.prototype.forEach.call(h.querySelectorAll("button,.gx-n"),function(b){b.remove();});}
     return h&&h.textContent.replace(/\s+/g," ").trim()||questionText(fold.qs[0]);
   }
   /* The number the folded card had on the page (kit/section_numbers.js). */
   function numberOf(fold){
-    var h=fold.node!==fold.qs[0].el&&fold.node.querySelector(":scope [data-gx-n]:is(h2,h3,h4,h5)"),n=(h||fold.qs[0].el).getAttribute("data-gx-n");
+    var h=headingOf(fold),n=(h||fold.qs[0].el).getAttribute("data-gx-n");
     return n&&!(h&&h.hasAttribute("data-gx-own"))?el("span","gx-n",n+" "):"";
   }
   function questionText(q){return q.el.querySelector(".gx-q-title").textContent.replace(/\s+/g," ").trim();}

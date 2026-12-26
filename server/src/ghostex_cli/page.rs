@@ -77,7 +77,12 @@ fn numbers_command(args: &[String]) -> CliResult<()> {
         &params,
         &parsed.flags,
     )?;
-    let mut numbers = result["numbers"].as_array().cloned().unwrap_or_default();
+    let Some(mut numbers) = result["numbers"].as_array().cloned() else {
+        return Err(CliError::Other(
+            "The page's numbers could not be read: the page is gone, or this Ghostex is older than its command."
+                .to_string(),
+        ));
+    };
     let on_page = !numbers.is_empty();
     numbers.retain(|item| {
         wanted.is_empty()

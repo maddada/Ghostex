@@ -1626,6 +1626,9 @@ fn escape_attr(value: &str) -> String {
         .replace('>', "&gt;")
 }
 
+/// How many section numbers of one change request are explained to the agent.
+const NAMED_SECTIONS_MAX: usize = 20;
+
 /// What the section numbers in the reader's words stand for on this page ("make 2.4 smaller"), as a
 /// line of the message, ahead of the one that says how to publish the new version.
 fn named_sections_line(dir: &std::path::Path, id: &str, note: &str) -> Option<String> {
@@ -1633,6 +1636,7 @@ fn named_sections_line(dir: &std::path::Path, id: &str, note: &str) -> Option<St
     let numbers = super::section_numbers(&String::from_utf8_lossy(&html));
     let named: Vec<String> = super::section_numbers::named_in(note, &numbers)
         .into_iter()
+        .take(NAMED_SECTIONS_MAX)
         .map(super::SectionNumber::line)
         .collect();
     (!named.is_empty()).then(|| {
