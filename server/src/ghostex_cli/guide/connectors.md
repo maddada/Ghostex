@@ -119,7 +119,7 @@ These stay yours, in Settings › Connectors (an agent opens it for you with
 
 A call that only reads never asks. Any other call shows a card in the chat:
 
-- **Approve**: this once.
+- **Allow**: this once.
 - **Always allow**: this one tool, in this workspace.
 - **Always allow everything in this app**: every tool of the app, in this
   workspace. Tools that delete, share, send, post or cost money still ask,

@@ -178,6 +178,7 @@ const MUSE_SPEC: AcpAgentSpec = AcpAgentSpec {
 };
 
 pub fn spec_for_family(family: &str) -> Option<&'static AcpAgentSpec> {
+    let family = ghostex_gx_protocol::agent_presets::agent_cli_family(family);
     match family.trim().to_ascii_lowercase().as_str() {
         "kiro" | "kiro-cli" => Some(&KIRO_SPEC),
         "fx" => Some(&FX_SPEC),

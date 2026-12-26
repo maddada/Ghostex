@@ -62,7 +62,7 @@ fn build_row(session: &Value, generated_at: &str) -> Value {
         "lifecycleState": lifecycle,
         "createdAt": session.get("createdAt").cloned().unwrap_or(Value::Null),
     });
-    if crate::session_approval::session_awaits_approval(session, generated_at) {
+    if crate::session_approval::session_asks_permission(session, generated_at) {
         row["needsApproval"] = json!(true);
     } else if running && crate::session_approval::session_has_question(session) {
         row["needsAnswer"] = json!(true);

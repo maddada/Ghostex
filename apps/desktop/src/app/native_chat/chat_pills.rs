@@ -484,15 +484,12 @@ impl NativeChatView {
         }
     }
 
-    /// One panel pill in the Worked row's chip look (completed_work_row.rs): icon, label, count, and
-    /// the amber dot when something in it needs the user. A click opens its menu.
-    ///
-    /// `collapsed` drops the label when the row has no room for it (pills_strip.rs): the icon and
-    /// the count or dots stay, and the tooltip says what the pill is.
+    /// One panel pill in the Worked row's chip look (completed_work_row.rs): its icon and its count
+    /// or dots, never its name, which the tooltip says (pills_strip.rs has the user's words). A click
+    /// opens its menu.
     pub(super) fn chat_pill(
         &self,
         pill: &Value,
-        collapsed: bool,
         p: &ChatAppearance,
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -508,7 +505,7 @@ impl NativeChatView {
                     || self.chat_menu_is_open(super::coordinator_board::BOARD_COLUMNS_TRIGGER)));
         let bounds = self.pill_bounds.cell(&id);
         let measured = bounds.clone();
-        // What the pill flags, inside it after its label; with any, they stand in for its count.
+        // What the pill flags, inside it after its icon; with any, they stand in for its count.
         let dots: Vec<(gpui::Hsla, String)> = pill["dots"]
             .as_array()
             .into_iter()
@@ -520,18 +517,8 @@ impl NativeChatView {
         } else {
             String::new()
         };
-        // The Work pill says its counts in words while it has its label ("Work · 4 need you · 7
-        // in progress", gx-chat-core `coordinator_board::pill`); the coloured counts stand in for
-        // them once a tight row drops the label.
-        let dots = (!dots.is_empty() && (collapsed || !board)).then(|| inline_dots(&dots, p));
-        // A pill with no label (Blocked) is drawn like the ? pill: its icon and dot, its word in
-        // the tooltip.
+        let dots = (!dots.is_empty()).then(|| inline_dots(&dots, p));
         let name = text(pill, "label");
-        let label = if collapsed {
-            String::new()
-        } else {
-            name.clone()
-        };
         // A switch pill (Autopilot) opens its small menu; its tooltip says where it stands.
         let switch = pill["switch"].as_bool();
         let row_menu = opens_row_menu(pill);
@@ -541,7 +528,7 @@ impl NativeChatView {
         // appeared." The pill was there, but drawn grey with a red dot like Workers beside it, so
         // nothing marked it; the core has always meant it "red like the sidebar's approval dot"
         // (gx-chat-core `relayed_approvals::pill`). While it shows (a card waits on the user) its
-        // border, icon and label take that red, as the model warning's pill takes amber. The
+        // border and icon take that red, as the model warning's pill takes amber. The
         // phone does the same in ChatPills.tsx.
         let alert = if id == super::relayed_approval::APPROVALS_MENU {
             waiting_color(&text(pill, "waiting"))
@@ -551,20 +538,21 @@ impl NativeChatView {
         let tone = alert.unwrap_or(p.card_muted);
         // CDXC:ExplainGhostex 2026-12-09: a pill that says what it is for (gx-chat-core
         // `ChatPill::hint`: Autopilot, Workers, Resources, Subagents, Background) shows that on
-        // hover, named when the row folded its label away.
+        // hover, after its name.
         let hint = text(pill, "hint");
         let tooltip = if !hint.is_empty() {
+            // Autopilot's own line names it, whatever it stands at.
             Some(
-                if collapsed && !name.is_empty() && !hint.starts_with(&name) {
+                if switch.is_none() && !name.is_empty() && !hint.starts_with(&name) {
                     format!("{name}: {hint}")
                 } else {
                     hint
                 },
             )
-        } else if row_menu || (collapsed && !name.is_empty()) {
+        } else if row_menu || !name.is_empty() {
             Some(text(pill, "ariaLabel"))
         } else {
-            Some(text(pill, "meta")).filter(|meta| label.is_empty() && !meta.is_empty())
+            Some(text(pill, "meta")).filter(|meta| !meta.is_empty())
         };
         div()
             .id(trigger)
@@ -577,7 +565,7 @@ impl NativeChatView {
             .flex_shrink_0()
             .gap(px(5.0 * s))
             .h(px(PILL_HEIGHT * s))
-            .px(px(if label.is_empty() { 7.0 } else { 8.0 } * s))
+            .px(px(7.0 * s))
             .py(px(2.0 * s))
             .rounded_full()
             .border(px(s))
@@ -592,7 +580,7 @@ impl NativeChatView {
             .chat_cursor_pointer()
             .when_some(
                 tooltip.as_deref().and_then(|title| {
-                    crate::app::window::native_modal_kit::button_tooltip(&label, title, "")
+                    crate::app::window::native_modal_kit::button_tooltip("", title, "")
                 }),
                 |pill, tip| pill.tooltip(tip),
             )
@@ -600,12 +588,16 @@ impl NativeChatView {
             .hover(|style| style.bg(p.foreground.opacity(0.06)))
             .child(
                 svg()
-                    .path(pill_icon(&id))
+                    // While an extension's action runs its pill shows it, as on the phone.
+                    .path(if extensions && pill["running"] == true {
+                        "titlebar/loader2.svg"
+                    } else {
+                        pill_icon(&id)
+                    })
                     .size(px(14.0 * s))
                     .flex_shrink_0()
                     .text_color(tone),
             )
-            .when(!label.is_empty(), |pill| pill.child(label))
             .when(switch == Some(true), |pill| {
                 pill.child(
                     div()

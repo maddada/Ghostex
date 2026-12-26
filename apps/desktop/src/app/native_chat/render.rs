@@ -179,13 +179,9 @@ impl NativeChatView {
     /// How wide that panel is without its faded sides, and its colour.
     fn art_reading_column(&self, p: &ChatAppearance) -> Option<(f32, gpui::Hsla)> {
         const MARGIN: f32 = 40.0;
-        const STRENGTH: f32 = 0.7;
-        if !crate::app::helpers::window_art_stylised() {
-            return None;
-        }
+        let solid = crate::app::helpers::art_reading_wash()?;
         let pane = self.bounds.get().size.width.as_f32();
         let column = self.transcript_column_cap(p).min(pane) + 2.0 * MARGIN * p.scale;
-        let solid = crate::app::helpers::workspace_background_color().opacity(STRENGTH);
         Some((column, solid))
     }
 

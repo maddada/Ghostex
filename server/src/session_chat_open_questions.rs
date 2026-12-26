@@ -633,6 +633,19 @@ fn write_later(
     write_id_list(state, db, project_id, session_id, LATER_KEY, ids)
 }
 
+pub(crate) fn emit_id_list_changed(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+) {
+    crate::session_chat_queue::bump_inbox_version(project_id, session_id);
+    let repository = DomainRepository::new(db, state.metadata.server_id.as_str());
+    if let Ok(Some(session)) = repository.get_session(project_id, session_id) {
+        crate::session_chat_interactive::emit_session_chat_prompt_state_frame(state, &session);
+    }
+}
+
 fn write_id_list(
     state: &AppState,
     db: &rusqlite::Connection,
@@ -641,6 +654,18 @@ fn write_id_list(
     key: &str,
     ids: &[String],
 ) -> anyhow::Result<()> {
+    let _ = write_id_list_changed(state, db, project_id, session_id, key, ids)?;
+    Ok(())
+}
+
+fn write_id_list_changed(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+    key: &str,
+    ids: &[String],
+) -> anyhow::Result<bool> {
     let changed = if ids.is_empty() {
         db.execute(
             &format!(
@@ -659,14 +684,10 @@ fn write_id_list(
             rusqlite::params![project_id, session_id, serde_json::to_string(ids)?],
         )?
     };
-    if changed > 0 {
-        crate::session_chat_queue::bump_inbox_version(project_id, session_id);
-        let repository = DomainRepository::new(db, state.metadata.server_id.as_str());
-        if let Some(session) = repository.get_session(project_id, session_id)? {
-            crate::session_chat_interactive::emit_session_chat_prompt_state_frame(state, &session);
-        }
+    if changed > 0 && db.is_autocommit() {
+        emit_id_list_changed(state, db, project_id, session_id);
     }
-    Ok(())
+    Ok(changed > 0)
 }
 
 /// `answerSessionChatPrompt` with `kind: "questionForLater"`: puts a form or page off For later
@@ -1623,6 +1644,49 @@ pub(crate) fn unset_opened(
     Ok(())
 }
 
+/// Updates the session's `LINKED_KEY` (and `OPENED_KEY` when `awaits_seen`) on an existing SQLite
+/// connection without opening a second connection or calling `refresh`. Safe to call inside an
+/// active transaction (skips pre-commit prompt-state emission when `!db.is_autocommit()`).
+pub(crate) fn note_linked_page_on_db(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+    page_id: &str,
+    awaits_seen: bool,
+) -> bool {
+    let mut changed = false;
+    let mut linked = read_id_list(db, project_id, session_id, LINKED_KEY);
+    if !linked
+        .iter()
+        .any(|known| known.eq_ignore_ascii_case(page_id))
+    {
+        linked.push(page_id.to_string());
+        if linked.len() > LINKED_LIMIT {
+            linked.drain(..linked.len() - LINKED_LIMIT);
+        }
+        if write_id_list(state, db, project_id, session_id, LINKED_KEY, &linked).is_err() {
+            return false;
+        }
+        changed = true;
+    }
+    if awaits_seen {
+        let mut opened = read_opened_page_ids(db, project_id, session_id);
+        if !opened
+            .iter()
+            .any(|known| known.eq_ignore_ascii_case(page_id))
+        {
+            opened.push(page_id.to_string());
+            if opened.len() > OPENED_LIMIT {
+                opened.drain(..opened.len() - OPENED_LIMIT);
+            }
+            let _ = write_id_list(state, db, project_id, session_id, OPENED_KEY, &opened);
+            changed = true;
+        }
+    }
+    changed
+}
+
 /// A reader opened `page_id` through a link on a cover page `session_ref` published, and the page
 /// answers to that session (visual_pages/file_page.rs `page_for_cover_link`, where the decision
 /// lives): the session lists it from now on, as opened (a page that asks nothing leaves the count
@@ -1642,38 +1706,68 @@ pub(crate) fn note_linked_page(
     let Ok(db) = open_gxserver_database(&state.paths) else {
         return;
     };
-    let mut changed = false;
-    let mut linked = read_id_list(&db, &project_id, &session_id, LINKED_KEY);
-    if !linked
-        .iter()
-        .any(|known| known.eq_ignore_ascii_case(page_id))
-    {
-        linked.push(page_id.to_string());
-        if linked.len() > LINKED_LIMIT {
-            linked.drain(..linked.len() - LINKED_LIMIT);
-        }
-        if write_id_list(state, &db, &project_id, &session_id, LINKED_KEY, &linked).is_err() {
-            return;
-        }
-        changed = true;
-    }
-    if awaits_seen {
-        let mut opened = read_opened_page_ids(&db, &project_id, &session_id);
-        if !opened
-            .iter()
-            .any(|known| known.eq_ignore_ascii_case(page_id))
-        {
-            opened.push(page_id.to_string());
-            if opened.len() > OPENED_LIMIT {
-                opened.drain(..opened.len() - OPENED_LIMIT);
-            }
-            let _ = write_id_list(state, &db, &project_id, &session_id, OPENED_KEY, &opened);
-            changed = true;
-        }
-    }
-    if changed {
+    if note_linked_page_on_db(state, &db, &project_id, &session_id, page_id, awaits_seen) {
         refresh(state, &project_id, &session_id, None);
     }
+}
+
+/// Compensates in SQLite when `visual_pages::repoint_page_session` fails post-commit during
+/// coordinator import/handoff, restoring the page onto `source` (matching its unchanged
+/// `<id>.json` `sessionRef` on disk) instead of stranding it off both Inboxes.
+pub(crate) fn restore_failed_page_move_on_db(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    source: &(String, String),
+    dest: &(String, String),
+    page_id: &str,
+    linked_awaits_seen: Option<bool>,
+) {
+    let _ = crate::coordinators::in_write_transaction(db, |db| {
+        let dest_key = if linked_awaits_seen.is_some() {
+            LINKED_KEY
+        } else {
+            PUBLISHED_KEY
+        };
+        let mut dest_ids = read_id_list(db, &dest.0, &dest.1, dest_key);
+        let dest_before = dest_ids.len();
+        dest_ids.retain(|known| !known.eq_ignore_ascii_case(page_id));
+        if dest_ids.len() != dest_before {
+            let _ = write_id_list_changed(state, db, &dest.0, &dest.1, dest_key, &dest_ids);
+        }
+        if linked_awaits_seen == Some(true) {
+            let mut opened = read_opened_page_ids(db, &dest.0, &dest.1);
+            let before = opened.len();
+            opened.retain(|known| !known.eq_ignore_ascii_case(page_id));
+            if opened.len() != before {
+                remove_timestamp_entry(db, &dest.0, &dest.1, OPENED_AT_KEY, page_id);
+                let _ = write_id_list_changed(state, db, &dest.0, &dest.1, OPENED_KEY, &opened);
+            }
+        }
+        let mut removed = read_removed_ids(db, &source.0, &source.1);
+        let removed_before = removed.len();
+        removed.retain(|known| !known.eq_ignore_ascii_case(page_id));
+        if removed.len() != removed_before {
+            remove_timestamp_entry(db, &source.0, &source.1, REMOVED_AT_KEY, page_id);
+            let _ = write_id_list_changed(state, db, &source.0, &source.1, REMOVED_KEY, &removed);
+        }
+        if let Some(awaits_seen) = linked_awaits_seen {
+            note_linked_page_on_db(state, db, &source.0, &source.1, page_id, awaits_seen);
+        } else {
+            let mut src_pub = read_id_list(db, &source.0, &source.1, PUBLISHED_KEY);
+            if !src_pub
+                .iter()
+                .any(|known| known.eq_ignore_ascii_case(page_id))
+            {
+                src_pub.push(page_id.to_string());
+                let _ =
+                    write_id_list_changed(state, db, &source.0, &source.1, PUBLISHED_KEY, &src_pub);
+            }
+        }
+        crate::session_chat_resources::restore_withdrawn_page(db, &source.0, &source.1, page_id);
+        crate::session_chat_resources::invalidate_session(&source.0, &source.1);
+        crate::session_chat_resources::invalidate_session(&dest.0, &dest.1);
+        Ok(())
+    });
 }
 
 fn published_tags_cache() -> &'static Mutex<HashMap<(String, String), HashMap<String, bool>>> {
@@ -1736,7 +1830,9 @@ pub(crate) fn forget_published_pages(
     });
     if published.len() != before {
         let _ = write_id_list(state, db, &key.0, &key.1, PUBLISHED_KEY, &published);
-        let _ = published_page_tags(&state.paths.root_dir, db, key);
+        if db.is_autocommit() {
+            let _ = published_page_tags(&state.paths.root_dir, db, key);
+        }
     }
 }
 
@@ -1758,12 +1854,18 @@ pub(crate) fn note_moved_in_page(
     page_id: &str,
 ) {
     note_published_page(state, db, key, page_id);
-    let _ = crate::coordinators::in_write_transaction(db, |db| {
+    let changed = crate::coordinators::in_write_transaction(db, |db| {
         let mut notified = read_id_list(db, &key.0, &key.1, PUBLISHED_NOTIFIED_KEY);
         notified.push(page_id.to_string());
-        let _ = write_id_list(state, db, &key.0, &key.1, PUBLISHED_NOTIFIED_KEY, &notified);
-        Ok(())
-    });
+        Ok(
+            write_id_list_changed(state, db, &key.0, &key.1, PUBLISHED_NOTIFIED_KEY, &notified)
+                .unwrap_or(false),
+        )
+    })
+    .unwrap_or(false);
+    if changed && db.is_autocommit() {
+        emit_id_list_changed(state, db, &key.0, &key.1);
+    }
 }
 
 /// Records `page_id` as published by `key` via `ghostex show` and updates the cached tag map.
@@ -1775,8 +1877,9 @@ pub(crate) fn note_published_page(
 ) {
     // One write transaction for the read, append and write: Lead workers publish into their
     // Lead's list at the same time, and a plain read-then-write let one drop the other's page.
-    let _ = crate::coordinators::in_write_transaction(db, |db| {
+    let changed = crate::coordinators::in_write_transaction(db, |db| {
         let mut published = read_id_list(db, &key.0, &key.1, PUBLISHED_KEY);
+        let mut wrote = false;
         if !published
             .iter()
             .any(|known| known.eq_ignore_ascii_case(page_id))
@@ -1825,11 +1928,18 @@ pub(crate) fn note_published_page(
                     published.drain(..published.len() - PUBLISHED_LIMIT);
                 }
             }
-            let _ = write_id_list(state, db, &key.0, &key.1, PUBLISHED_KEY, &published);
+            wrote = write_id_list_changed(state, db, &key.0, &key.1, PUBLISHED_KEY, &published)
+                .unwrap_or(false);
         }
-        Ok(())
-    });
-    let _ = published_page_tags(&state.paths.root_dir, db, key);
+        Ok(wrote)
+    })
+    .unwrap_or(false);
+    if changed && db.is_autocommit() {
+        emit_id_list_changed(state, db, &key.0, &key.1);
+    }
+    if db.is_autocommit() {
+        let _ = published_page_tags(&state.paths.root_dir, db, key);
+    }
 }
 
 /// Question tags on unretired pages published by `key` via `ghostex show`, and on the sections

@@ -23,7 +23,8 @@ use uuid::Uuid;
 use super::compaction_policy::compaction_handoff_status;
 use super::digest::transfer_coordinator_digests;
 use super::import::{
-    deliver_old_coordinator_note, run_coordinator_import, ImportOptions, OldCoordinatorNote,
+    deliver_old_coordinator_note, run_coordinator_import, run_coordinator_import_in_transaction,
+    ImportOptions, ImportPostCommit, OldCoordinatorNote,
 };
 use super::main_coordinator::{main_coordinator_of, set_main_coordinator};
 use super::panel::refresh_coordinator_panels;
@@ -256,6 +257,7 @@ pub struct ExtraTransferOutcome {
     pub unlinked_pages_moved: usize,
     pub held_with_next_moved: usize,
     pub selected_notes_moved: usize,
+    pub repoint_secret_requests: bool,
     pub receipt_entries: TransferReceipt,
 }
 
@@ -449,14 +451,8 @@ pub(crate) fn transfer_supplementary_handoff_state(
     }
 
     // 4. Passive coordinator digests & unlinked Live page reminders + held `--with-next` notes.
-    if !options.dry_run {
-        crate::secret_requests::repoint_coordinator(
-            &source_key.0,
-            &source_key.1,
-            &dest_key.0,
-            &dest_key.1,
-        );
-    }
+    //    In-memory secret-request repointing runs post-commit via `ImportPostCommit`.
+    let repoint_secret_requests = !options.dry_run;
     let (digest_lines_moved, unlinked_pages_moved) =
         transfer_coordinator_digests(db, source_key, dest_key, options.dry_run);
     if digest_lines_moved > 0 {
@@ -689,6 +685,7 @@ pub(crate) fn transfer_supplementary_handoff_state(
         unlinked_pages_moved,
         held_with_next_moved,
         selected_notes_moved,
+        repoint_secret_requests,
         receipt_entries: receipt,
     })
 }

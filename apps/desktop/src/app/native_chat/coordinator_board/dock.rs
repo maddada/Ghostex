@@ -114,6 +114,9 @@ impl NativeChatView {
             .flex_col()
             .border_l_1()
             .border_color(p.border)
+            .when_some(crate::app::helpers::art_reading_wash(), |column, wash| {
+                column.bg(wash)
+            })
             .when(self.under_workarea_header, |column| {
                 column.pt(px(self.header_over_chat()))
             })

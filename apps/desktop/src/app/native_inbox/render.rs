@@ -489,7 +489,7 @@ impl InboxPage {
                         )
                         .when(!menu.is_empty(), |head| {
                             let id = "inbox-suggestions-more".into();
-                            head.child(self.more_button(id, hovered, menu, p, cx))
+                            head.child(self.more_button(id, Some(hovered), menu, p, cx))
                         }),
                 ),
             );

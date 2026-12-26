@@ -18,7 +18,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use gpui_component::{h_flex, v_flex};
-use std::{rc::Rc, time::Duration};
+use std::{cell::Cell, rc::Rc, time::Duration};
 use web_time::Instant;
 
 pub(crate) const NOTICE_MODAL_WIDTH: f32 = 440.0;
@@ -27,9 +27,11 @@ pub(crate) const NOTICE_MODAL_INITIAL_HEIGHT: f32 = 200.0;
 
 /// Between the words, the who-asked panel and the hint.
 const NOTICE_CONTENT_GAP: f32 = 16.0;
-/// The window padding, the gap above the footer and the footer row, added to the content column.
-const NOTICE_FIT_EXTRA_HEIGHT: f32 =
-    MODAL_WINDOW_PADDING * 2.0 + MODAL_SECTION_GAP + MODAL_FOOTER_BUTTON_HEIGHT;
+/// The window padding and the gap above the footer, added with the footer to the content column.
+const NOTICE_FIT_EXTRA_HEIGHT: f32 = MODAL_WINDOW_PADDING * 2.0 + MODAL_SECTION_GAP;
+/// The longest label a notice's own button has beside Close; a longer one, such as one that names
+/// two computers, gets the whole row above it.
+const NOTICE_SHORT_LABEL_CHARS: usize = 26;
 
 const ICON_APPROVAL: &str = "modals/settings/shield-check.svg";
 const ICON_INFO: &str = "modals/settings/info-circle.svg";
@@ -196,6 +198,8 @@ pub(crate) struct GpuiNoticeModalWindow {
     /// The notice whose Copy details was just pressed, which reads Copied.
     copied: Option<String>,
     fit: ModalFit,
+    /// The footer's height as last drawn: a long label takes more than one line.
+    footer_height: Rc<Cell<f32>>,
     focus_handle: FocusHandle,
     /// An approval's Deny and Approve, as tab stops.
     deny_focus: FocusHandle,
@@ -228,6 +232,7 @@ impl GpuiNoticeModalWindow {
             items,
             copied: None,
             fit: ModalFit::new(),
+            footer_height: Rc::new(Cell::new(MODAL_FOOTER_BUTTON_HEIGHT)),
             focus_handle: cx.focus_handle(),
             // Tab stops, the window's only two: Root's Tab and Shift+Tab move between them.
             deny_focus: cx.focus_handle().tab_stop(true),
@@ -627,6 +632,26 @@ impl GpuiNoticeModalWindow {
             .into_any_element()
     }
 
+    /// The footer, whose height the window's own counts ([`Self::footer_height`]).
+    fn measured_footer(&self, footer: AnyElement) -> AnyElement {
+        let height = self.footer_height.clone();
+        let refit = self.fit.refitter();
+        div()
+            .w_full()
+            .flex_none()
+            .on_children_prepainted(move |bounds, window, cx| {
+                let drawn = bounds.first().map(|bounds| f32::from(bounds.size.height));
+                if let Some(drawn) = drawn.filter(|drawn| (drawn - height.get()).abs() >= 1.0) {
+                    height.set(drawn);
+                    refit();
+                    // A refresh asked for while the window draws is dropped.
+                    window.defer(cx, |window, _| window.refresh());
+                }
+            })
+            .child(footer)
+            .into_any_element()
+    }
+
     fn footer(&self, item: &NoticeModalItem, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         if item.tone == NoticeModalTone::Approval {
@@ -726,6 +751,22 @@ impl GpuiNoticeModalWindow {
             ));
         }
         if let Some(label) = item.action_label.clone() {
+            if tr_text(label.clone()).chars().count() > NOTICE_SHORT_LABEL_CHARS {
+                let action = modal_wide_action_button(
+                    &p,
+                    "notice-modal-action",
+                    label,
+                    ModalButtonTone::Primary,
+                    |this: &mut Self, _, cx| this.send(|id| NoticeModalCommand::Act { id }, cx),
+                    cx,
+                );
+                return v_flex()
+                    .w_full()
+                    .gap(px(8.0))
+                    .child(action)
+                    .child(modal_footer(buttons))
+                    .into_any_element();
+            }
             buttons.push(modal_action_button(
                 &p,
                 "notice-modal-action",
@@ -764,7 +805,10 @@ impl Render for GpuiNoticeModalWindow {
         // the bottom off an approval's three parts.
         let measured = v_flex()
             .w_full()
-            .on_children_prepainted(self.fit.listener(NOTICE_FIT_EXTRA_HEIGHT))
+            .on_children_prepainted(
+                self.fit
+                    .listener(NOTICE_FIT_EXTRA_HEIGHT + self.footer_height.get()),
+            )
             .child(
                 v_flex()
                     .w_full()
@@ -800,7 +844,7 @@ impl Render for GpuiNoticeModalWindow {
                     .p(px(MODAL_WINDOW_PADDING))
                     .gap(px(MODAL_SECTION_GAP))
                     .child(content)
-                    .child(footer),
+                    .child(self.measured_footer(footer)),
             )
     }
 }

@@ -47,6 +47,34 @@ pub(crate) struct WorkPullRequestInfo {
     pub(crate) reviewers: Option<Vec<String>>,
     /// Who it is assigned to (logins); `None` when the read did not say.
     pub(crate) assignees: Option<Vec<String>>,
+    /// Who opened it and who did what on it lately, for Watch to tell the user's own comments and
+    /// reviews from everyone else's (issue #2372).
+    pub(crate) people: PullRequestPeople,
+}
+
+/// The people on a PR as a read saw them; every field is empty when the read did not say.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct PullRequestPeople {
+    pub(crate) author: Option<String>,
+    /// The latest reviews and comments (GitHub; GitLab's are asked for only when needed).
+    pub(crate) acts: Option<Vec<PullRequestAct>>,
+    /// Every act up to this time was counted in `activity`: the newest act on GitHub, a GitLab
+    /// merge request's `updated_at`.
+    pub(crate) acts_at: Option<String>,
+    /// Who approves it right now (GitLab).
+    pub(crate) approved_by: Option<Vec<String>>,
+}
+
+/// One review or comment.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PullRequestAct {
+    /// `None` for an account that is gone.
+    pub(crate) by: Option<String>,
+    pub(crate) at: String,
+    /// `approved` or `changesRequested`, for a review that says so.
+    pub(crate) verdict: Option<&'static str>,
+    /// Whether `activity` counts it (GitLab's own notes about a verdict are not).
+    pub(crate) counted: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -388,7 +416,45 @@ pub(super) fn parse_pull_request_value(value: &Value) -> Option<WorkPullRequestI
         head_sha: None,
         reviewers: names_of(value.get("reviewers")),
         assignees: names_of(value.get("assignees")),
+        people: people_of(value),
     })
+}
+
+fn people_of(value: &Value) -> PullRequestPeople {
+    let acts: Option<Vec<PullRequestAct>> =
+        value.get("acts").and_then(Value::as_array).map(|acts| {
+            acts.iter()
+                .map(|act| PullRequestAct {
+                    by: act.get("by").and_then(Value::as_str).map(str::to_string),
+                    at: act
+                        .get("at")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string(),
+                    verdict: match act.get("state").and_then(Value::as_str) {
+                        Some("APPROVED") => Some("approved"),
+                        Some("CHANGES_REQUESTED") => Some("changesRequested"),
+                        _ => None,
+                    },
+                    counted: true,
+                })
+                .collect()
+        });
+    PullRequestPeople {
+        author: value
+            .pointer("/author/login")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        // GitHub writes every time as `2026-12-26T18:04:52Z`, so the text order is the time order.
+        acts_at: acts
+            .iter()
+            .flatten()
+            .map(|act| act.at.clone())
+            .max()
+            .filter(|at| !at.is_empty()),
+        acts,
+        approved_by: None,
+    }
 }
 
 /// A list of names (`["octocat", "core-team"]`), sorted, as Watch compares it; `None` when the

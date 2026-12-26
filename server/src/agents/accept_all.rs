@@ -253,7 +253,7 @@ pub(crate) fn accept_all_spec(agent_id: &str) -> Option<AcceptAllSpec> {
             assignments: vec!["MASTRACODE_YOLO=1".to_string()],
             legacy_aliases: vec![],
         },
-        "opencode" => AcceptAllSpec::Flag {
+        "opencode" | "neon-hub" => AcceptAllSpec::Flag {
             aliases: vec![
                 "--auto".to_string(),
                 "--yolo".to_string(),

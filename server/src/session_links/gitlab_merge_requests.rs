@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use crate::session_git_status::{run_glab_command, PullRequestState};
-use crate::work_mode::WorkPullRequestInfo;
+use crate::work_mode::{PullRequestAct, PullRequestPeople, WorkPullRequestInfo};
 
 use super::{PullRequestAction, SessionLinkRef};
 
@@ -258,7 +258,65 @@ pub(crate) fn parse_gitlab_merge_request(
         head_sha: text("sha"),
         reviewers: usernames(value.get("reviewers")),
         assignees: usernames(value.get("assignees")),
+        people: PullRequestPeople {
+            author: value
+                .pointer("/author/username")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            acts: None,
+            acts_at: text("updated_at"),
+            approved_by: approvals
+                .and_then(|approvals| approvals.get("approved_by"))
+                .and_then(Value::as_array)
+                .map(|by| {
+                    by.iter()
+                        .filter_map(|by| by.pointer("/user/username")?.as_str())
+                        .map(str::to_string)
+                        .collect()
+                }),
+        },
     })
+}
+
+/// The merge request's newest comments and verdicts, for Watch to see whose they are (issue
+/// #2372). One `glab` call, made only when Watch is about to report them.
+pub(crate) fn read_gitlab_merge_request_acts(link: &SessionLinkRef) -> Option<Vec<PullRequestAct>> {
+    let (host, project, number) = parts(link)?;
+    let path = format!(
+        "projects/{}/merge_requests/{number}/notes?sort=desc&order_by=created_at&per_page=100",
+        api_project(project)
+    );
+    let notes = serde_json::from_str::<Value>(glab_api(host, &path)?.trim()).ok()?;
+    parse_gitlab_notes(&notes)
+}
+
+fn parse_gitlab_notes(notes: &Value) -> Option<Vec<PullRequestAct>> {
+    let text = |note: &Value, pointer: &str| {
+        note.pointer(pointer)
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    };
+    Some(
+        notes
+            .as_array()?
+            .iter()
+            .map(|note| {
+                // GitLab's own notes record a verdict; `user_notes_count` leaves them out.
+                let system = note.get("system").and_then(Value::as_bool) == Some(true);
+                let body = text(note, "/body").unwrap_or_default();
+                PullRequestAct {
+                    by: text(note, "/author/username"),
+                    at: text(note, "/created_at").unwrap_or_default(),
+                    verdict: match body.trim() {
+                        "approved this merge request" if system => Some("approved"),
+                        "requested changes" if system => Some("changesRequested"),
+                        _ => None,
+                    },
+                    counted: !system,
+                }
+            })
+            .collect(),
+    )
 }
 
 /// GitLab's users (`[{"username": "…"}]`) as the sorted names Watch compares.
