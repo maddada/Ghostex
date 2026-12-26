@@ -459,11 +459,17 @@ impl InboxPage {
     }
 
     /// What a press in the list brought on screen opens as a clicked item does.
+    /// The press itself runs after this ([`Self::with_app`]).
     fn note_picked_step(&mut self, cx: &mut Context<Self>) {
-        let on = self.run(cx).and_then(|run| run.current().cloned());
-        if let Some(InboxStepId(item)) = on {
-            self.catch_up_picked(&item);
-        }
+        let page = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = page.update(cx, |page, cx| {
+                let on = page.run(cx).and_then(|run| run.current().cloned());
+                if let Some(InboxStepId(item)) = on {
+                    page.catch_up_picked(&item);
+                }
+            });
+        });
     }
 
     fn undo_run(&mut self, cx: &mut Context<Self>) {

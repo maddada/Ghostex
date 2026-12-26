@@ -121,6 +121,8 @@ pub(crate) struct CatchUpLook {
     growth: Growth,
     /// The page can be shown: its picture was taken, or on the web it has loaded.
     page_ready: bool,
+    /// The card says that the page's computer is not connected.
+    away: bool,
     /// A card came whose page was not asked for its picture yet.
     wants_picture: bool,
     still: Option<Arc<RenderImage>>,
@@ -221,6 +223,7 @@ impl CatchUpLook {
 
     fn forget_still(&mut self) {
         self.page_ready = false;
+        self.away = false;
         self.carried = false;
         self.shows_since = None;
         self.wants_picture = true;
@@ -514,9 +517,23 @@ pub(crate) trait CardDeck: Sized + 'static {
     /// The page can't be reached now and its card says why: those words are there at once, with no
     /// browser to wait for.
     fn catch_up_page_away(&mut self, cx: &mut Context<Self>) {
+        self.look_mut().away = true;
         if !std::mem::replace(&mut self.look_mut().page_ready, true) {
             self.redraw_deck(cx);
         }
+    }
+
+    /// The page can be reached: where the card said it could not, it stands under its title again
+    /// until the page is there.
+    fn catch_up_page_back(&mut self, cx: &mut Context<Self>) {
+        if !self.look().away {
+            return;
+        }
+        let look = self.look_mut();
+        look.forget_still();
+        look.growth = Growth::Grown;
+        look.at_once = true;
+        self.redraw_deck(cx);
     }
 
     /// Notes the card this frame shows. A new one comes from the deck while the last one leaves; a

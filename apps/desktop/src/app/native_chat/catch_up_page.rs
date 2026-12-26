@@ -171,6 +171,7 @@ impl NativeChatView {
             return None;
         };
 
+        self.catch_up_page_back(cx);
         *self.board.catch_up_page.remote_project.borrow_mut() = remote_project;
         *self.board.catch_up_page.current_url.borrow_mut() = resolved_url.clone();
         self.board.catch_up_page.hidden = false;
