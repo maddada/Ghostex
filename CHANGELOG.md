@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Change an answer you already sent.** An answered page has **Take back answer** in its three dots, in Recent, the Inbox, Catch up and on the page itself. It opens the page again with everything you picked, wrote and attached, and the agent isn't told. Send it again and the same agent hears what you changed and adjusts its work. If you changed nothing, nothing is sent.
+- **A page's row has the same menu as the page.** Share link, Open in browser, Star, Export page and Import answers no longer need the page open, in Recent, the Inbox and Catch up.
+- **A chat you open again keeps its pages.** Its open questions said Withdrawn after you closed the chat and opened it again.
 - **Share links stay up until you end them.** A link comes back by itself at the same address after Ghostex or the computer restarts, an update, sleep or a network change. Before, every restart ended all of them, also those set to Until stopped. Links with an end still end on time. Settings > Share Links now shows when a link is offline and why, and a shared site that isn't running shows visitors a "Back in a moment" page.
 - **Agents suggest things as they finish, sorted by type.** Save time, Bug, Risk, Save usage, Clean up or Idea, each with its own icon, under Suggestions in the Inbox. They make no sound, the same one from several threads is one card, and one you dismiss doesn't come back. **Later** hides one until tomorrow, and **Do it** starts the work.
 - **One search for everything.** Cmd+K (Ctrl+K on Windows and Linux) finds chats by their name or by what was said in them, and your projects, files, Inbox, commands, settings and saved prompts, on every connected computer. Press Space to preview a chat. It lists your own chats and top-level coordinators, never the workers they start. The phone's search works the same way.

@@ -252,6 +252,8 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::InboxCatchUp
         | ActionKind::WithdrawPage
         | ActionKind::UndoWithdrawPage
+        | ActionKind::TakeBackAnswer
+        | ActionKind::PutAnswerBack
         | ActionKind::RequestPageChanges
         | ActionKind::RunNeedsYouCommand
         | ActionKind::StopNeedsYouCommand
@@ -497,6 +499,8 @@ fn clears_error(kind: &ActionKind) -> bool {
         | ActionKind::InboxCatchUp
         | ActionKind::WithdrawPage
         | ActionKind::UndoWithdrawPage
+        | ActionKind::TakeBackAnswer
+        | ActionKind::PutAnswerBack
         | ActionKind::RequestPageChanges
         | ActionKind::RunNeedsYouCommand
         | ActionKind::StopNeedsYouCommand

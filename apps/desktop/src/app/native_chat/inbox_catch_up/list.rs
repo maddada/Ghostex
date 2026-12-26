@@ -17,12 +17,13 @@ impl NativeChatView {
     ) -> AnyElement {
         let s = p.scale;
         let dock = &self.snapshot["workDock"];
-        let rows: std::collections::HashMap<_, _> = [&dock["rows"], &dock["statuses"]["rows"]]
-            .into_iter()
-            .filter_map(Value::as_array)
-            .flatten()
-            .filter_map(|row| Some((row["key"].as_str()?, row)))
-            .collect();
+        let rows: std::collections::HashMap<_, _> =
+            [&dock["rows"], &dock["statuses"]["rows"], &dock["recent"]]
+                .into_iter()
+                .filter_map(Value::as_array)
+                .flatten()
+                .filter_map(|row| Some((row["key"].as_str()?, row)))
+                .collect();
         let view = &value["listView"];
         let done = &view["done"];
         let mut children: Vec<AnyElement> = Vec::new();
@@ -79,14 +80,18 @@ impl NativeChatView {
                             &value["ask"]["row"]
                         }
                     });
-                children.push(self.catch_up_list_card(item, row, p, cx));
+                let menu = item["rowKey"].as_str().and_then(|key| rows.get(key));
+                let menu = menu.map_or_else(Vec::new, |row| Self::row_menu(row));
+                children.push(self.catch_up_list_card(item, row, menu, p, cx));
             }
         }
         // The Done row stays pinned under the scrolling cards, so it is always in reach; the rows
         // it opens go at the end of the cards above it.
         let footer = done.is_object().then(|| {
             for item in done["items"].as_array().into_iter().flatten() {
-                children.push(self.catch_up_list_card(item, &Value::Null, p, cx));
+                let recent = item["recentKey"].as_str().and_then(|key| rows.get(key));
+                let menu = done_menu(item, recent.copied());
+                children.push(self.catch_up_list_card(item, &Value::Null, menu, p, cx));
             }
             let command = done["command"].clone();
             div()
@@ -164,6 +169,7 @@ impl NativeChatView {
         &self,
         item: &Value,
         row: &Value,
+        menu: Vec<Value>,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -171,6 +177,7 @@ impl NativeChatView {
         let state = text(item, "state");
         let current = state == "current" || item["looked"] == true;
         let restore = item["restore"].clone();
+        let tip = text(&restore, "tip");
         let open = item["looked"] == true;
         let stays = text(item, "stays");
         let id = text(item, "id");
@@ -213,19 +220,12 @@ impl NativeChatView {
             .rounded(px(7.0 * s))
             .when(current, |row| row.bg(p.foreground.opacity(0.08)))
             .when(gone && !hovered && !current, |row| row.opacity(0.5))
-            .when(restore.is_object(), |row| {
-                let menu = restore.clone();
+            .when(!menu.is_empty(), |row| {
                 row.on_mouse_down(
                     gpui::MouseButton::Right,
                     cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
                         cx.stop_propagation();
-                        let rows = vec![json!({
-                            "label": menu["label"],
-                            "iconPath": "titlebar/arrow-back-up.svg",
-                            "tooltip": menu["hint"],
-                            "command": menu["command"],
-                        })];
-                        this.show_dock_row_menu(rows, event.position, window, cx);
+                        this.show_dock_row_menu(menu.clone(), event.position, window, cx);
                     }),
                 )
             })
@@ -301,8 +301,8 @@ impl NativeChatView {
                                 .text_color(p.card_muted),
                         )
                         .map(|button| match open {
-                            true => button.with_tip_key(inbox_hints::RESTORE_ICON, "catchUpRead"),
-                            false => button.with_tip(inbox_hints::RESTORE_ICON),
+                            true => button.with_tip_key(&tip, "catchUpRead"),
+                            false => button.with_tip(&tip),
                         })
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
@@ -339,4 +339,40 @@ impl NativeChatView {
             });
         self.board.catch_up_list.row(name, row.into_any_element())
     }
+}
+
+/// The right-click menu of a done item: Restore, or for a page all its Recent row has, where Take
+/// back answer stands in for Restore. Restore is Catch up's own, so Mark as unread stays out.
+fn done_menu(item: &Value, recent: Option<&Value>) -> Vec<Value> {
+    let restore = &item["restore"];
+    let mut rows = match recent.filter(|row| row["pageMenu"].is_object()) {
+        Some(row) => {
+            let mut rows = NativeChatView::row_menu(row);
+            rows.retain(|entry| {
+                !row["markUnread"].is_object() || entry["command"] != row["markUnread"]
+            });
+            rows
+        }
+        None => Vec::new(),
+    };
+    let takes_back = rows
+        .iter_mut()
+        .find(|row| row["command"]["type"] == "takeBackAnswer");
+    if let Some(row) = takes_back {
+        // Catch up's own command for it, so its list and its Undo go along.
+        if restore.is_object() {
+            row["command"] = restore["command"].clone();
+        }
+    } else if restore.is_object() {
+        rows.insert(
+            0,
+            json!({
+                "label": restore["label"],
+                "iconPath": "titlebar/arrow-back-up.svg",
+                "tooltip": restore["hint"],
+                "command": restore["command"],
+            }),
+        );
+    }
+    rows
 }

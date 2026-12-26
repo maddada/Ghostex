@@ -8,9 +8,10 @@
 //! `GHOSTEX_NATIVE_MODAL_DEMO_STATE=hover` marks Copy reference as if hovered).
 use super::page_band_geometry::{CONTROL_INSET, CONTROL_SIZE, PAGE_BAND_HEIGHT};
 use super::page_window_menu_panel::{
-    MENU_RADIUS, MENU_WIDTH, MORE_WIDTH, MenuInk, MenuOffers, MoreAction, height, menu_lines,
-    more_lines, panel, row_actions, row_top,
+    MENU_RADIUS, MENU_WIDTH, MORE_WIDTH, MenuInk, height, menu_lines, more_lines, panel,
+    row_actions, row_top,
 };
+use ghostex_gx_chat_core::extras::page_menu::{PageAction, PageOffers};
 use gpui::{
     App, AppContext as _, BoxShadow, Context, Hsla, IntoElement, ParentElement as _, Render,
     Styled as _, Window, div, point, px, rgb, rgba, svg,
@@ -116,20 +117,20 @@ impl Render for PageWindowMenuDemo {
         let more_right = WIDTH - CONTROL_INSET - 2.0 * (CONTROL_SIZE + 6.0);
         let menu_left = more_right - MENU_WIDTH;
         let menu_top = CONTROL_INSET + CONTROL_SIZE + 6.0;
-        let offers = MenuOffers {
+        let offers = PageOffers {
             snooze: true,
             dismiss: true,
             copy_reference: true,
             starred: Some(false),
             light: Some(light),
-            ..MenuOffers::default()
+            ..PageOffers::default()
         };
-        let lines = menu_lines(offers);
+        let lines = menu_lines(&offers);
         let more = row_actions(&lines)
             .iter()
-            .position(|row| *row == Some(MoreAction::More))
+            .position(|row| *row == Some(PageAction::More))
             .unwrap_or_default();
-        let sub_lines = more_lines(offers);
+        let sub_lines = more_lines(&offers);
         let sub_top = menu_top + row_top(&lines, more) - row_top(&sub_lines, 0);
         let hovered_top = row_top(&lines, 2);
         let menu_height = height(&lines);

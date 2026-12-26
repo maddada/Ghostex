@@ -224,6 +224,9 @@ struct Before {
     fresh: Vec<String>,
 }
 
+/// Starts what [`InboxRun::undo`] gives for answers taken back; the page's id follows.
+const PUT_BACK: &str = "put-answer-back:";
+
 /// Something done in the run. The newest stays named beside the item as long as the run is open
 /// (CDXC:Coordinators 2026-12-26 in gx-chat-core `inbox_catch_up/steps.rs`).
 #[derive(Clone, Debug, PartialEq)]
@@ -960,10 +963,43 @@ impl InboxRun {
         (self.projects_left().len() > 1).then_some(project)
     }
 
+    /// The answers to a page of the run were taken back to change them: a step like the others, whose
+    /// Undo puts them back ([`Self::puts_back`]). `false` when the run does not have the page.
+    pub fn page_taken_back(&mut self, page_id: &str, what: &str, title: &str) -> bool {
+        if self.page_entry(page_id).is_none() {
+            return false;
+        }
+        let before = self.before(&[]);
+        self.done.push(InboxRunUndo {
+            what: what.to_string(),
+            title: title.to_string(),
+            sent: Some(format!("{PUT_BACK}{page_id}")),
+            mark: None,
+            over: false,
+            before,
+        });
+        true
+    }
+
+    /// The page whose answers an Undo has to put back, from what [`Self::undo`] gave.
+    pub fn puts_back(sent: &str) -> Option<&str> {
+        sent.strip_prefix(PUT_BACK)
+    }
+
+    /// The run's item that is the page `page_id`.
+    pub fn page_entry(&self, page_id: &str) -> Option<&InboxRunEntry> {
+        (self.entries.iter()).find(|entry| entry.row["page"]["pageId"] == page_id)
+    }
+
     /// A Live page was sent, or a change to it was asked for: it goes at once and has no Undo.
     pub fn page_sent(&mut self, page_id: &str) {
+        self.done.retain(|done| {
+            (done.sent.as_deref()).is_none_or(|sent| Self::puts_back(sent) != Some(page_id))
+        });
         let on = self.current.clone();
-        let before = self.before(&[]);
+        // With the item itself, so its notice goes when the answer is taken back ([`Self::restore`]).
+        let keys: Vec<String> = on.iter().map(|on| on.0.clone()).collect();
+        let before = self.before(&keys);
         let mut here = None;
         for entry in &mut self.entries {
             if entry.row["page"]["pageId"] != page_id || !Self::can_open(entry) {
@@ -983,6 +1019,18 @@ impl InboxRun {
             self.note_sent("Sent", title, before);
             self.advance();
         }
+    }
+
+    /// The page was sent, but as it was before, so nothing went out: its "Sent" goes.
+    pub fn page_unchanged(&mut self, page_id: &str) {
+        let of_page = |key: &String| {
+            (self.entry(key)).is_some_and(|entry| entry.row["page"]["pageId"] == page_id)
+        };
+        let keep: Vec<bool> = (self.done.iter())
+            .map(|done| !(done.over && done.before.marks.iter().any(|(key, _)| of_page(key))))
+            .collect();
+        let mut keep = keep.into_iter();
+        self.done.retain(|_| keep.next().unwrap_or(true));
     }
 
     /// A secret request was saved or declined from here: for good, so it has no Undo. The list can
