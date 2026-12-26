@@ -172,6 +172,7 @@ impl NativeChatView {
         let state = text(item, "state");
         let current = state == "current" || item["looked"] == true;
         let restore = item["restore"].clone();
+        let open = item["looked"] == true;
         let stays = text(item, "stays");
         let id = text(item, "id");
         let hovered = self.board.done_hovered.as_ref() == Some(&id);
@@ -279,19 +280,35 @@ impl NativeChatView {
             .when(hovered && restore.is_object(), |line| {
                 let command = restore["command"].clone();
                 line.child(
-                    plain_button(
-                        gpui::SharedString::from(format!("inbox-catch-up-restore:{id}")),
-                        &text(&restore, "label"),
-                        p.neutral_button_fills(),
-                        p,
-                    )
-                    .h(px(22.0 * s))
-                    .px(px(8.0 * s))
-                    .with_tip(&text(&restore, "hint"))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.invoke(command.clone(), cx);
-                    })),
+                    div()
+                        .id(gpui::SharedString::from(format!(
+                            "inbox-catch-up-restore:{id}"
+                        )))
+                        .role(gpui::Role::Button)
+                        .aria_label(text(&restore, "label"))
+                        .flex_shrink_0()
+                        .size(px(22.0 * s))
+                        .mr(px(-4.0 * s))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(6.0 * s))
+                        .chat_cursor_pointer()
+                        .hover(|style| style.bg(p.foreground.opacity(0.08)))
+                        .child(
+                            svg()
+                                .path("titlebar/arrow-back-up.svg")
+                                .size(px(14.0 * s))
+                                .text_color(p.card_muted),
+                        )
+                        .map(|button| match open {
+                            true => button.with_tip_key(inbox_hints::RESTORE_ICON, "catchUpRead"),
+                            false => button.with_tip(inbox_hints::RESTORE_ICON),
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.invoke(command.clone(), cx);
+                        })),
                 )
             })
             .when(
