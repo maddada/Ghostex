@@ -184,7 +184,7 @@ impl GhostexGpuiApp {
                             None => Picked::Ask(likely.map(str::to_string)),
                         });
                     }
-                    app.go_on_with_hey_ghostex(cx);
+                    app.hey_ghostex_late_answer(cx);
                 });
             })
         };
@@ -299,10 +299,11 @@ impl GhostexGpuiApp {
         let Some(message) = message.take() else {
             return;
         };
-        // The words name no chat, and the small model hasn't answered yet: nobody waits for it, since
-        // the list is there with the best guess picked.
+        // The small model still reads the last words, and nobody waits for it: it goes where the card
+        // said it would, or the list is there. `hey_ghostex_late_answer` has the rest.
         let picked = talk.pick.as_ref().and_then(|pick| pick.answer.clone());
-        let picked = picked.unwrap_or(Picked::Ask(None));
+        let likely = || talk.likely.clone().map_or(Picked::Ask(None), Picked::One);
+        let picked = picked.unwrap_or_else(likely);
         if let Picked::One(target) = &picked
             && talk.change
         {
@@ -313,6 +314,33 @@ impl GhostexGpuiApp {
         match picked {
             Picked::One(target) => self.send_hey_ghostex_to(target, message, cx),
             Picked::Ask(_) => self.ask_where_hey_ghostex_goes(message, Why::Unsure, cx),
+        }
+    }
+
+    /// The small model read all the words while the message was on its way already, to the chat the
+    /// words before them belong to. When it now says another one, that one gets the message, with the
+    /// whole time to undo it.
+    fn hey_ghostex_late_answer(&mut self, cx: &mut Context<Self>) {
+        let Some(talk) = self.hey_ghostex.talk.as_mut() else {
+            return;
+        };
+        let Stage::Going { message, .. } = &talk.stage else {
+            return self.go_on_with_hey_ghostex(cx);
+        };
+        let mut message = message.clone();
+        match talk.pick.as_ref().and_then(|pick| pick.answer.clone()) {
+            Some(Picked::One(target)) if target.id != message.target => {
+                talk.due = None;
+                self.send_hey_ghostex_to(target, message, cx);
+            }
+            Some(Picked::Ask(_)) => {
+                self.hey_ghostex.saved.waiting = None;
+                self.hey_ghostex.saved.save();
+                // Not a wrong one: it can still be the best guess.
+                message.target.clear();
+                self.ask_where_hey_ghostex_goes(message, Why::Unsure, cx);
+            }
+            _ => {}
         }
     }
 
@@ -342,6 +370,8 @@ impl GhostexGpuiApp {
             Why::Again => false,
         };
         let (mut message, why) = (std::mem::take(message), why.clone());
+        // The user knows better than an answer that comes now.
+        talk.pick = None;
         if corrected {
             self.hey_ghostex.saved.learn(&message.text, &target.id);
         }
