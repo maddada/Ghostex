@@ -34,7 +34,7 @@ impl GhostexGpuiApp {
         project: &ProjectKey,
     ) -> Option<ContentId> {
         let contents = &self.islands.contents;
-        let last = self.islands.last_chats.get(&lane.id).copied();
+        let last = self.islands.last_chats.get(&lane.id).map(|(chat, _)| *chat);
         let from = lane
             .focused()
             .and_then(|tile| contents.goes_with(tile.content().id));
