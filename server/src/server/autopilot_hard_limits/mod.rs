@@ -8,5 +8,6 @@ mod scripts;
 mod staged;
 mod words;
 
-pub(super) use asked::{asked, outside, Limit, Limits, NEVER, POSTS};
+pub(crate) use asked::names_person_step;
+pub(super) use asked::{asked, outside, Limit, Limits, POSTS};
 pub(in crate::server) use scripts::BSD_SED;

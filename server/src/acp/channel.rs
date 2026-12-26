@@ -519,6 +519,7 @@ pub(crate) async fn answer_permission(
     decision: &str,
     option_id: Option<&str>,
     tool_use_id: Option<&str>,
+    declined_by: Option<&str>,
 ) -> Result<Value, DomainStateError> {
     if live(project_id, session_id, "approve").is_none() {
         return Err(DomainStateError {
@@ -534,6 +535,7 @@ pub(crate) async fn answer_permission(
             "decision": decision,
             "optionId": option_id,
             "toolUseId": tool_use_id,
+            "declinedBy": declined_by,
         }),
         Duration::from_secs(15),
     )

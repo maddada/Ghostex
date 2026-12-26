@@ -7,11 +7,10 @@ use crate::app::helpers::board_gxserver::project_board_images::*;
 use crate::app::helpers::os_cli::open_target::*;
 use crate::app::helpers::project::terminal_state_types::*;
 use crate::app::model::agents_terminal_startup::runtime_sessions::*;
-use crate::app::window::hey_ghostex_setup_modal::*;
 use crate::app::window::toast::*;
 use crate::prelude::*;
 use crate::support_logs;
-use crate::support_logs::*;
+#[cfg(target_os = "windows")]
 use crate::windows_terminal_backend;
 
 mod remote_files;

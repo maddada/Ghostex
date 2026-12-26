@@ -12,7 +12,6 @@ use anyhow::{Context as _, Result};
 
 use crate::app::helpers::os_cli::process_and_constants::*;
 use crate::app::model::workspace_tree::*;
-use crate::prelude::*;
 
 pub(crate) fn gpui_bundled_agent_skill_name(skill_id: &str) -> Option<&'static str> {
     // CDXC:AgentSkills 2026-11-20: only the `ghostex` skill (catalog id `agentGuide`) is still bundled (Q4262).

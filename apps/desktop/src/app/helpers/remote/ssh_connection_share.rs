@@ -14,15 +14,15 @@ use std::{
 };
 
 use crate::app::helpers::agents_hub::catalog_fs_scan::*;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use crate::app::helpers::os_cli::process_and_constants::*;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use crate::app::helpers::project::contract_and_paths::*;
 use crate::app::helpers::remote::connect::*;
 use crate::app::helpers::remote::ssh_exec::*;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use crate::app::helpers::remote::ssh_process::*;
 use crate::app::helpers::remote::types::*;
-#[cfg(windows)]
-use crate::app::helpers::remote::windows_client::*;
-use crate::app::window::agent_update_password_modal::*;
 use crate::prelude::*;
 
 /// ssh binds `<ControlPath>.<16 random characters>` before renaming it into place, and a Unix

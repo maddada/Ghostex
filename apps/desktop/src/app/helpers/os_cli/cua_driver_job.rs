@@ -2,7 +2,6 @@
 //! (install_job.rs runs it), and the fields it adds to the `ghostexCliStatus` payload.
 
 use crate::app::helpers::os_cli::install_job::*;
-use crate::prelude::*;
 
 pub(crate) static CUA_DRIVER_JOB: GpuiInstallJob = GpuiInstallJob::new("Fast Computer Use");
 

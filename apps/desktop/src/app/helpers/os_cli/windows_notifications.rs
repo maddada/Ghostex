@@ -21,7 +21,9 @@ use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use crate::app::core::*;
 use crate::app::helpers::os_cli::attention_and_menu_bar::*;
 use crate::app::helpers::os_cli::notifications::*;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use crate::app::window::agent_update_password_modal::*;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use crate::prelude::*;
 
 const FALLBACK_APP_USER_MODEL_ID: &str = "Ghostex.Desktop";

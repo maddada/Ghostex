@@ -483,6 +483,11 @@ impl GhostexGpuiApp {
         request: ApprovalRequest,
         cx: &mut gpui::Context<Self>,
     ) {
+        // It stands in the Inbox of its chat, and nothing waits for the answer
+        // (server/src/autopilot/held.rs).
+        if request.action == SensitiveAction::AutopilotHeldStep {
+            return;
+        }
         let Some(machine) = machine_id.clone() else {
             self.owner_security_show_approvable_card(None, request, cx);
             return;
@@ -1021,7 +1026,11 @@ impl GhostexGpuiApp {
                     super::CardRequest::Moved(newer) => return Err(Decided::Moved(newer)),
                     super::CardRequest::Gone(why) => return Err(Decided::Gone(why)),
                 }
-                if deny {
+                if deny && request.action.is_made_on_approval() {
+                    // Only the owner's click answers these, a no included: right after a restart
+                    // the app isn't signed in as the owner yet, so its token file would be refused.
+                    super::door_call(&transport, || super::deny_request(&transport, &request.id))
+                } else if deny {
                     super::deny_request(&transport, &request.id)
                 } else {
                     super::approve_request(&transport, &request).map(|()| {

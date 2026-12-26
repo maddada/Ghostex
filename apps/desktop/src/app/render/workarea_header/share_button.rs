@@ -20,12 +20,8 @@ use gpui_component::ElementExt as _;
 use crate::app::consts::*;
 use crate::app::core::*;
 use crate::app::helpers::titlebar::chrome_colors::*;
-use crate::app::helpers::titlebar::header_pins_look::*;
 use crate::app::model::agents_terminal_startup::runtime_sessions::*;
-use crate::app::window::agent_update_password_modal::*;
-use crate::app::window::hey_ghostex_setup_modal::*;
 use crate::app::window::titlebar_panels::*;
-use crate::prelude::*;
 use ghostex_gx_core::SessionKey;
 
 thread_local! {

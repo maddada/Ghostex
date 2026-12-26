@@ -502,10 +502,16 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                             | "no"
                     );
                     let leaving_plan = !is_deny && req.tool_name == "ExitPlanMode";
+                    // Who declined it, by Autopilot's name for why (server/autopilot_answers.rs).
+                    let denied = match params.get("declinedBy").and_then(Value::as_str) {
+                        Some("autopilot") => "Autopilot held this step for the user, who hasn't said no. Go on without it.",
+                        Some("autopilotCouldNotRead") => "Autopilot couldn't read this for certain, so it didn't run. Its message says how to write it instead.",
+                        _ => "User denied permission.",
+                    };
                     let res = if is_deny {
                         proc.transport.control_respond_deny(
                             &req.request_id,
-                            "User denied permission.",
+                            denied,
                             false,
                             req.tool_use_id.as_deref(),
                         )

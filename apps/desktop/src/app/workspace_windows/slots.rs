@@ -21,8 +21,6 @@ use crate::app::helpers::board_gxserver::focus_state::*;
 use crate::app::helpers::os_cli::app_state_persistence::*;
 use crate::app::helpers::project::contract_and_paths::*;
 use crate::app::model::workspace_shell_state::*;
-use crate::app::window::agent_update_password_modal::*;
-use crate::prelude::*;
 
 /// The most windows a launch reopens; a list longer than this was not written by a person.
 const MAX_RESTORED_WINDOWS: usize = 16;

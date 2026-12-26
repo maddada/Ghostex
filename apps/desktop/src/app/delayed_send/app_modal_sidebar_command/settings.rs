@@ -5,8 +5,8 @@ use crate::app::helpers::os_cli::process_and_constants::*;
 use crate::app::helpers::os_cli::sound_volume::*;
 use crate::app::helpers::project::project_settings::*;
 use crate::app::helpers::titlebar::project_and_tips::*;
+#[cfg(target_os = "windows")]
 use crate::app::helpers::titlebar::urls_and_sessions::*;
-use crate::prelude::*;
 use crate::shared_settings;
 
 impl GhostexGpuiApp {

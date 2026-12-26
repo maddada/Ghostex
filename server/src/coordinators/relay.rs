@@ -434,6 +434,8 @@ fn ended(relay: &mut ThreadRelay, live: &LiveCard, replaced: bool, now: i64) -> 
             "answeredInThread",
             connector_card_label_of(&labels, picked).unwrap_or_default(),
         ),
+        Some(ConnectorCardAnswer::Held) => ("answeredInThread", "Held by Autopilot"),
+        Some(ConnectorCardAnswer::Unread) => ("movedOn", ""),
         Some(ConnectorCardAnswer::Expired) => ("expired", ""),
         Some(ConnectorCardAnswer::Cancelled | ConnectorCardAnswer::Restarting) => ("movedOn", ""),
         None if replaced => ("movedOn", ""),

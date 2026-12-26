@@ -24,12 +24,8 @@ use crate::app::helpers::os_cli::open_target::*;
 use crate::app::helpers::remote::attach::*;
 use crate::app::helpers::titlebar::mode_switcher::*;
 use crate::app::model::TitlebarMode;
-use crate::app::model::titlebar_mode::*;
-use crate::app::window::agent_update_password_modal::*;
-use crate::app::window::native_modal_kit::path_link::*;
 use crate::app::window::native_modal_kit::{PathLinkHost, install_path_link_host};
 use crate::app::workspace_windows::active_workspace_window;
-use crate::prelude::*;
 
 /// The label of the Reveal row, as the platform's file manager is called.
 const REVEAL_LABEL: &str = if cfg!(target_os = "macos") {

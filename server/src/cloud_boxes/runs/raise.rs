@@ -114,7 +114,7 @@ fn reason(params: &Map<String, Value>) -> Option<String> {
 }
 
 /// Someone else's words, short, on one line and without quotes that could end the card's own.
-pub(super) fn one_line(text: &str, longest: usize) -> Option<String> {
+pub(crate) fn one_line(text: &str, longest: usize) -> Option<String> {
     let plain: String =
         text.chars()
             .map(|c| match c {

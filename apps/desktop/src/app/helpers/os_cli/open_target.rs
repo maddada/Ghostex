@@ -4,12 +4,8 @@ use std::{collections::HashMap, path::Path};
 
 use anyhow::Result;
 
-use crate::app::helpers::os_cli::command_exec::*;
 use crate::app::helpers::os_cli::spawn_reaped::*;
-#[cfg(target_os = "windows")]
-use crate::app::helpers::os_cli::windows_open_with::*;
-use crate::prelude::*;
-use crate::restore_wayland_display_for_process_command;
+#[cfg(target_os = "macos")]
 use crate::shared_settings;
 
 pub(crate) fn gpui_spawn_open_target_command(

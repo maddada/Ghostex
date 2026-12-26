@@ -18,18 +18,14 @@ use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
 use crate::app::helpers::os_cli::app_state_persistence::*;
 use crate::app::helpers::project::colors::*;
 use crate::app::helpers::telemetry::*;
-use crate::app::helpers::window_glass::*;
 use crate::app::model::app_modal_kind::*;
 use crate::app::model::command_pane_focus_return::*;
 use crate::app::model::titlebar_mode::*;
 use crate::app::window::modal_host::*;
-use crate::app::window::space_editor_modal::*;
 use crate::cef;
 use crate::gpui_platform_window_app_id;
 use crate::gpui_platform_window_icon;
-use crate::prelude::*;
 use crate::support_logs;
-use crate::support_logs::*;
 
 thread_local! {
     /// App modals asked for directly (updates ready, sign-in complete, remote install approval,

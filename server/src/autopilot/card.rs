@@ -5,7 +5,8 @@
 //!   question) while Autopilot looks at it, asks its supervisor, waits out the question's wait, or
 //!   after it left the card for the user. `{ state, reason?, at?, leave }`: `state` is `looking`,
 //!   `supervisor`, `answersAt` (with `at`, when it answers a question) or `wontRun` (with
-//!   `reason`); `leave` says whether "Leave it" shows. The chat core words it.
+//!   `reason`, and `goesOnAt` when the agent goes on without that step at that time unless the user
+//!   answers first, held.rs); `leave` says whether "Leave it" shows. The chat core words it.
 //! - `actions`: the newest things Autopilot did in this chat, from its log, for the "Autopilot did
 //!   3 things" card: `{ id, at, icon, title, asked, answer, why }`, `icon` `plane` for what it did
 //!   and `block` for what it declined or left for the user.
@@ -39,6 +40,8 @@ pub enum Line {
     Supervisor,
     /// A question in the user's wait: Autopilot answers it at this time (ms).
     AnswersAt(i64),
+    /// Autopilot holds it for the user, with why, and the agent goes on without it at this time (ms).
+    Held(String, i64),
     /// Autopilot left it for the user, with why (the end of "Autopilot won't run this: …").
     WontRun(String),
 }
@@ -144,7 +147,7 @@ pub fn take_back(project_id: &str, session_id: &str) -> bool {
     let Some((fingerprint, line)) = cards.lines.get(&key).cloned() else {
         return false;
     };
-    if matches!(line, Line::WontRun(_)) {
+    if matches!(line, Line::WontRun(_) | Line::Held(..)) {
         return false;
     }
     cards.lines.remove(&key);
@@ -204,6 +207,13 @@ fn line_json(line: &Line) -> Value {
             "leave": true,
         }),
         Line::WontRun(reason) => json!({ "state": "wontRun", "reason": reason, "leave": false }),
+        // A chat from before held steps says only that Autopilot won't run it.
+        Line::Held(reason, at) => json!({
+            "state": "wontRun",
+            "reason": reason,
+            "goesOnAt": crate::coordinators::iso_from_ms(*at),
+            "leave": false,
+        }),
     }
 }
 
@@ -313,6 +323,7 @@ fn first_sentence(text: &str) -> String {
 fn held(entry: &LogEntry) -> bool {
     entry.outcome == Outcome::Parked
         || entry.did.starts_with("Declined")
+        || entry.did.starts_with("Held it")
         || entry.did.starts_with("Kept it in plan mode")
 }
 
@@ -343,6 +354,7 @@ fn title(entry: &LogEntry) -> String {
     match subject(&entry.saw) {
         Some(subject) if entry.did.starts_with("Approved") => format!("Approved {subject}"),
         Some(subject) if entry.did.starts_with("Declined") => format!("Declined {subject}"),
+        Some(subject) if entry.did.starts_with("Held it") => format!("Held {subject}"),
         Some(subject) if entry.outcome == Outcome::Parked => format!("Left {subject} for you"),
         _ if entry.did.starts_with("Left it for you") => "Left it for you".to_string(),
         _ => first_sentence(&entry.did),

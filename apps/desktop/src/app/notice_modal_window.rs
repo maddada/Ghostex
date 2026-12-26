@@ -15,8 +15,6 @@ use crate::app::window::notice_modal::{
     GpuiNoticeModalWindow, NOTICE_MODAL_INITIAL_HEIGHT, NOTICE_MODAL_WIDTH, NoticeModalHost,
     NoticeModalItem,
 };
-use crate::app::window::space_editor_modal::*;
-use crate::app::window::titlebar_popup_chrome::*;
 use crate::app::window::toast::*;
 use crate::gpui_platform_window_app_id;
 use crate::gpui_platform_window_icon;

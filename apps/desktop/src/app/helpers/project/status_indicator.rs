@@ -12,6 +12,7 @@ use crate::app::helpers::agents_hub::status_indicator_fields::*;
 use crate::app::helpers::board_gxserver::git_actions_and_project_paths::*;
 use crate::app::helpers::board_gxserver::projects_and_previous_sessions::*;
 use crate::app::helpers::board_gxserver::typed_operations::*;
+#[cfg(target_os = "macos")]
 use crate::app::helpers::os_cli::attention_and_menu_bar::*;
 use crate::app::helpers::remote::ide_open::*;
 use crate::app::helpers::remote::sidebar_bridge::request_allowlist::*;

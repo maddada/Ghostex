@@ -3,7 +3,6 @@
 //! record), apps/desktop/src/app/native_app_modal_lifecycle.rs (the shared window path),
 //! docs/2026-09-28/gpui-modals-migration/SETTINGS-ARCH.md.
 use crate::app::core::*;
-use crate::app::gx_store::*;
 use crate::app::gx_store::{read_preference_value, write_client_document_value};
 use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
 use crate::app::helpers::board_gxserver::typed_operations::*;
@@ -13,12 +12,9 @@ use crate::app::helpers::titlebar::chrome_colors::*;
 use crate::app::helpers::web_bridge_types::{
     AppModalHostBridgeEvent, AppModalHostBridgeEventHandler,
 };
-use crate::app::helpers::window_glass::*;
 use crate::app::model::app_modal_kind::*;
-use crate::app::window::agent_update_password_modal::*;
 use crate::app::window::settings_modal::catalog::settings_catalog;
 use crate::app::window::settings_modal::model::SettingsTabId;
-use crate::app::window::settings_modal::palette::*;
 use crate::app::window::settings_modal::restore::OPEN_FORMS_STORAGE_KEY;
 use crate::app::window::settings_modal::{
     GpuiSettingsModalWindow, GpuiThemeEditorWindow, SETTINGS_MODAL_HEIGHT, SETTINGS_MODAL_WIDTH,
@@ -27,7 +23,6 @@ use crate::app::window::settings_modal::{
 };
 use crate::prelude::*;
 use crate::shared_settings;
-use crate::support_logs::*;
 
 /// The per-dialog prompt-agent overrides (`PROMPT_AGENT_MODAL_STORAGE_KEYS` of the React modal host):
 /// the Git Commit review's and Rename's Generate Name agent choices.

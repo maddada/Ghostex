@@ -1,5 +1,4 @@
 use crate::app::core::*;
-use crate::app::helpers::os_cli::main_menus::*;
 use crate::app::helpers::remote::config::*;
 use crate::app::helpers::remote::easy_connect_forward::*;
 use crate::app::helpers::remote::install::*;
@@ -9,12 +8,10 @@ use crate::app::helpers::remote::tunnel_and_auth::*;
 use crate::app::helpers::remote::types::*;
 #[cfg(windows)]
 use crate::app::helpers::remote::windows_client::*;
-use crate::app::helpers::telemetry::*;
 use crate::app::hotkeys::*;
 use crate::app_icon;
-use crate::prelude::*;
 use crate::shared_settings;
-use crate::support_logs::*;
+#[cfg(target_os = "windows")]
 use crate::windows_terminal_backend;
 
 /*

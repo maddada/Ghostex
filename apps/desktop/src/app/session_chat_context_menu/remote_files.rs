@@ -18,13 +18,11 @@ use crate::app::model::agents_terminal_startup::runtime_sessions::*;
 use crate::app::model::project_editor_placeholders::*;
 use crate::app::model::runtime_state::*;
 use crate::app::model::titlebar_mode::*;
-use crate::app::window::hey_ghostex_setup_modal::*;
 use crate::app::window::toast::*;
 use crate::data_url_image::*;
 use crate::prelude::*;
 use crate::shared_settings;
 use crate::support_logs;
-use crate::support_logs::*;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 
 impl GhostexGpuiApp {
