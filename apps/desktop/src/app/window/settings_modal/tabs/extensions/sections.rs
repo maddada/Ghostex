@@ -223,6 +223,12 @@ impl ExtensionsTab {
             .cloned();
         let mut groups: Vec<AnyElement> = Vec::new();
         let filter = self.page_filter(cx);
+        if self.page_tab(cx) == super::page_tabs::PageTab::PanelsMenus
+            && !self.store.read(cx).is_searching()
+            && !filter.is_active()
+        {
+            groups.extend(self.header_pins_group(p, cx));
+        }
         // CDXC:Settings 2026-11-14 DECISION (AGENTS.md; Q3110, user: "fix all these too but make
         // sure ux makes sense after fix"; supersedes the greyed "Turn on X first" card): a card
         // whose required extension is off (for example, Bot automations without Bots)
