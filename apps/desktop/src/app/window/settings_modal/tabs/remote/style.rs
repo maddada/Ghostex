@@ -22,9 +22,9 @@ use std::time::Duration;
 
 pub(super) const ICON_ALERT: &str = "modals/settings/alert-triangle.svg";
 pub(super) const ICON_ARROWS_MAXIMIZE: &str = "modals/settings/arrows-maximize.svg";
-pub(super) const ICON_BRAND_APPLE: &str = "modals/settings/brand-apple.svg";
-pub(super) const ICON_BRAND_UBUNTU: &str = "modals/settings/brand-ubuntu.svg";
-pub(super) const ICON_BRAND_WINDOWS: &str = "modals/settings/brand-windows.svg";
+pub(super) const ICON_BRAND_APPLE: &str = "titlebar/computers/brand-apple.svg";
+pub(super) const ICON_BRAND_UBUNTU: &str = "titlebar/computers/brand-ubuntu.svg";
+pub(super) const ICON_BRAND_WINDOWS: &str = "titlebar/computers/brand-windows.svg";
 pub(super) const ICON_CHECK: &str = "modals/settings/check.svg";
 pub(super) const ICON_CIRCLE_CHECK_FILLED: &str = "modals/settings/circle-check-filled.svg";
 pub(super) const ICON_COPY: &str = "modals/settings/copy.svg";

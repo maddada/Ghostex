@@ -6,6 +6,9 @@
 //!
 //! CDXC:RemoteMachines 2026-12-25 DECISION:
 //! User, after every computer's icon had grown to the accounts' 19.2px: "the sizes of machine icons everywhere are massive now are u joking please fix". A computer's icon is as large as the other icons of its place, and its letters, which never go under 11px, don't make it larger: they stand on a smaller logo. Only the accounts' logos keep the 19.2px.
+//!
+//! CDXC:RemoteMachines 2026-12-26 DECISION:
+//! User, of the Mac's icon beside the Windows and Linux ones: "mac icon seems smaller height than the other 2 100%. i want all 3 same height please". The apple in computers/brand-apple.svg is drawn larger than the Tabler original, under a short leaf, so its body and not only the leaf fills the height: every one of the three spans y 2 to 22 of 24. The phone's computerIconPaths.ts holds the same drawing.
 //! SEE-ALSO: packages/gx-core/src/computer_letters.rs (which letters fit), `InlineLinkMark::LetteredIcon` and `InlineReplacementMark::LetteredIcon` in .dependencies/gpui-component (the same drawing inside a line of text), apps/mobile/app/src/components/common/LetteredMark.tsx (the phone).
 
 use std::collections::BTreeSet;
