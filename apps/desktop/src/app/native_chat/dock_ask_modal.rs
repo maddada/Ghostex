@@ -495,6 +495,14 @@ impl NativeChatView {
             .into_iter()
             .flat_map(|list| dock[list].as_array().into_iter().flatten())
             .chain(dock["statuses"]["rows"].as_array().into_iter().flatten())
+            // The card a message's chip opened, which Recent may have let go (reply_chip.rs).
+            .chain(
+                self.snapshot["replyCards"]
+                    .as_object()
+                    .into_iter()
+                    .flat_map(|cards| cards.values())
+                    .filter(|card| card["readOnly"].is_object()),
+            )
             .find(|row| row["key"].as_str() == Some(key))
             .cloned()
     }

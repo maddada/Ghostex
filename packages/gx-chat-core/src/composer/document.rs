@@ -267,7 +267,7 @@ pub fn queue(state: &ChatState) -> Queue {
                 id,
                 images,
                 pictures_label,
-                preview: queue_row_preview(&text),
+                preview: queue_row_preview(&crate::transcript::page_change::preview_line(&text)),
                 text,
                 state: "queued".to_string(),
                 ..Default::default()

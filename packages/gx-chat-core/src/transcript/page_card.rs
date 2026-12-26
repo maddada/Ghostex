@@ -85,6 +85,7 @@ pub fn parse_page_card(text: &str) -> Option<PageChange> {
             count: cards.len().max(1),
             changed,
         }),
+        reply: None,
     })
 }
 
