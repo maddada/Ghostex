@@ -24,15 +24,17 @@ mod query;
 mod rebuild;
 mod store;
 
+use std::collections::HashSet;
 use std::sync::{
     atomic::{AtomicU64, Ordering},
-    Arc, Condvar, Mutex, OnceLock,
+    Arc, Condvar, Mutex, OnceLock, PoisonError,
 };
 use std::time::{Duration, Instant};
 
 use rusqlite::Connection;
 use serde_json::{json, Map, Value};
 
+use crate::paths::GxserverPaths;
 use crate::server::AppState;
 
 /// `/api/searchChats`: `ghostex sessions search`. The Sessions search asks through
@@ -166,24 +168,15 @@ pub(crate) const WITH_WORKERS_PARAM: &str = "withWorkers";
 
 /// How long the sessions a search leaves out are kept. A search runs at every key press, and reading
 /// them again for each took longer than most searches; a client also drops the workers it knows.
-const LEFT_OUT_KEPT_FOR: std::time::Duration = std::time::Duration::from_secs(5);
+const LEFT_OUT_KEPT_FOR: Duration = Duration::from_secs(5);
 
 /// The sessions a search leaves out (`ThreadSessions::left_out_of_search`). Everyone who does not ask
 /// for the workers gets none, so phones and desktops from before this stop showing them as well.
-fn left_out(
-    paths: &GxserverPaths,
-    domain: &Connection,
-) -> std::sync::Arc<std::collections::HashSet<(String, String)>> {
-    type Kept = (
-        std::time::Instant,
-        std::path::PathBuf,
-        std::sync::Arc<std::collections::HashSet<(String, String)>>,
-    );
-    static KEPT: std::sync::Mutex<Option<Kept>> = std::sync::Mutex::new(None);
+fn left_out(paths: &GxserverPaths, domain: &Connection) -> Arc<HashSet<(String, String)>> {
+    type Kept = (Instant, std::path::PathBuf, Arc<HashSet<(String, String)>>);
+    static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
     // Held while reading, so key presses that come meanwhile wait for the one read.
-    let mut kept = KEPT
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some((at, file, sessions)) = kept.as_ref() {
         if at.elapsed() < LEFT_OUT_KEPT_FOR && *file == paths.state_db_file {
             return sessions.clone();
@@ -192,9 +185,9 @@ fn left_out(
     let Ok(sessions) = crate::coordinators::ThreadSessions::all_left_out_of_search(domain) else {
         return Default::default();
     };
-    let sessions = std::sync::Arc::new(sessions);
+    let sessions = Arc::new(sessions);
     *kept = Some((
-        std::time::Instant::now(),
+        Instant::now(),
         paths.state_db_file.clone(),
         sessions.clone(),
     ));
