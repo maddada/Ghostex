@@ -409,7 +409,7 @@ pub fn note_rows(
                 continue;
             }
             // A suggestion answered with Do it or Reply says so in Recent ("Do it", "Replied:
-            // words"); a plain Seen or Dismiss says Seen.
+            // words"); a plain Seen says Seen, a Dismiss says Dismissed.
             let answer = Some(text(&note, "answer"))
                 .filter(|answer| !answer.is_empty())
                 .or(marked_here.filter(|mark| *mark != "Seen"))
@@ -421,7 +421,11 @@ pub fn note_rows(
                     "kind": "answered",
                     "askKind": "todo",
                     // Its read-only view says "Seen 5m ago" where an answer's says "Answered".
-                    "settledWord": if answer.is_empty() { "Seen" } else { "Answered" },
+                    "settledWord": match (answer.is_empty(), text(&note, "kind")) {
+                        (true, "suggestion") => "Dismissed",
+                        (true, _) => "Seen",
+                        _ => "Answered",
+                    },
                     "title": title,
                     "titleRuns": crate::questions::form_links::word_runs(title),
                     "outcome": answer,
@@ -465,6 +469,11 @@ pub fn note_rows(
             suggestion_types::plain_title(title, text(&note, "suggestionType"))
         } else {
             title
+        };
+        let seen_label = if note_kind == "suggestion" {
+            suggestion_types::DISMISS
+        } else {
+            "Seen"
         };
         // gxserver offers Do it and Reply on an unseen suggestion (`answerable`); an older one
         // does not, and its card keeps Seen.
@@ -528,10 +537,10 @@ pub fn note_rows(
             "unread": true,
             "needs": false,
             "seen": seen_command,
-            "seenLabel": if note_kind == "suggestion" { suggestion_types::DISMISS } else { "Seen" },
+            "seenLabel": seen_label,
             // Its card's one button, where a to-do's Done stands. A suggestion's card draws its own
-            // three (`suggestion`) in place of it; an older renderer keeps this Seen.
-            "buttons": [{ "label": "Seen", "command": seen_command }],
+            // three (`suggestion`) in place of it; an older renderer keeps this one.
+            "buttons": [{ "label": seen_label, "command": seen_command }],
             "suggestion": suggestion,
             "reply": reply,
             "showInChat": Value::Null,

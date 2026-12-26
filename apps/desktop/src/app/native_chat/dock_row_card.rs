@@ -124,7 +124,12 @@ impl NativeChatView {
                 .items_center()
                 .gap(px(8.0 * s))
                 .child(mark)
-                .child(div().text_color(p.muted).child(word))
+                .child(
+                    div()
+                        .text_size(px(14.0 * s))
+                        .text_color(p.muted)
+                        .child(word),
+                )
                 .into_any_element()
         });
         let head = div()
