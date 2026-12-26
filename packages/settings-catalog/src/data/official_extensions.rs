@@ -670,6 +670,18 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("badge", J::Str("Beta")),
         ("platforms", J::Arr(&[J::Str("macos")])),
     ]),
+    // CDXC:GxAir 2026-12-26 DECISION: User, on the Gx Air prototype: "please build this and merge it directly into main but put it as disabled beta extension". Off, nothing in the window changes; on, it only adds Switch to Gx Air to the sidebar's menu.
+    J::Obj(&[
+        ("description", J::Str("A second, much simpler way to use Ghostex: your projects on the left, one chat on the right. It shows the same chats, Inbox and Live pages, and you can switch back at any time. Adds Switch to Gx Air to the sidebar's menu.")),
+        ("category", J::Str("experimental")),
+        ("id", J::Str("gxAir")),
+        ("placement", J::Str("feature")),
+        ("settingsKey", J::Str("gxAirEnabled")),
+        ("settingsKeyEnables", J::Bool(true)),
+        ("appWide", J::Bool(true)),
+        ("title", J::Str("Gx Air")),
+        ("badge", J::Str("Beta")),
+    ]),
     // CDXC:Settings 2026-12-11 DECISION: User, on GitHub #1564: "let's please remove 'Faster rendering' from the app". The Experimental switch is gone and every window draws in full each frame; a saved `fasterRendering` is ignored (older versions still read their own value). Supersedes the 2026-10-08 and 2026-11-09 Faster rendering decisions.
     // CDXC:SessionChat 2026-11-09 DECISION: User, after picking design C for the tool calls ("one
     // quiet line per run, rows inside"): "let's keep the current way how things work as is ... still

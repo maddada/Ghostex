@@ -1,5 +1,12 @@
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::os_cli::process_and_constants::*;
+use crate::app::helpers::project::add_project_dialog::*;
+use crate::app::helpers::project::status_indicator::*;
+use crate::app::helpers::remote::config::*;
+use crate::app::helpers::remote::tunnel_and_auth::*;
+use crate::app::helpers::remote::types::*;
+use crate::prelude::*;
+use crate::shared_settings;
 
 impl GhostexGpuiApp {
     pub(crate) fn watch_gpui_remote_add_project_clone_job(

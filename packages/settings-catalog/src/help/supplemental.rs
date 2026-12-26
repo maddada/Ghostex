@@ -746,6 +746,17 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         user_only: false,
     },
     Supplemental {
+        key: "gxAirEnabled",
+        tab: EXTENSIONS,
+        group: None,
+        section: "official",
+        section_title: "Beta",
+        title: "Gx Air",
+        subtitle: "A second, much simpler way to use Ghostex: your projects on the left, one chat on the right. It shows the same chats, Inbox and Live pages, and you can switch back at any time. Adds Switch to Gx Air to the sidebar's menu. Beta, off by default.",
+        options: &[],
+        user_only: false,
+    },
+    Supplemental {
         key: "debuggingHidden",
         tab: EXTENSIONS,
         group: None,

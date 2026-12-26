@@ -2,9 +2,24 @@ use std::time::Duration;
 
 use gpui::ClipboardItem;
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::open_targets::*;
+use crate::app::helpers::agents_hub::workspace_agent_actions::*;
+use crate::app::helpers::os_cli::notifications::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::cloud_box_attach::*;
+use crate::app::helpers::remote::command_action::*;
+use crate::app::helpers::remote::config::*;
+use crate::app::helpers::remote::ide_open::*;
+use crate::app::helpers::remote::ports::*;
+use crate::app::helpers::remote::previous_sessions::*;
+use crate::app::helpers::remote::tunnel_and_auth::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::helpers::remote::websocket_presentation::*;
+use crate::app::helpers::sidebar::native_action_types::*;
+use crate::app::model::sidebar_bridge_messages::*;
+use crate::shared_settings;
 
 impl GhostexGpuiApp {
     pub(crate) fn connected_gpui_remote_previous_session_sources(

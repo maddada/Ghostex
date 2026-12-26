@@ -1,5 +1,14 @@
-use super::*;
-use crate::*;
+use crate::app::helpers::os_cli::cli_status::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::command_pane::state::*;
+use crate::app::model::command_pane_delayed_send::*;
+use crate::app::model::command_pane_ids::*;
+use crate::app::model::command_pane_shell_state::*;
+use crate::app::model::command_pane_tab_chrome::*;
+use crate::app::model::command_pane_tree::*;
+use crate::app::model::terminal_mount_slots::*;
+use crate::app::model::terminal_surface_lifecycle::*;
+use crate::prelude::*;
 
 impl CommandPaneModel {
     pub(crate) fn flat_tab_ids(&self) -> Vec<(CommandPaneGroupId, CommandSessionId)> {

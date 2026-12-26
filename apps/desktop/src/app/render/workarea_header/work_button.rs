@@ -12,8 +12,14 @@ use gpui::{
 };
 use gpui_component::ElementExt as _;
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::consts::*;
+use crate::app::core::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::header_pins_look::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::window::agent_update_password_modal::*;
+use crate::app::window::hey_ghostex_setup_modal::*;
+use crate::prelude::*;
 
 /// The Work button's look: the board icon and "Work". No count badge: what waits on the user shows in the dock (CDXC:Coordinators
 /// 2026-11-19, the user: "I don't want to see 6 here at the top. I think it's useless because I

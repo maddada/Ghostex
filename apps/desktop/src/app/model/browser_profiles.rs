@@ -3,7 +3,9 @@
 // C1) into this descriptively named module per its FOLLOW-UPS.md note (pure
 // move, no logic changes).
 
-use crate::*;
+use crate::app::consts::*;
+use crate::app::model::json_helpers::*;
+use crate::prelude::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct BrowserProfileId(pub(crate) u64);

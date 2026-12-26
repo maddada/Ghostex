@@ -18,8 +18,11 @@ use ::windows::UI::Notifications::{
 use ::windows::core::{HSTRING, IInspectable};
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::os_cli::attention_and_menu_bar::*;
+use crate::app::helpers::os_cli::notifications::*;
+use crate::app::window::agent_update_password_modal::*;
+use crate::prelude::*;
 
 const FALLBACK_APP_USER_MODEL_ID: &str = "Ghostex.Desktop";
 /// Toasts kept alive so their `Activated` handler still runs when one is clicked from the

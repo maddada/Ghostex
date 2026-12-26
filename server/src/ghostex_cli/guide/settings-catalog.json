@@ -15273,6 +15273,17 @@
       "agentWritable": false
     },
     {
+      "key": "gxAir",
+      "title": "Gx Air",
+      "subtitle": "A second, much simpler way to use Ghostex: your projects on the left, one chat on the right. It shows the same chats, Inbox and Live pages, and you can switch back at any time. Adds Switch to Gx Air to the sidebar's menu. Beta, off by default.",
+      "tab": "extensions",
+      "tabTitle": "Extensions",
+      "section": "official",
+      "sectionTitle": "Built-in",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
       "key": "toolCallLines",
       "title": "Tool call lines",
       "subtitle": "Draw each run of an agent's tool calls as one quiet line that says what it is doing or did, with the calls as rows under it. Detailed view opens the lines, Normal keeps them shut. Off keeps the tool rows. Beta, off by default.",
@@ -15632,6 +15643,18 @@
       "default": false,
       "agentWritable": true,
       "availability": "Only on macOS."
+    },
+    {
+      "key": "gxAirEnabled",
+      "title": "Gx Air",
+      "subtitle": "A second, much simpler way to use Ghostex: your projects on the left, one chat on the right. It shows the same chats, Inbox and Live pages, and you can switch back at any time. Adds Switch to Gx Air to the sidebar's menu. Beta, off by default.",
+      "tab": "extensions",
+      "tabTitle": "Extensions",
+      "section": "official",
+      "sectionTitle": "Beta",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
     },
     {
       "key": "debuggingHidden",
@@ -16768,7 +16791,7 @@
     {
       "key": "easyConnectRelay",
       "title": "Relay",
-      "subtitle": "Where phones meet this computer: Ghostex's relay first with Tailscale's public relays as fallback, public relays only, or a relay you run.",
+      "subtitle": "How phones and your other computers reach this one: through Ghostex's relay first and Tailscale's public relays when it doesn't answer, public relays only, or a relay you run.",
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteAdvanced",

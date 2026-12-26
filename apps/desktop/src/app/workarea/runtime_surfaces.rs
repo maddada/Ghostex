@@ -2,11 +2,25 @@
 //! whether it may be visible, pruning the ones whose gate is gone, and tearing one down.
 //! Moved verbatim out of `app/workarea.rs` on 2026-09-20.
 
-use crate::app::element::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::app::window::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::element::cef_surface::*;
+use crate::app::helpers::chrome_palette::*;
+use crate::app::helpers::os_cli::notifications::*;
+use crate::app::helpers::project::colors::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::source_server::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::mode_switcher::*;
+use crate::app::model::code_windows::*;
+use crate::app::model::project_editor_placeholders::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::os_integration::app_update_remote_control::*;
+use crate::app::window::toast::*;
+use crate::cef;
+use crate::prelude::*;
+use crate::support_logs;
+use crate::support_logs::*;
 use gpui::ClipboardItem;
 use gpui::Entity;
 use std::time::Instant;

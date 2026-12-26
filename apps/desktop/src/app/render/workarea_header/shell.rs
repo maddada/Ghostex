@@ -173,41 +173,49 @@ impl GhostexGpuiApp {
                     this.show_gpui_titlebar_customize_menu(event.position, window, cx);
                 }),
             )
-            .child(
-                h_flex()
-                    .id("ghostex-gpui-workarea-header-left")
-                    .h_full()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    // Claude is its own place: no breadcrumb of the project and session from
-                    // before it (app/claude_web/header.rs).
-                    .map(|this| {
-                        if !self.header_control_shown(HeaderControl::Breadcrumb) {
-                            this.child(self.render_claude_header_leading(window, cx))
-                        } else {
-                            this.child(self.render_workarea_header_breadcrumb(compact, window, cx))
-                        }
-                    }),
-            )
-            /*
-            CDXC:Titlebar 2026-09-21 DECISION:
-            User: the header's buttons must not disappear when the chat column is narrowed. The
-            trailing half sizes to its controls and the breadcrumb takes whatever is left, the way
-            a pane tab bar keeps its action cluster while its tabs scroll. This supersedes the even
-            split between the two halves, which clipped the panel toggles at the trailing edge
-            while the breadcrumb still held half the row.
-            */
-            .child(
-                h_flex()
-                    .id("ghostex-gpui-workarea-header-right")
-                    .h_full()
-                    .flex_shrink(1.0)
-                    .min_w_0()
-                    .justify_end()
-                    .children(self.render_workarea_header_broadcast_pill(compact, cx))
-                    .child(self.render_workarea_header_actions(compact, window, cx)),
-            )
+            .map(|header| {
+                if self.gx_air_on() {
+                    return header.child(self.render_gx_air_header(compact, cx));
+                }
+                header
+                    .child(
+                        h_flex()
+                            .id("ghostex-gpui-workarea-header-left")
+                            .h_full()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            // Claude is its own place: no breadcrumb of the project and session from
+                            // before it (app/claude_web/header.rs).
+                            .map(|this| {
+                                if !self.header_control_shown(HeaderControl::Breadcrumb) {
+                                    this.child(self.render_claude_header_leading(window, cx))
+                                } else {
+                                    this.child(
+                                        self.render_workarea_header_breadcrumb(compact, window, cx),
+                                    )
+                                }
+                            }),
+                    )
+                    /*
+                    CDXC:Titlebar 2026-09-21 DECISION:
+                    User: the header's buttons must not disappear when the chat column is narrowed. The
+                    trailing half sizes to its controls and the breadcrumb takes whatever is left, the way
+                    a pane tab bar keeps its action cluster while its tabs scroll. This supersedes the even
+                    split between the two halves, which clipped the panel toggles at the trailing edge
+                    while the breadcrumb still held half the row.
+                    */
+                    .child(
+                        h_flex()
+                            .id("ghostex-gpui-workarea-header-right")
+                            .h_full()
+                            .flex_shrink(1.0)
+                            .min_w_0()
+                            .justify_end()
+                            .children(self.render_workarea_header_broadcast_pill(compact, cx))
+                            .child(self.render_workarea_header_actions(compact, window, cx)),
+                    )
+            })
     }
 }
 

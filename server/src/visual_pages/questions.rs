@@ -617,7 +617,7 @@ fn parse_choices(body: &str) -> Vec<PageChoice> {
 
 /// The choice's text the kit shows as its label: its content without `<small>` details or tags,
 /// whitespace collapsed.
-fn label_text(inner: &str) -> String {
+pub(super) fn label_text(inner: &str) -> String {
     let mut text = String::new();
     let mut rest = inner;
     while let Some(at) = rest.find("<small") {

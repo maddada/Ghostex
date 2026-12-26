@@ -6,8 +6,12 @@ use std::path::{Path, PathBuf};
 
 use gpui::Window;
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::open_targets::*;
+use crate::app::helpers::os_cli::open_target::*;
+use crate::app::helpers::project::add_project_dialog::*;
+use crate::app::helpers::titlebar::urls_and_sessions::*;
+use crate::prelude::*;
 
 /// Folder extensions macOS opens as an app, a plug-in or an installer rather than as a folder.
 const LAUNCHING_BUNDLE_EXTENSIONS: &[&str] = &[

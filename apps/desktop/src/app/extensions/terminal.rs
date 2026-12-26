@@ -3,7 +3,18 @@ use std::process::Command;
 use std::process::Stdio;
 use std::time::Duration;
 
-use crate::*;
+use crate::app::core::*;
+use crate::app::extensions::types::*;
+use crate::app::helpers::agents_hub::workspace_agent_actions::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::helpers::os_cli::command_exec::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::command_action::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::model::workspace_tree::*;
+use crate::app::window::toast::*;
+use crate::prelude::*;
 
 #[derive(Clone, Copy)]
 enum GpuiTerminalExtensionPlacement {

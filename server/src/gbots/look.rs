@@ -239,6 +239,7 @@ fn one_line(text: &str, max: usize) -> String {
         &ghostex_gx_chat_core::session::appended_notes::without_added_notes(text),
     );
     let cleaned = ghostex_gx_chat_core::transcript::reference_words::reference_words(&cleaned);
+    let cleaned = without_fenced_blocks(&cleaned);
     let plain: String = cleaned
         .lines()
         .map(|line| {
@@ -256,6 +257,29 @@ fn one_line(text: &str, max: usize) -> String {
     }
     let cut: String = folded.chars().take(max).collect();
     format!("{}…", cut.trim_end())
+}
+
+/// `text` with its fenced blocks left out; a Live page's card is read as the page's title.
+fn without_fenced_blocks(text: &str) -> String {
+    const FENCE: &str = "```";
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find(FENCE) {
+        out.push_str(&rest[..start]);
+        let block = &rest[start + FENCE.len()..];
+        let end = block.find(FENCE).unwrap_or(block.len());
+        let title = block[..end]
+            .strip_prefix("visual")
+            .and_then(|json| serde_json::from_str::<Value>(json.trim()).ok())
+            .and_then(|card| Some(card["page"]["title"].as_str()?.to_string()));
+        out.push('\n');
+        if let Some(title) = title {
+            out.push_str(&title);
+            out.push('\n');
+        }
+        rest = block.get(end + FENCE.len()..).unwrap_or_default();
+    }
+    out + rest
 }
 
 /// Whether `session` is its bot's main chat.

@@ -653,6 +653,10 @@ pub(crate) mod message {
         json!({ "type": "openExternalUrl", "url": url })
     }
 
+    pub(crate) fn switch_gx_air(on: bool) -> Value {
+        json!({ "type": super::super::navigation::GX_AIR_MESSAGE_TYPE, "on": on })
+    }
+
     /// `panel` is one of the `MENU_PANEL_*` ids (navigation.rs).
     pub(crate) fn open_menu_panel(panel: &str) -> Value {
         json!({ "type": super::super::navigation::MENU_PANEL_MESSAGE_TYPE, "panel": panel })

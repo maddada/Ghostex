@@ -3,7 +3,12 @@
 // C1) into this descriptively named module per its FOLLOW-UPS.md note (pure
 // move, no logic changes).
 
-use crate::*;
+use crate::app::consts::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::command_pane_ids::*;
+use crate::app::model::command_terminal_session::*;
+use crate::app::model::runtime_state::*;
+use crate::prelude::*;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct GpuiCommandDelayedSendTimer {

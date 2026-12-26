@@ -5,8 +5,10 @@ use std::{
 
 use anyhow::Result;
 
-use super::*;
-use crate::app::helpers::*;
+use crate::app::helpers::agents_hub::resource_urls_and_drop_actions::*;
+use crate::app::helpers::manage_docs::docs_paths::*;
+use crate::app::helpers::os_cli::cli_status::*;
+use crate::app::helpers::os_cli::process_and_constants::*;
 
 pub(crate) fn manage_files_bridge_error_response(
     action: &str,

@@ -52,6 +52,14 @@ impl GhostexGpuiApp {
                 }
                 true
             }
+            // Switch to Gx Air, and back from its own menu (app/gx_air/).
+            Some(ghostex_gx_core::GX_AIR_MESSAGE_TYPE) => {
+                let on = message.get("on").and_then(Value::as_bool) == Some(true);
+                self.defer_in_main_window(cx, move |app, window, cx| {
+                    app.set_gx_air_on(on, window, cx);
+                });
+                true
+            }
             // Hide account usage, from a right-click on the pinned meters (native_sidebar/usage.rs).
             Some(crate::app::native_sidebar::usage::HIDE_SIDEBAR_USAGE_MESSAGE_TYPE) => {
                 if self.sidebar_usage_visible {

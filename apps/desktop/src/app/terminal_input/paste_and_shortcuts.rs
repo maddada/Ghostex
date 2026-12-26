@@ -6,10 +6,23 @@
 use gpui::ClipboardItem;
 use gpui::Window;
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::app::window::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::board_gxserver::project_board_images::*;
+use crate::app::helpers::clipboard_read::*;
+use crate::app::helpers::manage_docs::terminal_host_shims::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::remote::config::*;
+use crate::app::helpers::remote::ssh_exec::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::app_modal_kind::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::terminal_clipboard::*;
+use crate::app::model::terminal_input_handling::*;
+use crate::app::window::terminal_paste_confirm_modal::*;
+use crate::prelude::*;
+use crate::shared_settings;
+use crate::support_logs;
 
 impl GhostexGpuiApp {
     pub(crate) fn paste_into_focused_terminal_from_clipboard(

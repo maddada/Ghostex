@@ -1,5 +1,9 @@
-use super::*;
-use crate::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::resize_drag_state::*;
+use crate::app::model::workspace::defaults::*;
+use crate::app::model::workspace_shell_state::*;
+use crate::app::model::workspace_tree::*;
+use crate::prelude::*;
 
 impl WorkspaceModel {
     pub(crate) fn leaf_order(&self) -> Vec<WorkspacePaneId> {

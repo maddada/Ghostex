@@ -22,9 +22,12 @@ use serde_json::{Value, json};
 
 use super::palette::*;
 use super::{TERMINAL_AGENT_BAR_MENU_ICON_SIZE, TerminalAgentBarSurface, terminal_agent_bar_icon};
+use crate::app::core::*;
 use crate::app::helpers::gpui_gxserver_rpc_result;
-use crate::app::model::*;
-use crate::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::terminal_mount_slots::*;
+use crate::prelude::*;
 
 pub(super) const SKILLS_FLYOUT_WIDTH: f32 = 300.0;
 const SETTINGS_ICON: &str = "titlebar/settings.svg";

@@ -85,6 +85,12 @@ impl GhostexGpuiApp {
                 chat.update(cx, |chat, cx| chat.set_under_workarea_header(under, cx));
             }
         }
+        for chat in self.native_chat_views.values() {
+            if chat.read(cx).in_gx_air != self.gx_air_on() {
+                let on = self.gx_air_on();
+                chat.update(cx, |chat, cx| chat.set_in_gx_air(on, cx));
+            }
+        }
         self.sync_session_details_chats(cx);
         let top_inset = if floating {
             self.floating_chat_lights_band()
@@ -169,7 +175,11 @@ impl GhostexGpuiApp {
             command_pane_content_height(window),
             self.command_pane.height_ratio,
             self.command_pane_side,
-            command_pane_workspace_width(window, self.sidebar_extent_at_rest()),
+            command_pane_workspace_width(
+                window,
+                self.sidebar_extent_at_rest(),
+                self.sidebar_rail_width(),
+            ),
             self.command_pane.width_ratio,
         );
         RailFacingEdges {

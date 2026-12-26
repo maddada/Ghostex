@@ -19,9 +19,18 @@ use std::collections::{HashMap, HashSet};
 // just the macOS-only shims that first introduced the import.
 
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::os_cli::process_and_constants::*;
+use crate::app::helpers::project::colors::*;
+use crate::app::helpers::project::project_settings::*;
+use crate::app::helpers::sidebar::native_action_types::*;
+use crate::app::helpers::titlebar::resource_monitor::*;
+use crate::app::model::browser_tabs::runtime_policy::*;
+use crate::app::model::command_pane_ids::*;
+use crate::app::model::terminal_session_state::*;
+use crate::app::model::titlebar_panels::*;
+use crate::prelude::*;
+use crate::windows_terminal_backend;
 
 impl GhostexGpuiApp {
     pub(crate) fn gpui_native_resources_snapshot(

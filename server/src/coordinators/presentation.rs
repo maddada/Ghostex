@@ -131,6 +131,7 @@ pub fn insert_coordinator_presentation_payload(
                 &generated_at,
             );
             if is_coordinator {
+                super::last_line::insert_last_line(session, repository, &key, raw.as_ref());
                 super::remote_threads::insert_coordinator_remote_threads(session, db, &key);
                 if super::v2_rollout::is_v1_silenced(db, &key) {
                     silence_presentation_coordinator(session);
@@ -201,6 +202,7 @@ pub fn insert_coordinator_presentation_payload(
             &generated_at,
         );
         if is_coordinator {
+            super::last_line::insert_last_line(session, repository, &key, raw.as_ref());
             super::remote_threads::insert_coordinator_remote_threads(session, db, &key);
             if super::v2_rollout::is_v1_silenced(db, &key) {
                 silence_presentation_coordinator(session);
@@ -342,6 +344,12 @@ pub fn insert_coordinator_session_projection(
     );
     if is_coordinator {
         let key = (project_id, session_id);
+        super::last_line::insert_last_line(
+            presentation_session,
+            repository,
+            &key,
+            Some(raw_session),
+        );
         super::remote_threads::insert_coordinator_remote_threads(presentation_session, db, &key);
         if super::v2_rollout::is_v1_silenced(db, &key) {
             silence_presentation_coordinator(presentation_session);

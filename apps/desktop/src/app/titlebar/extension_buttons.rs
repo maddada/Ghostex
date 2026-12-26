@@ -21,7 +21,20 @@ use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::tooltip::ManagedTooltipPlacement;
 use gpui_component::v_flex;
 
-use crate::*;
+use crate::app::consts::*;
+use crate::app::core::*;
+use crate::app::extensions::*;
+use crate::app::helpers::chrome_palette::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::extension_menu_row::*;
+use crate::app::helpers::titlebar::popup_rows::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::view_scopes::*;
+use crate::app::window::hey_ghostex_setup_modal::*;
+use crate::app::window::space_editor_modal::*;
+use crate::app::window::titlebar_panels::*;
+use crate::prelude::*;
 
 use super::popup_menu_builders::titlebar_popup_menu_with_scroll_behavior;
 
