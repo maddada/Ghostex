@@ -151,9 +151,21 @@ pub(super) fn page_state(record: &Value) -> Option<Value> {
 /// Whether the page is open for a change to an answer its agent has. One card can't go on its own
 /// then: the agent gets one message that says what is different on the whole page.
 pub(super) fn changes_an_answer(record: &Value) -> bool {
-    record
-        .get(RECORD_KEY)
-        .is_some_and(|kept| kept.is_object() && kept["reached"] != json!(false))
+    record[RECORD_KEY].is_object() && known_answer(record).is_some()
+}
+
+/// The last answer of a taken-back page that its agent has: the one taken back now or, when that one
+/// never went out, the last before it that did.
+fn known_answer(record: &Value) -> Option<&Value> {
+    let kept = &record[RECORD_KEY];
+    if kept["reached"] != json!(false) {
+        return Some(kept);
+    }
+    last_that_reached(record)
+}
+
+fn last_that_reached(record: &Value) -> Option<&Value> {
+    (record.get(EARLIER_KEY)?.as_array()?.iter()).rfind(|sent| sent["reached"] != json!(false))
 }
 
 /// `POST /api/takeBackVisualPageAnswers` `{pageId, undo?}`: opens an answered page again, or with
@@ -577,8 +589,7 @@ pub(super) fn request_of(record: &Value) -> String {
 
 /// The answers an answered page's agent had before the ones it has now, if it had any.
 pub(super) fn replaced_answers(record: &Value) -> Option<&Value> {
-    let last = record.get(EARLIER_KEY)?.as_array()?.last()?;
-    (last["reached"] != json!(false)).then(|| &last["answers"])
+    last_that_reached(record).map(|sent| &sent["answers"])
 }
 
 /// Settles `record`'s taken-back state for `answers`, which are about to be stored on it.
@@ -590,13 +601,20 @@ pub(super) fn send_again(record: &mut Value, answers: &Value, questions: &[PageQ
     else {
         return Again::First;
     };
-    let sent_at = kept["answeredAt"].as_str().unwrap_or_default().to_string();
     let reached = kept["reached"] != json!(false);
-    let moved_here = kept["from"].is_string();
-    let changes = changes(&kept["answers"], answers, questions);
-    if reached && !moved_here && changes.lines.is_empty() {
-        settle_as_before(record);
-        return Again::Unchanged;
+    let change = known_answer(record).map(|known| {
+        let changes = changes(&known["answers"], answers, questions);
+        (known.clone(), changes)
+    });
+    if let Some((known, changes)) = &change {
+        if !known["from"].is_string() && changes.lines.is_empty() {
+            if !reached {
+                record[RECORD_KEY]["answers"] = known["answers"].clone();
+                record[RECORD_KEY]["answeredAt"] = known["answeredAt"].clone();
+            }
+            settle_as_before(record);
+            return Again::Unchanged;
+        }
     }
     let Some(fields) = record.as_object_mut() else {
         return Again::First;
@@ -604,7 +622,12 @@ pub(super) fn send_again(record: &mut Value, answers: &Value, questions: &[PageQ
     fields.remove(RECORD_KEY);
     fields.remove(UNDONE_KEY);
     // A card that shows how its own work goes keeps doing so while its answer is the same.
-    let cards: serde_json::Map<String, Value> = kept[super::cards::RECORD_KEY]
+    let sent_cards = match (reached, &change) {
+        (true, _) => kept[super::cards::RECORD_KEY].clone(),
+        (false, Some(_)) => fields.remove(super::cards::RECORD_KEY).unwrap_or_default(),
+        (false, None) => Value::Null,
+    };
+    let cards: serde_json::Map<String, Value> = sent_cards
         .as_object()
         .into_iter()
         .flatten()
@@ -616,16 +639,18 @@ pub(super) fn send_again(record: &mut Value, answers: &Value, questions: &[PageQ
         earlier.push(json!({
             "answers": kept["answers"],
             "answeredAt": kept["answeredAt"],
+            "from": kept["from"],
             "reached": reached,
         }));
         let extra = earlier.len().saturating_sub(EARLIER_MAX);
         earlier.drain(..extra);
     }
-    if !reached {
+    let Some((known, changes)) = change else {
         return Again::First;
-    }
+    };
+    let sent_at = known["answeredAt"].as_str().unwrap_or_default().to_string();
     Again::Changed(Change {
-        note: note_for(&sent_at, &changes, moved_here),
+        note: note_for(&sent_at, &changes, known["from"].is_string()),
         sent_at,
         cards,
     })
