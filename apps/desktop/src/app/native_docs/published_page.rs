@@ -396,19 +396,4 @@ impl GhostexGpuiApp {
             self.native_docs_close(&path, cx);
         }
     }
-
-    /// Opens the open page in the reader's browser (the header's Open in browser).
-    pub(crate) fn native_docs_open_page_in_browser(&mut self, cx: &mut Context<Self>) {
-        let Some(url) = self.native_docs_page_browser_area_url() else {
-            return;
-        };
-        if let Err(error) = gpui_open_external_http_url(&url) {
-            self.dispatch_gpui_app_modal_toast(
-                "warning",
-                "The page could not be opened in your browser",
-                &error,
-                cx,
-            );
-        }
-    }
 }
