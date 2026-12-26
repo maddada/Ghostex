@@ -2,7 +2,8 @@
 //! says where that page is (CDXC:Extensions 2026-12-27 on gx-core `ExtensionPlace`).
 
 use gpui::{
-    AnyElement, Context, IntoElement as _, ParentElement as _, SharedString, Styled as _, Window,
+    AnyElement, App, Context, IntoElement as _, ParentElement as _, SharedString, Styled as _,
+    Window,
 };
 use gpui::{div, px};
 use serde_json::{Value, json};
@@ -18,10 +19,14 @@ use super::super::super::store::post_store_message;
 pub(crate) const INSTALLED_PLACE_LINE: &str = "Also under Extensions in the rail's ⋯ menu.";
 
 /// The message that opens the page of extension or Settings page `owner`, and where it lives now.
-pub(crate) fn extension_place(owner: &str) -> Option<(Value, &'static str)> {
+pub(crate) fn extension_place<V: SettingsPage>(
+    page: &V,
+    owner: &str,
+    cx: &App,
+) -> Option<(Value, &'static str)> {
     let place = ghostex_gx_core::sidebar_rail::extension_place(owner)?;
-    let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
-    let line = ghostex_gx_core::sidebar_rail::rail_place_line(settings.object(), place.key);
+    let settings = page.settings_store().read(cx).settings();
+    let line = ghostex_gx_core::sidebar_rail::rail_place_line(settings, place.key);
     Some((
         json!({ "type": "openExtensionPlace", "key": place.key }),
         line,

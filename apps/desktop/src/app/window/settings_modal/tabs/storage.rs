@@ -287,7 +287,7 @@ impl StorageTab {
             "downloading" | "installing" | "removing"
         );
         let waiting = self.waiting_since.is_some() && !state.installed;
-        let place = extension_place(STORAGE_COMPONENT);
+        let place = extension_place(self, STORAGE_COMPONENT, cx);
         let description = if let Some(error) = &self.error {
             error.clone()
         } else if self.state.is_none() {

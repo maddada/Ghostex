@@ -463,7 +463,7 @@ impl ExtensionsTab {
         };
         let place = enabled
             .then(|| {
-                extension_place(&extension.id)
+                extension_place(self, &extension.id, cx)
                     .or_else(|| (extension.placement == "view").then(|| view_place(&extension.id)))
             })
             .flatten();
