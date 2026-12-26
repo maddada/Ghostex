@@ -584,7 +584,7 @@ Repo cloning, single- and multi-repo worktrees, branch switching, Issues Workflo
 Central hub for built-in feature toggles, third-party extensions, Usage meters, embedded AI web views, Open In, skills, Computer Use, Browser Use, developer tools, and Connectors.
 
 - **Open / enable**: **Settings > Extensions** (tabs: Staff picks, On, Built-in, Views, Panels & menus, Installed, Community, Beta) or `ghostex features [on|off <name>]`.
-  - **Key off-by-default built-ins**: **Actions**, **Cloud Boxes**, **Connectors**, **Workspaces**, **GBots**, **Freefall**, **Beads**, **Automate**, **VS Code**, **Ghostex Flow** (macOS), **Ghostex Apps**, **Floating Capture**, **Delayed Send**, **Close After Done**, **Session Tags**, **Session notes**, **Read aloud**, **Chat Status Line**, **Tool call lines**, **Catch Me Up**, **All Automations**, **Low memory & disk warnings**, **Terminal shaders** (macOS), **Default Apps**, **CLIProxyAPI**, **Claude**, **Codex Web**, **Hermes Web**, **Grok Bot Embed**, **Bots**.
+  - **Key off-by-default built-ins**: **Actions**, **Cloud Boxes**, **Connectors**, **Workspaces**, **GBots**, **Freefall**, **Beads**, **Automate**, **VS Code**, **Gx Air**, **Ghostex Flow** (macOS), **Ghostex Apps**, **Floating Capture**, **Delayed Send**, **Close After Done**, **Session Tags**, **Session notes**, **Read aloud**, **Chat Status Line**, **Tool call lines**, **Catch Me Up**, **All Automations**, **Low memory & disk warnings**, **Terminal shaders** (macOS), **Default Apps**, **CLIProxyAPI**, **Claude**, **Codex Web**, **Hermes Web**, **Grok Bot Embed**, **Bots**.
   - **On by default**: **Open In**, **Voice agent**, **Grok Bot Integration**, **Debugging**, **Quick Compact**.
 - **Key capabilities**:
   - **Extensions & scoping**: Explicit install permissions, **Install from folder…**, per-project/Space visibility rules, and four extension types: Sidebar (e.g., Workbench), Chat (Prompt Enhancer, Follow-ups), View (Canvas, Tower, Mobile Emulators), and Terminal-pane (Lazygit, btop; local only). **Work items** extension gives ordinary sessions a Work panel.
@@ -626,6 +626,17 @@ Spatial workspace where chats, terminals, views, and web pages sit side-by-side 
 - **Key capabilities**: Horizontal strip per project; the bar of the island you are in shows the controls you pinned in Classic's header (**Start**, **Open**, **Commit**, the context %), and its three-dot menu the rest (**Work**, **Share**, **Popout**, **Voice Call**, **Chat View**, a web page's **History**, **Fill the window**, **Customize**); point at a bar and press the **X** in place of its icon to close the island; **Open in default browser** and **Annotate** (the pen, `Cmd+Ctrl+A`) on web bars, whose notes wait in a chat of the page's project, and **Run in terminal** reusing free strip terminals; `Cmd+Option+O` or pinch opens Overview to drag islands between projects; `Cmd+Option+1–9` or vertical two-finger swipe switches projects; `Option` + swipe/scroll navigates islands; `Cmd+Option+Return` fills window; `Cmd+Option+M` merges as tab. Drag an island by its bar, or a tab by its name: the middle of another island joins it as a tab, an edge puts it there, a tab dragged out becomes its own island, and Escape or letting go outside the window puts it back. Right-click a Space > **Accounts and connectors** to scope Claude/Codex accounts, Connectors, and Browser sign-ins per Space (applies in Classic too while Flow is on).
 - **CLI & settings**: `ghostex lanes --help`. Settings: `islandsEnabled`, `flowSwipeKeys`, `flowSidewaysWheelKeys`.
 - **Gotchas**: Desktop Flow is macOS-only beta; Space account/connector scoping applies only while Flow is enabled.
+
+---
+
+## Gx Air (beta, off by default)
+
+A much simpler outside for the same Ghostex window: your projects with their coordinators on the left and one chat on the right. **Gx Max** is the name of the full window next to it.
+
+- **Open / enable**: **Beta, off by default**. Enable in **Settings > Extensions > Beta > Gx Air** (`gxAirEnabled`), then pick **Switch to Gx Air** in the sidebar's ☰ menu. **Settings and more > Switch to Gx Max** at the bottom of Gx Air's sidebar goes back.
+- **Key capabilities**: Switch at any time: the chat that is open, its draft, its scroll place and running work stay, and floating windows close. Click a project to talk to its coordinator, or its arrow for its other coordinators and its sessions; a pink dot means it asks you something, a blue dot that something is new. Projects without a message from you for 3 days move under **Archived** by themselves and come back when you write to one. The Inbox, Live pages, questions and approvals are the same as in Gx Max. Ghostex opens in the one you used last.
+- **CLI & settings**: Settings: `gxAirEnabled`. Every other setting is shared with Gx Max.
+- **Gotchas**: Gx Air has no built-in browser, terminal panel, Git or view tabs: links open in your default browser, and the rest is one switch away in Gx Max, where it is as you left it. Desktop only.
 
 ---
 
