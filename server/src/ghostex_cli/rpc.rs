@@ -456,8 +456,8 @@ pub fn wait_for_approval(
             .and_then(Value::as_str)
             .unwrap_or_default();
         match status {
-            "approved" => return Ok(id),
-            // gxserver made the change as it was approved.
+            "approved" if !made_on_approval => return Ok(id),
+            // gxserver made the change itself, which "approved" doesn't say yet.
             "consumed" if made_on_approval => return Ok(id),
             // The user allowed it another way, such as a higher limit set in Settings.
             "expired" if read.pointer("/result/request/notNeeded") == Some(&Value::Bool(true)) => {

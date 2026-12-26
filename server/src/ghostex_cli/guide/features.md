@@ -10310,7 +10310,10 @@ choice in a new chat's setup bar shows once you've connected a provider
   `.env` files, keys or databases, and the output comes back into the chat. It
   can also open the app on the box's own screen, click through it and bring
   back pictures, so nothing opens on yours. The first time an agent wants a box
-  in a project, Ghostex asks you once; the answer holds for that project. Boxes
+  in a project, Ghostex asks you once; the answer holds for that project. The
+  question waits as Blocked in that chat's Inbox, or its coordinator's, and your
+  phone gets a notification, until you answer or nobody waits for it any more.
+  After a Deny agents can't ask about that project again for an hour. Boxes
   sleep after 5 minutes without work and are deleted after 3 hours without use.
   It works with Instabox, Boat and Agent 37, whichever you connected, and with
   AgentBox below when you or your agent ask for it by name.
@@ -10349,7 +10352,7 @@ choice in a new chat's setup bar shows once you've connected a provider
   with up to half of this computer's processors and memory, and
   `--on agentbox:<server>` runs it on a server you added under Advanced > Your
   own server (SSH). Ghostex never picks AgentBox by itself and asks you once per
-  project. It is free here and outside the daily limit and the monthly cap; on
+  project, in the same way. It is free here and outside the daily limit and the monthly cap; on
   a server you pay what the server costs, which Ghostex doesn't know or count.
   A box for heavy work gets none of your sign-ins, keys or agent settings. A
   chat's box gets that agent's settings, sign-in and API keys, and can push

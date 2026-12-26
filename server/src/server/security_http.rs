@@ -1072,7 +1072,7 @@ fn handle(
                 key_id,
             });
             if made_here.is_some() {
-                crate::cloud_boxes::raise_approved(&state.paths, security, &request)
+                crate::cloud_boxes::ask_approved(&state.paths, security, &request)
                     .map_err(|error| ("internalError", error))?;
                 crate::cloud_boxes::spend_changed(state);
             }
@@ -1106,8 +1106,9 @@ fn handle(
                 ghostex_gx_protocol::approval::SensitiveAction::AddApproverKey => {
                     security.note_owner_key_denial(now);
                 }
-                ghostex_gx_protocol::approval::SensitiveAction::RaiseCloudLimit => {
-                    crate::cloud_boxes::raise_denied(&state.paths);
+                ghostex_gx_protocol::approval::SensitiveAction::RaiseCloudLimit
+                | ghostex_gx_protocol::approval::SensitiveAction::UseCloudBoxes => {
+                    crate::cloud_boxes::ask_denied(&state.paths, &request);
                 }
                 _ => {}
             }

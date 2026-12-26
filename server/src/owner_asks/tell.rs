@@ -1,6 +1,6 @@
 //! The answer, for the agents whose command no longer waits for it: an agent's shell ends a command
 //! after some minutes, and a chat's own box is asked for without one. The others read it themselves.
-//! SEE-ALSO: packages/gx-chat-core/src/transcript/internal_wake.rs, which knows these messages.
+//! Its words are `ask_words` in cloud_boxes/runs/owner_answer.rs.
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use ghostex_gx_protocol::approval::{ApprovalRequest, ApprovalStatus};
 
+use crate::cloud_boxes::Told;
 use crate::security::Principal;
 use crate::server::AppState;
 
@@ -37,25 +38,17 @@ pub(crate) fn note_read(caller: &Principal, request: &ApprovalRequest) {
     }
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum Answer {
-    Yes,
-    No,
-    /// Allowed another way meanwhile.
-    NotNeeded,
-}
-
 /// Tells every chat that asked and hasn't read the answer by itself soon.
-pub(super) fn later(state: &Arc<AppState>, request: ApprovalRequest, answer: Answer) {
+pub(super) fn later(state: &Arc<AppState>, request: ApprovalRequest, told: Told) {
     let state = state.clone();
     tokio::spawn(async move {
         tokio::time::sleep(READS_WITHIN).await;
-        let _ = tokio::task::spawn_blocking(move || tell(&state, &request, answer)).await;
+        let _ = tokio::task::spawn_blocking(move || tell(&state, &request, told)).await;
     });
 }
 
-fn tell(state: &AppState, request: &ApprovalRequest, answer: Answer) {
-    let words = words(state, request, answer);
+fn tell(state: &AppState, request: &ApprovalRequest, told: Told) {
+    let words = crate::cloud_boxes::ask_words(&state.paths, request, told);
     for asker in request.askers() {
         let Some((project_id, session_id)) = asker.chat() else {
             continue;
@@ -78,18 +71,4 @@ fn tell(state: &AppState, request: &ApprovalRequest, answer: Answer) {
         }
     }
     with_read(|read| read.retain(|(id, _, _)| *id != request.id));
-}
-
-fn words(state: &AppState, request: &ApprovalRequest, answer: Answer) -> String {
-    let asked = &request.summary;
-    let today = crate::cloud_boxes::limit_today(&state.paths);
-    match answer {
-        Answer::Yes => format!("Ghostex: the user said yes to \"{asked}\". {today}"),
-        Answer::No => {
-            format!("Ghostex: the user said no to \"{asked}\". {today} It can be asked again in an hour.")
-        }
-        Answer::NotNeeded => {
-            format!("Ghostex: the user raised the cloud box limit, so \"{asked}\" no longer waits. {today}")
-        }
-    }
 }

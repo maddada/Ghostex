@@ -650,7 +650,7 @@ impl SensitiveAction {
     /// gxserver makes the change itself at the owner's click, so an approval of it is never handed
     /// to the asker to spend, and only the app or a paired phone gives it.
     pub fn is_made_on_approval(&self) -> bool {
-        matches!(self, Self::RaiseCloudLimit)
+        matches!(self, Self::RaiseCloudLimit | Self::UseCloudBoxes)
     }
 }
 
