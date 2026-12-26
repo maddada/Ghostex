@@ -169,8 +169,34 @@ impl FollowedFile {
         let grew = self.stamp.take().is_some_and(|old| {
             stamp.grew_from(&old) && stamp.length - self.read_to <= WINDOW_BYTES
         });
-        if !(grew && self.read_on(&mut file, stamp.length)?) {
-            self.read_window(&mut file, stamp.length)?;
+        let added = match grew {
+            true => self.added(&mut file, stamp.length)?,
+            false => None,
+        };
+        let (bytes, first) = match added {
+            Some(bytes) => (bytes, Some(self.seam.len())),
+            None => {
+                *self = Self::default();
+                let start = Window::of(stamp.length).start;
+                let bytes = read_range(&mut file, start, stamp.length)?;
+                // The first row of a cut tail is only the end of one.
+                let first = match start {
+                    0 => Some(0),
+                    _ => bytes
+                        .iter()
+                        .position(|byte| *byte == b'\n')
+                        .map(|end| end + 1),
+                };
+                self.read_to = first.map_or(0, |first| start + first as u64);
+                (bytes, first)
+            }
+        };
+        // Closed before the rows are parsed, so nobody who replaces the file waits for that.
+        drop(file);
+        // Without a first row, one row is longer than the window: `read_to` stays 0, so the next
+        // look starts over.
+        if let Some(first) = first {
+            self.count(&bytes, first);
         }
         let window = Window::of(stamp.length);
         self.facts.forget_before(window);
@@ -178,33 +204,11 @@ impl FollowedFile {
         Ok(window)
     }
 
-    /// Reads what was added; false when the file is not the one read before with rows added.
-    fn read_on(&mut self, file: &mut File, length: u64) -> std::io::Result<bool> {
-        let seam = self.seam.len();
-        let bytes = read_range(file, self.read_to - seam as u64, length)?;
-        if bytes.len() < seam || bytes[..seam] != self.seam[..] {
-            return Ok(false);
-        }
-        self.count(&bytes, seam);
-        Ok(true)
-    }
-
-    fn read_window(&mut self, file: &mut File, length: u64) -> std::io::Result<()> {
-        *self = Self::default();
-        let start = Window::of(length).start;
-        let bytes = read_range(file, start, length)?;
-        // The first row of a cut tail is only the end of one.
-        let first = match start {
-            0 => 0,
-            _ => match bytes.iter().position(|byte| *byte == b'\n') {
-                Some(end) => end + 1,
-                // One row longer than the window: `read_to` stays 0, so the next look starts over.
-                None => return Ok(()),
-            },
-        };
-        self.read_to = start + first as u64;
-        self.count(&bytes, first);
-        Ok(())
+    /// What was added, after the seam; `None` when the file is not the one read before with rows
+    /// added.
+    fn added(&self, file: &mut File, length: u64) -> std::io::Result<Option<Vec<u8>>> {
+        let bytes = read_range(file, self.read_to - self.seam.len() as u64, length)?;
+        Ok(bytes.starts_with(&self.seam).then_some(bytes))
     }
 
     /// Counts the rows of `bytes` from `first`, which lies at `read_to` in the file.
