@@ -697,6 +697,7 @@ fn shows_card(state: &AppState, project_id: &str, session_id: &str) -> bool {
 }
 
 /// Sign in and Try again on the card.
+#[crate::one_copy]
 pub(crate) async fn start(
     state: &AppState,
     params: &Map<String, Value>,

@@ -338,6 +338,7 @@ pub(crate) fn read_commit_message_generation_file_paths(
     Ok(normalized)
 }
 
+#[crate::one_copy]
 pub(crate) async fn run_commit_message_generation_git_action(
     projects: &[Value],
     project_id: &str,

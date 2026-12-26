@@ -1597,6 +1597,7 @@ pub(super) async fn answer_with_picks(
 }
 
 /// Answers the session's prompt through the chat's own answer path.
+#[crate::one_copy]
 pub(super) async fn answer(
     state: &AppState,
     key: &SessionKey,
@@ -1753,6 +1754,7 @@ pub(super) async fn send_text(
 
 /// The send `ghostex agents send` makes (typed now, taken by a busy agent at its next input
 /// boundary, a sleeping one woken for it); `interrupt` stops the running turn first.
+#[crate::one_copy]
 async fn send(
     state: &AppState,
     key: &SessionKey,

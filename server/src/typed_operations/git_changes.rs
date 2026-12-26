@@ -87,6 +87,7 @@ struct ChangesBase {
     default_branch: Option<String>,
 }
 
+#[crate::one_copy]
 async fn git(
     context: &TypedOperationContext,
     args: Vec<String>,
@@ -110,6 +111,7 @@ fn args(list: &[&str]) -> Vec<String> {
     list.iter().map(|arg| arg.to_string()).collect()
 }
 
+#[crate::one_copy]
 async fn git_text(context: &TypedOperationContext, list: &[&str]) -> Option<String> {
     let output = git(context, args(list), false).await.ok()?;
     (output.exit_code == 0)
@@ -690,6 +692,7 @@ async fn invalidate_git_polling_for_paths(paths: Vec<String>) {
     .await;
 }
 
+#[crate::one_copy]
 pub(crate) async fn changes_diff(
     params: &Map<String, Value>,
     context: &TypedOperationContext,

@@ -153,6 +153,7 @@ pub(crate) async fn handle_session_chat_queue_http(
 Enter. `sent: false` therefore means the send itself FAILED and the row is now
 `failed` with an errorMessage — it never means "deferred".
 */
+#[crate::one_copy]
 pub(crate) async fn handle_send_session_chat_queued_prompt_http(
     state: &Arc<AppState>,
     endpoint_path: String,

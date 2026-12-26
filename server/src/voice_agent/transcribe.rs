@@ -82,6 +82,7 @@ pub(super) fn compress_soon(paths: &crate::paths::GxserverPaths, id: &str) {
 /// The transcription may have started with the recording's last piece (`transcribe` in
 /// `/api/saveDictationRecording`); a client asking for the text then gets that one's answer, text or
 /// failure, instead of a second transcription.
+#[crate::one_copy]
 pub(super) async fn transcribe(state: &AppState, id: &str) -> Result<Recording, String> {
     transcribe_as(state, id, None).await
 }
@@ -116,6 +117,7 @@ async fn transcribe_as(
     answer
 }
 
+#[crate::one_copy]
 async fn transcribe_in_turn(
     state: &AppState,
     id: &str,

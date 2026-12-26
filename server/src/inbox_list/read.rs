@@ -273,6 +273,7 @@ pub(crate) fn unread_pings(project_id: &str) -> Vec<(String, Vec<String>)> {
 
 /// The list: `{projects: [{projectId, name, muted, leftOut, unread, pings, finished, snoozed,
 /// suggestions, marksPingsRead}], count}`.
+#[crate::one_copy]
 pub(crate) async fn list(state: &AppState) -> Result<Value, String> {
     let (seen, projects, saved) = crate::server::blocking_section(|| look_over(state)).await?;
     {

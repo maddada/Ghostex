@@ -78,6 +78,7 @@ pub(crate) async fn submit_http(
 
 /// In-process page answer submit with a known caller (`Autopilot`, `AutopilotSupervisor`,
 /// `VoiceAgent`, `FlowPageSeen`).
+#[crate::one_copy]
 pub(crate) async fn submit_from(
     state: Arc<AppState>,
     path: String,
@@ -696,6 +697,7 @@ pub(crate) async fn deliver_message(
     (error, wait_for_idle)
 }
 
+#[crate::one_copy]
 async fn send_error(response: RoutedResponse) -> Option<String> {
     if response.response.status().is_success() {
         return None;

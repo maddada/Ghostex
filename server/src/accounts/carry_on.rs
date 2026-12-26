@@ -586,6 +586,7 @@ pub(crate) fn card(project: &str, session: &str) -> Option<SessionChatTerminalNo
 
 /// The card's Continue (`carry_on`) and Dismiss. A second press finds no stopped note and does
 /// nothing, so one Continue never sends twice.
+#[crate::one_copy]
 pub(crate) async fn answer(
     state: &AppState,
     params: &Map<String, Value>,

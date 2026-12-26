@@ -686,6 +686,7 @@ pub(super) async fn list_sessions_async(state: &Arc<AppState>) -> Result<Vec<Ses
 
 /// Every open session here and on the connected computers, and the computers that could not be
 /// read (Agent access off, or not answering), with why.
+#[crate::one_copy]
 pub(super) async fn list_everywhere_async(state: &Arc<AppState>) -> Result<SessionsRead, String> {
     let local_state = state.clone();
     let (local, elsewhere) = tokio::join!(

@@ -625,6 +625,7 @@ pub(crate) async fn prepare_worktree_session_checkout(
 
 /// The project's own `worktreeCommand`, run with the new (unregistered) worktree
 /// as cwd. A project without one resolves to a no-op inside the typed operation.
+#[crate::one_copy]
 pub(crate) async fn run_worktree_session_setup_command(
     context: &ProjectWorktreeOperationContext,
     worktree_path: &str,
@@ -746,6 +747,7 @@ independently useful: the checkout may exist without the branch being reachable,
 `git worktree add` may have left a registration behind, and the caller has
 already failed, so a cleanup failure must not replace the real error.
 */
+#[crate::one_copy]
 pub(crate) async fn rollback_worktree_session_checkout(
     context: &ProjectWorktreeOperationContext,
     prepared: &PreparedWorktreeCheckout,

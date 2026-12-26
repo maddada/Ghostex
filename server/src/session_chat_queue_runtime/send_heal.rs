@@ -635,6 +635,7 @@ async fn wake_fingerprint(state: &AppState, session: &Value) -> Option<String> {
 
 /// What the screen of an agent that is gone says about the conversation its last wake tried to
 /// resume, and what a restart does about it (resume_missing.rs). `None` when it says nothing.
+#[crate::one_copy]
 async fn missing_resume_restart(
     state: &AppState,
     target: &crate::session_chat_send::SessionChatSendTarget,
@@ -789,6 +790,7 @@ impl std::fmt::Display for CycleFailure {
 
 /// [`cycle_session`] keeping the sleep's or wake's own error, for a person reading why a reload
 /// failed (GitHub #522: "the session could not be started again" hid a refused macOS start).
+#[crate::one_copy]
 pub(crate) async fn cycle_session_explained(
     state: &AppState,
     project_id: &str,

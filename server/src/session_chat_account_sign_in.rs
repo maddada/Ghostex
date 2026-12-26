@@ -245,6 +245,7 @@ fn setup(state: &AppState, params: Value) -> Result<Vec<Value>, DomainStateError
         .unwrap_or_default())
 }
 
+#[crate::one_copy]
 async fn lifecycle(state: &AppState, project_id: &str, session_id: &str, path: &str) -> bool {
     let body = json!({ "params": { "projectId": project_id, "sessionId": session_id } });
     let ok = crate::server::handle_zmx_lifecycle_http(

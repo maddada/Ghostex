@@ -899,6 +899,7 @@ const FOCUSED_TOOLS: &[&str] = &[
 /// The session the user named, or an error the model can speak (with candidates when ambiguous).
 /// In a focused call, no name means the focused session, only it (and an orchestrator's threads)
 /// can be named, and any other session is refused with the words the user agreed on.
+#[crate::one_copy]
 pub(super) async fn resolve_session(
     state: &Arc<AppState>,
     memory: &ToolMemory,
@@ -1102,6 +1103,7 @@ fn spoken_text(message: &Value) -> String {
     }
 }
 
+#[crate::one_copy]
 pub(super) async fn read_chat(
     state: &Arc<AppState>,
     session: &SessionInfo,
@@ -1179,6 +1181,7 @@ async fn read_session(
     }))
 }
 
+#[crate::one_copy]
 pub(super) async fn send_prompt(
     state: &Arc<AppState>,
     memory: &ToolMemory,
@@ -1821,6 +1824,7 @@ async fn pending_view(
 /// What a focused call's briefing says about its session (`focus::briefing_message`): its state
 /// and what it waits on, its last messages, its open questions and approvals, an unsent draft, and
 /// an orchestrator's threads. A part that can't be read is left out.
+#[crate::one_copy]
 pub(super) async fn briefing(
     state: &Arc<AppState>,
     memory: &ToolMemory,

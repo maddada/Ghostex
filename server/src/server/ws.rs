@@ -301,6 +301,7 @@ pub(crate) async fn handle_event_socket(
 }
 
 /// `only` keeps the socket to one chat: a Ghostex Collab guest's stream.
+#[crate::one_copy]
 pub(crate) async fn handle_event_socket_scoped(
     socket: WebSocket,
     state: Arc<AppState>,

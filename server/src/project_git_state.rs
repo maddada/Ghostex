@@ -130,6 +130,7 @@ pub(crate) fn list_projects(state: &AppState) -> Result<Vec<Value>, DomainStateE
 }
 
 /// One typed operation against `project_id`.
+#[crate::one_copy]
 pub(crate) async fn run_project_operation(
     endpoint: &str,
     projects: &[Value],

@@ -148,6 +148,7 @@ async fn verify_answer_targets_shown_prompt(
 
 /// Refuses an answer to a Native chat's approval once its stored card is right again, so the card
 /// the user pressed is gone (or shows what is asked now) by the time they read why.
+#[crate::one_copy]
 async fn refuse_native_approval(
     state: &AppState,
     target: &SessionChatSendTarget,

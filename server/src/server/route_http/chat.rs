@@ -23,6 +23,7 @@ use crate::{
 
 use super::*;
 
+#[crate::one_copy]
 pub(super) async fn route_chat_http(
     request: RouteHttpRequest,
 ) -> Result<RoutedResponse, RouteHttpRequest> {

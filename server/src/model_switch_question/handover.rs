@@ -184,6 +184,7 @@ fn log(state: &AppState, project_id: &str, session_id: &str, message: &str) {
 
 /// Opens the new chat with `draft` in its box; the old chat then goes back to before the stop and
 /// its card goes. A message that was stopped stays in the old chat's box.
+#[crate::one_copy]
 async fn open(
     state: &AppState,
     project_id: &str,

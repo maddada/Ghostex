@@ -774,6 +774,7 @@ async fn hand_off_windows_foreground_start() -> Result<Option<String>> {
     }
 }
 
+#[crate::one_copy]
 async fn stop_gxserver_control_plane(
     build_identity: &str,
     version: &str,

@@ -168,6 +168,7 @@ pub(super) fn refresh(state: &AppState, project_id: &str, session_id: &str) {
 
 /// The transcript and the row the chat goes back to, also after gxserver restarted under an open
 /// card: from the rewind record on disk, or read from the transcript again.
+#[crate::one_copy]
 async fn went_back_to(target: &SessionChatSendTarget) -> Option<(PathBuf, Option<String>)> {
     if let Some(held) = held().get(&key(&target.project_id, &target.session_id)) {
         return Some((held.path.clone(), held.leaf_id.clone()));

@@ -285,6 +285,7 @@ pub(crate) enum WakeOutcome {
 /// queued command never start the same session's daemon twice at once.
 static WAKING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
 
+#[crate::one_copy]
 pub(crate) async fn wake_session(
     state: &AppState,
     project_id: &str,

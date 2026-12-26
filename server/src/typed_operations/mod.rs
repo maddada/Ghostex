@@ -56,6 +56,7 @@ directory inside that project's worktree family. The command then runs with the
 worktree as cwd through the same allowlisted builders, so an unregistered
 worktree never widens what a typed operation can execute.
 */
+#[crate::one_copy]
 pub async fn dispatch_worktree_path_operation(
     endpoint_path: &str,
     params: &Map<String, Value>,
@@ -86,6 +87,7 @@ names, titles, commit messages, argv text, or daemon stderr/stdout through this
 result; callers only need a success boolean and trusted PR state/URL metadata
 before opening a browser or deleting a completed worktree.
 */
+#[crate::one_copy]
 pub async fn create_pull_request_for_project(
     params: &Map<String, Value>,
     projects: Vec<Value>,

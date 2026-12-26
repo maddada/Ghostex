@@ -41,6 +41,7 @@ fn label(session: &Value) -> &'static str {
 /// `kind` through the session's channel when it is open and has `capability`. `None` (logged as
 /// a fallback for `action`) when the screen path is still safe: no channel, a command this
 /// extension cannot run, or one nobody picked up.
+#[crate::one_copy]
 async fn request(
     target: &SessionChatSendTarget,
     action: &str,

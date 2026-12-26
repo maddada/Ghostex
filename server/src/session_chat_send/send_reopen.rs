@@ -241,6 +241,7 @@ async fn plan_worker_compaction(
 
 /// Types the compact command now, then holds the message in the worker's queue, which types it
 /// once the compaction's turn ends and the input box is back.
+#[crate::one_copy]
 async fn send_after_compaction(
     state: &AppState,
     endpoint_path: String,
@@ -347,6 +348,7 @@ fn message_text(body: &Value) -> String {
         .to_string()
 }
 
+#[crate::one_copy]
 async fn plan_reopen(
     state: &AppState,
     caller: &Principal,
@@ -393,6 +395,7 @@ pub(crate) async fn plan_page_answer_reopen(
 
 /// Reopens the thread [`plan_page_answer_reopen`] planned once the answers were sent, with the
 /// delivery watch on them; true when it reopened.
+#[crate::one_copy]
 pub(crate) async fn apply_page_answer_reopen(
     state: &AppState,
     plan: ReopenPlan,
@@ -404,6 +407,7 @@ pub(crate) async fn apply_page_answer_reopen(
 }
 
 /// Reopens the planned thread and republishes it; true when it reopened.
+#[crate::one_copy]
 async fn run_reopen(
     state: &AppState,
     plan: ReopenPlan,

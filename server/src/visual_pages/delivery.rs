@@ -490,6 +490,7 @@ async fn thread_target(
 /// Types the answers into the thread (or lead worker). For coordinator threads, reopens when
 /// marked done and leaves a passive digest line on the coordinator; for lead workers, skips
 /// coordinator-only reopen/digest bookkeeping.
+#[crate::one_copy]
 async fn send_to_thread(
     state: &Arc<AppState>,
     id: &str,
@@ -935,6 +936,7 @@ pub(crate) async fn shared_status(state: &AppState, id: &str, key: uuid::Uuid) -
     .flatten()
 }
 
+#[crate::one_copy]
 pub(crate) async fn retry(state: Arc<AppState>, id: String, key: String) -> (StatusCode, Value) {
     let root = state.paths.root_dir.clone();
     let (page_id, delivery_id) = (id.clone(), key.clone());

@@ -1061,6 +1061,7 @@ pub(crate) fn take_worker_question_answer(
 /// Sends the user's answers to the worker's card through the chat's own answer path, only while
 /// that same card still waits. Applied, the worker's chat shows where the answer came from; not
 /// applied while the card still waits, the question is filed again so it stays answerable.
+#[crate::one_copy]
 pub(crate) async fn deliver_worker_question_answer(
     state: AppState,
     delivery: QuestionAnswerDelivery,

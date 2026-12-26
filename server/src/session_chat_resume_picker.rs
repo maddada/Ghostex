@@ -365,6 +365,7 @@ fn query_steps(current: &str, wanted: &str) -> Vec<SessionChatSendStep> {
     steps
 }
 
+#[crate::one_copy]
 async fn run(
     target: &SessionChatSendTarget,
     agent: &str,

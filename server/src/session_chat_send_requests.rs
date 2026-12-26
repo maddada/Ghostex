@@ -435,6 +435,7 @@ pub(crate) async fn interrupted_send_arrived(
 }
 
 /// As `interrupted_send_arrived`, with `None` where it cannot tell.
+#[crate::one_copy]
 pub(crate) async fn interrupted_send_recorded(
     paths: &GxserverPaths,
     server_id: &str,
