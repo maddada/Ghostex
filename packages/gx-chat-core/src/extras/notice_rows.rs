@@ -50,6 +50,11 @@ pub(crate) fn mark(state: &ChatState, rows: &mut [Value]) {
 
 /// What a thread's card asks, in a few words.
 pub(crate) fn title_of(card: &Value) -> String {
+    // Its computer names it, unless that is one from before 2026-12-26.
+    let short = relayed_approvals::short_title(card);
+    if !short.is_empty() {
+        return short;
+    }
     let (_, title, _, code, code_label, _) = relayed_approvals::body(card);
     match text(card, "kind") {
         "connector" if code_label == "Command" => asked(&title, "", &code),

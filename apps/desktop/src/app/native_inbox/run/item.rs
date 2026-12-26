@@ -29,7 +29,7 @@ use crate::app::native_inbox::parts::{
 };
 use crate::app::native_inbox::rows::text;
 use crate::app::native_sidebar::menus::{press_position, record_menu_owner};
-use crate::app::native_sidebar::status::QUESTION_COLOR;
+use crate::app::native_sidebar::status::{APPROVAL_COLOR, QUESTION_COLOR};
 use crate::app::screenshot_mode::{masked_command, masked_string};
 use crate::app::window::native_modal_kit::{
     MarkdownBox, ModalPalette, hsla, neutral_button_fills, ui_focus_ring_inset,
@@ -228,7 +228,11 @@ impl InboxPage {
                         div()
                             .min_w_0()
                             .truncate()
-                            .text_color(hsla(gpui::rgb(QUESTION_COLOR)))
+                            .text_color(hsla(gpui::rgb(if first.row["kind"] == "approval" {
+                                APPROVAL_COLOR
+                            } else {
+                                QUESTION_COLOR
+                            })))
                             .child(waits),
                     )
                 },

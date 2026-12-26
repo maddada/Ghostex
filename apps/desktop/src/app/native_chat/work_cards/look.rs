@@ -127,6 +127,13 @@ pub(in crate::app::native_chat) fn dock_group_label(label: &str, p: &ChatAppeara
         .child(label.to_string())
 }
 
+/// Whether an agent asks for permission with `row`: its approval, or what only the user may allow,
+/// such as a step Autopilot held. It has the red shield (CDXC:SessionStatus 2026-12-26 in
+/// server/src/session_approval.rs).
+pub(in crate::app::native_chat) fn asks_permission(row: &Value) -> bool {
+    row["kind"] == "approval" || row["kind"] == ghostex_gx_chat_core::extras::owner_asks::KIND
+}
+
 /// A dock row's mark: a Ghostex page that needs him is a plain page in the need-you pink (`page`
 /// on the row, from gx-chat-core), a question form that needs him the checklist in that pink;
 /// everything else its status's mark (`status_look`). Every row
@@ -175,7 +182,7 @@ pub(in crate::app::native_chat) fn row_mark(
             gpui::rgb(crate::app::native_sidebar::status::APPROVAL_COLOR).into(),
         );
     }
-    if kind == "approval" {
+    if asks_permission(row) {
         return (
             "titlebar/shield-alert.svg",
             gpui::rgb(crate::app::native_sidebar::status::APPROVAL_COLOR).into(),

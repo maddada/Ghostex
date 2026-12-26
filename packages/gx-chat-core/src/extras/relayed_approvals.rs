@@ -510,6 +510,17 @@ fn approval_command_cut(raw_notice: &Value) -> Vec<crate::questions::approval_te
     ServerCut::shifted(&ServerCut::of_approval_command(raw_notice), leading)
 }
 
+/// The few words of a thread's permission card ("Doop: create components"), empty without any.
+pub(crate) fn short_title(card: &Value) -> String {
+    InteractivePrompt::parse(card.get("prompt"))
+        .filter(InteractivePrompt::is_permission_card)
+        .and_then(|prompt| {
+            let title = prompt.questions().first()?.permission_title()?;
+            Some(crate::questions::approval_text::plain_visible(title))
+        })
+        .unwrap_or_default()
+}
+
 /// What the card shows above its buttons: `(header, title, source, code, code label, reason)`.
 pub(crate) fn body(card: &Value) -> (String, String, String, String, String, Value) {
     body_in(card, CardView::default())

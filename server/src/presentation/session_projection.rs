@@ -334,7 +334,9 @@ pub(crate) fn project_presentation_session_with_local_lookups(
     );
     // Present only while true, like a daemon that predates it (CDXC:SessionStatus 2026-10-27 in
     // server/src/session_approval.rs).
-    let awaiting_approval = crate::session_approval::session_awaits_approval(session, generated_at);
+    // What only the user may allow asks for permission too, such as a step Autopilot held.
+    let awaiting_approval = crate::session_approval::session_asks_permission(session, generated_at)
+        || (owner_asks > 0 && matches!(lifecycle_state.as_str(), "running" | "sleeping"));
     if awaiting_approval {
         output.insert("awaitingApproval".to_string(), Value::Bool(true));
     }
@@ -391,6 +393,7 @@ pub(crate) fn project_presentation_session_with_local_lookups(
     }
     // Present only while true (CDXC:SessionStatus 2026-10-31 in server/src/session_approval.rs).
     if crate::session_approval::session_awaits_answer(session)
+        && !crate::session_approval::session_holds_permission_card(session)
         && !crate::model_switch_question::writes_summary(session)
     {
         output.insert("awaitingAnswer".to_string(), Value::Bool(true));
