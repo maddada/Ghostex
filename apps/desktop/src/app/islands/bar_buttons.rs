@@ -2,7 +2,7 @@
 //! which are rows of its three dots, and how a row runs.
 //!
 //! CDXC:Islands 2026-12-26 DECISION:
-//! User: "i really hate the current buttons in the top of the chat view in flow mode. how can we make it match exactly what i have in classic? we can move everything under the 3 dots tho except for the actual context % i think that one needs to be always shown on the currently active chat", and of the pictures they picked A. So the pane the user is in has what Classic's header has, in its order and with its pins (`workareaHeaderPins`), then the three dots with the rest; the context % goes last when there is no room. Any other pane shows nothing until the pointer is on it, and then only its three dots. Supersedes 2026-12-25, when Start, Open and Commit always showed there and the pins chose nothing.
+//! User: "i really hate the current buttons in the top of the chat view in flow mode. how can we make it match exactly what i have in classic? we can move everything under the 3 dots tho except for the actual context % i think that one needs to be always shown on the currently active chat", and of the pictures they picked A. So the pane the user is in has what Classic's header has, in its order and with its pins (`workareaHeaderPins`), then the three dots with the rest; the context % needs no pin and goes last when there is no room. Any other pane shows nothing until the pointer is on it, and then only its three dots. Supersedes 2026-12-25, when Start, Open and Commit always showed there and the pins chose nothing.
 //!
 //! CDXC:Islands 2026-12-25 DECISION:
 //! User, about a row for Start, Open and Commit over the strip: "i dont like that we're bringing back the strip at the top there please live page about what we can do to keep flow pane's height full like we have now", and on that page they picked "In the bar of the pane you are in". So nothing takes height from the panes.
@@ -64,6 +64,11 @@ pub(super) struct AskedSlot {
     slot: HeaderSlot,
 }
 
+/// The context %, whatever Classic's pin for it says.
+pub(super) fn always_in_bar(slot: HeaderSlot) -> bool {
+    slot == HeaderSlot::SessionDetails
+}
+
 /// How wide the control is with the space before it, as render/workarea_header draws it.
 fn slot_width((slot, state, words): &SlotLook, named: bool, window: &Window) -> f32 {
     let label = |text: SharedString| 5.0 + text_width(&text, 12.0, window);
@@ -111,7 +116,8 @@ impl IslandsStage {
         let content = tile.content().id;
         let slots = ORDER.into_iter().filter_map(|slot| {
             let state = app.island_slot_state(content, slot, cx);
-            let there = state.available && (state.in_use || app.header_slot_pinned(slot));
+            let kept = always_in_bar(slot) || app.header_slot_pinned(slot);
+            let there = state.available && (state.in_use || kept);
             there.then(|| (slot, state, app.project_button_words(slot)))
         });
         slots.collect()

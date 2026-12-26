@@ -87,13 +87,16 @@ impl GhostexGpuiApp {
                 .tooltip(move |window, cx| {
                     crate::app::screenshot_mode::tooltip(tooltip.clone()).build(window, cx)
                 })
-                .on_mouse_down(
-                    MouseButton::Right,
-                    super::header_pins::header_slot_right_click(
-                        super::header_pins::HeaderSlot::SessionDetails,
-                        cx,
-                    ),
-                )
+                // A pane's bar in Flow always has it (islands/bar_buttons.rs), so nothing to unpin.
+                .when(!self.islands_on(), |this| {
+                    this.on_mouse_down(
+                        MouseButton::Right,
+                        super::header_pins::header_slot_right_click(
+                            super::header_pins::HeaderSlot::SessionDetails,
+                            cx,
+                        ),
+                    )
+                })
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _, window, cx| {

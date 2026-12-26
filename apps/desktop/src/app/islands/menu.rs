@@ -7,6 +7,7 @@ use gpui::{App, Bounds, ClickEvent, Context, Pixels, Point, Window};
 use serde_json::{Value, json};
 
 use super::bar::menu_trigger;
+use super::bar_buttons::always_in_bar;
 use super::chats::shell_id;
 use super::page_bar::PageAsked;
 use super::page_menu::{page_rows, wish_of_row};
@@ -210,7 +211,7 @@ impl IslandsStage {
                 row["hotkey"] = json!(popout.hotkey);
             }
             // One that is pinned is here for want of room in the bar.
-            if slot.can_pin() && !app.header_slot_pinned(slot) {
+            if slot.can_pin() && !always_in_bar(slot) && !app.header_slot_pinned(slot) {
                 row["secondary"] = json!({
                     "icon": "pin-outline",
                     "label": "",
