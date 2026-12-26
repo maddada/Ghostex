@@ -102,7 +102,7 @@ pub(super) fn status(
         "key": id,
         // "Finished by Opening hours", "Question from Cake orders".
         "from": why::from(state, row, "", why::Item::Finished),
-        "sent": format!("Sent {}", text(&row, "sent")),
+        "sent": super::super::inbox_statuses::sent_words(text(&row, "sent")),
         "why": why::asked(state, row),
         "open": row["open"],
         // Its words to the agent, in the bar (a page's own reply box is hidden here): sent,

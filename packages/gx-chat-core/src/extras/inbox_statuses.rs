@@ -147,15 +147,16 @@ fn is_requested_page(state: &ChatState, id: &str) -> bool {
         .is_requested_page_ignore_ascii_case(id)
 }
 
-/// When a status was sent, as its row says it: the clock time today ("2:14 PM"), "Yesterday",
-/// the weekday within a week ("Mon"), else the date ("04/12", in the user's date order).
+/// When a status was sent, as its row says it: the clock time today ("2:14 PM"), the
+/// hours since up to 48 ("26h", `age_label`), the weekday within a week ("Mon"), else the date ("04/12", in the user's date order).
 pub fn sent_label(at: i64, context: &ChatContext) -> String {
     use crate::transcript::message_time::{civil, clock_label};
+    let now_ms = context.now_millis();
     let sent = civil(at, context.utc_offset_minutes);
     let today = civil(context.now_millis(), context.utc_offset_minutes);
     match today.local_day - sent.local_day {
         days if days <= 0 => clock_label(at, context),
-        1 => "Yesterday".to_string(),
+        _ if now_ms - at < 48 * 3_600_000 => crate::transcript::message_time::age_label(now_ms, at),
         days if days < 7 => {
             // 1970-01-01 was a Thursday.
             const DAYS: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
@@ -163,6 +164,14 @@ pub fn sent_label(at: i64, context: &ChatContext) -> String {
         }
         _ => context.clock_format.short_date(sent.month, sent.day),
     }
+}
+
+/// "Sent 2:14 PM", "Sent 26h ago", "Sent Mon", of a [`sent_label`].
+pub(super) fn sent_words(sent: &str) -> String {
+    let elapsed = sent
+        .strip_suffix(['h', 'm'])
+        .is_some_and(|count| count.parse::<u32>().is_ok());
+    format!("Sent {sent}{}", if elapsed { " ago" } else { "" })
 }
 
 /// A status's row: the dock's own row for the page, with the thread that sent it, when, and its
