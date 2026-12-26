@@ -119,6 +119,8 @@ pub(super) fn offer(item: &mut Value, run: &CatchUpState, id: &str, state: &str,
     let op = if state == "later" { "jump" } else { "look" };
     item["command"] = json!({ "type": "inboxCatchUp", "op": op, "id": id });
     let back = way_back_of(run, id, state, past);
+    // Recent's row of it, whose menu a page has here too.
+    item["recentKey"] = (past.recent_of(id)).map_or(Value::Null, |row| row["key"].clone());
     item["restore"] = match &back {
         Some(back) => json!({
             "label": inbox_hints::restore_label(back),
