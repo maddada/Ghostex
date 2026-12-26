@@ -53,7 +53,7 @@ pub(crate) fn answer(id: &str, params: &Map<String, Value>) -> Result<(), Domain
         false => error(message),
     };
     let prompt = interactive_prompt(&current)
-        .ok_or_else(|| changed("OpenCode has no supported pending prompt. Check its terminal."))?;
+        .ok_or_else(|| changed("OpenCode isn't waiting for this answer any more."))?;
     if let Some(expected) = params.get("toolUseId").and_then(Value::as_str) {
         if prompt.tool_use_id() != Some(expected) {
             return Err(changed(
