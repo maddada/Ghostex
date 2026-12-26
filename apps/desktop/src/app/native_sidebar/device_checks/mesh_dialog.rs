@@ -6,7 +6,11 @@ use super::mesh::{
 use super::mesh_card::names;
 use super::mesh_easy::off_there;
 use super::*;
+use crate::app::gx_chat::session_directory::computer_icon;
 use crate::app::window::easy_fallback_row;
+use crate::app::window::settings_modal::fields::{
+    ComputerDropdownLook, ComputerOption, computer_dropdown,
+};
 use crate::app::window::settings_modal::{fields::settings_dialog_sheet, palette::SettingsPalette};
 
 /// The dialog's title, its one line, and the button that goes ahead.
@@ -228,7 +232,13 @@ impl GhostexGpuiApp {
     }
 
     /// The computers to pick the main one from.
-    fn main_choices(&self, picked: &str, busy: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn main_choices(
+        &self,
+        picked: &str,
+        busy: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let shown = self.native_sidebar.checks.mesh.shown.as_ref();
         let mut members: Vec<(String, String)> = shown
             .and_then(|s| s.mesh.as_ref())
@@ -237,54 +247,34 @@ impl GhostexGpuiApp {
             .map(|m| (m.member.end.name.clone(), m.id.clone()))
             .collect();
         members.sort_by_key(|(name, id)| (name.to_lowercase(), id.clone()));
-        let ink = titlebar_active_text_color();
-        v_flex()
-            .id("main-computer-choices")
-            .role(gpui::Role::RadioGroup)
-            .mx(px(-8.))
-            .max_h(px(260.))
-            .overflow_y_scroll()
-            .children(members.into_iter().map(|(name, id)| {
-                let on = id == picked;
-                h_flex()
-                    .id(gpui::ElementId::Name(format!("main-computer-{id}").into()))
-                    .role(gpui::Role::RadioButton)
-                    .aria_label(name.clone())
-                    .aria_toggled(crate::app::window::native_modal_kit::a11y_toggled(on))
-                    .flex_none()
-                    .h(px(40.))
-                    .px(px(8.))
-                    .gap(px(10.))
-                    .items_center()
-                    .rounded(px(8.))
-                    .child(
-                        div()
-                            .flex_none()
-                            .size(px(16.))
-                            .rounded_full()
-                            .when(on, |dot| dot.border_4().border_color(ink))
-                            .when(!on, |dot| dot.border_1().border_color(ink.opacity(0.35))),
-                    )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .child(crate::app::screenshot_mode::masked_string(name)),
-                    )
-                    .when(!busy, |row| {
-                        row.cursor_pointer()
-                            .hover(move |s| s.bg(ink.opacity(0.08)))
-                            .on_click(cx.listener(move |app, _, _, cx| {
-                                if let Some(Ask::Main(picked)) =
-                                    &mut app.native_sidebar.checks.mesh.ask
-                                {
-                                    *picked = id.clone();
-                                }
-                                cx.notify();
-                            }))
-                    })
-            }))
-            .into_any_element()
+        let options = members
+            .into_iter()
+            .map(|(name, id)| ComputerOption {
+                icon: Some(computer_icon(&id)),
+                this_computer: false,
+                unavailable: None,
+                name,
+                id,
+            })
+            .collect();
+        computer_dropdown(
+            &SettingsPalette::resolve(&self.gpui_native_dialog_palette()),
+            "main-computer-choices",
+            options,
+            picked,
+            ComputerDropdownLook {
+                disabled: busy,
+                ..ComputerDropdownLook::fill()
+            },
+            |app: &mut Self, id, _, cx| {
+                if let Some(Ask::Main(picked)) = &mut app.native_sidebar.checks.mesh.ask {
+                    *picked = id;
+                }
+                cx.notify();
+            },
+            window,
+            cx,
+        )
     }
 
     pub(super) fn mesh_dialog(
@@ -351,7 +341,7 @@ impl GhostexGpuiApp {
             ));
         }
         if let Ask::Main(picked) = ask {
-            body.push(self.main_choices(picked, busy, cx));
+            body.push(self.main_choices(picked, busy, window, cx));
         }
         if !panel.notice.is_empty() {
             body.push(

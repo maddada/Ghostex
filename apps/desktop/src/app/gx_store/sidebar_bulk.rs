@@ -92,15 +92,31 @@ impl GhostexGpuiApp {
             );
         }
         let count = plan.messages.len();
-        for message in plan.messages {
-            self.dispatch_native_sidebar_command(message, cx);
-        }
+        self.gx_store_post_bulk_messages(command, plan.messages, cx);
         self.gx_store.diagnostics.sidebar_batch_ran(
             count,
             plan.clear_selection,
             self.gx_store.sidebar_bulk,
         );
         true
+    }
+
+    /// Posts the messages `command` stands for, together. One answer covers them all: a row that
+    /// asked "Are you sure?" in its menu does not ask again for each busy chat, where every
+    /// question would replace the one before it and only the last chat would close.
+    fn gx_store_post_bulk_messages(
+        &mut self,
+        command: &Value,
+        messages: Vec<Value>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let asked = command[ghostex_gx_core::confirm_in_place::CONFIRMED_IN_PLACE] == true;
+        let before = self.gx_store.session_close_confirmed;
+        self.gx_store.session_close_confirmed = before || asked;
+        for message in messages {
+            self.dispatch_native_sidebar_command(message, cx);
+        }
+        self.gx_store.session_close_confirmed = before;
     }
 
     /// Answers the six plural payloads when the store owns them.
@@ -155,9 +171,7 @@ impl GhostexGpuiApp {
             .diagnostics
             .sidebar_bulk_ran(&request, self.gx_store.sidebar_bulk);
         if request.interval_ms == 0 {
-            for message in request.messages {
-                self.dispatch_native_sidebar_command(message, cx);
-            }
+            self.gx_store_post_bulk_messages(command, request.messages, cx);
             return true;
         }
         self.gx_store.sidebar_bulk.paced_requests += 1;

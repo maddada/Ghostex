@@ -2,11 +2,16 @@
 //! counts.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use rusqlite::Connection;
 
-use super::{kept::KeptItems, work::WorkAsk, SessionKey};
+use super::{
+    kept::KeptItems,
+    work::{WorkAsk, WorkItem},
+    SessionKey,
+};
 use crate::storage::kept_rows::kept;
 
 /// The asks of work item `item` that wait on the user: open, not snoozed and not marked as read in
@@ -54,6 +59,40 @@ pub fn open_unsnoozed_ask_count(db: &Connection, key: &SessionKey) -> usize {
     rows.flatten()
         .map(|(item, asks): (i64, String)| waiting_in(db, key, item, &parse(&asks), &mut read))
         .sum()
+}
+
+/// Open, unsnoozed, unread work-item ask counts derived from an already-fetched
+/// `list_all_work_items` map, preserving `readPings` filtering. When `raw_sessions` already holds
+/// a coordinator's hydrated row, its `readPings` list is read from memory instead of querying
+/// `sessions`.
+pub(crate) fn open_unsnoozed_ask_counts_from(
+    db: &Connection,
+    all_items: &HashMap<SessionKey, Arc<Vec<WorkItem>>>,
+    raw_sessions: Option<&HashMap<SessionKey, serde_json::Value>>,
+) -> HashMap<SessionKey, usize> {
+    let now = Utc::now();
+    let mut counts: HashMap<SessionKey, usize> = HashMap::new();
+    for (key, items) in all_items {
+        let mut read: Option<Vec<String>> = None;
+        let mut waiting = 0usize;
+        for item in items.iter() {
+            if item.dropped_at.is_some() || !item.asks.iter().any(WorkAsk::is_open) {
+                continue;
+            }
+            let read =
+                read.get_or_insert_with(|| match raw_sessions.and_then(|map| map.get(key)) {
+                    Some(raw) => crate::session_chat_open_questions::read_ping_keys(raw),
+                    None => {
+                        crate::session_chat_open_questions::read_read_ping_keys(db, &key.0, &key.1)
+                    }
+                });
+            waiting += waiting_asks(item.number, &item.asks, read, now).count();
+        }
+        if waiting > 0 && !super::v2_rollout::is_v1_silenced(db, key) {
+            counts.insert(key.clone(), waiting);
+        }
+    }
+    counts
 }
 
 /// [`open_unsnoozed_ask_count`] for every coordinator, in one query (for snapshots).
@@ -148,4 +187,73 @@ fn waiting_in(
         crate::session_chat_open_questions::read_read_ping_keys(db, &key.0, &key.1)
     });
     waiting_asks(item, asks, read, Utc::now()).count()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::coordinators::work::{write_work_item, WorkAsk, WorkItem};
+    use serde_json::json;
+
+    #[test]
+    fn open_unsnoozed_ask_counts_from_excludes_read_pings_from_db_and_raw_sessions() {
+        let mut db = Connection::open_in_memory().unwrap();
+        crate::storage::run_gxserver_migrations(&mut db).unwrap();
+        db.execute(
+            "INSERT INTO projects (projectId, name, createdAt, updatedAt) VALUES ('P1', 'App', 'x', 'x')",
+            [],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO sessions (projectId, sessionId, kind, title, lifecycleState, \
+             providerStateJson, zmxName, runtimeSettingsJson, createdAt, updatedAt) \
+             VALUES ('P1', 'G1', 'agent', 'Coord', 'running', '{}', 'z1', ?1, 'x', 'x')",
+            [json!({ "sessionChatPingsRead": ["work-ask:W1:Q1"] }).to_string()],
+        )
+        .unwrap();
+        let key: SessionKey = ("P1".into(), "G1".into());
+        let now = Utc::now().to_rfc3339();
+        let item = WorkItem {
+            number: 1,
+            title: "Ship".into(),
+            asks: vec![
+                WorkAsk {
+                    tag: "Q1".into(),
+                    text: "Already read".into(),
+                    asked_at: now.clone(),
+                    ..WorkAsk::default()
+                },
+                WorkAsk {
+                    tag: "Q2".into(),
+                    text: "Still unread".into(),
+                    asked_at: now,
+                    ..WorkAsk::default()
+                },
+            ],
+            ..WorkItem::default()
+        };
+        write_work_item(&db, &key, &item).unwrap();
+
+        // DB fallback path filters Q1 via `sessionChatPingsRead`.
+        let counts_from_db = open_unsnoozed_ask_counts(&db);
+        assert_eq!(counts_from_db.get(&key).copied(), Some(1));
+
+        // Hydrated `raw_sessions` path also filters Q1 without querying `sessions`.
+        let all_items = super::super::work::list_all_work_items(&db);
+        let mut raw_sessions = HashMap::new();
+        raw_sessions.insert(
+            key.clone(),
+            json!({ "runtimeSettings": { "sessionChatPingsRead": ["work-ask:W1:Q1"] } }),
+        );
+        let counts_from_raw = open_unsnoozed_ask_counts_from(&db, &all_items, Some(&raw_sessions));
+        assert_eq!(counts_from_raw.get(&key).copied(), Some(1));
+
+        // Once both asks are marked read, the coordinator leaves the count map.
+        raw_sessions.insert(
+            key.clone(),
+            json!({ "runtimeSettings": { "sessionChatPingsRead": ["work-ask:W1:Q1", "work-ask:W1:Q2"] } }),
+        );
+        let counts_all_read = open_unsnoozed_ask_counts_from(&db, &all_items, Some(&raw_sessions));
+        assert!(!counts_all_read.contains_key(&key));
+    }
 }

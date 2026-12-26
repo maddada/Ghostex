@@ -346,7 +346,7 @@ impl IslandsStage {
             if window.window_handle().window_id() == here
                 && event.keystroke.key == "escape"
                 && stage
-                    .update(cx, |stage, cx| stage.put_back(cx))
+                    .update(cx, |stage, cx| stage.put_back(cx) && stage.use_escape(cx))
                     .unwrap_or(false)
             {
                 cx.stop_propagation();
@@ -356,6 +356,17 @@ impl IslandsStage {
             what,
             _escape: escape,
         });
+    }
+
+    /// A key that was stopped on its way in still reaches the window's first key listener, which is
+    /// `islands_key_down`, and there Escape also leaves the overview.
+    pub(super) fn use_escape(&mut self, cx: &mut Context<Self>) -> bool {
+        self.escape_used = true;
+        let stage = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = stage.update(cx, |stage, _| stage.escape_used = false);
+        });
+        true
     }
 
     fn drag(

@@ -163,11 +163,20 @@ impl GhostexGpuiApp {
                 if row.is_browser() {
                     return false;
                 }
-                let focused_pane = self.agents_workspace.focused_pane;
-                let Some(shell) = self
-                    .agents_workspace
-                    .add_mounting_session_to_pane(focused_pane)
-                else {
+                let (focused_pane, showed) = self.front_pane();
+                let session = ghostex_gx_core::SessionKey::local(
+                    key.project_id.clone(),
+                    key.session_id.clone(),
+                );
+                let beside = self.take_open_beside(&session) && showed.is_some();
+                let workspace = &mut self.agents_workspace;
+                let shell = if beside {
+                    let split = workspace.split_mounting_session_to_right_of_pane(focused_pane);
+                    split.map(|(_, shell)| shell)
+                } else {
+                    workspace.add_mounting_session_to_pane(focused_pane)
+                };
+                let Some(shell) = shell else {
                     return false;
                 };
                 let icon = gpui_sidebar_agent_icon(row.agent_icon.as_deref());

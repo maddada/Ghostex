@@ -478,6 +478,12 @@ impl Lanes {
         self.all().flat_map(|l| l.contents())
     }
 
+    /// What each lane's focused island shows.
+    pub fn contents_in_front(&self) -> Vec<ContentId> {
+        let focused = self.all().filter_map(|l| l.focused());
+        focused.map(|tile| tile.content().id).collect()
+    }
+
     /// Where something is in the strip.
     pub fn place(&self, content: ContentId) -> Option<Place> {
         self.list.iter().find_map(|l| {

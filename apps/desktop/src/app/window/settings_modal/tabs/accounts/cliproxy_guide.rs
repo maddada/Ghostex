@@ -13,8 +13,7 @@ use super::{AccountsTab, Pane};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    px,
+    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use gpui_component::{h_flex, v_flex};
 
@@ -324,19 +323,16 @@ impl AccountsTab {
             return card.into_any_element();
         }
 
-        // Connected remote machines for quick switching to the CLIProxyAPI host.
+        // Another connected computer: the page's Computer dropdown switches to it.
         let picked_machine = self.store.read(cx).picked_machine().map(str::to_string);
-        let remote_choices: Vec<(Option<String>, String)> = {
+        let has_others = {
             let store = self.store.read(cx);
             super::super::machine_picker::machine_choices(
                 &store.value("remoteMachines"),
                 store.host_payload("remoteMachineConnectStates"),
             )
-            .into_iter()
-            .filter(|choice| choice.unavailable.is_none())
-            .filter(|choice| choice.machine_id != picked_machine)
-            .map(|choice| (choice.machine_id, choice.name))
-            .collect()
+            .iter()
+            .any(|choice| choice.unavailable.is_none() && choice.machine_id != picked_machine)
         };
 
         let mut actions: Vec<AnyElement> = Vec::new();
@@ -392,29 +388,7 @@ impl AccountsTab {
             cx,
         ));
 
-        if !remote_choices.is_empty() {
-            for (index, (machine_id, name)) in remote_choices.into_iter().take(3).enumerate() {
-                let target_id = machine_id.clone();
-                let label = format!("Switch to {name}");
-                actions.push(settings_sized_button(
-                    p,
-                    SharedString::from(format!("accounts-cliproxy-switch-machine-{index}")),
-                    label,
-                    None,
-                    None,
-                    SizedButtonVariant::Ghost,
-                    SizedButtonSize::Sm,
-                    false,
-                    Some("Switch Settings > Accounts to the machine running CLIProxyAPI.".into()),
-                    move |page: &mut Self, _window, cx| {
-                        let store = page.store.clone();
-                        let next = target_id.clone();
-                        store.update(cx, |store, cx| store.set_picked_machine(next, cx));
-                    },
-                    cx,
-                ));
-            }
-        } else {
+        if !has_others {
             actions.push(settings_sized_button(
                 p,
                 "accounts-cliproxy-remote-machines",
