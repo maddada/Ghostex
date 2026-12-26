@@ -20,6 +20,7 @@ use super::data::{
     missing_required_preferences, permission_description, permission_label, preference_string,
     preference_values,
 };
+use super::place::{INSTALLED_PLACE_LINE, open_button};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
@@ -562,6 +563,14 @@ impl ExtensionsTab {
             &enabled_subtitle,
             enabled_switch,
         )];
+        if extension.opens() {
+            let message = json!({ "type": "launchExtension", "extensionId": id });
+            let open = open_button(p, "extension-detail-open", message, cx);
+            status_rows.insert(
+                0,
+                Self::detail_control_row(p, None, "Open", INSTALLED_PLACE_LINE, open),
+            );
+        }
         // A sidebar extension has no header icon to pin.
         if !extension.is_sidebar() {
             status_rows.push(Self::detail_control_row(
