@@ -16,6 +16,7 @@ use gpui::{
     AnyElement, Bounds, Corners, Hsla, IntoElement as _, ParentElement as _, Pixels, RenderImage,
     Styled as _, point, px,
 };
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -63,6 +64,8 @@ struct Frozen {
     round: bool,
     asked: Instant,
     picture: Mutex<Taken>,
+    /// Whether the card's window is being woken for it ([`wake_for_picture`]).
+    watched: AtomicBool,
 }
 
 #[derive(Clone)]
@@ -81,6 +84,7 @@ impl FrozenGlass {
             round,
             asked: Instant::now(),
             picture: Mutex::new(Taken::Waiting),
+            watched: AtomicBool::new(false),
         }))
     }
 
@@ -315,6 +319,35 @@ fn under_more_color(art: AnyElement, color: Hsla, radius: Pixels) -> AnyElement 
         .into_any_element()
 }
 
+/// Draws the card's window again when its picture is there (or will not come), and until it has
+/// faded in.
+///
+/// CDXC:AppModal 2026-12-26 WHY:
+/// Not a chain of `request_animation_frame`: a frame that is drawn without painting this element again ends the chain, and about one card in seven then stayed on its solid colour until the mouse moved over it.
+fn wake_for_picture(frozen: &Arc<Frozen>, window: &gpui::Window, cx: &gpui::App) {
+    const EVERY: Duration = Duration::from_millis(16);
+    if frozen.watched.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let frozen = frozen.clone();
+    window
+        .spawn(cx, async move |cx| {
+            loop {
+                cx.background_executor().timer(EVERY).await;
+                let done = match frozen.taken() {
+                    Taken::Ready(_, ready) => ready.elapsed() >= REVEAL,
+                    Taken::Failed => true,
+                    Taken::Waiting if frozen.asked.elapsed() < GIVE_UP => continue,
+                    Taken::Waiting => true,
+                };
+                if cx.update(|window, _| window.refresh()).is_err() || done {
+                    return;
+                }
+            }
+        })
+        .detach();
+}
+
 /// The picture, lined up with the app behind the card, under `tint`. It is placed again in every
 /// frame, so it stays put while the card is moved or resized; a part of the card outside the app
 /// shows the card's solid fill, and so does the whole card until the picture is there.
@@ -326,16 +359,12 @@ fn frozen_backdrop(
 ) -> AnyElement {
     gpui::canvas(
         |_, _, _| {},
-        move |bounds, _, window, _| {
-            let (picture, ready) = match frozen.taken() {
-                Taken::Ready(picture, ready) => (picture, ready),
-                Taken::Waiting => return window.request_animation_frame(),
-                Taken::Failed => return,
+        move |bounds, _, window, cx| {
+            wake_for_picture(&frozen, window, cx);
+            let Taken::Ready(picture, ready) = frozen.taken() else {
+                return;
             };
             let shown = (ready.elapsed().as_secs_f32() / REVEAL.as_secs_f32()).min(1.0);
-            if shown < 1.0 {
-                window.request_animation_frame();
-            }
             let origin = match place {
                 CardPlace::OwnWindow => frozen.frame.origin - window.bounds().origin,
                 CardPlace::InWindow => point(px(0.0), px(0.0)),
