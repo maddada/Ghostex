@@ -94,13 +94,7 @@ pub fn shown(settings: &Map<String, Value>) -> bool {
 /// (`agentSessionMode`, then the older `agentAcpMode`). The hidden rows keep their saved values, so
 /// Daily brings them back as they were.
 pub fn runs_native(settings: &Map<String, Value>, family: &str) -> Option<bool> {
-    let family = match family {
-        "antigravity-cli" => "antigravity",
-        "grok-build" => "grok",
-        "hermes-agent" => "hermes",
-        "neon-hub" => "opencode",
-        family => family,
-    };
+    let family = crate::native_agent(family).map_or(family, |agent| agent.family);
     if !shown(settings) && crate::NATIVE_MODE_FAMILIES.contains(&family) {
         return Some(true);
     }

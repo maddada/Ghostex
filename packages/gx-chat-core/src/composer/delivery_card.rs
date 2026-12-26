@@ -278,6 +278,7 @@ fn delivery_card(
     details_open: bool,
     can_remove: bool,
     can_send_now: bool,
+    native: bool,
 ) -> Option<Value> {
     let prompt_id = delivery.prompt_id.as_str();
     let reason = delivery.wait_reason.as_deref().unwrap_or_default().trim();
@@ -338,6 +339,15 @@ fn delivery_card(
             }
             Some(card)
         }
+        // A Native chat has no terminal to check: Edit takes the words back to send them again.
+        crate::session::constants::DELIVERY_UNCONFIRMED if native => Some(card(
+            prompt_id,
+            "needs",
+            "Not confirmed",
+            "This message hasn’t appeared in the chat. If the agent doesn’t reply, press Edit to send it again.",
+            &[edit(prompt_id)],
+            &[remove(prompt_id)],
+        )),
         crate::session::constants::DELIVERY_UNCONFIRMED => {
             let sentence = if reason.is_empty() {
                 "This message left the queue but hasn’t appeared in the chat. Check Terminal view before sending it again."
@@ -437,13 +447,14 @@ pub fn project(state: &ChatState) -> (BTreeMap<String, Value>, Option<String>) {
             state.composer.delivery_details_open.as_deref() == Some(prompt_id),
             can_remove,
             offers_send_now(prompt_id),
+            state.session.is_native(),
         ) else {
             continue;
         };
         let mut card = card;
-        // On Regular a Native chat's card offers no way to Terminal-based (native_switch.rs); a
-        // card whose only button was Terminal view keeps its words and its ••• menu.
-        if crate::extras::native_switch::switch_to_terminal_based_hidden(state) {
+        // A Native chat's card offers no way to Terminal-based (native_switch.rs); a card whose only
+        // button was Terminal view keeps its words and its ••• menu.
+        if state.session.is_native() {
             for list in ["buttons", "menu"] {
                 if let Some(items) = card.get_mut(list).and_then(Value::as_array_mut) {
                     items.retain(|item| item["id"] != "terminalView");
