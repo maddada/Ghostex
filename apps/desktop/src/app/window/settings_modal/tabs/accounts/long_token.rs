@@ -356,8 +356,9 @@ impl AccountsTab {
         match &token.state {
             _ if ending => {
                 button("claude", "Open Claude", open(CLAUDE_TOKENS_URL.into()), cx);
-                button("keep", "Cancel", ask_end(None), cx);
                 button("end", "End token", operation("longTokenEnd"), cx);
+                // Last, where "End token…" was: a second click there must not end it.
+                button("keep", "Cancel", ask_end(None), cx);
             }
             LongTokenState::Waiting => {
                 if let Some(url) = token.auth_url.clone() {

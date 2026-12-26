@@ -199,20 +199,6 @@ impl CloudBoxesTab {
                         move |page: &mut Self, _window, cx| page.open_url(CLAUDE_TOKENS_URL, cx),
                         cx,
                     ));
-                    controls.push(settings_button(
-                        p,
-                        SharedString::from(format!("cloud-login-keep-{account_id}")),
-                        "Cancel",
-                        None,
-                        ButtonVariant::Ghost,
-                        false,
-                        None,
-                        move |page: &mut Self, _window, cx| {
-                            page.cloud.removing_login = None;
-                            cx.notify();
-                        },
-                        cx,
-                    ));
                 }
                 // A Claude token outlives Remove, so it asks once more and says so.
                 let ask = login.state == CloudAgentLoginState::Ready
@@ -245,6 +231,23 @@ impl CloudBoxesTab {
                     },
                     cx,
                 ));
+                // Last, where the first Remove was: a second click there must not remove it.
+                if removing {
+                    controls.push(settings_button(
+                        p,
+                        SharedString::from(format!("cloud-login-keep-{account_id}")),
+                        "Cancel",
+                        None,
+                        ButtonVariant::Ghost,
+                        false,
+                        None,
+                        move |page: &mut Self, _window, cx| {
+                            page.cloud.removing_login = None;
+                            cx.notify();
+                        },
+                        cx,
+                    ));
+                }
             }
             _ => {
                 let id = account_id.clone();
