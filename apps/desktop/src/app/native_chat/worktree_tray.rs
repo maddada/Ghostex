@@ -158,7 +158,7 @@ impl NativeChatView {
             .filter(|pending| pending.project_id == target.project_id)
             && let Some(preview) = ghostex_gx_chat_core::menus::draft_worktree::preview_tray(
                 &pending.answer,
-                pending.mode.as_deref(),
+                self.pending_worktree_mode.as_deref(),
                 pending.base_branch.as_deref(),
                 pending.worktree_key.as_deref(),
             )
@@ -166,7 +166,19 @@ impl NativeChatView {
             return Some(preview);
         }
         // Target project's tray is still loading (or on another computer): show its project/computer
-        // immediately without showing the old project's branches/worktrees.
+        // immediately without showing the old project's branches/worktrees. A place the user picked
+        // stays on screen, without a base branch: only that project knows its own.
+        if let Some(mode) = self.pending_worktree_mode.as_deref()
+            && let Some(mut picked) = ghostex_gx_chat_core::menus::draft_worktree::preview_tray(
+                &json!({ "available": true, "projectName": target.label }),
+                Some(mode),
+                None,
+                None,
+            )
+        {
+            picked["detail"] = Value::Null;
+            return Some(picked);
+        }
         Some(json!({
             "projectName": target.label,
             "busy": false,

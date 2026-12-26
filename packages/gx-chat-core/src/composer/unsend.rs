@@ -315,7 +315,10 @@ pub fn intercept(
     let moves_whole = attaching
         && action.kind == ActionKind::Send
         && crate::menus::draft_worktree::moves_on_send(state);
-    if wait.is_none() && state.composer.unsend.waiting.is_empty() && !moves_whole {
+    // And a new chat's first one until it is known where the chat runs.
+    let asks_where =
+        action.kind == ActionKind::Send && crate::menus::draft_worktree_ask::waits(state);
+    if wait.is_none() && state.composer.unsend.waiting.is_empty() && !moves_whole && !asks_where {
         return None;
     }
     let id = match named {
@@ -443,6 +446,11 @@ fn keep_copy(state: &mut ChatState, context: &ChatContext, at: usize) -> Vec<Eff
     }
     let images = images_of(&action);
     let typed = text_of(&action).to_string();
+    // A copy now would start the agent in the project's folder.
+    if crate::menus::draft_worktree_ask::waits(state) {
+        state.composer.unsend.waiting[at].copy = Copy::Owed;
+        return Vec::new();
+    }
     // Asked of a copy of the chat, which only a new chat with a tray pays for.
     if state.session.available_agents.is_some() {
         let mut probe = state.clone();
@@ -798,6 +806,7 @@ fn release(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
         .waiting
         .first()
         .is_some_and(|head| head.due_ms <= now && head.attaching.is_none())
+        && !crate::menus::draft_worktree_ask::waits(state)
     {
         let waiting = state.composer.unsend.waiting.remove(0);
         effects.extend(leave(state, context, waiting));

@@ -31,7 +31,6 @@ pub(crate) struct PendingDraftTarget {
 pub(super) struct PendingTargetTray {
     pub(super) project_id: String,
     pub(super) answer: Value,
-    pub(super) mode: Option<String>,
     pub(super) base_branch: Option<String>,
     pub(super) worktree_key: Option<String>,
 }
@@ -53,9 +52,6 @@ pub(crate) struct PendingDraftSend {
     pub(crate) send_request_id: String,
     pub(crate) submission: Value,
     pub(crate) original_draft: String,
-    /// Worktree/branch pick chosen for `target` before Send, applied on the target chat right
-    /// before dispatching `submission`.
-    pub(crate) pending_worktree_action: Option<Value>,
 }
 
 /// A keystroke captured while a switched-to chat view was still mounting, replayed in order
@@ -645,6 +641,8 @@ pub(crate) struct NativeChatView {
     pub(super) no_project_return: Option<PendingDraftTarget>,
     /// Prewarmed `/api/draftWorktree` answer and choices for `pending_draft_target`.
     pub(super) pending_target_tray: Option<PendingTargetTray>,
+    /// Where the user last picked that this draft runs, while it is aimed at another project.
+    pub(super) pending_worktree_mode: Option<String>,
     /// Generation counter for background `/api/draftWorktree` prewarm reads so stale replies drop.
     pub(super) pending_target_tray_generation: u64,
     /// True while a Send with a `pending_draft_target` is committing on gxserver.
@@ -987,6 +985,7 @@ impl NativeChatView {
             pending_draft_target: None,
             no_project_return: None,
             pending_target_tray: None,
+            pending_worktree_mode: None,
             pending_target_tray_generation: 0,
             pending_target_move_in_flight: false,
             draft_project_picker: None,
@@ -1678,7 +1677,6 @@ impl NativeChatView {
     pub(crate) fn rebind_moved_session(
         &mut self,
         mut config: NativeChatConfig,
-        pending_worktree_action: Option<Value>,
         submission: Option<Value>,
         cx: &mut Context<Self>,
     ) {
@@ -1691,14 +1689,12 @@ impl NativeChatView {
         self.config = config;
         self.pending_draft_target = None;
         self.pending_target_tray = None;
+        self.pending_worktree_mode = None;
         self.pending_target_tray_generation = self.pending_target_tray_generation.wrapping_add(1);
         self.pending_target_move_in_flight = false;
         self.retarget_send_watch();
         let runtime = Self::start_runtime(&self.config, cx);
         runtime.set_focused(self.pane_focused);
-        if let Some(worktree_action) = pending_worktree_action {
-            runtime.call("action", vec![worktree_action]);
-        }
         if let Some(action) = submission {
             runtime.call("action", vec![action]);
         }
