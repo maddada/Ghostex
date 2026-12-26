@@ -20,6 +20,13 @@ use std::{cell::Cell, rc::Rc, sync::Arc};
 pub(super) const PROJECT_HEADER_CHEVRON_GUTTER: f32 = 18.0;
 /// How far the header box reaches left of where its parent places a row: the chevron slot minus the old 3px side margin, so the icon and name stay where they were.
 pub(super) const PROJECT_HEADER_CHEVRON_INSET: f32 = PROJECT_HEADER_CHEVRON_GUTTER - 3.0;
+/// Where the chevron's 16px box starts in the header box.
+///
+/// CDXC:Sidebar 2026-12-27 DECISION:
+/// User: "please this chevron is too close to the left border edge of this item outline in the sidebar". The chevron keeps the room to the outline's left edge that the status dots have to its right edge; the icon and the name stay where they were. The Chief row (chief_row_view.rs) and the tree line under the chevron (session_group_tree.rs) follow it.
+pub(super) const PROJECT_HEADER_CHEVRON_LEFT: f32 = 5.0;
+/// How far a chat on its own line moves its title right to make room for its mark, which is centred where a project's chevron is (own_line.rs).
+const LANE_TITLE_SHIFT: f32 = 3.0;
 
 /// What the header of a chat on its own line (own_line.rs) has that a project's has not.
 pub(super) struct LaneHeader {
@@ -365,7 +372,14 @@ impl GhostexGpuiApp {
             .h(px(30.0 * scale))
             .ml(px(-PROJECT_HEADER_CHEVRON_INSET * scale))
             .mr(px(3.0 * scale))
-            .pl(px((5.0 + PROJECT_HEADER_CHEVRON_GUTTER) * scale))
+            .pl(px((5.0
+                + PROJECT_HEADER_CHEVRON_GUTTER
+                + if lane.is_some() && !show_icon {
+                    LANE_TITLE_SHIFT
+                } else {
+                    0.0
+                })
+                * scale))
             .pr(px(6.0 * scale))
             .gap(px(10.0 * scale))
             .rounded(px(super::appearance::SIDEBAR_ROW_RADIUS * scale))
@@ -444,7 +458,7 @@ impl GhostexGpuiApp {
                 Some(mark) => mark,
                 None => div()
                     .absolute()
-                    .left_0()
+                    .left(px(PROJECT_HEADER_CHEVRON_LEFT * scale))
                     .top(px(7.0 * scale))
                     .child(
                         gpui::svg()
