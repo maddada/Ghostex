@@ -1,42 +1,26 @@
 //! An island's menu, from its three dots, a right-click on its bar and, in the overview, one on
-//! all of it: where it goes in its strip and what its page or session has for it. Drawn by the
-//! sidebar's menu builder.
+//! all of it: what its page or session has for it, the header's controls that are not in its bar
+//! (`bar_buttons`) and where it goes in its strip. Drawn by the sidebar's menu builder.
 
 use ghostex_islands_core::{Action, ContentId, ContentKind, DragSource, TileId, Width};
-use gpui::{Bounds, ClickEvent, Context, Pixels, Point, Window};
+use gpui::{App, Bounds, ClickEvent, Context, Pixels, Point, Window};
 use serde_json::{Value, json};
 
 use super::bar::menu_trigger;
+use super::bar_buttons::always_in_bar;
+use super::chats::shell_id;
 use super::page_bar::PageAsked;
 use super::page_menu::{page_rows, wish_of_row};
 use super::stage::{CloseAsked, IslandsStage, OtherViewAsked, PopOutAsked};
 use super::view_menu::ViewAsked;
 use crate::GhostexGpuiApp;
+use crate::app::helpers::{HEADER_MORE_GROUPS, HeaderSlot};
 use crate::app::model::TabSound;
 use crate::app::native_sidebar::menus::{SidebarMenuAlign, SidebarMenuOpener, press_position};
 use crate::hotkey_label::terminal_overlay_hotkey_chord_label;
 
 /// What a picked row says it is for (native_sidebar/actions.rs).
 const TYPE: &str = "islandsMenu";
-
-/// Its keys are keys.rs's.
-const JOIN: (&str, &str, &str, &str) = ("Join as a tab", "folders", "join", "cmd+alt+m");
-const MOVES: [(&str, &str, &str, &str, i32); 2] = [
-    (
-        "Move left",
-        "arrow-left",
-        "moveLeft",
-        "cmd+alt+shift+left",
-        -1,
-    ),
-    (
-        "Move right",
-        "arrow-right",
-        "moveRight",
-        "cmd+alt+shift+right",
-        1,
-    ),
-];
 
 impl IslandsStage {
     pub(super) fn show_menu(
@@ -46,7 +30,8 @@ impl IslandsStage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(items) = self.menu_items(of) else {
+        self.put_cards_away(of, cx);
+        let Some(items) = self.menu_items(of, cx) else {
             return;
         };
         let room = Bounds::new(self.origin, self.size);
@@ -64,7 +49,9 @@ impl IslandsStage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (Some(items), Some(button)) = (self.menu_items(DragSource::Tile(id)), button) else {
+        self.put_cards_away(DragSource::Tile(id), cx);
+        let (Some(items), Some(button)) = (self.menu_items(DragSource::Tile(id), cx), button)
+        else {
             return;
         };
         let room = Bounds::new(self.origin, self.size);
@@ -75,11 +62,24 @@ impl IslandsStage {
         GhostexGpuiApp::show_native_menu_in_region(&items, opener, room, window, cx);
     }
 
-    /// CDXC:Islands 2026-12-25 DECISION:
-    /// User, page "Flow: what the three dots on a pane show": add Move left, Move right and Join as a tab, and leave out what has a button right beside the three dots (fill and close). The chat's own rows, Terminal View among them, are left out too: "ur shownig me the same stuff that's in the chatbox again". The overview draws no buttons, so fill and close are in its menu, and a tab's keeps Close tab.
-    ///
-    /// `None` without anything to offer, and then there are no three dots.
-    pub(super) fn menu_items(&self, of: DragSource) -> Option<Value> {
+    /// A chat's Work or Session details card hangs from the same three dots, in a window over this
+    /// one, and would cover the menu.
+    fn put_cards_away(&self, of: DragSource, cx: &mut Context<Self>) {
+        let (DragSource::Tile(tile) | DragSource::Tab(tile, _)) = of;
+        let content = self.scene.lanes.tile(tile).map(|tile| tile.content().id);
+        let app = self.app.upgrade();
+        let chat = content.zip(app).and_then(|(content, app)| {
+            app.read(cx)
+                .native_chat_view_for_shell_session(shell_id(content))
+        });
+        if let Some(chat) = chat {
+            chat.update(cx, |chat, cx| chat.close_floating_menu(cx));
+        }
+    }
+
+    /// CDXC:Islands 2026-12-26 DECISION:
+    /// User: "we can move everything under the 3 dots tho except for the actual context %", and of the pictures they picked A. So a pane's three dots have every control of Classic's header that its bar does not, with Classic's groups and pins, then fill, and Customize last. Close is the icon at the bar's start, so only an island with tabs, whose tabs have their own, has it here. Supersedes 2026-12-25, when fill had a button in the bar. From that day stay that the chat's own rows are left out ("ur shownig me the same stuff that's in the chatbox again"), and that the overview, which draws no buttons, has close here and a tab's menu Close tab. Move left, Move right and Join as a tab are gone: "i don't like move left/right items and join as tab we can do those by just drag and drop pls remove those from all the different ones".
+    pub(super) fn menu_items(&self, of: DragSource, cx: &App) -> Option<Value> {
         let (tile, tab) = match of {
             DragSource::Tile(tile) => (tile, None),
             DragSource::Tab(tile, tab) => (tile, Some(tab)),
@@ -98,36 +98,10 @@ impl IslandsStage {
             }
             json!({ "label": label, "icon": icon, "command": command })
         };
-        let line = || json!({ "separator": true });
 
-        let mut items = Vec::new();
-        if tab.is_none() {
-            let mut keyed = |(label, icon, does, keys): (&str, &str, &str, &str)| {
-                let mut row = row(label, icon, json!({ "do": does }));
-                row["keyLabel"] = json!(terminal_overlay_hotkey_chord_label(keys));
-                items.push(row);
-            };
-            for (label, icon, does, keys, dir) in MOVES {
-                if self.scene.can_move_h(tile, dir) {
-                    keyed((label, icon, does, keys));
-                }
-            }
-            if self.scene.can_merge(tile) {
-                keyed(JOIN);
-            }
-        }
-        // Without buttons to press for them.
+        let mut groups = vec![Vec::new()];
+        // Without buttons to press.
         let bare = self.scene.in_overview();
-        if bare && tab.is_none() && lane.columns.len() > 1 {
-            let column = lane.find(tile).and_then(|at| lane.columns.get(at.col));
-            let filled = column.is_some_and(|column| column.width == Width::Fill);
-            let (label, icon) = if filled {
-                ("Share the window", "layout-columns")
-            } else {
-                ("Fill the window", "maximize")
-            };
-            items.push(row(label, icon, json!({ "do": "fill" })));
-        }
         let tabs = lane.tile(tile).map(|island| (&island.tabs, island.active));
         let content = tabs.and_then(|(tabs, active)| match tab {
             Some(tab) => tabs.iter().find(|other| other.id.0 == tab),
@@ -135,52 +109,124 @@ impl IslandsStage {
         });
         let content = content.map(|tab| tab.content);
         if let Some(page) = content.filter(|content| content.kind == ContentKind::Page) {
-            if !items.is_empty() {
-                items.push(line());
-            }
             let face = self.face(page.id).and_then(|face| face.page.as_ref());
             let muted = face.is_some_and(|page| page.sound == Some(TabSound::Muted));
             let in_front = lane.tile(tile).map(|tile| tile.content().id) == Some(page.id);
-            let button = !bare && in_front && self.outside_buttons.borrow().contains(&tile);
+            let bars = self.bars.borrow();
+            let button = !bare && in_front && bars.get(&tile).is_some_and(|bar| bar.outside);
             let web = face.is_some_and(|page| page.web);
-            items.extend(page_rows(page.id, muted, web && !button, row));
+            groups.push(page_rows(page.id, muted, web && !button, row));
         }
         if let Some(content) = content
             && let Some(face) = self.face(content.id)
             && !face.view_rows.is_empty()
         {
-            if !items.is_empty() {
-                items.push(line());
-            }
-            for view in &face.view_rows {
+            let rows = face.view_rows.iter().map(|view| {
                 let does = json!({ "do": "view", "view": view.does, "content": content.id.0 });
-                items.push(row(view.label, view.icon, does));
-            }
+                row(view.label, view.icon, does)
+            });
+            groups.push(rows.collect());
         }
         if let Some(content) = content.filter(|content| content.kind == ContentKind::Terminal)
             && self.face(content.id).is_some_and(|face| face.both)
         {
             // As today's window calls it (render/terminal_agent_action_bar.rs).
             let show = json!({ "do": "otherView", "content": content.id.0 });
-            items.push(row("Chat View", "message-circle", show));
+            groups.push(vec![row("Chat View", "message-circle", show)]);
         }
-        if let Some(content) =
+        let buttons = !bare && tab.is_none();
+        if buttons && let Some(content) = content {
+            groups.extend(self.slot_rows(tile, content.id, row, cx));
+        } else if let Some(content) =
             content.filter(|content| !matches!(content.kind, ContentKind::Page | ContentKind::View))
             && let Some(popout) = ghostex_gx_core::session_menu_layout::entry("popout")
         {
             let does = json!({ "do": "popOut", "content": content.id.0 });
             let mut row = row(popout.label, popout.icon, does);
             row["hotkey"] = json!(popout.hotkey);
-            items.push(row);
+            groups.push(vec![row]);
         }
-        if bare || tab.is_some() {
-            if !items.is_empty() {
-                items.push(line());
-            }
-            let close = if tab.is_some() { "Close tab" } else { "Close" };
-            items.push(row(close, "x", json!({ "do": "close" })));
+        let mut place = Vec::new();
+        // Alone in its lane it has the window already.
+        if tab.is_none() && lane.columns.len() > 1 {
+            let column = lane.find(tile).and_then(|at| lane.columns.get(at.col));
+            let filled = column.is_some_and(|column| column.width == Width::Fill);
+            let (label, icon) = if filled {
+                ("Share the window", "layout-columns")
+            } else {
+                ("Fill the window", "maximize")
+            };
+            let mut fill = row(label, icon, json!({ "do": "fill" }));
+            // Its keys are keys.rs's.
+            fill["keyLabel"] = json!(terminal_overlay_hotkey_chord_label("cmd+alt+enter"));
+            place.push(fill);
         }
+        let tabbed = lane.tile(tile).is_some_and(|tile| tile.tabs.len() > 1);
+        if tab.is_some() {
+            place.push(row("Close tab", "x", json!({ "do": "close" })));
+        } else if bare || tabbed {
+            place.push(row("Close", "x", json!({ "do": "close" })));
+        }
+        groups.push(place);
+        if buttons {
+            // Classic's words and icon (`header_more_customize_row`).
+            groups.push(vec![row(
+                "Customize",
+                "adjustments-horizontal",
+                json!({ "do": "customize" }),
+            )]);
+        }
+        groups.retain(|group| !group.is_empty());
+        let items = groups.join(&json!({ "separator": true }));
         (!items.is_empty()).then(|| json!(items))
+    }
+
+    /// The controls of Classic's header that apply to `content` and are not in the bar, by group.
+    fn slot_rows(
+        &self,
+        tile: TileId,
+        content: ContentId,
+        row: impl Fn(&str, &str, Value) -> Value,
+        cx: &App,
+    ) -> Vec<Vec<Value>> {
+        let Some(app) = self.app.upgrade() else {
+            return Vec::new();
+        };
+        let app = app.read(cx);
+        let bars = self.bars.borrow();
+        let in_bar = |slot| bars.get(&tile).is_some_and(|bar| bar.slots.contains(&slot));
+        let slot_row = |&slot: &HeaderSlot| {
+            let state = app.island_slot_state(content, slot, cx);
+            if !state.available || in_bar(slot) {
+                return None;
+            }
+            let does = json!({ "do": "slot", "slot": slot.key(), "content": content.0 });
+            let icon = slot.icon().trim_start_matches("titlebar/");
+            let mut row = row(slot.label(), icon.trim_end_matches(".svg"), does);
+            if let Some(status) = state.status {
+                row["suffix"] = json!(status);
+            } else if slot == HeaderSlot::Popout
+                && let Some(popout) = ghostex_gx_core::session_menu_layout::entry("popout")
+            {
+                row["hotkey"] = json!(popout.hotkey);
+            }
+            // One that is pinned is here for want of room in the bar.
+            if slot.can_pin() && !always_in_bar(slot) && !app.header_slot_pinned(slot) {
+                row["secondary"] = json!({
+                    "icon": "pin-outline",
+                    "label": "",
+                    "ariaLabel": "Pin to header",
+                    "tooltip": "Pin to header",
+                    "hoverOnly": true,
+                    "command": { "type": TYPE, "do": "pin", "slot": slot.key() },
+                });
+            }
+            Some(row)
+        };
+        let groups = HEADER_MORE_GROUPS.iter();
+        groups
+            .map(|slots| slots.iter().filter_map(slot_row).collect())
+            .collect()
     }
 
     fn run_menu_command(&mut self, command: &Value, cx: &mut Context<Self>) -> Option<()> {
@@ -191,15 +237,6 @@ impl IslandsStage {
             None => None,
         };
         match command["do"].as_str()? {
-            "moveLeft" => {
-                self.act_on(id, Action::MoveLeft, cx);
-            }
-            "moveRight" => {
-                self.act_on(id, Action::MoveRight, cx);
-            }
-            "join" => {
-                self.act_on(id, Action::Merge, cx);
-            }
             "fill" => {
                 self.act(Action::FocusTile(id), cx);
                 self.act(Action::ToggleFill, cx);
@@ -231,9 +268,35 @@ impl IslandsStage {
 
 impl GhostexGpuiApp {
     /// A row of an island's menu was picked.
-    pub(crate) fn run_islands_menu_command(&mut self, command: &Value, cx: &mut Context<Self>) {
-        if let Some(stage) = &self.islands.stage {
-            stage.update(cx, |stage, cx| stage.run_menu_command(command, cx));
+    pub(crate) fn run_islands_menu_command(
+        &mut self,
+        command: &Value,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match command["do"].as_str() {
+            Some("slot") => {
+                self.run_island_slot(command, window, cx);
+            }
+            Some("customize") => self.open_gpui_settings_header_buttons(Some(window), cx),
+            _ => {
+                if let Some(stage) = &self.islands.stage {
+                    stage.update(cx, |stage, cx| stage.run_menu_command(command, cx));
+                }
+            }
         }
+    }
+
+    /// The pin of a row was pressed: the control goes to the bar, as Classic's goes to its header.
+    /// Returns whether `command` was that.
+    pub(crate) fn run_islands_menu_pin(&mut self, command: &Value, cx: &mut Context<Self>) -> bool {
+        if command["type"] != TYPE || command["do"] != "pin" {
+            return false;
+        }
+        if let Some(slot) = command["slot"].as_str().and_then(HeaderSlot::from_key) {
+            self.set_header_slot_pinned(slot, true, cx);
+        }
+        self.dismiss_native_sidebar_menu(cx);
+        true
     }
 }
