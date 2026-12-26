@@ -2,8 +2,8 @@
 
 use gpui::prelude::*;
 use gpui::{
-    App, Bounds, Context, Pixels, Subscription, WeakEntity, Window, WindowBackgroundAppearance,
-    canvas, div, point, px, size,
+    App, Bounds, Context, FocusHandle, KeyDownEvent, Pixels, ScrollHandle, Subscription,
+    WeakEntity, Window, WindowBackgroundAppearance, canvas, div, point, px, size,
 };
 
 use super::card;
@@ -11,6 +11,7 @@ use super::floating::{Floating, watch};
 use super::screens;
 use super::state::Stage;
 use crate::GhostexGpuiApp;
+use crate::app::ghostex_capture::platform;
 
 #[derive(Default)]
 pub(super) struct CardWindow {
@@ -18,6 +19,10 @@ pub(super) struct CardWindow {
     opening: bool,
     /// The screen it is on, kept for the whole talk.
     screen: Option<Bounds<Pixels>>,
+    /// The user clicked: keys go to the card as soon as it is there.
+    pub(super) keyboard: bool,
+    /// The list of chats.
+    pub(super) rows: ScrollHandle,
 }
 
 impl CardWindow {
@@ -77,6 +82,7 @@ impl GhostexGpuiApp {
                 cx,
                 move |_, cx| {
                     cx.new(|cx| CardView {
+                        keys: cx.focus_handle(),
                         _observe: watch(&owner, cx),
                         app: owner.clone(),
                     })
@@ -95,12 +101,80 @@ impl GhostexGpuiApp {
                     Some(talk) => {
                         talk.window.opening = false;
                         talk.window.window = Some(window);
+                        if talk.window.keyboard {
+                            app.give_hey_ghostex_keyboard(cx);
+                        }
                     }
                     None => window.close(cx),
                 }
                 app.redraw_hey_ghostex(cx);
             });
         });
+    }
+
+    /// After a click that opens the list, the arrow keys, Enter, Escape and the numbers work on it.
+    ///
+    /// CDXC:HeyGhostex 2026-12-26 WHY: never by itself. The card shows over whatever app the user types in, and an Enter meant for that app would send a message.
+    pub(super) fn give_hey_ghostex_keyboard(&mut self, cx: &mut Context<Self>) {
+        let Some(talk) = self.hey_ghostex.talk.as_mut() else {
+            return;
+        };
+        talk.window.keyboard = true;
+        let Some(window) = &talk.window.window else {
+            return;
+        };
+        let (handle, native) = (window.handle, window.native);
+        cx.defer(move |cx| {
+            // No window manager looks after this window on Linux, so none gives it the keyboard.
+            #[cfg(target_os = "linux")]
+            platform::show_window(native, true);
+            #[cfg(not(target_os = "linux"))]
+            platform::focus_window(native);
+            let _ = handle.update(cx, |view, window, cx| view.keys.focus(window, cx));
+        });
+    }
+
+    /// The card shows something else or moved: the keyboard it was given stays with it.
+    pub(super) fn keep_hey_ghostex_keyboard(&mut self, cx: &mut Context<Self>) {
+        let talk = self.hey_ghostex.talk.as_ref();
+        if talk.is_some_and(|talk| talk.window.keyboard) {
+            self.give_hey_ghostex_keyboard(cx);
+        }
+    }
+
+    fn hey_ghostex_key(&mut self, key: &str, cx: &mut Context<Self>) {
+        let Some(talk) = self.hey_ghostex.talk.as_mut() else {
+            return;
+        };
+        match &mut talk.stage {
+            Stage::Choosing {
+                targets, picked, ..
+            } => {
+                let place = match key {
+                    "down" => (*picked + 1).min(targets.len() - 1),
+                    "up" => picked.saturating_sub(1),
+                    "escape" => return self.cancel_hey_ghostex(cx),
+                    _ => {
+                        if key == "enter" {
+                            let row = *picked;
+                            return self.confirm_hey_ghostex(row, cx);
+                        }
+                        let number = key.parse::<usize>().ok();
+                        let row = number.and_then(|number| number.checked_sub(1));
+                        if let Some(target) = row.and_then(|row| targets.get(row)).cloned() {
+                            self.choose_hey_ghostex_target(target, false, cx);
+                        }
+                        return;
+                    }
+                };
+                *picked = place;
+                talk.window.rows.scroll_to_item(place);
+                self.redraw_hey_ghostex(cx);
+            }
+            Stage::Going { .. } if key == "enter" => self.send_hey_ghostex_now(true, cx),
+            Stage::Going { .. } if key == "escape" => self.undo_hey_ghostex(cx),
+            _ => {}
+        }
     }
 
     /// The window is as big as the card in it, so it covers nothing it doesn't show.
@@ -115,6 +189,7 @@ impl GhostexGpuiApp {
 }
 
 pub(super) struct CardView {
+    keys: FocusHandle,
     app: WeakEntity<GhostexGpuiApp>,
     _observe: Subscription,
 }
@@ -133,26 +208,37 @@ impl Render for CardView {
             window.request_animation_frame();
         }
         // Taller than the window at first: the card is measured, then the window follows it.
-        div().size_full().relative().child(
-            div()
-                .absolute()
-                .top(px(0.0))
-                .left(px(0.0))
-                .children(drawn)
-                .child(
-                    canvas(
-                        move |bounds: Bounds<Pixels>, _, cx: &mut App| {
-                            let drawn = size(bounds.size.width.ceil(), bounds.size.height.ceil());
-                            cx.defer(move |cx| {
-                                let _ =
-                                    owner.update(cx, |app, cx| app.fit_hey_ghostex_card(drawn, cx));
-                            });
-                        },
-                        |_, _, _, _| (),
-                    )
+        let keys = self.app.clone();
+        div()
+            .track_focus(&self.keys)
+            .on_key_down(move |event: &KeyDownEvent, _, cx| {
+                let key = event.keystroke.key.clone();
+                cx.stop_propagation();
+                let _ = keys.update(cx, |app, cx| app.hey_ghostex_key(&key, cx));
+            })
+            .size_full()
+            .relative()
+            .child(
+                div()
                     .absolute()
-                    .inset_0(),
-                ),
-        )
+                    .top(px(0.0))
+                    .left(px(0.0))
+                    .children(drawn)
+                    .child(
+                        canvas(
+                            move |bounds: Bounds<Pixels>, _, cx: &mut App| {
+                                let drawn =
+                                    size(bounds.size.width.ceil(), bounds.size.height.ceil());
+                                cx.defer(move |cx| {
+                                    let _ = owner
+                                        .update(cx, |app, cx| app.fit_hey_ghostex_card(drawn, cx));
+                                });
+                            },
+                            |_, _, _, _| (),
+                        )
+                        .absolute()
+                        .inset_0(),
+                    ),
+            )
     }
 }

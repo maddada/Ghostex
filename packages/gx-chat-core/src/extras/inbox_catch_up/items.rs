@@ -593,6 +593,9 @@ pub fn items(state: &ChatState, context: &ChatContext) -> Option<Value> {
         .chain(
             ask_rows(&dock_rows)
                 .into_iter()
+                // gxserver lists it itself, once, with what the owner's answer needs
+                // (server/src/inbox_list/approvals.rs).
+                .filter(|row| text(row, "kind") != crate::extras::owner_asks::KIND)
                 .map(|row| ping(state, context, row)),
         )
         .collect();

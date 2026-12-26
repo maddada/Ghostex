@@ -93,6 +93,7 @@ pub struct SessionOptionsDocument {
     pub session_key: Option<String>,
     pub catalog: Option<PublishedCatalog>,
     pub option_descriptors: Vec<OptionDescriptor>,
+    /// Without the detection times ([`without_detection_times`]).
     pub state: OptionState,
 }
 
@@ -400,7 +401,7 @@ pub fn compute_native_chat_options(state: &ChatState, _context: &ChatContext) ->
             model_icon: catalog.model_icon.clone(),
         }),
         option_descriptors: option_descriptors.clone(),
-        state: values.clone(),
+        state: without_detection_times(&values),
     };
     NativeChatOptions {
         catalog,
@@ -415,6 +416,18 @@ pub fn compute_native_chat_options(state: &ChatState, _context: &ChatContext) ->
         option_labels,
         session_options,
     }
+}
+
+/// The option values as the document publishes them.
+///
+/// CDXC:SessionChat 2026-12-26 WHY:
+/// gxserver reads the agent's model line again every few seconds and stamps each read with a new `detectedAt`, so a still new chat published a document that differed only in that stamp and the whole window was drawn again for it. Nothing that draws reads the stamp, so it stays in the core's state, where the rules that weigh an old read against a new pick use it, and out of every published copy (`selectedOptions` in document.rs too).
+fn without_detection_times(values: &OptionState) -> OptionState {
+    let mut values = values.clone();
+    for value in values.values_mut() {
+        value.detected_at = None;
+    }
+    values
 }
 
 /// The storage key the option values are kept under, latching a draft's agent suffix.

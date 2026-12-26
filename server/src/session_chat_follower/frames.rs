@@ -268,6 +268,12 @@ pub(super) fn emit_state_frame(
                 &config.session_id,
                 true,
             );
+            crate::owner_asks::insert_owner_asks(
+                &mut frame,
+                &config.project_id,
+                &config.session_id,
+                true,
+            );
             crate::session_needs_you::insert_needs_you(
                 &mut frame,
                 &config.project_id,
@@ -401,6 +407,12 @@ pub(super) fn emit_snapshot_frame(
                 &config.session_id,
             );
             crate::secret_requests::insert_secret_requests(
+                &mut frame,
+                &config.project_id,
+                &config.session_id,
+                true,
+            );
+            crate::owner_asks::insert_owner_asks(
                 &mut frame,
                 &config.project_id,
                 &config.session_id,

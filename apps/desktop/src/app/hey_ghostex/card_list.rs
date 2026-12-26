@@ -21,13 +21,21 @@ const NUMBERED: usize = 9;
 const RUNNING: u32 = 0x34c759;
 
 impl Card<'_> {
-    pub(super) fn choosing(&self, talk: &Talk, targets: &[Target], why: &Why) -> Div {
+    pub(super) fn choosing(
+        &self,
+        talk: &Talk,
+        targets: &[Target],
+        picked: usize,
+        why: &Why,
+    ) -> Div {
         let how = if talk.recording.is_some() {
-            "Say its name or its number, or click it"
+            "Say \u{201c}send it\u{201d}, a name or a number"
+        } else if talk.window.keyboard {
+            "Click one, or press Enter"
         } else {
             "Click one"
         };
-        let shown = talk.shown.as_ref().filter(|_| !matches!(why, Why::Unsure));
+        let shown = talk.shown.as_ref();
         let head = match shown {
             None => self.row().child(app_icon(30.0)).child(
                 div()
@@ -45,7 +53,11 @@ impl Card<'_> {
                     masked_string(from.title.clone())
                 ),
                 Why::Back => "Nothing was sent. Send it to:".to_string(),
-                Why::Unsure | Why::Again => "Send it to:".to_string(),
+                Why::Unsure => {
+                    let title = targets.get(picked).map(|target| target.title.clone());
+                    format!("Send it to {}?", masked_string(title.unwrap_or_default()))
+                }
+                Why::Again => "Send it to:".to_string(),
             };
             self.row()
                 .mt(px(10.0))
@@ -56,10 +68,10 @@ impl Card<'_> {
                 .child(self.detail(&said).min_w_0().truncate())
                 .child(self.detail(how).flex_none())
         });
-        let rows = targets
-            .iter()
-            .enumerate()
-            .map(|(index, target)| self.choice(index, target, talk.looks.get(&target.id)));
+        let rows = targets.iter().enumerate().map(|(index, target)| {
+            let look = talk.looks.get(&target.id);
+            self.choice(index, target, look, index == picked)
+        });
         div()
             .child(head.child(self.cancel()))
             .children(where_to)
@@ -71,12 +83,18 @@ impl Card<'_> {
                     .mx(px(-8.0))
                     .max_h(px(LIST_HEIGHT))
                     .overflow_y_scroll()
+                    .track_scroll(&talk.window.rows)
                     .children(rows),
             )
     }
 
-    fn choice(&self, index: usize, target: &Target, look: Option<&Look>) -> AnyElement {
-        let to = target.clone();
+    fn choice(
+        &self,
+        index: usize,
+        target: &Target,
+        look: Option<&Look>,
+        picked: bool,
+    ) -> AnyElement {
         let place = look.map_or(target.project.as_str(), |look| look.place.as_str());
         let number = div()
             .flex()
@@ -95,7 +113,7 @@ impl Card<'_> {
             });
         let title = masked_string(target.title.clone());
         self.pressable(("hey-ghostex-chat", index), move |app, cx| {
-            app.choose_hey_ghostex_target(to.clone(), false, cx)
+            app.confirm_hey_ghostex(index, cx)
         })
         .aria_label(title.clone())
         .justify_start()
@@ -103,6 +121,13 @@ impl Card<'_> {
         .w_full()
         .px(px(8.0))
         .gap(px(10.0))
+        // The one "send it" sends to. The outline tells it from the row under the mouse.
+        .border_1()
+        .border_color(gpui::transparent_black())
+        .when(picked, |row| {
+            row.bg(self.c.hairline)
+                .border_color(self.c.muted.opacity(0.45))
+        })
         .child(number)
         .child(self.mark(look.map(|look| &look.mark)))
         .child(
@@ -131,6 +156,20 @@ impl Card<'_> {
                 .child(self.detail(&masked_string(place.to_string())).truncate()),
         )
         .children(look.and_then(|look| self.computer(look)))
+        .when(picked, |row| {
+            row.child(
+                div()
+                    .flex_none()
+                    .px(px(10.0))
+                    .py(px(4.0))
+                    .rounded(px(7.0))
+                    .bg(self.c.control)
+                    .text_size(px(12.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(self.c.strong)
+                    .child("Send it"),
+            )
+        })
         .into_any_element()
     }
 

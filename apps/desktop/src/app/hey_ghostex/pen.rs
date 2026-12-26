@@ -30,6 +30,8 @@ use crate::app::ghostex_capture::{grab, platform};
 
 /// How long the desktop needs to take our own windows off the screen (Ghostex Capture's).
 const SETTLE: Duration = Duration::from_millis(140);
+/// The card's own window is drawn by then.
+const CARD_OPENS: Duration = Duration::from_millis(160);
 /// A press that hardly moved is a click, not a circle.
 const LEAST_STROKE: f32 = 24.0;
 /// A second stroke this near the last circle belongs to it,
@@ -136,6 +138,7 @@ impl GhostexGpuiApp {
                             _observe: watch(&owner, cx),
                             app: owner.clone(),
                             index,
+                            last: None,
                         })
                     },
                 );
@@ -167,8 +170,31 @@ impl GhostexGpuiApp {
     /// The arrow button: the mouse works in the apps again.
     pub(super) fn hey_ghostex_mouse(&mut self, cx: &mut Context<Self>) {
         self.hey_ghostex.early = None;
-        self.close_hey_ghostex_screens(cx);
+        self.leave_hey_ghostex_screens(cx);
+    }
+
+    /// The card moves from the pictures of the screens into a window of its own. The pictures stay
+    /// until that window is there, so the card never blinks.
+    pub(super) fn leave_hey_ghostex_screens(&mut self, cx: &mut Context<Self>) {
+        let Some(talk) = self.hey_ghostex.talk.as_mut() else {
+            return;
+        };
+        talk.stroke = None;
+        let windows: Vec<_> = talk
+            .screens
+            .drain(..)
+            .filter_map(|entry| entry.window)
+            .collect();
         self.show_hey_ghostex_card(cx);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(CARD_OPENS).await;
+            let _ = this.update(cx, |app, cx| {
+                windows.into_iter().for_each(|window| window.close(cx));
+                // Change was clicked in one of them, and it takes the keyboard along.
+                app.keep_hey_ghostex_keyboard(cx);
+            });
+        })
+        .detach();
     }
 
     pub(super) fn close_hey_ghostex_screens(&mut self, cx: &mut Context<Self>) {
@@ -295,6 +321,8 @@ impl GhostexGpuiApp {
 pub(super) struct PenView {
     app: WeakEntity<GhostexGpuiApp>,
     index: usize,
+    /// What it showed last, and whether the card was on it.
+    last: Option<(Arc<RenderImage>, bool)>,
     _observe: Subscription,
 }
 
@@ -329,6 +357,27 @@ impl PenView {
         .absolute()
         .inset_0()
     }
+}
+
+fn picture_of(render: Arc<RenderImage>, viewport: gpui::Size<Pixels>) -> impl IntoElement {
+    img(ImageSource::Render(render))
+        .absolute()
+        .left(px(0.0))
+        .top(px(0.0))
+        .w(viewport.width)
+        .h(viewport.height)
+}
+
+/// The card where its own window will show it.
+fn card_at(app: &GhostexGpuiApp, owner: &WeakEntity<GhostexGpuiApp>, cx: &App) -> gpui::Div {
+    div()
+        .absolute()
+        .left(px(0.0))
+        .right(px(0.0))
+        .bottom(px(card::FROM_BOTTOM))
+        .flex()
+        .justify_center()
+        .children(card::card(app, owner, cx))
 }
 
 /// The strokes, as the pen leaves them.
@@ -394,8 +443,14 @@ impl Render for PenView {
             .as_ref()
             .and_then(|talk| Some((talk, talk.screens.get(index)?)))
         else {
-            return root;
+            // The card's own window is opening over it.
+            let viewport = window.viewport_size();
+            return root.when_some(self.last.clone(), |root, (render, card)| {
+                root.child(picture_of(render, viewport))
+                    .when(card, |root| root.child(card_at(app, &self.app, cx)))
+            });
         };
+        self.last = Some((entry.render.clone(), entry.card));
         let here: Vec<&Circle> = talk
             .circles
             .iter()
@@ -411,41 +466,34 @@ impl Render for PenView {
             strokes.extend(early.ink(entry.screen.bounds));
         }
         let viewport = window.viewport_size();
-        root.child(
-            img(ImageSource::Render(entry.render.clone()))
-                .absolute()
-                .left(px(0.0))
-                .top(px(0.0))
-                .w(viewport.width)
-                .h(viewport.height),
-        )
-        .child(ink(strokes))
-        .children(here.iter().filter_map(|circle| {
-            let corner = picture::around(&circle.strokes)?.origin - point(px(9.0), px(9.0));
-            Some(
-                card::badge(circle.number, 22.0, 13.0)
-                    .absolute()
-                    .left(corner.x.max(px(2.0)))
-                    .top(corner.y.max(px(2.0))),
-            )
-        }))
-        // Out of the way while something is drawn, so a circle can go under it.
-        .when(entry.card && talk.stroke.is_none(), |root| {
-            root.child(
-                div()
-                    .absolute()
-                    .left(px(0.0))
-                    .right(px(0.0))
-                    .bottom(px(card::FROM_BOTTOM))
-                    .flex()
-                    .justify_center()
-                    .child(
-                        div()
-                            .relative()
-                            .children(card::card(app, &self.app, cx))
-                            .child(self.card_height()),
-                    ),
-            )
-        })
+        root.child(picture_of(entry.render.clone(), viewport))
+            .child(ink(strokes))
+            .children(here.iter().filter_map(|circle| {
+                let corner = picture::around(&circle.strokes)?.origin - point(px(9.0), px(9.0));
+                Some(
+                    card::badge(circle.number, 22.0, 13.0)
+                        .absolute()
+                        .left(corner.x.max(px(2.0)))
+                        .top(corner.y.max(px(2.0))),
+                )
+            }))
+            // Out of the way while something is drawn, so a circle can go under it.
+            .when(entry.card && talk.stroke.is_none(), |root| {
+                root.child(
+                    div()
+                        .absolute()
+                        .left(px(0.0))
+                        .right(px(0.0))
+                        .bottom(px(card::FROM_BOTTOM))
+                        .flex()
+                        .justify_center()
+                        .child(
+                            div()
+                                .relative()
+                                .children(card::card(app, &self.app, cx))
+                                .child(self.card_height()),
+                        ),
+                )
+            })
     }
 }

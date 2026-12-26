@@ -16,6 +16,12 @@ use gpui_component::h_flex;
 
 pub(crate) const EASY_FALLBACK: &str = "Fall back to Easy Connect";
 pub(crate) const EASY_FALLBACK_INFO: &str = "When Tailscale is off, your computers reach each other through Easy Connect: an encrypted link over the internet that only your own computers can use. If your computers can't reach each other directly, a relay passes it on. It can't read it.";
+/// The second paragraph of the (i).
+///
+/// CDXC:RemotePairing 2026-12-26 DECISION:
+/// User, of this (i): "we have to say in 2nd paragraph that Easy Connect uses Tailscale's official Tailcat package and relays, and that we host a relay to help people get better connections when using ghostex in case the official free tailcat relays are congested." and "please say we have our own relay because the tailscale relays were sometimes under load or not as fast". It also says which relay is used, because Ghostex's is the default and not only a stand-in (`TailcatRelayMode`).
+/// SEE-ALSO: `easyInfoMore` in apps/mobile/app/src/copy/mesh.ts says the same.
+const EASY_FALLBACK_INFO_MORE: &str = "Easy Connect uses Tailscale's official Tailcat package. We host our own relay because Tailscale's free relays were sometimes under load or not as fast. Ghostex uses ours unless you pick another one in Settings on your computer.";
 
 /// What the switch says on a screen, and how it is on the user's computers now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,7 +103,11 @@ pub(crate) fn easy_fallback_info(p: &ModalPalette, id: &'static str) -> AnyEleme
         .aria_label(SharedString::from("What is Easy Connect?"))
         .child(modal_icon("titlebar/info-circle.svg", 14.0, p.muted))
         .tooltip_stays_on_press()
-        .tooltip(wrapped_tooltip_text(EASY_FALLBACK_INFO))
+        .tooltip(wrapped_tooltip_text(format!(
+            "{}\n\n{}",
+            ghostex_i18n::tr(EASY_FALLBACK_INFO),
+            ghostex_i18n::tr(EASY_FALLBACK_INFO_MORE)
+        )))
         .into_any_element()
 }
 

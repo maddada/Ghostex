@@ -753,8 +753,16 @@ impl InboxPage {
             });
             return true;
         }
-        let said = format!("Sent: {label}");
-        self.run_answer(on, InboxMark::Answered, said, command, cx);
+        // A suggestion's Dismiss stands among its answers but sends its agent nothing: it is put
+        // away as the ⋯ menu's Dismiss does, so it keeps Undo and Restore.
+        // SEE-ALSO: the phone's src/screens/inbox/RunFoot.tsx.
+        let (mark, said) =
+            if text(row, "kind") == "suggestion" && command["type"] == "markAllInboxRead" {
+                (InboxMark::NotNeeded, "Dismissed".to_string())
+            } else {
+                (InboxMark::Answered, format!("Sent: {label}"))
+            };
+        self.run_answer(on, mark, said, command, cx);
         true
     }
 

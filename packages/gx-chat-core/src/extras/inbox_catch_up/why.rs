@@ -68,7 +68,7 @@ pub(super) fn from(state: &ChatState, row: &Value, named: &str, item: Item) -> S
     } else {
         match text(row, "kind") {
             _ if item == Item::ToDo || row["needsYou"] == true => ("To-do", "from"),
-            "blocked" => ("Blocked", "in"),
+            "blocked" | crate::extras::owner_asks::KIND => ("Blocked", "in"),
             "item" => ("Done", "by"),
             "threadWait" => ("Waiting", "in"),
             _ => ("Question", "from"),

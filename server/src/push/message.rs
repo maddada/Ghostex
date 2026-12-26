@@ -215,6 +215,9 @@ pub(crate) struct AlertEvent {
     /// coordinator, where the card is relayed (`openSessionId`; an older phone ignores it and
     /// opens the thread).
     pub(crate) open_session_id: Option<String>,
+    /// The line of the Inbox a tap opens (its id in `/api/readInbox`). An older phone ignores it
+    /// and opens the session.
+    pub(crate) inbox_item: Option<String>,
     /// Optional deep-link URL carried in `data.url` (e.g. `ghostex://accounts` for pool-level
     /// alerts that have no single session behind them; v11.2.1+ phones pass `data.url` to
     /// `handleDeepLink` instead of trying to open `sessionId` as a session).
@@ -340,6 +343,9 @@ pub(crate) fn alert_message(
         });
         if let Some(open) = event.open_session_id.as_deref().filter(|id| !id.is_empty()) {
             data["openSessionId"] = json!(open);
+        }
+        if let Some(item) = &event.inbox_item {
+            data["inboxItem"] = json!(item);
         }
         if let Some(url) = event.url.as_deref().filter(|value| !value.is_empty()) {
             data["url"] = json!(url);

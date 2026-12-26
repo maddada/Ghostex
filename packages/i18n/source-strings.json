@@ -2447,6 +2447,7 @@
  "Easy Connect is on. Only the devices in this list get in.",
  "Easy Connect is still being set up on {name}. It comes in by itself then.",
  "Easy Connect served ports",
+ "Easy Connect uses Tailscale's official Tailcat package. We host our own relay because Tailscale's free relays were sometimes under load or not as fast. Ghostex uses ours unless you pick another one in Settings on your computer.",
  "Easy Connect was off there",
  "Echo",
  "Edit",

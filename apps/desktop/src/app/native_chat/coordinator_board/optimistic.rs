@@ -358,8 +358,11 @@ impl NativeChatView {
     }
 }
 
-/// An approval or a secret request: the Inbox never stays collapsed over one (gx-chat-core
-/// `work_cards::dock`).
+/// An approval, a secret request or what only the user may allow: the Inbox never stays collapsed
+/// over one (gx-chat-core `work_cards::dock`).
 fn stops_agent(row: &Value) -> bool {
-    row["kind"] == "approval" || row["kind"] == "secret"
+    matches!(
+        row["kind"].as_str(),
+        Some("approval" | "secret" | ghostex_gx_chat_core::extras::owner_asks::KIND)
+    )
 }

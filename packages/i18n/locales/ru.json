@@ -4149,6 +4149,7 @@
  "Easy Connect is on. Only the devices in this list get in.": "Easy Connect включён. Входят только устройства из этого списка.",
  "Easy Connect is still being set up on {name}. It comes in by itself then.": "Easy Connect на {name} ещё настраивается. Потом он присоединится сам.",
  "Easy Connect served ports": "Порты, обслуживаемые Easy Connect",
+ "Easy Connect uses Tailscale's official Tailcat package. We host our own relay because Tailscale's free relays were sometimes under load or not as fast. Ghostex uses ours unless you pick another one in Settings on your computer.": "Easy Connect использует официальный пакет Tailcat от Tailscale. Мы держим собственный ретранслятор, потому что бесплатные ретрансляторы Tailscale иногда были перегружены или работали медленнее. Ghostex использует наш, если вы не выберете другой в настройках на компьютере.",
  "Edit": "Изменить",
  "Edit Delayed Send": "Изменить отложенную отправку",
  "Edit Machine": "Изменить машину",
