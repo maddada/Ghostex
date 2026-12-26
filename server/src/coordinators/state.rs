@@ -267,6 +267,14 @@ pub fn classify_thread_session(
 /// server/src/server/coordinator_runtime/), which `thread_needs_user_approval` counts as an
 /// approval.
 pub fn waits_only_on_bare_attention(session: &Value) -> bool {
+    rang_without_a_prompt(session)
+        && !crate::session_approval::session_has_question(session)
+        && session_usage_limit_info(session, None, false).is_none()
+}
+
+/// True when a running session is in an attention that no card and no screen reading explains, also
+/// with an earlier question open or at a usage limit.
+pub fn rang_without_a_prompt(session: &Value) -> bool {
     effective_lifecycle_state(session) == "running"
         && presentation_activity(session, &crate::presentation::now_iso()) == "attention"
         && !matches!(
@@ -279,8 +287,6 @@ pub fn waits_only_on_bare_attention(session: &Value) -> bool {
         && recorded_screen_wait(session).is_none()
         && !session_has_pending_secret(session)
         && thread_prompt(session).is_none()
-        && !crate::session_approval::session_has_question(session)
-        && session_usage_limit_info(session, None, false).is_none()
 }
 
 fn session_has_seen_working(session: &Value) -> bool {
@@ -509,6 +515,15 @@ pub fn thread_wait_info(session: &Value, state: ThreadState) -> Option<ThreadWai
         auto_recover: false,
         needs_user: approval,
     })
+}
+
+/// The usage limit of a session whose own question card is open: [`thread_wait_info`] names the
+/// question, and answered, the session still would not go on. `None` once it moved to another account.
+pub(crate) fn usage_limit_behind_question(session: &Value) -> Option<ThreadWaitInfo> {
+    if crate::accounts::carry_on::blocked_state(session).is_some() {
+        return None;
+    }
+    session_usage_limit_info(session, None, false)
 }
 
 /// Reads usage-limit recovery / quota-wait state from `runtimeSettings.accountRecovery` and

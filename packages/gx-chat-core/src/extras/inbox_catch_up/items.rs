@@ -90,7 +90,9 @@ fn page_of(row: &Value) -> Value {
 /// (`work_cards::details_fields`), or why a line of work is stuck.
 fn body_of(row: &Value) -> String {
     if row["note"] == true {
-        return cut_at(text(row, "body"), MAX_NOTE_CHARS);
+        // One text here, so what joined a suggestion's card is in it.
+        let words = row["wholeBody"].as_str().unwrap_or(text(row, "body"));
+        return cut_at(words, MAX_NOTE_CHARS);
     }
     if row["details"] == true {
         return cut(text(row, "body"));
@@ -158,13 +160,15 @@ fn dismiss_of(row: &Value) -> Value {
 /// The row's own ⋯ (`menu`) for a list outside the chat, where there is always a way into it: a row
 /// without Show in chat gets it here, at its place. For agents stays out: a client that knows it adds
 /// the row itself from the item's `forAgents`, and a phone from before it would draw a row that does
-/// nothing.
+/// nothing, as it would "Dismiss and say why…", which the chat's own Inbox has.
 fn menu_of(row: &Value) -> Value {
     let Some(rows) = row["menu"].as_array() else {
         return Value::Null;
     };
     let mut rows = rows.clone();
-    rows.retain(|entry| entry["action"] != inbox_menu::FOR_AGENTS);
+    rows.retain(|entry| {
+        entry["action"] != inbox_menu::FOR_AGENTS && entry["action"] != inbox_menu::DISMISS_WHY
+    });
     if !rows.iter().any(|entry| entry["action"] == "showInChat") {
         let elsewhere = "Use elsewhere";
         let headed = rows.iter().any(|entry| entry["heading"] == true);
@@ -696,14 +700,19 @@ fn finished(state: &ChatState, row: &Value) -> Value {
     out
 }
 
-/// A suggestion: Do it or Dismiss, and Reply, as its card in the chat has them. One from a gxserver
+/// A suggestion: Queue it or Dismiss, and Reply, as its card in the chat has them. One from a gxserver
 /// that takes no answer to it has only its Seen.
 fn suggestion(state: &ChatState, row: &Value) -> Value {
     let id = status_id(row);
     let own = &row["suggestion"];
     let answers = if own.is_object() {
         json!([
-            { "label": own["doIt"]["label"], "command": own["doIt"]["command"], "tone": "primary" },
+            {
+                "label": own["doIt"]["label"],
+                "command": own["doIt"]["command"],
+                "tone": "primary",
+                "queues": own["doIt"]["queues"],
+            },
             { "label": own["notNow"]["label"], "command": own["notNow"]["command"] },
         ])
     } else {
@@ -713,6 +722,8 @@ fn suggestion(state: &ChatState, row: &Value) -> Value {
         "id": id,
         "kind": "suggestion",
         "suggestionType": row["suggestionType"],
+        // "3 times +1", when other agents came across it too.
+        "count": row["count"],
         "finished": false,
         "title": row["title"],
         "from": why::from(state, row, "", why::Item::Suggestion),
@@ -736,8 +747,9 @@ fn suggestion(state: &ChatState, row: &Value) -> Value {
     })
 }
 
-/// `{pings, finished, snoozed, suggestions}` of this chat, or `None` when it has none of them.
-/// `suggestions` came later: a client that does not know the field leaves them out, as before.
+/// `{pings, finished, snoozed, suggestions, queued}` of this chat, or `None` when it has none of
+/// them. `suggestions` and `queued` came later: a client that does not know a field leaves them
+/// out, as before.
 pub fn items(state: &ChatState, context: &ChatContext) -> Option<Value> {
     let dock = super::super::work_cards::dock(state, context);
     let rows = |value: &Value| value.as_array().cloned().unwrap_or_default();
@@ -774,12 +786,20 @@ pub fn items(state: &ChatState, context: &ChatContext) -> Option<Value> {
             })
         })
         .collect();
-    if pings.is_empty() && done.is_empty() && snoozed.is_empty() && suggestions.is_empty() {
+    let queued = crate::extras::suggestion_queue::items(&dock);
+    if [&pings, &done, &snoozed, &suggestions, &queued]
+        .iter()
+        .all(|rows| rows.is_empty())
+    {
         return None;
     }
-    Some(
-        json!({ "pings": pings, "finished": done, "snoozed": snoozed, "suggestions": suggestions }),
-    )
+    Some(json!({
+        "pings": pings,
+        "finished": done,
+        "snoozed": snoozed,
+        "suggestions": suggestions,
+        "queued": queued,
+    }))
 }
 
 /// The command that makes the done item `id` open again ([`super::looking`]).
@@ -789,6 +809,7 @@ pub fn restores(state: &ChatState, context: &ChatContext, id: &str) -> Option<Va
     super::Past {
         recent: &rows(&dock["recent"]),
         snoozed: &rows(&dock["snoozed"]),
+        queued: crate::extras::suggestion_queue::rows_of(&dock),
     }
     .way_back(id)
 }

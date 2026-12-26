@@ -1036,14 +1036,16 @@ fn tick_computer(
             .remote_snapshots
             .remove(server_id);
         for thread in &threads {
-            if record_remote_thread_progress(
+            let background_changed =
+                crate::coordinators::note_remote_thread_background(&thread.key(), false);
+            let state_changed = record_remote_thread_progress(
                 &db,
                 &thread.key(),
                 thread.observed_working,
                 "unreachable",
             )
-            .unwrap_or(false)
-            {
+            .unwrap_or(false);
+            if state_changed || background_changed {
                 let (project_id, session_id) = thread.coordinator_key();
                 let _ = schedule_presentation_session_delta(
                     state,
@@ -1263,6 +1265,13 @@ fn tick_computer(
             guard.remote_idles.remove(&key);
             continue;
         }
+        let background_changed = crate::coordinators::note_remote_thread_background(
+            &key,
+            session.as_ref().is_some_and(|session| {
+                session["lifecycleState"] == "running"
+                    && session["backgroundWorkDetectedAt"].is_string()
+            }),
+        );
         // As for a thread here (joined_chat/role.rs `settle_thread`): a change after a turn its
         // coordinator already heard of is no news.
         let agent_change = agent_change.filter(|change: &RemoteAgentChange| {
@@ -1397,14 +1406,14 @@ fn tick_computer(
         } else {
             report
         };
-        if record_remote_thread_progress(
+        let state_changed = record_remote_thread_progress(
             &db,
             &key,
             observed_working,
             observation.as_state(observed_working),
         )
-        .unwrap_or(false)
-        {
+        .unwrap_or(false);
+        if state_changed || background_changed {
             let (project_id, session_id) = thread.coordinator_key();
             let _ = schedule_presentation_session_delta(
                 state,

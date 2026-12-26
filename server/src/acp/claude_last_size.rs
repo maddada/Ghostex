@@ -14,8 +14,8 @@ use std::time::SystemTime;
 use serde_json::Value;
 
 /// The ends of the transcript tried in turn: the newest reply is nearly always in the first, and
-/// a turn that ended in large tool results needs the second.
-const TAILS: [u64; 2] = [256 * 1024, 4 * 1024 * 1024];
+/// a turn that ended in large tool results needs a larger one.
+const TAILS: [u64; 3] = [32 * 1024, 256 * 1024, 4 * 1024 * 1024];
 const REMEMBERED: usize = 512;
 
 type Stamp = (u64, Option<SystemTime>);

@@ -1249,6 +1249,28 @@ pub fn fail_session_chat_queued_prompt(
     fail_session_chat_queued_prompt_inner(paths, project_id, session_id, prompt_id, reason, true)
 }
 
+/// Dates a row by when its message was first sent, so a check of the transcript for it
+/// (`retire_instead_of_retry`) starts from there.
+pub(crate) fn date_session_chat_queued_prompt(
+    paths: &GxserverPaths,
+    prompt_id: &str,
+    sent_at_ms: i64,
+) -> Result<(), DomainStateError> {
+    let Some(sent_at) = chrono::DateTime::from_timestamp_millis(sent_at_ms) else {
+        return Ok(());
+    };
+    let db = open_gxserver_database(paths).map_err(internal_error)?;
+    db.execute(
+        "UPDATE session_chat_queued_prompts SET createdAt = ?1 WHERE promptId = ?2",
+        params![
+            sent_at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+            prompt_id
+        ],
+    )
+    .map_err(sql_error)?;
+    Ok(())
+}
+
 /// Marks a row `failed` without raising a send-failure card, red sidebar dot, or
 /// Notifications bell entry: used when retiring held rows because the session
 /// itself was deliberately closed.

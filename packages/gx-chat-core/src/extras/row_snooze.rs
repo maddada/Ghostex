@@ -63,10 +63,13 @@ fn id_of(row: &Value) -> String {
         [""; 3]
     };
     let request = approval.then(|| request_of(row)).flatten();
+    // A suggestion that something joined since is one the user has not put off.
+    let raised = Some(text(row, "raisedAt")).filter(|at| !at.is_empty());
     let hash = [text(row, "key"), text(row, "title")]
         .into_iter()
         .chain(asks)
         .chain(request)
+        .chain(raised)
         .flat_map(|part| part.bytes().chain(std::iter::once(0)))
         .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
             (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)

@@ -64,7 +64,9 @@ pub fn pending_with_startup_sends(
         .iter()
         .filter(|entry| match &entry.startup_delivery {
             Some(delivery) => {
-                delivery.state != "failed" || queue_ids.contains(&delivery.prompt_id.as_str())
+                delivery.state != "failed"
+                    || queue_ids.contains(&delivery.prompt_id.as_str())
+                    || crate::session::unrecorded::is_marked(entry)
             }
             None => true,
         })
@@ -199,6 +201,9 @@ pub fn settle_rows_gone_from_queue(
     entries
         .into_iter()
         .filter_map(|mut entry| {
+            if crate::session::unrecorded::is_marked(&entry) {
+                return Some(entry);
+            }
             // A form's echo names no row until its send is answered; it has its own ending.
             let Some(row) = entry
                 .queued_prompt_id

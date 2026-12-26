@@ -91,6 +91,25 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// The desktop's Changes row (helpers/titlebar/popup_rows.rs).
+    fn web_git_menu_changes_row(added: u64, removed: u64) -> AnyElement {
+        use crate::app::native_sidebar::project_status::commit_lines;
+        let text = titlebar_popup_menu_foreground().opacity(0.45);
+        let lines = commit_lines(added, removed, 12.0, |lines| lines.to_string());
+        div()
+            .id("web-git-changes")
+            .h(px(ROW_HEIGHT))
+            .px(px(10.0))
+            .mx(px(4.0))
+            .flex()
+            .items_center()
+            .text_size(px(12.5))
+            .text_color(text)
+            .child(div().flex_1().child("Changes"))
+            .child(lines.unwrap_or_else(|| div().child("None")))
+            .into_any_element()
+    }
+
     /// The letters of the open menu's actions (gx-core menu_letters.rs).
     fn web_git_menu_letters(&self) -> Vec<Option<MenuLetter>> {
         let rows = self
@@ -161,13 +180,9 @@ impl GhostexGpuiApp {
                         cx,
                     ),
                 );
-                rows.push(self.web_git_menu_row(
-                    "web-git-changes".into(),
-                    format!("+{} -{}", state.additions, state.deletions),
-                    None,
-                    None,
-                    true,
-                    cx,
+                rows.push(Self::web_git_menu_changes_row(
+                    state.additions,
+                    state.deletions,
                 ));
                 let sync_disabled = state.sync_remote_disabled
                     || (state.ahead_count == 0 && state.behind_count == 0);

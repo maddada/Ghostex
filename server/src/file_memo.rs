@@ -1,7 +1,7 @@
 //! Answers read from a file, kept until the file's length or modification time moves.
 //!
 //! CDXC:ServerDaemon 2026-11-05 WHY:
-//! Background passes read the same transcript tails again on every tick to answer the same question (the recovery pass every 30 seconds asked each running Claude session for its pending question and its last API failure, parsing a tail page each time): about a tenth of gxserver's CPU on a Mac with a dozen sessions (measured 2026-11-05, issues-1027/macos-perf), while most transcripts had not changed. An answer is kept against the file's length and modification time, read before the file is, so a kept answer is never older than the stamp it is kept under.
+//! Background passes read the same transcript tails again on every tick to answer the same question (the recovery pass every 30 seconds asked each running Claude session for its pending question, parsing a tail page each time): about a tenth of gxserver's CPU on a Mac with a dozen sessions (measured 2026-11-05, issues-1027/macos-perf), while most transcripts had not changed. An answer is kept against the file's length and modification time, read before the file is, so a kept answer is never older than the stamp it is kept under.
 
 use crate::lru_map::LruMap;
 use std::{
