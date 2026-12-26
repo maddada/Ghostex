@@ -93,6 +93,27 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// The desktop's is in apps/desktop/src/app/sidebar_rail/host.rs.
+    pub(crate) fn open_extension_place(
+        &mut self,
+        key: &str,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        match ghostex_gx_core::sidebar_rail::rail_item(key) {
+            Some(item) if self.sidebar_rail_item_state(item.key, cx).showing => {}
+            Some(item) if matches!(item.key, "storage" | "mediaGen" | "gbots" | "hermes") => {
+                self.run_sidebar_rail_item(item.key, None, window, cx)
+            }
+            _ => self.dispatch_gpui_workspace_action_toast(
+                "info",
+                "Not in the browser",
+                "This page opens in the Ghostex desktop app.",
+                cx,
+            ),
+        }
+    }
+
     /// A page in a browser has no links' page (app/custom_links/ on the desktop), so it shows no
     /// pinned link.
     pub(crate) fn sidebar_rail_link_pin(

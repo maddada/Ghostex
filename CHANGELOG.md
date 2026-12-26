@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Ghostex Flow has its own page in Settings.** Settings > Interface > Flow turns Flow on, as Settings > Extensions does, and has the keys that move around it, which were under Hotkeys. Under Power User Flags you can show the Back and Forward buttons in Flow. They go through every pane you were in, web pages and Files too, across projects.
 - **Allow and Deny work from the Inbox again.** In the full Inbox and on the phone, answering an agent that wanted to run a command said "Your answer didn't go through" in 14.2.0. In the chat it worked.
 - **What Autopilot holds back comes to your Inbox.** A step it won't allow by itself keeps its card for 30 minutes, then the agent goes on with the rest. The step stands first in your Inbox, under Urgent, whichever chat, project or computer it is from: **Allow it now**, or **Leave it out**. Before, it was refused and you had to find out yourself.
 - **Every item in the Inbox is one line.** A request for permission says in a few words what it is about ("Run: git push"). **Allow** and **Deny** stand on its line, under each other from line to line, with the three dots at the far right. Click the line for its card with all of it and every answer. Short answers stand side by side there.
@@ -58,7 +59,7 @@
 - **A pane you drag out of the window in Ghostex Flow goes back to its place** when you let go there. It used to land at the end of the strip or in the pane it was nearest to.
 - **Files, Changes, the Board and Automate in Ghostex Flow stay with the strip's project.** In a worktree's chat they show the worktree, and what you commit in Changes goes there. Commit, Push and Create PR no longer take you out of Flow.
 - **Open in default browser is a button in Ghostex Flow.** On a web page it sits right after the address. Copy address and Open in Classic are gone from the page's three dots.
-- **The top of a chat in Ghostex Flow matches Ghostex Classic.** The pane you are in shows the controls you pinned there, with the context % always on, and the three dots hold the rest, Fill the window and Customize. Pin or unpin a control in one and it changes in both. The other panes show nothing until you point at them. The X that closes a pane is always at the right end of its bar, whatever Close buttons in Settings says. With several tabs it closes the one in front.
+- **The top of a chat in Ghostex Flow matches Ghostex Classic.** The pane you are in shows the controls you pinned there, with the context % always on, and the three dots hold the rest and Customize. The button right before the X fills the window with the pane and puts it back, at the width you gave it. Pin or unpin a control in one and it changes in both. The other panes show nothing until you point at them. The X that closes a pane is always at the right end of its bar, whatever Close buttons in Settings says. With several tabs it closes the one in front.
 - **Work is in the three dots at the top of a chat.** It opens the same panel as before, in Ghostex Classic, Ghostex Flow and the browser. If you never use it, choose Customize there and turn Work off.
 - **Your Actions run in Ghostex Flow.** One you start opens as a terminal beside your chat, and starting it again restarts it there.
 - **Run in terminal in Ghostex Flow uses a terminal you have open.** The command goes to one of the project's terminals that waits at its prompt, and opens a new one only when none does. Text you left at that prompt is not run: it stays on the screen above the command, where you can copy it but no longer edit it.
@@ -147,6 +148,7 @@
 - **A new session no longer gets the same short ID as a session in another project on that computer.** When two shared one, closing a session on your phone could end the wrong one.
 - **Ghostex stays light with thousands of closed chats.** While agents worked, it kept reading the history of every closed chat again from disk: gigabytes a minute with a few thousand of them. Now it reads only what changed.
 - **Opening a page outside closes it in Ghostex.** When you open a page, a Live page or a document in your browser or another app, its tab here closes, and its pane when it was the only tab. It stays when nothing could open it, or when you typed something that isn't sent or saved yet. To keep both, turn on **Keep the page open in Ghostex too** under Power User Flags in Settings.
+- **Unpin any button at the top of a chat.** Right-click it and pick **Unpin from header**, and it moves to the three dots, where its pin brings it back. In Ghostex Flow this was missing on the context %, and now it comes first for every button there. In Classic the small arrows beside Start, Open, Commit and Voice Call have it too. **Customize** in the three dots has a switch for each.
 
 ## 14.2.0 - 2026-12-25
 

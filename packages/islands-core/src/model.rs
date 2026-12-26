@@ -169,6 +169,8 @@ pub struct Column {
     pub id: ColumnId,
     pub tiles: Vec<Tile>,
     pub width: Width,
+    /// The width it goes back to when it no longer fills the view.
+    pub unfilled: Width,
 }
 
 impl Column {
@@ -177,6 +179,7 @@ impl Column {
             id: ColumnId(fresh()),
             tiles,
             width,
+            unfilled: Width::Auto,
         }
     }
 }

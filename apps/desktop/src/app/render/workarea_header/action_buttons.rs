@@ -308,7 +308,7 @@ impl GhostexGpuiApp {
                 cx.listener(move |this, _: &MouseDownEvent, window, cx| {
                     window.prevent_default();
                     cx.stop_propagation();
-                    this.header_pins.unpin_row_in.set(None);
+                    this.header_pins.unpin_row_in.set(Some(kind));
                     let state = anchor_caret_right.read(cx);
                     let trigger_bounds = state.trigger_bounds_captured.then_some(state.bounds);
                     menu(this, trigger_bounds, window, cx);
