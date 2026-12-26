@@ -852,6 +852,20 @@ fn forget_later(
     write_later(state, db, project_id, session_id, &ids)
 }
 
+/// Every session that put page `id` off For later (page ids are 32 random hex characters).
+pub(crate) fn sessions_putting_off(db: &rusqlite::Connection, id: &str) -> Vec<(String, String)> {
+    db.prepare(&format!(
+        "SELECT projectId, sessionId FROM sessions
+        WHERE instr(COALESCE(json_extract(runtimeSettingsJson, '$.{LATER_KEY}'), ''), ?1) > 0"
+    ))
+    .and_then(|mut statement| {
+        statement
+            .query_map(rusqlite::params![id], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
 /// Before page `old` is retired because `newest` replaces it: a session that put `old` off For
 /// later keeps `newest` put off too, with the same end when it was snoozed.
 ///
@@ -4049,7 +4063,7 @@ fn refresh_with_session(
     let until_value = session.pointer(&format!("/runtimeSettings/{LATER_UNTIL_KEY}"));
     let later = later_ids(session);
     // CDXC:SessionChat 2026-12-27 WHY:
-    // For later on a page the reader had opened, or on a coordinator's thread's page, switched back by itself seconds after the click: opened pages were already out of `open` here and thread pages never are in it, so the mark read as settled and was forgotten. What keeps a mark is that its page still waits (`waiting_ids`, `keep_opened`), not that it is counted. A page just published that this reading still holds back (`deferred_by_grace`) waits too.
+    // For later on a page the reader had opened, or on a coordinator's thread's page, switched back by itself seconds after the click: opened pages were already out of `open` here and thread pages never are in it, so the mark read as settled and was forgotten. What keeps a mark is that its page still waits (`waiting_ids`, `keep_opened`), not that it is counted. A page just published waits too, before this reading (`deferred_by_grace`) or its thread's index lists it.
     let mut keep_later = snoozes_running(until_value);
     for id in &later {
         let lower = id.to_ascii_lowercase();
@@ -4063,7 +4077,13 @@ fn refresh_with_session(
                         project_id,
                         session_id,
                     )
-                    .is_some_and(|page| !page.retired && !page.answered)))
+                    .is_some_and(|page| !page.retired && !page.answered))
+                || (is_coordinator
+                    && crate::visual_pages::another_sessions_page_waits(
+                        &state.paths.root_dir,
+                        id,
+                        (project_id, session_id),
+                    )))
         {
             keep_later.insert(id.clone());
         }
