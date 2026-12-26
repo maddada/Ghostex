@@ -186,28 +186,10 @@ pub(crate) fn rail_pages(store: &SettingsStore) -> Vec<RailPage> {
     };
     SettingsTabId::RAIL_ORDER
         .into_iter()
-        // OS Integration, Connectors and Debugging keep their own gate under their built-in
-        // extension switch (CDXC:Extensions 2026-10-19 in official_extensions.rs).
-        //
-        // CDXC:Settings 2026-10-29 DECISION:
-        // User (Q745, "rows only"): "Never hide pages; only rows inside pages". Show Advanced never takes a page out of this rail, so Workspaces, Cloud Boxes, Open In, OS Integration and Debugging stay listed whether it is on or off; it only shows or hides rows inside pages. This supersedes the 2026-09-26 decision (Debugging) and Q36-Q38 of 2026-10-21 (the other four) that took those pages out of the rail while it was off.
-        .filter(|tab| {
-            store.built_in_extension_allows_page(*tab)
-                && match tab {
-                    SettingsTabId::OsIntegration => store.os_integration_visible(),
-                    SettingsTabId::Connectors => store.connectors_visible(),
-                    SettingsTabId::Collab => store.collab_installed(),
-                    // Browser profiles are the built-in browser's (CDXC:CefRuntime 2026-12-08 in
-                    // tabs/general/web_runtime.rs).
-                    SettingsTabId::BrowserProfiles => {
-                        !super::tabs::general::web_runtime::built_in_browser_removed()
-                    }
-                    SettingsTabId::MacPermissions => {
-                        super::tabs::mac_permissions::mac_permissions_listed(store)
-                    }
-                    _ => true,
-                }
-        })
+        // Only the pages that matter now (CDXC:Settings 2026-12-27 DECISION in page_listing.rs).
+        // CDXC:Settings 2026-10-29 DECISION (Q745, "Never hide pages; only rows inside pages") was
+        // about Show Advanced: Power User Flags still never take a page out of this rail.
+        .filter(|tab| store.page_listed(*tab))
         .filter_map(|tab| {
             let sections = match tab {
                 SettingsTabId::Hotkeys => {

@@ -40,6 +40,7 @@ pub const PAGE_INTROS: &[(&str, &str)] = &[
     ("permissions", "How agents ask before acting, how you approve requests for this computer, and the activity log."),
     ("autopilot", "Keeps your sessions going while you're away, within limits you set, and logs what it did."),
     ("collab", "Share a chat through a link that opens in a browser, and what guests may do in it."),
+    ("sharing", "Share a Live page or a local port through a link: how links are made, when they end, and the ones open now."),
     ("storage", "See what fills each computer's disk, and clean up what Ghostex leaves behind."),
     ("secrets", "Where Ghostex reads keys from (1Password), and how agents ask you for a secret privately."),
     ("integrations", "What Ghostex adds to your agents and computer: the ghostex CLI, skills, Floating Capture and tools."),

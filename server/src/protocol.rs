@@ -1165,6 +1165,9 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // Claude Code's idle compaction settings, which the phone's Settings › Chat shows per
         // computer (agents/claude_idle_compaction.rs); it changes them with `updateSettingsPatch`.
         "/api/readClaudeCompaction" => remote_allowed(path),
+        // Which optional things are set up here, for the pages Settings lists
+        // (settings_pages_in_use.rs). It changes nothing.
+        "/api/readSettingsPagesInUse" => remote_allowed(path),
         // The memory guard's switches, which the phone's Settings › Connection shows per computer
         // (memory_guard/mod.rs); it changes them with `updateSettingsPatch`.
         "/api/readMemoryGuard" => remote_allowed(path),

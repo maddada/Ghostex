@@ -76,7 +76,7 @@ pub(crate) fn advanced_fold_header<V: SettingsPage>(
     settings_fold_row(
         p,
         FoldRow {
-            id: "settings-advanced-fold",
+            id: "settings-advanced-fold".into(),
             label: "Advanced".into(),
             open,
             frame: FoldFrame::Card,
@@ -108,7 +108,7 @@ pub(crate) enum FoldFrame {
 const FOLD_CHEVRON: f32 = 16.0;
 
 pub(crate) struct FoldRow {
-    pub(crate) id: &'static str,
+    pub(crate) id: SharedString,
     pub(crate) label: SharedString,
     pub(crate) open: bool,
     pub(crate) frame: FoldFrame,
@@ -138,7 +138,7 @@ pub(crate) fn settings_fold_row<V: SettingsPage>(
     let ring = ui_focus_ring_inset(p.ring);
     // GPUI has no disabled state to announce, so a held-open row is plain text, not a button.
     let base = h_flex()
-        .id(id)
+        .id(id.clone())
         .aria_label(label.clone())
         .aria_expanded(open)
         .accessibility_id(id)

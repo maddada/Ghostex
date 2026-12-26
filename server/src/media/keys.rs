@@ -201,6 +201,16 @@ pub fn has_saved_key(paths: &GxserverPaths, provider: MediaProviderId) -> bool {
     reference_path(paths, provider).is_file() || sealed_path(paths, provider).is_file()
 }
 
+/// Whether the user set Media Gen up here: a key saved, a setting changed, or a picture or video
+/// made. An agent CLI that could make pictures is not a setup.
+pub(crate) fn set_up(paths: &GxserverPaths) -> bool {
+    MediaProviderId::ALL
+        .into_iter()
+        .any(|provider| has_saved_key(paths, provider))
+        || super::store::config_path(paths).is_file()
+        || (super::store::gallery_db_path(paths).is_file() && super::store::total_count(paths) > 0)
+}
+
 /// Result of a free zero-spend key validation check.
 #[derive(Clone, Debug, Default)]
 pub struct KeyCheckInfo {

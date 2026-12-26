@@ -534,16 +534,9 @@ impl GpuiSettingsModalWindow {
     fn run_hit_action(&mut self, action: HitAction, enable: bool, cx: &mut Context<Self>) {
         match action {
             HitAction::TurnOn { id, .. } => {
-                let Some((key, enables)) = built_in::switch_key(id) else {
-                    return;
-                };
-                // What Settings > Extensions' switch writes (`official_switch_value`).
                 self.store.update(cx, |store, cx| {
-                    store.update_setting(key, json!(if enable { enables } else { !enables }), cx);
+                    super::off_page::switch_built_in(store, id, enable, cx)
                 });
-                crate::app::helpers::telemetry::record_gpui_built_in_extension_toggled_telemetry(
-                    id, enable,
-                );
             }
             HitAction::InstallCollab => self.install_collab(cx),
         }

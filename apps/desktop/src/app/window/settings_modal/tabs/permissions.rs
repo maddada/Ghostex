@@ -794,7 +794,7 @@ impl PermissionsTab {
         settings_fold_row(
             p,
             FoldRow {
-                id,
+                id: id.into(),
                 label: label.into(),
                 open,
                 frame: FoldFrame::Card,
