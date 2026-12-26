@@ -11,7 +11,8 @@
 //! Work leaves its session: an agent's background build outlives the shell that started it and then hangs below pid 1, still at the low priority it inherited. Restoring only what hangs below the session's host left it there for good, and so did a gxserver restart meanwhile (both seen on a MacBook on 2026-12-26). So on a Mac a session's processes are those of the host's coalition, which macOS keeps for every program the host's launchd job started, whatever its parent is; Linux's scope already holds them. What is slowed is written down (macOS) or asked from systemd (Linux), never taken from the sessions' saved state, which a restarted gxserver has not checked yet.
 //! Windows slows nothing: its process list has no arguments, so no session's host is found.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::Path;
 
 use serde_json::Value;
 
@@ -29,11 +30,13 @@ const SLOWED_FILE: &str = "slowed-work.json";
 
 #[derive(Default)]
 pub(super) struct Slowed {
-    /// The sessions slowed now, by zmx name, and what the system knows their processes by (`os`).
-    groups: BTreeMap<String, String>,
-    /// Restored by the last pass. Once more, for what a busy build started during it.
-    again: BTreeMap<String, String>,
-    /// The first pass restores what an earlier gxserver slowed before it stopped.
+    /// Every group of programs (`os::group`) that is slowed or may still be, and whether it was
+    /// restored once already. It leaves after the second time, which is for what a busy build
+    /// started during the first.
+    groups: BTreeMap<String, bool>,
+    /// The groups as last written down.
+    written: Option<BTreeSet<String>>,
+    /// The first pass takes over what an earlier gxserver slowed before it stopped.
     checked: bool,
 }
 
@@ -46,53 +49,64 @@ impl Slowed {
             Use::NotSure if self.checked => return,
             Use::NotSure => false,
         };
-        if !slow && self.checked && self.groups.is_empty() && self.again.is_empty() {
+        if !slow && self.checked && self.groups.is_empty() {
             return;
         }
         let file = state.paths.runtime_dir.join(SLOWED_FILE);
-        let wanted: HashSet<String> = if slow {
-            started_by_agents(state, rules).into_iter().collect()
+        let names = if slow {
+            started_by_agents(state, rules)
         } else {
-            HashSet::new()
+            Vec::new()
         };
-        let mut restore = std::mem::take(&mut self.again);
-        let trees = if self.checked && wanted.is_empty() {
+        let trees = if self.checked && names.is_empty() {
             HashMap::new()
         } else {
             trees()
         };
+        if !names.is_empty() && trees.is_empty() {
+            // The processes couldn't be listed.
+            return;
+        }
         if !self.checked {
             self.checked = true;
             os::free_this_server();
             let own = format!("{}-", state.metadata.server_id);
-            restore.extend(os::slowed_before(&own, &file, &trees));
+            let before = os::slowed_before(&own, &file, &trees);
+            self.groups
+                .extend(before.into_iter().map(|group| (group, false)));
         }
-        let saved = self.groups.clone();
-        self.groups.retain(|name, group| {
-            let keep = wanted.contains(name);
-            if !keep {
-                restore.insert(name.clone(), group.clone());
-                self.again.insert(name.clone(), group.clone());
+        let mut wanted: BTreeMap<String, Vec<u32>> = BTreeMap::new();
+        for name in &names {
+            let Some(tree) = trees.get(name).filter(|tree| !tree.pids.is_empty()) else {
+                continue;
+            };
+            if let Some(group) = os::group(name, tree.host) {
+                wanted.entry(group).or_default().extend(&tree.pids);
             }
-            keep
+        }
+        // Before anything is slowed, so a gxserver that stops right after still leaves word.
+        self.groups
+            .extend(wanted.keys().map(|group| (group.clone(), false)));
+        self.write_down(&file);
+        self.groups.retain(|group, restored_once| {
+            if wanted.contains_key(group) {
+                return true;
+            }
+            let restored = os::normal(group);
+            let done = restored && *restored_once;
+            *restored_once |= restored;
+            !done
         });
-        restore.retain(|name, _| !wanted.contains(name));
-        for group in restore.values() {
-            os::normal(group);
+        for (group, pids) in wanted {
+            os::slow(&group, &pids);
         }
-        for name in wanted {
-            let Some(tree) = trees.get(&name).filter(|tree| !tree.pids.is_empty()) else {
-                continue;
-            };
-            let Some(group) = os::group(&name, tree.host) else {
-                continue;
-            };
-            if os::slow(&group, &tree.pids) {
-                self.groups.insert(name, group);
-            }
-        }
-        if self.groups != saved {
-            os::write_down(&self.groups, &file);
+        self.write_down(&file);
+    }
+
+    fn write_down(&mut self, file: &Path) {
+        let groups: BTreeSet<String> = self.groups.keys().cloned().collect();
+        if self.written.as_ref() != Some(&groups) && os::write_down(&groups, file) {
+            self.written = Some(groups);
         }
     }
 }
@@ -205,7 +219,7 @@ fn ps() -> Vec<(u32, u32, String)> {
 
 #[cfg(target_os = "linux")]
 mod os {
-    use std::collections::{BTreeMap, HashMap};
+    use std::collections::{BTreeSet, HashMap};
     use std::path::Path;
     use std::process::{Command, Stdio};
 
@@ -231,15 +245,17 @@ mod os {
     }
 
     /// systemd itself knows which scopes there are.
-    pub(super) fn write_down(_groups: &BTreeMap<String, String>, _file: &Path) {}
+    pub(super) fn write_down(_groups: &BTreeSet<String>, _file: &Path) -> bool {
+        true
+    }
 
     /// The scopes an earlier gxserver made, also those whose session is over: `own` begins the
-    /// names of this gxserver's sessions. A session's name has no `_`.
+    /// names of this gxserver's sessions.
     pub(super) fn slowed_before(
         own: &str,
         _file: &Path,
         _trees: &HashMap<String, Tree>,
-    ) -> Vec<(String, String)> {
+    ) -> Vec<String> {
         let pattern = format!("{}*", unit(own).trim_end_matches(".scope"));
         Command::new("systemctl")
             .args(["--user", "list-units", "--type=scope", "--state=active"])
@@ -250,11 +266,8 @@ mod os {
             .map(|output| {
                 String::from_utf8_lossy(&output.stdout)
                     .lines()
-                    .filter_map(|line| {
-                        let unit = line.split_whitespace().next()?;
-                        let name = unit.strip_prefix(PREFIX)?.strip_suffix(".scope")?;
-                        Some((name.replace('_', "-"), unit.to_string()))
-                    })
+                    .filter_map(|line| line.split_whitespace().next())
+                    .map(str::to_string)
                     .collect()
             })
             .unwrap_or_default()
@@ -339,7 +352,7 @@ mod os {
 
     /// Puts the processes in a scope of their own (new ones they start follow) and gives it a
     /// small share of the processor when others want it.
-    pub(super) fn slow(unit: &str, pids: &[u32]) -> bool {
+    pub(super) fn slow(unit: &str, pids: &[u32]) {
         let group = |pid: u32| std::fs::read_to_string(format!("/proc/{pid}/cgroup"));
         let outside: Vec<u32> = pids
             .iter()
@@ -353,30 +366,36 @@ mod os {
                 manager("AttachProcessesToUnit", "ssau", args);
             } else {
                 if !scope(unit, "Ghostex agent work", &outside) {
-                    return false;
+                    return;
                 }
                 // The unit starts a moment after the call answers.
                 std::thread::sleep(std::time::Duration::from_millis(200));
             }
         }
-        weigh(unit, 10)
+        weigh(unit, 10);
     }
 
-    pub(super) fn normal(unit: &str) {
-        let exists = Command::new("systemctl")
+    /// False when it has to be tried again.
+    pub(super) fn normal(unit: &str) -> bool {
+        let state = Command::new("systemctl")
             .args(["--user", "is-active", "--quiet", unit])
             .stdin(Stdio::null())
+            .stderr(Stdio::null())
             .status()
-            .is_ok_and(|status| status.success());
-        if exists {
-            weigh(unit, 100);
+            .ok()
+            .and_then(|status| status.code());
+        match state {
+            Some(0) => weigh(unit, 100),
+            // It ended, or systemd doesn't know it.
+            Some(3 | 4) => true,
+            _ => false,
         }
     }
 }
 
 #[cfg(target_os = "macos")]
 mod os {
-    use std::collections::{BTreeMap, HashMap, HashSet};
+    use std::collections::{BTreeSet, HashMap, HashSet};
     use std::path::Path;
 
     use serde_json::{json, Value};
@@ -433,9 +452,9 @@ mod os {
     }
 
     /// Coalitions are counted from every boot anew.
-    pub(super) fn write_down(groups: &BTreeMap<String, String>, file: &Path) {
-        let text = json!({ "boot": boot_mark::current(), "sessions": groups }).to_string();
-        let _ = crate::agent_folder_trust::files::write_atomically(file, &text);
+    pub(super) fn write_down(groups: &BTreeSet<String>, file: &Path) -> bool {
+        let text = json!({ "boot": boot_mark::current(), "coalitions": groups }).to_string();
+        crate::agent_folder_trust::files::write_atomically(file, &text).is_ok()
     }
 
     /// What an earlier gxserver wrote down, and every session still running, for one that wrote
@@ -444,7 +463,7 @@ mod os {
         own: &str,
         file: &Path,
         trees: &HashMap<String, Tree>,
-    ) -> Vec<(String, String)> {
+    ) -> Vec<String> {
         let saved = std::fs::read_to_string(file)
             .ok()
             .and_then(|text| serde_json::from_str::<Value>(&text).ok())
@@ -457,12 +476,12 @@ mod os {
         let running = trees
             .iter()
             .filter(|(name, _)| name.starts_with(own))
-            .filter_map(|(name, tree)| Some((name.clone(), group(name, tree.host)?)));
+            .filter_map(|(name, tree)| group(name, tree.host));
         saved
             .iter()
-            .filter_map(|saved| saved["sessions"].as_object())
+            .filter_map(|saved| saved["coalitions"].as_array())
             .flatten()
-            .filter_map(|(name, group)| Some((name.clone(), group.as_str()?.to_string())))
+            .filter_map(|group| Some(group.as_str()?.to_string()))
             .chain(running)
             .collect()
     }
@@ -478,18 +497,20 @@ mod os {
             .status();
     }
 
-    fn set(pid: u32, value: i32) -> bool {
-        (unsafe { libc::setpriority(DARWIN_PROCESS, pid, value) }) == 0
+    fn set(pid: u32, value: i32) {
+        unsafe { libc::setpriority(DARWIN_PROCESS, pid, value) };
     }
 
-    pub(super) fn slow(_group: &str, pids: &[u32]) -> bool {
-        pids.iter()
-            .fold(false, |any, pid| set(*pid, DARWIN_BACKGROUND) || any)
+    pub(super) fn slow(_group: &str, pids: &[u32]) {
+        for pid in pids {
+            set(*pid, DARWIN_BACKGROUND);
+        }
     }
 
-    pub(super) fn normal(group: &str) {
+    /// Always done: only a program of another user, or one that just ended, refuses.
+    pub(super) fn normal(group: &str) -> bool {
         let Ok(id) = group.parse() else {
-            return;
+            return true;
         };
         let mut seen = HashSet::new();
         for _ in 0..PASSES {
@@ -499,15 +520,16 @@ mod os {
                 set(pid, 0);
             }
             if !new {
-                return;
+                break;
             }
         }
+        true
     }
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 mod os {
-    use std::collections::{BTreeMap, HashMap};
+    use std::collections::{BTreeSet, HashMap};
     use std::path::Path;
 
     use super::Tree;
@@ -518,17 +540,19 @@ mod os {
     pub(super) fn group(_name: &str, _host: u32) -> Option<String> {
         None
     }
-    pub(super) fn write_down(_groups: &BTreeMap<String, String>, _file: &Path) {}
+    pub(super) fn write_down(_groups: &BTreeSet<String>, _file: &Path) -> bool {
+        true
+    }
     pub(super) fn slowed_before(
         _own: &str,
         _file: &Path,
         _trees: &HashMap<String, Tree>,
-    ) -> Vec<(String, String)> {
+    ) -> Vec<String> {
         Vec::new()
     }
     pub(super) fn free_this_server() {}
-    pub(super) fn slow(_group: &str, _pids: &[u32]) -> bool {
-        false
+    pub(super) fn slow(_group: &str, _pids: &[u32]) {}
+    pub(super) fn normal(_group: &str) -> bool {
+        true
     }
-    pub(super) fn normal(_group: &str) {}
 }

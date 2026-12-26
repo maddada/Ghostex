@@ -203,7 +203,7 @@ fn default_audio_device(kind: &[u8; 4]) -> Option<u32> {
     audio_value(AUDIO_SYSTEM, code(kind)).filter(|device| *device != 0)
 }
 
-/// Whether the microphone is on for Ghostex alone, which plays nothing: Hey Ghostex waiting for
+/// Whether every microphone in use is on for Ghostex alone, which plays nothing: Hey Ghostex waiting for
 /// its name. A call with an agent also plays, and whoever dictates pressed a key for it.
 ///
 /// CDXC:FreeComputers 2026-12-26 WHY:
@@ -219,16 +219,13 @@ fn only_ghostex_listens() -> bool {
     const PID: u32 = code(b"ppid");
     const DEVICES: u32 = code(b"pdv#");
     const INPUT_SCOPE: u32 = code(b"inpt");
-    let Some(microphone) = default_audio_device(b"dIn ") else {
-        return false;
-    };
     let listening: Vec<u32> = audio_values(AUDIO_SYSTEM, PROCESSES, GLOBAL, 4096)
         .unwrap_or_default()
         .into_iter()
         .filter(|process| {
             audio_value(*process, INPUT) == Some(1)
                 && audio_values(*process, DEVICES, INPUT_SCOPE, 64)
-                    .is_some_and(|devices| devices.contains(&microphone))
+                    .is_none_or(|devices| !devices.is_empty())
         })
         .collect();
     !listening.is_empty()
