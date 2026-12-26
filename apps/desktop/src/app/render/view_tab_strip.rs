@@ -20,6 +20,7 @@ use gpui_component::tooltip::ManagedTooltipPlacement;
 
 use crate::app::consts::*;
 use crate::app::core::*;
+use crate::app::helpers::even_tabs::TabStrip;
 use crate::app::helpers::project::colors::*;
 use crate::app::helpers::titlebar::chrome_colors::*;
 use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
@@ -34,7 +35,21 @@ use crate::app::render::window_drag_region::window_drag_region;
 use crate::app::view_strip_order::ViewStripEntry;
 use crate::prelude::*;
 
+/// What is above a tab in the strip, less the split divider's column left of it.
+const VIEW_TAB_STRIP_CORNER_INSET: f32 =
+    (WORKAREA_VIEW_TAB_STRIP_HEIGHT - 2.0 * WORK_AREA_FRAME_BORDER - WORKAREA_VIEW_TAB_HEIGHT)
+        / 2.0
+        - WORKSPACE_SPLIT_HANDLE_THICKNESS;
+
 const VIEW_TAB_GROUP: &str = "ghostex-gpui-view-tab";
+/// The strip in `GhostexGpuiApp::tab_strips`.
+pub(crate) const VIEW_TAB_STRIP: &str = "view";
+/// What a tab of the strip needs beside its label: border, padding, icon, gaps and close button.
+pub(crate) const VIEW_TAB_BESIDE_LABEL: f32 = 2.0
+    + 2.0 * WORKAREA_VIEW_TAB_HORIZONTAL_PADDING
+    + WORKAREA_VIEW_TAB_ICON_SIZE
+    + 2.0 * 6.0
+    + WORKAREA_VIEW_TAB_CLOSE_SIZE;
 
 /// CDXC:Workarea 2026-11-18 DECISION:
 /// User: "pls make the claude logo here 10% smaller so it matches size of other icons there on that bar". The Claude logo's artwork fills its whole 16px box while the Tabler and Grok glyphs beside it keep padding inside theirs, so at the shared 13px it read bigger than its neighbours. Only that logo is drawn at 90% (11.7px), centred in the same 13px box so the tab's layout does not move.
@@ -85,6 +100,8 @@ pub(crate) fn view_tab_artwork(
 pub(crate) struct ViewStripTabSlot {
     pub(crate) index: usize,
     pub(crate) pinned: bool,
+    /// No tab comes after it.
+    pub(crate) last: bool,
     pub(crate) shows_drop_marker: bool,
 }
 
@@ -129,6 +146,9 @@ impl GhostexGpuiApp {
             Some(ViewStripTabKey::Browser(tab_id)) => Some(tab_id),
             _ => None,
         };
+        let pinned = |entry: &ViewStripEntry| self.view_strip_tab_pinned(entry.key());
+        let strip = self.tab_strips.get(VIEW_TAB_STRIP);
+        strip.begin(entries.iter().filter(|entry| !pinned(entry)).count());
         let mut view_index = 0;
         let tab_elements = entries
             .iter()
@@ -136,7 +156,8 @@ impl GhostexGpuiApp {
             .map(|(index, entry)| {
                 let slot = ViewStripTabSlot {
                     index,
-                    pinned: self.view_strip_tab_pinned(entry.key()),
+                    pinned: pinned(entry),
+                    last: index + 1 == entries.len(),
                     shows_drop_marker: drop_index == Some(index),
                 };
                 match *entry {
@@ -162,7 +183,13 @@ impl GhostexGpuiApp {
             .w_full()
             .items_center()
             .gap(px(WORKAREA_VIEW_TAB_GAP))
-            .pl(px(6.0))
+            // Expanded, its first tab is in the rounded corner of the card, as far from its left
+            // edge as from its top, so the two curves run parallel.
+            .pl(px(if !in_panel_window && self.view_panel_maximized() {
+                VIEW_TAB_STRIP_CORNER_INSET
+            } else {
+                6.0
+            }))
             // Matches the header's trailing padding so the panel toggles at the end of this strip
             // sit exactly where they sit in the header while the panel is closed.
             .pr(px(if in_panel_window {
@@ -208,11 +235,17 @@ impl GhostexGpuiApp {
             )
             .child(
                 h_flex()
+                    .id("ghostex-gpui-view-tab-strip-row")
                     .flex_shrink_1()
                     .min_w_0()
                     .h_full()
                     .items_center()
                     .gap(px(WORKAREA_VIEW_TAB_GAP))
+                    .on_hover(cx.listener(move |_, over: &bool, _, cx| {
+                        if !over && strip.left() {
+                            cx.notify();
+                        }
+                    }))
                     // In a panel narrower than its tabs and buttons the row clips at its own edge,
                     // so the `+` never draws over the buttons after it.
                     .overflow_hidden()
@@ -279,7 +312,7 @@ impl GhostexGpuiApp {
         active_mode: TitlebarMode,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        let pinned = slot.pinned;
+        let ViewStripTabSlot { pinned, last, .. } = slot;
         let is_active = mode == active_mode;
         // CDXC:Canvas 2026-11-27 (Q5279 B, app/canvas/menu.rs): the Canvas tab shows the open
         // drawing's name with a chevron, and a click on it while it is showing opens the switcher.
@@ -309,8 +342,18 @@ impl GhostexGpuiApp {
         // The strip is that position now, so the shortcut follows the tab's place in it.
         let shortcut =
             gpui_configured_hotkey_label(&format!("switchTitlebarView{}", hotkey_index + 1));
-        // A pinned tab has no label of its own, so its tooltip carries the name as well.
-        let tooltip = match (pinned, shortcut) {
+        // A pinned tab has no label of its own and a narrow one cuts it, so then the tooltip carries
+        // the name as well.
+        let strip = self.tab_strips.get(VIEW_TAB_STRIP);
+        let cut = pinned
+            || strip.cuts(
+                &label,
+                WORKAREA_HEADER_TITLE_TEXT_SIZE,
+                VIEW_TAB_BESIDE_LABEL,
+                cx,
+            );
+        let preview_width = strip.drawn_width();
+        let tooltip = match (cut, shortcut) {
             (true, Some(shortcut)) => Some(format!("{label} ({shortcut})")),
             (true, None) => Some(label.clone()),
             (false, shortcut) => shortcut,
@@ -318,7 +361,7 @@ impl GhostexGpuiApp {
         let tab = Self::view_strip_tab_frame(
             format!("ghostex-gpui-view-tab-{slug}"),
             VIEW_TAB_GROUP,
-            WORKAREA_VIEW_TAB_WIDTH,
+            &strip,
             slot,
         );
         self.with_view_strip_drop_target(tab, slot.index, cx)
@@ -361,6 +404,7 @@ impl GhostexGpuiApp {
                 cx.listener(move |this, _event: &MouseUpEvent, window, cx| {
                     window.prevent_default();
                     cx.stop_propagation();
+                    this.tab_strips.get(VIEW_TAB_STRIP).closing(last);
                     this.close_view_tab(mode, window, cx);
                 }),
             )
@@ -369,6 +413,7 @@ impl GhostexGpuiApp {
                     icon: preview_icon,
                     image: preview_image.clone(),
                     label: preview_label.clone(),
+                    width: preview_width,
                 })
             })
             .when_some(tooltip, |this, tooltip| {
@@ -408,12 +453,12 @@ impl GhostexGpuiApp {
                         titlebar_active_text_color(),
                     )))
                 })
-                .child(self.render_view_tab_close_button(mode, is_active, cx))
+                .child(self.render_view_tab_close_button(mode, is_active, last, cx))
             })
             .into_any_element()
     }
 
-    /// The box every tab in the strip shares, view or browser page: one fixed width per kind, a
+    /// The box every tab in the strip shares, view or browser page: the width all of them have, a
     /// faint outline, and the drop line before it. A pinned tab is its icon alone.
     ///
     /// CDXC:Titlebar 2026-09-26 DECISION:
@@ -421,7 +466,7 @@ impl GhostexGpuiApp {
     pub(crate) fn view_strip_tab_frame(
         id: String,
         group: &'static str,
-        width: f32,
+        strip: &TabStrip,
         slot: ViewStripTabSlot,
     ) -> gpui::Stateful<gpui::Div> {
         div()
@@ -429,13 +474,11 @@ impl GhostexGpuiApp {
             .group(group)
             .relative()
             .flex()
-            .flex_shrink_0()
             .h(px(WORKAREA_VIEW_TAB_HEIGHT))
-            .w(px(if slot.pinned {
-                WORKAREA_VIEW_TAB_PINNED_WIDTH
-            } else {
-                width
-            }))
+            .map(|tab| match slot.pinned {
+                true => tab.flex_shrink_0().w(px(WORKAREA_VIEW_TAB_PINNED_WIDTH)),
+                false => strip.sized(tab, 1.0),
+            })
             .items_center()
             .when(slot.pinned, |this| this.justify_center())
             .gap(px(6.0))
@@ -517,6 +560,7 @@ impl GhostexGpuiApp {
         &self,
         mode: TitlebarMode,
         is_active: bool,
+        last: bool,
         cx: &mut gpui::Context<Self>,
     ) -> impl IntoElement {
         div()
@@ -541,6 +585,7 @@ impl GhostexGpuiApp {
                 cx.listener(move |this, _event: &MouseDownEvent, window, cx| {
                     window.prevent_default();
                     cx.stop_propagation();
+                    this.tab_strips.get(VIEW_TAB_STRIP).closing(last);
                     this.close_view_tab(mode, window, cx);
                 }),
             )

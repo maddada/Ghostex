@@ -9,7 +9,7 @@ use std::time::Instant;
 use ghostex_islands_core::spring::Spring;
 use ghostex_islands_core::{
     Action, Content, ContentId, Focus, Frame, IslandFrame, LaneId, Lanes, Rect, Row, Scene, Size,
-    TabId, TileId, Was,
+    TileId, Was,
 };
 use gpui::{
     Bounds, Context, EventEmitter, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -105,8 +105,8 @@ pub(crate) struct IslandsStage {
     pub(super) place: Place,
     pub(super) driver: Driver,
     pub(super) held: Option<Hold>,
-    /// The tab under the pointer, which has its button to close it.
-    pub(super) hovered_tab: Option<TabId>,
+    /// The last swipe or turn of the wheel was for a bar's tabs.
+    pub(super) tabs_scrolled: bool,
     /// Where the stage was last drawn in the window.
     pub(super) origin: gpui::Point<Pixels>,
     pub(super) size: gpui::Size<Pixels>,
@@ -168,7 +168,7 @@ impl IslandsStage {
             place: Place::default(),
             driver: Driver::new(),
             held: None,
-            hovered_tab: None,
+            tabs_scrolled: false,
             origin: gpui::Point::default(),
             size: gpui::Size::default(),
             lid: None,

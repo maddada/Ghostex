@@ -12,6 +12,8 @@ use crate::app::consts::*;
 use crate::app::element::*;
 use crate::app::helpers::*;
 use crate::app::model::*;
+use crate::app::render::view_instance_tabs::ViewInstanceRow;
+use crate::app::render::view_tab_strip::VIEW_TAB_STRIP;
 use crate::app::view_strip_order::ViewStripEntry;
 use crate::app::window::*;
 use crate::app::workspace_browser::browser_sign_ins_label;
@@ -1135,10 +1137,18 @@ impl GhostexGpuiApp {
             cx,
         );
         self.sync_active_browser_tab_to_surface(window, cx);
-        if let Some(source_pane_id) = source_pane_id {
-            self.scroll_browser_pane_active_tab(source_pane_id);
+        // After the mouse closed a tab the strip stays where it is, so the next close button is
+        // under the pointer (helpers/even_tabs.rs).
+        let strip = self.tab_strips.get(match self.browser_pages_in_view_row {
+            true => ViewInstanceRow::BrowserPages.element_id(),
+            false => VIEW_TAB_STRIP,
+        });
+        if strip.held_width().is_none() {
+            if let Some(source_pane_id) = source_pane_id {
+                self.scroll_browser_pane_active_tab(source_pane_id);
+            }
+            self.scroll_focused_browser_pane_active_tab();
         }
-        self.scroll_focused_browser_pane_active_tab();
         true
     }
 

@@ -13,8 +13,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use ghostex_gx_core::ProjectKey;
-use ghostex_islands_core::{Action, ContentId, Tile, TileId};
-use gpui::{AnyElement, App, Bounds, Context, Pixels, SharedString, Window};
+use ghostex_islands_core::{Action, ContentId, TabId, Tile, TileId};
+use gpui::{AnyElement, App, Bounds, Context, Pixels, ScrollHandle, SharedString, Window};
 use serde_json::Value;
 
 use super::bar::{GAP, text_width};
@@ -22,7 +22,7 @@ use super::chats::shell_id;
 use super::stage::IslandsStage;
 use crate::GhostexGpuiApp;
 use crate::app::consts::{TITLEBAR_BUTTON_HORIZONTAL_PADDING, WORKAREA_HEADER_COMPACT_WIDTH};
-use crate::app::helpers::{HEADER_ICON_BOX, HeaderSlot};
+use crate::app::helpers::{HEADER_ICON_BOX, HeaderSlot, TabStrip};
 use crate::app::native_sidebar::menus::MenuOwner;
 use crate::app::render::workarea_header::header_pins::HeaderSlotState;
 
@@ -60,6 +60,10 @@ pub(super) struct DrawnBar {
     pub(super) more: MenuOwner,
     /// Where each of its tabs is.
     pub(super) tabs: Rc<RefCell<Vec<(usize, Bounds<Pixels>)>>>,
+    pub(super) strip: TabStrip,
+    pub(super) scroll: ScrollHandle,
+    /// The tab the strip was last scrolled to, its place, and the room the tabs had.
+    pub(super) revealed: Option<(TabId, usize, f32)>,
 }
 
 /// A row that waits for its pane to stand still, for what it opens hangs from the pane's bar.
