@@ -83,6 +83,11 @@ impl HeadlessChat {
         items::items(self.core.state(), &self.context)
     }
 
+    /// What marks the seen item `id` unread again, while Recent still has it.
+    pub fn restores(&self, id: &str) -> Option<Value> {
+        items::restores(self.core.state(), &self.context, id)
+    }
+
     /// Runs a row's command and gives the calls it makes. An empty list means it did nothing: what
     /// it answers is gone, or it was refused ([`Self::refusal`]).
     pub fn run(&mut self, command: &Value) -> Vec<Call> {

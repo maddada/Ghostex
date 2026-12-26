@@ -624,3 +624,18 @@ pub fn items(state: &ChatState, context: &ChatContext) -> Option<Value> {
         json!({ "pings": pings, "finished": done, "snoozed": snoozed, "suggestions": suggestions }),
     )
 }
+
+/// The Mark as unread of the finished item `id`, as Recent offers it. An approval went to its agent
+/// and has none here.
+pub fn restores(state: &ChatState, context: &ChatContext, id: &str) -> Option<Value> {
+    let dock = super::super::work_cards::dock(state, context);
+    let recent = dock["recent"].as_array()?;
+    let of = |command: &Value| match note_status_id(id) {
+        Some(note) => text(command, "statusId").eq_ignore_ascii_case(note),
+        None => text(command, "pageId").eq_ignore_ascii_case(id),
+    };
+    recent
+        .iter()
+        .find(|row| of(&row["markUnread"]) && row["outcome"] != "Approved")
+        .map(|row| row["markUnread"].clone())
+}

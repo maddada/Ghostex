@@ -25,17 +25,21 @@ impl NativeChatView {
                 if self.catch_up_snoozing(&key) {
                     left = self.catch_up_snooze_lengths(&card["snooze"], fills, p, cx);
                 } else {
-                    left.push(key_button(
-                        "inbox-catch-up-later",
-                        &text(&card, "laterLabel"),
-                        "Keep it in your Inbox for later",
-                        &bound_key("catchUpLater"),
-                        true,
-                        card["later"].clone(),
-                        fills,
-                        p,
-                        cx,
-                    ));
+                    // Seen somewhere else, it is not in the Inbox any more: only Next is left.
+                    let elsewhere = card["gone"]["elsewhere"] == true;
+                    if !elsewhere {
+                        left.push(key_button(
+                            "inbox-catch-up-later",
+                            &text(&card, "laterLabel"),
+                            "Keep it in your Inbox for later",
+                            &bound_key("catchUpLater"),
+                            true,
+                            card["later"].clone(),
+                            fills,
+                            p,
+                            cx,
+                        ));
+                    }
                     left.extend(self.catch_up_snooze_button(&key, &card["snooze"], p, cx));
                     // A to-do style status: its link and Details, then Reply and Seen.
                     right.extend(foot_lead);
@@ -44,7 +48,9 @@ impl NativeChatView {
                     right.push(key_button(
                         "inbox-catch-up-read",
                         &text(&card, "readLabel"),
-                        if card["review"].is_object() {
+                        if elsewhere {
+                            "Go on to the next one"
+                        } else if card["review"].is_object() {
                             "Approve it and go on"
                         } else {
                             "Mark it seen and go on"

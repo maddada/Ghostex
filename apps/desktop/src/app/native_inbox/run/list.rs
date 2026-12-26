@@ -79,7 +79,11 @@ impl InboxPage {
                     .size_full()
                     .overflow_y_scroll()
                     .track_scroll(&self.run_view.list_scroll)
-                    .child(place.content(column)),
+                    .child(self.run_view.steady.content(
+                        &self.run_view.list_scroll,
+                        !split.moving(),
+                        place.content(column),
+                    )),
             )
             .child(app_vertical_scrollbar(&self.run_view.list_scroll))
             .into_any_element()
@@ -526,7 +530,8 @@ impl InboxPage {
         let review = &entry.row["review"];
         let quiet = done || (entry.part == InboxPart::Finished) || review["opened"] == true;
         let dim = !done && !run.in_scope(entry);
-        self.run_line(run, id, on, dim, title.clone(), p, cx)
+        let row = self
+            .run_line(run, id, on, dim, title.clone(), p, cx)
             .child(icon_at(icon, 14.0, color))
             .children(suggestion_word(&entry.row, p))
             .child(
@@ -537,23 +542,24 @@ impl InboxPage {
                     .text_color(hsla(if quiet && !on { p.muted } else { p.foreground }))
                     .child(title),
             )
-            .when(entry.fresh && !done, |row| {
-                row.child(
-                    div()
-                        .flex_shrink_0()
-                        .px(at(7.0))
-                        .rounded_full()
-                        .bg(hsla(rgba_of(p.foreground, 0.14)))
-                        .text_size(at(11.0))
-                        .line_height(at(18.0))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(hsla(p.foreground))
-                        .child("New"),
-                )
-            })
-            .child(row_age(entry.row["at"].as_i64(), p))
-            .into_any_element()
+            .when(entry.fresh && !done, |row| row.child(new_tag(p)))
+            .child(row_age(entry.row["at"].as_i64(), p));
+        (self.run_view.steady).row(row_name(&entry.key), row.into_any_element())
     }
+}
+
+/// On what came in while Catch up was open and was not opened yet.
+fn new_tag(p: &ModalPalette) -> gpui::Div {
+    div()
+        .flex_shrink_0()
+        .px(at(7.0))
+        .rounded_full()
+        .bg(hsla(rgba_of(p.foreground, 0.14)))
+        .text_size(at(11.0))
+        .line_height(at(18.0))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(hsla(p.foreground))
+        .child("New")
 }
 
 /// The name a section's head goes by, as in the list alone.
