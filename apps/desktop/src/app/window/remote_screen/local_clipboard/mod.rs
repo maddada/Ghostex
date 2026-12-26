@@ -133,6 +133,16 @@ impl Watch {
         }
     }
 
+    /// One that looks at nothing, so a test never touches the real clipboard.
+    #[cfg(test)]
+    pub(super) fn idle() -> Self {
+        Self {
+            stop: Arc::default(),
+            #[cfg(target_os = "linux")]
+            puts: Arc::default(),
+        }
+    }
+
     /// Puts a copy on the clipboard where only the watch can: the app is an X11 program, whose
     /// copies Hyprland and Sway refuse while its window is not in front. Gives it back elsewhere.
     pub(super) fn put(&self, copy: Copied) -> Option<Copied> {

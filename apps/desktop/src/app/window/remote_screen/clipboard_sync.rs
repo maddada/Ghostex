@@ -199,3 +199,71 @@ fn mark_text(text: &str) -> u64 {
     (0u8, text.replace("\r\n", "\n")).hash(&mut hasher);
     hasher.finish()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc::Sender;
+
+    fn text(text: &str) -> Copied {
+        Copied::Text(text.into())
+    }
+
+    fn sync() -> (Sender<Found>, ClipboardSync) {
+        let (tell, found) = channel();
+        let sync = ClipboardSync {
+            found,
+            watch: Watch::idle(),
+            opened: false,
+            waiting: None,
+            number: 0,
+            from_there: Vec::new(),
+            both: None,
+        };
+        (tell, sync)
+    }
+
+    /// What goes over after `copy` was seen on this clipboard.
+    fn goes(tell: &Sender<Found>, sync: &mut ClipboardSync, copy: Copied) -> bool {
+        tell.send(Found::Copied(copy)).unwrap();
+        sync.look();
+        let number = sync.waiting().map(|(number, _)| number);
+        number.inspect(|number| sync.sent(*number)).is_some()
+    }
+
+    #[test]
+    fn a_copy_from_there_never_goes_back_but_a_new_copy_of_it_does() {
+        let (tell, mut sync) = sync();
+        assert!(goes(&tell, &mut sync, text("mine")));
+        assert!(sync.arrived(&text("a\nb")));
+        // Windows hands it back with its own line ends.
+        assert!(!goes(&tell, &mut sync, text("a\r\nb")));
+        assert!(goes(&tell, &mut sync, text("other")));
+        assert!(goes(&tell, &mut sync, text("a\nb")));
+        assert!(goes(&tell, &mut sync, text("a\nb")));
+    }
+
+    #[test]
+    fn the_newest_copy_wins() {
+        let (tell, mut sync) = sync();
+        // What is there when the screen opens is older than this computer's own copy.
+        assert!(!sync.arrived(&text("theirs")));
+        tell.send(Found::Copied(text("one"))).unwrap();
+        sync.look();
+        let one = sync.waiting().unwrap().0;
+        tell.send(Found::Copied(text("two"))).unwrap();
+        sync.look();
+        // The answer for "one" comes late: "two" still has to go.
+        sync.sent(one);
+        assert!(matches!(sync.waiting(), Some((_, Copied::Text(two))) if two == "two"));
+        // Something newer from there, or a password copied here, takes its place.
+        assert!(sync.arrived(&text("theirs")));
+        assert!(sync.waiting().is_none());
+        tell.send(Found::Copied(text("three"))).unwrap();
+        tell.send(Found::Hidden).unwrap();
+        assert!(!sync.look());
+        assert!(sync.waiting().is_none());
+        tell.send(Found::TooLarge).unwrap();
+        assert!(sync.look());
+    }
+}
