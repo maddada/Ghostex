@@ -1302,12 +1302,22 @@ pub fn hand_over(
     })
 }
 
-/// Draws the bubble a move brought here, unless the queue already did.
+/// Draws the bubble a move brought here, unless the queue already did. A gxserver from before
+/// `firstPromptId` doesn't say which row of the queue it is, so there the words and the number of
+/// pictures tell, as in `session/startup_sends.rs`.
 fn take_over(state: &mut ChatState, moved: KeptSend) {
+    use crate::session::text::normalize_pending_text;
     let drawn = state.pending.sends.iter().any(|entry| {
         entry.id == moved.id
-            || (entry.queued_prompt_id.is_some()
-                && entry.queued_prompt_id == moved.queued_prompt_id)
+            || match &moved.queued_prompt_id {
+                Some(prompt_id) => entry.queued_prompt_id.as_ref() == Some(prompt_id),
+                None => {
+                    entry.id.starts_with("startup:")
+                        && entry.image_paths.len() == moved.image_paths.len()
+                        && normalize_pending_text(&entry.text)
+                            == normalize_pending_text(&moved.text)
+                }
+            }
     });
     if drawn {
         return;

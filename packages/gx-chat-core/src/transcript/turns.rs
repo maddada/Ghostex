@@ -93,18 +93,13 @@ pub fn summary_cards(
 ) -> Vec<ChatRow> {
     use crate::transcript::question_forms::{content_fences, ContentKind};
     work.iter()
-        .filter(|row| {
-            // The "Worktree ready" line, which sits right under the prompt.
-            is_worktree_ready_row(row)
-                || (row.role == ChatRole::Assistant && row.id != STREAMING_ID)
-        })
+        .filter(|row| row.role == ChatRole::Assistant && row.id != STREAMING_ID)
         .filter(|row| {
             let carded = cards.iter().any(|card| card.id == row.id);
             (carded
                 && content_fences(&crate::transcript::prose::prose_markdown(&row.blocks))
                     .iter()
                     .any(|fence| fence.kind != ContentKind::Form))
-                || is_worktree_ready_row(row)
                 || waiting(&row.id)
                 || starts_helpers(row)
         })
@@ -259,6 +254,11 @@ pub fn summary_mode_turns(
         }
     }
     for turn in &mut turns {
+        // The "Worktree ready" line is no work of the agent's: it stays right under the prompt.
+        let (ready, work) = std::mem::take(&mut turn.active_work)
+            .into_iter()
+            .partition::<Vec<_>, _>(|row| is_worktree_ready_row(row));
+        turn.active_work = work;
         turn.cards = content_rows(&turn.active_work);
         if let Some(final_message) = &turn.final_message {
             turn.earlier_replies = earlier_replies(&turn.active_work, final_message, &wakes);
@@ -268,7 +268,7 @@ pub fn summary_mode_turns(
                 .iter()
                 .position(|row| row.id == final_message.id)
         });
-        turn.outcome = turn
+        let ended = turn
             .active_work
             .iter()
             .enumerate()
@@ -281,13 +281,12 @@ pub fn summary_mode_turns(
                     || crate::transcript::delivery_notice::is_delivery_notice(row)
                     || (seam
                         && is_turn_seam(row)
-                        && !is_worktree_ready_row(row)
                         && !crate::transcript::published_pages::is_published_page_row(row))
                     // A side question stays in view in summary mode too.
                     || crate::transcript::side_question::is_side_question_message(row)
             })
-            .map(|(_, row)| row.clone())
-            .collect();
+            .map(|(_, row)| row.clone());
+        turn.outcome = ready.into_iter().chain(ended).collect();
     }
     if is_working {
         if let Some(newest) = turns.last_mut() {
