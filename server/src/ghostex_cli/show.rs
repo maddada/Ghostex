@@ -232,7 +232,11 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
         report
     };
     let visual_page_check::PublishGateReport {
-        phone, picks, fill, ..
+        phone,
+        picks,
+        fill,
+        adrift,
+        ..
     } = gate;
     // Read from the page's HTML (works for local and `--computer` remote pages alike).
     let media = if skip_gate {
@@ -359,6 +363,11 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
         } else {
             format!(",\"media\":{}", json!(media))
         };
+        let adrift = if adrift.is_empty() {
+            String::new()
+        } else {
+            format!(",\"outOfLine\":{}", json!(adrift))
+        };
         let fill = if fill.is_empty() {
             String::new()
         } else {
@@ -415,7 +424,7 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
             .map(|numbers| format!(",\"numbers\":{numbers}"))
             .unwrap_or_default();
         println!(
-            "{{\"ok\":true,\"id\":{},\"title\":{},\"url\":{},\"block\":{}{numbers}{forwarded_json}{assigned_json}{retired_json}{retire_not_found_json}{retire_forbidden_json}{hint}{repairs}{skipped}{phone}{picks}{media}{videos}{fill}}}",
+            "{{\"ok\":true,\"id\":{},\"title\":{},\"url\":{},\"block\":{}{numbers}{forwarded_json}{assigned_json}{retired_json}{retire_not_found_json}{retire_forbidden_json}{hint}{repairs}{skipped}{phone}{picks}{media}{videos}{fill}{adrift}}}",
             json_string(id),
             json_string(title),
             json_string(&url),
@@ -511,6 +520,12 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
         }
         if !media.is_empty() {
             eprintln!("\n{}", media_note(&media));
+        }
+        if !adrift.is_empty() {
+            eprintln!(
+                "\nOut of line (the page is published; fix it in your next version):\n  - {}",
+                adrift.join("\n  - ")
+            );
         }
         if !fill.is_empty() {
             eprintln!("\n{}", fill_note(&fill));

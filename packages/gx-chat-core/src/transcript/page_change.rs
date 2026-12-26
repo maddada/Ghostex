@@ -20,6 +20,8 @@
 //! Cards sent on their own (`page_card.rs`) are read here too, so every one of those surfaces shows
 //! them the same way.
 //!
+//! A card's answer (`card_reply.rs`) is read here for the same reason.
+//!
 //! CDXC:LivePages 2026-12-22 SEE-ALSO:
 //! The envelope is written by server/src/visual_pages/user_actions.rs; the quiet page chip is
 //! drawn by apps/desktop/src/app/native_chat/transcript.rs (+ user_message_look.rs,
@@ -30,7 +32,7 @@ use serde_json::{json, Value};
 
 use crate::questions::form_links::plain_words;
 use crate::transcript::jsstr::js_trim;
-use crate::transcript::page_card;
+use crate::transcript::{card_reply, page_card};
 
 const OPEN: &str = "<ghostex-page-change";
 const CLOSE: &str = "</ghostex-page-change>";
@@ -49,6 +51,9 @@ pub struct PageChange {
     /// Set when this is not a change request but cards of the page sent on their own
     /// (`page_card.rs`); `note` is then what they say.
     pub cards: Option<page_card::SentCards>,
+    /// Set when this is an answer to a card (`card_reply.rs`): `title` is the card's, empty when
+    /// the message names only its tag, and `page_id` is empty unless the card is a Live page.
+    pub reply: Option<card_reply::CardReply>,
 }
 
 pub(super) fn attribute(head: &str, name: &str) -> Option<String> {
@@ -87,7 +92,7 @@ fn find_envelope_close(text: &str, body_start: usize, close: &str) -> Option<usi
 
 /// Whether `text` holds an envelope this module reads.
 fn has_envelope(text: &str) -> bool {
-    text.contains(OPEN) || text.contains(page_card::OPEN)
+    text.contains(OPEN) || text.contains(page_card::OPEN) || card_reply::read(text).is_some()
 }
 
 /// Every envelope in `text` in document order. One inside another's JSON (a note that quotes the
@@ -184,6 +189,7 @@ pub fn parse_page_change(text: &str) -> Option<PageChange> {
         note,
         picked_count,
         cards: None,
+        reply: None,
     })
 }
 
@@ -219,8 +225,11 @@ fn extract_note_and_picks(body: &str) -> (String, usize) {
 }
 
 /// All `<ghostex-page-change>` and `<ghostex-page-card>` envelopes in `text` (in document order) plus any plain text written
-/// around them.
+/// around them. A card's answer (`card_reply.rs`) is one entry and the whole message.
 pub fn split_all_page_changes(text: &str) -> (Vec<PageChange>, String) {
+    if let Some(reply) = card_reply::read(text) {
+        return (vec![reply], String::new());
+    }
     let spans = scan_page_change_spans(text);
     if spans.is_empty() {
         return (Vec::new(), text.to_string());
@@ -261,7 +270,20 @@ pub fn combine_user_words(changes: &[PageChange], rest: &str) -> String {
 /// `Changes to “Pricing options”`, or `Changes to a Live page` when unnamed.
 ///
 /// Cards sent on their own say so by page instead (`page_card::cards_label`).
+///
+/// A card's answer is named by the card's title alone, or not at all when the message has none.
 pub fn page_change_label(changes: &[PageChange]) -> String {
+    if let [PageChange {
+        title,
+        reply: Some(reply),
+        ..
+    }] = changes
+    {
+        return match plain_words(title) {
+            title if title.is_empty() || !reply.items.is_empty() => title,
+            title => format!("\u{201c}{title}\u{201d}"),
+        };
+    }
     let (cards, changes): (Vec<&PageChange>, Vec<&PageChange>) =
         changes.iter().partition(|change| change.cards.is_some());
     let mut labels: Vec<String> = Vec::new();
@@ -312,15 +334,33 @@ fn change_requests_label(changes: &[&PageChange]) -> String {
     }
 }
 
+/// What the chip in the bubble says: the title of the page or card alone, since the user's words
+/// under it say the rest (CDXC:SessionChat 2026-12-26 in `card_reply.rs`).
+fn chip_label(changes: &[PageChange]) -> String {
+    let mut titles: Vec<String> = Vec::new();
+    for change in changes {
+        let title = match plain_words(&change.title) {
+            title if title.is_empty() && change.reply.is_none() => "Live page".to_string(),
+            title => title,
+        };
+        if !titles.contains(&title) {
+            titles.push(title);
+        }
+    }
+    titles.join(", ")
+}
+
 /// The projected `pageChange` object attached to a user transcript row when it holds one or more
-/// `<ghostex-page-change>` envelopes. Additive and optional so older clients ignore it.
+/// `<ghostex-page-change>` envelopes or answers a card. Additive and optional so older clients
+/// ignore it: a card's answer adds `icon`, `ref` (its key in the document's `replyCards`),
+/// `pressed` and, for several approved together, `items` (a chip each).
 pub fn project_page_change(changes: &[PageChange], page_link: Option<Value>) -> Value {
     let Some(first) = changes.first() else {
         return Value::Null;
     };
     let picked_count: usize = changes.iter().map(|c| c.picked_count).sum();
     let title = plain_words(&first.title);
-    let label = page_change_label(changes);
+    let label = chip_label(changes);
     let mut card = json!({
         "pageId": first.page_id,
         "title": if title.is_empty() { first.title.as_str() } else { title.as_str() },
@@ -329,6 +369,18 @@ pub fn project_page_change(changes: &[PageChange], page_link: Option<Value>) -> 
     });
     if let Some(link) = page_link {
         card["page"] = link;
+    }
+    if let Some(reply) = &first.reply {
+        card["icon"] = json!(reply.icon);
+        card["ref"] = json!(reply.reference);
+        card["pressed"] = json!(reply.pressed);
+        if !reply.items.is_empty() {
+            card["items"] = reply
+                .items
+                .iter()
+                .map(|item| project_page_change(std::slice::from_ref(item), None))
+                .collect();
+        }
     }
     card
 }
@@ -366,6 +418,8 @@ pub fn preview_line(text: &str) -> String {
     let label = page_change_label(&changes);
     if words.is_empty() {
         label
+    } else if label.is_empty() {
+        words
     } else {
         format!("{words} \u{b7} {label}")
     }

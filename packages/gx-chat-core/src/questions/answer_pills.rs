@@ -66,10 +66,11 @@ impl AnswerPill {
     }
 }
 
-/// A tag the link may carry: `W7` or `Q12`.
+/// A tag the link may carry: `W7`, `Q12`, or `S3` for a status (only in a `regarding:` pill, which
+/// Edit on a waiting reply to a status puts in the chat box, `extras/reply_cards.rs`).
 fn tag_ok(tag: &str) -> bool {
     let mut chars = tag.chars();
-    matches!(chars.next(), Some('W' | 'w' | 'Q' | 'q'))
+    matches!(chars.next(), Some('W' | 'w' | 'Q' | 'q' | 'S'))
         && tag.len() > 1
         && chars.all(|c| c.is_ascii_digit())
 }
@@ -91,7 +92,8 @@ pub fn parse_href(href: &str) -> Option<AnswerPill> {
         }
     }
     let tags: Vec<String> = rest.split('.').map(str::to_owned).collect();
-    (!tags.is_empty() && tags.iter().all(|tag| tag_ok(tag))).then_some(AnswerPill {
+    let known = |tag: &String| tag_ok(tag) && !(settles && tag.starts_with('S'));
+    (!tags.is_empty() && tags.iter().all(known)).then_some(AnswerPill {
         tags,
         settles,
         page: None,
