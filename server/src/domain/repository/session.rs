@@ -68,6 +68,7 @@ pub(crate) fn running_sessions_index_stamp(db: &rusqlite::Connection) -> (i64, O
     .unwrap_or((0, None))
 }
 
+use crate::domain::repository::kept_session::{list_kept_sessions, Listed};
 use crate::domain::repository::project::MAX_ID_GENERATION_ATTEMPTS;
 use crate::domain::{
     insert_optional_string, merge_session_update, normalize_create_agent_session_params,
@@ -850,6 +851,9 @@ impl<'a> DomainRepository<'a> {
     /// so SQLite can use it. The `+` keeps the planner off the lifecycle index for `stopped`, which
     /// would visit all 10,000+ stopped rows.
     pub fn list_presentation_sessions(&self) -> DomainResult<Vec<Value>> {
+        if let Some(sessions) = self.kept_sessions(Listed::Presented) {
+            return sessions;
+        }
         let mut statement = self
             .db
             .prepare_cached(
@@ -942,6 +946,11 @@ impl<'a> DomainRepository<'a> {
         &self,
         project_id: Option<&str>,
     ) -> DomainResult<Vec<Value>> {
+        if project_id.is_none() {
+            if let Some(sessions) = self.kept_sessions(Listed::Live) {
+                return sessions;
+            }
+        }
         let rows = if let Some(project_id) = project_id {
             let mut statement = self
                 .db
@@ -1014,71 +1023,43 @@ impl<'a> DomainRepository<'a> {
     }
 
     /// The `running` sessions as `list_sessions_with_lifecycle_state("running")` lists them,
-    /// shared: parsed once and reused while their stored rows are unchanged.
+    /// shared: the same list as last time while none of their rows was written.
     ///
-    /// CDXC:SessionStatus 2026-11-12 WHY:
-    /// Seven background loops (title sync every 1 s, async questions 2 s, self-heal 3 s, fleet status 5 s, stall and open questions 10 s, hookless activity 2 s) each read every running row and parsed its six JSON columns, about 130 full rebuilds a minute on an idle Mac, and that JSON churn was much of gxserver's CPU and freed-page growth. Each call now hashes the stored rows (no JSON parsing) and returns the parsed list from the last call when the hash is unchanged, so a change to any column of any running row, or a row starting or stopping, is seen on the next call as before.
+    /// CDXC:SessionStatus 2026-12-27 WHY:
+    /// Seven background loops (title sync every 1 s, async questions 2 s, self-heal 3 s, fleet status 5 s, stall and open questions 10 s, hookless activity 2 s) ask for this list, and parsing every running row's JSON for each was much of gxserver's CPU. The parsed chats come from `kept_session`, so a change to any column of a running row, or a row starting or stopping, is seen on the next call.
     pub fn running_sessions(&self) -> DomainResult<std::sync::Arc<Vec<Value>>> {
-        use std::sync::{Arc, Mutex, OnceLock};
-        struct Snapshot {
-            database: String,
-            server_id: String,
-            fingerprint: u64,
-            sessions: Arc<Vec<Value>>,
-        }
-        static SNAPSHOT: OnceLock<Mutex<Option<Snapshot>>> = OnceLock::new();
-        let snapshot = SNAPSHOT.get_or_init(|| Mutex::new(None));
-        let database = self.db.path().unwrap_or_default().to_string();
-        let fingerprint = self.running_rows_fingerprint()?;
-        if let Ok(held) = snapshot.lock() {
-            if let Some(held) = held.as_ref().filter(|held| {
-                held.fingerprint == fingerprint
-                    && held.database == database
-                    && held.server_id == self.server_id
-            }) {
-                return Ok(Arc::clone(&held.sessions));
+        use std::sync::{Arc, Mutex};
+        /// The chats the list was made of, and the list.
+        type Made = (Vec<Arc<Value>>, Arc<Vec<Value>>);
+        static LAST: Mutex<Option<Made>> = Mutex::new(None);
+        let Some(chats) = list_kept_sessions(self.db, &self.server_id, Listed::Running) else {
+            return self
+                .read_sessions_with_lifecycle_state("running")
+                .map(Arc::new);
+        };
+        let chats = chats?;
+        let mut last = LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some((made_of, list)) = last.as_ref() {
+            if made_of.len() == chats.len()
+                && made_of.iter().zip(&chats).all(|(a, b)| Arc::ptr_eq(a, b))
+            {
+                return Ok(Arc::clone(list));
             }
         }
-        // Read after the fingerprint: a write in between leaves rows newer than it, which only
-        // makes the next call read again.
-        let sessions = Arc::new(self.read_sessions_with_lifecycle_state("running")?);
-        if let Ok(mut held) = snapshot.lock() {
-            *held = Some(Snapshot {
-                database,
-                server_id: self.server_id.clone(),
-                fingerprint,
-                sessions: Arc::clone(&sessions),
-            });
-        }
-        Ok(sessions)
+        let list = Arc::new(chats.iter().map(|chat| chat.as_ref().clone()).collect());
+        *last = Some((chats, Arc::clone(&list)));
+        Ok(list)
     }
 
-    /// A hash of every stored column of every `running` row, in listing order.
-    fn running_rows_fingerprint(&self) -> DomainResult<u64> {
-        use rusqlite::types::ValueRef;
-        use std::hash::{Hash, Hasher};
-        let mut statement = self
-            .db
-            .prepare_cached(
-                "SELECT * FROM sessions WHERE lifecycleState = 'running' ORDER BY updatedAt DESC, projectId ASC, sessionId ASC",
-            )
-            .map_err(sql_error)?;
-        let columns = statement.column_count();
-        let mut rows = statement.query([]).map_err(sql_error)?;
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        while let Some(row) = rows.next().map_err(sql_error)? {
-            0xff_u8.hash(&mut hasher);
-            for index in 0..columns {
-                match row.get_ref(index).map_err(sql_error)? {
-                    ValueRef::Null => 0_u8.hash(&mut hasher),
-                    ValueRef::Integer(value) => (1_u8, value).hash(&mut hasher),
-                    ValueRef::Real(value) => (2_u8, value.to_bits()).hash(&mut hasher),
-                    ValueRef::Text(bytes) => (3_u8, bytes).hash(&mut hasher),
-                    ValueRef::Blob(bytes) => (4_u8, bytes).hash(&mut hasher),
-                }
-            }
-        }
-        Ok(hasher.finish())
+    /// A list from the chats kept in memory; `None` when it has to be read here.
+    fn kept_sessions(&self, listed: Listed) -> Option<DomainResult<Vec<Value>>> {
+        let sessions = list_kept_sessions(self.db, &self.server_id, listed)?;
+        Some(sessions.map(|sessions| {
+            sessions
+                .iter()
+                .map(|session| session.as_ref().clone())
+                .collect()
+        }))
     }
 
     fn read_sessions_with_lifecycle_state(

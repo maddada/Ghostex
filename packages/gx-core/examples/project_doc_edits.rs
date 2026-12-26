@@ -145,7 +145,7 @@ fn group(group_id: &str, sidebar_session_ids: &[&str]) -> ghostex_gx_core::Group
             is_stale: false,
             machine_names: Vec::new(),
             action_target: None,
-            folded_worktrees: Vec::new(),
+            folded_worktrees: Arc::default(),
             lane: None,
             all: Default::default(),
         }),

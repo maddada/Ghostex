@@ -63,6 +63,39 @@ pub(crate) fn sidebar_side_insets(scale: f32, right_gutter: f32) -> SidebarSideI
 }
 
 impl GhostexGpuiApp {
+    /// Where the docked sidebar's top row starts, past the lights where the window has them.
+    fn docked_top_row_leading(&self, scale: f32) -> f32 {
+        let reserved = self.window_controls_reserved();
+        #[cfg(not(ghostex_web))]
+        let corner_leading_x = if self.window_lights_in_rail() {
+            crate::app::helpers::mac_lights_tab_button_x()
+        } else {
+            crate::app::helpers::sidebar_toggle_leading_x(reserved)
+        };
+        #[cfg(ghostex_web)]
+        let corner_leading_x = crate::app::helpers::sidebar_toggle_leading_x(reserved);
+        (corner_leading_x - self.sidebar_rail_width()).max(5.0 * scale)
+    }
+
+    /// Whether the docked sidebar's top row can hold Flow's Back and Forward buttons beside its
+    /// other buttons at their narrowest, Add project in the menu.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn docked_top_row_has_room_for_back_forward(&self) -> bool {
+        let snapshot = self.native_sidebar.snapshot.as_ref();
+        let Some(snapshot) = snapshot.filter(|_| !self.sidebar_layout_collapsed()) else {
+            return false;
+        };
+        let scale = SidebarAppearance::scale_of(&snapshot.hud);
+        let others = 1
+            + usize::from(self.titlebar_notification_bell_visible())
+            + self.native_extension_sidebar_view().modes.len();
+        let room = self.sidebar_width
+            - self.docked_top_row_leading(scale)
+            - self.native_sidebar_side_insets(scale).right
+            - (crate::navigation_history::BACK_FORWARD_WIDTH + TOP_ROW_TIGHT_GAP) * scale;
+        room >= top_row_narrowest(others, scale)
+    }
+
     /// What lies between the sidebar's own right edge and the edge the user sees there: docked
     /// beside the work area card, the divider's 1pt and the frame's gutter (6pt in all, not
     /// zoomed: the window's, not the sidebar's); nothing for the floating sidebar, a card of its
@@ -108,6 +141,12 @@ struct TopRowFit {
     trailing: f32,
 }
 
+/// How wide `buttons` of the top row are at their narrowest.
+fn top_row_narrowest(buttons: usize, scale: f32) -> f32 {
+    let gaps = buttons.saturating_sub(1) as f32 * TOP_ROW_TIGHT_GAP;
+    (buttons as f32 * SIDEBAR_TOP_ROW_BUTTON_MIN_WIDTH + gaps) * scale
+}
+
 /// `room` is the row's width less its leading padding and Toggle sidebar, `buttons` how many sit
 /// right of it counting Add project, `toggle` whether Toggle sidebar is there (its gap counts),
 /// `trailing` the right padding the row wants. All in window points, at `scale`.
@@ -125,7 +164,7 @@ fn top_row_fit(room: f32, buttons: usize, trailing: f32, scale: f32) -> TopRowFi
             trailing,
         };
     }
-    let narrowest = |count| need(count, SIDEBAR_TOP_ROW_BUTTON_MIN_WIDTH, TOP_ROW_TIGHT_GAP);
+    let narrowest = |count| top_row_narrowest(count, scale);
     if narrowest(buttons) + trailing <= room {
         return TopRowFit {
             add_project: true,
@@ -334,17 +373,7 @@ impl GhostexGpuiApp {
         // starts where the header's and the floating sidebar's do (`mac_lights_tab_button_x`), so
         // its buttons keep the same room from the lights and stay put as the sidebar hides or
         // floats.
-        let reserved = self.window_controls_reserved();
-        #[cfg(not(ghostex_web))]
-        let corner_leading_x = if self.window_lights_in_rail() {
-            crate::app::helpers::mac_lights_tab_button_x()
-        } else {
-            crate::app::helpers::sidebar_toggle_leading_x(reserved)
-        };
-        #[cfg(ghostex_web)]
-        let corner_leading_x = crate::app::helpers::sidebar_toggle_leading_x(reserved);
-        let corner_toggle_x = owns_window_corner
-            .then(|| (corner_leading_x - self.sidebar_rail_width()).max(5.0 * scale));
+        let corner_toggle_x = owns_window_corner.then(|| self.docked_top_row_leading(scale));
         // The floating sidebar's top row while the panel carries the traffic lights at its start
         // (`floating_sidebar_lights_row`). It holds the lights' centre line
         // (`lights_row_top_padding`).
@@ -403,6 +432,21 @@ impl GhostexGpuiApp {
             } else {
                 (35.0 * scale, 5.0 * scale, 3.0 * scale)
             };
+        // Flow's Back and Forward start the docked row (app/islands/back_forward.rs).
+        #[cfg(not(ghostex_web))]
+        let back_forward = (owns_window_corner
+            && self.flow_back_forward_place()
+                == Some(crate::app::islands::back_forward::BackForwardPlace::Sidebar))
+        .then(|| self.render_back_forward_buttons(scale, cx));
+        #[cfg(ghostex_web)]
+        let back_forward: Option<AnyElement> = None;
+        #[cfg(not(ghostex_web))]
+        let back_forward_width = match &back_forward {
+            Some(_) => (crate::navigation_history::BACK_FORWARD_WIDTH + TOP_ROW_TIGHT_GAP) * scale,
+            None => 0.0,
+        };
+        #[cfg(ghostex_web)]
+        let back_forward_width = 0.0;
         // The top row's buttons: Add project, the bell, the menu and the sidebar extensions' modes.
         let fit = {
             let width = match f32::from(self.native_sidebar.bounds.size.width) {
@@ -416,7 +460,12 @@ impl GhostexGpuiApp {
                 self.native_sidebar_side_insets(scale).right
             };
             let buttons = 2 + usize::from(bell_visible) + extension_modes.len();
-            top_row_fit(width - leading, buttons, trailing, scale)
+            top_row_fit(
+                width - leading - back_forward_width,
+                buttons,
+                trailing,
+                scale,
+            )
         };
         let gap = fit.gap * scale;
         let add_project = fit.add_project;
@@ -467,6 +516,7 @@ impl GhostexGpuiApp {
             notification bell there, so this row draws its icon in the sidebar's icon grey rather
             than the header's bright one (since 2026-10-29 that grey is the header's own icon colour, see `SidebarAppearance::chrome_icon`).
             */
+            .children(back_forward)
             // The negative margin cancels the row gap this zero-width spacer adds, so the buttons
             // right of it keep their even slots.
             .when(toggle_here, |row| row.child(div().flex_1().mr(px(-gap))))

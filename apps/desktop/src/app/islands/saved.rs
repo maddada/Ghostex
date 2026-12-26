@@ -79,6 +79,13 @@ impl Contents {
         self.find(&What::Page(page.clone()))
     }
 
+    pub(super) fn id_of_view(&self, view: u64) -> Option<ContentId> {
+        self.open.iter().find_map(|(id, open)| match &open.what {
+            What::View(open) if open.id == view => Some(*id),
+            _ => None,
+        })
+    }
+
     /// The session it is; `None` for a page or view.
     pub(super) fn key(&self, id: ContentId) -> Option<&SessionKey> {
         match &self.open.get(&id)?.what {
