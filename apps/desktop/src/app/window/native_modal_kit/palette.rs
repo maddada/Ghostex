@@ -458,9 +458,11 @@ impl ModalPalette {
 
     /// The palette of a dialog under window glass whose background its frame draws
     /// (`crate::app::helpers::card_glass`, CDXC:AppModal 2026-12-26 in helpers/frozen_glass.rs): the
-    /// dialogs' washes, and a clear `surface`.
+    /// dialogs' washes, and a clear `surface`. Its grey text is [`card_grey_text`].
     pub(crate) fn on_card(self) -> Self {
-        self.frosted_dialog(rgba_of(self.solid_surface, 0.0))
+        let mut palette = self.frosted_dialog(rgba_of(self.solid_surface, 0.0));
+        palette.muted = card_grey_text(palette.muted, palette.solid_surface, palette.light);
+        palette
     }
 
     /// [`Self::on_card`] for a notice and the Docs and Canvas dialogs.
@@ -472,6 +474,29 @@ impl ModalPalette {
         palette.brighter_main_button = !palette.light;
         palette
     }
+}
+
+/// The least contrast of the grey text on a card with the card's own colour. A little over the
+/// 4.5 of [`DARK_MUTED_TEXT`], because what is behind the card shines through.
+///
+/// CDXC:AppModal 2026-12-26 WHY:
+/// The default light theme's grey text (#939f91) reads 2.6 to 1 on a whitish card.
+const LEAST_CARD_CONTRAST: f32 = 5.0;
+
+/// A theme's grey text (`muted`) on a card of the colour `card`: moved away from it, no further
+/// than needed, until it reads well (`LEAST_CARD_CONTRAST`).
+pub(crate) fn card_grey_text(muted: Rgba, card: Rgba, light: bool) -> Rgba {
+    let ink = rgb(if light { 0x000000 } else { 0xffffff });
+    (0..=20)
+        .map(|step| css_mix(ink, step as f32 * 0.05, muted))
+        .find(|text| contrast_between(*text, card) >= LEAST_CARD_CONTRAST)
+        .unwrap_or(ink)
+}
+
+/// The WCAG contrast of two opaque colours.
+fn contrast_between(a: Rgba, b: Rgba) -> f32 {
+    let (a, b) = (wcag_luminance(a), wcag_luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
 /// How much more white a notice's main button takes ([`ModalPalette::notice_on_glass`]).

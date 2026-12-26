@@ -186,6 +186,11 @@ pub(crate) fn apply_card_blur(window: &gpui::Window, light: bool) {
             );
         }
     }
+    // Windows rounds a borderless window only when asked.
+    #[cfg(all(target_os = "windows", not(ghostex_web)))]
+    if super::window_glass_active() {
+        window.set_background_corner_radius(px(SYSTEM_CARD_RADIUS));
+    }
     #[cfg(not(all(target_os = "macos", not(ghostex_web))))]
     let _ = light;
 }

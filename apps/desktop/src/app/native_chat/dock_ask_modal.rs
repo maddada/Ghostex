@@ -351,7 +351,15 @@ impl Render for DockAskPanel {
         let measured = self.measured.clone();
         let content = self.chat.update(cx, |chat, cx| {
             let glass = crate::app::helpers::window_glass_active_for(chat.main_window);
-            let p = ChatAppearance::current(&chat.snapshot).on_window_glass(glass);
+            let mut p = ChatAppearance::current(&chat.snapshot).on_window_glass(glass);
+            if glass {
+                p.muted = crate::app::window::native_modal_kit::card_grey_text(
+                    p.muted.into(),
+                    p.menu_opaque().into(),
+                    p.light,
+                )
+                .into();
+            }
             chat.dock_ask_panel(&p, measured, window, cx)
                 .map(|content| {
                     (

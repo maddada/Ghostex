@@ -11,7 +11,7 @@
 use crate::app::window::native_modal_kit::MODAL_UI_FONT;
 use crate::app::window::native_modal_kit::{
     DARK_MUTED_TEXT, LIFTED_DIALOG_GLASS_ALPHA, LIFTED_MENU_LIFT_DARK, LIFTED_MENU_LIFT_LIGHT,
-    css_mix, frosted_dialog_washes, modal_rgba, rgba_of,
+    card_grey_text, css_mix, frosted_dialog_washes, modal_rgba, rgba_of,
 };
 use gpui::{Rgba, SharedString};
 
@@ -51,7 +51,12 @@ impl FindPalette {
     /// `light` is the app appearance and `glass` window glass. The window is the theme's chrome
     /// colour; under glass it is the app's frosted fill of it, with ink washes for raised fills.
     pub(crate) fn resolve(light: bool, glass: bool) -> Self {
-        Self::derive(light, glass).with_theme_roles(light)
+        let mut palette = Self::derive(light, glass).with_theme_roles(light);
+        if glass {
+            let card = Rgba::from(crate::app::helpers::modal_surface_background());
+            palette.muted = card_grey_text(palette.muted, card, light);
+        }
+        palette
     }
 
     /// The theme roles over the derived colours (helpers/theme_roles.rs).

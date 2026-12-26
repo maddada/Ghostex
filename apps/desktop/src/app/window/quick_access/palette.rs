@@ -8,7 +8,7 @@
 //! foreground. Those are the two reasons this is its own palette instead of a ModalPalette call.
 use crate::app::window::native_modal_kit::{
     LIFTED_DIALOG_GLASS_ALPHA, LIFTED_MENU_LIFT_DARK, LIFTED_MENU_LIFT_LIGHT, ModalPalette,
-    css_mix, dark_theme_text_colors, frosted_dialog_washes, modal_rgba, rgba_of,
+    card_grey_text, css_mix, dark_theme_text_colors, frosted_dialog_washes, modal_rgba, rgba_of,
 };
 use gpui::{Hsla, Rgba, rgb};
 
@@ -206,8 +206,10 @@ impl QuickAccessPalette {
             return palette;
         }
         // Its window frame draws the background (`GpuiAppModalKind::on_card`).
-        let fill = rgba_of(palette.window, 0.0);
-        palette.frosted(light, fill)
+        let card = palette.window;
+        let mut palette = palette.frosted(light, rgba_of(card, 0.0));
+        palette.muted = card_grey_text(palette.muted, card, light);
+        palette
     }
 
     /// Under window glass Quick Access is frosted like the app modals (`ModalPalette::frosted`):
