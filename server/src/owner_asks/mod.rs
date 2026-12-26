@@ -70,6 +70,26 @@ pub(crate) fn count_in(chat: &SessionKey) -> usize {
         .count()
 }
 
+/// Whether `session` waits for the user's answer to one of these. A command that waits for it shows
+/// no output for as long as the user takes, so its quiet is no stall and nobody is nudged for it
+/// (coordinators/stall.rs, idle_wait.rs, stale_report.rs).
+pub(crate) fn waits_for_user(session: &Value) -> bool {
+    let (Some(project_id), Some(session_id)) =
+        (session["projectId"].as_str(), session["sessionId"].as_str())
+    else {
+        return false;
+    };
+    asks()
+        .iter()
+        .any(|ask| ask.request.is_asked_by(project_id, session_id))
+}
+
+/// The same for a thread on another computer, from what that one answers about its chat.
+pub(crate) fn waits_in_chat(chat: Option<&Value>) -> bool {
+    chat.and_then(|chat| chat["ownerAsks"].as_array())
+        .is_some_and(|rows| !rows.is_empty())
+}
+
 /// The answers a client draws as buttons; each goes through `/api/approveApprovalRequest` or
 /// `/api/denyApprovalRequest` as the owner's own click.
 pub(crate) fn answers(request: &ApprovalRequest) -> Vec<Value> {
