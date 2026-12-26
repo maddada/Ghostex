@@ -148,6 +148,7 @@ pub fn document_with(
         state.session.resource_index.view(),
         context,
     );
+    into.page_answer = crate::extras::page_menu::answers_of(state, &into.answered_pages);
     into.page_sent_at =
         crate::transcript::page_answers::sent_times(state.session.resource_index.view(), context);
     // Separate Replaced (with its newer version link), Withdrawn (user or agent retired without a

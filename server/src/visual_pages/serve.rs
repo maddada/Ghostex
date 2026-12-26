@@ -552,6 +552,10 @@ fn push_state_script(
         }),
     };
     if let Some(record) = &record {
+        if let Some(taken) = super::take_back::page_state(record).filter(|_| answered_at.is_none())
+        {
+            state["takenBack"] = taken;
+        }
         // Its Replaced banner and its Undo bar for answers brought over (draft_carry.rs).
         for (key, value) in super::draft_carry::page_notices(record) {
             if key == "carried" && answered_at.is_some() {

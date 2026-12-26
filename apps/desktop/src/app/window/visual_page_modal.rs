@@ -199,6 +199,8 @@ pub(crate) struct GpuiVisualPageModalWindow {
     /// Whether gxserver last said the page was answered (`answered`, from 2026-11-26 on), so a
     /// hidden page answered on another device closes (`source.rs` `note_answered`).
     page_answered: Option<bool>,
+    /// Where the reader's answer is, for the menu's Take back answer (`source.rs`).
+    page_answer: ghostex_gx_chat_core::extras::page_menu::PageAnswer,
     /// How many of the page's questions are answered, and how many it asks (`source.rs`).
     question_counts: Option<(u64, u64)>,
     /// The window is put aside (`set_hidden`).
@@ -403,6 +405,7 @@ impl GpuiVisualPageModalWindow {
             change_box: Default::default(),
             can_withdraw: false,
             page_answered: None,
+            page_answer: Default::default(),
             question_counts: None,
             hidden: false,
             keep_open: keep_open(),

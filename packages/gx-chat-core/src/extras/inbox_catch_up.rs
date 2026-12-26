@@ -81,6 +81,7 @@ mod why;
 
 pub(super) use looking::reopens;
 pub use looking::Past;
+pub(crate) use looking::{reopened, taken_back};
 use steps::Step;
 
 /// How long the end card shows before Catch up closes by itself (the user's note on Q654).
@@ -100,6 +101,8 @@ pub enum Took {
     AskLater,
     /// An answer, Reply, Snooze or Dismiss still waiting to go out (`held.rs`).
     Held,
+    /// The answers to a page, taken back to change them (`looking::taken_back`).
+    TakenBack,
 }
 
 /// What a run goes through. A client that splits Catch up in two starts it with a `part`
@@ -723,7 +726,7 @@ pub fn value(
         ))
         .chain(segments("suggestion", suggestions, suggestions_left))
         .collect();
-    let (undo, done) = steps::values(&run.steps, past, context.now_millis());
+    let (undo, done) = steps::values(steps::standing(state), past, context.now_millis());
     let mut out = json!({
         "title": "Catch up",
         "close": close,
@@ -1431,6 +1434,8 @@ pub fn handle(
             }
         }
         "undo" => {
+            let standing = steps::standing(state).len();
+            state.extras.panels.inbox_catch_up.steps.truncate(standing);
             let run = &state.extras.panels.inbox_catch_up;
             let out = run.steps.last().filter(|step| step.is_out());
             if out.is_some_and(|step| {
@@ -1458,6 +1463,14 @@ pub fn handle(
                     }
                 }
                 Took::Held => effects.extend(held::undo(state)),
+                Took::TakenBack => {
+                    for id in &step.ids {
+                        let put_back = json!({ "type": "putAnswerBack", "id": id });
+                        if let Ok(action) = serde_json::from_value(put_back) {
+                            effects.extend(held::run_now(state, &action, context));
+                        }
+                    }
+                }
                 Took::Read => {
                     let request_id = state.core.allocate_request_id();
                     effects.extend(super::inbox_review::undo_approve(

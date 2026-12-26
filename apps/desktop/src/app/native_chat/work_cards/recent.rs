@@ -100,6 +100,8 @@ impl NativeChatView {
                 let (icon_path, icon_color) = super::recent_panel::recent_row_mark(row, p);
                 // As a done row in Catch up's list (gx-chat-core `inbox_catch_up/looking.rs`).
                 let restore = row["restore"].clone();
+                let restore_label = inbox_hints::restore_label(&restore);
+                let restore_tip = inbox_hints::restore_tip(&restore);
                 let over = format!("recent:{key}");
                 let restores =
                     restore.is_object() && self.board.done_hovered.as_ref() == Some(&over);
@@ -211,7 +213,7 @@ impl NativeChatView {
                                         "dock-recent-restore:{key}:{idx}"
                                     )))
                                     .role(gpui::Role::Button)
-                                    .aria_label("Restore")
+                                    .aria_label(restore_label)
                                     .flex_shrink_0()
                                     .size(px(dock_trail_button() * s))
                                     .flex()
@@ -220,11 +222,9 @@ impl NativeChatView {
                                     .rounded(px(6.0 * s))
                                     .chat_cursor_pointer()
                                     .hover(|style| style.bg(p.foreground.opacity(0.08)))
-                                    .tooltip(|window, cx| {
-                                        crate::app::screenshot_mode::tooltip(
-                                            inbox_hints::RESTORE_ICON,
-                                        )
-                                        .build(window, cx)
+                                    .tooltip(move |window, cx| {
+                                        crate::app::screenshot_mode::tooltip(restore_tip)
+                                            .build(window, cx)
                                     })
                                     .child(
                                         svg()
