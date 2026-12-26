@@ -25,6 +25,8 @@ const EVERY: Duration = Duration::from_secs(60);
 /// After a start or sleep, the next few rounds come sooner while nobody answers.
 const SOON: Duration = Duration::from_secs(10);
 const SOON_TIMES: u32 = 6;
+/// How often a computer that is out asks one of the others which phones were taken out: for a day.
+const GOODBYES: u32 = 24 * 60;
 /// A round older than this means the computer slept, or its clock moved.
 pub(super) const STALE_MS: i64 = 4 * 60 * 1000;
 /// The gap between two beats that means the computer slept (or its clock moved). A shorter sleep is
@@ -365,15 +367,20 @@ fn take_in_easy(from: &str, part: &easy::Part) {
 /// Follows which phones `from` says were taken out. Before the records beside it: they may say
 /// that this computer, or `from`, is out as well, and nothing is heard from it after that.
 fn take_in_outs(from: &str, part: Option<&phones::Part>) {
+    hear_outs(part, |state| {
+        state.mesh().and_then(|mesh| mesh.member(from)).is_some()
+    });
+}
+
+fn hear_outs(part: Option<&phones::Part>, counts: impl FnOnce(&State) -> bool) {
     let Some(outs) = part.and_then(phones::Part::outs) else {
         return;
     };
     let changed = {
         let mut guard = mesh();
-        let Some(state) = guard.as_mut() else { return };
-        if state.mesh().and_then(|mesh| mesh.member(from)).is_none() {
+        let Some(state) = guard.as_mut().filter(|state| counts(state)) else {
             return;
-        }
+        };
         state.phones.hear(outs)
     };
     if changed {
@@ -567,6 +574,8 @@ pub(super) struct LastWords {
     pub(super) pair: Pair,
     backup: bool,
     pub(super) message: Message,
+    /// This computer is out, and they are for one that is in.
+    goodbye: bool,
     /// The door of the computer they are for, when that is out now.
     pub(super) door: Option<(MemberId, Door)>,
     ways: MeshWays,
@@ -584,8 +593,25 @@ impl LastWords {
             let message = serde_json::to_vec(&self.message)?;
             ghostex_pair_route::exchange_mesh(&pair, &self.me, &message, self.backup, &self.ways)
         };
-        if said().is_err() {
-            self.remember();
+        if !self.goodbye {
+            if said().is_err() {
+                self.remember();
+            }
+            return;
+        }
+        // CDXC:RemotePairing 2026-12-26 WHY: this computer is out. An older one may have told it so
+        // without the phones that were taken out, so every other one is asked for a day, until it
+        // answers. In a mesh again, it hears of them there.
+        for _ in 0..GOODBYES {
+            if let Ok((_, reply)) = said() {
+                let reply = serde_json::from_slice::<Message>(&reply).ok();
+                hear_outs(reply.and_then(|reply| reply.phones).as_ref(), |_| true);
+                return;
+            }
+            std::thread::sleep(EVERY);
+            if mesh().as_ref().is_none_or(|state| state.mesh().is_some()) {
+                return;
+            }
         }
     }
 
@@ -612,6 +638,7 @@ impl LastWords {
                 easy: None,
                 phones: Some(state.phones.last_part()),
             },
+            goodbye: is_in && mesh.member(me).is_none(),
             door: (!is_in && !mesh.left_by_itself(other))
                 .then(|| door_of(state, other))
                 .flatten(),
@@ -659,6 +686,7 @@ fn dropped_out(state: &State, before: &Joined, after: &Joined) -> Vec<LastWords>
                     easy: None,
                     phones: Some(state.phones.last_part()),
                 },
+                goodbye: false,
                 door: door_of(state, &m.id),
                 ways: state.ways(&m.id, true),
             })
