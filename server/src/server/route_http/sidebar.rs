@@ -117,9 +117,15 @@ pub(super) async fn route_sidebar_http(
                                 // terminal are hidden (agents/terminal_only.rs).
                                 let terminal_only =
                                     crate::agents::terminal_only::row_is_terminal_only(entry);
+                                let off = crate::sidebar_hud::only_here::off_until_installed(
+                                    entry, &projects, &home,
+                                );
                                 let Some(entry) = entry.as_object_mut() else {
                                     continue;
                                 };
+                                if off {
+                                    entry.insert("enabled".to_string(), json!(false));
+                                }
                                 if terminal_only {
                                     entry.insert("terminalOnly".to_string(), json!(true));
                                 }
