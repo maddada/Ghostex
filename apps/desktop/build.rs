@@ -1134,7 +1134,22 @@ fn main() {
         let libghostty_vt = cached_libghostty_vt(&manifest_dir, "lib/ghostty-vt-static.lib");
         generate_embedded_ghostty_themes(&libghostty_vt.themes_dir);
         build_windows_app_resource(&manifest_dir, &version);
-        println!("cargo:rustc-link-arg={}", libghostty_vt.archive.display());
+        // CDXC:Build 2026-12-26 WHY: only the programs that parse terminal output get this library. MSVC links the whole Zig object as soon as any program finds one runtime helper in it (memcpy and the like), which put unused terminal code into the browser helper, the launcher and the installer.
+        for bin in [
+            "ghostex-gpui",
+            "ghostty-vt-smoke",
+            "terminal-model-smoke",
+            "terminal-element-demo",
+        ] {
+            println!(
+                "cargo:rustc-link-arg-bin={bin}={}",
+                libghostty_vt.archive.display()
+            );
+        }
+        println!(
+            "cargo:rustc-link-arg-tests={}",
+            libghostty_vt.archive.display()
+        );
         let windows_manifest = manifest_dir
             .join("native")
             .join("windows")
