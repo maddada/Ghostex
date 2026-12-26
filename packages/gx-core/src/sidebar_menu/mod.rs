@@ -72,12 +72,12 @@ pub use layout::{
 };
 pub use menus::{FocusedSessionMenuAction, SidebarMenus};
 pub use navigation::{
-    more_menu_row_rail_key, ADD_PROJECT_ACTION, COLLAPSE_ALL_ICON, COMMANDS_ACTION,
-    EXPAND_ALL_ICON, MENU_PANEL_DEV_SERVERS, MENU_PANEL_EXTENSIONS, MENU_PANEL_HELP,
-    MENU_PANEL_MESSAGE_TYPE, MENU_PANEL_RESOURCES, NEW_COORDINATOR_ACTION, SHOW_ONLY_TAGGED_LABEL,
-    UNIFIED_TOGGLE_GROUPS_ACTION,
+    more_menu_row_rail_key, new_session_menu, ADD_PROJECT_ACTION, ASK_FOR_PROJECT_ACTION,
+    COLLAPSE_ALL_ICON, COMMANDS_ACTION, EXPAND_ALL_ICON, MENU_PANEL_DEV_SERVERS,
+    MENU_PANEL_EXTENSIONS, MENU_PANEL_HELP, MENU_PANEL_MESSAGE_TYPE, MENU_PANEL_RESOURCES,
+    NEW_COORDINATOR_ACTION, SHOW_ONLY_TAGGED_LABEL, UNIFIED_TOGGLE_GROUPS_ACTION,
 };
-pub use project::{unified_delete_worktree_menu, without_project_rename};
+pub use project::unified_delete_worktree_menu;
 pub use project_folders::{folder_display_name, project_folder_menu};
 pub use quick_fit::{
     fit_quick_rows, is_quick_overflow, quick_tiles_that_fit, quick_tiles_that_fit_at,

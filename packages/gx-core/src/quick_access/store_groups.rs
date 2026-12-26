@@ -38,22 +38,10 @@ pub fn quick_access_store_groups(
                 .remote_machine
                 .as_ref()
                 .and_then(|remote| remote.project_id.clone()),
-            // A coordinator's thread on another computer is listed with that computer's groups.
-            // CDXC:Coordinators 2026-12-05 DECISION: User (Q575): "we need to make sure that
-            // workers aren't shown in "closed sessions" list or when searching for a session they
-            // need to be fully ignored since they aren't launched by the user themselves". So no
-            // coordinator's thread is listed or searched here at all; a coordinator still is (the
-            // user starts it). gxserver leaves them out of Previous Sessions and its chat matches
-            // (server/src/coordinators/user_lists.rs).
+            // CDXC:Coordinators 2026-12-05 SEE-ALSO: `SessionRow::is_users_own`, the user's decision that no coordinator's thread is listed or searched here.
             sessions: rows
                 .into_iter()
-                .filter(|row| !row.is_borrowed_thread())
-                .filter(|row| {
-                    row.is_coordinator
-                        || !(row.stays_under_coordinator()
-                            || row.started_by_coordinator
-                            || row.is_subworker)
-                })
+                .filter(|row| row.is_users_own())
                 .map(|row| QuickAccessSession {
                     session_id: row.sidebar_session_id.clone(),
                     last_interaction_at: row.last_interaction_at.clone(),

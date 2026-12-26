@@ -120,12 +120,18 @@ pub(super) struct CardView {
 }
 
 impl Render for CardView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let owner = self.app.clone();
-        let drawn = self
-            .app
-            .upgrade()
+        let app = self.app.upgrade();
+        let drawn = app
+            .as_ref()
             .and_then(|app| card::card(app.read(cx), &self.app, cx));
+        let talk = app
+            .as_ref()
+            .and_then(|app| app.read(cx).hey_ghostex.talk.as_ref());
+        if talk.is_some_and(|talk| matches!(talk.stage, Stage::Leaving { .. })) {
+            window.request_animation_frame();
+        }
         // Taller than the window at first: the card is measured, then the window follows it.
         div().size_full().relative().child(
             div()

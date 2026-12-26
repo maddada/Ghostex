@@ -138,6 +138,10 @@ pub(crate) const PEER_ALLOWED_ENDPOINTS: &[&str] = &[
     // the project (id, folder or current name) and the new name, nothing that reaches a command
     // line; the folder and everything kept under the project id stay (route_http/projects.rs).
     "/api/renameProject",
+    // `ghostex project-icon --computer <name>`: that project's icon, and a look in its folder for a
+    // logo. The caller names a project and one of the known icons, or sends a small picture.
+    "/api/setProjectIcon",
+    "/api/findProjectIcon",
     // CDXC:Coordinators 2026-11-29: a coordinator here shows its thread's Live page there in its
     // own chat (the report checker reads the page by id) and `ghostex show --computer <name>
     // <path>` publishes a page file there (visual_pages/forward.rs). Reads only: a stored page, or

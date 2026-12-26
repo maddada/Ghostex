@@ -46,6 +46,9 @@ pub(crate) enum GpuiAppModalKind {
     Worktree,
     DeleteWorktree,
     RenameWorktree,
+    /// A project's name and icon (edit_project_modal_lifecycle.rs). Opened directly by the project's
+    /// menu, never by a bridge message.
+    EditProject,
     SidebarSpaceEditor,
     MermaidDiagram,
     MarkdownTable,
@@ -148,6 +151,7 @@ impl GpuiAppModalKind {
             "worktree" => Some(Self::Worktree),
             "deleteWorktree" => Some(Self::DeleteWorktree),
             "renameWorktree" => Some(Self::RenameWorktree),
+            "editProject" => Some(Self::EditProject),
             "sidebarSpaceEditor" => Some(Self::SidebarSpaceEditor),
             "mermaidDiagram" => Some(Self::MermaidDiagram),
             "markdownTable" => Some(Self::MarkdownTable),
@@ -217,6 +221,7 @@ impl GpuiAppModalKind {
             Self::Worktree => "worktree",
             Self::DeleteWorktree => "deleteWorktree",
             Self::RenameWorktree => "renameWorktree",
+            Self::EditProject => "editProject",
             Self::SidebarSpaceEditor => "sidebarSpaceEditor",
             Self::MermaidDiagram => "mermaidDiagram",
             Self::MarkdownTable => "markdownTable",
@@ -283,6 +288,7 @@ impl GpuiAppModalKind {
             Self::Worktree => "Ghostex Add Worktree",
             Self::DeleteWorktree => "Ghostex Delete Worktree",
             Self::RenameWorktree => "Ghostex Rename Worktree",
+            Self::EditProject => "Ghostex Edit Project",
             Self::SidebarSpaceEditor => "Ghostex Space",
             Self::MermaidDiagram | Self::MarkdownTable | Self::VisualPage => "",
             Self::Extension(_) => "Ghostex Extension",
@@ -461,6 +467,10 @@ impl GpuiAppModalKind {
             Self::RenameWorktree => size(
                 px(APP_MODAL_HOST_COMPACT_WINDOW_WIDTH),
                 px(APP_MODAL_HOST_DELETE_WORKTREE_WINDOW_HEIGHT),
+            ),
+            Self::EditProject => size(
+                px(crate::app::window::EDIT_PROJECT_MODAL_WIDTH),
+                px(crate::app::window::EDIT_PROJECT_MODAL_INITIAL_HEIGHT),
             ),
             /*
             CDXC:Spaces 2026-09-13 DECISION:
@@ -696,6 +706,7 @@ impl GpuiAppModalKind {
             | Self::CoordinatorsV2Intro
             | Self::TerminalPasteConfirm
             | Self::CloseSessionsConfirm
+            | Self::EditProject
             | Self::ChiefNewChat
             | Self::Docs
             | Self::Onboarding => serde_json::json!({

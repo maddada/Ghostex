@@ -814,6 +814,18 @@ impl GhostexGpuiApp {
                                 },
                             ))
                         })
+                        // What a pick does, beside the menu while the pointer rests on the row.
+                        .when_some(
+                            item["tooltip"].as_str().filter(|_| !confirm).map(menu_text),
+                            |row, hint| {
+                                self.native_sidebar_menu_row_hint(
+                                    row,
+                                    (panel_index, item_index),
+                                    hint,
+                                    cx,
+                                )
+                            },
+                        )
                         .when(item["checked"] == true && !confirm, |row| {
                             row.child(titlebar_svg_icon(
                                 "titlebar/check.svg",

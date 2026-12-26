@@ -40,6 +40,10 @@ pub struct RunSize {
 
 impl RunSize {
     pub fn label(&self) -> String {
+        // A box without limits, on the user's own server (`agentbox.rs`).
+        if self.vcpus == 0 {
+            return "no limits".to_string();
+        }
         format!("{} CPU · {} GB", self.vcpus, self.mem_gib)
     }
 }

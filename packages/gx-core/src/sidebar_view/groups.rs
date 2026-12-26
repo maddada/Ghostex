@@ -39,6 +39,7 @@ pub(crate) struct ProjectContextInput {
     pub(crate) title: String,
     pub(crate) path: String,
     pub(crate) icon_data_url: Option<String>,
+    pub(crate) icon_tile: Option<ghostex_gx_protocol::ProjectIconTile>,
     pub(crate) discovered_icon_data_url: Option<String>,
     pub(crate) worktree: Option<WorktreeView>,
     /// The names of the repos the folder covers when it covers several.
@@ -346,6 +347,7 @@ fn project_context_view(project: &ProjectContextInput) -> ProjectContextView {
         project_id: project.project_id.clone(),
         path: project.path.clone(),
         icon_data_url: project.icon_data_url.clone(),
+        icon_tile: project.icon_tile.clone(),
         discovered_icon_data_url: project.discovered_icon_data_url.clone(),
         diff_stats: project.diff_stats,
         worktree: project.worktree.clone(),

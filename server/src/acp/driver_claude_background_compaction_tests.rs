@@ -27,7 +27,7 @@ fn look(s: &mut ClaudeState) -> Option<Start> {
     let Some(Look::Job(used)) = next_look(s) else {
         return None;
     };
-    start_summary(s, Look::Job(used), Some(used), Some(POINT))
+    start_summary(s, Look::Job(used), Some(used), Some(POINT), None)
 }
 
 /// What `prepare` returns: the copy Claude compacted, cut at row `r1`.
@@ -116,7 +116,7 @@ fn without_the_plugin_a_job_compacts_the_usual_way() {
     s.working = false;
     s.completed_turns = 1;
     assert_eq!(next_look(&mut s), Some(Look::Reply));
-    let start = start_summary(&mut s, Look::Reply, Some(90_000), Some(POINT)).unwrap();
+    let start = start_summary(&mut s, Look::Reply, Some(90_000), Some(POINT), None).unwrap();
     let done = copy(root.path(), &start);
     finish_summary(&mut s, &start, Ok(Some(done)), Duration::ZERO);
     let waiting = s.background.ready.as_ref().unwrap();

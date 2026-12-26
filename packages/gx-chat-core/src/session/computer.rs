@@ -21,6 +21,9 @@ use crate::wire::{ChatRpcMethod, RpcOutcome};
 pub const HELD_PREFIX: &str = "held-";
 const TIMER_HELD_POLL: &str = "a:computer-held-poll";
 const TIMER_CHECK: &str = "a:computer-check";
+const TIMER_RETRY: &str = "a:computer-retry";
+/// How long Retry shows that it is trying: a failed connect is known after about 8 s.
+const RETRY_SHOWN_MS: f64 = 10_000.0;
 /// How often the held messages are read again while any wait, so one that went out disappears.
 const HELD_POLL_MS: f64 = 5_000.0;
 /// A message that got no answer this long has the computer checked (Q1838 "check fast"): the link
@@ -78,6 +81,8 @@ pub struct ComputerState {
     pub held: Vec<HeldMessage>,
     /// A message got no answer for [`CHECK_AFTER_MS`]: since when the computer is being checked.
     pub checking_since_ms: Option<f64>,
+    /// Retry was pressed and nothing has come of it yet.
+    pub retrying: bool,
     /// `holdSessionChatSend` calls in flight: the request and the local id of the row it draws.
     holds: Vec<(u64, String)>,
     list_request: Option<u64>,
@@ -148,6 +153,9 @@ pub struct ComputerNotice {
     /// What to check while it can't be reached, shown when the row is opened.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hint: Option<String>,
+    /// The last-seen time alone, "2h", as an Inbox row's age.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub age: Option<String>,
 }
 
 /// What to check while another computer can't be reached: this computer can't tell a computer
@@ -158,6 +166,13 @@ pub const UNREACHABLE_HINT: &str = "Check that both computers are on and online,
 pub fn notice(state: &ChatState, context: &ChatContext) -> Option<ComputerNotice> {
     let computer = remote(state)?;
     let name = name(state);
+    if computer.offline && state.session.computer.retrying {
+        return Some(ComputerNotice {
+            title: format!("Connecting to {name}\u{2026}"),
+            checking: true,
+            ..ComputerNotice::default()
+        });
+    }
     if computer.offline {
         return Some(ComputerNotice {
             title: if computer.setup_problem {
@@ -170,6 +185,11 @@ pub fn notice(state: &ChatState, context: &ChatContext) -> Option<ComputerNotice
                 .map(|seen| format!("last seen {}", ago(context.now_ms, seen))),
             checking: false,
             hint: (!computer.setup_problem).then(|| UNREACHABLE_HINT.to_string()),
+            age: computer.last_seen_ms.map(|seen| {
+                ago(context.now_ms, seen)
+                    .trim_end_matches(" ago")
+                    .to_string()
+            }),
         });
     }
     state
@@ -181,6 +201,7 @@ pub fn notice(state: &ChatState, context: &ChatContext) -> Option<ComputerNotice
             detail: Some("checking\u{2026}".to_string()),
             checking: true,
             hint: None,
+            age: None,
         })
 }
 
@@ -344,6 +365,10 @@ pub fn changed(
     state.session.computer.computer = computer;
     state.core.request_publish();
     let mut effects = Vec::new();
+    if !holds_sends(state) {
+        state.session.computer.retrying = false;
+        state.core.timers.cancel(TIMER_RETRY);
+    }
     if remote(state).is_none() {
         state.session.computer.checking_since_ms = None;
         return effects;
@@ -395,6 +420,10 @@ pub fn settle(state: &mut ChatState, event: &Event, context: &ChatContext) -> Ve
     {
         // The message was answered after all.
         state.session.computer.checking_since_ms = None;
+        state.core.request_publish();
+    }
+    if state.core.timer_fired(TIMER_RETRY) {
+        state.session.computer.retrying = false;
         state.core.request_publish();
     }
     if state.core.timer_fired(TIMER_HELD_POLL) {
@@ -543,7 +572,14 @@ fn arm_poll(state: &mut ChatState, context: &ChatContext) {
 }
 
 /// Retry on the card: the host reconnects the computer, and the core reads what it holds again.
-pub fn retry(state: &mut ChatState) -> Vec<Effect> {
+pub fn retry(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
+    if holds_sends(state) {
+        state.session.computer.retrying = true;
+        state
+            .core
+            .timers
+            .arm(TIMER_RETRY, context.now_ms, RETRY_SHOWN_MS);
+    }
     state.core.request_publish();
     let mut effects = vec![Effect::HostAction {
         action: "reconnectComputer".to_string(),

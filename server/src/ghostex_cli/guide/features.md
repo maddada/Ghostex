@@ -1117,7 +1117,8 @@ first row: a chat in No project, on the computer its chip shows.
 
 On the computer, both sidebars have a wide New session button in a row of its
 own under the top row: a plus and New session, with its shortcut (Cmd+N) shown
-while you point at it or it has the keyboard. The top row holds
+while you point at it or it has the keyboard. The arrow at its end opens a menu with everything else
+you can start: Terminal, Coordinator, Browser and, under a line, **AI Adds a Project** (below). The top row holds
 Add project, the bell (off by default) and the menu (☰); on a very narrow sidebar Add project
 leaves that row and becomes the menu's first row. The button is there with several computers, while bots are showing and
 in the sidebar that slides in while the sidebar is hidden. Click it (or press
@@ -1129,8 +1130,8 @@ branch or box (Option+B), or toggle **No project** and **Coordinator** in place
 while keeping what you typed; the model pill at the bottom left (Option+P, or
 Option+A) switches the agent and model. Once
 a message is sent the setup bar is gone and the chat stays in its project. To
-open a Terminal, Coordinator, or Browser directly, use the sidebar's main menu
-(☰) or a project header's chat menu.
+open a Terminal, Coordinator, or Browser directly, use the menu of the arrow at
+the end of New session or a project header's chat menu.
 
 **Settings > Sidebar** is where you choose how the sidebar looks and is laid out.
 On the left a made-up sidebar (projects, a group and sessions) shows every setting
@@ -1147,8 +1148,8 @@ repository, the Active projects star, Space tint, Card details, Session links, b
 coordinator titles, the New session button rows, the unanswered question highlight
 and the computer icon rows (with Hide sessions and projects from computers that
 aren't connected). **New session button** (on by default) shows the wide
-New session button; turn it off to start sessions from each project's header
-instead, and Cmd+N (Ctrl+N on Windows and Linux) still starts one. **Always show
+New session button with its menu; turn it off to start sessions from each project's header
+instead (the menu's rows then stand under New in the ☰ menu), and Cmd+N (Ctrl+N on Windows and Linux) still starts one. **Always show
 new session on headers** (off by default) keeps the new-session button on every
 project and group header instead of only while you point at it. Settings:
 `sidebarShowNewSessionButton`, `sidebarHeaderNewSessionAlwaysShown`,
@@ -1331,7 +1332,7 @@ the agent you pick (`newSessionAgentScope`: `project`, `space` or `everywhere`).
 The phone app remembers its own picks for each project's agent button the same
 way and follows this setting of the computer it shows.
 The ⋯ button, or a right-click on the project,
-opens the project menu. Its top row has three buttons: Rename Project, Add
+opens the project menu. Its top row has three buttons: Edit Project, Add
 Worktree and New Terminal (on a sidebar too narrow for them, they show as
 ordinary rows instead). Below them are Copy (Copy Path, Copy Remote
 URL), Folders (extra folders), Organise (Project Group, Spaces, Move to Workspace) and Hide. More holds
@@ -1405,14 +1406,24 @@ the active session, Ghostex stays in the current Space and switches to an awake
 session of the next project in the list. On the phone, long-press a project (in the
 Unified list, hold a project group's header) and choose Close Project, then tap it
 again to confirm. Recent Projects reopens it.
-To change a project's name, choose Rename Project in its right-click menu in the Project sidebar (on the
-phone, long-press the project) and type the new name, or run `ghostex rename-project` with `--project-id`, `--path` or
-`--name` and the new name (`--computer <name>` renames a project on a connected
+To change a project's name or icon, choose Edit Project in its right-click menu (on the
+phone, long-press the project). For the name alone, `ghostex rename-project` with `--project-id`, `--path` or
+`--name` and the new name does the same (`--computer <name>` renames a project on a connected
 computer). Only the name changes: the folder on disk, the project's sessions,
 history, groups, board and settings stay. Each computer keeps its own name for
 a project, and the Unified sidebar shows the repository's name instead. A
 worktree is renamed with Rename Worktree, which also renames its folder and
 branch.
+A project's icon is Automatic until you change it: the logo Ghostex finds in the
+project's folder (a favicon or logo file first, then an app's own icon, such as an
+Xcode, Tauri, Electron or Expo app's), or else the first letter of its name on clear glass.
+In Edit Project, pick Letter, Icon (59 to choose from) or Picture (your own file)
+instead, with a color for a letter or icon. Automatic goes back to the found logo and says which file it is;
+Look again finds one you just added. The icon is the same in every list and on
+the phone, the project's worktrees show it too, and nothing in the project's folder changes. From the CLI:
+`ghostex project-icon --project-id <id>` with `automatic`, `letter`, an icon's name
+such as `rocket`, or `--picture <file>`, and `--color <#rrggbb>`; with nothing it
+looks again and says what it found.
 A project can cover several folders: its main folder, where its chats start,
 and extra folders beside it (another repo the work also touches, a shared
 library). Open the project's right-click menu and choose Folders › Add Folder…
@@ -1465,8 +1476,7 @@ use Cmd+Alt+] and Cmd+Alt+[ (Ctrl+Alt+] and Ctrl+Alt+[ on Windows and Linux).
 Shortcuts: `focusNextSession`, `focusPreviousSession`, `focusNextPaneTab`,
 `focusPreviousPaneTab`; setting: `sidebarSessionCycleSkipsSleeping`.
 The sidebar's menu (☰, the
-three-lines button at the top of the sidebar) has Sort & Filter and Collapse All;
-then, under a New heading, Terminal, Coordinator and Browser; then Connect a Phone,
+three-lines button at the top of the sidebar) has Sort & Filter and Collapse All; then Connect a Phone,
 Connect a Computer, Import Chats... (in the desktop app) and Keep Awake (on macOS, unless
 hidden in Power settings); then, between lines, Join Discord and Send Bug / Feedback with AI; then, in
 the desktop app, the Ghostex submenu (New Window, Check
@@ -1730,7 +1740,8 @@ makes macOS ask once to let "Ghostex Server" read it: that is Ghostex's own
 background service, and Add Project says so before macOS asks. Allow it, or
 your agents can't work in that folder (System Settings > Privacy & Security >
 Files and Folders changes it later).
-To get a project by asking for it, press Ask an agent at the top of Add Project,
+To get a project by asking for it, pick AI Adds a Project in the menu at the end
+of New session, or press Ask an agent at the top of Add Project,
 beside Clone a repo, and say which one you want, such as "Get the pricing site".
 The window closes and a chat with your default agent opens on the computer
 picked there. The agent looks at that computer first, then at your other
@@ -2557,8 +2568,10 @@ first, and repeats send only turns added since the last Bring back:
   hotkey (`openFindPrompts`, default `cmd+shift+f`, Ctrl+Shift+F on Windows and
   Linux) opens Search on Chats. Ghostex reads your chats in the background
   after it starts, so an older chat may take a while to show up the first time,
-  and a running chat is found a few seconds after its latest words. From a
-  terminal, `ghostex sessions search <text> [--project-id <id>] [--limit <n>]
+  and a running chat is found a few seconds after its latest words. Workers and
+  subworkers are never listed, open or closed, by name or by their messages:
+  only your own chats and top-level coordinators are. From a terminal, which
+  finds workers too, `ghostex sessions search <text> [--project-id <id>] [--limit <n>]
   [--json]` searches the same index and prints each match's session, whose
   words they are and a snippet; `ghostex previous-sessions --query <text>
   --chat-search --json` adds each closed session's `chatMatch` and the open
@@ -3003,20 +3016,22 @@ say "Hey Ghostex" and keep talking. A card at the bottom of the screen shows you
 words, and you can draw on the screen right away: circle something and it becomes a
 numbered picture, placed in the sentence where you were. Press the arrow on the card
 to use the mouse in your apps again, and the pen to draw again. End with "over": it
-goes out after three quiet seconds, and "over" in the middle of a sentence changes
-nothing. Say "cancel" or press ✕ to stop. If the name was heard by mistake, the card
-goes away by itself after a few seconds and nothing is sent. Name a chat and your
+goes out as many seconds after your last word as Settings > Chat > Unsend for says (5 by
+default, and 5 while Unsend is off; 3 at the least), and "over" in the middle of a sentence
+changes nothing. The card shows where it goes and counts down; click the countdown to send
+now. Say "cancel" or press ✕ to stop. If the name was heard by mistake, the card goes away by itself after a few seconds and nothing is sent. Name a chat and your
 words and pictures go there: a chat by its name, a project (the coordinator
-that leads it gets them), or any thread with "send this to …". When you name none, or
-it isn't clear which you mean, the card asks "Who is this for?" with a list of your
-agent chats on all your computers, the running ones first and then the most recent.
-Say a name or a number, or click one. "Going to …" counts down ten seconds: Undo stops
-it and shows the list again with your words and pictures, Send now doesn't wait.
-Pausing Hey Ghostex or turning it off in those ten seconds stops the message too. To
-get the last one back later, say "Hey Ghostex, undo" or "Hey Ghostex, bring back the
-last one". If it already arrived in the wrong chat, press Move to another chat, or say
-"Hey Ghostex, move it to …": the right chat gets everything and the wrong one is told
-to drop it. Settings > Dictation > Past recordings keeps the words with their pictures
+that leads it gets them), or any other chat of yours with "send this to …". When you name
+none, or it isn't clear which you mean, the card asks "Who is this for?" with a list of
+your agent chats on all your computers, the running ones first and then the most recent.
+Say a name or a number, or click one. A coordinator's workers are never in it: what you
+say to a worker goes to its coordinator. While "Going to …" counts down, Change stops it
+and shows the list again with your words and pictures, and Send now doesn't wait. Pausing Hey
+Ghostex or turning it off before the countdown ends stops the message too. Once it is sent
+the card goes away; it comes back only when the message couldn't be sent. To get the last
+one back later, say "Hey Ghostex, undo" or "Hey Ghostex, bring back the last one". If it
+already arrived in the wrong chat, say "Hey Ghostex, move it to …": the right chat gets everything and the wrong one is told to
+drop it. Settings > Dictation > Past recordings keeps the words with their pictures
 and where they went, and Send to sends them to a chat you pick. If there is no chat yet,
 start one first. A small tab
 at the edge of the screen shows that it listens: click it to pause or listen again,
@@ -3122,7 +3137,8 @@ their order, and a waiting message still goes if you close the window or quit. A
 to an agent's question, side chats, Send now, and messages from agents or the
 `ghostex` command go right away. To turn it off, choose Turn off Unsend under the three
 dots, or use Settings > Chat > Unsend (`chatUnsend`, on by default); type how long
-messages wait in Unsend for (`chatUnsendSeconds`, 5 by default, 1 to 60). Both sync
+messages wait in Unsend for (`chatUnsendSeconds`, 5 by default, 1 to 60); Hey Ghostex
+waits that long too. Both sync
 across your computers and phone. The keys are Unsend (`unsendMessage`) and Send now, skip
 the wait (`sendWaitingNow`) in Settings > Hotkeys; Esc always unsends. With an approval
 card up, the first Esc takes the waiting message back and the next one denies the approval.
@@ -4174,7 +4190,8 @@ Claude, once the chat is about two thirds of the way to the point where Claude c
 Ghostex has Claude write the summary on a copy of the chat while the work goes on. When the chat
 reaches that point (or you send `/compact`), Claude moves onto that summary between two steps, with
 everything since the copy kept word for word, and goes on with the job; background commands,
-subagents and queued messages are not touched. If the chat gets there before the summary is ready, or
+subagents and queued messages are not touched. A coordinator, which Ghostex compacts earlier
+(at about Compact chats above), gets its summary shortly before that size. If the chat gets there before the summary is ready, or
 anything changed in between (another model or effort, a rewind, the session slept) it compacts the
 usual way. This needs Claude Code 2.1.357 or newer; with an older one the chat moves between
 replies only, with a short restart of Claude, and a long job compacts the usual way. Each background summary counts
@@ -6167,7 +6184,7 @@ version of the Projects features in Cursor and Claude Code.
 - **Start one**: click **New session** (Cmd+N) and turn on the **Coordinator**
   toggle pill in the setup bar above the message box, or choose **Coordinator**
   in a project header's chat menu (hover the (i) beside it for why it is worth
-  it) or in the sidebar main menu (☰). The new coordinator opens straight in
+  it) or in the menu of the arrow at the end of New session. The new coordinator opens straight in
   Chat View as a draft with Coordinator mode on (no separate dialog): before
   sending your first request, the setup bar lets you change its project
   (Option+O), computer (Option+M), folder or worktree (Option+W), branch
@@ -6493,7 +6510,8 @@ version of the Projects features in Cursor and Claude Code.
   list without an answer, and permissions, secrets and anything else without a
   Dismiss stay (the notice says how many). **Undo** brings all of them back for eight
   seconds. Nothing is dismissed until then, so closing Ghostex meanwhile leaves
-  every ping where it was. A Live page leaves Pings by itself once its question is over: the
+  every ping where it was. Point at any of these, or at the button on Suggestions, Review and
+  Finished, to read what it does. A Live page leaves Pings by itself once its question is over: the
   pull request it asks you to merge was merged, or the release it is about came
   out. It goes to Recent with the reason, still opens and takes answers, and
   **Mark as unread** puts it back for good. A page with answers you picked and
@@ -7211,7 +7229,7 @@ drawn with its computer icon, this computer first.
   it, or use its ⋯ button, for **History**, **Open Folder**, **Sleep Inactive** and
   **Close Inactive**. It has no New chat, Terminal or
   Coordinator. A chat without a project starts from **New session** or No
-  project's **New Chat**, a coordinator from the sidebar's menu (New > Coordinator,
+  project's **New Chat**, a coordinator from the arrow at the end of New session (Coordinator,
   then No project in the draft's project choice), and a terminal in the home
   folder with `ghostex create-session --no-project` (`ghostex create-agent
   --no-project` starts a chat). It is at the top of Home, the first Space, or of every Space with
@@ -7518,11 +7536,13 @@ all of them every 2 minutes (1 to 10 minutes under **Advanced**). It then:
   this:" and the reason. **Leave it** on that line keeps that one card
   for you; Autopilot still covers the rest of the chat. A thread's card shown
   in its coordinator's chat carries the same line and button. What Autopilot did
-  shows in the chat as one card for each run of actions ("Autopilot did 3
-  things"), which opens to a row each with what was asked, the answer and why:
-  a plane for what it did, a block for what it declined or left for you. The
-  card offers **Turn off for this chat** and **Open Autopilot log** (on the
-  phone, hold the card). When Autopilot moves a chat to another account at a
+  shows in the chat as a row with the reason under it, one row for each run of
+  actions ("Autopilot answered 3 times"), which opens to a line each: a plane
+  for what it did, a block for what it declined or left for you. The row's
+  **Turn off** button (on the phone, hold the row) opens a menu: **This chat**
+  leaves this chat out, **Always** turns Autopilot off for every chat on this
+  computer, and **Configure** opens Settings > Autopilot, where its log is.
+  Once it is off, the same button says **Turn on**. When Autopilot moves a chat to another account at a
   usage limit, the switch card says "Autopilot is switching to Work", then
   "Autopilot switched to Work".
 - **Use a limit reset when an account hits its limit** (off by default): when a
@@ -10280,7 +10300,8 @@ choice in a new chat's setup bar shows once you've connected a provider
   back pictures, so nothing opens on yours. The first time an agent wants a box
   in a project, Ghostex asks you once; the answer holds for that project. Boxes
   sleep after 5 minutes without work and are deleted after 3 hours without use.
-  It works with Instabox, Boat and Agent 37, whichever you connected.
+  It works with Instabox, Boat and Agent 37, whichever you connected, and with
+  AgentBox below when you or your agent ask for it by name.
 - **The daily limit of those boxes**: all of them together stop at $20 a day.
   Change it in Settings > Cloud Boxes > Daily limit. An agent that needs more
   asks you with `ghostex cloud limit <dollars> --why "<reason>"`: you get a
@@ -10303,13 +10324,32 @@ choice in a new chat's setup bar shows once you've connected a provider
   agent that asks how to use your boxes gets your words, e.g.
   `ghostex cloud purpose instabox "heavy builds, never client work"`, or `--for
   "…"` when you connect it with `ghostex cloud connect`.
+- **AgentBox: free boxes in Docker**: AgentBox (agent-box.sh) is a free,
+  open-source command that makes boxes in Docker, on this computer or on a
+  server of your own, with no account or key. Install it with one click in
+  Settings > Cloud Boxes > Providers, which shows the exact command first; no
+  agent installs it for you unless you press Set It Up for Me. Then
+  `ghostex cloud run --on agentbox -- <command>` runs heavy work in a box here,
+  with up to half of this computer's processors and memory, and
+  `--on agentbox:<server>` runs it on a server you added under Advanced > Your
+  own server (SSH). Ghostex never picks AgentBox by itself and asks you once per
+  project. It is free here and outside the daily limit and the monthly cap; on
+  a server you pay what the server costs, which Ghostex doesn't know or count.
+  A box for heavy work gets none of your sign-ins, keys or agent settings. A
+  chat's box gets that agent's settings, sign-in and API keys, and can push
+  with your git sign-in. Use it only for code you trust: a harmful program could
+  get out of a box in Docker and into the computer it runs on, which a cloud box
+  isn't. The first box can
+  take some minutes, while AgentBox gets its image (about 3 GB). Its boxes
+  can't be saved with `--save`, and they are deleted after 3 hours without use
+  while this computer is on. It needs AgentBox 0.38.0 or newer, and macOS or
+  Linux.
 - **More providers (agentbox)**: under Advanced on Settings > Cloud Boxes,
-  boxes run through agentbox, a free open-source command line tool
-  (https://github.com/madarco/agentbox), on this computer with Docker, on
+  chats in boxes run through the same AgentBox, on this computer with Docker, on
   Hetzner, Vercel, Daytona, E2B or DigitalOcean, or on your own server over
   SSH (macOS and Linux; on Windows, use Ghostex inside WSL). "Set It Up for Me"
   starts an agent that installs agentbox and sets up the providers you want,
-  asking before anything that costs money; or Install agentbox, then Set Up for
+  asking before anything that costs money; or Install in the AgentBox row, then Set Up for
   Docker, or Log In and Prepare for a cloud; Add Server registers your own
   server. Pick a box under More providers in a new chat's Cloud Box pick (the setup bar's last part, Option+B),
   or choose **Run in a Box** in a project header's chat menu; right-click a box session for Open Box Web App,
@@ -12462,15 +12502,16 @@ and swiping up or down goes from project to project from anywhere; just type, or
 island, to go on writing.
 
 Web pages: a link in a chat or a terminal opens its page beside it, and **Browser** in the
-sidebar's ☰ menu opens a new one beside the island you are using. The page's bar has back,
+menu of the arrow at the end of New session opens a new one beside the island you are using. The page's bar has back,
 forward, reload and the address: click it, or press Cmd+L, to type another one. Cmd+F finds
-something in the page, and Cmd and plus, minus or 0 change its size. The pen beside the address,
-or Cmd+Ctrl+A in the page, turns Annotate on and off as in Classic; in a very narrow pane only the
-keys are left. Send puts your notes in the chat in front of the strip. Notes on a page that is in
-another project's strip go to a chat of its own project instead: the one you opened it from, or the
-one you used last. When the chat is out of sight, a card names it. Nothing is sent to the agent
-until you send it. The bar's three dots have
-**History** (Cmd+Y), **Copy address**, **Open in default browser** and **Open in Classic**. The
+something in the page, and Cmd and plus, minus or 0 change its size. The button right after the
+address is **Open in default browser**; on a narrow island it is in the bar's three dots instead.
+The pen beside it, or Cmd+Ctrl+A in the page, turns Annotate on and off as in Classic; in a very
+narrow pane only the keys are left. Send puts your notes in the chat in front of the strip. Notes on
+a page that is in another project's strip go to a chat of its own project instead: the one you
+opened it from, or the one you used last. When the chat is out of sight, a card names it. Nothing is
+sent to the agent until you send it.
+The three dots also have **History** (Cmd+Y). To copy the address, click it and press Cmd+C. The
 pages are the tabs of the project's Browser in Classic, with the same sign-ins and the same
 history, so closing one closes it there too. A page that has been out of view for its Browser
 sleeps after time sleeps, as in Classic, and loads again when you come back to it. A

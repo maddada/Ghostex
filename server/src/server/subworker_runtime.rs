@@ -8,8 +8,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::agents::subworker_links::{
     asked_to_close, backfill_subworker_links, coordinator_above, list_subworker_links,
-    move_subworker, remove_subworker_link, set_subworker_reported_prompt, set_subworker_state,
-    subworker_state, SubworkerLink, SUBWORKER_SESSIONS_ENDPOINT,
+    mark_chats_opened_by_agents, move_subworker, remove_subworker_link,
+    set_subworker_reported_prompt, set_subworker_state, subworker_state, SubworkerLink,
+    SUBWORKER_SESSIONS_ENDPOINT,
 };
 use crate::coordinators::{
     agent_message, report_body, waiting_prompt, MessageSender, SessionKey, ThreadReport,
@@ -65,6 +66,7 @@ pub(crate) fn start_subworker_runtime(state: Arc<AppState>) {
                         let repository =
                             DomainRepository::new(&db, state.metadata.server_id.as_str());
                         backfill_subworker_links(&db, &repository);
+                        mark_chats_opened_by_agents(&db, &repository);
                     }
                 })
                 .await;

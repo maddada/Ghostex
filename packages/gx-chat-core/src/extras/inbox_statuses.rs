@@ -1141,11 +1141,13 @@ fn kind_sections(state: &ChatState, statuses: &[Value]) -> Vec<Value> {
                 "markAllRead": if is_review {
                     json!({
                         "label": "Approve all",
+                        "hint": super::inbox_hints::REVIEW_APPROVE,
                         "command": super::inbox_review::approve_command(&rows.iter().collect::<Vec<_>>()),
                     })
                 } else {
                     json!({
                         "label": if *id == FINISHED.0 { "Mark seen" } else { "Mark all as read" },
+                        "hint": if *id == FINISHED.0 { super::inbox_hints::FINISHED_CLEAR } else { super::inbox_hints::SUGGESTIONS_READ },
                         "command": { "type": "markAllInboxRead", "pageIds": page_ids, "todoTags": [], "statusIds": status_ids, "undo": true },
                     })
                 },

@@ -1,10 +1,10 @@
 //! The New session row under the sidebar's top row, in the Project and the Unified sidebar alike
-//! (and so in the floating panel of a hidden sidebar, and with bots showing): one wide single
-//! button across the row's full width.
+//! (and so in the floating panel of a hidden sidebar, and with bots showing): one wide button
+//! across the row, and at its end an arrow with a menu of everything else to start.
 //!
-//! CDXC:Sidebar 2026-11-24 DECISION:
-//! User: remove the ">" arrow segment from the sidebar's New session button. Clicking it (and
-//! Cmd+N) creates a Native draft directly in the open session's project (or Main Hub when none is
+//! CDXC:Sidebar 2026-12-25 DECISION:
+//! User: "i want "New session" to have a dropdown next to it", and of its menu: "make the width of this dropdown match the actual button if possible (if the text of those won't be cut off)". The rows are gx-core's `new_session_menu`. This brings back the arrow the user had removed on 2026-11-24; what they said then of the button itself stays:
+//! Clicking it (and Cmd+N) creates a Native draft directly in the open session's project (or Main Hub when none is
 //! open), selects it under that project's Drafts, and opens its empty chat, with no picker.
 //! The button keeps the usage cards' neutral fills (`usage_card_fills`, native_sidebar/usage.rs)
 //! and shows its shortcut on hover or keyboard focus so resting width never shifts.
@@ -17,10 +17,15 @@ use gpui::{
     AnyElement, FontWeight, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, div, px,
 };
-use gpui_component::h_flex;
 use gpui_component::tooltip::{ManagedTooltipExt as _, ManagedTooltipPlacement};
+use gpui_component::{ElementExt as _, h_flex};
+
+use ghostex_gx_core::{menu_to_json, new_session_menu};
 
 use super::appearance::SidebarAppearance;
+use super::menus::{
+    MenuOwner, SidebarMenuOpener, label_menu_hotkeys, press_position, record_menu_owner,
+};
 use crate::GhostexGpuiApp;
 use crate::app::helpers::*;
 
@@ -33,12 +38,19 @@ const LABEL_PADDING: f32 = 10.0;
 /// The button's least width that still fits its icon, "New session" and the shortcut; below
 /// it the shortcut is left off (the tooltip still names it).
 const LABEL_WITH_KEY_MIN_WIDTH: f32 = 150.0;
+/// The arrow's width, and the line between it and the button.
+const ARROW_WIDTH: f32 = 26.0;
+const ARROW_GAP: f32 = 1.0;
 
 /// The words on the button.
 const LABEL: &str = "New session";
 /// The button's focus stop and its hover group, which shows the shortcut.
 const START_STOP: &str = "new-session:start";
 const START_GROUP: &str = "native-sidebar-new-session-start";
+/// The arrow's focus stop, and what its menu is told apart by.
+const MENU_STOP: &str = "new-session:menu";
+/// The arrow's name.
+const MENU_LABEL: &str = "Start something else";
 
 /// The width the button gets in a sidebar `sidebar_width` wide with these side insets, at
 /// `scale`.
@@ -47,7 +59,7 @@ fn button_width(
     insets: super::navigation::SidebarSideInsets,
     scale: f32,
 ) -> f32 {
-    (sidebar_width - insets.left - insets.right) / scale
+    (sidebar_width - insets.left - insets.right) / scale - ARROW_WIDTH - ARROW_GAP
 }
 
 /// Whether the sidebar draws the New session row (`sidebarShowNewSessionButton`, on by default).
@@ -67,7 +79,7 @@ fn start_shortcut() -> Option<String> {
 }
 
 impl GhostexGpuiApp {
-    /// The New session row: one full-width button.
+    /// The New session row: the button and its arrow, as wide as the sidebar.
     pub(in crate::app::native_sidebar) fn render_native_sidebar_new_session_row(
         &self,
         appearance: &SidebarAppearance,
@@ -128,7 +140,7 @@ impl GhostexGpuiApp {
             .h_full()
             .px(px(LABEL_PADDING * scale))
             .gap(px(8.0 * scale))
-            .rounded(px(BUTTON_RADIUS * scale))
+            .rounded_l(px(BUTTON_RADIUS * scale))
             .bg(fills.rest)
             .hover(|button| button.bg(fills.hover))
             .active(|button| button.bg(fills.open))
@@ -178,6 +190,53 @@ impl GhostexGpuiApp {
             appearance,
             cx,
         );
+        let row_bounds = MenuOwner::default();
+        let owner = row_bounds.clone();
+        let open = self
+            .native_sidebar
+            .menu
+            .as_ref()
+            .is_some_and(|menu| menu.opened_by(MENU_STOP));
+        let menu_label = ghostex_i18n::tr(MENU_LABEL);
+        let arrow = h_flex()
+            .id("native-sidebar-new-session-menu")
+            .role(gpui::Role::Button)
+            .aria_label(menu_label)
+            .flex_shrink_0()
+            .justify_center()
+            .w(px(ARROW_WIDTH * scale))
+            .h_full()
+            .rounded_r(px(BUTTON_RADIUS * scale))
+            .bg(if open { fills.open } else { fills.rest })
+            .hover(|button| button.bg(fills.hover))
+            .active(|button| button.bg(fills.open))
+            .child(titlebar_svg_icon(
+                "titlebar/chevron-down.svg",
+                14.0 * scale,
+                appearance.chrome_icon,
+            ))
+            .when(tooltips && !open, |button| {
+                button.managed_discrete_tooltip_with_placement(
+                    ManagedTooltipPlacement::BelowLeft,
+                    tooltip_delay,
+                    move |window, cx| {
+                        super::tooltips::sidebar_style_tooltip(menu_label.to_string(), window, cx)
+                    },
+                )
+            })
+            .on_click(
+                cx.listener(move |app, event: &gpui::ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    app.open_new_session_menu(owner.get(), event, scale, window, cx);
+                }),
+            );
+        let arrow = self.sidebar_focus_stop(
+            arrow,
+            MENU_STOP,
+            super::focus_order::SidebarStopPlace::Fixed,
+            appearance,
+            cx,
+        );
         h_flex()
             .w_full()
             .flex_shrink_0()
@@ -185,14 +244,37 @@ impl GhostexGpuiApp {
             .pr(px(insets.right))
             .child(
                 h_flex()
+                    .on_prepaint(record_menu_owner(&row_bounds))
                     .flex_1()
                     .min_w_0()
+                    .gap(px(ARROW_GAP * scale))
                     .h(px(ROW_HEIGHT * scale))
                     .rounded(px(BUTTON_RADIUS * scale))
                     .text_size(px(13.0 * scale))
                     .font_weight(FontWeight::NORMAL)
-                    .child(start),
+                    .child(start)
+                    .child(arrow),
             )
             .into_any_element()
+    }
+
+    /// The arrow's menu, under the whole row and as wide as it.
+    fn open_new_session_menu(
+        &mut self,
+        row: Option<gpui::Bounds<gpui::Pixels>>,
+        event: &gpui::ClickEvent,
+        scale: f32,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let Some(row) = row else {
+            return;
+        };
+        let settings = &self.gx_store.sidebar_list.last_inputs.settings;
+        let mut items = menu_to_json(&new_session_menu(settings));
+        label_menu_hotkeys(&mut items);
+        items[0]["menuButtonWidth"] = (f32::from(row.size.width) / scale).into();
+        let opener = SidebarMenuOpener::below(row).toggled_by(MENU_STOP, press_position(event));
+        Self::show_native_sidebar_menu_from(&items, opener, scale, window, cx);
     }
 }

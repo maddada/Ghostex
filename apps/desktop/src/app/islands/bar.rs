@@ -11,7 +11,7 @@ use gpui::{
 use gpui_component::ElementExt as _;
 
 use super::bar_project;
-use super::page_bar::{PageAsked, PageFace, PageWish, page_controls_least};
+use super::page_bar::{OUTSIDE, PageAsked, PageFace, PageWish, page_controls_least};
 use super::stage::{AddTabAsked, CloseAsked, Face, Favicon, IslandsStage};
 use super::tabs::{BETWEEN, readable};
 use crate::app::consts::{TITLEBAR_ICON_DOTS, TITLEBAR_ICON_TERMINAL};
@@ -238,7 +238,8 @@ impl IslandsStage {
             has_menu && self.open_menu_trigger.as_deref() == Some(menu_trigger(id).as_str());
         let room = width - 2.0 - start - END;
         // In a narrow bar a page's address gets shorter first, then Start, Open and Commit go, then
-        // its title, and Annotate, which has its shortcut too, goes last.
+        // the default browser's button, then its title, and Annotate, which has its shortcut too,
+        // goes last.
         let heard = page.is_some_and(|page| page.sound.is_some());
         let marks = ICON + if heard { ICON_GAP + SPEAKER } else { 0.0 };
         let free = room - own_buttons - GAP - add_tab_room;
@@ -247,9 +248,20 @@ impl IslandsStage {
             (Some(_), false) => page_controls_least(true) + GAP + NAME_LEAST,
             (None, _) => NAME_LEAST,
         };
-        let project = self.project_buttons(tile, free - name, window, cx);
+        let spare = free - name;
+        let outside = page.is_some_and(|page| page.web) && spare >= OUTSIDE;
+        // Its menu has it then.
+        let mut with_button = self.outside_buttons.borrow_mut();
+        match outside {
+            true => with_button.insert(id),
+            false => with_button.remove(&id),
+        };
+        drop(with_button);
+        let outside_room = if outside { OUTSIDE } else { 0.0 };
+        let project = self.project_buttons(tile, spare - outside_room, window, cx);
         let buttons = own_buttons + bar_project::width(project.len());
-        let beside = room - add_tab_room - buttons - 2.0 * GAP - page_controls_least(true);
+        let controls = page_controls_least(true) + outside_room;
+        let beside = room - add_tab_room - buttons - 2.0 * GAP - controls;
         let annotate = beside >= if alone { marks } else { NAME_LEAST };
         let what_least = beside.min(room * LEAST).max(marks);
         let add_tab_btn = has_view.then(|| {
@@ -278,7 +290,8 @@ impl IslandsStage {
                     let shows = page.is_none_or(|page| {
                         // It has the space left of a page's buttons and address, which are in the
                         // middle, and a fifth of the bar at least.
-                        let controls = self.page_controls_width(content, page, annotate, window);
+                        let controls = self.page_controls_width(content, page, annotate, window)
+                            + outside_room;
                         let side = (room - controls) / 2.0 - GAP;
                         let side = side.min(room - controls - buttons - 2.0 * GAP);
                         let title = side.max(what_least) - ICON - ICON_GAP;
@@ -291,7 +304,8 @@ impl IslandsStage {
                         .children(self.speaker(content, face, cx))
                         .children(add_tab_btn)
                 } else {
-                    let page = page.map_or(0.0, |_| page_controls_least(annotate) + GAP);
+                    let page =
+                        page.map_or(0.0, |_| page_controls_least(annotate) + outside_room + GAP);
                     let room = (room - buttons - GAP - page - add_tab_room).max(0.0);
                     what.gap(px(BETWEEN))
                         .children(self.tabs(tile, room, window, cx))
@@ -321,7 +335,7 @@ impl IslandsStage {
             )
             .child(what)
             .children(page.map(|page| {
-                let controls = self.page_controls(id, content, page, annotate, cx);
+                let controls = self.page_controls(id, content, page, annotate, outside, cx);
                 let middle = div().min_w_0().flex().justify_center().child(controls);
                 middle.when(!alone, |middle| middle.flex_1())
             }))

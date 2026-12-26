@@ -316,6 +316,8 @@ export type GxserverEndpointPath =
   | '/api/checkoutProjectNewBranch'
   | '/api/removeProject'
   | '/api/renameProject'
+  | '/api/setProjectIcon'
+  | '/api/findProjectIcon'
   | '/api/moveProjectFolder'
   | '/api/deleteWorktreeProject'
   | '/api/renameWorktreeProject'

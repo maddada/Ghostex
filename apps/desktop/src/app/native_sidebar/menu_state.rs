@@ -267,7 +267,7 @@ pub(crate) struct SidebarMenuPanel {
     /// `fit_quick_tiles`; rows swapped in later keep that fit.
     pub(crate) quick_fit: Option<(f32, usize)>,
     /// The width (before the zoom) that shows every row whole, measured when the menu opened. Set
-    /// for the sidebar's ☰ menu only, which then opens wider than a narrow sidebar.
+    /// for the sidebar's ☰ menu and New session's, which then open wider than a narrow sidebar.
     pub(crate) whole_rows_width: Option<f32>,
     /// Snooze's Custom… picker, shown in place of the rows (window/snooze_picker.rs); the rows it
     /// came from are the last of `pages`.
@@ -288,8 +288,11 @@ pub(crate) struct SidebarMenuState {
     pub(crate) trigger: Option<String>,
     pub(crate) scale: f32,
     /// Keeps `window`'s tooltips hidden while the menu is up (`Root::suppress_tooltips`). `None`
-    /// only while the pointer is on a row's (i), whose tooltip is the one exception.
+    /// only while the pointer is on a row's (i) or on a row with a hint of its own, the exceptions.
     pub(crate) tooltips: Option<gpui::TooltipSuppression>,
+    /// The row under the pointer whose hint is up or on its way: its panel and place in it
+    /// (menus/row_hint.rs).
+    pub(crate) hinted: Option<(usize, usize)>,
     /// Where the menu may sit, when it opens outside the sidebar (the Beads view's menus, in the
     /// side panel); `None` keeps it inside the sidebar.
     pub(crate) region: Option<Bounds<Pixels>>,
@@ -675,6 +678,10 @@ impl SidebarMenuPanel {
         if self.picker.is_some() {
             return crate::app::window::snooze_picker::SNOOZE_PICKER_WIDTH + QUICK_ROW_INSET;
         }
+        // As wide as the button that opened it, and wider only for a text that needs it.
+        if let Some(button) = self.button_width() {
+            return self.whole_rows_width.unwrap_or(0.0).max(button);
+        }
         let min = if self.search.is_some() {
             // The field's placeholder has to fit.
             260.0
@@ -739,6 +746,12 @@ impl SidebarMenuPanel {
             })
             .fold(f32::max(min, tiles_width), f32::max)
             .ceil()
+    }
+
+    /// The width (before the zoom) of the button this menu matches, when it asks for that.
+    pub(crate) fn button_width(&self) -> Option<f32> {
+        let width = self.items.first()?["menuButtonWidth"].as_f64()?;
+        Some(width as f32)
     }
 
     /// The width (before the zoom) that shows every row's label and hotkey whole. `measure` gives

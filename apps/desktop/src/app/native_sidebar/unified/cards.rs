@@ -1,6 +1,7 @@
 //! A Unified sidebar card: the project and the status on top, the title, then the branch, the pull
 //! request and the agent.
 
+use crate::app::native_sidebar::project_tile::project_icon_element;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement,
@@ -191,18 +192,12 @@ pub(super) fn repo_tile(
     show_icon: bool,
     dim: bool,
 ) -> AnyElement {
-    let tile = match card.repo_icon.clone().filter(|_| show_icon) {
-        Some(icon) => gpui::img(icon)
-            .size(px(16.0 * appearance.scale))
-            .flex_shrink_0()
-            .into_any_element(),
-        None => crate::app::native_sidebar::project_header::letter_tile(
-            &card.repo_label,
-            appearance.muted.opacity(0.12),
-            appearance.muted,
-            appearance.scale,
-        ),
-    };
+    let tile = project_icon_element(
+        card.repo_icon.as_ref().filter(|_| show_icon),
+        &card.repo_label,
+        appearance.light,
+        appearance.scale,
+    );
     if dim {
         div().opacity(0.5).child(tile).into_any_element()
     } else {
