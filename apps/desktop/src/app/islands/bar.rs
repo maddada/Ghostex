@@ -378,7 +378,9 @@ impl IslandsStage {
                         // What the keys do too: of several tabs the one in front.
                         let (label, front) =
                             (if alone { "Close" } else { "Close tab" }, tile.active);
-                        button("close", "titlebar/x.svg", 15.0, BUTTON, label, "cmd+w").on_click(
+                        // The keys close in the pane the user is in.
+                        let keys = if current { "cmd+w" } else { "" };
+                        button("close", "titlebar/x.svg", 15.0, BUTTON, label, keys).on_click(
                             cx.listener(move |_, _, _, cx| {
                                 cx.emit(CloseAsked(Action::CloseTab(id, front)));
                             }),
