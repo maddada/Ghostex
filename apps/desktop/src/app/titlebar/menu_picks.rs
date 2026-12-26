@@ -11,7 +11,7 @@ use std::rc::Rc;
 use ghostex_gx_core::menu_letters::{MenuLabel, MenuLetter, menu_letters, pressed_letter};
 use gpui::{Action, AnyWindowHandle, App, DismissEvent, Subscription, WeakEntity, Window};
 
-use crate::app::helpers::menu_letters::types_a_character;
+use crate::app::helpers::menu_letters::{key_comes_again, types_a_character};
 use crate::app::window::titlebar_panels::GpuiTitlebarPopupWindow;
 use crate::*;
 
@@ -130,7 +130,7 @@ pub(crate) fn watch_menu_picks(
         else {
             return;
         };
-        if here != popup_window && picks.source != Some(here) {
+        if key_comes_again() || (here != popup_window && picks.source != Some(here)) {
             return;
         }
         let keystroke = &event.keystroke;

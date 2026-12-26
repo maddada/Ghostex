@@ -6,7 +6,7 @@
 //! so a letter that also answered would close or delete by being held for half a second.
 
 #[cfg(not(ghostex_web))]
-use crate::app::element::page_keys::key_comes_again;
+pub(crate) use crate::app::element::page_keys::key_comes_again;
 use ghostex_gx_core::menu_letters::{MenuLetter, pressed_letter};
 use gpui::{
     App, Div, FontWeight, Hsla, IntoElement, KeyDownEvent, Keystroke, ParentElement as _,
@@ -70,7 +70,7 @@ pub(crate) fn types_a_character(keystroke: &Keystroke) -> bool {
 
 /// The web build has no Flow.
 #[cfg(ghostex_web)]
-fn key_comes_again() -> bool {
+pub(crate) fn key_comes_again() -> bool {
     false
 }
 
