@@ -14,6 +14,8 @@
 use super::super::super::store::store_machine_gxserver_rpc;
 use super::RemoteTab;
 use super::style::*;
+use crate::app::window::{CodeSize, older_there, pairing_code_boxes};
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     Styled as _, div, px,
@@ -103,13 +105,16 @@ fn read_rows(answer: &Value) -> Vec<LinkRow> {
 fn row_detail(row: &LinkRow) -> String {
     match row.state.as_str() {
         "pairing" => {
-            if let Some(pin) = row.pin.as_deref().filter(|pin| !pin.is_empty()) {
-                format!("Waiting for approval on {}. PIN: {pin}", row.name)
+            if row.pin.as_deref().is_some_and(|pin| !pin.is_empty()) {
+                ghostex_i18n::tr_args(
+                    "Press Approve on {name} if it shows this PIN.",
+                    &[("name", &row.name)],
+                )
             } else {
                 format!(
-                    "Waiting for approval on {}. Words: {}",
+                    "Press Approve on {} if it shows these words. {}",
                     row.name,
-                    row.words.join(" · ")
+                    older_there(&row.name)
                 )
             }
         }
@@ -297,7 +302,15 @@ fn link_row(
                 .text_color(gpui::Hsla::from(t.foreground))
                 .child(row.name.clone()),
         )
-        .child(detail(t, row_detail(row), true));
+        .child(detail(t, row_detail(row), true))
+        .when(row.state == "pairing", |main| {
+            main.child(pairing_code_boxes(
+                &t.p.modal,
+                row.pin.as_deref(),
+                &row.words,
+                CodeSize::Small,
+            ))
+        });
     let remove_machine = machine.clone();
     let remove_id = row.server_id.clone();
     let confirm_machine = machine.clone();

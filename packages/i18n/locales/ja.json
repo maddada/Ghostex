@@ -1972,6 +1972,7 @@
  "Powershell": "Powershell",
  "Press Allow, so the microphone button can hear you.": "マイクボタンが声を聞き取れるように、「許可」を押してください。",
  "Press Approve on {name}. PIN: {pin}": "{name} で「承認」を押してください。PIN: {pin}",
+ "Press Approve on {name} if it shows this PIN.": "{name} に同じ PIN が表示されていれば、そこで承認を押してください。",
  "Press Enter. It answers in its chat and can take you to the right part of the docs.": "Enter を押してください。Ghostex AI がチャットで答え、ドキュメントの該当箇所へ案内することもできます。",
  "Press it again when you're done.": "話し終えたら、もう一度押してください。",
  "Press the microphone in any chat, and talk.": "どのチャットでも、マイクを押して話してください。",
@@ -9258,5 +9259,8 @@
  "{name} (remove it there too)": "{name}（そちらでも削除してください）",
  "{phone} can use {computer} now": "{phone} が {computer} を使えるようになりました",
  "You approved it for all your computers": "すべてのパソコンで使うことを承認済みです",
- "Remove it in Settings › Devices if you don't want that.": "不要な場合は「設定 › デバイス」で削除してください。"
+ "Remove it in Settings › Devices if you don't want that.": "不要な場合は「設定 › デバイス」で削除してください。",
+ "One of the two has an older Ghostex, so both show words. Update it to get a PIN instead.": "どちらかの Ghostex が古いため、両方に単語が表示されています。更新すると PIN が表示されます。",
+ "{name} has an older Ghostex, so both show words. Update Ghostex there to get a PIN instead.": "{name} の Ghostex が古いため、両方に単語が表示されています。そちらの Ghostex を更新すると PIN が表示されます。",
+ "PIN hidden in Broadcast mode": "ブロードキャストモード中は PIN を隠しています"
 }

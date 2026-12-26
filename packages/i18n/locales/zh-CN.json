@@ -1969,6 +1969,7 @@
  "Powershell": "Powershell",
  "Press Allow, so the microphone button can hear you.": "请按“允许”，这样麦克风按钮才能听到你的声音。",
  "Press Approve on {name}. PIN: {pin}": "在 {name} 上按“批准”。PIN：{pin}",
+ "Press Approve on {name} if it shows this PIN.": "如果 {name} 显示此 PIN，请在那里按“批准”。",
  "Press Enter. It answers in its chat and can take you to the right part of the docs.": "按 Enter。它会在自己的聊天中回答，并能带你前往文档的相关部分。",
  "Press it again when you're done.": "说完后再按一次。",
  "Press the microphone in any chat, and talk.": "在任意聊天中按下麦克风，然后说话。",
@@ -9260,5 +9261,8 @@
  "{name} (remove it there too)": "{name}（在那里也要移除）",
  "{phone} can use {computer} now": "{phone} 现在可以使用 {computer}",
  "You approved it for all your computers": "你已批准它使用你的所有电脑",
- "Remove it in Settings › Devices if you don't want that.": "如果不需要，请在“设置 › 设备”中移除。"
+ "Remove it in Settings › Devices if you don't want that.": "如果不需要，请在“设置 › 设备”中移除。",
+ "One of the two has an older Ghostex, so both show words. Update it to get a PIN instead.": "其中一台的 Ghostex 版本较旧，所以两边都显示单词。更新后会改为显示 PIN。",
+ "{name} has an older Ghostex, so both show words. Update Ghostex there to get a PIN instead.": "{name} 的 Ghostex 版本较旧，所以两边都显示单词。更新那台上的 Ghostex 后会改为显示 PIN。",
+ "PIN hidden in Broadcast mode": "直播模式下 PIN 已隐藏"
 }
