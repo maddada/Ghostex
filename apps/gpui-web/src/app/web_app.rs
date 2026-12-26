@@ -252,6 +252,11 @@ impl GhostexGpuiApp {
         Vec::new()
     }
 
+    /// The page has no usage tiles, so the rail's switch opens Settings › Accounts.
+    pub(crate) fn has_account_usage(&self) -> bool {
+        false
+    }
+
     pub(crate) fn render_account_usage_meter(
         &self,
         _meter: &GpuiAccountUsageMeter,

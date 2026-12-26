@@ -551,8 +551,8 @@ pub fn drop_retired_rail_pins(settings: &mut serde_json::Map<String, serde_json:
 /// CDXC:Sidebar 2026-11-25 DECISION:
 /// The gear is on by default (gx-core `RAIL_FOOT_ITEM`), but a saved `sidebarRailPins` cannot tell
 /// a gear never offered from one unpinned on purpose. The desktop runs this once, behind its own
-/// marker file, at start-up (`migrate_sidebar_rail_settings_once`), so everyone gets the gear once
-/// and unpinning it afterwards sticks.
+/// marker file, at start-up (`migrate_sidebar_rail_settings_once`). Since 2026-12-27 the gear shows
+/// whether it is in the pins or not; its pin is for older versions, which people can go back to.
 pub fn pin_settings_on_saved_rail_pins(
     settings: &mut serde_json::Map<String, serde_json::Value>,
 ) -> bool {
@@ -566,7 +566,7 @@ pub fn pin_settings_on_saved_rail_pins(
     true
 }
 
-/// Pins Usage (the line chart at the rail's foot) on saved rail pins that lack it. Returns whether
+/// Pins Usage (the line chart) on saved rail pins that lack it. Returns whether
 /// it changed anything; a file without saved pins already gets it from the defaults.
 ///
 /// CDXC:Sidebar 2026-12-03 DECISION:
@@ -587,7 +587,7 @@ pub fn pin_usage_on_saved_rail_pins(
     true
 }
 
-/// Pins Docs (the book at the rail's foot, above Usage) on saved rail pins that lack it. Returns
+/// Pins Docs (the book) on saved rail pins that lack it. Returns
 /// whether it changed anything; a file without saved pins already gets it from the defaults. The
 /// button is CDXC:GhostexDocs 2026-12-18 in gx-core `sidebar_rail.rs` ("one of the default
 /// sidebar rail icons"); the desktop runs this once, behind its own marker file
@@ -603,6 +603,33 @@ pub fn pin_docs_on_saved_rail_pins(
     }
     pins.push(serde_json::Value::String("docs".to_string()));
     true
+}
+
+/// Moves Docs and Usage, where they are pinned, to the end of the rail's upper icons, in that order.
+/// Returns whether it changed anything. Until 2026-12-27 both were drawn at the rail's foot whatever
+/// their places in `sidebarRailPins` (CDXC:Sidebar 2026-12-27 on gx-core `RAIL_FOOT_ITEM`), so those
+/// places were never chosen. The desktop runs this once, behind its own marker file
+/// (`migrate_sidebar_rail_docs_and_usage_up_once`); moves made afterwards stick, and one that was
+/// unpinned stays unpinned.
+pub fn move_docs_and_usage_up_on_saved_rail_pins(
+    settings: &mut serde_json::Map<String, serde_json::Value>,
+) -> bool {
+    let Some(serde_json::Value::Array(pins)) = settings.get_mut("sidebarRailPins") else {
+        return false;
+    };
+    let before = pins.clone();
+    let moved: Vec<_> = ["docs", "usage"]
+        .into_iter()
+        .filter(|key| before.iter().any(|pin| pin == key))
+        .map(serde_json::Value::from)
+        .collect();
+    pins.retain(|pin| !moved.contains(pin));
+    let at = pins
+        .iter()
+        .position(|pin| pin == "slot:bottom")
+        .unwrap_or(pins.len());
+    pins.splice(at..at, moved);
+    *pins != before
 }
 
 /// Pins Storage on the rail's saved pins (`sidebarRailPins`), once: at the end of the top group.

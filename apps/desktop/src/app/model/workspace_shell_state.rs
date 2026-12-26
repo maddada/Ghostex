@@ -161,6 +161,7 @@ pub(crate) fn gpui_workspace_shell_state_json(
             .previous_non_command_focus
             .map(shell_focus_to_shell_state_json),
         "sidebarUsagePinned": app.sidebar_usage_visible,
+        "sidebarRailPinnedOpen": app.sidebar_rail.pinned_open(),
         "agentsWorkspace": workspace_model_to_shell_state_json(&app.agents_workspace),
         "agentsWorkspaceProjectId": app.agents_workspace_project_id,
         AGENTS_WORKSPACES_BY_PROJECT_KEY: serde_json::Value::Null,
