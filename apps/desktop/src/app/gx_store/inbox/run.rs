@@ -22,6 +22,8 @@ pub(crate) struct OpenRun {
     used: Instant,
     /// The item whose box opens as soon as it is on screen.
     write: Option<(String, InboxWrite)>,
+    /// The item whose card shows its text for agents, picked in its ⋯ menu.
+    for_agents: Option<String>,
 }
 
 /// What a row's menu writes to the agent with.
@@ -121,6 +123,32 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// Whether the item `key` shows its links and numbers (`forAgents`) on its card.
+    pub(crate) fn inbox_run_for_agents(&self, key: &str) -> bool {
+        self.gx_store
+            .inbox
+            .run
+            .as_ref()
+            .is_some_and(|open| open.for_agents.as_deref() == Some(key))
+    }
+
+    /// For agents in an item's ⋯ menu: shows or hides them, opening the item when it was picked in
+    /// the list.
+    pub(crate) fn toggle_inbox_run_for_agents(&mut self, key: &str, cx: &mut gpui::Context<Self>) {
+        let shown = self.inbox_run_for_agents(key);
+        let id = InboxStepId(key.to_string());
+        let on_screen = self
+            .inbox_run()
+            .is_some_and(|run| run.current() == Some(&id));
+        if !on_screen {
+            self.open_in_inbox_run(id, cx);
+        }
+        if let Some(open) = &mut self.gx_store.inbox.run {
+            open.for_agents = (!shown || !on_screen).then(|| key.to_string());
+        }
+        cx.notify();
+    }
+
     pub(crate) fn take_inbox_write(&mut self) -> Option<(String, InboxWrite)> {
         self.gx_store.inbox.run.as_mut()?.write.take()
     }
@@ -130,6 +158,7 @@ impl GhostexGpuiApp {
             run: Rc::new(run),
             used: Instant::now(),
             write: None,
+            for_agents: None,
         });
     }
 

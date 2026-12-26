@@ -16,6 +16,7 @@ use crate::app::window::native_modal_kit::{
     switch_row_wash,
 };
 use crate::app::window::settings_modal::tabs::remote::YOUR_COMPUTERS;
+use crate::app::window::{EASY_FALLBACK, easy_fallback_info};
 use ghostex_pair_route::mesh::{Access, Listed, NEW_MEMBER_ACCESS_ON};
 
 /// Everything about safety that the list itself doesn't say.
@@ -30,7 +31,7 @@ const ABOUT: &[(&str, &str)] = &[
     ),
     (
         "Who can change this",
-        "Any of your computers can connect or remove others. Each one needs Tailscale.",
+        "Any of your computers can connect or remove others.",
     ),
     (
         "Main computer",
@@ -41,6 +42,9 @@ const ABOUT: &[(&str, &str)] = &[
         "Links you approved one by one before keep working until you turn Agent access off.",
     ),
 ];
+
+/// What the switch under the list means while it is off.
+const EASY_IS_OFF: &str = "Your computers need Tailscale to reach each other";
 
 /// How a member reads under its name.
 fn status_line(member: &Listed, about: &Value, my_name: &str, added_by: &[String]) -> String {
@@ -413,6 +417,42 @@ impl GhostexGpuiApp {
             .children(self.readings(c, Some(server)))
     }
 
+    /// "Fall back to Easy Connect" for all of them, under their list.
+    fn easy_row(&self, shown: &Shown, cx: &mut Context<Self>) -> gpui::Div {
+        let on = shown.easy_on();
+        let locked = !shown.may_change();
+        let mut row = row_body("mesh-easy");
+        if !locked {
+            row = Self::agent_switch_row(
+                row,
+                EASY_FALLBACK.into(),
+                on,
+                move |app, cx| app.mesh_action(Operation::Easy(!on), cx),
+                cx,
+            );
+        }
+        let title = h_flex()
+            .items_center()
+            .gap(px(4.))
+            .child(div().font_weight(FontWeight::MEDIUM).child(EASY_FALLBACK))
+            .child(easy_fallback_info(
+                &self.gpui_native_dialog_palette(),
+                "mesh-easy-info",
+            ));
+        row_frame().child(
+            row.child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(title)
+                    .when(!on, |text| text.child(muted(EASY_IS_OFF))),
+            )
+            .child(Self::agent_switch(on, locked))
+            // Where the rows above have their ⋯.
+            .child(self.dots_menu("easy", "", vec![], cx)),
+        )
+    }
+
     /// The menu rows that need a saved connection: the screen and the connections.
     fn saved_rows(&self, c: &Checks, machine: Option<&str>) -> Vec<MenuRow> {
         let Some(machine) = machine else {
@@ -458,6 +498,7 @@ impl GhostexGpuiApp {
         let wanted = shown.map(Shown::wanted).unwrap_or_default();
         let broken =
             shown.is_some_and(|s| s.status["broken"] == true && s.status["mesh"].is_null());
+        let easy = shown.map(Shown::easy_pick).unwrap_or_default();
         let may_add = shown.is_some_and(Shown::may_change) && !broken;
         let behind: Vec<String> = members
             .iter()
@@ -571,7 +612,7 @@ impl GhostexGpuiApp {
                 if let Some(new) = new.filter(|_| may_add && !old) {
                     rows.push(item("Add back…", move |app, window, cx| {
                         app.ask_about_mesh(
-                            Ask::Add(new.clone(), NEW_MEMBER_ACCESS_ON, None),
+                            Ask::Add(new.clone(), NEW_MEMBER_ACCESS_ON, None, easy),
                             window,
                             cx,
                         )
@@ -601,7 +642,7 @@ impl GhostexGpuiApp {
                 Some(new) => button("Connect", 9700 + seen.len(), Look::Primary, None)
                     .on_click(cx.listener(move |app, _, window, cx| {
                         app.ask_about_mesh(
-                            Ask::Add(new.clone(), NEW_MEMBER_ACCESS_ON, None),
+                            Ask::Add(new.clone(), NEW_MEMBER_ACCESS_ON, None, easy),
                             window,
                             cx,
                         )
@@ -659,6 +700,9 @@ impl GhostexGpuiApp {
                 let row = allow_again(server);
                 card = card.child(gone(server, text(block, "name"), line, row, cx));
             }
+        }
+        if let Some(shown) = shown.filter(|_| members.len() > 1) {
+            card = card.child(self.easy_row(shown, cx));
         }
         let (flashed, count) = c.search_flash;
         card.children((flashed == Some(YOUR_COMPUTERS)).then(|| controls::search_flash(count)))

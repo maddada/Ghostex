@@ -1,6 +1,7 @@
 //! The Inbox beside an item: Urgent, every project, then Suggestions, with what is open now
 //! highlighted, what is done checked, and a section that is done folded to one line.
 
+use ghostex_gx_chat_core::extras::inbox_hints;
 use ghostex_gx_core::{
     InboxMark, InboxPart, InboxRun, InboxRunEntry, InboxRunGroup, InboxRunPhase, InboxRunProject,
     InboxRunSection, InboxSectionState, InboxStepId,
@@ -13,7 +14,7 @@ use gpui::{
 use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::{ElementExt as _, h_flex, v_flex};
 
-use super::parts::tick_box;
+use super::parts::{key_of, tick_box};
 use super::{LIST_WIDTH, LIST_WIDTH_NARROW};
 use crate::app::element::count_badge;
 use crate::app::native_chat::zoom::chat_scale;
@@ -23,7 +24,7 @@ use crate::app::native_inbox::motion::{
 };
 use crate::app::native_inbox::page::InboxPage;
 use crate::app::native_inbox::parts::{
-    ROW_TEXT, age, at, icon_at, small_button, suggestions_tile, urgent_tile,
+    ROW_TEXT, age, at, icon_at, icon_button_saying, suggestions_tile, urgent_tile,
 };
 use crate::app::native_inbox::rows::{mark, suggestion_word, text};
 use crate::app::native_sidebar::status::QUESTION_COLOR;
@@ -598,20 +599,32 @@ impl InboxPage {
             })),
         })
         .child(if hovered && restores.is_ok() {
-            small_button(
-                format!("inbox-run-restore-{key}"),
-                None,
-                "Restore",
-                false,
-                p,
-            )
-            .h(at(24.0))
-            .mr(at(-4.0))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                cx.stop_propagation();
-                this.restore_run_item(key.clone(), cx);
-            }))
-            .into_any_element()
+            // The key works on the row that is open.
+            let keys = match run.looking() && run.current() == Some(&InboxStepId(key.clone())) {
+                true => key_of("catchUpRead"),
+                false => String::new(),
+            };
+            h_flex()
+                .flex_shrink_0()
+                .min_w(at(28.0))
+                .justify_end()
+                .child(
+                    icon_button_saying(
+                        format!("inbox-run-restore-{key}"),
+                        "titlebar/arrow-back-up.svg",
+                        "Restore",
+                        (inbox_hints::RESTORE_ICON, keys),
+                        gpui_component::Placement::Bottom,
+                        p,
+                    )
+                    .size(at(24.0))
+                    .mr(at(-4.0))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.restore_run_item(key.clone(), cx);
+                    })),
+                )
+                .into_any_element()
         } else {
             row_age(entry.row["at"].as_i64(), p)
         })

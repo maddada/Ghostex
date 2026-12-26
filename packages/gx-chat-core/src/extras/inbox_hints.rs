@@ -24,6 +24,11 @@ pub const FINISHED_CLEAR: &str =
 
 /// Restore on a done item of Catch up's list (W1073), and why one has none.
 pub const RESTORE: &str = "Put it back in your Inbox, unread";
+/// [`RESTORE`] on the icon button of a hovered row, which shows no word of its own.
+///
+/// CDXC:Inbox 2026-12-26 DECISION:
+/// User, of the hovered done rows: "make restore just an icon button please not a whole word fam". The key stands in the tip only on the row that is open, the one it works on.
+pub const RESTORE_ICON: &str = "Restore: put it back in your Inbox, unread";
 pub const DONE: &str = "It is done. Restore puts it back in your Inbox, unread.";
 pub const STAYS_APPROVED: &str = "You approved it and the agent was told, so it stays done.";
 pub const STAYS_ANSWERED: &str = "Your answer was sent, so it stays done.";

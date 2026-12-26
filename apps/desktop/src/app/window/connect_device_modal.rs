@@ -8,6 +8,7 @@
 //! CDXC:RemotePairing 2026-11-10 DECISION:
 //! User, on the pairing design page (Q2178 to Q2186, the suggested screen for steps 1, 2, 3, 7 and 8): one "Connect a phone" window that opens on the code replaces the Remote Setup dialog, the stop at Settings > Devices and the separate Show QR popup. The menu item opens it straight away and it turns Easy Connect on by itself (installing the helper and turning on SSH access first when they are missing, as Remote Setup's Connect did). Two plain steps that match the phone's button word for word, a line that shows it is waiting, the code at 432px (CDXC:RemotePairing 2026-10-27 in settings_modal/fields/qr.rs), "Need the app?" as one line and Copy the code. His note on step 1: "we need bit more there tho, tell the user we can use tailscale and we can connect a laptop to another laptop", so one quiet line under it says both, each leading to its place (Tailscale opens Settings > Devices's Tailscale, "another computer" turns this window into Connect a computer with its own two lines). When a phone scans, the same window becomes "Is this your phone?" with the three words as its biggest thing and Not my phone beside Approve; after Approve it says "<phone> is connected" with Connect another phone and Done. Approve follows the approvals rule (one plain click; Settings > Security's switch adds Touch ID or the password first, `owner_security::plain`).
 //! SEE-ALSO: apps/desktop/src/app/connect_device_modal_lifecycle.rs (the gxserver calls, the approval, the approval card kept away while this window shows the request), apps/desktop/src/app/owner_security/ui.rs (the "Is this your phone?" notice for a request that arrives while this window is closed), apps/desktop/src/app/window/settings_modal/tabs/remote/paired_devices.rs (the same request's row in Settings > Devices), apps/desktop/src/bin/native_modal_demo/connect_device.rs (preview).
+use super::easy_fallback::{EasyPick, easy_fallback_row};
 use super::native_modal_kit::*;
 use super::settings_modal::fields::{QrGrid, qr_code};
 use super::settings_modal::tabs::remote::SshComputerForm;
@@ -208,6 +209,8 @@ pub(crate) enum ConnectDeviceCommand {
     Reconnect {
         remote_machine_id: String,
     },
+    /// "Fall back to Easy Connect" was turned here: it goes for what is connected from now on.
+    EasyFallback(EasyPick),
     /// The new computer signed in: it comes in with the others; the host answers `joined_others`.
     BringIn {
         remote_machine_id: String,
@@ -376,6 +379,7 @@ pub(crate) struct GpuiConnectDeviceWindow {
     join: Option<JoinFlow>,
     // Local to this pairing window. Never migrate a saved computer when opening Settings.
     both_ways: bool,
+    easy: EasyPick,
     pub(crate) pairing_more: bool,
     pub(crate) pairing_info: bool,
     start_return: bool,
@@ -434,6 +438,7 @@ impl GpuiConnectDeviceWindow {
             code_error: None,
             join: None,
             both_ways: true,
+            easy: EasyPick::default(),
             pairing_more: false,
             pairing_info: false,
             start_return: false,
