@@ -76,7 +76,7 @@ fn received_answers_from<'a>(
 }
 
 /// Whether the session's resource index records the form answered, also when its answers are
-/// outside the loaded rows or wait in the queue (`questions/open_questions.rs`, `settled_by_index`).
+/// outside the loaded rows or wait in the queue (`questions/open_questions/waiting.rs`, `settled_by_index`).
 pub(crate) fn answered_by_index(state: &ChatState, id: &str) -> bool {
     state.session.resource_index.view().form_answered(id)
 }
