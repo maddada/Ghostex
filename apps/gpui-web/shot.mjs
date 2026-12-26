@@ -2,16 +2,7 @@
 // Drives the page in headless Chrome over the DevTools protocol (no dependencies): waits in real time so the gxserver WebSocket can deliver, prints the page's console, and saves a screenshot.
 // usage: node shot.mjs <out.png> [--wait ms] [--timeout ms] [--size WxH] [--url url] [--click x,y]... [--wheel x,y,deltaY] [--type text] [--insert text] [--key Enter] [--shot mid.png]
 import { spawn, spawnSync } from 'node:child_process';
-import {
-  existsSync,
-  lstatSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 
@@ -23,22 +14,7 @@ const option = (name, fallback) => {
 };
 const steps = [];
 for (let i = 0; i < args.length; i += 2) {
-  if (
-    [
-      '--click',
-      '--rightclick',
-      '--type',
-      '--insert',
-      '--key',
-      '--pause',
-      '--move',
-      '--eval',
-      '--print',
-      '--pasteimage',
-      '--wheel',
-      '--shot',
-    ].includes(args[i])
-  ) {
+  if (['--click', '--rightclick', '--type', '--insert', '--key', '--pause', '--move', '--eval', '--print', '--pasteimage', '--wheel', '--shot'].includes(args[i])) {
     steps.push([args[i].slice(2), args[i + 1]]);
   }
 }
@@ -77,9 +53,7 @@ function chromeBinary() {
         if (existsSync(candidate)) return candidate;
       }
     }
-    for (const root of [process.env.PROGRAMFILES, process.env['PROGRAMFILES(X86)'], process.env.LOCALAPPDATA].filter(
-      Boolean
-    )) {
+    for (const root of [process.env.PROGRAMFILES, process.env['PROGRAMFILES(X86)'], process.env.LOCALAPPDATA].filter(Boolean)) {
       const candidate = join(root, 'Google/Chrome/Application/chrome.exe');
       if (existsSync(candidate)) return candidate;
     }
@@ -99,12 +73,7 @@ function chromeBinary() {
         if (existsSync(candidate)) return candidate;
       }
     }
-    for (const candidate of [
-      '/usr/bin/chromium',
-      '/usr/bin/chromium-browser',
-      '/usr/bin/google-chrome',
-      '/usr/bin/google-chrome-stable',
-    ]) {
+    for (const candidate of ['/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable']) {
       if (existsSync(candidate)) return candidate;
     }
     throw new Error('Install Chromium, Google Chrome, or Playwright Chromium to run GPUI web screenshots.');
@@ -134,9 +103,7 @@ function chromeBinary() {
 // The Vulkan loader driven by `--use-angle=vulkan` would otherwise load every installed driver and open the graphics card. Chrome ships its SwiftShader driver's manifest beside the real binary; the system ones in /usr/bin can be launcher scripts, with the files in /usr/lib/chromium or /opt/google/chrome.
 function softwareVulkanEnv(binary) {
   if (process.platform !== 'linux') return process.env;
-  const installed = basename(binary).startsWith('google-chrome')
-    ? '/opt/google/chrome'
-    : join('/usr/lib', basename(binary));
+  const installed = basename(binary).startsWith('google-chrome') ? '/opt/google/chrome' : join('/usr/lib', basename(binary));
   const manifest = [dirname(realpathSync(binary)), installed]
     .map((directory) => join(directory, 'vk_swiftshader_icd.json'))
     .find((candidate) => existsSync(candidate));
@@ -202,11 +169,7 @@ const chrome = spawn(
     `--window-size=${width},${height}`,
     'about:blank',
   ],
-  {
-    env: softwareVulkanEnv(binary),
-    stdio: ['ignore', 'ignore', process.env.SHOT_CHROME_LOG ? 'inherit' : 'ignore'],
-    windowsHide: true,
-  }
+  { env: softwareVulkanEnv(binary), stdio: ['ignore', 'ignore', process.env.SHOT_CHROME_LOG ? 'inherit' : 'ignore'], windowsHide: true },
 );
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const exited = new Promise((resolve) => {
@@ -258,14 +221,11 @@ for (const sig of ['SIGINT', 'SIGTERM']) {
 }
 
 // A run that stalls (a page that stops answering, a navigation that never commits) would otherwise be killed from outside, skipping the `finally` below and leaving its Chrome and its ~100 MB profile behind. The watchdog ends it from inside.
-const watchdog = setTimeout(
-  async () => {
-    console.log('[timeout] the run did not finish; Chrome was stopped');
-    await closeChrome();
-    process.exit(2);
-  },
-  Number(option('--timeout', 90000))
-);
+const watchdog = setTimeout(async () => {
+  console.log('[timeout] the run did not finish; Chrome was stopped');
+  await closeChrome();
+  process.exit(2);
+}, Number(option('--timeout', 90000)));
 
 try {
   let target;
@@ -361,11 +321,7 @@ try {
       await send('Runtime.evaluate', { expression: value, awaitPromise: true });
     } else if (kind === 'print') {
       // Evaluate and print the JSON of the result: `--print "window.gpuiA11y.snapshot()"` dumps the accessibility tree.
-      const { result } = await send('Runtime.evaluate', {
-        expression: `JSON.stringify(${value})`,
-        awaitPromise: true,
-        returnByValue: true,
-      });
+      const { result } = await send('Runtime.evaluate', { expression: `JSON.stringify(${value})`, awaitPromise: true, returnByValue: true });
       console.log(result?.value ?? result?.description ?? '');
     } else if (kind === 'pasteimage') {
       // A paste event carrying a small PNG file, fired at the focused element, the way a browser delivers a pasted screenshot.
