@@ -411,8 +411,7 @@ impl GhostexGpuiApp {
         let shell_session_id = shell_id(chat.id);
         let config = self.island_chat_config(&session, shell_session_id, cx);
         view.update(cx, |view, cx| {
-            let action = send.pending_worktree_action;
-            view.rebind_moved_session(config, action, Some(send.submission), cx);
+            view.rebind_moved_session(config, Some(send.submission), cx);
         });
         self.islands.chats.remove(&island);
         self.islands.finishing.take(island);

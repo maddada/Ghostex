@@ -134,6 +134,78 @@ pub const RAIL_ITEMS: &[RailItem] = &[
     item("freefall", "Freefall", "Agents"),
 ];
 
+/// A rail item, or a panel of its ⋯ menu, that belongs to an extension or a Settings page.
+///
+/// CDXC:Extensions 2026-12-27 DECISION:
+/// User: "how do i access storage view where i see what is using how much? i installed the extension but i can't access it in settings i'm lost". Whatever has a page of its own gets Open in Settings, where it is installed or turned on, with a line that says where it lives from then on.
+pub struct ExtensionPlace {
+    /// The built-in extension's id, or the id of its Settings page.
+    pub owner: &'static str,
+    /// A `RAIL_ITEMS` key, or a `RAIL_MENU_PANELS` id.
+    pub key: &'static str,
+    /// What the app's search finds the page by besides its name; empty for a page it does not list
+    /// (All Automations has a command of its own).
+    pub search_words: &'static str,
+}
+
+const fn place(
+    owner: &'static str,
+    key: &'static str,
+    search_words: &'static str,
+) -> ExtensionPlace {
+    ExtensionPlace {
+        owner,
+        key,
+        search_words,
+    }
+}
+
+pub const EXTENSION_PLACES: &[ExtensionPlace] = &[
+    place(
+        "storage",
+        "storage",
+        "disk space usage what uses space using how much free up full drive clean up folders",
+    ),
+    place(
+        "mediaGen",
+        "mediaGen",
+        "generate images pictures video gallery",
+    ),
+    place("gbots", "gbots", "ghostex bots"),
+    place("allAutomations", "allAutomations", ""),
+    place("bots", "hermes", ""),
+    place("claudeWeb", "claude", ""),
+    place("codexWeb", "codexWeb", ""),
+    place("hermesWeb", "hermesWeb", ""),
+    place("grokWeb", "grok", ""),
+    place("extensionsButton", crate::MENU_PANEL_EXTENSIONS, ""),
+    place("devServers", crate::MENU_PANEL_DEV_SERVERS, ""),
+    place("resources", crate::MENU_PANEL_RESOURCES, ""),
+];
+
+/// What the key of a built-in side panel view's place starts with; its extension id follows.
+pub const SIDE_PANEL_VIEW_PLACE: &str = "view:";
+
+/// Where every built-in side panel view is, for the line beside its Open button.
+pub const SIDE_PANEL_VIEW_LINE: &str = "Also under + in the side panel.";
+
+/// The place of the extension or Settings page `owner`.
+pub fn extension_place(owner: &str) -> Option<&'static ExtensionPlace> {
+    EXTENSION_PLACES.iter().find(|place| place.owner == owner)
+}
+
+/// Where rail item or panel `key` is now, for the line beside its Open button.
+pub fn rail_place_line(settings: &Map<String, Value>, key: &str) -> &'static str {
+    let layout = rail_layout(settings);
+    if !layout.contains(key) {
+        "Also in the rail's ⋯ menu."
+    } else if rail_kept(settings, &layout).contains(key) {
+        "Also on the left rail."
+    } else {
+        "Also behind the arrow on the left rail."
+    }
+}
+
 /// Pinned when `sidebarRailPins` is missing.
 ///
 /// CDXC:Sidebar 2026-11-20 DECISION:
