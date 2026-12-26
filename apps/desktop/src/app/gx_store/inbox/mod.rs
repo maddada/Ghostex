@@ -5,27 +5,28 @@
 //! A computer's list is read when its stream goes live and whenever its daemon announces
 //! `inboxChanged`. A click on a row leaves the list at once; gxserver waits out the Undo and sends
 //! the answer, so closing the app never loses it.
-//! Dismiss all is the exception (`dismiss_all.rs`).
+//! Several at once is the exception (`take_many.rs`).
 
 mod approvals;
 mod asked;
-mod dismiss_all;
+mod clear_all;
 mod machines;
 mod run;
 mod secret;
+mod take_many;
 
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use ghostex_gx_core::{
-    INBOX_READ_ENDPOINT, INBOX_UPDATE_ENDPOINT, InboxList, MachineId, MachineInbox, SessionKey,
-    joined_inbox, sidebar_project_order,
+    INBOX_READ_ENDPOINT, INBOX_UPDATE_ENDPOINT, InboxList, InboxMark, MachineId, MachineInbox,
+    SessionKey, joined_inbox, sidebar_project_order,
 };
 use serde_json::{Value, json};
 use web_time::{Duration, Instant};
 
 pub(crate) use asked::PageAsk;
-pub(crate) use dismiss_all::can_dismiss_all;
+pub(crate) use clear_all::{InboxSweep, can_read_pings, can_sweep, offered};
 pub(crate) use run::InboxWrite;
 
 use super::gx_rpc;
@@ -34,9 +35,15 @@ use crate::app::model::GpuiRemoteGxserverRequestTarget;
 
 /// How long an answer can be taken back, as Catch up's (gx-chat-core `inbox_catch_up/held.rs`).
 pub(crate) const UNDO: Duration = Duration::from_millis(5_000);
+/// How long a press that takes many rows can be taken back from the list, as in the chat
+/// (gx-chat-core `UNDO_TOAST_MS`) and on the phone; in Catch up, as long as it is open.
+const UNDO_MANY: Duration = Duration::from_millis(8_000);
 /// How soon a list that could not be read is asked for again, and the longest it comes to wait.
 const RETRY_FIRST: Duration = Duration::from_secs(2);
 const RETRY_LONGEST: Duration = Duration::from_secs(60);
+
+/// Takes answers to deleted chats out of a computer's list, for good or until it is undone.
+const INBOX_REMOVE_ANSWERS: &str = "removeAnswers";
 
 /// Why nothing can go to a computer now.
 const OUT_OF_REACH: [&str; 2] = [
@@ -60,7 +67,9 @@ pub(crate) struct InboxAnswer {
     pub(crate) command: Value,
 }
 
-/// One press that can still be taken back: one answer, or several (Read all).
+/// One press: one answer, or several (Read all). The newest stays named on the page as long as it
+/// is open, also once it went out (CDXC:Coordinators 2026-12-26 in gx-chat-core
+/// `inbox_catch_up/steps.rs`).
 #[derive(Clone, Debug)]
 pub(crate) struct HeldInboxAnswer {
     id: String,
@@ -68,7 +77,21 @@ pub(crate) struct HeldInboxAnswer {
     answers: Vec<(String, InboxItemRef)>,
     /// "Allow: Send the test order".
     pub(crate) words: String,
-    pub(crate) until: Instant,
+    until: Instant,
+    /// The word of a computer's list that says it can bring these back after their wait too:
+    /// `restores` for what was only seen, `restoresClosed` for snoozed and dismissed.
+    way_back: Option<&'static str>,
+}
+
+/// How many presses the page can go back through.
+const HELD_MOST: usize = 50;
+
+/// Whether `answer` is a finished item's Seen: a page's id is bare, a status's says what it is.
+fn is_seen(answer: &InboxAnswer) -> bool {
+    let id = answer.item.item.as_str();
+    answer.command["type"] == "markAllInboxRead"
+        && answer.command["approve"] != true
+        && (id.starts_with("status-note:") || !id.contains(':'))
 }
 
 #[derive(Default)]
@@ -87,7 +110,7 @@ pub(crate) struct InboxHost {
     leaving: Vec<InboxItemRef>,
     asked: Vec<asked::AskedPage>,
     held: Vec<HeldInboxAnswer>,
-    dismissing: Vec<dismiss_all::Waiting>,
+    taking: Vec<take_many::Waiting>,
     run: Option<run::OpenRun>,
     /// The computers and whether each was online, as the last join saw them.
     machines: Vec<(MachineId, bool)>,
@@ -99,9 +122,34 @@ impl InboxHost {
         self.joined.clone()
     }
 
-    /// The newest answer that can still be taken back.
-    pub(crate) fn held(&self) -> Option<&HeldInboxAnswer> {
-        self.held.last().filter(|held| held.until > Instant::now())
+    /// The newest press, and whether it can still be taken back.
+    pub(crate) fn held(&self) -> Option<(&HeldInboxAnswer, bool)> {
+        let held = self.held.last()?;
+        Some((held, self.can_take_back(held)))
+    }
+
+    fn can_take_back(&self, held: &HeldInboxAnswer) -> bool {
+        held.until > Instant::now() || self.restores(held)
+    }
+
+    /// Whether the computers of `held` can bring it back once it went out.
+    fn restores(&self, held: &HeldInboxAnswer) -> bool {
+        held.way_back.is_some_and(|field| {
+            held.answers.iter().all(|(_, item)| {
+                (self.lists.get(&item.session.machine)).is_some_and(|list| list[field] == true)
+            })
+        })
+    }
+
+    fn note_held(&mut self, held: HeldInboxAnswer) {
+        self.held.push(held);
+        let over = self.held.len().saturating_sub(HELD_MOST);
+        self.held.drain(..over);
+    }
+
+    /// What was done before the page was left is not named again.
+    fn forget_old_held(&mut self) {
+        self.held.retain(|held| held.until > Instant::now());
     }
 
     fn next_call(&mut self, machine: &MachineId) -> u64 {
@@ -116,10 +164,10 @@ impl InboxHost {
             return;
         }
         *applied = call;
-        // A secret request is never open again once it was answered.
+        // A secret request or an approval is never open again once it was answered.
         self.leaving.retain(|leaving| {
             leaving.session.machine != *machine
-                || !leaving.item.starts_with("secret:")
+                || !(leaving.item.starts_with("secret:") || approvals::is_item(&leaving.item))
                 || list.as_ref().is_some_and(|list| holds(list, leaving))
         });
         match list {
@@ -139,7 +187,7 @@ impl InboxHost {
         for project in list["projects"].as_array_mut().into_iter().flatten() {
             let project_id = project["projectId"].clone();
             let mut unread = 0;
-            for field in ["pings", "finished", "snoozed"] {
+            for field in ["pings", "finished", "snoozed", "suggestions"] {
                 let Some(rows) = project[field].as_array_mut() else {
                     continue;
                 };
@@ -328,6 +376,7 @@ impl GhostexGpuiApp {
         }
         let host = &mut self.gx_store.inbox;
         let wait = if undo.is_some() { UNDO.as_millis() } else { 0 };
+        let way_back = answers.iter().all(is_seen).then_some("restores");
         let mut held = Vec::new();
         let mut calls: BTreeMap<MachineId, Vec<(InboxItemRef, Value)>> = BTreeMap::new();
         for answer in answers {
@@ -357,13 +406,13 @@ impl GhostexGpuiApp {
         if calls.is_empty() {
             return;
         }
-        host.held.retain(|held| held.until > Instant::now());
         if let Some(words) = undo {
-            host.held.push(HeldInboxAnswer {
+            host.note_held(HeldInboxAnswer {
                 id,
                 answers: held,
                 words,
                 until: Instant::now() + UNDO,
+                way_back,
             });
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(UNDO).await;
@@ -425,7 +474,7 @@ impl GhostexGpuiApp {
     fn gx_store_let_go_of_held(&mut self, item: &InboxItemRef, left: &[InboxItemRef]) {
         let host = &mut self.gx_store.inbox;
         let mut over = Vec::new();
-        // A Dismiss all that still waits has sent none.
+        // Several at once that still wait have sent none.
         for held in (host.held.iter_mut()).filter(|held| !held.answers.is_empty()) {
             held.answers
                 .retain(|(_, own)| own != item && !left.contains(own));
@@ -435,18 +484,23 @@ impl GhostexGpuiApp {
         }
         host.held.retain(|held| !over.contains(&held.id));
         if let Some(open) = &mut host.run {
-            let gone = (open.run().undoable())
-                .is_some_and(|undo| undo.sent.as_ref().is_some_and(|sent| over.contains(sent)));
-            if gone {
-                open.change().forget_undo();
+            for sent in &over {
+                open.change().undo_failed(sent);
             }
         }
     }
 
     /// Takes the newest press back.
     pub(crate) fn gx_store_undo_inbox_answer(&mut self, cx: &mut gpui::Context<Self>) {
-        if let Some(id) = self.gx_store.inbox.held().map(|held| held.id.clone()) {
-            self.gx_store_undo_inbox_answers(&id, cx);
+        let Some((held, true)) = self.gx_store.inbox.held() else {
+            return;
+        };
+        let id = held.id.clone();
+        self.gx_store_undo_inbox_answers(&id, cx);
+        // The one before it is offered next, unless that went out for good.
+        let host = &mut self.gx_store.inbox;
+        if host.held().is_some_and(|(_, can)| !can) {
+            host.held.clear();
         }
     }
 
@@ -457,7 +511,8 @@ impl GhostexGpuiApp {
             return;
         };
         let held = host.held.remove(held);
-        if host.forget_dismiss_all(id) {
+        let waits = held.until > Instant::now();
+        if host.forget_many(id) {
             self.gx_store_join_inbox(cx);
             return;
         }
@@ -465,10 +520,17 @@ impl GhostexGpuiApp {
             .retain(|leaving| !held.answers.iter().any(|(_, item)| item == leaving));
         let mut undos: BTreeMap<MachineId, Vec<Value>> = BTreeMap::new();
         for (answer_id, item) in held.answers {
-            undos
-                .entry(item.session.machine)
-                .or_default()
-                .push(json!({ "op": "undo", "answerId": answer_id }));
+            let session = item.session;
+            undos.entry(session.machine).or_default().push(if waits {
+                json!({ "op": "undo", "answerId": answer_id })
+            } else {
+                json!({
+                    "op": "restore",
+                    "projectId": session.project_id,
+                    "sessionId": session.session_id,
+                    "item": item.item,
+                })
+            });
         }
         for (machine, undos) in undos {
             cx.spawn(async move |this, cx| {
@@ -509,6 +571,61 @@ impl GhostexGpuiApp {
             })
             .detach();
         }
+    }
+
+    /// Makes one item open again that was seen, snoozed or dismissed here: its answer is taken back
+    /// while it still waits, or its chat brings it back.
+    fn gx_store_restore_inbox_item(
+        &mut self,
+        item: InboxItemRef,
+        key: String,
+        mark: InboxMark,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let host = &mut self.gx_store.inbox;
+        host.leaving.retain(|leaving| *leaving != item);
+        let mut waits = None;
+        host.held.retain_mut(|held| {
+            let Some(at) = held.answers.iter().position(|(_, own)| *own == item) else {
+                return true;
+            };
+            let (answer_id, _) = held.answers.remove(at);
+            if held.until > Instant::now() {
+                waits = Some(answer_id);
+            }
+            !held.answers.is_empty()
+        });
+        let InboxItemRef { session, item } = item;
+        let machine = session.machine;
+        let mut calls = vec![json!({
+            "op": "restore",
+            "projectId": session.project_id,
+            "sessionId": session.session_id,
+            "item": item,
+        })];
+        if let Some(answer_id) = waits {
+            // Went out in that very moment: then it is brought back.
+            calls.push(json!({ "op": "undo", "answerId": answer_id }));
+        }
+        cx.spawn(async move |this, cx| {
+            let mut last = None;
+            while let Some(params) = calls.pop() {
+                last = change_inbox(&this, &machine, params, cx).await;
+                if !matches!(last, Some((_, Err(_)))) {
+                    break;
+                }
+            }
+            let Some((call, answer)) = last else { return };
+            let _ = this.update(cx, |this, cx| {
+                if answer.is_err() {
+                    this.inbox_run_restore_failed(&key, mark);
+                } else {
+                    this.inbox_run_undo_landed();
+                }
+                this.gx_store_take_inbox_update(machine, call, answer, "Not restored", cx);
+            });
+        })
+        .detach();
     }
 
     fn gx_store_update_inbox(

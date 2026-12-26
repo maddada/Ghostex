@@ -1,6 +1,6 @@
 //! The Work panel's Topic (the line under its title that says what the session is about, a click
 //! rewrites it in place) and what the window's header asks of the panel: whether this chat has
-//! one, whether it is shown, and opening or closing it from the header's Work button.
+//! one, whether it is shown, and opening or closing it from Work in the header's ⋯ menu.
 //!
 //! CDXC:Coordinators 2026-11-18 DECISION:
 //! User, on the Briefs pages: Q4137 keep the one line at the top of the Work panel for every
@@ -8,7 +8,7 @@
 //! panels' buttons in the window's header (Work and Session details), one spot beside the chat,
 //! one panel at a time, for coordinators too.
 //! SEE-ALSO: server/src/coordinators/session_work.rs (the Topic and the user's decision on work
-//! items for any session), apps/desktop/src/app/render/workarea_header/work_button.rs (the button),
+//! items for any session), apps/desktop/src/app/render/workarea_header/header_pins.rs (Work in the ⋯ menu),
 //! apps/desktop/src/app/session_chat/session_details.rs (one panel at a time).
 
 use super::{

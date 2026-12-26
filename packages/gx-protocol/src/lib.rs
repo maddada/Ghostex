@@ -33,6 +33,7 @@ pub mod cloud_box;
 pub mod collab_component;
 pub mod component_signing;
 pub mod coordinator;
+pub mod coordinator_icon;
 pub mod de;
 pub mod delta;
 pub mod download_failure;
@@ -67,6 +68,8 @@ pub mod snooze;
 pub mod space_icon;
 pub mod starting;
 pub mod storage_component;
+/// The words in front of an agent's suggestions; used module-qualified.
+pub mod suggestion_types;
 pub mod tri;
 pub mod worktree_name;
 

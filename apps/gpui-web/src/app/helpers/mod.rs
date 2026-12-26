@@ -8,6 +8,7 @@ pub(crate) mod clipboard_read;
 #[allow(dead_code)]
 pub(crate) mod drag_ghost;
 pub(crate) mod floating_glass;
+pub(crate) mod frozen_glass;
 pub(crate) mod indicator_animation;
 pub(crate) mod markdown_table_csv;
 pub(crate) mod menu_letters;
@@ -72,6 +73,7 @@ pub(crate) use chrome_palette::*;
 pub(crate) use clipboard_read::*;
 pub(crate) use drag_ghost::*;
 pub(crate) use floating_glass::*;
+pub(crate) use frozen_glass::*;
 pub(crate) use ids::*;
 pub(crate) use indicator_animation::*;
 pub(crate) use project::*;

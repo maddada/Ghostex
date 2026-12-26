@@ -1227,6 +1227,8 @@ fn main() {
         "cargo:rerun-if-changed={}",
         gpui_chat_dialog_window.display()
     );
+    let gpui_card_glass = manifest_dir.join("native/macos/GpuiCardGlass.m");
+    println!("cargo:rerun-if-changed={}", gpui_card_glass.display());
 
     println!("cargo:rerun-if-changed={}", gpui_hooks.display());
     println!(
@@ -1468,6 +1470,7 @@ fn main() {
     gpui_macos_objc_build()
         .file(gpui_app_toast_window_chrome)
         .file(gpui_chat_dialog_window)
+        .file(gpui_card_glass)
         .compile("ghostex_gpui_app_toast_window_chrome");
 
     /*

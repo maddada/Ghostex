@@ -2,6 +2,10 @@
 
 use super::*;
 
+/// The menu command that shows or hides a card's text for agents (dock_row_card.rs
+/// `toggle_for_agents`, from `invoke`).
+pub(in crate::app::native_chat) const FOR_AGENTS: &str = "showForAgents";
+
 /// What each action of a row's menu (gx-chat-core `extras/inbox_menu.rs`) looks like and runs here:
 /// its icon, the words of its hover card, and the menu row's command. `None` when the row has
 /// nothing for it.
@@ -80,6 +84,12 @@ fn menu_action(action: &str, label: &str, row: &Value) -> Option<Value> {
                     .unwrap_or_else(|| text(row, "mention")),
             ),
         ),
+        // Shows or hides the item's links and numbers on its card (dock_row_card.rs).
+        "forAgents" => (
+            "titlebar/robot.svg",
+            "Show the links and numbers agents use, such as pull requests and work numbers.",
+            json!({ "type": FOR_AGENTS, "key": row["key"] }),
+        ),
         _ => return None,
     };
     Some(json!({
@@ -106,6 +116,9 @@ fn dismiss_tooltip(label: &str, row: &Value, command: &Value) -> &'static str {
         }
         _ if row["review"].is_object() => {
             "Take this off the list without checking it. Nothing is approved. Find it under Recent to bring it back."
+        }
+        _ if row["noteKind"] == "suggestion" => {
+            "Take this suggestion off the list. Agents won't send it again. Find it under Recent to bring it back."
         }
         _ if command["type"] == "markAllInboxRead" => {
             "Take this to-do off the list without doing it. The agent hears of it with the next message it gets. Find it under Recent to bring it back."

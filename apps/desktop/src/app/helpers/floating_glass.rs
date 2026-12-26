@@ -204,8 +204,22 @@ impl LivePageGlass {
         let picture = gpui::canvas(
             |_, _, _| {},
             move |bounds, _, window, _| {
-                let _ =
+                // Where the picture does not reach (a window hanging off its screen, the first frame
+                // of a bigger window) or can't be drawn, the tint's own colour stands in: the tint
+                // alone would let what is behind the piece show through, sharp.
+                let solid = Rgba {
+                    a: 1.0,
+                    ..glass.tint
+                };
+                let covered = bounds.intersect(&glass.rect) == bounds;
+                if !covered {
+                    window.paint_quad(gpui::fill(bounds, solid).corner_radii(radii));
+                }
+                let painted =
                     window.paint_image(bounds, glass.rect, radii, glass.image.clone(), 0, false);
+                if painted.is_err() && covered {
+                    window.paint_quad(gpui::fill(bounds, solid).corner_radii(radii));
+                }
             },
         )
         .size_full();

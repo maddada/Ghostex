@@ -269,6 +269,8 @@ impl ChatHostHandle {
                 "retainedKey".into(),
                 Value::String(identity.conversation_key()),
             );
+            // `StartConfig::answers_owner_asks`: this app answers as its computer's owner.
+            config.insert("answersOwnerAsks".into(), Value::Bool(true));
         }
         let id = NEXT_SINK.fetch_add(1, Ordering::Relaxed);
         let (outputs, receiver) = mpsc::channel();

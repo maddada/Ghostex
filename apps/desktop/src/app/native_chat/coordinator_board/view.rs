@@ -81,8 +81,8 @@ pub(crate) struct CoordinatorBoardView {
     /// What the row said it was replied to when the panel showed it: a change means a Reply from
     /// the panel was taken, which closes it.
     pub(in crate::app::native_chat) dock_modal_replied: String,
-    /// Whether the open status card's collapsed Details fold (`detailsBody`) is expanded.
-    pub(in crate::app::native_chat) dock_modal_details_open: bool,
+    /// Whether the open panel shows its text for agents (`detailsBody`, dock_row_card.rs).
+    pub(in crate::app::native_chat) dock_modal_for_agents: bool,
     /// The panel's window once open, and while it opens.
     pub(in crate::app::native_chat) dock_modal_window: Option<gpui::AnyWindowHandle>,
     pub(in crate::app::native_chat) dock_modal_opening: bool,
@@ -101,8 +101,15 @@ pub(crate) struct CoordinatorBoardView {
     /// The Catch up ask last opened full size (inbox_catch_up.rs `sync_inbox_catch_up`), so each
     /// ask opens once.
     pub(in crate::app::native_chat) catch_up_seq: Option<String>,
+    /// The list beside the card of Catch up.
+    pub(in crate::app::native_chat) catch_up_list: super::super::steady_list::SteadyList,
+    pub(in crate::app::native_chat) catch_up_list_scroll: gpui::ScrollHandle,
+    /// The done row under the pointer, in that list or in Recent, which shows its Restore.
+    pub(in crate::app::native_chat) done_hovered: Option<String>,
+    /// The open run knows that this chat tells it when a page is sent (`hearsPages`).
+    pub(in crate::app::native_chat) catch_up_told: bool,
     /// Catch up's end card has its close after `closeAfterMs` on the way.
-    pub(in crate::app::native_chat) catch_up_closing: bool,
+    pub(in crate::app::native_chat) catch_up_closing: Option<gpui::Task<()>>,
     /// The Catch up ask whose Snooze lengths show in the card's bar (inbox_catch_up.rs).
     pub(in crate::app::native_chat) catch_up_snooze: Option<String>,
     /// The Live page Catch up's centered card shows (catch_up_page.rs, one copy per host).
@@ -113,7 +120,7 @@ pub(crate) struct CoordinatorBoardView {
     /// open (inbox_catch_up.rs `catch_up_controls`). Kept across runs while the chat lives.
     pub(in crate::app::native_chat) catch_up_keep_open: bool,
     /// The Catch up card (by its row key) whose Details fold is open.
-    pub(in crate::app::native_chat) catch_up_details: Option<String>,
+    pub(in crate::app::native_chat) catch_up_for_agents: Option<String>,
     /// Where Catch up's ⋯ button was last drawn, which its menu lines up with.
     pub(in crate::app::native_chat) catch_up_more:
         std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,

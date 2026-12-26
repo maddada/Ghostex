@@ -218,7 +218,9 @@ pub(crate) use computer_icons::{
 };
 pub(crate) use focus_perform::RowFocusOptions;
 pub(crate) use host::GxStoreHost;
-pub(crate) use inbox::{InboxItemRef, InboxWrite, PageAsk, can_dismiss_all};
+pub(crate) use inbox::{
+    InboxItemRef, InboxSweep, InboxWrite, PageAsk, can_read_pings, can_sweep, offered,
+};
 pub(crate) use primary_launcher::{
     read_agent_choices, read_primary_agent_launcher_id, try_read_agent_choices, write_agent_choices,
 };

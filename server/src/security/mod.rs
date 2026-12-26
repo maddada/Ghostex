@@ -244,7 +244,49 @@ impl SecurityState {
                 request: created.request.clone(),
             });
         }
+        if created.joined {
+            self.publish(SecurityEvent::ApprovalAskersChanged {
+                request: created.request.clone(),
+            });
+        }
         created
+    }
+
+    /// Ends the waiting request `id` for all who asked; false when it no longer waits.
+    pub fn withdraw(&self, id: &str, why: &str, now_ms: u64) -> bool {
+        let withdrawn = self.approvals.withdraw(id, why, now_ms);
+        let ended = withdrawn.is_some();
+        if let Some(request) = withdrawn {
+            self.publish(SecurityEvent::ApprovalWithdrawn {
+                request,
+                why: why.to_string(),
+            });
+        }
+        ended
+    }
+
+    /// The chat no longer waits for `id`, or for any request it shares with others
+    /// ([`approvals::ApprovalStore::drop_asker`]).
+    pub fn drop_asker(
+        &self,
+        id: Option<&str>,
+        project_id: &str,
+        session_id: &str,
+        why: &str,
+        now_ms: u64,
+    ) {
+        let dropped = self
+            .approvals
+            .drop_asker(id, project_id, session_id, why, now_ms);
+        for request in dropped.left {
+            self.publish(SecurityEvent::ApprovalAskersChanged { request });
+        }
+        for request in dropped.ended {
+            self.publish(SecurityEvent::ApprovalWithdrawn {
+                request,
+                why: why.to_string(),
+            });
+        }
     }
 
     /// Writes the keys and session token hashes to disk (no-op without a path).
@@ -421,6 +463,14 @@ impl SecurityState {
                     request,
                     why: WITHDRAWN_SESSION_CLOSED.to_string(),
                 });
+            }
+            if let Principal::Session {
+                project_id,
+                session_id,
+                ..
+            } = &principal
+            {
+                self.drop_asker(None, project_id, session_id, WITHDRAWN_SESSION_CLOSED, now);
             }
             self.publish(SecurityEvent::SessionTokenRevoked { principal });
         }

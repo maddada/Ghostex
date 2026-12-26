@@ -65,7 +65,7 @@ impl NativeChatView {
             )
         } else {
             (
-                "titlebar/coordinator-crown-points.svg",
+                ghostex_gx_core::protocol::coordinator_icon::COORDINATOR_ICON_PATH,
                 "Coordinator v2 is out!",
                 "See what's new in Coordinator v2 and migrate this coordinator.".to_string(),
                 tone,

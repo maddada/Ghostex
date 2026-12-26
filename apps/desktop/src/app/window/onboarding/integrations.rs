@@ -109,6 +109,11 @@ impl IntegrationsState {
         self.sheet_open
     }
 
+    /// When the open sheet reads what is granted again.
+    pub(crate) fn due(&self) -> Option<Instant> {
+        self.next_read.filter(|_| self.waiting())
+    }
+
     fn granted(&self) -> usize {
         self.states
             .iter()

@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+use ghostex_gx_core::ProjectKey;
 use ghostex_islands_core::{ContentId, LaneId};
 use ghostex_settings_catalog::built_in_extensions::ISLANDS;
 use gpui::{
@@ -10,6 +11,7 @@ use gpui::{
 };
 use serde_json::Value;
 
+use super::bar_buttons::AskedSlot;
 use super::chats::{IslandChat, shell_id};
 use super::comeback::Closed;
 use super::flow::LaneBook;
@@ -81,12 +83,16 @@ pub(crate) struct Islands {
     pub(super) focused: Option<ContentId>,
     /// The last island that had the focus: it is nobody's while the overview has the keyboard.
     pub(super) last_focused: Option<ContentId>,
-    /// The chat or terminal each lane had the focus on last.
-    pub(super) last_chats: HashMap<LaneId, ContentId>,
+    /// The chat or terminal each lane had the focus on last, of those that count for its strip
+    /// (`islands_counts_for`), and its project, which is still known once it is closed.
+    pub(super) last_chats: HashMap<LaneId, (ContentId, ProjectKey)>,
+    /// The agent of each project the user was with last, in whichever strip it is.
+    pub(super) last_agents: HashMap<ProjectKey, ContentId>,
     /// Where words from the strip on screen go (words.rs).
     pub(super) chat_in_front: Option<ContentId>,
     /// What the views show (`view_project_snapshot`); `None` while Classic shows.
     pub(super) project: Option<GpuiProjectSnapshot>,
+    pub(super) asked_slot: Option<AskedSlot>,
     /// Classic came back and the keyboard is still with what the strip last drew.
     keyboard_left_behind: bool,
 }
@@ -129,8 +135,10 @@ impl Islands {
             focused: None,
             last_focused: None,
             last_chats: HashMap::new(),
+            last_agents: HashMap::new(),
             chat_in_front: None,
             project: None,
+            asked_slot: None,
             keyboard_left_behind: false,
         }
     }
@@ -321,6 +329,10 @@ impl GhostexGpuiApp {
         .detach();
         cx.subscribe(&stage, |this, _, _: &CameToRest, cx| {
             this.flush_asked_of_chats_on_screen(cx);
+            if this.islands.asked_slot.is_some() {
+                // Drawing the strip runs it.
+                cx.notify();
+            }
         })
         .detach();
         cx.subscribe(&stage, |this, _, close: &CloseAsked, cx| {
@@ -400,6 +412,12 @@ impl GhostexGpuiApp {
         }
         let first = self.islands.stage.is_none();
         let stage = self.islands_stage(cx);
+        self.sync_session_details_chats(cx);
+        if self.islands.asked_slot.is_some() && stage.read(cx).at_rest() {
+            cx.defer_in(window, |app, window, cx| {
+                app.run_asked_island_slot(window, cx)
+            });
+        }
         let place = Place {
             left,
             margin: crate::app::helpers::WORK_AREA_FRAME_MARGIN,

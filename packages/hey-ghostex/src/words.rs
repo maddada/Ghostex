@@ -179,7 +179,8 @@ pub fn ending(text: &str) -> Ending<'_> {
 /// [`ending`], where `alone` tells that the last word was said on its own, after a pause.
 pub fn ending_with(text: &str, alone: bool) -> Ending<'_> {
     let words = words(text);
-    let Some(last) = words.last() else {
+    let end = words.len() - after_over(&words);
+    let Some(last) = words[..end].last() else {
         return Ending::Open;
     };
     let before = text[..last.start].trim_end();
@@ -194,6 +195,132 @@ pub fn ending_with(text: &str, alone: bool) -> Ending<'_> {
         }
         _ => Ending::Open,
     }
+}
+
+/// `text` without a sentence that only says to send it to `target` ("Send this to Ghostex PM."): the
+/// chat that gets it doesn't need to read that. Its last sentence, and with `lead` its first one. In
+/// doubt it stays, and so does a text that is nothing else.
+pub fn without_address<'a>(text: &'a str, target: &Target, lead: bool) -> &'a str {
+    const ENDS: [char; 5] = ['.', '!', '?', '\u{2026}', '\n'];
+    let text = text.trim();
+    let body = text.trim_end_matches(ENDS);
+    if let Some(end) = body.rfind(ENDS) {
+        let last = body[end..].trim_start_matches(ENDS);
+        if only_addresses(last, target) {
+            return body[..body.len() - last.len()].trim();
+        }
+    }
+    if let Some(end) = body.find(ENDS).filter(|_| lead) {
+        let rest = text[end..].trim_start_matches(ENDS).trim_start();
+        if !rest.is_empty() && only_addresses(&body[..end], target) {
+            return rest;
+        }
+    }
+    text
+}
+
+/// "Please send this to the …", and then `target`'s name and nothing more.
+fn only_addresses(sentence: &str, target: &Target) -> bool {
+    const FIRST: [&str; 8] = ["please", "so", "and", "ok", "okay", "uh", "um", "just"];
+    const BETWEEN: [&str; 6] = ["the", "uh", "um", "please", "thanks", "now"];
+    let said: Vec<String> = heard(sentence, false)
+        .into_iter()
+        .map(|word| word.letters)
+        .collect();
+    let mut said = said
+        .iter()
+        .map(String::as_str)
+        .skip_while(|word| FIRST.contains(word))
+        .peekable();
+    if !matches!(said.next(), Some("send" | "sent" | "forward")) {
+        return false;
+    }
+    if matches!(said.peek(), Some(&("this" | "it" | "that" | "these"))) {
+        said.next();
+    }
+    if said.next() != Some("to") {
+        return false;
+    }
+    let name: Vec<&str> = said.filter(|word| !BETWEEN.contains(word)).collect();
+    let core = |words: &[&str]| -> String {
+        let core = words.iter().filter(|word| !FILLER.contains(word));
+        core.copied().collect()
+    };
+    let same = |said: &str, name: &str| {
+        let (heard, sounded) = (sounds(said), sounds(name));
+        !said.is_empty()
+            && (said == name
+                || sounded.len() >= LEAST_SOUNDS
+                    && distance(&heard, &sounded) <= usize::from(sounded.len() > 6))
+    };
+    let whole = name.concat();
+    let led = format!("{} pm", target.project);
+    let mut names = [&target.title, &target.project, &led]
+        .into_iter()
+        .chain(&target.workers);
+    names.any(|title| {
+        let title = letters(title);
+        let title: Vec<&str> = title.iter().map(String::as_str).collect();
+        same(&whole, &title.concat()) || same(&core(&name), &core(&title))
+    })
+}
+
+/// Whether `text` says yes to the chat that is picked, and nothing else.
+///
+/// CDXC:HeyGhostex 2026-12-26 DECISION: User: "if I see it's the correct one, I just say send it and it will send it to the correct one automatically".
+pub fn goes_ahead(text: &str) -> bool {
+    // Hex writes "send it" as "sent it" now and then.
+    const YES: [&str; 7] = ["send", "sent", "over", "yes", "yeah", "ok", "okay"];
+    const WITH: [&str; 7] = ["it", "that", "this", "now", "please", "there", "go"];
+    let said = words(text);
+    said.iter().any(|word| YES.contains(&word.letters.as_str()))
+        && said.iter().all(|word| {
+            let word = word.letters.as_str();
+            YES.contains(&word) || WITH.contains(&word)
+        })
+}
+
+/// Whether `text` says that the chat the message is about to go to is the wrong one, and nothing else.
+pub fn wants_change(text: &str) -> bool {
+    const NO: [&str; 6] = ["change", "wrong", "no", "stop", "wait", "undo"];
+    const WITH: [&str; 8] = [
+        "it", "that", "the", "one", "chat", "thats", "this", "please",
+    ];
+    let said = words(text);
+    said.iter().any(|word| NO.contains(&word.letters.as_str()))
+        && said.iter().all(|word| {
+            let word = word.letters.as_str();
+            NO.contains(&word) || WITH.contains(&word)
+        })
+}
+
+/// How many words at the end say "send it" to what "over" ended: "…over. Send it."
+fn after_over(words: &[Word]) -> usize {
+    let over = words.iter().rposition(|word| word.letters == "over");
+    let Some(over) = over else {
+        return 0;
+    };
+    let said: Vec<&str> = words[over + 1..]
+        .iter()
+        .map(|word| word.letters.as_str())
+        .collect();
+    let yes = matches!(
+        said.as_slice(),
+        ["send"]
+            | ["send" | "sent", "it"]
+            | ["send" | "sent", "it", "now"]
+            | ["yes", "send" | "sent", "it"]
+    );
+    if yes {
+        said.len()
+    } else {
+        0
+    }
+}
+
+/// "Over", and then "send it": the user read where it goes and doesn't want to wait.
+pub fn over_and_send(text: &str) -> bool {
+    after_over(&words(text)) > 0
 }
 
 /// How many words `text` has: a circle remembers this many words had been said when it was drawn.
@@ -501,6 +628,59 @@ pub fn named<'a>(text: &str, targets: &'a [Target]) -> Option<&'a Target> {
         };
     }
     lead(&projects.1)
+}
+
+/// The most words a name is taken apart into: "Ghost X P M".
+const APART: usize = 5;
+/// Fewer consonants than this sound like too many things.
+const LEAST_SOUNDS: usize = 4;
+
+/// The chats whose name, or whose project's, sounds like what the user says right after "send this
+/// to…" or "tell…", when no name is there as it is written: "Kiwi Make" for Kiwimake, "cost XPM" for
+/// Ghostex PM. The best fits only, by their place in `targets`; a project's name means its
+/// coordinators.
+pub fn sounds_like(text: &str, targets: &[Target]) -> Vec<usize> {
+    let said = words(text);
+    let mut best: (usize, usize, Vec<usize>) = (usize::MAX, 0, Vec::new());
+    for at in (0..said.len()).filter(|at| addressed(&said[..*at])) {
+        for count in 1..=APART.min(said.len() - at) {
+            let joined: String = said[at..at + count]
+                .iter()
+                .map(|word| word.letters.as_str())
+                .collect();
+            let heard = sounds(&joined);
+            for (index, target) in targets.iter().enumerate() {
+                let project = target.coordinator.then(|| target.project.clone());
+                let led = target.main.then(|| format!("{} pm", target.project));
+                for name in [Some(target.title.clone()), project, led]
+                    .into_iter()
+                    .flatten()
+                {
+                    let name = letters(&name).concat();
+                    let sounded = sounds(&name);
+                    let off = if joined == name {
+                        0
+                    } else if sounded.len() < LEAST_SOUNDS || heard.is_empty() {
+                        continue;
+                    } else {
+                        // One sound off in a long name is a slip, in a short one another word.
+                        let off = distance(&heard, &sounded);
+                        if off > usize::from(sounded.len() > 6) {
+                            continue;
+                        }
+                        1 + off
+                    };
+                    let better = off < best.0 || off == best.0 && sounded.len() > best.1;
+                    if better {
+                        best = (off, sounded.len(), vec![index]);
+                    } else if (off, sounded.len()) == (best.0, best.1) && !best.2.contains(&index) {
+                        best.2.push(index);
+                    }
+                }
+            }
+        }
+    }
+    best.2
 }
 
 fn longest<'a>(

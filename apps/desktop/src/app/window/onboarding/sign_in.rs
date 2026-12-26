@@ -91,6 +91,13 @@ pub(crate) struct SignInState {
     pub(crate) auto_started: bool,
 }
 
+impl SignInState {
+    /// When a sign-in running in the browser is asked about again.
+    pub(crate) fn due(&self) -> Option<Instant> {
+        self.next_poll.filter(|_| self.signing_in && !self.checking)
+    }
+}
+
 impl GpuiOnboardingWindow {
     fn ask_sign_in(&mut self, agent_id: String, operation: &'static str, cx: &mut Context<Self>) {
         self.sign_in.checking = true;
@@ -156,10 +163,7 @@ impl GpuiOnboardingWindow {
 
     /// Asks again every two seconds while a browser sign-in runs.
     pub(super) fn tick_sign_in(&mut self, now: Instant, cx: &mut Context<Self>) {
-        if !self.sign_in.checking
-            && self.sign_in.signing_in
-            && self.sign_in.next_poll.is_some_and(|at| now >= at)
-        {
+        if self.sign_in.due().is_some_and(|at| now >= at) {
             self.sign_in.next_poll = None;
             let agent_id = self.sign_in.agent_id.clone();
             self.ask_sign_in(agent_id, "status", cx);

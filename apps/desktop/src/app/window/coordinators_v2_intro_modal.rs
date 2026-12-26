@@ -290,7 +290,7 @@ impl Render for GpuiCoordinatorsV2IntroModalWindow {
             .justify_center()
             .child(
                 svg()
-                    .path("titlebar/coordinator-crown-points.svg")
+                    .path(ghostex_gx_core::protocol::coordinator_icon::COORDINATOR_ICON_PATH)
                     .size(px(22.0))
                     .text_color(hsla(p.foreground)),
             );

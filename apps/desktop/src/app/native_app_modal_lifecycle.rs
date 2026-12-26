@@ -33,19 +33,18 @@ impl GhostexGpuiApp {
         palette.frosted_dialog(frosted_panel_fill(palette.surface.into()).into())
     }
 
-    /// The palette of a form dialog (Send Bug / Feedback, Add Project, Rename and the like): under
-    /// window glass the Accounts & limits popover's thinner frost (CDXC:AppModal 2026-10-29 on
-    /// `frosted_dialog_fill`).
+    /// The palette of a dialog whose window frame draws its background (Send Bug / Feedback, Add
+    /// Project, Rename and the like, `GpuiAppModalKind::on_card`).
     pub(crate) fn gpui_native_dialog_palette(&self) -> ModalPalette {
         let palette = self.gpui_native_modal_solid_palette();
         if !window_glass_active() {
             return palette;
         }
-        palette.frosted_dialog(frosted_dialog_fill(palette.surface.into()).into())
+        palette.on_card()
     }
 
     /// The palette of the notice window (window/notice_modal.rs) and the Docs and Canvas dialogs:
-    /// under glass Settings' look (`ModalPalette::notice_on_glass`, CDXC:AppModal 2026-12-26);
+    /// under glass the cards' look (`ModalPalette::notice_on_glass`, `card_glass`);
     /// glass off, the solid dialog palette.
     pub(crate) fn gpui_native_notice_palette(&self) -> ModalPalette {
         let palette = self.gpui_native_modal_solid_palette();
@@ -92,6 +91,7 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         let settings = kind.uses_settings_slot();
+        let popup = self.session_popup_asking_for_dialog(kind, cx);
         self.remove_gpui_app_modal_window_without_focus_restore(cx);
         // A Ghostex page is put aside rather than closed, so opening a second page (or any other
         // modal) over it loses nothing (app/visual_page_hidden.rs). Onboarding steps aside for
@@ -101,6 +101,8 @@ impl GhostexGpuiApp {
         } else if !self.hide_visual_page_modal(cx) {
             self.remove_native_app_modal_window(cx);
         }
+        // Only now: a page put aside gives the keyboard back, which uses up the note.
+        self.session_popup_note_dialog(popup);
         if settings {
             self.remove_settings_window(cx);
         }
@@ -207,7 +209,11 @@ impl GhostexGpuiApp {
             }),
             titlebar: None,
             // Under window glass (including over art themes) the modal blurs what is behind it.
-            window_background: modal_window_glass_background_appearance(),
+            window_background: if kind.on_card() {
+                card_window_background()
+            } else {
+                modal_window_glass_background_appearance()
+            },
             ..Default::default()
         };
         let view_slot: Rc<RefCell<Option<AnyEntity>>> = Rc::new(RefCell::new(None));
@@ -215,6 +221,10 @@ impl GhostexGpuiApp {
         let palette = self.gpui_native_modal_palette();
         let window_border = palette.window_border();
         let main_window_native_view = self.parent_ns_view;
+        let on_card = kind.on_card();
+        let frozen = on_card
+            .then(|| self.freeze_behind_card(Vec::new(), cx))
+            .flatten();
         let window = cx
             .open_window(options, move |window, cx| {
                 crate::app::window::popup_frame::frame_app_modal_window(window, window_border);
@@ -265,7 +275,8 @@ impl GhostexGpuiApp {
                     {
                         follow.detach();
                     }
-                    ModalWindowFrame::new(view, palette)
+                    let frame = ModalWindowFrame::new(view, palette);
+                    if on_card { frame.on_card(frozen) } else { frame }
                 });
                 cx.new(|cx| {
                     Root::new(frame, window, cx)
@@ -285,6 +296,21 @@ impl GhostexGpuiApp {
             self.native_app_modal = modal;
         }
         self.sync_app_modal_over_chat(cx);
+    }
+
+    /// The app behind a card that opens now, with the app's dialogs `over` it, blurred for the card's
+    /// background.
+    pub(crate) fn freeze_behind_card(
+        &self,
+        over: Vec<gpui::AnyWindowHandle>,
+        cx: &mut App,
+    ) -> Option<FrozenGlass> {
+        use crate::app::ghostex_capture::own_window::{PicturedWindow, freeze_behind_card};
+        let window = PicturedWindow {
+            native: self.parent_ns_view as usize,
+            frame: self.main_window_bounds,
+        };
+        freeze_behind_card(self.main_window_handle, window, over, cx)
     }
 
     /// The slot that holds a native modal of `kind`: Settings' own, or the one app modal.
@@ -580,7 +606,11 @@ impl GhostexGpuiApp {
             return;
         };
         let palette = self.gpui_native_modal_palette();
-        let background = modal_window_glass_background_appearance();
+        let background = if kind.on_card() {
+            card_window_background()
+        } else {
+            modal_window_glass_background_appearance()
+        };
         let _ = window.update(cx, |root, window, cx| {
             #[cfg(not(target_os = "windows"))]
             window.set_background_appearance(background);
@@ -623,6 +653,10 @@ impl GhostexGpuiApp {
         #[cfg(not(ghostex_web))]
         if kind == GpuiAppModalKind::MainComputer {
             self.main_card_closed(cx);
+        }
+        #[cfg(not(ghostex_web))]
+        if kind == GpuiAppModalKind::RemoteSetup {
+            self.connect_window_gone(cx);
         }
         self.sync_app_modal_over_chat(cx);
         self.restore_keyboard_focus_after_app_modal(cx);
@@ -689,6 +723,10 @@ impl GhostexGpuiApp {
         #[cfg(not(ghostex_web))]
         if modal.kind == GpuiAppModalKind::MainComputer {
             self.main_card_covered();
+        }
+        #[cfg(not(ghostex_web))]
+        if modal.kind == GpuiAppModalKind::RemoteSetup {
+            self.connect_window_gone(cx);
         }
         // Quick Access keeps a live controller (quick_access/host.rs); tell it to
         // stop publishing when its window is replaced or dismissed.

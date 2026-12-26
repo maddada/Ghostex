@@ -46,6 +46,7 @@ fn on_a_page(id: &str) -> Option<PageWish> {
         "navigateHistoryForward" => PageWish::Forward,
         "reloadBrowserPage" => PageWish::Reload,
         "openBrowserHistory" => PageWish::History,
+        "toggleAnnotate" => PageWish::Annotate,
         "findInFocusedView" => PageWish::Find(None),
         "findNextInBrowser" => PageWish::Find(Some(PageFindCommand::Next)),
         "findPreviousInBrowser" => PageWish::Find(Some(PageFindCommand::Previous)),
@@ -191,6 +192,7 @@ impl GhostexGpuiApp {
         });
         let root = on_page::<ReloadFocusedBrowser>(root, cx, "reloadBrowserPage");
         let root = on_page::<OpenBrowserHistory>(root, cx, "openBrowserHistory");
+        let root = on_page::<ToggleAnnotate>(root, cx, "toggleAnnotate");
         let root = on_page::<FindInFocusedTerminal>(root, cx, "findInFocusedView");
         let root = on_page::<FindNextInFocusedBrowser>(root, cx, "findNextInBrowser");
         let root = on_page::<FindPreviousInFocusedBrowser>(root, cx, "findPreviousInBrowser");

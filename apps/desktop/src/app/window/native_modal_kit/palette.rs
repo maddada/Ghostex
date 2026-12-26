@@ -207,17 +207,23 @@ pub(crate) fn modal_icon(path: &'static str, icon_size: f32, color: Rgba) -> gpu
     svg().path(path).size(px(icon_size)).text_color(hsla(color))
 }
 
+/// The labels, subtitles and hints of dialogs in the default dark themes.
+///
+/// CDXC:Theming 2026-12-25 DECISION:
+/// User ("Do it", of small labels in dark dialogs that were hard to read): this text has a contrast of at least 4.5 to 1 on every dialog surface, up to a raised one that is hovered (#2a2a2a). It was #747b85, 3.4 to 1 there. The coloured themes and light mode already had it.
+pub(crate) const DARK_MUTED_TEXT: u32 = 0x8e959f;
+
 /// The `--app-foreground`, `--app-muted` and `--app-background` triple of each
 /// dark sidebar theme in packages/core-ui/styles/theme.css.
 pub(crate) fn dark_theme_text_colors(sidebar_theme: Option<&str>) -> (u32, u32, u32) {
     match sidebar_theme {
-        Some("dark-1") => (0xc8cdd5, 0x747b85, 0x191919),
+        Some("dark-1") => (0xc8cdd5, DARK_MUTED_TEXT, 0x191919),
         Some("dark-green") => (0xd8e3db, 0x8ea196, 0x0b120d),
         Some("dark-blue") => (0xdce6f8, 0x90a0b8, 0x0c1117),
         Some("dark-red") => (0xf1dde1, 0xb6939b, 0x140c0e),
         Some("dark-pink") => (0xf4deeb, 0xb99bad, 0x160d13),
         Some("dark-orange") => (0xf0dfcf, 0xbaa08c, 0x171008),
-        _ => (0xc8cdd5, 0x747b85, 0x0e0e0e),
+        _ => (0xc8cdd5, DARK_MUTED_TEXT, 0x0e0e0e),
     }
 }
 
@@ -450,22 +456,47 @@ impl ModalPalette {
         )
     }
 
-    /// The palette of a notice, and of the Docs and Canvas dialogs, under window glass: the
-    /// dialogs' washes over the theme's own opaque colour. Over an artwork the surface draws the
-    /// Settings window's frosted artwork above that colour
-    /// (`crate::app::helpers::art_window_glass_backdrop`); without one, or while it loads, the
-    /// colour itself shows.
-    ///
-    /// CDXC:AppModal 2026-12-26 DECISION:
-    /// User, of an approval card drawn mid-grey over their dark window: "why is the color of this bg bad?", then, shown live pictures of several looks, picked "Like Settings" (Q2920, and again in Q2921 over a step lighter, more of the picture and a theme tint). A notice looks like the Settings window: the frosted artwork, or the theme's opaque colour without one. Supersedes 2026-11-20's fill lifted toward white ("Lift it", then "Too dark"), which read as a flat grey slab once Settings and its dialogs had moved to the artwork (CDXC:Settings 2026-12-08).
+    /// The palette of a dialog under window glass whose background its frame draws
+    /// (`crate::app::helpers::card_glass`, CDXC:AppModal 2026-12-26 in helpers/frozen_glass.rs): the
+    /// dialogs' washes, and a clear `surface`. Its grey text is [`card_grey_text`].
+    pub(crate) fn on_card(self) -> Self {
+        let mut palette = self.frosted_dialog(rgba_of(self.solid_surface, 0.0));
+        palette.muted = card_grey_text(palette.muted, palette.solid_surface, palette.light);
+        palette
+    }
+
+    /// [`Self::on_card`] for a notice and the Docs and Canvas dialogs.
     ///
     /// CDXC:AppModal 2026-12-26 WHY:
-    /// In dark mode the main button is a step brighter here than in the other dialogs (26% white, not 20%), as in the pictures the user picked from: over the near-black artwork it sat too close to the button beside it.
+    /// In dark mode the main button is a step brighter here than in the other dialogs (26% white, not 20%), as in the pictures the user picked from: over the near-black card it sat too close to the button beside it.
     pub(crate) fn notice_on_glass(self) -> Self {
-        let mut palette = self.frosted_dialog(rgba_of(self.solid_surface, 1.0));
+        let mut palette = self.on_card();
         palette.brighter_main_button = !palette.light;
         palette
     }
+}
+
+/// The least contrast of the grey text on a card with the card's own colour. A little over the
+/// 4.5 of [`DARK_MUTED_TEXT`], because what is behind the card shines through.
+///
+/// CDXC:AppModal 2026-12-26 WHY:
+/// The default light theme's grey text (#939f91) reads 2.6 to 1 on a whitish card.
+const LEAST_CARD_CONTRAST: f32 = 5.0;
+
+/// A theme's grey text (`muted`) on a card of the colour `card`: moved away from it, no further
+/// than needed, until it reads well (`LEAST_CARD_CONTRAST`).
+pub(crate) fn card_grey_text(muted: Rgba, card: Rgba, light: bool) -> Rgba {
+    let ink = rgb(if light { 0x000000 } else { 0xffffff });
+    (0..=20)
+        .map(|step| css_mix(ink, step as f32 * 0.05, muted))
+        .find(|text| contrast_between(*text, card) >= LEAST_CARD_CONTRAST)
+        .unwrap_or(ink)
+}
+
+/// The WCAG contrast of two opaque colours.
+fn contrast_between(a: Rgba, b: Rgba) -> f32 {
+    let (a, b) = (wcag_luminance(a), wcag_luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
 /// How much more white a notice's main button takes ([`ModalPalette::notice_on_glass`]).
@@ -512,15 +543,15 @@ mod tests {
         }
     }
 
-    /// A notice under glass keeps the theme's own colour, opaque, with the dialogs' washes; only its
-    /// dark main button is brighter. The dialogs inside Settings lift 7.5% toward white.
+    /// A notice under glass is clear on its card, with the dialogs' washes; only its dark main button
+    /// is brighter. The dialogs inside Settings lift 7.5% toward white.
     #[test]
-    fn notice_on_glass_keeps_the_theme_colour() {
+    fn notice_on_glass_is_clear_on_its_card() {
         for light in [false, true] {
             let solid = ModalPalette::resolve(light, None).tinted(rgb(0x0e0e0e));
             let notice = solid.notice_on_glass();
             assert!(notice.glass);
-            assert_eq!(notice.surface, rgba_of(solid.solid_surface, 1.0));
+            assert_eq!(notice.surface, rgba_of(solid.solid_surface, 0.0));
             assert_eq!(notice.raised, frosted_dialog_washes(light).raised);
             let (notice, dialog) = (notice.primary_button_fills(), solid.primary_button_fills());
             assert_eq!(notice.rest.a > dialog.rest.a, !light);

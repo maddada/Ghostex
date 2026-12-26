@@ -101,6 +101,7 @@ impl WebStoreClient {
             client_id: Some("ghostex-gpui-web".to_string()),
             last_revision: None,
             renderer_commands: None,
+            icon_refs: Some(true),
         };
         if let Ok(text) = serde_json::to_string(&message) {
             let _ = self.socket.send_with_str(&text);
@@ -323,6 +324,7 @@ impl GhostexGpuiApp {
             client_id: Some("ghostex-gpui-web".to_string()),
             last_revision: if full_snapshot { None } else { held },
             renderer_commands: None,
+            icon_refs: Some(true),
         };
         if let (Some(client), Ok(text)) = (&self.gx_store.client, serde_json::to_string(&message)) {
             let _ = client.socket.send_with_str(&text);

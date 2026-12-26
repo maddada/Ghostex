@@ -8,9 +8,11 @@ use gpui::{
 use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::{Placement, h_flex};
 
+use crate::app::gx_store::InboxSweep;
 use crate::app::native_chat::chat_text_look::PROSE_SIZE;
 use crate::app::native_chat::zoom::chat_scale;
 use crate::app::native_sidebar::status::QUESTION_COLOR;
+use crate::app::native_sidebar::tooltips::compact_card_tooltip;
 use crate::app::window::native_modal_kit::{
     MODAL_RADIUS_CONTROL, ModalPalette, hsla, modal_icon, neutral_button_fills,
     ui_focus_ring_inset, ui_hover_wash,
@@ -35,6 +37,19 @@ pub(super) fn at(length: f32) -> Pixels {
 /// `modal_icon` at the chat's text size, never squeezed by a long title beside it.
 pub(super) fn icon_at(path: &'static str, size: f32, color: Rgba) -> Svg {
     modal_icon(path, size * chat_scale(), color).flex_shrink_0()
+}
+
+/// Clear all, for what is finished: two check marks, with its name and what it does on hover. The
+/// caller adds its click, which is behind an Undo.
+///
+/// CDXC:Inbox 2026-12-26 DECISION:
+/// User, of the "Clear all" button on a Finished line: "dismiss all/clear all has to be under 3 dots not shown directly even in inbox / or in some cases it can be just 2 checkmarks button icon but have to have undo if i click it by mistake". No heading has a button in words that takes all of its rows: Finished, where clearing is the usual thing to do, has this icon, and Suggestions and Review have theirs in the ⋯, in the full Inbox, the chat's and on the phone. Supersedes the same day's buttons in words.
+/// SEE-ALSO: `dock_header_clear_button` in native_chat/inbox_pings.rs.
+pub(super) fn clear_button(id: impl Into<ElementId>, p: &ModalPalette) -> Stateful<Div> {
+    icon_box(id, "titlebar/checks.svg", "Clear all", p).tooltip(|window, cx| {
+        let hint = InboxSweep::ClearFinished.hint();
+        compact_card_tooltip(format!("Clear all\n{hint}"), 280.0, window, cx)
+    })
 }
 
 /// A small filled button; the caller adds its click.
@@ -93,6 +108,32 @@ pub(super) fn icon_button_with_tip(
     tip_side: Placement,
     p: &ModalPalette,
 ) -> Stateful<Div> {
+    icon_button_saying(id, icon, label, (label, String::new()), tip_side, p)
+}
+
+/// `icon_button` whose tip says more than its name, with the key that does the same.
+pub(super) fn icon_button_saying(
+    id: impl Into<ElementId>,
+    icon: &'static str,
+    label: &'static str,
+    (tip, keys): (&'static str, String),
+    tip_side: Placement,
+    p: &ModalPalette,
+) -> Stateful<Div> {
+    icon_box(id, icon, label, p).managed_tooltip_at(tip_side, move |window, cx| {
+        crate::app::screenshot_mode::tooltip(tip)
+            .keys(keys.clone())
+            .build(window, cx)
+    })
+}
+
+/// An icon button without its tip.
+fn icon_box(
+    id: impl Into<ElementId>,
+    icon: &'static str,
+    label: &'static str,
+    p: &ModalPalette,
+) -> Stateful<Div> {
     let wash = ui_hover_wash(p.foreground);
     let ring = p.focus_border;
     div()
@@ -109,9 +150,6 @@ pub(super) fn icon_button_with_tip(
         .rounded(at(6.0))
         .cursor_pointer()
         .hover(move |button| button.bg(hsla(wash)))
-        .managed_tooltip_at(tip_side, move |window, cx| {
-            crate::app::screenshot_mode::tooltip(label).build(window, cx)
-        })
         .child(icon_at(icon, 15.0, p.muted))
 }
 
@@ -132,6 +170,19 @@ pub(super) fn urgent_tile() -> impl IntoElement {
         .child(icon_at("titlebar/flame-filled.svg", 12.0, pink))
 }
 
+/// The suggestions' mark, in the same tile.
+pub(super) fn suggestions_tile(p: &ModalPalette) -> impl IntoElement {
+    div()
+        .flex_shrink_0()
+        .size(at(16.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(at(3.0))
+        .bg(hsla(p.raised))
+        .child(icon_at("titlebar/bulb.svg", 12.0, p.muted))
+}
+
 /// How long ago `at` was, in the chat's own words.
 pub(super) fn age(at: Option<i64>) -> String {
     let Some(at) = at else {
@@ -141,4 +192,11 @@ pub(super) fn age(at: Option<i64>) -> String {
         .duration_since(web_time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_millis() as i64);
     ghostex_gx_chat_core::transcript::message_time::age_label(now, at)
+}
+
+/// What finished waits for a Catch up of its own; these offer it.
+pub(super) const LOOK_AT_FINISHED: &str = "Look at them";
+
+pub(super) fn finished_to_see(count: usize) -> String {
+    format!("{count} finished to look at")
 }

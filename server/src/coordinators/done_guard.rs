@@ -6,13 +6,14 @@
 //! "u sent me this 'Status' But i literally didn't understand anything from it." On the "Done
 //! cards the user understands" Live page (Q1086-Q1090) they picked:
 //! - Q1086 `guarded-done`: agent writes a plain outcome headline + 1-2 user sentences; server
-//!   refuses internal jargon and hides optional `--note` bookkeeping behind Details.
+//!   refuses internal jargon and keeps optional `--note` bookkeeping off the card.
 //! - Q1087 `one-per-item`: keep one card per finished item (no batching yet).
 //! - Q1088 `plain-pill`: replace "Landed: main" with a plain availability label ("Ready after
 //!   next rebuild", "Live in your app now", "Shipped in <release>", "Live on your phone").
 //! - Q1089 `action-plus-details`: one footer action link when relevant (such as "Open PR #1532"),
-//!   everything else (commit hashes, PR links, W# IDs, Q tags, internal `--note`) inside collapsed
-//!   Details.
+//!   everything else (commit hashes, PR links, W# IDs, Q tags, internal `--note`) in the card's ⋯
+//!   menu under For agents (since 2026-12-26, CDXC:Inbox in gx-chat-core
+//!   `extras/inbox_statuses.rs`; it was a collapsed Details before).
 //! - Q1090 `outcome-title`, `where-to-see`, `jargon-guard`: plain 2-6 word outcome headline
 //!   (never "Done: Review PR #..."), say where to see UI changes, refuse bare Q#/W#/R# tags,
 //!   thread refs, and 7+ hex commit hashes in user-facing text (no model fallback).
@@ -303,7 +304,7 @@ pub fn check_done_card(headline: &str, summary: &str, items: &[WorkItem]) -> Opt
     let summary_refs = internal_refs_in_done_text(summary, items);
     if !summary_refs.is_empty() {
         problems.push(format!(
-            "Do not put internal refs ({}) in the user-facing Done summary. Rewrite the summary in plain words (what changed and where to see it), and move internal bookkeeping into `--note \"<bookkeeping>\"` (which goes inside Details).",
+            "Do not put internal refs ({}) in the user-facing Done summary. Rewrite the summary in plain words (what changed and where to see it), and move internal bookkeeping into `--note \"<bookkeeping>\"` (for agents only: the user finds it in the card's three dots).",
             summary_refs.join(", ")
         ));
     }
@@ -312,6 +313,58 @@ pub fn check_done_card(headline: &str, summary: &str, items: &[WorkItem]) -> Opt
     } else {
         Some(problems.join("\n"))
     }
+}
+
+/// Words that say a result was not fully tried.
+const UNTRIED_WORDS: &[&str] = &[
+    "untested",
+    "not tested",
+    "not been tested",
+    "not yet tested",
+    "never tested",
+    "only tested",
+    "tested only",
+    "only checked on",
+    "checked only on",
+    "only tried on",
+    "tried only on",
+    "only verified on",
+    "verified only on",
+    "not verified",
+    "unverified",
+    "not tried",
+    "not checked on",
+    "could not test",
+    "couldn't test",
+    "can't test",
+    "cannot test",
+    "didn't test",
+    "did not test",
+    "haven't tested",
+    "wasn't tested",
+    "weren't tested",
+    "isn't tested",
+];
+
+/// Refuses a Done card whose `--note` says something was not tested while its summary, the only part
+/// the user reads, says nothing about it.
+pub fn check_untried_is_told(summary: &str, note: &str) -> Option<String> {
+    let plain = |words: &str| words.to_lowercase().replace('\u{2019}', "'");
+    let tells = |words: &str| {
+        let words = plain(words);
+        UNTRIED_WORDS.iter().any(|untried| words.contains(untried))
+    };
+    if tells(summary) {
+        return None;
+    }
+    let line = note
+        .split(['\n', ';'])
+        .flat_map(|line| line.split(". "))
+        .map(str::trim)
+        .find(|line| tells(line))?;
+    Some(format!(
+        "Your --note says \"{line}\", but the user does not read the note: it is in the card's three dots, for agents. Say in the summary too, in plain words, what was not tested (for example, \"Only tested on Linux so far.\")."
+    ))
 }
 
 /// Plain-English availability badge replacing `"Landed: main"` (Q1088 `plain-pill`).
@@ -400,13 +453,13 @@ fn classify_link(url: &str, purpose: Option<LinkPurpose>) -> Option<(u8, String,
 /// Builds the complete user-facing Done status card (Q1086-Q1090). `link_purposes` names what
 /// declared Live pages among `links` are for (`(url, purpose)`); other links keep generic words.
 /// `demoted_page_ids` (lowercase `/visual/<id>` ids of Live pages that are already answered,
-/// seen/opened, retired, or currently open in Inbox Pings) stay inside collapsed Details and are
+/// seen/opened, retired, or currently open in Inbox Pings) stay in the text for agents and are
 /// never promoted to the primary footer action button.
 ///
 /// CDXC:Coordinators 2026-12-12 DECISION (Q1114 `demote-old-page-cta`):
 /// User: keep already-answered or already-open Live pages out of a Done card's primary footer
 /// button (`Open Live page`), reserving the button for fresh previews, PRs, issues, or commits
-/// while keeping prior decision pages inside collapsed Details.
+/// while keeping prior decision pages in the text for agents.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn build_done_card(
     headline: &str,
@@ -482,7 +535,7 @@ pub(crate) fn build_done_card(
             .map(|(_, action)| action)
     });
 
-    // Collapsed Details Markdown: links, work item ref, landed target, and optional internal note.
+    // The text for agents, as Markdown: links, work item ref, landed target, and optional internal note.
     let mut meta_parts: Vec<String> = Vec::new();
     for url in &unique_links {
         if let Some((_, _, short_label)) = classify_link(url, purpose_of(url)) {

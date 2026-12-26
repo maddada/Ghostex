@@ -358,6 +358,58 @@ pub(super) fn strip_menu_left(
     )
 }
 
+/// What the new-chat Coordinator pill's tooltip says, on or off (the phone's PillsStrip.tsx says the
+/// same on a long press).
+///
+/// CDXC:Coordinators 2026-12-26 DECISION:
+/// User, of the line "Coordinator · you talk to it, it hands the work to threads" with its (i) under the pills: "please remove this line, make hovering over the coordinator pill say what it does instead". Turning the pill on adds nothing to the chat box and moves nothing. Supersedes the 2026-12-08 line (Coordinator start card options, Q2 "A"); the first line Ghostex sends for the user still isn't shown. The phone's explanation is a long press on the pill.
+const DRAFT_COORDINATOR_SAYS: &str = "You talk to one agent, it hands the work to threads.\nNeeds a very good model, e.g. Opus 5.6 at high or xhigh.";
+
+/// The Coordinator pill with its tooltip, which keyboard focus opens too (GPUI opens a tooltip only
+/// for the pointer).
+#[derive(gpui::IntoElement)]
+struct DraftCoordinatorPill(gpui::Stateful<gpui::Div>);
+
+impl gpui::RenderOnce for DraftCoordinatorPill {
+    fn render(self, window: &mut gpui::Window, cx: &mut gpui::App) -> impl gpui::IntoElement {
+        let focus = window
+            .use_keyed_state("draft-coordinator-pill-focus", cx, |window, cx| {
+                let focus = cx.focus_handle().tab_index(0).tab_stop(true);
+                cx.on_focus_in(&focus, window, |_, _, cx| cx.notify())
+                    .detach();
+                cx.on_focus_out(&focus, window, |_, _, _, cx| cx.notify())
+                    .detach();
+                focus
+            })
+            .read(cx)
+            .clone();
+        let says = |window: &mut gpui::Window, cx: &mut gpui::App| {
+            crate::app::screenshot_mode::tooltip(DRAFT_COORDINATOR_SAYS).build(window, cx)
+        };
+        let shown = focus.is_focused(window) && window.last_input_was_keyboard();
+        let tip = shown.then(|| {
+            div().absolute().top_0().left_0().size_0().child(
+                gpui::deferred(
+                    gpui::anchored()
+                        .anchor(gpui::Anchor::BottomLeft)
+                        .snap_to_window_with_margin(px(4.0))
+                        .child(says(window, cx)),
+                )
+                .with_priority(1),
+            )
+        });
+        self.0
+            .relative()
+            .track_focus(&focus)
+            // A click leaves the focus where it was, in the message box.
+            .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
+                window.prevent_default();
+            })
+            .tooltip(says)
+            .children(tip)
+    }
+}
+
 impl NativeChatView {
     /// The panel pills the core lists for the strip, less the Work pill and the red Blocked pill:
     /// on the computer the dock's header has their counts and the button that opens the list
@@ -637,14 +689,14 @@ impl NativeChatView {
         let s = p.scale;
         let no_project = self.draft_is_no_project(cx);
         let coordinator = self.draft_coordinator_mode;
-        // Reserve room for the coordinator controls and overflow in a split pane.
-        let compact_project =
-            coordinator && f32::from(self.pills_strip.chat_box().size.width) < 420.0 * s;
+        // Leaves room for the coordinator controls and overflow in a split pane, whether or not
+        // Coordinator is on, so turning it on moves nothing.
+        let compact_project = f32::from(self.pills_strip.chat_box().size.width) < 420.0 * s;
         let make_pill = |id: &'static str,
                          label: &'static str,
                          icon_off: &'static str,
                          active: bool,
-                         tooltip: &'static str| {
+                         label_for_readers: &'static str| {
             let compact = compact_project && id == "chat-draft-no-project";
             let icon = if active && !compact {
                 "titlebar/check.svg"
@@ -655,7 +707,7 @@ impl NativeChatView {
             div()
                 .id(id)
                 .role(gpui::Role::Button)
-                .aria_label(tooltip)
+                .aria_label(label_for_readers)
                 .aria_selected(active)
                 .flex()
                 .items_center()
@@ -671,10 +723,8 @@ impl NativeChatView {
                 } else {
                     p.foreground.opacity(0.1)
                 })
-                .when(active, |pill| {
-                    pill.bg(p.foreground.opacity(0.10))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                })
+                // No bolder text when on: it is wider, and the pills beside it would move.
+                .when(active, |pill| pill.bg(p.foreground.opacity(0.10)))
                 .text_size(px(13.0 * s))
                 .line_height(px(19.0 * s))
                 .whitespace_nowrap()
@@ -682,9 +732,6 @@ impl NativeChatView {
                 .chat_cursor_pointer()
                 .hover(move |style| {
                     style.bg(p.foreground.opacity(if active { 0.14 } else { 0.06 }))
-                })
-                .tooltip(move |window, cx| {
-                    crate::app::screenshot_mode::tooltip(tooltip).build(window, cx)
                 })
                 .child(
                     svg()
@@ -695,6 +742,11 @@ impl NativeChatView {
                 )
                 .when(!compact, |pill| pill.child(label))
         };
+        let no_project_says = if no_project {
+            "No project is on. Click to pick a project"
+        } else {
+            "No project: start this chat without a project"
+        };
         let mut pills = vec![
             make_pill(
                 "chat-draft-no-project",
@@ -702,32 +754,33 @@ impl NativeChatView {
                 // No project's own icon (its sidebar header), now that the pill aims there and not at Main Hub.
                 "titlebar/message.svg",
                 no_project,
-                if no_project {
-                    "No project is on. Click to pick a project"
-                } else {
-                    "No project: start this chat without a project"
-                },
+                no_project_says,
             )
+            .tooltip(move |window, cx| {
+                crate::app::screenshot_mode::tooltip(no_project_says).build(window, cx)
+            })
             .on_click(cx.listener(|this, _, _, cx| {
                 cx.stop_propagation();
                 this.toggle_draft_no_project(cx);
             }))
             .into_any_element(),
-            make_pill(
-                "chat-draft-coordinator",
-                "Coordinator",
-                "titlebar/coordinator-crown.svg",
-                coordinator,
-                if coordinator {
-                    "Coordinator is on. Click to switch back to a normal draft"
-                } else {
-                    "Start this draft as a Coordinator"
-                },
+            DraftCoordinatorPill(
+                make_pill(
+                    "chat-draft-coordinator",
+                    "Coordinator",
+                    ghostex_gx_core::protocol::coordinator_icon::COORDINATOR_ICON_PATH,
+                    coordinator,
+                    "Coordinator",
+                )
+                .aria_description(DRAFT_COORDINATOR_SAYS)
+                // Enter and Space press it while the keyboard is on it (`presses_control`).
+                .key_context(super::unsend::KEY_CONTEXT)
+                .focus_visible(|style| style.border_color(p.ring))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.toggle_draft_coordinator(cx);
+                })),
             )
-            .on_click(cx.listener(|this, _, _, cx| {
-                cx.stop_propagation();
-                this.toggle_draft_coordinator(cx);
-            }))
             .into_any_element(),
         ];
         if self.config.in_flow {
@@ -773,7 +826,7 @@ impl NativeChatView {
     /// Whether the strip is up with the where pill naming the project: a tier that keeps the
     /// project (`WhereTier::Icon` drops it) and a project to name.
     pub(super) fn where_pill_project_in_strip(&self) -> bool {
-        // In Ghostex Flow the pill names the lane.
+        // Only Classic's work area header asks: Flow has none.
         !self.config.in_flow
             && self.pills_strip_shown()
             && self.pills_strip.plan.borrow().where_tier != super::where_pill::WhereTier::Icon

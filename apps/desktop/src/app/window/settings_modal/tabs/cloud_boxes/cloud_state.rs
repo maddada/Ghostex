@@ -5,7 +5,7 @@ use super::super::super::store::store_gxserver_rpc;
 use super::CloudBoxesTab;
 use ghostex_gx_protocol::cloud_box::{
     AgentLoginsResult, CloudAgentLogin, CloudAgentLoginState, CloudBox, CloudBoxSize, CloudPrices,
-    CloudProvider, CloudSpend, ListResult, ProvidersResult, SizesResult,
+    CloudProvider, CloudSpend, ListResult, ProvidersResult, ServiceAbout, SizesResult,
 };
 use gpui::{App, Context, Entity, Task};
 use gpui_component::input::InputState;
@@ -49,6 +49,12 @@ pub(super) struct CloudState {
     pub(super) removing_login: Option<String>,
     pub(super) sizes: Vec<CloudBoxSize>,
     pub(super) prices: Vec<CloudPrices>,
+    pub(super) about: Vec<ServiceAbout>,
+    /// service_groups.rs: the services on top at the last draw, the ones that moved there during
+    /// this visit, and whether the fold of the others started open.
+    pub(super) shown_on: Option<Vec<&'static str>>,
+    pub(super) moved: Vec<&'static str>,
+    pub(super) rest_open: Option<bool>,
     pub(super) limit: Option<super::cloud_limit::DailyLimit>,
     /// The daily limit's number box and the number it was given.
     pub(super) limit_input: Option<(Entity<InputState>, String)>,
@@ -181,6 +187,7 @@ impl CloudBoxesTab {
                 if let Ok(answer) = result {
                     cloud.sizes = answer.sizes;
                     cloud.prices = answer.prices;
+                    cloud.about = answer.about;
                 }
             },
             cx,

@@ -739,6 +739,15 @@ impl NativeChatView {
                 })
             });
         }
+        // Its folder is called "no-project"; the list says what the bar and the sidebar say.
+        for choice in &mut choices {
+            if choice.machines.iter().any(|machine| {
+                app.read(cx)
+                    .gx_store_is_no_project_target(&machine.machine_id, &machine.project_id)
+            }) {
+                choice.label = ghostex_gx_core::NO_PROJECT_NAME.to_owned();
+            }
+        }
         let machines_of = if machines {
             let Some(choice) = self.draft_choice(cx) else {
                 return;

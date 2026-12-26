@@ -228,6 +228,9 @@ pub fn reconcile_tailcat_runtime(
 }
 
 /*
+CDXC:RemotePairing 2026-12-26 DECISION:
+User, of the user's own computers while Tailscale is off (W928, "Yes, with a switch"): "let people turn it off when connecting (call it fall back to easy pass with i icon explaining what is easy connect)". So between those computers Easy Connect is on until the user turns "Fall back to Easy Connect" off. It runs beside this state and never touches it: a door, keys and allow-list of its own (tailcat/group.rs, connected_computers/mesh/door.rs). For phones and everything else the rule below stays word for word: opt-in, and no key is added while Easy Connect is off on a computer.
+
 CDXC:RemotePairing 2026-11-13 DECISION:
 Easy Connect is strictly opt-in (11.6.0 put an SSH-only iPhone on a computer's Easy Connect allow-list with no click): nothing turns it on or moves a phone onto it without the person's own ask, only the route they chose is used, and as a hard rule: while Easy Connect is off on a computer, no key can be added to its allow-list by any path (pairing, a phone's request, the API, the CLI); it is refused. Every tailcat state write goes through `change_tailcat_state`, so the refusal lives there; taking keys off always works.
 SEE-ALSO: remote_access/pair_device.rs (`finish_pairing`, `/api/pairOverSsh` refuse before anything is written), apps/mobile/app/src/machines/sshPairing.ts.

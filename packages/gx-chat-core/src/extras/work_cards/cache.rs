@@ -140,6 +140,8 @@ pub fn dock_row_keys(
     let mut keys = std::collections::BTreeSet::new();
     let secrets = crate::extras::secret_requests::dock_rows(state);
     keys.extend(secrets.iter().map(|(_, row)| text(row, "key").to_string()));
+    let asks = crate::extras::owner_asks::dock_rows(state);
+    keys.extend(asks.iter().map(|(_, row)| text(row, "key").to_string()));
     for row in crate::extras::dock_approvals::rows(state) {
         let key = text(&row, "key");
         if !key.is_empty() {
@@ -277,6 +279,8 @@ pub struct DockInputs {
     terminal_notice: Option<Value>,
     prompt: Option<Value>,
     secret_requests: Option<Value>,
+    owner_asks: Option<Value>,
+    owner_asks_answering: std::collections::BTreeSet<String>,
     agent: Option<String>,
     autopilot: Option<Value>,
     relayed_approvals: crate::extras::relayed_approvals::RelayedApprovalsState,
@@ -354,6 +358,8 @@ impl DockInputs {
             terminal_notice: state.session.terminal_notice.clone(),
             prompt: state.session.prompt.clone(),
             secret_requests: state.session.secret_requests.clone(),
+            owner_asks: state.session.owner_asks.clone(),
+            owner_asks_answering: state.extras.panels.owner_asks_answering.clone(),
             agent: state.session.agent.clone(),
             autopilot: state.session.autopilot.clone(),
             relayed_approvals: state.extras.relayed_approvals.clone(),
@@ -418,6 +424,8 @@ impl DockInputs {
             terminal_notice,
             prompt,
             secret_requests,
+            owner_asks,
+            owner_asks_answering,
             agent,
             autopilot,
             relayed_approvals,
@@ -481,6 +489,8 @@ impl DockInputs {
             && *terminal_notice == state.session.terminal_notice
             && *prompt == state.session.prompt
             && *secret_requests == state.session.secret_requests
+            && *owner_asks == state.session.owner_asks
+            && *owner_asks_answering == state.extras.panels.owner_asks_answering
             && *agent == state.session.agent
             && *autopilot == state.session.autopilot
             && *relayed_approvals == state.extras.relayed_approvals

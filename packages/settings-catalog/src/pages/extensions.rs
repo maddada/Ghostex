@@ -57,6 +57,7 @@ pub(crate) fn official(platform: Platform) -> Section {
         row("devServers", "Dev servers", "A panel listing development servers running on this computer, opened from the rail's ⋯ menu."),
         row("resources", "Resources", "A panel listing what Ghostex is running right now, with the CPU and memory each part is using, opened from the rail's ⋯ menu."),
         row("gitActions", "Git actions", "A work area header button for commit, branch, and worktree helpers on the active project."),
+        row("work", "Work", "Work in the ⋯ menu at the top of a chat, which opens the chat's work items beside it."),
         row("quickActions", "Actions", "Saved terminal commands and web pages you start in one click from the Start button, a hotkey, Quick Access or a project row."),
         row("openIn", "Open In", "Open the active project or a session's folder in your editor, terminal or file manager from the Open button and the Open In menus."),
         row("cloudBoxes", "Cloud Boxes", "Give a chat's heavy work, like builds and tests, to a Cloud Box: a Linux machine on your Instabox, Boat or Agent 37 account. The agent stays on your computer. More providers through agentbox."),

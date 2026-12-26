@@ -11937,7 +11937,7 @@
     {
       "key": "coordinatorBoardView",
       "title": "Coordinator board opens as",
-      "subtitle": "What the Work button at the top of the window opens for a coordinator: its lines of work as a list beside the chat, or as columns over the chat, one per group. The switch at the top of either view changes this too.",
+      "subtitle": "What Work in the ⋯ menu at the top of a chat opens for a coordinator: its lines of work as a list beside the chat, or as columns over the chat, one per group. The switch at the top of either view changes this too.",
       "tab": "coordinators",
       "tabTitle": "Coordinators",
       "section": "playbook",
@@ -14634,6 +14634,18 @@
       "agentWritable": true
     },
     {
+      "key": "workTitlebarButtonHidden",
+      "title": "Hide Work",
+      "subtitle": "Hide Work from the ⋯ menu at the top of a chat, and the Work button from a popup.",
+      "tab": "extensions",
+      "tabTitle": "Extensions",
+      "section": "viewOrder",
+      "sectionTitle": "Views",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
       "key": "linear",
       "title": "Linear",
       "subtitle": "Open your team's issues and projects. Choose a home URL for each project or worktree.",
@@ -14901,6 +14913,17 @@
       "key": "gitActions",
       "title": "Git actions",
       "subtitle": "A work area header button for commit, branch, and worktree helpers on the active project.",
+      "tab": "extensions",
+      "tabTitle": "Extensions",
+      "section": "official",
+      "sectionTitle": "Built-in",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "work",
+      "title": "Work",
+      "subtitle": "Work in the ⋯ menu at the top of a chat, which opens the chat's work items beside it.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -17049,7 +17072,7 @@
     {
       "key": "sharingDefaultExpiry",
       "title": "Default link expiry",
-      "subtitle": "How long a new share link stays live: 1 hour, 24 hours (the default), 7 days, or Until stopped. Links stop immediately when stopped or when Ghostex quits.",
+      "subtitle": "How long a new share link stays live: 1 hour, 24 hours (the default), 7 days, or Until stopped. Until then a link comes back by itself, at the same address, after Ghostex, the computer or the network was down.",
       "tab": "sharing",
       "tabTitle": "Share Links",
       "section": "defaults",
@@ -19066,8 +19089,8 @@
     },
     {
       "id": "catchUpDetails",
-      "title": "Catch up: Details",
-      "description": "While Catch up is open, show or hide the current item's details.",
+      "title": "Catch up: For agents",
+      "description": "While Catch up is open, show or hide the links and numbers agents use on the current item.",
       "defaultKey": "d",
       "noTerminalBinding": true
     },

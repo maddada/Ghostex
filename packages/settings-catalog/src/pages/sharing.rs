@@ -49,7 +49,7 @@ fn defaults() -> Section {
             row(
                 "sharingDefaultExpiry",
                 "Default link expiry",
-                "How long a new share link stays live: 1 hour, 24 hours (the default), 7 days, or Until stopped. Links stop immediately when stopped or when Ghostex quits.",
+                "How long a new share link stays live: 1 hour, 24 hours (the default), 7 days, or Until stopped. Until then a link comes back by itself, at the same address, after Ghostex, the computer or the network was down.",
             ),
             row(
                 "sharingDefaultPasscode",

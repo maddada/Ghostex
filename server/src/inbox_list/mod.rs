@@ -24,10 +24,14 @@ mod projects;
 mod read;
 mod watch;
 
-pub(crate) use projects::{set_left_out, set_muted};
+pub(crate) use approvals::row_id as approval_row_id;
+pub(crate) use projects::{set_answers_removed, set_left_out, set_muted};
 use read::list;
-pub(crate) use read::{chat_of, is_answering, mark_answered, note_refusal, offer_print, Answering};
-pub(crate) use watch::{refresh, wanted};
+pub(crate) use read::{
+    chat_of, is_answering, mark_answered, note_refusal, offer_print, unmark, unread_pings,
+    Answering,
+};
+pub(crate) use watch::{hurry, refresh, wanted};
 
 pub(crate) const INBOX_READ_ENDPOINT: &str = "/api/readInbox";
 pub(crate) const INBOX_UPDATE_ENDPOINT: &str = "/api/updateInbox";

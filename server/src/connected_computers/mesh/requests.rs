@@ -143,6 +143,8 @@ fn view(
     json!({
         "version":1,
         "name":super::super::this_computer_name(),
+        // Absent in answers from before it, where the phone shows no switch.
+        "easy":state.mesh().map(|_| state.easy_on()),
         "meshVersion":state.mesh().map(|mesh| hex::encode(mesh.version())),
         "computers":computers, "canAdd":can_add,
         "request":last.map(|(request, ended)| about(&request, ended.as_deref())),
@@ -166,6 +168,7 @@ fn about(request: &ApprovalRequest, ended: Option<&str>) -> Value {
         "computer":asked.and_then(|a| a.member.as_ref()),
         "serverId":asked.map(|a| &a.server_id),
         "on":asked.and_then(|a| a.on),
+        "easy":asked.and_then(|a| a.easy),
         "expiresAtMs":request.expires_at_ms,
     })
 }
@@ -193,9 +196,13 @@ fn ask(
         name: member.member.end.name.clone(),
         member: Some(member.id.clone()),
         on,
+        easy: None,
         mesh: mesh.id().to_owned(),
         version: version.clone(),
     };
+    // The switch as the phone showed it has to be how it is, or it asks for something else.
+    let easy_is = state.easy_on();
+    let easy_seen = || ensure_same(params["easyWas"].as_bool(), easy_is);
     let member = || {
         mesh.member(params["computer"].as_str().unwrap_or_default())
             .filter(|m| !m.doubled)
@@ -236,8 +243,25 @@ fn ask(
                 member: None,
                 // One that was taken out before comes back shut, as nobody said otherwise.
                 on: Some(NEW_MEMBER_ACCESS_ON && !mesh.was_removed(server_id)),
+                easy: match params["easy"].as_bool() {
+                    Some(easy) => {
+                        easy_seen()?;
+                        (easy != easy_is).then_some(easy)
+                    }
+                    None => None,
+                },
                 mesh: mesh.id().to_owned(),
                 version,
+            }
+        }
+        "easy" => {
+            let on = params["on"].as_bool().context(UPDATE)?;
+            easy_seen()?;
+            ensure!(on != easy_is, CHANGED);
+            let own = me.and_then(|me| mesh.member(me)).context(CHANGED)?;
+            MeshChange {
+                member: None,
+                ..change(MeshChangeKind::Easy, own, Some(on))
             }
         }
         _ => bail!(UPDATE),
@@ -261,10 +285,24 @@ fn ask(
     Ok(())
 }
 
+fn ensure_same(seen: Option<bool>, is: bool) -> Result<()> {
+    ensure!(seen == Some(is), CHANGED);
+    Ok(())
+}
+
 /// One line for the security log and for apps that don't know this kind of ask.
 fn summary(asked: &MeshChange) -> String {
     let name = &asked.name;
+    let easy = |on| {
+        let on = if on { "on" } else { "off" };
+        format!("Turn {on} Fall back to Easy Connect for all your computers")
+    };
     match (&asked.change, asked.on) {
+        (MeshChangeKind::Easy, on) => easy(on.unwrap_or_default()),
+        (MeshChangeKind::Add, _) if asked.easy.is_some() => format!(
+            "Connect {name} to all your computers. {}",
+            easy(asked.easy.unwrap_or_default())
+        ),
         (MeshChangeKind::Add, _) => format!("Connect {name} to all your computers"),
         (MeshChangeKind::Remove, _) => format!("Take {name} out of all your computers"),
         (_, Some(true)) => format!("Turn on Agent access for {name}"),
@@ -339,6 +377,13 @@ fn withdrawn(security: &SecurityState, request: ApprovalRequest, why: &str) {
     });
 }
 
+/// The mesh on one side of a change, and whether its computers fall back to Easy Connect then.
+#[derive(Clone, Copy)]
+pub(super) struct Side<'a> {
+    pub(super) mesh: &'a Mesh,
+    pub(super) easy: bool,
+}
+
 /// The owner's app signed the ask `id`: `after` is `before` with what it signed. Spends the ask, or
 /// says why not. Called under the mesh's lock, right before `after` counts.
 pub(super) fn approve(
@@ -346,8 +391,8 @@ pub(super) fn approve(
     security: &SecurityState,
     caller: &Principal,
     id: &str,
-    before: &Mesh,
-    after: &Mesh,
+    before: Side<'_>,
+    after: Side<'_>,
 ) -> Result<ApprovalRequest> {
     let now = security::now_ms();
     let request = security
@@ -360,7 +405,7 @@ pub(super) fn approve(
         let by = Principal::Device {
             device_id: request.requested_by.device_id.clone().unwrap_or_default(),
         };
-        if (asked.mesh.clone(), asked.version.clone()) != named(before) {
+        if (asked.mesh.clone(), asked.version.clone()) != named(before.mesh) {
             end(security, id, MESH_CHANGED);
             bail!("Your computers changed after the phone asked. Ask again from the phone.");
         }
@@ -368,7 +413,12 @@ pub(super) fn approve(
             end(security, id, PHONE_REMOVED);
             bail!("That phone isn’t paired with this computer any more.");
         }
-        ensure!(does_only(before, after, asked), NOT_ASKED);
+        ensure!(does_only(before.mesh, after.mesh, asked), NOT_ASKED);
+        let easy = match asked.change {
+            MeshChangeKind::Easy => asked.on,
+            _ => asked.easy,
+        };
+        ensure!(after.easy == easy.unwrap_or(before.easy), NOT_ASKED);
     }
     security
         .approvals
@@ -378,14 +428,14 @@ pub(super) fn approve(
 
 /// Whether going from `before` to `after` is `asked` and nothing besides.
 fn does_only(before: &Mesh, after: &Mesh, asked: &MeshChange) -> bool {
-    type Side = (Access, bool, bool);
-    let sides = |mesh: &Mesh| -> BTreeMap<String, Side> {
+    type Switch = (Access, bool, bool);
+    let sides = |mesh: &Mesh| -> BTreeMap<String, Switch> {
         let side = |m: &Listed| (m.id.clone(), (m.access, m.off_by_itself, m.doubled));
         mesh.members().iter().map(side).collect()
     };
     let (mut was, mut is) = (sides(before), sides(after));
     let hub_stays = before.hub() == after.hub();
-    let on = |side: Option<Side>| side.map(|(access, ..)| access == Access::On);
+    let on = |side: Option<Switch>| side.map(|(access, ..)| access == Access::On);
     match (&asked.change, asked.member.as_deref()) {
         (MeshChangeKind::Access, Some(id)) => {
             was.remove(id).is_some()
@@ -411,6 +461,7 @@ fn does_only(before: &Mesh, after: &Mesh, asked: &MeshChange) -> bool {
                 && was == is
                 && hub_stays
         }
+        (MeshChangeKind::Easy, None) => was == is && hub_stays,
         _ => false,
     }
 }
